@@ -1698,7 +1698,7 @@ impl Store {
             params![
                 vault.to_string(),
                 checkpoint.signer.clone(),
-                checkpoint.sequence,
+                to_sql(checkpoint.sequence),
                 serde_json::to_string(checkpoint).map_err(|_| StoreError::InvalidEpoch)?,
             ],
         )?;

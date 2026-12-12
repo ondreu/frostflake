@@ -171,7 +171,7 @@ impl RecoveryKit {
         let seed = Zeroizing::new(self.0.to_seed(passphrase));
         let mut hasher = Sha256::new();
         hasher.update(b"pkm-mesh root key 1\0");
-        hasher.update(&*seed);
+        hasher.update(*seed);
         RootKey(hasher.finalize().into())
     }
 
