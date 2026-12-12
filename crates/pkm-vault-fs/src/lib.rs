@@ -60,6 +60,7 @@ mod typed;
 pub use sync_replica::SyncListing;
 mod tasks;
 mod vector_store;
+mod versions;
 #[cfg(windows)]
 mod windows;
 pub use access::FolderScope;
@@ -105,14 +106,15 @@ pub use search::{
 pub use seed::{SeedFile, seed_plan};
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
-    AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, TASKS_SETTINGS_PATH, TaskHit, TaskPage,
-    TaskQuery, TaskStateFilter,
+    AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup, QueryTaskHit,
+    TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult, TaskStateFilter,
 };
 pub use typed::{
     NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir,
     default_profile_path, find_profile, profile_hash, read_profile, resolve_now, time_zone_of,
 };
 pub use vector_store::default_index_dir;
+pub use versions::{HistoryError, HistorySource};
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -210,6 +212,9 @@ pub enum VaultError {
     },
     /// The text of a task must fit on one non-empty line.
     InvalidTaskText(String),
+    /// A `tasks` query block the core subset cannot run; the message
+    /// names the offending line and the block source is never modified.
+    InvalidTaskQuery(String),
     /// A `.base` file that cannot be read as a base; the message is in words.
     InvalidBase(String),
     /// A `.csv` file that cannot be read as a sheet, or a cell outside it;
@@ -244,6 +249,12 @@ pub enum VaultError {
     /// The note at a conflict copy's path shares almost no text with the
     /// copy, so it may be a different note: its bytes are not replaced.
     ConflictNoteReplaced,
+    /// Version history was asked of a vault with no history source: an
+    /// unsynced local vault keeps no earlier versions (T17).
+    NoHistory,
+    /// The note has history, but no retained version carries this
+    /// revision (T17).
+    VersionNotFound,
     Io(io::Error),
     Edit(EditError),
 }
@@ -328,10 +339,16 @@ impl fmt::Display for VaultError {
                 "the note at this path shares almost no text with the copy, so it may be a \
                  different note; nothing was written",
             ),
+            Self::NoHistory => formatter.write_str(
+                "this vault keeps no version history: it is not synced, \
+                 so earlier versions are not available",
+            ),
+            Self::VersionNotFound => formatter.write_str("no retained version has this revision"),
             Self::InvalidTaskSettings(message) | Self::InvalidTaskText(message) => {
                 formatter.write_str(message)
             }
             Self::Pinned { message, .. } => formatter.write_str(message),
+            Self::InvalidTaskQuery(message) => formatter.write_str(message),
             Self::InvalidBase(message) | Self::InvalidSheet(message) => {
                 formatter.write_str(message)
             }
@@ -390,6 +407,8 @@ impl VaultError {
             Self::NotAConflictCopy => "not_a_conflict_copy",
             Self::ConflictNoteMoved(_) => "conflict_note_moved",
             Self::ConflictNoteReplaced => "conflict_note_replaced",
+            Self::NoHistory => "no_history",
+            Self::VersionNotFound => "version_not_found",
             Self::NoteType { code, .. } => code,
             Self::ReadOnly => "read_only",
             Self::Daily(error) => error.code(),
@@ -398,6 +417,7 @@ impl VaultError {
             Self::InvalidTaskSettings(_) => "invalid_task_settings",
             Self::Pinned { code, .. } => code,
             Self::InvalidTaskText(_) => "invalid_task_text",
+            Self::InvalidTaskQuery(_) => "invalid_task_query",
             Self::InvalidBase(_) => "invalid_base",
             Self::InvalidSheet(_) => "invalid_sheet",
             Self::TooLarge { .. } => "too_large",

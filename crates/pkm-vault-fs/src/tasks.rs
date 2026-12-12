@@ -175,6 +175,146 @@ impl Vault {
 
 pub use pkm_core::tasks::{DEFAULT_GLOBAL_FILTER, TASKS_SETTINGS_PATH};
 
+/// One task of a `tasks` query result, with its note revision for edits.
+#[derive(Debug, serde::Serialize)]
+pub struct QueryTaskHit {
+    pub path: String,
+    pub revision: String,
+    #[serde(flatten)]
+    pub task: pkm_core::tasks_query::QueryTask,
+}
+
+/// One `group by` bucket of a query result, in display order.
+#[derive(Debug, serde::Serialize)]
+pub struct QueryTaskGroup {
+    pub key: String,
+    pub tasks: Vec<QueryTaskHit>,
+}
+
+/// The outcome of one `tasks` query: the flat list, the groups, and the
+/// display flags of the block.
+#[derive(Debug, serde::Serialize)]
+pub struct TaskQueryResult {
+    pub tasks: Vec<QueryTaskHit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<QueryTaskGroup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hide: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub show: Vec<String>,
+}
+
+impl Vault {
+    /// Runs one `tasks` query block over this vault's task index: every
+    /// note's tasks (any state, under the vault's global filter) with the
+    /// nearest preceding heading, evaluated by the pure core against
+    /// `today` (`YYYY-MM-DD`; the vault's local date when omitted). An
+    /// unsupported instruction is `invalid_task_query`, naming the line;
+    /// the block source is never modified.
+    pub fn query_tasks(
+        &self,
+        source: &str,
+        today: Option<&str>,
+    ) -> Result<TaskQueryResult, VaultError> {
+        let query = pkm_core::tasks_query::parse(source)
+            .map_err(|error| VaultError::InvalidTaskQuery(error.to_string()))?;
+        let global_filter = self.task_filter()?;
+        let filter = (!global_filter.is_empty()).then_some(global_filter.as_str());
+        let mut tasks: Vec<pkm_core::tasks_query::QueryTask> = Vec::new();
+        let mut revisions: Vec<String> = Vec::new();
+        visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                let note = match load_note(directory, name.as_ref()) {
+                    Ok((note, _)) => note,
+                    Err(VaultError::NotRegularFile) => return Ok(()),
+                    Err(VaultError::Io(error))
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                        ) =>
+                    {
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                };
+                let parsed = pkm_syntax::Parsed::new(note.source());
+                let headings = parsed.headings();
+                let revision = note.revision().to_string();
+                for task in metadata::tasks_filtered(note.source(), filter) {
+                    let heading = headings
+                        .iter()
+                        .rfind(|heading| heading.range.start <= task.start_byte)
+                        .map(|heading| heading.text.clone());
+                    revisions.push(revision.clone());
+                    tasks.push(pkm_core::tasks_query::QueryTask {
+                        path: path.to_owned(),
+                        line: task.line,
+                        start_byte: task.start_byte,
+                        end_byte: task.end_byte,
+                        status: task.state.clone(),
+                        text: task.text.clone(),
+                        due: task.due.clone(),
+                        scheduled: task.scheduled.clone(),
+                        start: task.start.clone(),
+                        created: task.created.clone(),
+                        completion: task.completion.clone(),
+                        priority: task.priority.clone(),
+                        repeat: task.repeat.clone(),
+                        tags: task.tags.clone(),
+                        heading,
+                    });
+                }
+                Ok(())
+            },
+        )?;
+        let today_owned;
+        let today = match today {
+            Some(today) => today.to_owned(),
+            None => {
+                let now = crate::typed::resolve_now(None, None)?;
+                let clock = crate::typed::local_time(&now)?;
+                today_owned = format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day);
+                today_owned
+            }
+        };
+        let result = pkm_core::tasks_query::evaluate(&query, &tasks, &today);
+        if !result.error.is_empty() {
+            return Err(VaultError::InvalidTaskQuery(format!(
+                "invalid_today: {today:?} is not a YYYY-MM-DD date"
+            )));
+        }
+        let by_position: std::collections::HashMap<(String, usize), String> = tasks
+            .iter()
+            .zip(revisions.iter())
+            .map(|(task, revision)| ((task.path.clone(), task.line), revision.clone()))
+            .collect();
+        let mut convert = |task: pkm_core::tasks_query::QueryTask| QueryTaskHit {
+            revision: by_position
+                .get(&(task.path.clone(), task.line))
+                .cloned()
+                .unwrap_or_default(),
+            path: task.path.clone(),
+            task,
+        };
+        Ok(TaskQueryResult {
+            tasks: result.tasks.into_iter().map(&mut convert).collect(),
+            groups: result
+                .groups
+                .into_iter()
+                .map(|group| QueryTaskGroup {
+                    key: group.key,
+                    tasks: group.tasks.into_iter().map(&mut convert).collect(),
+                })
+                .collect(),
+            hide: result.hide,
+            show: result.show,
+        })
+    }
+}
+
 /// What [`Vault::add_task`] wrote.
 #[derive(Debug, Serialize)]
 pub struct AddTaskReceipt {

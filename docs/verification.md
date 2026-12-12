@@ -28,6 +28,22 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Tasks query blocks
+
+Latest: December 12, `9bafcc1`, CI gate green on all six jobs. The checks:
+- the corpus tests in `pkm-core` and `pkm-vault-fs`;
+- the `web_spike` tasks-query step and the `desktop_window` step;
+- the `query_tasks` assertions in `smoke_mcp.py` and the `pkm_tasks_query` assertions in `web_core_abi.mjs`.
+
+`pkm_web.wasm` is 528,852 bytes Brotli against the 570,000 cap.
+
+## Note version history (T17)
+
+Latest: December 12, `3434b7d`, CI gate green on all six jobs. Tests:
+- `pkm-sync` engine: `a_files_versions_list_newest_first_and_read_back`, `pending_conflict_sides_appear_as_versions`;
+- `pkm-mesh` `tests/disk.rs`: `two_synced_edits_list_as_two_mesh_versions`;
+- `pkm-vault-fs` `tests/versions.rs`: `restore_writes_the_old_bytes_as_a_new_version_and_touches_nothing_else`, `an_unsynced_vault_answers_no_history`, `history_outside_the_read_scope_is_refused`.
+
 ## Large-vault speed
 
 Latest: December 12, `0ebc638`, CI gate green on all six jobs. `crates/pkm-vault-fs/tests/large_vault_search.rs` (2,000-note temp vault) passes: a repeat search takes at most a quarter of the cold search, and an external edit or a delete is seen. Iris checked that the test fails with the cache disabled. Measurements on a 10,000-note vault are in `docs/perf/2026-12-12-large-vault.md`.

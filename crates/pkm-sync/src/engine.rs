@@ -49,6 +49,10 @@ pub trait Transport {
     async fn put_blob(&self, blob: BlobId, epoch: KeyEpoch, bytes: &[u8]) -> Result<(), SyncError>;
     async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError>;
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError>;
+    /// One file's whole retained history, oldest first by sequence (T17).
+    /// A server or transport from before this endpoint answers with a
+    /// transport error; callers fall back to the changes feed.
+    async fn file_versions(&self, file: crate::FileId) -> Result<Vec<Sequenced>, SyncError>;
 }
 
 /// The local vault. Paths are vault-relative with `/` separators. Writes
@@ -1388,6 +1392,106 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         Ok(true)
     }
 
+    /// A note's retained versions on the server (T17), newest first:
+    /// every version this file has had, heads and superseded alike, so
+    /// the absent side of a pending conflict is listed too. `revision`
+    /// is the version's plaintext hash (the one `read_note` reports);
+    /// `time` is the writing device's display clock, never ordering.
+    /// A path this device never synced has no history.
+    pub async fn list_note_versions(
+        &self,
+        path: &str,
+    ) -> Result<Vec<pkm_core::versions::NoteVersion>, SyncError> {
+        let sequenced = self.file_history(path).await?;
+        let mut out = Vec::with_capacity(sequenced.len());
+        for item in sequenced.iter().rev() {
+            let metadata = open_metadata(self.keys, self.vault, &item.version)?;
+            out.push(pkm_core::versions::NoteVersion {
+                revision: metadata.revision,
+                time: display_time(metadata.display_time_ms),
+                device: metadata.device,
+                size: metadata.size,
+            });
+        }
+        Ok(out)
+    }
+
+    /// One retained version's bytes by its listing revision (T17),
+    /// fetched through the ordinary sealed-blob path and checked
+    /// against the revision, exactly like a pulled version. A tombstone
+    /// version reads back as empty bytes.
+    pub async fn read_note_version(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, SyncError> {
+        let sequenced = self.file_history(path).await?;
+        let mut found = None;
+        for item in &sequenced {
+            let metadata = open_metadata(self.keys, self.vault, &item.version)?;
+            if metadata.revision == revision {
+                found = Some((item.clone(), metadata));
+                break;
+            }
+        }
+        let Some((item, metadata)) = found else {
+            return Err(SyncError::State(format!(
+                "{path} has no version {revision}"
+            )));
+        };
+        self.content(&item, &metadata).await
+    }
+
+    /// The file's full server history, oldest first. The dedicated
+    /// endpoint when the server offers it; otherwise the changes feed
+    /// from sequence 0, keeping this file's versions. Either way the
+    /// metadata is opened here only for listing sizes elsewhere.
+    async fn file_history(&self, path: &str) -> Result<Vec<Sequenced>, SyncError> {
+        let state = self.store.load().await?.unwrap_or_default();
+        let Some((file_id, _)) = state
+            .files
+            .iter()
+            .find(|(_, file)| file.path == path)
+            .map(|(id, file)| (*id, file.clone()))
+        else {
+            return Err(SyncError::State(format!(
+                "{path} is not synced on this device"
+            )));
+        };
+        match self.transport.file_versions(file_id).await {
+            Ok(mut versions) => {
+                versions.retain(|item| item.version.file_id == file_id);
+                versions.sort_by_key(|item| item.seq);
+                Ok(versions)
+            }
+            Err(_) => {
+                // An older server has no history endpoint; the changes
+                // feed from the beginning holds the same versions.
+                let mut out = Vec::new();
+                let mut after = 0u64;
+                loop {
+                    let page = self.transport.changes(after, None).await?;
+                    if page.rewound {
+                        return Err(SyncError::State(
+                            "the server history is no longer available".into(),
+                        ));
+                    }
+                    let last = page.versions.last().map(|item| item.seq);
+                    out.extend(
+                        page.versions
+                            .into_iter()
+                            .filter(|item| item.version.file_id == file_id),
+                    );
+                    match last {
+                        Some(seq) if page.more => after = seq,
+                        _ => break,
+                    }
+                }
+                Ok(out)
+            }
+        }
+    }
+
     /// Local changes against the synced state, one version each.
     async fn scan(
         &self,
@@ -1794,6 +1898,15 @@ mod tests {
                 seqs: push.versions.iter().map(|_| 0).collect(),
             })
         }
+        async fn file_versions(&self, file: crate::FileId) -> Result<Vec<Sequenced>, SyncError> {
+            // The fixture's history is its heads list (independent notes).
+            Ok(self
+                .heads
+                .iter()
+                .filter(|head| head.version.file_id == file)
+                .cloned()
+                .collect())
+        }
     }
 
     /// A server history of independent new notes, enough to count pulls.
@@ -2021,6 +2134,115 @@ mod tests {
         );
     }
 
+    /// T17 over a pending conflict: both sides are retained server
+    /// versions, so both appear in the listing, and the absent side's
+    /// bytes read back through its blobs.
+    #[test]
+    fn pending_conflict_sides_appear_as_versions() {
+        let key = KeyRing::single(VaultKey::generate().unwrap());
+        let vault = VaultId::random().unwrap();
+        let file = FileId::random().unwrap();
+        let base = b"budget: 10\n".to_vec();
+        let shown = b"budget: 15\n".to_vec();
+        let other = b"budget: 12\n".to_vec();
+        let mut blobs = BTreeMap::new();
+        let mut versions = Vec::new();
+        let mut parent = None;
+        for (seq, bytes) in [(1u64, &base), (2, &shown), (3, &other)] {
+            let version_id = VersionId::random().unwrap();
+            let sealed =
+                seal_content(&key, vault, file, version_id, KeyEpoch::INITIAL, bytes).unwrap();
+            let ids = sealed.iter().map(|(blob, _)| *blob).collect::<Vec<_>>();
+            for (blob, sealed) in sealed {
+                blobs.insert(blob, sealed);
+            }
+            let metadata = Metadata {
+                path: "Plan.md".into(),
+                revision: revision_of(bytes),
+                size: bytes.len() as u64,
+                device: "Phone".into(),
+                display_time_ms: 1_700_000_000_000 + seq * 1000,
+            };
+            let version = Version {
+                version_id,
+                file_id: file,
+                key_epoch: KeyEpoch::INITIAL,
+                parent,
+                group: None,
+                content: Content::Chunks { blobs: ids },
+                metadata: String::new(),
+            };
+            let version = Version {
+                metadata: seal_metadata(&key, vault, &version, &metadata).unwrap(),
+                ..version
+            };
+            parent = Some(version_id);
+            versions.push(Sequenced {
+                seq,
+                file_created: 1,
+                version,
+                source: None,
+            });
+        }
+        let transport = FakeTransport {
+            heads: versions,
+            blobs,
+        };
+        let store = MemoryState::default();
+        let mut state = SyncState::default();
+        state.files.insert(
+            file,
+            FileState {
+                path: "Plan.md".into(),
+                version: VersionId::random().unwrap(),
+                revision: revision_of(&shown),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: shown.len() as u64,
+                content: None,
+            },
+        );
+        state.conflicts.insert(
+            file,
+            PendingRecord {
+                path: "Plan.md".into(),
+                base_revision: Some(revision_of(&base)),
+                shown_revision: revision_of(&shown),
+                other_revision: revision_of(&other),
+                kind: "same_words".into(),
+                ranges: vec![(0, 0, 0)],
+                heads: Vec::new(),
+                binary: false,
+            },
+        );
+        futures_executor::block_on(store.save(&state)).unwrap();
+        let replica = CountingReplica::default();
+        let engine = Engine {
+            vault,
+            keys: &key,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let listed = futures_executor::block_on(engine.list_note_versions("Plan.md")).unwrap();
+        let revisions: Vec<&str> = listed
+            .iter()
+            .map(|version| version.revision.as_str())
+            .collect();
+        assert!(revisions.contains(&revision_of(&shown).as_str()));
+        assert!(revisions.contains(&revision_of(&other).as_str()));
+        assert!(revisions.contains(&revision_of(&base).as_str()));
+        let bytes =
+            futures_executor::block_on(engine.read_note_version("Plan.md", &revision_of(&other)))
+                .unwrap();
+        assert_eq!(bytes, other);
+    }
+
     #[test]
     fn pulling_many_versions_lists_the_replica_a_constant_number_of_times() {
         let (transport, key, vault) = network(12);
@@ -2044,5 +2266,105 @@ mod tests {
             lists <= 4,
             "a first pull of 12 notes listed the replica {lists} times"
         );
+    }
+
+    /// T17: one file's two synced versions list newest first (revision =
+    /// plaintext SHA-256, device and display time from sealed metadata),
+    /// and an older version's bytes read back through its blobs. A path
+    /// this device never synced has no history.
+    #[test]
+    fn a_files_versions_list_newest_first_and_read_back() {
+        let key = KeyRing::single(VaultKey::generate().unwrap());
+        let vault = VaultId::random().unwrap();
+        let file = FileId::random().unwrap();
+        let first = b"# Plan\nfirst\n".to_vec();
+        let second = b"# Plan\nsecond\n".to_vec();
+        let mut blobs = BTreeMap::new();
+        let mut versions = Vec::new();
+        let mut parent = None;
+        for (seq, bytes, time) in [
+            (1u64, &first, 1_700_000_000_000u64),
+            (2, &second, 1_700_000_060_000),
+        ] {
+            let version_id = VersionId::random().unwrap();
+            let sealed =
+                seal_content(&key, vault, file, version_id, KeyEpoch::INITIAL, bytes).unwrap();
+            let ids = sealed.iter().map(|(blob, _)| *blob).collect::<Vec<_>>();
+            for (blob, sealed) in sealed {
+                blobs.insert(blob, sealed);
+            }
+            let metadata = Metadata {
+                path: "Plan.md".into(),
+                revision: revision_of(bytes),
+                size: bytes.len() as u64,
+                device: "Phone".into(),
+                display_time_ms: time,
+            };
+            let version = Version {
+                version_id,
+                file_id: file,
+                key_epoch: KeyEpoch::INITIAL,
+                parent,
+                group: None,
+                content: Content::Chunks { blobs: ids },
+                metadata: String::new(),
+            };
+            let version = Version {
+                metadata: seal_metadata(&key, vault, &version, &metadata).unwrap(),
+                ..version
+            };
+            parent = Some(version_id);
+            versions.push(Sequenced {
+                seq,
+                file_created: 1,
+                version,
+                source: None,
+            });
+        }
+        let transport = FakeTransport {
+            heads: versions.clone(),
+            blobs,
+        };
+        let replica = CountingReplica::default();
+        let store = MemoryState::default();
+        let mut state = SyncState::default();
+        state.files.insert(
+            file,
+            FileState {
+                path: "Plan.md".into(),
+                version: versions[1].version.version_id,
+                revision: revision_of(&second),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: second.len() as u64,
+                content: None,
+            },
+        );
+        futures_executor::block_on(store.save(&state)).unwrap();
+        let engine = Engine {
+            vault,
+            keys: &key,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let listed = futures_executor::block_on(engine.list_note_versions("Plan.md")).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].revision, revision_of(&second));
+        assert_eq!(listed[0].device, "Phone");
+        assert_eq!(listed[0].size, second.len() as u64);
+        assert_eq!(listed[1].revision, revision_of(&first));
+        assert!(listed[0].time > listed[1].time);
+        let bytes =
+            futures_executor::block_on(engine.read_note_version("Plan.md", &revision_of(&first)))
+                .unwrap();
+        assert_eq!(bytes, first);
+        // A path this device has never synced has no history to read.
+        assert!(futures_executor::block_on(engine.list_note_versions("Other.md")).is_err());
     }
 }
