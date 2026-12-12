@@ -33,7 +33,7 @@ import {
 import { UndoStack } from "./history";
 import type { Anchor, PreviewProps } from "./preview";
 import { fenceKind } from "./fence-info";
-import SlashMenuView, { type SlashMenuState } from "./slash-menu-view";
+import SlashMenuView, { filterMentions, type SlashMenuState } from "./slash-menu-view";
 import {
   SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
 } from "./slash-menu";
@@ -76,6 +76,16 @@ type SyncOptions = { restoreByte?: number; discard?: Set<Entry>; rebased?: Set<E
 
 /** The open slash card: `from`/`to` are document positions around "/query". */
 type MenuState = SlashMenuState & { from: number; to: number };
+
+/** The `@query` just before the caret, when it starts a word. */
+function mentionQuery(before: string): { from: number; query: string } | null {
+  const at = before.lastIndexOf("@");
+  if (at < 0) return null;
+  if (at > 0 && !/[\s(]/.test(before[at - 1])) return null;
+  const query = before.slice(at + 1);
+  if (/\s/.test(query)) return null;
+  return { from: at, query };
+}
 
 /** What the React shell passes in on every render. */
 type Env = {
@@ -540,6 +550,8 @@ class NoteController {
   readonly boxes = new Set<HTMLInputElement>();
   /** The slash card, open while the caret holds a "/query". */
   menu: MenuState | null = null;
+  /** Vault notes for the @ menu; null until the first read. */
+  private mentionPaths: string[] | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   /** Promises of saves queued or running right now; a flush joins them. */
   private saveInFlight: Promise<unknown> | null = null;
@@ -3197,10 +3209,32 @@ class NoteController {
     }
     const before = sel.$from.parent.textBetween(0, sel.$from.parentOffset, "", ATOM);
     const found = slashQuery(before);
-    if (!found) {
+    const mention = found ? null : mentionQuery(before);
+    if (!found && !mention) {
       this.closeMenu();
       return;
     }
+    if (mention) {
+      if (!this.mentionPaths) {
+        this.mentionPaths = [];
+        void this.env.host.listPaths().then((paths) => {
+          this.mentionPaths = paths.filter((path) => /\.md$/i.test(path));
+          if (this.menu?.kind === "mentions") this.menu = { ...this.menu, paths: this.mentionPaths };
+          this.env.changed();
+        }, () => { /* leave the menu empty */ });
+      }
+      const from = sel.from - before.length + mention.from;
+      const coords = this.editor.view.coordsAtPos(sel.from);
+      const previous = this.menu;
+      const same = previous?.kind === "mentions" && previous.from === from && previous.query === mention.query;
+      this.menu = {
+        kind: "mentions", paths: this.mentionPaths, from, to: sel.from, query: mention.query,
+        selected: same ? previous.selected : 0, x: coords.left, y: coords.bottom + 6,
+      };
+      this.env.changed();
+      return;
+    }
+    if (!found) { this.closeMenu(); return; }
     const from = sel.from - before.length + found.from;
     const coords = this.editor.view.coordsAtPos(sel.from);
     const x = coords.left;
@@ -3230,7 +3264,8 @@ class NoteController {
     if (!menu) return false;
     const length = menu.kind === "items" ? filterItems(menu.query).length
       : menu.kind === "templates" ? (menu.templates ?? []).length
-      : filterLanguages(menu.query).length;
+      : menu.kind === "mentions" ? filterMentions(menu.paths ?? [], menu.query).length
+        : filterLanguages(menu.query).length;
     if (length > 0) {
       this.menu = { ...menu, selected: moveIndex(menu.selected, delta, length) };
       this.env.changed();
@@ -3280,6 +3315,18 @@ class NoteController {
       const code = SLASH_ITEMS.find((candidate) => candidate.id === "code");
       if (language && code) this.insertMarkdown(insertFor(code, language));
       else this.closeMenu();
+      return true;
+    }
+    if (menu.kind === "mentions") {
+      const path = filterMentions(menu.paths ?? [], menu.query)[menu.selected];
+      this.menu = null;
+      if (!path) { this.env.changed(); return true; }
+      const label = path.replace(/\.md$/i, "");
+      let tr = state.tr.insertText(`[[${label}]]`, menu.from, menu.to);
+      const at = tr.mapping.map(menu.to);
+      tr = tr.setSelection(Selection.near(tr.doc.resolve(at)));
+      this.editor.view.dispatch(tr);
+      void this.flush();
       return true;
     }
     const item = filterItems(menu.query)[menu.selected];
@@ -3400,6 +3447,42 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
 }
 
 /** The note editor: the Tiptap document, its writes, and the parts shared with the read-only views. */
+/** A quiet 2 px caret that glides between positions instead of blinking harshly. */
+function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<HTMLDivElement | null> }) {
+  const [at, setAt] = useState<{ left: number; top: number; height: number } | null>(null);
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const view = editor.view;
+      const box = root.current?.getBoundingClientRect();
+      if (!box || !view.hasFocus() || !editor.state.selection.empty) { setAt(null); return; }
+      const coords = view.coordsAtPos(editor.state.selection.head);
+      setAt({ left: coords.left - box.left, top: coords.top - box.top, height: Math.max(1, coords.bottom - coords.top) });
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+    editor.on("selectionUpdate", schedule);
+    editor.on("transaction", schedule);
+    editor.on("focus", schedule);
+    editor.on("blur", schedule);
+    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("resize", schedule);
+    schedule();
+    return () => {
+      cancelAnimationFrame(frame);
+      editor.off("selectionUpdate", schedule);
+      editor.off("transaction", schedule);
+      editor.off("focus", schedule);
+      editor.off("blur", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [editor, root]);
+  if (!at) return null;
+  return <span className="smooth-caret" aria-hidden="true"
+    style={{ transform: `translate(${at.left}px, ${at.top}px)`, height: at.height }} />;
+}
+
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
   const phone = useIsMobile();
@@ -3732,6 +3815,7 @@ export default function RichEditor(props: PreviewProps) {
   </form>;
   const formatting = canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
     insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
+    suggest={host.listPaths ? () => host.listPaths() : undefined}
     current={controller.currentBlockKind()} active={controller.marksAtSelection()} canUndo={controller.canUndo()} canRedo={controller.canRedo()}
     undo={() => controller.undo()} redo={() => controller.redo()} clearMarks={() => controller.clearMarks()}
     openBlockMenu={() => controller.openBlockMenu()}
@@ -3749,7 +3833,11 @@ export default function RichEditor(props: PreviewProps) {
   return (
     <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}
       onDragOver={(event) => {
-        if (!draggedBlock.current || !(event.target instanceof globalThis.Node)) return;
+        if (!draggedBlock.current) {
+          if (event.dataTransfer.types.includes("application/x-frostflake-path")) event.preventDefault();
+          return;
+        }
+        if (!(event.target instanceof globalThis.Node)) return;
         const target = blocks.find(({ element }) => element.contains(event.target as globalThis.Node));
         if (!target || target.unit === draggedBlock.current) return;
         event.preventDefault();
@@ -3761,7 +3849,15 @@ export default function RichEditor(props: PreviewProps) {
         const unit = draggedBlock.current;
         draggedBlock.current = null;
         setBlockDropAt(null);
-        if (!unit || !(event.target instanceof globalThis.Node)) return;
+        if (!unit) {
+          const path = event.dataTransfer.getData("application/x-frostflake-path");
+          if (path) {
+            event.preventDefault();
+            controller.insertFormatted(`![[${path}]]`, true);
+          }
+          return;
+        }
+        if (!(event.target instanceof globalThis.Node)) return;
         const target = blocks.find(({ element }) => element.contains(event.target as globalThis.Node));
         if (!target || target.unit === unit) return;
         event.preventDefault();
@@ -3805,6 +3901,7 @@ export default function RichEditor(props: PreviewProps) {
       {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null) : propertyCard}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
+        <SmoothCaret editor={controller.editor} root={root} />
       </ViewContext.Provider>
       {canWrite && blocks.map(({ element, unit, source }, index) => {
         const active = draftBlock?.element === element;

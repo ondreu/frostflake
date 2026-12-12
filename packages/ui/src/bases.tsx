@@ -187,6 +187,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const grouped = result.groups.length > 1 || result.groups.some((group) => group.key !== null);
   const layout = result.views[result.view]?.type;
   const nameIndex = result.columns.findIndex((column) => column.id === "file.name" || column.id === "file.basename");
+  const statusIndex = result.columns.findIndex((column) => columnProperty(column.id) === "status" || column.name.toLowerCase() === "status");
 
   /** The row's title: opens Markdown notes and bases; other files show their name. */
   function title(row: { path: string; cells: Json[] }) {
@@ -352,7 +353,44 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           {result.total === 0 && <p className="instruction">No notes match this view.</p>}
         </div>
       )}
-      {layout !== "list" && layout !== "cards" && <div className="base-scroll">
+      {layout === "board" && (
+        <div className="base-scroll">
+          {statusIndex < 0 ? <p className="instruction">{t("bases.boardNeedsStatus", "Add a Status property to use the Board layout.")}</p>
+            : <div className="base-board">
+              {Array.from(result.groups.flatMap((group) => group.rows).reduce((columns, row) => {
+                const key = String(row.cells[statusIndex] ?? "None");
+                const list = columns.get(key) ?? [];
+                list.push(row);
+                columns.set(key, list);
+                return columns;
+              }, new Map<string, typeof result.groups[number]["rows"]>())).map(([key, rows]) => (
+                <section key={key} className="base-board-col" aria-label={key}
+                  onDragOver={(event) => { if (canWrite && event.dataTransfer.types.includes("application/x-frostflake-base-row")) event.preventDefault(); }}
+                  onDrop={(event) => {
+                    const path = event.dataTransfer.getData("application/x-frostflake-base-row");
+                    if (!path || !canWrite || statusIndex < 0) return;
+                    event.preventDefault();
+                    void commit(path, result.columns[statusIndex].id, key === "None" ? null : key);
+                  }}>
+                  <h3>{key}<span className="base-group-count">{rows.length}</span></h3>
+                  {rows.map((row) => (
+                    <article key={row.path} className="base-card" data-path={row.path} draggable={canWrite}
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("application/x-frostflake-base-row", row.path);
+                      }}>
+                      {title(row)}
+                      <dl>{shown(row).map(({ column, index }) => (
+                        <div key={column.id}><dt>{column.name}</dt><dd>{value(row, index)}</dd></div>
+                      ))}</dl>
+                    </article>
+                  ))}
+                </section>
+              ))}
+            </div>}
+        </div>
+      )}
+      {layout !== "list" && layout !== "cards" && layout !== "board" && <div className="base-scroll">
         <table className="base-grid">
           <thead>
             <tr>{result.columns.map((column) => <th key={column.id} scope="col" title={column.id}>{column.name}</th>)}</tr>
