@@ -23,8 +23,10 @@ Ship two paths behind one settings screen, "AI access":
    bundle for Claude Desktop (double-click install), and one-click
    writes (with preview and backup) to the well-known config files
    of Claude Code, Cursor and generic MCP clients; a copyable
-   snippet remains for advanced users. Read-only by default,
-   folder-scoped, revocable from Frostflake.
+   snippet remains for advanced users. Folder-scoped, revocable
+   from Frostflake; AI write access follows one setting with three
+   modes (read-only / confirm-before-apply as the default for every
+   AI function / undo-instead-of-confirm) — see §7.0.
 2. **Cloud clients (after the relay).** claude.ai and ChatGPT cannot
    reach a local process; they need a public HTTPS MCP URL. The MCP
    endpoint — and its OAuth authorization server — run **on the
@@ -34,8 +36,9 @@ Ship two paths behind one settings screen, "AI access":
    its own certificate, so the relay forwards encrypted bytes only
    and never sees tool calls or note content. Consent is served by
    the device AS in the cloud MVP (§7.1) with plain-language scopes
-   (read by default, folders, write with step-up consent and the
-   server-enforced batch preview). When the device is offline the
+   and folders; every AI write is governed by the three-mode setting
+   of §7.0, whose **default (confirm before apply)** applies to local
+   and cloud connectors, the in-app chat, and remote agents alike. When the device is offline the
    connector simply fails to connect; nothing is queued and no
    plaintext is cached anywhere else. Connector name:
    "Frostflake – <device name>".
@@ -51,8 +54,9 @@ Goals:
 - One click (or one confirm) from Frostflake settings to a working
   connection in Claude Desktop, Claude Code, Cursor, claude.ai and
   ChatGPT — the "Capacities-like" experience the user asked for.
-- Read-only, folder-scoped access by default; writes only with the
-  existing batch preview flow.
+- Folder-scoped access always; AI writes governed by the single
+  three-mode setting (§7.0): read-only / confirm-before-apply
+  (default for every AI function) / undo-instead-of-confirm.
 - Plain-language consent, per-client revocation, and an audit trail.
 - Self-hosting stays open: an advanced user can run the same device
   endpoint behind their own domain/reverse proxy or IdP.
@@ -225,8 +229,9 @@ the whole problem §6 solves.
 ## 5. Path 1 — Local clients (ship first)
 
 One settings panel, "AI access → this computer", listing detected
-clients with Connect/Disconnect each. All entries are read-only and
-folder-scoped by default; write access is a separate, later toggle.
+clients with Connect/Disconnect each. All entries are folder-scoped;
+AI write access follows the three-mode setting per connector (§7.0),
+whose default is confirm-before-apply.
 
 ### 5.1 Claude Desktop: generated `.mcpb` bundle
 
@@ -287,7 +292,9 @@ user installed it separately. No code is written by this doc.
   the same panel as "existing token clients" with revoke.
 
 Deliverable of phase 1: a user on any OS reaches a working,
-read-only Frostflake MCP in their local AI client in minutes,
+read-only Frostflake MCP in their local AI client in minutes — with
+the §7.0 default, even an agent that tries to write only ever
+produces a preview the user must confirm.
 installable and removable entirely from Frostflake settings.
 
 ## 6. Path 2 — Cloud clients via the relay
@@ -405,9 +412,11 @@ dot-folders when browsing a vault path, so a note-style tool over
 `.frostflake/chats/` would be invisible to exactly the clients the
 user connects. Dedicated tools keep chats out of the note tool
 surface while staying inside the same scope/audit model:
-`list/read` ride on `mcp:read`; `append_chat_reply` on `mcp:write`
-with the server's audit entry (appending a reply is a write to a
-chat transcript, not a silent note edit, and is logged as such).
+`list/read` ride on `mcp:read`; `append_chat_reply` follows the
+connector's three-mode write setting (§7.0) — in the default mode
+appending an AI reply is a previewed write the user confirms, in
+read-only mode the tool is absent, in undo mode it applies at once
+with one-click undo. Chat writes are audited like note writes.
 
 **Optional agent node on the sync server.** The sync-server binary
 can optionally act as an agent node: an opt-in step in its setup
@@ -516,7 +525,78 @@ meter, or add accounts to the relay.
 
 ## 7. OAuth design (device AS)
 
-Endpoints (issuer = `https://<handle>.relay.frostflake.dev`):
+### 7.0 AI write access: one setting, three modes (decision 7, updated 2026-12-12)
+
+AI write access is **one setting with three modes**, applied per
+connector (MCP clients, cloud connectors, remote agents) and also
+used by the in-app chat. It replaces any earlier "read-only by
+default with step-up write" wording: **confirm-before-apply is the
+default for every AI function** — local MCP connectors, cloud MCP
+connectors, in-app chat, remote agents.
+
+| Mode | Behaviour |
+|---|---|
+| **1. Read-only** | Write tools are not offered at all (`edit_note`/`apply_batch` absent, as today for read-only clients [§3]); chat reply-append is likewise unavailable to that connector. The AI can search/read within its folders. |
+| **2. Confirm before apply (DEFAULT)** | Every write is shown as a preview — the server-enforced batch preview (§3) — and applied **only after the user confirms**. The agent holds no power to apply silently; a write token alone never applies a batch. |
+| **3. Undo instead of confirm** | Writes apply at once; each applied write is listed (audit log / version history) with **one-click undo** (§7.0 undo guarantees). For users who trust a connector and hate friction — per connector, never global-default. |
+
+**Where the user changes it.** Settings → AI access → per-connector
+row: a three-way segmented control (Read-only · Confirm · Undo)
+next to the folder picker and Revoke, effective immediately, no
+reconnect needed by the client. A **global default** sits at the top
+of the same panel ("New AI connections start as: …") and seeds every
+new connector, the in-app chat profile and remote-agent profiles;
+it ships as *Confirm before apply*. Per-connector overrides keys off
+the connector, and undo-mode is additionally flagged in settings
+with its own plain-language warning ("This connector can change
+notes immediately; it relies on undo, not on your approval.").
+
+**How confirmation reaches the user (cloud client writes while the
+user is on another device).** The write first becomes a pending
+preview on the *serving device* (the one that terminates TLS,
+§6.2). That device:
+
+1. Publishes a ciphertext confirmation card through sync (pending
+   preview id, connector name, target notes, diff summary — no note
+   bodies beyond the diff, still E2E) to all the user's devices.
+2. Shows a live notification with Confirm / Reject on every online
+   device; the first answer wins, the card resolves everywhere.
+3. Returns to the waiting AI client, in the tool result, a clear
+   structured outcome: `{"status": "waiting_for_confirmation",
+   "preview_id": "…", "message": "The user must confirm this change
+   in Frostflake. It has not been applied."}` — the agent can say
+   exactly that to the user in chat, then either stop or (if the
+   client supports querying) poll the preview status; it never
+   receives a silent success.
+4. **Expires** unconfirmed previews after a bounded window
+   (proposal: 24 h, shown in the card): an expired preview is
+   discarded, marked expired in the audit log, and a later client
+   query answers `expired` — never applied late by accident.
+
+If the user is on the serving device itself, the same card appears
+inline (in-app chat) or as a notification (MCP clients). If no
+device is online to confirm, the preview simply expires (point 4) —
+nothing queues beyond the pending card, and nothing is applied
+behind the user's back.
+
+**Undo guarantees (mode 3).** Undo is a restore, not a guess:
+
+- **Byte-exact.** Undo restores the exact previous version bytes of
+  every note the write touched (from version history / audit
+  record), verified by hash on restore — the note returns to its
+  precise pre-write contents, not a semantic merge.
+- **Refused, never silent, on conflict.** If the note changed since
+  the write (user edit, another connector, sync), undo is refused
+  with a clear message naming the note and what changed since; the
+  user then chooses manually (keep current, restore anyway as a new
+  version, or diff). No silent overwrite, no silent partial undo.
+- **Audited both ways.** Applied write and undo are separate audit
+  entries linked by id; the settings history shows
+  "applied → undone" state per write, so undo is itself reviewable.
+- Undo restores notes only; it cannot un-read what the AI already
+  saw (same honesty rule as revocation, §8).
+
+### 7.1 OAuth endpoints
 
 - `GET /.well-known/oauth-protected-resource` (RFC 9728 [^12][^15])
   and the path-suffixed variant; 401 `WWW-Authenticate` carries
@@ -544,13 +624,16 @@ Endpoints (issuer = `https://<handle>.relay.frostflake.dev`):
   logout/revoke.
 - Scopes (plain-language in consent, machine names in tokens):
   - `mcp:read` — search/read notes in chosen folders. **Default.**
-  - `mcp:write` — create/edit via the existing batch-preview flow
-    (server-enforced preview; a write token alone never applies a
-    batch silently). Available from cloud launch (decision 7) but
-    only via step-up: if a client asks mid-session, the 2025-11-25
-    incremental-scope-consent mechanism
-    (`WWW-Authenticate` insufficient_scope [^12]) re-prompts in
-    Frostflake before any write-scope token exists.
+  - `mcp:write` — create/edit via the existing batch-preview flow.
+    The token carries the permission; *how* a write lands is the
+    three-mode setting of §7.0, not the scope string: in the
+    default mode every write is shown as a server-enforced preview
+    and applied only after the user confirms; read-only mode
+    removes the write tools entirely; undo mode applies at once
+    with one-click undo. Changing mode is a settings act (§7.0),
+    never a token request — a client asking for more gets the
+    incremental-scope-consent flow [^12] pointing at that setting,
+    not a silent upgrade.
   - Folder restriction is *not* a scope string; it is bound to the
     grant on the device (as today [§3]) and enforced by `pkm-mcp`
     on every call regardless of token scopes.
@@ -559,7 +642,7 @@ Endpoints (issuer = `https://<handle>.relay.frostflake.dev`):
   refresh family dies with it. Settings shows "Connected AI apps"
   with revoke per client and revoke-all.
 
-### 7.1 Consent screen
+### 7.2 Consent screen
 
 **Cloud MVP (decision 6):** consent is a web page **served by the
 device AS itself**, under the device's own TLS name
@@ -589,16 +672,19 @@ Connect <Client name from its metadata> to Frostflake – <device name>?
 
 This app will be able to:
   • Read and search notes in: Projects, Journal      [mcp:read]
-  • (off by default) Create/edit drafts via preview  [mcp:write]
+  • Write, per your "AI write access" setting          [mcp:write]
+    (default: every change waits for your confirmation)
 
 The AI provider will receive the content of notes the
-assistant reads. Access lasts until you revoke it.
+assistant reads. Changes wait for your confirmation unless
+you chose "undo instead of confirm" for this connector.
+Access lasts until you revoke it.
 Tokens expire; the app can reconnect while this device is online.
 
-[ Allow read-only ]   [ Allow read + write ]   [ Deny ]
+[ Allow ]   [ Deny ]
 ```
 
-### 7.2 When the device is offline
+### 7.3 When the device is offline
 
 Cloud connectors will show connection errors and tool timeouts;
 that is the honest behaviour. Frostflake settings say so up front:
@@ -613,15 +699,15 @@ Threats and where they are handled:
 
 | Threat | Handling |
 |---|---|
-| AI provider (or anyone who compromises it) reads whatever the agent fetches | Intrinsic to MCP: disclosed in consent (§7.1, §8 copy); scoped folders + read-only default limit blast radius |
-| Prompt injection via a malicious note → agent calls write tools | Write scope off unless granted; batch preview is server-side (§3); per-call audit |
+| AI provider (or anyone who compromises it) reads whatever the agent fetches | Intrinsic to MCP: disclosed in consent (§7.2, §8 copy); folder scopes + confirm-before-apply default (§7.0) limit blast radius |
+| Prompt injection via a malicious note → agent calls write tools | Default mode turns every such write into a preview the user must confirm (§7.0); read-only mode removes write tools; undo mode is audited and byte-exactly reversible unless the note changed since (then undo refuses loudly) |
 | Over-broad grant (whole vault by accident) | Folder picker in Frostflake, never default-all; scopes bound to grant on device |
 | Token theft at the AI provider | Short-lived, audience-bound (`aud` = this device's `/mcp`) tokens [^16]; rotation; revoke-all in settings |
 | Rogue OAuth client self-registers (DCR) | Registration ≠ authorization; consent required; pending queue + rate limit (§6.2) |
 | Open redirector via sloppy redirect policy | Exact-match against CIMD/DCR-registered URIs [^18][^20]; host-pattern allowlist only at registration |
 | DNS rebinding / browser drive-by against loopback/LAN endpoint | Existing Host allowlist 421 + Origin 403 (§3), kept in relay mode |
 | Relay operator / network observer | TLS pass-through (§6.2/§6.7): sees SNI handle, IPs, timing, sizes — not content or tokens |
-| Malicious "Frostflake" consent page | Device AS serves consent under the device's own certificate name (§7.1); never ask for vault password on a web page; verify the handle shown in settings/native consent |
+| Malicious "Frostflake" consent page | Device AS serves consent under the device's own certificate name (§7.2); never ask for vault password on a web page; verify the handle shown in settings/native consent |
 | Agent node on sync server (§6.6) | Opt-in setup step with explicit what/why/what-it-does copy; that machine holds plaintext by design; hosted default never runs it |
 
 Required copy (consent + settings, verbatim intent):
@@ -647,8 +733,9 @@ Frostflake settings → "AI access" contains, in one place:
 - Cloud connectors (§6–7): "Frostflake – <device name>"
   handle/URL with copy button and the one-sentence relay tooltip
   (§6.7); automatic relay, no account (decisions 3, 10);
-  per-client rows (name, scopes+folders, granted at, last used,
-  token expiry), Revoke / Revoke all, pending-consent queue.
+  per-client rows (name, scopes+folders, write mode §7.0, granted
+  at, last used, token expiry), Revoke / Revoke all,
+  pending-consent queue, pending write confirmations (§7.0).
 - Existing token clients from §3 (loopback HTTP) — same rows, same
   revoke.
 - Audit log viewer (from `PKM_AUDIT_LOG`): who called what tool,
@@ -670,9 +757,9 @@ Frostflake settings → "AI access" contains, in one place:
   device AS (the only AS, decision 1); web consent on the device AS
   (decision 6); tested against claude.ai custom connector [^24]
   and ChatGPT custom MCP server [^25] incl. both ChatGPT redirect
-  forms [^23]. Cloud is **read-only by default**; `mcp:write` is
-  available from the start via step-up consent + server-enforced
-  batch preview (decision 7).
+  forms [^23]. All three write modes (§7.0) ship with cloud:
+  confirm-before-apply is the default everywhere; undo mode is
+  per-connector opt-in.
 - **Phase 3 — polish and presence.** Native in-app consent
   everywhere (retire web consent); per-tool hints; directory/
   marketplace listings — Cursor marketplace, Claude plugin
@@ -695,12 +782,18 @@ Frostflake settings → "AI access" contains, in one place:
    available for advanced users (§5.2).
 6. **Cloud MVP consent: web page served by the device AS**;
    native in-app consent later (decision 6, §7.1).
-7. **Cloud read-only by default; write available** via step-up
-   consent and the server-enforced batch preview from the start
-   (§7).
+7. **AI write access: one setting, three modes** (updated
+   2026-12-12; supersedes the earlier "read-only default with
+   step-up write"): (1) read-only, (2) confirm before apply —
+   **the default for every AI function** (local/cloud MCP
+   connectors, in-app chat, remote agents), (3) undo instead of
+   confirm. Per connector in AI access settings, plus a global
+   default; pending confirmations reach the user on any device
+   via sync notifications and expire; undo is byte-exact or
+   refused with a clear message (§7.0).
 8. **1 h access tokens, rotating refresh** — accepted (§7).
 9. **Directory/marketplace listings: phase 3** (§10).
-10. **Connector name: "Frostflake – <device name>"** (§1, §7.1,
+10. **Connector name: "Frostflake – <device name>"** (§1, §7.2,
     §9).
 
 ## 12. References
