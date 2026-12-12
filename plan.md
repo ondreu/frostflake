@@ -781,3 +781,11 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - The folder syncs like `.frostflake/chats/`. MCP reaches it through dedicated home tools, because generic tools refuse hidden folders.
   - The rest of the artifacts proposal (state inside the artifact, prebuilt cards, "Add card with AI", read/act bridges under named permissions) is accepted.
 - December 12, 2026, afternoon: the user switched Iris's main model in Hermes and asked to slow down: no opencode subagents (the dispatcher and the workers are retired) and about 5 Iris tasks at a time. AGENTS.md is updated. `docs/design/artifacts.md` was updated with the decisions and the home-page design (`claude/artifacts-design-2`, docs only). Five home-page questions are open: action confirmation, home on a read-only external vault, where home shows, seed cards, sharing cards.
+- December 12, 2026, user decisions on the home page:
+  - **Name:** the home page is called **Hearth**. Its default look is a calm, subtle fireplace-like atmosphere and background.
+  - **Card actions:** they apply on the click, with undo. There is also a card that displays a chosen note.
+  - **External vault before editing is confirmed:** cards run session-only and write nothing.
+  - **Where it shows:** a setting that defaults to the start screen.
+  - **New vault seed:** Today's tasks, Recent notes and Quick capture, plus a quick access bar (it can be the same as today's).
+  - **Sharing:** cards sync with the vault. Sharing a card with another vault and publicly should also be possible (export as a self-contained artifact file; a public share path is to be designed with the relay and the sync server).
+- December 12, 2026: the user asked to wrap up UI work and release a new nightly build to test the V9 UI. The plan is to release once the fresh-note fix (gate `claude/gate-fn` 43cc5a4) fast-forwards main with all 6 jobs green; then dispatch `nightly.yml`.
