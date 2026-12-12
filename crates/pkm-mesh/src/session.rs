@@ -292,25 +292,6 @@ pub struct Outcome {
 /// a snapshot is applied and saved, then the next round is read. Returns
 /// the peer frontier and the round's entries (already frontier-checked;
 /// the caller still applies them with `receive`).
-/// Sends a full-state snapshot (bug B2) in the same bounded chunks as
-/// history rounds: one giant message would stall or overflow the
-/// connection and lose the whole transfer on a drop.
-fn send_snapshot(conn: &mut dyn Conn, snap: &[Entry]) -> Result<(), SessionError> {
-    let mut cursor = 0usize;
-    loop {
-        let (chunk, next) = chunk_from(snap, cursor);
-        cursor = next;
-        conn.send(&history_message(None, chunk))?;
-        if cursor >= snap.len() {
-            break;
-        }
-    }
-    if snap.is_empty() {
-        conn.send(&history_message(None, &[]))?;
-    }
-    Ok(())
-}
-
 fn recv_round(
     device: &mut Device,
     save: &mut dyn Save,
