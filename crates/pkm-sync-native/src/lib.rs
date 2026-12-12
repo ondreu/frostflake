@@ -270,6 +270,16 @@ fn hex_name(name: &str) -> Result<&str, SyncError> {
 }
 
 impl FileStateStore {
+    /// Another handle on the same state root, without taking the owner
+    /// lock (the running service owns it). Used by the service's
+    /// conflict list/resolve calls, which another service thread gates.
+    pub fn clone_for_service(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            _owner: None,
+        }
+    }
+
     /// Opens a private directory (mode 0700 on Unix), creating it.
     pub fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
         let root = root.into();

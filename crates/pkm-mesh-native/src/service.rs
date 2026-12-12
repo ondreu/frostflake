@@ -69,10 +69,14 @@ pub struct MeshStatus {
     pub next_round_at: Option<u64>,
     /// Paths the mesh wrote to the vault folder, newest last, with when.
     pub recent_writes: Vec<(u64, String)>,
+    /// Pending-conflict records at snapshot time (path, shown bytes and the
+    /// other side are read from the replica; the list is just paths here).
+    pub pending_conflicts: Vec<String>,
 }
 
 impl MeshStatus {
-    /// Conflict copies among the recent writes, newest last.
+    /// Legacy conflict copies never written any more; kept for source
+    /// compatibility with older callers (always empty reports).
     pub fn recent_conflict_copies(&self) -> impl Iterator<Item = &(u64, String)> {
         self.recent_writes
             .iter()
@@ -144,6 +148,7 @@ impl MeshService {
             last_round: None,
             next_round_at: None,
             recent_writes: Vec::new(),
+            pending_conflicts: Vec::new(),
         };
         let service = Arc::new(Self {
             vault_id: state.device.roster.create_op().id().hex(),
@@ -167,7 +172,18 @@ impl MeshService {
                 if accepting.stopped() {
                     break;
                 }
-                accepting.session(stream, false);
+                // One thread per connection: a long incoming session must
+                // not block the handshakes queued behind it (that head-of-
+                // line stall, with sessions holding the state while large
+                // histories transfer, starved every dialer — bug B1).
+                // Sessions still serialize on the state lock inside
+                // `running::session`; finished handles are swept here so
+                // `stop` joins only what is live.
+                let service = Arc::clone(&accepting);
+                let handle = std::thread::spawn(move || service.session(stream, false));
+                let mut threads = lock(&accepting.threads);
+                threads.retain(|handle| !handle.is_finished());
+                threads.push(handle);
             }
         });
         lock(&service.threads).push(accept);
@@ -230,10 +246,90 @@ impl MeshService {
     fn refresh(&self, state: &MeshState) {
         let devices = state.devices();
         let discovered = lock(&self.heard).iter().cloned().collect();
+        let pending: Vec<String> = state
+            .device
+            .replica
+            .pending_conflicts()
+            .into_iter()
+            .map(|record| record.path)
+            .collect();
         let mut snapshot = lock(&self.snapshot);
         snapshot.as_of = contacts::now();
         snapshot.devices = devices;
         snapshot.discovered = discovered;
+        snapshot.pending_conflicts = pending;
+    }
+
+    /// The pending-conflict records held by this device, fresh from the
+    /// replica (waits for a session in progress on the state lock).
+    pub fn pending_conflicts(&self) -> Vec<pkm_core::merge::PendingConflict> {
+        let state = lock(&self.state);
+        state.device.replica.pending_conflicts()
+    }
+
+    /// Answers a pending mesh conflict: appends the chosen side as a new
+    /// version (for keep-shown/other/both alike; the shown side stays the
+    /// parent in history), makes it durable, and wakes a round so the
+    /// vault folder shows it. Returns whether a conflict pended.
+    pub fn resolve_pending(
+        &self,
+        path: &str,
+        choice: pkm_core::merge::ConflictChoice,
+    ) -> Result<bool, String> {
+        let mut state = lock(&self.state);
+        let done = state.device.replica.resolve_pending(path, choice);
+        if done {
+            state.flush().map_err(|error| error.to_string())?;
+        }
+        drop(state);
+        if done {
+            self.round_soon();
+        }
+        Ok(done)
+    }
+
+    /// A note's retained mesh versions (T17), newest first. The writing
+    /// device's roster name replaces the author label the replica
+    /// reports; a removed or unknown author's label is kept as is.
+    pub fn note_versions(
+        &self,
+        path: &str,
+    ) -> Result<Vec<pkm_core::versions::NoteVersion>, pkm_vault_fs::HistoryError> {
+        let state = lock(&self.state);
+        let mut versions = state.device.replica.note_versions(path);
+        if versions.is_empty() {
+            return Err(pkm_vault_fs::HistoryError::NoHistory);
+        }
+        let named = state.device.roster.named();
+        for version in &mut versions {
+            // The replica reports the author label (device hex, plus an
+            // incarnation suffix); the roster names the device key.
+            let key_hex = version
+                .device
+                .split(" (incarnation ")
+                .next()
+                .unwrap_or(&version.device);
+            if let Some(member) = pkm_mesh::MemberKey::from_hex(key_hex)
+                && let Some(name) = named.get(&member)
+            {
+                version.device = name.clone();
+            }
+        }
+        Ok(versions)
+    }
+
+    /// One retained mesh version's bytes by its listing revision (T17).
+    pub fn read_note_version(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, pkm_vault_fs::HistoryError> {
+        let state = lock(&self.state);
+        state
+            .device
+            .replica
+            .read_note_version(path, revision)
+            .ok_or(pkm_vault_fs::HistoryError::NotFound)
     }
 
     fn stopped(&self) -> bool {

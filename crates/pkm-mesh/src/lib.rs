@@ -15,8 +15,9 @@
 //! whatever order the entries arrived in. For each path, the versions that
 //! no later version replaces (its heads) are merged with the three-way
 //! merge when they share one common ancestor and the merge is clean;
-//! otherwise the head with the lowest version ID keeps the path and each
-//! other head is shown as a conflict copy named after its version ID.
+//! otherwise the head with the lowest version ID keeps the path, and the
+//! conflict pends as a [`PendingConflict`] record (both versions in
+//! history; no copy file is ever shown).
 //!
 //! Decisions recorded in `docs/p2p.md`:
 //! - A path is a file's identity. A rename is a delete and a create, so an
@@ -46,7 +47,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 6;
+pub const MERGE_ALGORITHM: u16 = 7;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -86,17 +87,30 @@ pub struct Author {
     pub incarnation: u32,
 }
 
-/// A file at a path: its new content, or its deletion.
+/// A file at a path: its new content, or its deletion. Content is shared
+/// (`Arc`) between the logs and the version index, and across snapshot
+/// clones: at history scale the bytes dominate memory, and copying them
+/// per clone OOM-killed devices (bug B1 follow-up; the remaining
+/// whole-log residency is B2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     pub path: String,
     /// The heads it replaces, sorted.
     pub parents: Vec<VersionId>,
     /// `None` for a deletion.
-    pub content: Option<Vec<u8>>,
+    pub content: Option<std::sync::Arc<[u8]>>,
 }
 
 impl Version {
+    /// A version from owned bytes (the usual construction).
+    pub fn new(path: String, parents: Vec<VersionId>, content: Option<Vec<u8>>) -> Self {
+        Self {
+            path,
+            parents,
+            content: content.map(std::sync::Arc::from),
+        }
+    }
+
     pub fn id(&self) -> VersionId {
         let mut hasher = Sha256::new();
         hasher.update(b"pkm-mesh version 1\0");
@@ -109,7 +123,7 @@ impl Version {
         match &self.content {
             Some(content) => {
                 hasher.update([1]);
-                hasher.update(Sha256::digest(content));
+                hasher.update(Sha256::digest(content.as_ref()));
             }
             None => hasher.update([0]),
         }
@@ -178,11 +192,8 @@ pub enum SyncError {
     BadSignature { author: Author, seq: u64 },
 }
 
-/// Conflict copy paths, each with the version it shows and its note's path.
-type Copies = BTreeMap<String, (VersionId, String)>;
-
 /// A path's shown spelling, its bytes, and the heads shown as copies.
-type Resolved = (String, Vec<u8>, Vec<VersionId>);
+type Resolved = (String, Vec<u8>);
 
 /// One device's copy of the vault history and the files it shows.
 #[derive(Clone, Debug)]
@@ -514,6 +525,122 @@ impl Replica {
         self.logs.keys()
     }
 
+    /// A note's retained versions (T17), newest first.
+    ///
+    /// This is the one place history retention is read: log compaction
+    /// (bug B2, `docs/bugs/2026-12-11-sync.md`) decides which versions a
+    /// device keeps, and version history then shows exactly what is
+    /// retained — a compacted-away version disappears from this list
+    /// rather than breaking anything. Both heads of a pending conflict
+    /// are versions here, like every other retained version. Hidden
+    /// versions (written by a removed device after its cutoff) are left
+    /// out, as they are from the view. A deletion is a version with no
+    /// bytes: it lists with the size of the bytes it deleted, and reads
+    /// back as empty; restoring it is the caller's ordinary edit of the
+    /// empty content. Mesh entries carry no clock, so `time` is empty;
+    /// `device` is the writing author's incarnation label, which hosts
+    /// may replace with the roster name.
+    ///
+    /// Order is topological: a version always follows the versions that
+    /// descend from it, so the listing is the same on every device
+    /// holding the same history. Ties follow version-ID order.
+    pub fn note_versions(&self, path: &str) -> Vec<pkm_core::versions::NoteVersion> {
+        let Some(ids) = self.by_path.get(&path_key(path)) else {
+            return Vec::new();
+        };
+        let visible: Vec<VersionId> = ids.iter().copied().filter(|id| !self.hidden(*id)).collect();
+        let set: BTreeSet<VersionId> = visible.iter().copied().collect();
+        // Kahn's algorithm over the path's versions, children first:
+        // repeatedly take the versions nothing unlisted replaces, lowest
+        // version ID first, so the order is deterministic everywhere.
+        let mut replaced: BTreeSet<VersionId> = BTreeSet::new();
+        for id in &visible {
+            for parent in &self.versions[id].parents {
+                if set.contains(parent) {
+                    replaced.insert(*parent);
+                }
+            }
+        }
+        let mut ready: BTreeSet<VersionId> = set.difference(&replaced).copied().collect();
+        let mut listed: BTreeSet<VersionId> = BTreeSet::new();
+        let mut order = Vec::with_capacity(visible.len());
+        while let Some(&id) = ready.iter().next() {
+            ready.remove(&id);
+            if !listed.insert(id) {
+                continue;
+            }
+            order.push(id);
+            for parent in &self.versions[&id].parents {
+                if set.contains(parent)
+                    && !listed.contains(parent)
+                    && !visible.iter().any(|child| {
+                        child != parent
+                            && *child != id
+                            && !listed.contains(child)
+                            && self.versions[child].parents.contains(parent)
+                    })
+                {
+                    ready.insert(*parent);
+                }
+            }
+        }
+        // A cycle cannot occur (parents predate their children), but a
+        // version left unlisted by a partial history still belongs in
+        // the list, last and in ID order.
+        for id in &set {
+            if !listed.contains(id) {
+                order.push(*id);
+            }
+        }
+        order
+            .into_iter()
+            .map(|id| pkm_core::versions::NoteVersion {
+                revision: version_revision(self, id),
+                time: String::new(),
+                device: self
+                    .carriers
+                    .get(&id)
+                    .and_then(|carriers| carriers.first())
+                    .map(|(author, _)| author_label(author))
+                    .unwrap_or_default(),
+                size: version_size(self, id),
+            })
+            .collect()
+    }
+
+    /// One retained version's bytes by its listing revision (T17), or
+    /// `None` when this replica holds no version of `path` with that
+    /// revision. A deletion version reads back as empty bytes.
+    pub fn read_note_version(&self, path: &str, revision: &str) -> Option<Vec<u8>> {
+        let ids = self.by_path.get(&path_key(path))?;
+        for id in ids {
+            if self.hidden(*id) {
+                continue;
+            }
+            if version_revision(self, *id) == revision && self.versions[id].content.is_some() {
+                let version = &self.versions[id];
+                return Some(
+                    version
+                        .content
+                        .as_ref()
+                        .map(|bytes| bytes.to_vec())
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        // A deletion version names its ancestor's revision but reads back
+        // as empty; only when no content version carries the revision.
+        for id in ids {
+            if !self.hidden(*id)
+                && self.versions[id].content.is_none()
+                && version_revision(self, *id) == revision
+            {
+                return Some(Vec::new());
+            }
+        }
+        None
+    }
+
     fn ancestors(&self, id: VersionId) -> BTreeSet<VersionId> {
         let mut seen = BTreeSet::new();
         let mut stack = vec![id];
@@ -553,8 +680,9 @@ impl Replica {
     }
 
     /// What `path` shows on its own: the spelling it is shown under (the
-    /// winning head's), merged content or the winning head's, and the
-    /// losing heads for conflict copies. `None` when deleted.
+    /// winning head's) and merged content or the winning head's. `None`
+    /// when deleted. A head that cannot merge is not shown as a copy: the
+    /// conflict pends in [`Replica::pending_conflict`].
     fn resolve(&self, path: &str) -> Option<Resolved> {
         let heads = self.heads(path);
         // An edit concurrent with a deletion wins.
@@ -570,12 +698,12 @@ impl Replica {
         let shown = self.spelling(&live);
         let content = |id: &VersionId| self.versions[id].content.as_deref().expect("live");
         if live.len() == 1 {
-            return Some((shown, content(&first).to_vec(), Vec::new()));
+            return Some((shown, content(&first).to_vec()));
         }
         if let Some(merged) = self.merge(&shown, &live) {
-            return Some((shown, merged, Vec::new()));
+            return Some((shown, merged));
         }
-        Some((shown, content(&first).to_vec(), live[1..].to_vec()))
+        Some((shown, content(&first).to_vec()))
     }
 
     /// The spelling a path is shown under when its live heads disagree: a
@@ -618,61 +746,144 @@ impl Replica {
         Some(merged.into_bytes())
     }
 
-    /// The files this replica shows: path to bytes, conflict copies
-    /// included. The same entries give the same view on every device.
+    /// The files this replica shows: path to bytes. The same entries give
+    /// the same view on every device. A conflicted path shows its
+    /// deterministic side (the lowest head's bytes); the other side pends
+    /// as a record ([`Replica::pending_conflict`]) and no copy file exists.
     pub fn view(&self) -> BTreeMap<String, Vec<u8>> {
-        self.view_with_copies().0
-    }
-
-    /// The view, and for each conflict copy path the version it shows and
-    /// the path it belongs to.
-    fn view_with_copies(&self) -> (BTreeMap<String, Vec<u8>>, Copies) {
         let mut files = BTreeMap::new();
-        let mut all_copies = Copies::new();
         for key in self.by_path.keys() {
-            let (shown, copies) = self.view_of_owner(key);
-            if let Some((path, content)) = shown {
+            if let Some((path, content)) = self.resolve(key) {
                 files.insert(path, content);
             }
-            for (name, (id, owner)) in copies {
-                files.insert(
-                    name.clone(),
-                    self.versions[&id].content.clone().expect("live"),
-                );
-                all_copies.insert(name, (id, owner));
+        }
+        files
+    }
+
+    /// The pending-conflict record at `path`, if its live heads cannot
+    /// merge: both versions, the overlapping ranges, the kind, and the
+    /// heads. The shown side is the lowest version id's bytes on every
+    /// device; the other side is history. `None` when clean or deleted.
+    pub fn pending_conflict(&self, path: &str) -> Option<pkm_core::merge::PendingConflict> {
+        let (shown_path, live) = self.conflict_live(path)?;
+        if live.len() < 2 {
+            return None;
+        }
+        let first = live[0];
+        let content = |id: &VersionId| self.versions[id].content.as_deref().expect("live");
+        let base_id = self.merge_base(&live);
+        let base_text = base_id
+            .and_then(|id| self.versions[&id].content.as_deref())
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .map(str::to_owned);
+        let (shown, other) = (content(&first).to_vec(), content(&live[1]).to_vec());
+        let heads: Vec<String> = live.iter().map(|id| id.hex()).collect();
+        // Binary follows the vault's file classification, not UTF-8
+        // validity alone: a `.png` (even with valid-UTF-8 toy bytes) or a
+        // NUL-bearing `.md` never text-merges, so its record is binary.
+        let binary = pkm_core::is_binary_content(&shown_path, &shown)
+            || pkm_core::is_binary_content(&shown_path, &other);
+        let info = match (
+            &base_text,
+            std::str::from_utf8(&shown),
+            std::str::from_utf8(&other),
+        ) {
+            (Some(base), Ok(s), Ok(o)) if !binary => pkm_core::merge::conflict_info(base, s, o),
+            _ => None,
+        };
+        let mut record = match info {
+            Some(info) => pkm_core::merge::PendingConflict::new(&shown_path, heads.clone(), info),
+            None => pkm_core::merge::PendingConflict {
+                path: shown_path.clone(),
+                base: base_text,
+                shown: String::from_utf8_lossy(&shown).into_owned(),
+                other: String::from_utf8_lossy(&other).into_owned(),
+                ranges: Vec::new(),
+                kind: if base_id.is_none() && !binary {
+                    pkm_core::merge::ConflictKindHead::NoBase
+                } else {
+                    pkm_core::merge::ConflictKindHead::BinaryOrKind
+                },
+                heads: heads.clone(),
+                binary,
+            },
+        };
+        if binary {
+            record.binary = true;
+            record.kind = pkm_core::merge::ConflictKindHead::BinaryOrKind;
+            record.ranges = Vec::new();
+        }
+        Some(record)
+    }
+
+    /// Every pending conflict in this replica, sorted by path.
+    pub fn pending_conflicts(&self) -> Vec<pkm_core::merge::PendingConflict> {
+        let mut out = Vec::new();
+        for key in self.by_path.keys() {
+            if let Some(record) = self.pending_conflict(key) {
+                out.push(record);
             }
         }
-        (files, all_copies)
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        out
+    }
+
+    /// The live, distinct-bytes heads at `path` when they cannot merge
+    /// cleanly: `(shown spelling, heads sorted)`.
+    fn conflict_live(&self, path: &str) -> Option<(String, Vec<VersionId>)> {
+        let mut live: Vec<VersionId> = self
+            .heads(path)
+            .into_iter()
+            .filter(|id| self.versions[id].content.is_some())
+            .collect();
+        let mut seen = BTreeSet::new();
+        live.retain(|id| seen.insert(self.versions[id].content.clone()));
+        if live.len() < 2 {
+            return None;
+        }
+        let shown = self.spelling(&live);
+        if self.merge(&shown, &live).is_some() {
+            return None;
+        }
+        Some((shown, live))
+    }
+
+    /// Answers the pending conflict at `path`: `KeepShown` records nothing
+    /// (the shown side is already there); `KeepOther`/`KeepBoth` append the
+    /// other side as a new version whose parents are all live heads, so the
+    /// shown side stays reachable in history on every device. Writing the
+    /// path any other way settles it the same way (the normal write path).
+    pub fn resolve_pending(&mut self, path: &str, choice: pkm_core::merge::ConflictChoice) -> bool {
+        use pkm_core::merge::ConflictChoice;
+        if choice == ConflictChoice::KeepShown {
+            return self.pending_conflict(path).is_some();
+        }
+        let Some((shown, live)) = self.conflict_live(path) else {
+            return false;
+        };
+        let other = self.versions[&live[1]].content.clone().expect("live");
+        let mut parents = live.clone();
+        parents.sort();
+        parents.dedup();
+        self.append(Version {
+            path: shown,
+            parents,
+            content: Some(other),
+        });
+        true
     }
 
     /// Records the user's write of `path` (`None` deletes it). A write
-    /// that leaves the view unchanged records nothing. Writing the path of
-    /// a conflict copy keeps that copy as a note of its own and settles
-    /// the conflict in favor of the shown winner; deleting a copy dismisses
-    /// it the same way. Writing a conflicted path settles it with the
-    /// written bytes.
+    /// that leaves the view unchanged records nothing. Writing a
+    /// conflicted path settles it with the written bytes.
     pub fn write(&mut self, path: &str, content: Option<Vec<u8>>) {
         // Only this path is looked at, so a write costs the same in a vault
         // of ten notes or ten thousand.
-        if let Some((shown, current, _)) = self.resolve(path) {
+        if let Some((shown, current)) = self.resolve(path) {
             // Writing another spelling of the path (`plan.md` for `Plan.md`)
             // renames it: on Windows and Android they are one file.
             if content.as_ref() != Some(&current) || (content.is_some() && shown != path) {
                 self.settle(path, content);
-            }
-            return;
-        }
-        if let Some((owner, copy)) = self.conflict_copy_at(path) {
-            if content.as_ref() == Some(&copy) {
-                return;
-            }
-            let winner = self.resolve(&owner).map(|(shown, bytes, _)| (shown, bytes));
-            match winner {
-                Some((shown, bytes)) => self.settle(&shown, Some(bytes)),
-                None => self.settle(&owner, None),
-            }
-            if let Some(content) = content {
-                self.settle(path, Some(content));
             }
             return;
         }
@@ -685,16 +896,6 @@ impl Replica {
     /// or for a conflict copy the version it shows. The base of an edit
     /// later made to that file on disk.
     pub fn shows(&self, path: &str) -> Vec<VersionId> {
-        if self.resolve(path).is_none()
-            && let Some((owner, _)) = self.conflict_copy_at(path)
-        {
-            let (_, copies) = self.view_of_owner(&owner);
-            return copies
-                .into_iter()
-                .filter(|(name, _)| path_key(name) == path_key(path))
-                .map(|(_, (id, _))| id)
-                .collect();
-        }
         self.heads(path)
     }
 
@@ -712,19 +913,12 @@ impl Replica {
         base: &[VersionId],
     ) -> Option<VersionId> {
         match self.resolve(path) {
-            Some((shown, current, _)) => {
+            Some((shown, current)) => {
                 if content.as_ref() == Some(&current) && shown == path {
                     return None;
                 }
             }
             None => {
-                if self.conflict_copy_at(path).is_some() {
-                    // Keeping or dismissing a conflict copy.
-                    let before = self.logs.get(&self.me).map_or(0, Vec::len);
-                    self.write(path, content);
-                    let log = self.logs.get(&self.me)?;
-                    return (log.len() > before).then(|| log[log.len() - 1].0.version.id());
-                }
                 content.as_ref()?;
             }
         }
@@ -738,63 +932,10 @@ impl Replica {
         if content.is_none() && parents.is_empty() {
             return None;
         }
-        let version = Version {
-            path: path.to_owned(),
-            parents,
-            content,
-        };
+        let version = Version::new(path.to_owned(), parents, content);
         let id = version.id();
         self.append(version);
         Some(id)
-    }
-
-    /// When `path` names a conflict copy (and no note of its own): the
-    /// note it belongs to and the bytes it shows.
-    fn conflict_copy_at(&self, path: &str) -> Option<(String, Vec<u8>)> {
-        let (folder, name) = match path.rfind('/') {
-            Some(index) => (&path[..=index], &path[index + 1..]),
-            None => ("", path),
-        };
-        let start = name.find(" (conflict ")?;
-        let rest = &name[start + " (conflict ".len()..];
-        let end = rest.find(')')?;
-        let tag = &rest[..end];
-        let owner = format!("{folder}{}{}", &name[..start], &rest[end + 1..]);
-        let (_, _, losers) = self.resolve(&owner)?;
-        let id = losers.into_iter().find(|id| id.hex().starts_with(tag))?;
-        // The name must be the one the view gives this copy (in any case or
-        // Unicode form); any other name is an ordinary new note.
-        let (_, copies) = self.view_of_owner(&owner);
-        let shown = copies.into_iter().find(|(_, (copy, _))| *copy == id)?;
-        (path_key(&shown.0) == path_key(path))
-            .then(|| (owner, self.versions[&id].content.clone().expect("live")))
-    }
-
-    /// One note as shown (its spelling and bytes) and its conflict copies,
-    /// named as in [`Replica::view`].
-    fn view_of_owner(&self, owner: &str) -> (Option<(String, Vec<u8>)>, Copies) {
-        let Some((shown, content, mut losers)) = self.resolve(owner) else {
-            return (None, Copies::new());
-        };
-        losers.sort();
-        let mut copies = Copies::new();
-        let mut taken = BTreeSet::new();
-        for id in losers {
-            let hex = id.hex();
-            let mut length = 8;
-            let name = loop {
-                let candidate = copy_name(&shown, &hex[..length]);
-                let used =
-                    self.resolve(&candidate).is_some() || taken.contains(&path_key(&candidate));
-                if !used || length == hex.len() {
-                    break candidate;
-                }
-                length += 4;
-            };
-            taken.insert(path_key(&name));
-            copies.insert(name, (id, shown.clone()));
-        }
-        (Some((shown, content)), copies)
     }
 
     fn settle(&mut self, path: &str, content: Option<Vec<u8>>) {
@@ -802,12 +943,66 @@ impl Replica {
         if content.is_none() && parents.is_empty() {
             return;
         }
-        self.append(Version {
-            path: path.to_owned(),
-            parents,
-            content,
-        });
+        self.append(Version::new(path.to_owned(), parents, content));
     }
+}
+
+/// The revision a version listing names: the SHA-256 of its bytes. A
+/// deletion version deleted its parents' bytes, so it names the bytes
+/// of its nearest content ancestor, like sync's tombstones do — the
+/// revision stays one a path's earlier `read_note` could have returned.
+fn version_revision(replica: &Replica, id: VersionId) -> String {
+    let mut stack = vec![id];
+    let mut seen = BTreeSet::new();
+    while let Some(next) = stack.pop() {
+        if !seen.insert(next) {
+            continue;
+        }
+        let Some(version) = replica.versions.get(&next) else {
+            continue;
+        };
+        if let Some(bytes) = &version.content {
+            return hex(&Sha256::digest(bytes.as_ref()));
+        }
+        stack.extend(version.parents.iter().copied());
+    }
+    String::new()
+}
+
+/// The byte length a listing reports. A deletion reports the size of the
+/// bytes it deleted (its nearest content ancestor's), so the size never
+/// disagrees with the revision beside it.
+fn version_size(replica: &Replica, id: VersionId) -> u64 {
+    let mut stack = vec![id];
+    let mut seen = BTreeSet::new();
+    while let Some(next) = stack.pop() {
+        if !seen.insert(next) {
+            continue;
+        }
+        let Some(version) = replica.versions.get(&next) else {
+            continue;
+        };
+        if let Some(bytes) = &version.content {
+            return bytes.len() as u64;
+        }
+        stack.extend(version.parents.iter().copied());
+    }
+    0
+}
+
+/// A version's revision for [`Replica::note_versions`]: its bytes' hash,
+/// or for a deletion the nearest content ancestor's (see module docs on
+/// the function). Computed through the replica because deletions chain.
+fn author_label(author: &Author) -> String {
+    if author.incarnation == 0 {
+        author.device.clone()
+    } else {
+        format!("{} (incarnation {})", author.device, author.incarnation)
+    }
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// `Notes/Plan.md` with `3f9edc47` becomes `Notes/Plan (conflict 3f9edc47).md`.
@@ -876,6 +1071,37 @@ pub struct Device {
     /// disk, plus what [`Device::sync`] appended since.
     bytes: Vec<u8>,
     saved: store::Saved,
+}
+
+impl Clone for Device {
+    /// A snapshot under the caller's lock (see `running::session` in
+    /// pkm-mesh-native): the clone runs a session without holding the
+    /// device, and what it received merges back through the same
+    /// prefix-deduped `receive` paths as a network transfer.
+    fn clone(&self) -> Self {
+        Self {
+            key: std::sync::Arc::clone(&self.key),
+            roster: self.roster.clone(),
+            replica: self.replica.clone(),
+            bytes: self.bytes.clone(),
+            saved: self.saved.clone(),
+        }
+    }
+}
+
+impl Device {
+    /// A snapshot for running a session off-lock ([`Clone`] without the
+    /// durable-bytes copy): the snapshot's saved records are the parent's
+    /// business — a session on the snapshot saves in memory only, and
+    /// what it received merges back and becomes durable there. Entry
+    /// contents are `Arc`-shared with the parent, so the snapshot is
+    /// index-sized, not history-sized.
+    pub fn session_snapshot(&self) -> Self {
+        Self {
+            bytes: Vec::new(),
+            ..self.clone()
+        }
+    }
 }
 
 /// Why a device's saved bytes could not be opened.
@@ -1015,19 +1241,25 @@ impl Device {
     /// Approves another device (for example after scanning its QR code).
     /// Refused when this device is no longer a member: its approval would
     /// not count.
-    pub fn approve(&mut self, device: MemberKey, name: &str) -> Result<(), NotAMember> {
-        self.check_member()?;
+    pub fn approve(&mut self, device: MemberKey, name: &str) -> Result<(), MembershipError> {
+        self.check_membership_action()?;
         self.roster.add(self.key.as_ref(), device, name);
         Ok(())
     }
 
     /// Removes a device from the mesh, for example a stolen one. The
     /// removal records how much of that device's history this device has
-    /// accepted; whatever it wrote later is hidden everywhere. Refused when
-    /// this device is no longer a member (its removal would silently not
-    /// count); the recovery kit can remove instead ([`Device::remove_with`]).
-    pub fn remove(&mut self, device: MemberKey) -> Result<(), NotAMember> {
-        self.check_member()?;
+    /// accepted; whatever it wrote later is hidden everywhere. Refused
+    /// when this device is no longer a member (its removal would silently
+    /// not count), and when the target is this device itself: a device
+    /// can never remove itself through a cascade (B3, `docs/bugs/
+    /// 2026-12-11-sync.md`). The recovery kit can remove instead
+    /// ([`Device::remove_with`]).
+    pub fn remove(&mut self, device: MemberKey) -> Result<(), MembershipError> {
+        self.check_membership_action()?;
+        if device == self.member_key() {
+            return Err(MembershipError::WouldRemoveSelf(self.member_key()));
+        }
         let key = self.key.clone();
         self.remove_with(key.as_ref(), device);
         Ok(())
@@ -1044,21 +1276,38 @@ impl Device {
     /// Removes a stolen device and every device it admitted, directly or
     /// through one it admitted (a thief may have approved its own devices
     /// before the theft was noticed). Returns the removed devices.
-    pub fn remove_stolen(&mut self, device: MemberKey) -> Result<Vec<MemberKey>, NotAMember> {
+    ///
+    /// Refused atomically, before anything is signed, when this device
+    /// is not a member in its current merged view, or when the cascade
+    /// would include this device itself (B3: a removed device whose
+    /// stale view still lists the target chain must not be able to wipe
+    /// the mesh through the caller). In the second case remove from
+    /// another device, or use the recovery kit.
+    pub fn remove_stolen(&mut self, device: MemberKey) -> Result<Vec<MemberKey>, MembershipError> {
+        self.check_membership_action()?;
+        let me = self.member_key();
         let admitted = self.admitted_by(device);
-        self.remove(device)?;
+        if device == me || admitted.contains(&me) {
+            return Err(MembershipError::WouldRemoveSelf(me));
+        }
+        let key = self.key.clone();
+        self.remove_with(key.as_ref(), device);
         for other in &admitted {
-            self.remove(*other)?;
+            self.remove_with(key.as_ref(), *other);
         }
         Ok(std::iter::once(device).chain(admitted).collect())
     }
 
-    fn check_member(&self) -> Result<(), NotAMember> {
+    fn check_member(&self) -> Result<(), MembershipError> {
+        self.check_membership_action()
+    }
+
+    fn check_membership_action(&self) -> Result<(), MembershipError> {
         let me = self.member_key();
         if self.roster.is_member(&me) {
             Ok(())
         } else {
-            Err(NotAMember(me))
+            Err(MembershipError::NotAMember(me))
         }
     }
 }
@@ -1084,9 +1333,38 @@ impl Device {
     }
 }
 
-/// This device is not a member, so a change it signs would not count.
+/// Why a membership change was refused locally. `NotAMember` replaces
+/// the former `NotAMember` struct (kept as a type alias below for
+/// existing callers); `WouldRemoveSelf` is new with B3.
 #[derive(Debug, PartialEq, Eq)]
-pub struct NotAMember(pub MemberKey);
+pub enum MembershipError {
+    /// This device is not a member, so a change it signs would not count.
+    NotAMember(MemberKey),
+    /// The removal (or its cascade) would include this device itself.
+    /// Remove from another device, or use the recovery kit.
+    WouldRemoveSelf(MemberKey),
+}
+
+impl std::fmt::Display for MembershipError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MembershipError::NotAMember(key) => {
+                write!(formatter, "this device ({}) is not a member", key.hex())
+            }
+            MembershipError::WouldRemoveSelf(key) => write!(
+                formatter,
+                "refusing a removal whose cascade includes this device ({}); \
+                 remove from another device, or use the recovery kit",
+                key.hex()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for MembershipError {}
+
+/// Backward-compatible alias: the former single-variant struct.
+pub type NotAMember = MembershipError;
 
 /// Why two devices did not sync.
 #[derive(Debug, PartialEq, Eq)]

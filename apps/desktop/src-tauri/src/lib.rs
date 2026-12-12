@@ -21,7 +21,7 @@ use pkm_vault_fs::{
     AddTaskReceipt, BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest,
     BatchResult, Citation, CitationResult, ConflictCopy, Conventions, ListKind, ListPage,
     NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt, SearchPage, TagTree,
-    TaskHit, TaskQuery, TaskStateFilter, Vault, VaultError,
+    TaskHit, TaskQuery, TaskQueryResult, TaskStateFilter, Vault, VaultError,
 };
 use serde::Serialize;
 use vaults::{KnownVault, Registry, VaultKind};
@@ -186,6 +186,9 @@ impl Open {
     fn wrote(&self) {
         if let Some(sync) = self.sync() {
             sync.notify_write();
+        }
+        if let Some(run) = self.mesh() {
+            run.service.round_soon();
         }
     }
 
@@ -1458,6 +1461,225 @@ async fn resolve_conflict(
     result
 }
 
+/// Pending-conflict records on this device (server state or mesh replica),
+/// with both sides' bytes/previews; no copy file is involved.
+#[tauri::command]
+async fn pending_conflicts(
+    session: tauri::State<'_, Session>,
+) -> Result<Vec<serde_json::Value>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let sync = session.sync();
+    let mesh = session.mesh();
+    vault_task(move || {
+        let mut out: Vec<serde_json::Value> = Vec::new();
+        if let Some(service) = &sync {
+            for record in service.pending_conflicts() {
+                if !vault.can_read_path(&record.path) {
+                    continue;
+                }
+                out.push(serde_json::json!({
+                    "path": record.path,
+                    "kind": record.kind,
+                    "base_revision": record.base_revision,
+                    "shown_revision": record.shown_revision,
+                    "other_revision": record.other_revision,
+                    "ranges": record.ranges,
+                    "binary": record.binary,
+                }));
+            }
+        }
+        if let Some(run) = &mesh {
+            for record in run.service.pending_conflicts() {
+                if !vault.can_read_path(&record.path) {
+                    continue;
+                }
+                out.push(serde_json::json!({
+                    "path": record.path,
+                    "kind": serde_json::to_value(record.kind).unwrap_or(serde_json::Value::Null),
+                    "base": record.base,
+                    "shown": record.shown,
+                    "other": record.other,
+                    "ranges": record.ranges,
+                    "heads": record.heads,
+                    "binary": record.binary,
+                }));
+            }
+        }
+        out.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+        Ok(out)
+    })
+    .await
+}
+
+/// A note's retained versions in sync history (T17), newest first.
+/// An unsynced vault answers `no_history`.
+#[tauri::command]
+async fn note_versions(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Vec<pkm_core::versions::NoteVersion>, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    let sync = open.sync();
+    let mesh = open.mesh();
+    vault_task(move || {
+        let history = DesktopHistory { sync, mesh };
+        vault.note_versions(&history, &path)
+    })
+    .await
+}
+
+/// One retained version's bytes by its listing revision (T17), as the
+/// note's source text. A deleted version reads back as empty text.
+#[tauri::command]
+async fn read_note_version(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+) -> Result<String, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    let sync = open.sync();
+    let mesh = open.mesh();
+    vault_task(move || {
+        let history = DesktopHistory { sync, mesh };
+        let bytes = vault.read_note_version(&history, &path, &revision)?;
+        String::from_utf8(bytes).map_err(|_| {
+            VaultError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "this version is not UTF-8 text",
+            ))
+        })
+    })
+    .await
+}
+
+/// Restores a retained version as the note's next version (T17):
+/// history only grows, and the write is the ordinary revision-checked
+/// edit. Refused while the vault is read-only or out of write scope.
+#[tauri::command]
+async fn restore_note_version(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+) -> Result<Snapshot, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    if !open.vault.can_write_path(&path) {
+        return Err(failed(
+            "out_of_scope",
+            "This client may not write that note.",
+        ));
+    }
+    let vault = Arc::clone(&open.vault);
+    let sync = open.sync();
+    let mesh = open.mesh();
+    let snapshot_path = path.clone();
+    let result = vault_task(move || {
+        let history = DesktopHistory { sync, mesh };
+        vault.restore_note_version(&history, &path, &revision)
+    })
+    .await;
+    if result.is_ok() {
+        open.wrote();
+    }
+    result.map(|receipt| {
+        let mut snapshot = Snapshot::new(snapshot_path, receipt.note);
+        snapshot.recovery_id = receipt.recovery_id;
+        snapshot
+    })
+}
+
+/// The desktop's history sources (T17): the running sync service, the
+/// running mesh service, or none — an unsynced vault answers
+/// `no_history` through the vault façade.
+struct DesktopHistory {
+    sync: Option<Arc<SyncService>>,
+    mesh: Option<Arc<sync_setup::MeshRun>>,
+}
+
+impl pkm_vault_fs::HistorySource for DesktopHistory {
+    fn versions(
+        &self,
+        path: &str,
+    ) -> Result<Vec<pkm_core::versions::NoteVersion>, pkm_vault_fs::HistoryError> {
+        if let Some(service) = &self.sync {
+            return service.note_versions(path);
+        }
+        if let Some(run) = &self.mesh {
+            return run.service.note_versions(path);
+        }
+        Err(pkm_vault_fs::HistoryError::NoHistory)
+    }
+
+    fn version_bytes(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, pkm_vault_fs::HistoryError> {
+        if let Some(service) = &self.sync {
+            return service.read_note_version(path, revision);
+        }
+        if let Some(run) = &self.mesh {
+            return run.service.read_note_version(path, revision);
+        }
+        Err(pkm_vault_fs::HistoryError::NoHistory)
+    }
+}
+
+/// Answers a pending conflict: keep_shown / keep_other / keep_both, one
+/// revision-checked write (the shown side stays in history).
+#[tauri::command]
+async fn resolve_pending(
+    session: tauri::State<'_, Session>,
+    path: String,
+    choice: String,
+) -> Result<bool, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let choice = match choice.as_str() {
+        "keep_shown" => pkm_core::merge::ConflictChoice::KeepShown,
+        "keep_other" => pkm_core::merge::ConflictChoice::KeepOther,
+        "keep_both" => pkm_core::merge::ConflictChoice::KeepBoth,
+        _ => {
+            return Err(CommandError::Failed {
+                code: "invalid_request",
+                message: "Choose keep_shown, keep_other, or keep_both.".into(),
+            });
+        }
+    };
+    let vault = Arc::clone(&open.vault);
+    let sync = open.sync();
+    let mesh = open.mesh();
+    let write_ok = vault.can_write_path(&path);
+    if !write_ok {
+        return Err(CommandError::Failed {
+            code: "out_of_scope",
+            message: "This client may not write that note.".into(),
+        });
+    }
+    let result = vault_task(move || {
+        if let Some(service) = &sync {
+            return service
+                .resolve_pending(&path, choice)
+                .map_err(|error| VaultError::Io(std::io::Error::other(error.to_string())));
+        }
+        if let Some(run) = &mesh {
+            return run
+                .service
+                .resolve_pending(&path, choice)
+                .map_err(|message| VaultError::Io(std::io::Error::other(message)));
+        }
+        Ok(false)
+    })
+    .await;
+    if result.is_ok() {
+        open.wrote();
+    }
+    result
+}
+
 /// The note's edit units as JSON, the same as the web build computes.
 #[tauri::command]
 fn note_blocks(source: String) -> String {
@@ -1737,6 +1959,20 @@ async fn list_tasks(
         }
     })
     .await
+}
+
+/// Runs one `tasks` query block over the open vault with the shared
+/// core. `today` is `YYYY-MM-DD`; omitted uses the local date. An
+/// unsupported instruction is `invalid_task_query`, naming the line.
+#[tauri::command]
+async fn query_tasks(
+    session: tauri::State<'_, Session>,
+    source: String,
+    today: Option<String>,
+) -> Result<TaskQueryResult, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.query_tasks(&source, today.as_deref())).await
 }
 
 /// The vault's global task filter, from `.frostflake/tasks.json` or `#task`.
@@ -2779,6 +3015,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         plan_property_edit,
         plan_task_edit,
         task_filter,
+        query_tasks,
         add_task,
         list_tasks,
         sheet_grid,
@@ -2801,6 +3038,11 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_conflicts,
         compare_conflict,
         resolve_conflict,
+        pending_conflicts,
+        resolve_pending,
+        note_versions,
+        read_note_version,
+        restore_note_version,
         attachments::file_kind,
         attachments::read_attachment,
         attachments::read_text,

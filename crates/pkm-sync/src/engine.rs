@@ -11,7 +11,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pkm_core::merge::{Merge, merge3};
+use pkm_core::merge::{Merge, conflict_info, merge3};
+
+pub use pkm_core::merge::ConflictChoice;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -54,6 +56,10 @@ pub trait Transport {
     async fn put_blob(&self, blob: BlobId, epoch: KeyEpoch, bytes: &[u8]) -> Result<(), SyncError>;
     async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError>;
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError>;
+    /// One file's whole retained history, oldest first by sequence (T17).
+    /// A server or transport from before this endpoint answers with a
+    /// transport error; callers fall back to the changes feed.
+    async fn file_versions(&self, file: crate::FileId) -> Result<Vec<Sequenced>, SyncError>;
 }
 
 /// The local vault. Paths are vault-relative with `/` separators. Writes
@@ -180,6 +186,35 @@ pub struct Pending {
     pub records: Vec<(String, String)>,
 }
 
+/// The pending-conflict record in sync state: revision strings (SHA-256
+/// hex) for the base and both sides, never note bytes. The bytes live in
+/// the server history (and in the bases store); the record only names
+/// them. Persisted in `SyncState` so a pending conflict survives restarts
+/// until the user answers or the sides agree again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingRecord {
+    /// The note's path at record time.
+    pub path: String,
+    /// Revision of the common ancestor, when there is one.
+    pub base_revision: Option<String>,
+    /// Revision of the version shown at the path (the incoming one).
+    pub shown_revision: String,
+    /// Revision of the other side, kept in history.
+    pub other_revision: String,
+    /// The record's kind, as its `snake_case` name.
+    pub kind: String,
+    /// The overlapping ranges, `(base, ours, theirs)` byte ranges.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<(u64, u64, u64)>,
+    /// The version ids the conflict was made from (shown, then other).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heads: Vec<String>,
+    /// `true` when either side is binary content (see
+    /// `pkm_core::file_kind::is_binary_content`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncState {
     /// The last vault sequence applied to the replica.
@@ -192,6 +227,16 @@ pub struct SyncState {
     pub checkpoint: Option<(u64, VersionId)>,
     pub files: BTreeMap<FileId, FileState>,
     pub pending: Option<Pending>,
+    /// Pending conflicts per file id, by path key when the file is gone.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub conflicts: BTreeMap<FileId, PendingRecord>,
+    /// Revisions this device resolved a pending conflict to (the other
+    /// side's revision per file id), remembered until the resolution is
+    /// pushed. The next pull can re-offer the shown side (its parent is
+    /// still the pre-edit base) before the push lands; without this the
+    /// resolution would re-pend as a fresh conflict.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub resolved: BTreeMap<FileId, String>,
 }
 
 impl SyncState {
@@ -293,7 +338,8 @@ pub struct Report {
     pub pulled: usize,
     pub pushed: usize,
     pub merged: Vec<String>,
-    /// Conflict copies made, with the note each belongs to.
+    /// Notes whose edit overlapped and now pend a conflict record (the
+    /// note's path and the conflict kind), newest last.
     pub conflicts: Vec<(String, String)>,
     /// Files moved because another file claimed their path.
     pub renamed: Vec<(String, String)>,
@@ -420,6 +466,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     let previous = state.files.get(&version.file_id).cloned();
                     let created = previous.as_ref().map_or(seq, |f| f.created);
                     let deleted = version.content == Content::Tombstone;
+                    // The resolution marker has served its purpose once
+                    // this push lands; a later genuine conflict must pend.
+                    if state.resolved.get(&version.file_id) == Some(revision) {
+                        state.resolved.remove(&version.file_id);
+                    }
                     // A lazy rename has no bytes of its own: keep its
                     // unmaterialized state and content reference, otherwise
                     // the next scan would mistake the absent replica file for
@@ -604,12 +655,26 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             if file.pushed && !file.deleted && local.get(&file.path) == Some(&file.revision) {
                 // This device's own accepted bytes, which the server lost,
                 // and a newer version from elsewhere that may not contain
-                // them: keep them beside it rather than drop them.
+                // them: keep them in history and pend a record; the remote
+                // head is shown. Nothing is dropped and no copy is written.
                 let bytes = self.replica.read(&file.path).await?;
-                let copy = conflict_copy(&file.path, &self.label(), &local.taken());
-                self.replica.write(&copy, &bytes, None).await?;
-                local.wrote(&copy, &bytes);
-                report.conflicts.push((copy, file.path.clone()));
+                self.store.save_base(&file.revision, &bytes).await?;
+                state.conflicts.insert(
+                    head.version.file_id,
+                    PendingRecord {
+                        path: file.path.clone(),
+                        base_revision: None,
+                        shown_revision: head.version.version_id.to_string(),
+                        other_revision: file.revision.clone(),
+                        kind: "no_base".to_owned(),
+                        ranges: Vec::new(),
+                        heads: vec![head.version.version_id.to_string()],
+                        binary: false,
+                    },
+                );
+                report
+                    .conflicts
+                    .push((file.path.clone(), "no_base".to_owned()));
             }
             self.apply(state, head, report, local, rules).await?;
         }
@@ -820,6 +885,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         rules: &SyncRules,
     ) -> Result<(), SyncError> {
         let files_before = state.files.clone();
+        let conflicts_before = state.conflicts.clone();
         let report_before = report.clone();
         match self
             .apply_once(state, sequenced, report, local, rules)
@@ -827,6 +893,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         {
             Err(SyncError::Replica(_)) => {
                 state.files = files_before;
+                state.conflicts = conflicts_before;
                 *report = report_before;
                 *local = LocalView::new(self.local_revisions(rules).await?);
                 self.apply_once(state, sequenced, report, local, rules)
@@ -945,12 +1012,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 if deleted {
                     if let Some(current) = &current {
                         if edited {
-                            // Never lose an edit to a delete: keep it as a
-                            // new file under a conflict name.
-                            let copy = conflict_copy(&path, &self.label(), &local.taken());
-                            self.replica.rename(&path, &copy, current).await?;
-                            local.renamed(&path, &copy);
-                            report.conflicts.push((copy, path.clone()));
+                            // An edit concurrent with a delete wins: the file
+                            // stays at its path (the next scan pushes it as a
+                            // new version); the delete stays in history.
                         } else {
                             self.replica.delete(&path, current).await?;
                             local.removed(&path);
@@ -973,8 +1037,17 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             }
                         }
                         Some(current) => {
-                            self.merge_into(&file, &path, current, &theirs, report, local)
-                                .await?;
+                            self.merge_into(
+                                state,
+                                version.file_id,
+                                &file,
+                                &path,
+                                current,
+                                &theirs,
+                                report,
+                                local,
+                            )
+                            .await?;
                         }
                     }
                 }
@@ -1026,10 +1099,14 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     }
 
     /// Merges a remote version into a locally edited file. A clean merge is
-    /// written and pushed by the next scan; an overlap keeps the local bytes
-    /// as a conflict copy and takes the remote version.
+    /// written and pushed by the next scan; an overlap records a pending
+    /// conflict (the local side stays in history) and takes the remote
+    /// version into the vault.
+    #[allow(clippy::too_many_arguments)]
     async fn merge_into(
         &self,
+        state: &mut SyncState,
+        file_id: FileId,
         file: &FileState,
         path: &str,
         current: &str,
@@ -1039,12 +1116,20 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     ) -> Result<(), SyncError> {
         let ours = self.replica.read(path).await?;
         let base = self.store.load_base(&file.revision).await?;
+        // Binary follows the vault's file classification, not UTF-8 validity
+        // alone, so a `.png` (even with valid-UTF-8 toy bytes) never merges
+        // as text, exactly as in the mesh view.
+        let binary = pkm_core::is_binary_content(path, &ours)
+            || pkm_core::is_binary_content(path, theirs)
+            || base
+                .as_deref()
+                .is_some_and(|b| pkm_core::is_binary_content(path, b));
         let merged = match (
             base.as_deref().map(std::str::from_utf8),
             std::str::from_utf8(&ours),
             std::str::from_utf8(theirs),
         ) {
-            (Some(Ok(base)), Ok(ours), Ok(theirs)) => merge3(base, ours, theirs),
+            (Some(Ok(base)), Ok(ours), Ok(theirs)) if !binary => merge3(base, ours, theirs),
             // Binary content or a lost base is never merged.
             _ => Merge::Conflict,
         };
@@ -1055,14 +1140,38 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .await?;
                 local.wrote(path, text.as_bytes());
                 report.merged.push(path.to_owned());
+                state.conflicts.remove(&file_id);
+                state.resolved.remove(&file_id);
             }
             Merge::Conflict => {
-                let copy = conflict_copy(path, &self.label(), &local.taken());
-                self.replica.write(&copy, &ours, None).await?;
-                local.wrote(&copy, &ours);
+                // A resolution already written locally is not a new
+                // conflict: `resolve_pending_conflict` cleared the record
+                // and left the chosen bytes in the vault, but the next
+                // round can pull the other device's version again (its
+                // parent is still the pre-edit base) before the local
+                // edit is pushed. When the local bytes are exactly the
+                // remembered resolution, the sides agree again: keep
+                // them, forget the marker only once pushed, and let the
+                // scan push.
+                let settled = state
+                    .resolved
+                    .get(&file_id)
+                    .is_some_and(|revision| *revision == revision_of(&ours));
+                if settled {
+                    return Ok(());
+                }
+                // Nothing is lost: the local side stays in history (its base
+                // is stored, and the server holds the incoming version). The
+                // vault shows the incoming version, which every device
+                // computes the same way; the local side pends as a record.
+                self.store.save_base(&revision_of(&ours), &ours).await?;
+                self.pending_conflict(state, file, file_id, base.as_deref(), &ours, theirs)
+                    .await;
                 self.replica.write(path, theirs, Some(current)).await?;
                 local.wrote(path, theirs);
-                report.conflicts.push((copy, path.to_owned()));
+                report
+                    .conflicts
+                    .push((path.to_owned(), "same_words".to_owned()));
             }
         }
         Ok(())
@@ -1091,12 +1200,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         for (loser, to) in moves {
             let lost = state.files[&loser].clone();
             let key = path_key(&lost.path);
-            let winner = live
+            let winner_placed = live
                 .iter()
                 .filter(|placed| placed.file != loser && path_key(&placed.path) == key)
                 .min_by_key(|placed| (placed.created, placed.file))
-                .map(|placed| state.files[&placed.file].clone())
                 .expect("a collision has a winner");
+            let winner_file = winner_placed.file;
+            let winner = state.files[&winner_file].clone();
             if !local.has_key(&path_key(&to)) {
                 let bytes = self.collision_base(&lost.revision).await?;
                 self.replica.write(&to, &bytes, None).await?;
@@ -1120,16 +1230,32 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 }
                 Some(current) => {
                     let current = current.clone();
+                    // Locally edited bytes at a collision winner's path: they
+                    // stay in the bases store (history) and pend a record;
+                    // the winner's synced bytes are shown.
                     let bytes = self.replica.read(&winner.path).await?;
-                    let copy = conflict_copy(&winner.path, &self.label(), &local.taken());
-                    self.replica.write(&copy, &bytes, None).await?;
-                    local.wrote(&copy, &bytes);
+                    self.store.save_base(&current, &bytes).await?;
+                    state.conflicts.insert(
+                        winner_file,
+                        PendingRecord {
+                            path: winner.path.clone(),
+                            base_revision: None,
+                            shown_revision: winner.revision.clone(),
+                            other_revision: current.clone(),
+                            kind: "no_base".to_owned(),
+                            ranges: Vec::new(),
+                            heads: vec![winner.version.to_string()],
+                            binary: false,
+                        },
+                    );
+                    report
+                        .conflicts
+                        .push((winner.path.clone(), "no_base".to_owned()));
                     let winner_bytes = self.collision_base(&winner.revision).await?;
                     self.replica
                         .write(&winner.path, &winner_bytes, Some(&current))
                         .await?;
                     local.wrote(&winner.path, &winner_bytes);
-                    report.conflicts.push((copy, winner.path.clone()));
                 }
                 None => {
                     let bytes = self.collision_base(&winner.revision).await?;
@@ -1161,8 +1287,238 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             .collect())
     }
 
+    /// Records the pending conflict for a merge that refused: revisions
+    /// only, with the incoming version shown and the local side in history.
+    /// A clean merge clears any record for the file (the sides agreed).
+    async fn pending_conflict(
+        &self,
+        state: &mut SyncState,
+        file: &FileState,
+        file_id: FileId,
+        base: Option<&[u8]>,
+        ours: &[u8],
+        theirs: &[u8],
+    ) {
+        // Binary follows the vault's file classification, as in `merge_into`:
+        // a `.png` with valid-UTF-8 toy bytes is still binary, and a lost or
+        // invalid base never reaches `conflict_info` as an empty text.
+        let binary = pkm_core::is_binary_content(&file.path, ours)
+            || pkm_core::is_binary_content(&file.path, theirs)
+            || base.is_some_and(|b| pkm_core::is_binary_content(&file.path, b));
+        let info = match (base, std::str::from_utf8(ours), std::str::from_utf8(theirs)) {
+            (Some(b), Ok(o), Ok(t)) if !binary => {
+                conflict_info(std::str::from_utf8(b).unwrap_or(""), o, t)
+            }
+            _ => None,
+        };
+        let (kind, ranges, binary) = match info {
+            Some(info) => {
+                let ranges = info
+                    .ranges
+                    .iter()
+                    .map(|r| {
+                        (
+                            r.base.start as u64,
+                            r.ours.start as u64,
+                            r.theirs.start as u64,
+                        )
+                    })
+                    .collect();
+                (info.kind, ranges, false)
+            }
+            None => (
+                pkm_core::merge::ConflictKind::BinaryOrKind,
+                Vec::new(),
+                binary,
+            ),
+        };
+        let kind_name = match kind {
+            pkm_core::merge::ConflictKind::SameWords => "same_words",
+            pkm_core::merge::ConflictKind::SyntaxTouch => "syntax_touch",
+            pkm_core::merge::ConflictKind::BinaryOrKind => "binary_or_kind",
+            pkm_core::merge::ConflictKind::Structure => "structure",
+            pkm_core::merge::ConflictKind::NoBase => "no_base",
+        };
+        state.conflicts.insert(
+            file_id,
+            PendingRecord {
+                path: file.path.clone(),
+                base_revision: base
+                    .map(revision_of)
+                    .or_else(|| Some(file.revision.clone())),
+                shown_revision: revision_of(theirs),
+                other_revision: revision_of(ours),
+                kind: kind_name.to_owned(),
+                ranges,
+                heads: vec![file.version.to_string(), String::new()],
+                binary,
+            },
+        );
+    }
+
     fn label(&self) -> String {
         format!("{}, {}", self.device, display_time(self.now_ms))
+    }
+
+    /// The pending-conflict records this device holds, sorted by path.
+    /// Each entry names both revisions; the bytes are in server history.
+    pub async fn list_pending_conflicts(&self) -> Result<Vec<PendingRecord>, SyncError> {
+        let state = self.store.load().await?.unwrap_or_default();
+        let mut out: Vec<PendingRecord> = state.conflicts.values().cloned().collect();
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(out)
+    }
+
+    /// Answers a pending conflict as an ordinary revision-checked write:
+    /// the chosen side's bytes go to the note's path, checked against the
+    /// shown side's revision, and the record clears. `KeepBoth` leaves the
+    /// shown side as the parent version in history (the server keeps it),
+    /// so nothing is deleted. The next sync round pushes the answer.
+    pub async fn resolve_pending_conflict(
+        &self,
+        path: &str,
+        choice: ConflictChoice,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.store.load().await?.unwrap_or_default();
+        let Some((file_id, record)) = state
+            .conflicts
+            .iter()
+            .find(|(_, record)| record.path == path)
+            .map(|(id, record)| (*id, record.clone()))
+        else {
+            return Ok(false);
+        };
+        if choice == ConflictChoice::KeepShown {
+            state.conflicts.remove(&file_id);
+            return self.store.save(&state).await.map(|_| true);
+        }
+        let bytes = self
+            .store
+            .load_base(&record.other_revision)
+            .await?
+            .ok_or_else(|| SyncError::State("the other side is not in history".into()))?;
+        let current = self.replica.list().await?;
+        let expected = current
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, revision)| revision.clone());
+        let Some(expected) = expected else {
+            return Err(SyncError::State(format!("{path} is not in the vault")));
+        };
+        if expected != record.shown_revision {
+            return Err(SyncError::Replica(format!(
+                "{path} changed since the conflict was recorded; resolve it again"
+            )));
+        }
+        self.replica.write(path, &bytes, Some(&expected)).await?;
+        state.conflicts.remove(&file_id);
+        // Remember the chosen revision until the push lands, so a pull
+        // that re-offers the shown side does not re-pend the answer.
+        state
+            .resolved
+            .insert(file_id, record.other_revision.clone());
+        self.store.save(&state).await?;
+        Ok(true)
+    }
+
+    /// A note's retained versions on the server (T17), newest first:
+    /// every version this file has had, heads and superseded alike, so
+    /// the absent side of a pending conflict is listed too. `revision`
+    /// is the version's plaintext hash (the one `read_note` reports);
+    /// `time` is the writing device's display clock, never ordering.
+    /// A path this device never synced has no history.
+    pub async fn list_note_versions(
+        &self,
+        path: &str,
+    ) -> Result<Vec<pkm_core::versions::NoteVersion>, SyncError> {
+        let sequenced = self.file_history(path).await?;
+        let mut out = Vec::with_capacity(sequenced.len());
+        for item in sequenced.iter().rev() {
+            let metadata = open_metadata(self.keys, self.vault, &item.version)?;
+            out.push(pkm_core::versions::NoteVersion {
+                revision: metadata.revision,
+                time: display_time(metadata.display_time_ms),
+                device: metadata.device,
+                size: metadata.size,
+            });
+        }
+        Ok(out)
+    }
+
+    /// One retained version's bytes by its listing revision (T17),
+    /// fetched through the ordinary sealed-blob path and checked
+    /// against the revision, exactly like a pulled version. A tombstone
+    /// version reads back as empty bytes.
+    pub async fn read_note_version(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, SyncError> {
+        let sequenced = self.file_history(path).await?;
+        let mut found = None;
+        for item in &sequenced {
+            let metadata = open_metadata(self.keys, self.vault, &item.version)?;
+            if metadata.revision == revision {
+                found = Some((item.clone(), metadata));
+                break;
+            }
+        }
+        let Some((item, metadata)) = found else {
+            return Err(SyncError::State(format!(
+                "{path} has no version {revision}"
+            )));
+        };
+        self.content(&item, &metadata).await
+    }
+
+    /// The file's full server history, oldest first. The dedicated
+    /// endpoint when the server offers it; otherwise the changes feed
+    /// from sequence 0, keeping this file's versions. Either way the
+    /// metadata is opened here only for listing sizes elsewhere.
+    async fn file_history(&self, path: &str) -> Result<Vec<Sequenced>, SyncError> {
+        let state = self.store.load().await?.unwrap_or_default();
+        let Some((file_id, _)) = state
+            .files
+            .iter()
+            .find(|(_, file)| file.path == path)
+            .map(|(id, file)| (*id, file.clone()))
+        else {
+            return Err(SyncError::State(format!(
+                "{path} is not synced on this device"
+            )));
+        };
+        match self.transport.file_versions(file_id).await {
+            Ok(mut versions) => {
+                versions.retain(|item| item.version.file_id == file_id);
+                versions.sort_by_key(|item| item.seq);
+                Ok(versions)
+            }
+            Err(_) => {
+                // An older server has no history endpoint; the changes
+                // feed from the beginning holds the same versions.
+                let mut out = Vec::new();
+                let mut after = 0u64;
+                loop {
+                    let page = self.transport.changes(after, None).await?;
+                    if page.rewound {
+                        return Err(SyncError::State(
+                            "the server history is no longer available".into(),
+                        ));
+                    }
+                    let last = page.versions.last().map(|item| item.seq);
+                    out.extend(
+                        page.versions
+                            .into_iter()
+                            .filter(|item| item.version.file_id == file_id),
+                    );
+                    match last {
+                        Some(seq) if page.more => after = seq,
+                        _ => break,
+                    }
+                }
+                Ok(out)
+            }
+        }
     }
 
     /// Local changes against the synced state, one version each.
@@ -1609,6 +1965,15 @@ mod tests {
                 seqs: push.versions.iter().map(|_| 0).collect(),
             })
         }
+        async fn file_versions(&self, file: crate::FileId) -> Result<Vec<Sequenced>, SyncError> {
+            // The fixture's history is its heads list (independent notes).
+            Ok(self
+                .heads
+                .iter()
+                .filter(|head| head.version.file_id == file)
+                .cloned()
+                .collect())
+        }
     }
 
     /// A server history of independent new notes, enough to count pulls.
@@ -1654,6 +2019,297 @@ mod tests {
         (FakeTransport { heads, blobs }, key, vault)
     }
 
+    // Step 2 (docs/sync-auto-merge.md): an overlapping edit pends a record
+    // (persisted in SyncState), writes no extra file, dissolves when the
+    // sides agree, and resolves all three ways as revision-checked writes.
+    #[test]
+    fn a_pended_conflict_survives_a_restart_and_resolves_each_way() {
+        // Build a MemoryState with a pended record for Plan.md, then a
+        // fresh Engine over the same store (the restart) must still list it.
+        let store = MemoryState::default();
+        let replica = CountingReplica::default();
+        replica
+            .files
+            .borrow_mut()
+            .insert("Plan.md".into(), b"budget: 15\n".to_vec());
+        let key = KeyRing::single(VaultKey::generate().unwrap());
+        let vault = VaultId::random().unwrap();
+        let file = FileId::random().unwrap();
+        let base = b"budget: 10\n".to_vec();
+        let shown = b"budget: 15\n".to_vec();
+        let other = b"budget: 12\n".to_vec();
+        let mut state = SyncState::default();
+        state.files.insert(
+            file,
+            FileState {
+                path: "Plan.md".into(),
+                version: VersionId::random().unwrap(),
+                revision: revision_of(&shown),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: shown.len() as u64,
+                content: None,
+            },
+        );
+        state.conflicts.insert(
+            file,
+            PendingRecord {
+                path: "Plan.md".into(),
+                base_revision: Some(revision_of(&base)),
+                shown_revision: revision_of(&shown),
+                other_revision: revision_of(&other),
+                kind: "same_words".into(),
+                ranges: vec![(0, 0, 0)],
+                heads: Vec::new(),
+                binary: false,
+            },
+        );
+        futures_executor::block_on(store.save(&state)).unwrap();
+        futures_executor::block_on(store.save_base(&revision_of(&other), &other)).unwrap();
+        let transport = FakeTransport {
+            heads: Vec::new(),
+            blobs: BTreeMap::new(),
+        };
+        let engine = Engine {
+            vault,
+            keys: &key,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let listed = futures_executor::block_on(engine.list_pending_conflicts()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].path, "Plan.md");
+        assert_eq!(listed[0].kind, "same_words");
+        // Restart = a fresh store view over the same persisted state.
+        let again = futures_executor::block_on(store.load()).unwrap().unwrap();
+        assert!(again.conflicts.contains_key(&file));
+        // keep_other writes the other side checked against the shown side.
+        assert!(
+            futures_executor::block_on(
+                engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepOther)
+            )
+            .unwrap()
+        );
+        assert_eq!(replica.files.borrow()["Plan.md"], b"budget: 12\n".to_vec());
+        let after = futures_executor::block_on(store.load()).unwrap().unwrap();
+        assert!(after.conflicts.is_empty());
+        assert_eq!(replica.files.borrow().len(), 1, "no extra (copy) file");
+    }
+
+    #[test]
+    fn keep_both_and_keep_shown_clear_the_record() {
+        let store = MemoryState::default();
+        let replica = CountingReplica::default();
+        replica
+            .files
+            .borrow_mut()
+            .insert("Plan.md".into(), b"budget: 15\n".to_vec());
+        let key = KeyRing::single(VaultKey::generate().unwrap());
+        let vault = VaultId::random().unwrap();
+        let file = FileId::random().unwrap();
+        let shown = b"budget: 15\n".to_vec();
+        let other = b"budget: 12\n".to_vec();
+        let mut state = SyncState::default();
+        state.files.insert(
+            file,
+            FileState {
+                path: "Plan.md".into(),
+                version: VersionId::random().unwrap(),
+                revision: revision_of(&shown),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: shown.len() as u64,
+                content: None,
+            },
+        );
+        state.conflicts.insert(
+            file,
+            PendingRecord {
+                path: "Plan.md".into(),
+                base_revision: None,
+                shown_revision: revision_of(&shown),
+                other_revision: revision_of(&other),
+                kind: "same_words".into(),
+                ranges: Vec::new(),
+                heads: Vec::new(),
+                binary: false,
+            },
+        );
+        futures_executor::block_on(store.save(&state)).unwrap();
+        futures_executor::block_on(store.save_base(&revision_of(&other), &other)).unwrap();
+        let transport = FakeTransport {
+            heads: Vec::new(),
+            blobs: BTreeMap::new(),
+        };
+        let engine = Engine {
+            vault,
+            keys: &key,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        // keep_shown clears without writing.
+        assert!(
+            futures_executor::block_on(
+                engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepShown)
+            )
+            .unwrap()
+        );
+        assert_eq!(replica.files.borrow()["Plan.md"], b"budget: 15\n".to_vec());
+        // Re-pend and keep both: other at the path, shown in history (the
+        // base store), record cleared, still one file.
+        let mut state2 = futures_executor::block_on(store.load()).unwrap().unwrap();
+        state2.conflicts.insert(
+            file,
+            PendingRecord {
+                path: "Plan.md".into(),
+                base_revision: None,
+                shown_revision: revision_of(&shown),
+                other_revision: revision_of(&other),
+                kind: "same_words".into(),
+                ranges: Vec::new(),
+                heads: Vec::new(),
+                binary: false,
+            },
+        );
+        futures_executor::block_on(store.save(&state2)).unwrap();
+        assert!(
+            futures_executor::block_on(
+                engine.resolve_pending_conflict("Plan.md", ConflictChoice::KeepBoth)
+            )
+            .unwrap()
+        );
+        assert_eq!(replica.files.borrow()["Plan.md"], b"budget: 12\n".to_vec());
+        assert_eq!(replica.files.borrow().len(), 1);
+        assert!(
+            futures_executor::block_on(store.load())
+                .unwrap()
+                .unwrap()
+                .conflicts
+                .is_empty()
+        );
+    }
+
+    /// T17 over a pending conflict: both sides are retained server
+    /// versions, so both appear in the listing, and the absent side's
+    /// bytes read back through its blobs.
+    #[test]
+    fn pending_conflict_sides_appear_as_versions() {
+        let key = KeyRing::single(VaultKey::generate().unwrap());
+        let vault = VaultId::random().unwrap();
+        let file = FileId::random().unwrap();
+        let base = b"budget: 10\n".to_vec();
+        let shown = b"budget: 15\n".to_vec();
+        let other = b"budget: 12\n".to_vec();
+        let mut blobs = BTreeMap::new();
+        let mut versions = Vec::new();
+        let mut parent = None;
+        for (seq, bytes) in [(1u64, &base), (2, &shown), (3, &other)] {
+            let version_id = VersionId::random().unwrap();
+            let sealed =
+                seal_content(&key, vault, file, version_id, KeyEpoch::INITIAL, bytes).unwrap();
+            let ids = sealed.iter().map(|(blob, _)| *blob).collect::<Vec<_>>();
+            for (blob, sealed) in sealed {
+                blobs.insert(blob, sealed);
+            }
+            let metadata = Metadata {
+                path: "Plan.md".into(),
+                revision: revision_of(bytes),
+                size: bytes.len() as u64,
+                device: "Phone".into(),
+                display_time_ms: 1_700_000_000_000 + seq * 1000,
+            };
+            let version = Version {
+                version_id,
+                file_id: file,
+                key_epoch: KeyEpoch::INITIAL,
+                parent,
+                group: None,
+                content: Content::Chunks { blobs: ids },
+                metadata: String::new(),
+            };
+            let version = Version {
+                metadata: seal_metadata(&key, vault, &version, &metadata).unwrap(),
+                ..version
+            };
+            parent = Some(version_id);
+            versions.push(Sequenced {
+                seq,
+                file_created: 1,
+                version,
+                source: None,
+            });
+        }
+        let transport = FakeTransport {
+            heads: versions,
+            blobs,
+        };
+        let store = MemoryState::default();
+        let mut state = SyncState::default();
+        state.files.insert(
+            file,
+            FileState {
+                path: "Plan.md".into(),
+                version: VersionId::random().unwrap(),
+                revision: revision_of(&shown),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: shown.len() as u64,
+                content: None,
+            },
+        );
+        state.conflicts.insert(
+            file,
+            PendingRecord {
+                path: "Plan.md".into(),
+                base_revision: Some(revision_of(&base)),
+                shown_revision: revision_of(&shown),
+                other_revision: revision_of(&other),
+                kind: "same_words".into(),
+                ranges: vec![(0, 0, 0)],
+                heads: Vec::new(),
+                binary: false,
+            },
+        );
+        futures_executor::block_on(store.save(&state)).unwrap();
+        let replica = CountingReplica::default();
+        let engine = Engine {
+            vault,
+            keys: &key,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let listed = futures_executor::block_on(engine.list_note_versions("Plan.md")).unwrap();
+        let revisions: Vec<&str> = listed
+            .iter()
+            .map(|version| version.revision.as_str())
+            .collect();
+        assert!(revisions.contains(&revision_of(&shown).as_str()));
+        assert!(revisions.contains(&revision_of(&other).as_str()));
+        assert!(revisions.contains(&revision_of(&base).as_str()));
+        let bytes =
+            futures_executor::block_on(engine.read_note_version("Plan.md", &revision_of(&other)))
+                .unwrap();
+        assert_eq!(bytes, other);
+    }
+
     #[test]
     fn pulling_many_versions_lists_the_replica_a_constant_number_of_times() {
         let (transport, key, vault) = network(12);
@@ -1677,5 +2333,105 @@ mod tests {
             lists <= 4,
             "a first pull of 12 notes listed the replica {lists} times"
         );
+    }
+
+    /// T17: one file's two synced versions list newest first (revision =
+    /// plaintext SHA-256, device and display time from sealed metadata),
+    /// and an older version's bytes read back through its blobs. A path
+    /// this device never synced has no history.
+    #[test]
+    fn a_files_versions_list_newest_first_and_read_back() {
+        let key = KeyRing::single(VaultKey::generate().unwrap());
+        let vault = VaultId::random().unwrap();
+        let file = FileId::random().unwrap();
+        let first = b"# Plan\nfirst\n".to_vec();
+        let second = b"# Plan\nsecond\n".to_vec();
+        let mut blobs = BTreeMap::new();
+        let mut versions = Vec::new();
+        let mut parent = None;
+        for (seq, bytes, time) in [
+            (1u64, &first, 1_700_000_000_000u64),
+            (2, &second, 1_700_000_060_000),
+        ] {
+            let version_id = VersionId::random().unwrap();
+            let sealed =
+                seal_content(&key, vault, file, version_id, KeyEpoch::INITIAL, bytes).unwrap();
+            let ids = sealed.iter().map(|(blob, _)| *blob).collect::<Vec<_>>();
+            for (blob, sealed) in sealed {
+                blobs.insert(blob, sealed);
+            }
+            let metadata = Metadata {
+                path: "Plan.md".into(),
+                revision: revision_of(bytes),
+                size: bytes.len() as u64,
+                device: "Phone".into(),
+                display_time_ms: time,
+            };
+            let version = Version {
+                version_id,
+                file_id: file,
+                key_epoch: KeyEpoch::INITIAL,
+                parent,
+                group: None,
+                content: Content::Chunks { blobs: ids },
+                metadata: String::new(),
+            };
+            let version = Version {
+                metadata: seal_metadata(&key, vault, &version, &metadata).unwrap(),
+                ..version
+            };
+            parent = Some(version_id);
+            versions.push(Sequenced {
+                seq,
+                file_created: 1,
+                version,
+                source: None,
+            });
+        }
+        let transport = FakeTransport {
+            heads: versions.clone(),
+            blobs,
+        };
+        let replica = CountingReplica::default();
+        let store = MemoryState::default();
+        let mut state = SyncState::default();
+        state.files.insert(
+            file,
+            FileState {
+                path: "Plan.md".into(),
+                version: versions[1].version.version_id,
+                revision: revision_of(&second),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: second.len() as u64,
+                content: None,
+            },
+        );
+        futures_executor::block_on(store.save(&state)).unwrap();
+        let engine = Engine {
+            vault,
+            keys: &key,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let listed = futures_executor::block_on(engine.list_note_versions("Plan.md")).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].revision, revision_of(&second));
+        assert_eq!(listed[0].device, "Phone");
+        assert_eq!(listed[0].size, second.len() as u64);
+        assert_eq!(listed[1].revision, revision_of(&first));
+        assert!(listed[0].time > listed[1].time);
+        let bytes =
+            futures_executor::block_on(engine.read_note_version("Plan.md", &revision_of(&first)))
+                .unwrap();
+        assert_eq!(bytes, first);
+        // A path this device has never synced has no history to read.
+        assert!(futures_executor::block_on(engine.list_note_versions("Other.md")).is_err());
     }
 }

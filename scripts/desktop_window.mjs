@@ -293,6 +293,18 @@ try {
     await window.click(await window.css("button.tasks-open"));
     await window.until("return document.querySelector('button.tasks-open')?.getAttribute('aria-current') === 'true'");
     await window.until(`return document.querySelector('.tasks-view')?.textContent?.includes('Call Ada')`);
+    const queried = await window.invoke("query_tasks", {
+      source: "not done\nsort by due", today: "2026-12-11",
+    });
+    assert.equal(queried.error, undefined, JSON.stringify(queried.error));
+    const queryTexts = queried.ok.tasks.map((task) => task.text);
+    assert.ok(queryTexts.includes("Call Ada"), `query_tasks over the vault: ${JSON.stringify(queryTexts)}`);
+    assert.ok(!queryTexts.includes("Import the fixture"), `query_tasks excludes done tasks by filter: ${JSON.stringify(queryTexts)}`);
+    const badQuery = await window.invoke("query_tasks", {
+      source: "frobnicate everything", today: "2026-12-11",
+    });
+    assert.equal(badQuery.ok, undefined, JSON.stringify(badQuery));
+    assert.ok(JSON.stringify(badQuery.error).includes("frobnicate everything"), JSON.stringify(badQuery.error));
     await rm(join(vault, "Tasks fixture.md"));
   }
   // Comments through the Tauri command layer, the way the host calls it:
@@ -478,6 +490,11 @@ try {
           document.execCommand("insertText", false, "x");
           out.push(performance.now() - t0);
         }
+        // Remove the 30 x's in the same synchronous script, at the caret
+        // the loop left: no focus change or editor re-render can move the
+        // caret in between (a separate cleanup call left the x's in place
+        // on CI, December 11-12).
+        for (let i = 0; i < 30; i += 1) document.execCommand("delete", false, null);
         out.sort((a, b) => a - b);
         return out[Math.floor(out.length * 0.5)].toFixed(2) + "," + out[Math.floor(out.length * 0.95)].toFixed(2) + "," + out.length;
       })()`);
@@ -490,15 +507,6 @@ try {
       `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
-    // The latency loop inserted 30 x's at the caret; delete them with 30
-    // backspaces at the same caret, so the editor state stays exactly as the
-    // typed edit left it and the save below writes only that edit. (A range
-    // over the selection's anchor text node missed x's that the editor had
-    // split across text nodes: a CI flake on December 11.)
-    await window.run(`
-      document.querySelector(".preview .ProseMirror").focus();
-      for (let i = 0; i < 30; i++) document.execCommand("delete", false, null);
-    `);
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");

@@ -22,7 +22,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[derive(Deserialize, JsonSchema)]
 struct ReadNote {
@@ -875,6 +875,16 @@ struct ListTasks {
     limit: Option<usize>,
 }
 
+/// Input of the `query_tasks` tool: one `tasks` query block.
+#[derive(Deserialize, JsonSchema)]
+struct QueryTasks {
+    /// The block source (the lines between the fences), one instruction per line.
+    source: String,
+    /// The date `today`, `tomorrow`, and period words resolve against,
+    /// `YYYY-MM-DD`. Omit for the vault's local date.
+    today: Option<String>,
+}
+
 /// The daily-notes settings of `daily_note` and `list_daily_notes`.
 #[derive(Deserialize, JsonSchema)]
 struct DailySettingsInput {
@@ -1047,6 +1057,64 @@ enum Replica {
     Mesh(Arc<MeshService>),
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct ResolvePending {
+    /// The note whose conflict is answered.
+    path: String,
+    /// keep_shown, keep_other, or keep_both.
+    choice: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct NoteVersionRef {
+    /// Path to a Markdown file relative to the vault root.
+    path: String,
+}
+
+/// One retained version of a note (`read_note_version` reads it).
+#[derive(Deserialize, JsonSchema)]
+struct NoteVersionRead {
+    /// Path to a Markdown file relative to the vault root.
+    path: String,
+    /// The revision from `list_note_versions`, or the revision a since-
+    /// replaced `read_note` returned.
+    revision: String,
+}
+
+/// The sync source behind this process as the vault's history source
+/// (T17): absent when the vault does not sync, which is the typed
+/// `no_history` answer the façade turns into an error.
+struct McpHistory(Option<Replica>);
+
+impl pkm_vault_fs::HistorySource for McpHistory {
+    fn versions(
+        &self,
+        path: &str,
+    ) -> Result<Vec<pkm_core::versions::NoteVersion>, pkm_vault_fs::HistoryError> {
+        match &self.0 {
+            Some(Replica::Server(service)) => service.note_versions(path),
+            Some(Replica::Mesh(service)) => service.note_versions(path),
+            None => Err(pkm_vault_fs::HistoryError::NoHistory),
+        }
+    }
+
+    fn version_bytes(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, pkm_vault_fs::HistoryError> {
+        match &self.0 {
+            Some(Replica::Server(service)) => service.read_note_version(path, revision),
+            Some(Replica::Mesh(service)) => service.read_note_version(path, revision),
+            None => Err(pkm_vault_fs::HistoryError::NoHistory),
+        }
+    }
+}
+
+fn vault_error_value(error: &VaultError) -> serde_json::Value {
+    json!({"error": error.code(), "message": error.to_string()})
+}
+
 #[derive(Clone)]
 struct Server {
     vault: Arc<Vault>,
@@ -1083,7 +1151,7 @@ fn write_sync(status: &SyncStatus) -> serde_json::Value {
         .recent_conflicts
         .iter()
         .filter(|conflict| conflict.seconds_ago < 600)
-        .map(|conflict| json!({"note": conflict.note, "copy": conflict.copy}))
+        .map(|conflict| json!({"note": conflict.note, "kind": conflict.kind}))
         .collect();
     if !recent.is_empty() {
         value["recent_conflicts"] = recent.into();
@@ -1098,8 +1166,13 @@ impl Server {
         if sync.is_none() {
             tool_router.remove_route("sync_status");
             tool_router.remove_route("list_sync_conflicts");
+            tool_router.remove_route("list_pending_conflicts");
+            tool_router.remove_route("resolve_pending_conflict");
+            tool_router.remove_route("list_note_versions");
+            tool_router.remove_route("read_note_version");
         }
         if !allow_write {
+            tool_router.remove_route("resolve_pending_conflict");
             tool_router.remove_route("edit_note");
             tool_router.remove_route("add_comment");
             tool_router.remove_route("edit_comment");
@@ -1190,19 +1263,172 @@ impl Server {
     }
 
     #[tool(
-        description = "List conflict copies in the readable part of the vault. When two devices changed the same note and the changes could not be merged, sync keeps one version in the note and the other in a copy named like `Note (conflict, DEVICE TIME).md` (with serverless sync, `Note (conflict 3f9edc47).md`). Each entry gives the copy and its revision, its note, whether the note still exists, and the note's revision; when the note is gone, moved_to names the one file that looks like it now (the note was probably renamed or moved, so restoring the copy would duplicate it). Copies already reviewed are in `Conflicts/Resolved/` and are not listed. Show the user both versions; do not merge or delete them without the user's decision. The user resolves a copy in the app (Settings → Sync), which keeps the version not chosen in `Conflicts/Resolved/`; to help, prepare a merged note with edit_note and let the user keep it there.",
+        description = "List conflicts in the readable part of the vault. `pending` holds one record per note whose two devices changed the same words (or the same frontmatter key, or both sides of a binary attachment): the note keeps one version at its path (shown_revision), the other version is kept in history (other_revision), and no conflict-copy file is written. Each entry gives the kind (same_words, syntax_touch, binary_or_kind, structure, no_base), the overlapping byte ranges, both revisions, and for text notes both texts (shortened) so the user can see the choice; binary previews say so. `copies` holds any legacy conflict copies already on disk (older sync), each with its note and revisions. Show the user the pending choice and ask; do not merge or delete without their decision. Answer with resolve_pending_conflict.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_sync_conflicts(&self) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
+        let sync = self.sync.clone();
         let result = tokio::task::spawn_blocking(move || {
-            vault
-                .conflict_copies()
-                .map(|conflicts| json!({"conflicts": conflicts}))
+            let copies = vault.conflict_copies()?;
+            let pending: Vec<serde_json::Value> = match &sync {
+                Some(Replica::Server(service)) => service
+                    .pending_conflicts()
+                    .into_iter()
+                    .filter(|record| vault.can_read_path(&record.path))
+                    .map(|record| {
+                        json!({
+                            "path": record.path,
+                            "kind": record.kind,
+                            "base_revision": record.base_revision,
+                            "shown_revision": record.shown_revision,
+                            "other_revision": record.other_revision,
+                            "ranges": record.ranges,
+                            "binary": record.binary,
+                        })
+                    })
+                    .collect(),
+                Some(Replica::Mesh(service)) => service
+                    .pending_conflicts()
+                    .into_iter()
+                    .filter(|record| vault.can_read_path(&record.path))
+                    .map(|record| {
+                        let text = |value: &str| -> Value {
+                            if value.chars().count() > 4000 {
+                                json!({"preview": value.chars().take(4000).collect::<String>(), "truncated": true})
+                            } else {
+                                json!({"text": value})
+                            }
+                        };
+                        json!({
+                            "path": record.path,
+                            "kind": serde_json::to_value(record.kind).unwrap_or(Value::Null),
+                            "base": record.base,
+                            "shown": text(&record.shown),
+                            "other": text(&record.other),
+                            "ranges": record.ranges,
+                            "heads": record.heads,
+                            "binary": record.binary,
+                        })
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
+            Ok::<_, VaultError>(json!({"conflicts": copies, "pending": pending}))
         })
         .await
         .map_err(|_| ErrorData::internal_error("Conflict list task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "List only the pending-conflict records (no legacy copies): one per note whose two versions cannot merge. Same shape as list_sync_conflicts' pending entries.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_pending_conflicts(&self) -> Result<CallToolResult, ErrorData> {
+        self.list_sync_conflicts().await
+    }
+
+    #[tool(
+        description = "List a note's retained versions in sync history, newest first: revision (the plaintext hash read_note_version takes, and the revision an earlier read_note returned), time (the writing device's display clock; empty for mesh history, which keeps no clock), device (the writing device's name), and size in bytes. Every retained version is listed, including both sides of a pending conflict. A vault that does not sync answers no_history. Read-only; restoring is an ordinary edit_note of the version's source at the note's current revision.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_note_versions(
+        &self,
+        input: Parameters<NoteVersionRef>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let vault = Arc::clone(&self.vault);
+        let source = McpHistory(self.sync.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            let versions = vault.note_versions(&source, &input.path)?;
+            Ok::<_, VaultError>(json!({ "path": input.path, "versions": versions }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Version list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Read one retained version of a note by its revision (from list_note_versions, or a revision an earlier read_note returned): returns its source text and revision. A deleted version reads back as empty text. An unknown revision answers version_not_found; a vault that does not sync answers no_history. Read-only; restoring is an ordinary edit_note of this source at the note's current revision, after the user confirms.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_note_version(
+        &self,
+        input: Parameters<NoteVersionRead>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let vault = Arc::clone(&self.vault);
+        let source = McpHistory(self.sync.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            let bytes = vault.read_note_version(&source, &input.path, &input.revision)?;
+            let source_text = String::from_utf8(bytes).map_err(|_| {
+                VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "this version is not UTF-8 text",
+                ))
+            })?;
+            Ok::<_, VaultError>(json!({
+                "path": input.path,
+                "revision": input.revision,
+                "source": source_text,
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Version read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Answer a pending conflict at `path`: `keep_shown` keeps the version already at the path (the other stays in history); `keep_other` writes the other version's bytes at the path, revision-checked against the shown version; `keep_both` also writes the other version at the path and keeps the shown version as its parent in history, so both texts survive one version apart and no copy file is made. Returns whether a conflict pended. Check the record with list_sync_conflicts/list_pending_conflicts first and confirm with the user.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn resolve_pending_conflict(
+        &self,
+        input: Parameters<ResolvePending>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let vault = Arc::clone(&self.vault);
+        let sync = self.sync.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            if !vault.can_write_path(&input.path) {
+                return Err(VaultError::OutOfScope);
+            }
+            let choice = match input.choice.as_str() {
+                "keep_shown" => pkm_core::merge::ConflictChoice::KeepShown,
+                "keep_other" => pkm_core::merge::ConflictChoice::KeepOther,
+                "keep_both" => pkm_core::merge::ConflictChoice::KeepBoth,
+                other => {
+                    return Err(VaultError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("unknown choice {other}"),
+                    )));
+                }
+            };
+            let done = match &sync {
+                Some(Replica::Server(service)) => service
+                    .resolve_pending(&input.path, choice)
+                    .map_err(|error| VaultError::Io(std::io::Error::other(error.to_string())))?,
+                Some(Replica::Mesh(service)) => service
+                    .resolve_pending(&input.path, choice)
+                    .map_err(|error| VaultError::Io(std::io::Error::other(error)))?,
+                None => false,
+            };
+            Ok::<_, VaultError>(
+                json!({"resolved": done, "path": input.path, "choice": input.choice}),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Conflict resolve task failed", None))?;
+        let (value, is_error) = match result {
+            Ok(value) => (value, false),
+            Err(error) => (vault_error_value(&error), true),
+        };
+        let mut call = CallToolResult::structured(value);
+        if is_error {
+            call.is_error = Some(true);
+        }
+        Ok(call)
     }
 
     #[tool(
@@ -1442,7 +1668,24 @@ impl Server {
     }
 
     #[tool(
-        description = "The vault's global task filter: the tag that marks a checkbox as a task. The setting lives in `.frostflake/tasks.json` (`{\"filter\": \"#task\"}`); a vault without it uses \"#task\", and an empty filter makes every checkbox a task. list_tasks uses this value when global_filter is omitted.",
+        description = "Run one Obsidian Tasks query block (`source` is the block text between the fences, one instruction per line) over this vault's tasks with the shared core: filters (`done`, `not done`, due/scheduled/starts/created/done dates with before/after/on/on or before/on or after/in … YYYY-MM-DD, today/tomorrow/yesterday, this/last/next week|month|quarter|year, explicit ranges, `has`/`no` date, `path includes`, `tags include`, `description includes`, `priority is above|below|not`, `heading includes`, `is recurring`), boolean AND/OR/NOT/XOR with parentheses, `sort by due|scheduled|start|created|done|priority|path|folder|filename|description|heading|status|tags [asc|desc]`, `group by` the same fields plus recurrence, `limit N`, and `hide`/`show` lines returned as flags. Tasks are every state under the vault's global filter, with path, revision, line, byte range, status, display text, dates, priority, tags, and the nearest preceding heading. `today` (YYYY-MM-DD) is the date relative words resolve against; omit for the local date. An unsupported instruction is an `invalid_task_query` error naming the line; the block source is never modified.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn query_tasks(
+        &self,
+        Parameters(input): Parameters<QueryTasks>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.query_tasks(&input.source, input.today.as_deref())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Vault task query failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "The vault's global task filter: the tag that marks a checkbox as a task. The setting lives in `.frostflake/tasks.json` (`{\\\"filter\\\": \\\"#task\\\"}`); a vault without it uses \\\"#task\\\", and an empty filter makes every checkbox a task. list_tasks uses this value when global_filter is omitted.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn task_filter(&self) -> Result<CallToolResult, ErrorData> {
@@ -3907,6 +4150,9 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
                 value["expected_kind"] = expected_kind.into();
             }
             value
+        }
+        Err(VaultError::InvalidTaskQuery(message)) => {
+            json!({"error": "invalid_task_query", "message": message})
         }
         Err(error) => json!({"error": error.code()}),
     };

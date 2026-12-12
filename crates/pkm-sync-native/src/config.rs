@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 /// What a device needs to sync a vault. Holds the token and the key, so it
 /// has no `Debug` and is never printed.
+#[derive(Clone)]
 pub struct SyncConfig {
     pub server: String,
     pub vault_id: VaultId,

@@ -12,8 +12,8 @@ not UTF-8; an image; a PDF larger than one blob), the default exclude list
 keeps Obsidian workspace files, .git, OS junk, staging and temp names on
 their own devices while other hidden folders sync, edits to different
 paragraphs merge on both
-sides, overlapping edits keep a conflict copy, an attachment edited on both
-sides keeps a conflict copy instead of merging, a file over a device's
+sides, overlapping edits pend a conflict record (no copy file) and an
+attachment edited on both sides pends the same, a file over a device's
 size limit stays on it and is reported, renames and deletes follow,
 and an edit shows up on the other device within two seconds with a
 watching client.
@@ -162,17 +162,19 @@ def main(directory):
             merged = DAILY_TEXT.replace("pump", "valve").replace("Ana", "Ana Novák").encode()
             assert (laptop / DAILY).read_bytes() == (desktop / DAILY).read_bytes() == merged
 
-            # 3. Overlapping edits keep a conflict copy everywhere.
+            # 3. Overlapping edits pend a record: one file, shown side is the
+            # accepted one, and the other side stays in history (no copy).
             (laptop / DAILY).write_bytes(merged.replace(b"valve", b"seal"))
             (desktop / DAILY).write_bytes(merged.replace(b"valve", b"gasket"))
             sync("Laptop")
             report = sync("Desktop")
             assert len(report["conflicts"]) == 1, report
             copy = report["conflicts"][0][0]
+            assert copy == DAILY, report
             sync("Laptop")
             assert notes(laptop) == notes(desktop)
             assert (laptop / DAILY).read_bytes() == merged.replace(b"valve", b"seal")
-            assert (laptop / copy).read_bytes() == merged.replace(b"valve", b"gasket")
+            assert not any("(conflict" in name for name in notes(laptop)), notes(laptop)
 
             # 3b. An attachment edited on both devices is never merged.
             (laptop / "Research/pump.png").write_bytes(PNG + b"laptop")
@@ -181,10 +183,11 @@ def main(directory):
             report = sync("Desktop")
             assert len(report["conflicts"]) == 1 and not report["merged"], report
             png_copy = report["conflicts"][0][0]
+            assert png_copy == "Research/pump.png", report
             sync("Laptop")
             assert notes(laptop) == notes(desktop)
             assert (laptop / "Research/pump.png").read_bytes() == PNG + b"laptop"
-            assert (laptop / png_copy).read_bytes() == PNG + b"desktop"
+            assert not any("(conflict" in name for name in notes(laptop)), notes(laptop)
 
             # 3c. Files over a device's size limit stay on that device and
             # are reported; downloads are not limited.
@@ -206,10 +209,7 @@ def main(directory):
             sync("Desktop")
             assert (desktop / "Archive/Résumé of pumps.md").read_bytes() == RESEARCH_TEXT.encode()
             assert not (desktop / RESEARCH).exists()
-            os.remove(desktop / copy)
-            sync("Desktop")
             sync("Laptop")
-            assert not (laptop / copy).exists()
             assert notes(laptop) == notes(desktop)
 
             # 5. Latency: a watching desktop shows a laptop edit within 2 s.
@@ -238,7 +238,7 @@ def main(directory):
             server.terminate()
             server.wait(timeout=30)
     print(f"Two-vault sync passed: bytes, attachments, hidden folders and settings, "
-          f"exclude and include rules, merge, conflict copies for a note and an "
+          f"exclude and include rules, merge, pending-conflict records for a note and an "
           f"attachment, rename, delete, latency {latency:.2f} s")
 
 

@@ -14,9 +14,11 @@ pub mod sheet;
 pub mod table;
 pub mod table_recalc;
 pub mod tasks;
+pub mod tasks_query;
 pub mod transaction;
+pub mod versions;
 
-pub use file_kind::{FileKind, SNIFF_LEN, classify, classify_name};
+pub use file_kind::{FileKind, SNIFF_LEN, classify, classify_name, is_binary_content};
 
 use std::{fmt, ops::Range, str::FromStr};
 

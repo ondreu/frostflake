@@ -304,6 +304,19 @@ export type VaultTask = {
 /** `globalFilter: null` lists every checkbox. */
 export type TaskFilter = { globalFilter: string | null };
 
+/** One `group by` bucket of a tasks query result. */
+export type TasksQueryGroup = { key: string; tasks: VaultTask[] };
+
+/** The outcome of one `tasks` query block, from the shared core. */
+export type TasksQueryResult = {
+  tasks: VaultTask[];
+  groups?: TasksQueryGroup[];
+  /** `hide` line arguments, in block order. */
+  hide?: string[];
+  /** `show` line arguments, in block order. */
+  show?: string[];
+};
+
 /** What to change on one task; the core plans it as a byte patch. */
 export type TaskEdit =
   | { kind: "status"; status: TaskStatus; today: string }
@@ -403,6 +416,16 @@ export interface NoteHost {
   planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
   /** Every task in the notes this app may read, found by the shared core. Hosts without tasks leave it out, and the Tasks view is hidden. */
   listTasks?(filter: TaskFilter): Promise<VaultTask[]>;
+  /**
+   * Runs one `tasks` query block (the block source, without fences) over
+   * this vault's task index with the shared core: filters, sorting,
+   * limit, and groups, against `today` (`YYYY-MM-DD`; the host's local
+   * date when omitted). Throws `{kind: "failed", code:
+   * "invalid_task_query", message}` naming the offending line; the block
+   * source is never modified. Optional: a host without query blocks
+   * leaves it out.
+   */
+  queryTasks?(source: string, today?: string): Promise<TasksQueryResult>;
   /** The vault's global task filter, from `.frostflake/tasks.json` (`#task` by default). */
   taskFilter?(): Promise<string>;
   /** Appends one checkbox task to the target note, or today's daily note. */
@@ -615,6 +638,42 @@ export interface NoteHost {
    */
   resolveConflict(copy: string, copyRevision: string, keep: "note" | "copy" | "restore", noteRevision?: string):
     Promise<{ resolved_to?: string; note_revision: string }>;
+  /**
+   * Pending-conflict records held by this device sync (no copy files):
+   * one per note whose two versions cannot merge. Optional: a host
+   * without sync leaves it out, and the prompt is hidden.
+   */
+  listPendingConflicts?(): Promise<PendingConflict[]>;
+  /**
+   * Answers a pending conflict at `path` in one revision-checked write:
+   * keep_shown, keep_other, or keep_both (the other side at the path, the
+   * shown side as its parent in history). Optional like the list.
+   */
+  resolvePendingConflict?(path: string, choice: "keep_shown" | "keep_other" | "keep_both"): Promise<boolean>;
+  /**
+   * A note's retained versions in sync history, newest first: every
+   * version the sync source keeps, including both sides of a pending
+   * conflict. Throws `{kind: "failed", code}` (`no_history` on a vault
+   * with no sync source, `out_of_scope`, ...). Optional: a host without
+   * a history source leaves it out, and the history view is hidden.
+   */
+  listNoteVersions?(path: string): Promise<NoteVersion[]>;
+  /**
+   * One retained version's source text by its listing revision (or a
+   * revision an earlier `readNote` returned). Throws like
+   * `listNoteVersions`, plus `version_not_found`. Optional like the list.
+   * Restoring is an ordinary `editNote` of this source at the note's
+   * current revision.
+   */
+  readNoteVersion?(path: string, revision: string): Promise<Snapshot>;
+  /**
+   * Restores a retained version as the note's next version (T17):
+   * history only grows. Optional like `readNoteVersion`; a host may
+   * leave it out and let the caller restore through `editNote`.
+   * Throws `{kind: "failed", code}` (`read_only`, `no_history`,
+   * `version_not_found`, ...).
+   */
+  restoreNoteVersion?(path: string, revision: string): Promise<Snapshot>;
   /** How the file opens, classified by the shared core (extension and magic bytes). */
   fileKind(path: string): Promise<FileKind>;
   /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */
@@ -640,6 +699,33 @@ export interface NoteHost {
   /** Desktop only: shows the file in the system file manager; null when the host has none. */
   revealInFolder: ((path: string) => Promise<void>) | null;
 }
+
+/** One pending conflict held by sync: kind, ranges, both revisions, and
+ * for text both sides (preview). No copy file exists for it. */
+export type PendingConflict = {
+  path: string;
+  kind: string;
+  base_revision?: string | null;
+  shown_revision?: string;
+  other_revision?: string;
+  base?: string | null;
+  shown?: string;
+  other?: string;
+  ranges: { base: [number, number]; ours: [number, number]; theirs: [number, number] }[] | [number, number, number][];
+  heads?: string[];
+  binary: boolean;
+};
+
+/** One retained version of a note in sync history (T17), newest first as
+ * listed: the revision `readNoteVersion` takes, the writing device's
+ * display clock (empty where the source keeps none), its name, and the
+ * byte length. */
+export type NoteVersion = {
+  revision: string;
+  time: string;
+  device: string;
+  size: number;
+};
 
 /** A conflict copy and the note it belongs to. */
 /**
