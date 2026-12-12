@@ -71,7 +71,7 @@ try {
   }
   assert.match(text, /synthetic worker panic for create_seed/, "panic payload survives");
   assert.match(text, /lib\.rs:\d+:\d+/, "panic location survives");
-  assert.match(text, /worker_failed\tcreate_seed\t/, "JoinError carries the step");
+  assert.match(text, /worker_failed\t[^\t]+\tcreate_seed\t/, "JoinError carries the step");
 
   if (process.platform !== "win32") {
     const mode = (await stat(log)).mode & 0o777;

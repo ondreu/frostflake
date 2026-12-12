@@ -240,8 +240,9 @@ fn save_server_key(vault: &str, key: [u8; 32]) -> Result<(), CommandError> {
 fn command_text(error: CommandError) -> String {
     match error {
         CommandError::Failed { message, .. } => message,
-        CommandError::WorkerFailed { step, .. } =>
-            format!("The app could not finish that step ({step}). A log was written."),
+        CommandError::WorkerFailed { step, .. } => {
+            format!("The app could not finish that step ({step}). A log was written.")
+        }
         CommandError::Conflict { .. } => "The file changed while it was saved.".into(),
         CommandError::RecoveryRequired { .. } => "A recovery review is needed.".into(),
     }

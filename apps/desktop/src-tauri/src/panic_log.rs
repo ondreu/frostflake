@@ -46,10 +46,11 @@ pub fn install(app_data: &Path) {
     panic::set_hook(Box::new(move |info| {
         previous(info);
         let Some(dir) = LOG_DIR.get() else { return };
-        let thread = info
-            .thread()
-            .and_then(|thread| thread.name())
-            .unwrap_or("<unnamed>");
+        // The hook runs on the panicking thread itself.
+        let thread = std::thread::current()
+            .name()
+            .unwrap_or("<unnamed>")
+            .to_string();
         let location = info
             .location()
             .map(|at| format!("{}:{}:{}", at.file(), at.line(), at.column()))
@@ -80,9 +81,14 @@ fn payload(info: &panic::PanicHookInfo<'_>) -> String {
 /// what the UI shows; the JoinError explains why the worker never returned.
 pub fn record_worker_failure(step: &str, error: &impl Display) {
     if let Some(dir) = LOG_DIR.get() {
+        let thread = std::thread::current()
+            .name()
+            .unwrap_or("<unnamed>")
+            .to_string();
         let line = format!(
-            "{}\tworker_failed\t{}\t{}\n",
+            "{}\tworker_failed\t{}\t{}\t{}\n",
             utc_stamp(),
+            thread,
             step,
             sanitize(&error.to_string())
         );
@@ -131,7 +137,13 @@ pub fn append_entry(dir: &Path, line: &str) {
 pub fn sanitize(text: &str) -> String {
     text.chars()
         .take(MAX_ENTRY_CHARS)
-        .map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
+        .map(|c| {
+            if c == '\n' || c == '\r' || c == '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -179,7 +191,11 @@ mod tests {
         let stamp = utc_stamp();
         assert_eq!(stamp.len(), 20);
         assert!(stamp.ends_with('Z'));
-        assert!(stamp[..19].chars().all(|c| c.is_ascii_digit() || c == '-' || c == 'T' || c == ':'));
+        assert!(
+            stamp[..19]
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '-' || c == 'T' || c == ':')
+        );
     }
 
     #[test]

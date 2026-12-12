@@ -235,12 +235,23 @@ impl Snapshot {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum CommandError {
-    Conflict { current_revision: String },
-    RecoveryRequired { recovery_id: String },
-    Failed { code: &'static str, message: String },
+    Conflict {
+        current_revision: String,
+    },
+    RecoveryRequired {
+        recovery_id: String,
+    },
+    Failed {
+        code: &'static str,
+        message: String,
+    },
     /// A panicked blocking worker: same error code, plus the step that
     /// failed so the UI can name it and point at the written log.
-    WorkerFailed { code: &'static str, step: String, message: String },
+    WorkerFailed {
+        code: &'static str,
+        step: String,
+        message: String,
+    },
 }
 
 impl From<VaultError> for CommandError {
@@ -1051,7 +1062,10 @@ fn worker_failed(step: &str, error: &impl std::fmt::Display) -> CommandError {
 #[tauri::command]
 async fn panic_worker(step: String) -> Result<(), CommandError> {
     if !cfg!(debug_assertions) {
-        return Err(failed("worker_failed", "The app could not finish that step. Try again."));
+        return Err(failed(
+            "worker_failed",
+            "The app could not finish that step. Try again.",
+        ));
     }
     let worker_step = step.clone();
     let joined = tauri::async_runtime::spawn_blocking(move || {
