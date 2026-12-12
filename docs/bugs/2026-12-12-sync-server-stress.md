@@ -21,7 +21,7 @@ paths; seed 3: 19 paths). Two devices per seed wedged in a repeating
 with sync state stuck at 4–5 files while vaults accumulated
 numbered collision copies. Four defects, each with a minimal
 deterministic test in `crates/pkm-sync-server/tests/stress_minimal.rs`
-(red first, then fixed; all 8 tests green after):
+(red first, then fixed; all 10 tests green after):
 
 ## SSS-02 — rename loses to a concurrent delete [fixed, high]
 
@@ -78,6 +78,22 @@ occupants under a free sibling name (the unknown-file branch's
 existing pattern), then the version applies normally. After the
 fix the preserved wedged state syncs cleanly (163 pulled,
 converged).
+
+## SSS-10 — tombstone survivor with matching bytes never re-asserts [fixed, high]
+
+Seed 1 on the SSS-02/04/08/09 fixes converged everywhere except one
+path: Alpha held `Notes/B.md` live (state `deleted=false`,
+`pushed=false`, revision equal to the local bytes) while Beta/Gamma
+held the same file id tombstoned — every device reporting
+converged with no work. Cause: a file that survives an incoming
+tombstone is recorded alive with the tombstone's metadata revision;
+when the survivor's bytes equal that revision (deleter and survivor
+hold identical bytes), scan sees no change and never re-asserts, so
+the survivor keeps a file the server head says is deleted.
+`an_edit_surviving_a_delete_with_identical_bytes_reasserts`. Fix: a
+`revive` flag on the survived state entry; scan re-asserts flagged
+files (edit under the tombstone head) even on revision match, and
+the flag clears when the push lands.
 
 ## SSS-01/03/05/06/07 — investigated, no defect [documented]
 
