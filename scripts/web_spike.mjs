@@ -482,17 +482,17 @@ async function pendingStructureLoss(page) {
   // into the pending paragraph below the heading appends after it, so the
   // saved bytes are the heading, a blank line, and the typed line.
   const created = await page.evaluate(async () =>
-    window.pkmSpike.host.createNote({ title: "Fresh empty note" }).then((note) => note.path));
-  assert.equal(created, "Fresh empty note.md", "created note path");
+    window.pkmSpike.host.createNote({ title: "Second fresh note" }).then((note) => note.path));
+  assert.equal(created, "Second fresh note.md", "created note path");
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, created, "preview");
   await page.keyboard.type("fresh first line");
   await page.keyboard.press("Escape");
-  await waitForBytes(page, created, encode("# Fresh empty note\n\nfresh first line\n"));
+  await waitForBytes(page, created, encode("# Second fresh note\n\nfresh first line\n"));
   assert.equal(await page.getByText("Your text was not saved:").count(), 0,
     "created-empty: nothing typed may be reported lost");
-  report.pendingLoss.push({ case: "created-empty", bytes: "# Fresh empty note\n\nfresh first line\n", iterations: 1 });
+  report.pendingLoss.push({ case: "created-empty", bytes: "# Second fresh note\n\nfresh first line\n", iterations: 1 });
 
   // Empty document: one empty paragraph with the caret, typing saves. No wait
   // and no click between open and typing, twenty times: a keystroke that
