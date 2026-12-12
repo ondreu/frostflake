@@ -307,7 +307,7 @@ pub fn parse_wants(bytes: &[u8]) -> Option<Vec<VersionId>> {
     let count = reader.count()?;
     let mut wants = Vec::with_capacity(count);
     for _ in 0..count {
-        wants.push(VersionId(reader.take(32)?.try_into().ok()?));
+        wants.push(Hash(reader.take(32)?.try_into().ok()?));
     }
     reader.0.is_empty().then_some(wants)
 }
