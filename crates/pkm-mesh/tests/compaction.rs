@@ -104,6 +104,8 @@ fn a_device_offline_across_a_compaction_still_converges() {
     write(&mut a, "note.md", "a final\n");
     a.compact(0).expect("compact a again");
     connect(&mut a, &mut b, None).expect("second converge");
+    eprintln!("DBG second: b heads note={:?} b view keys={:?} a heads={:?}",
+        b.replica.heads("note.md"), b.replica.view().keys().collect::<Vec<_>>(), a.replica.heads("note.md"));
     assert_eq!(a.replica.view(), b.replica.view());
     assert_eq!(
         b.replica
