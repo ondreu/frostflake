@@ -454,7 +454,9 @@ try {
   await window.click(await window.css('.table-tools button[aria-label="Full screen"]'));
   await window.until("return document.querySelector('table[role=grid][aria-label=Table]') !== null");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table[role=grid][aria-label=Table] tbody td')].map((cell) => cell.textContent)"),
-    ["Valve", "2", "Pump", "1"]);
+    ["Part", "Qty", "Valve", "2", "Pump", "1"]);
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('dialog[open] .sheet-letter')].map((cell) => cell.textContent)"),
+    ["A", "B"]);
   await window.until("return document.querySelector('dialog[open] .cell-bar input[aria-label=\"Formula bar\"]')?.readOnly === false");
   await window.click(await window.find("xpath", "//dialog[@aria-label='Table']//button[normalize-space()='Close']"));
   await window.until("return document.querySelector('dialog[open][aria-label=Table]') === null");
