@@ -458,7 +458,6 @@ fn add_session_main(arguments: &[String]) -> Result<(), String> {
             wrapping: Some(wrapping),
             signing,
             trust,
-            device: device_id,
         },
         ca.as_deref(),
     )

@@ -332,11 +332,13 @@ pub fn first_device_with_ca(
         &wrapping_key.public_hex(),
     );
     first_device_genesis(
-        server,
-        setup_code,
-        device_name,
-        kit.server_content_key(""),
-        Some(kit.recovery_public("")),
+        ClaimParams {
+            server: server.to_owned(),
+            setup_code: setup_code.to_owned(),
+            device_name: device_name.to_owned(),
+            key: kit.server_content_key(""),
+            recovery_public: Some(kit.recovery_public("")),
+        },
         genesis,
         ClaimKeys {
             wrapping: wrapping_key,
@@ -354,17 +356,32 @@ pub struct ClaimKeys {
     pub device_id: DeviceId,
 }
 
+/// The claim request itself (everything but the genesis op and keys).
+pub struct ClaimParams {
+    pub server: String,
+    pub setup_code: String,
+    pub device_name: String,
+    pub key: [u8; 32],
+    pub recovery_public: Option<String>,
+}
+
 /// Claims with a caller-built genesis op (docs 4.9).
 pub fn first_device_genesis(
-    server: &str,
-    setup_code: &str,
-    device_name: &str,
-    key: [u8; 32],
-    recovery_public: Option<String>,
+    params: ClaimParams,
     genesis: pkm_sync::ChainOp,
     keys: ClaimKeys,
     ca_pem: Option<&[u8]>,
 ) -> Result<ServerCredentials, SetupError> {
+    let ClaimParams {
+        server,
+        setup_code,
+        device_name,
+        key,
+        recovery_public,
+    } = params;
+    let server = server.as_str();
+    let setup_code = setup_code.as_str();
+    let device_name = device_name.as_str();
     let ClaimKeys {
         wrapping: wrapping_key,
         signing: signing_key,
@@ -410,7 +427,6 @@ pub struct HostKeys {
     pub wrapping: Option<WrappingKey>,
     pub signing: crate::DeviceSigningKey,
     pub trust: crate::PinnedTrust,
-    pub device: DeviceId,
 }
 
 pub fn open_pairing(
@@ -425,7 +441,6 @@ pub fn open_pairing(
         wrapping,
         signing,
         trust,
-        device,
     } = keys;
     let client = Client::new_with_ca(server, ca_pem)?;
     let mut state = SetupState::add(
@@ -448,9 +463,11 @@ pub fn open_pairing(
                 offer.clone(),
                 token.to_owned(),
                 vault,
-                wrapping,
-                Some(signing),
-                Some(trust),
+                HostKeys {
+                    wrapping,
+                    signing,
+                    trust,
+                },
             );
             Ok((host, offer))
         }
@@ -496,18 +513,21 @@ impl PairingHost {
         offer: PairingOffer,
         token: String,
         vault: VaultId,
-        wrapping: Option<WrappingKey>,
-        signing: Option<crate::DeviceSigningKey>,
-        trust: Option<crate::PinnedTrust>,
+        keys: HostKeys,
     ) -> Arc<Self> {
+        let HostKeys {
+            wrapping,
+            signing,
+            trust,
+        } = keys;
         let status = state.status().unwrap_or(MemberStatus::Ended);
         let shared = Arc::new(HostShared {
             client: client.clone(),
             token,
             vault,
             wrapping,
-            signing,
-            trust,
+            signing: Some(signing),
+            trust: Some(trust),
             status: Mutex::new(status),
             offer: Some(offer),
             answer: Mutex::new(None),
@@ -857,8 +877,14 @@ pub fn join_session_with_ca(
     let client = Client::new_with_ca(&base, ca_pem)?;
     let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
     let signing_key = crate::DeviceSigningKey::generate().map_err(|_| SetupError::Failed)?;
-    let state = SetupState::join_session(input, code, device_name, wrapping_key.public_hex())
-        .map_err(core_error)?;
+    let state = SetupState::join_session(
+        input,
+        code,
+        device_name,
+        wrapping_key.public_hex(),
+        signing_key.public_hex(),
+    )
+    .map_err(core_error)?;
     match drive(state, &client)? {
         SetupResult::Joined(found) => {
             Ok(credentials(client.base, found, wrapping_key, signing_key))

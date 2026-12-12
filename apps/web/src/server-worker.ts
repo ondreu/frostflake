@@ -137,7 +137,7 @@ async function pairing(address: string, code: string, name: string): Promise<{ s
   const wrapping = newWrappingKey();
   const signing = newSigningKey();
   remember(wrapping, signing);
-  const session = SetupSession.joinSession(address, code, name, wrappingPublic(wrapping));
+  const session = SetupSession.joinSession(address, code, name, wrappingPublic(wrapping), signingPublic(signing));
   const server = address.includes("/v1/pairing/") ? address.slice(0, address.indexOf("/v1/pairing/")) : address;
   let done: Record<string, unknown>;
   try {

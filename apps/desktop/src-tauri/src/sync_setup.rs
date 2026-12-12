@@ -470,11 +470,13 @@ pub async fn server_setup(
                 &wrapping.public_hex(),
             );
             server_setup::first_device_genesis(
-                &server,
-                &setup_code,
-                &name,
-                key,
-                Some(recovery),
+                server_setup::ClaimParams {
+                    server,
+                    setup_code,
+                    device_name: name,
+                    key,
+                    recovery_public: Some(recovery),
+                },
                 genesis,
                 server_setup::ClaimKeys {
                     wrapping,
@@ -654,7 +656,7 @@ pub async fn server_add_device(
         let trust = store.as_ref().and_then(|s| s.load_trust().ok().flatten());
         let device_id: Option<pkm_sync::DeviceId> =
             meta.device_id.as_deref().and_then(|text| text.parse().ok());
-        let (Some(signing), Some(trust), Some(device)) = (signing, trust, device_id) else {
+        let (Some(signing), Some(trust)) = (signing, trust) else {
             return Err(failed(
                 "pairing_failed",
                 "This device has no pinned key chain; claim or pair it first.",
@@ -669,7 +671,6 @@ pub async fn server_add_device(
                 wrapping,
                 signing,
                 trust,
-                device,
             },
             None,
         )

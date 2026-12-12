@@ -1688,9 +1688,16 @@ impl SetupSession {
         code: &str,
         name: &str,
         wrapping_public: &str,
+        signing_public: &str,
     ) -> Result<SetupSession, JsError> {
-        let state = SetupState::join_session(address, code, name, wrapping_public.to_owned())
-            .map_err(|error| JsError::new(&error.to_string()))?;
+        let state = SetupState::join_session(
+            address,
+            code,
+            name,
+            wrapping_public.to_owned(),
+            signing_public.to_owned(),
+        )
+        .map_err(|error| JsError::new(&error.to_string()))?;
         Ok(Self { state: Some(state) })
     }
 

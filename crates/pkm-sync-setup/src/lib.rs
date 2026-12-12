@@ -666,10 +666,17 @@ impl SetupState {
         code: &str,
         name: &str,
         public: String,
+        signing_public: String,
     ) -> Result<Self, SetupError> {
+        if signing_public.len() != 64
+            || !signing_public.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(SetupError::Protocol);
+        }
         let mut state = Self::join_with_public(input, code, name, public)?;
         if let Inner::Join(join) = &mut state.inner {
             join.session = true;
+            join.signing_public = Some(signing_public);
         }
         Ok(state)
     }
