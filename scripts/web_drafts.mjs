@@ -73,7 +73,16 @@ async function settleDrafts(page, path) {
   await page.waitForFunction(async (p) => {
     const host = window.pkmSpike?.host;
     if (!host?.getDraft) return true;
-    return (await host.getDraft(p)) === null;
+    const draft = await host.getDraft(p);
+    if (draft !== null) return false;
+    // Also wait for the tombstone (the clear landing): the in-memory
+    // guard stays armed until the queue drains, and a reload in that
+    // window prompts. The tombstone's presence means the clear landed.
+    if (host.draftTombstone) {
+      const tomb = await host.draftTombstone(p).catch(() => null);
+      return tomb !== null;
+    }
+    return true;
   }, path, { timeout: 10_000 }).catch(() => {});
 }
 
@@ -179,6 +188,8 @@ async function twoTabsMerge(page, other) {
   const path = "Data/Drafts two tabs.md";
   const base = "First paragraph.\n\nSecond paragraph.\n";
   await settleDrafts(page, "Data/Drafts reload.md");
+  await settleDrafts(page, path);
+  await settleDrafts(other, path);
   await putExternal(page, path, encode(base));
   await page.reload();
   await other.reload();
@@ -213,6 +224,8 @@ async function twoTabsConflict(page, other) {
   const path = "Data/Drafts conflict.md";
   const base = "Shared sentence here.\n";
   const mine = "Shared sentence HERE-MINE.\n";
+  await settleDrafts(page, path);
+  await settleDrafts(other, path);
   await putExternal(page, path, encode(base));
   await page.reload();
   await other.reload();
@@ -252,6 +265,8 @@ async function twoTabsConflict(page, other) {
 
   // Same setup again, answered with Keep theirs: my draft is discarded and
   // the stored bytes stay tab one's.
+  await settleDrafts(page, path);
+  await settleDrafts(other, path);
   await putExternal(page, path, encode(base));
   await page.reload();
   await other.reload();
