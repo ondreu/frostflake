@@ -186,3 +186,13 @@ state section, reading an external vault before editing consent creates no
 `.frostflake/home` files, and removing a card from the layout leaves its
 file and referenced notes byte-identical. The six-job CI gate result for
 the exact final SHA is recorded in `docs/verification.md` and `plan.md`.
+
+## Chunk J evidence (December 12, 2026)
+
+The note surface is now a continuous page rather than a stack of padded rows: 15 px/1.7 body, one document rhythm, continuous paragraph flow, and a 28 px page title. The formatting toolbar is a sticky, grouped ribbon with dividers, pressed states, block-style and heading menus, a link/embed popover above the document, and an embed picker fed by the vault path list. The block handle moved to the leading margin; its source action moved into the menu, and drop prediction honours pointer position. Inline marks and inline code now write their Markdown delimiters through the planner.
+
+Tables render row and column handles: dragging reorders, clicking opens a fixed structure menu for insert/remove, and the editing button row above the table is gone. The Grid layout now opens across the central panel with the same grouped ribbon language. Excalidraw and the graph fill their panel; image and image-embed corners persist a new width into the Markdown syntax.
+
+Context cards use design-kit padding and show backlink snippets with the linked words marked, similar-note scores, and frontmatter tags under the title. Version history is a timeline with a reading pane and comparison disclosure. Quick access has ambient snowfall, the Bases sidebar shortcut is a single row, and `@` opens a note picker. Task creation offers dates, priority, recurrence and tags; Tasks and Bases boards accept drag-and-drop; Inbox has a capture composer. Sync hides Obsidian settings and trash unless the vault contains them. The app now opens the last vault and keeps the welcome screen behind Vault → Switch vault.
+
+Static verification: `node --experimental-strip-types --test packages/ui/tests/*.test.ts apps/web/tests/*.test.ts` reports 307 passing; the desktop TypeScript program reports 0 diagnostics. A local HTML fixture rendered the table handles and fixed menu for visual inspection. The full six-job CI gate for this batch is still running at the time of writing; native desktop and browser screenshots, both themes and densities, and the live UI-LIVE walkthrough remain unverified.
