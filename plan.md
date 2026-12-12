@@ -801,3 +801,4 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - The nightly release on e3f870e (run 48993153323) failed Android: V9's `set_decorations` does not exist on mobile (E0599), so publish was skipped. The fix is `cfg(not(mobile))` on `claude/gate-and2` 680828f. Once that is green, main fast-forwards and the nightly is dispatched again.
   - Iris is adding an Android compile check to check.yml (`frostflake-ci-android-check`), proven red on the broken commit.
   - The Android fix merged as a fast-forward to 680828f (green on all 6 jobs). Nightly run 48997746993 was dispatched on it.
+- December 12, 2026, 16:50 UTC: nightly 680828f published after one rerun of the android job, which had hit a Maven Central 429. It contains the V9 UI, the fresh-note keystroke fix and the Android decorations fix; assets for Android, web, Windows, AppImage and deb. The user tests the V9 UI on it.
