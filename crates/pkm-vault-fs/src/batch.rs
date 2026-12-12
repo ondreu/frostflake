@@ -1302,6 +1302,23 @@ impl Vault {
             }
             _ => {}
         }
+        // A hidden segment (`.obsidian`, `.frostflake`, `.git`, any
+        // dot-name) is never a note path, for creates and moves alike:
+        // refuse before any folder is created or opened (SECRET-01).
+        // `location()` refuses the same for reads and edits.
+        let hidden_segment = |path: &str| {
+            path.split('/')
+                .any(|segment| segment.starts_with('.') && segment != "." && segment != "..")
+        };
+        match &item.operation {
+            BatchOperation::Create { .. } if hidden_segment(&item.path) => {
+                return Err(item.rejected("invalid_note_path", None, None));
+            }
+            BatchOperation::Move { new_path, .. } if hidden_segment(new_path) => {
+                return Err(item.rejected("invalid_note_path", None, None));
+            }
+            _ => {}
+        }
         let path = Path::new(&item.path);
         self.check_write(path)
             .map_err(|error| item.failure(error))?;
@@ -2756,6 +2773,56 @@ mod tests {
             );
         }
         assert_eq!(fs::read_dir(root.path().join("Notes"))?.count(), 0);
+        Ok(())
+    }
+
+    /// SECRET-01: creates and moves into hidden folders (`.obsidian`,
+    /// `.frostflake`, `.git`, any dot-folder) are rejected before any
+    /// folder or file is written, even with `create_folders`.
+    #[test]
+    fn creates_and_moves_into_hidden_folders_are_rejected()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join(".obsidian"))?;
+        fs::create_dir(root.path().join("Notes"))?;
+        fs::write(root.path().join("Notes/Plan.md"), "Body\n")?;
+        let vault = Vault::open(root.path())?;
+        for path in [
+            ".obsidian/pwned.md",
+            ".frostflake/pwned.md",
+            ".git/pwned.md",
+            ".hidden/pwned.md",
+            "Notes/.hidden/pwned.md",
+        ] {
+            let request = single_item(
+                path,
+                BatchOperation::Create {
+                    create_folders: true,
+                    source: "Body\n".into(),
+                },
+            );
+            assert_eq!(
+                rejected_reason(&vault, &request),
+                "invalid_note_path",
+                "{path}"
+            );
+            assert!(!root.path().join(path).exists(), "{path} was written");
+        }
+        assert!(!root.path().join(".hidden").exists());
+        assert!(!root.path().join(".frostflake").exists());
+        let move_request = single_item(
+            "Notes/Plan.md",
+            BatchOperation::Move {
+                expected_revision: Revision::of(b"Body\n").to_string(),
+                new_path: ".obsidian/Plan.md".into(),
+                link_updates: Vec::new(),
+            },
+        );
+        assert_eq!(
+            rejected_reason(&vault, &move_request),
+            "invalid_note_path"
+        );
+        assert!(root.path().join("Notes/Plan.md").exists());
         Ok(())
     }
 

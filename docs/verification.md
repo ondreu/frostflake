@@ -1725,3 +1725,17 @@ wire formats are unchanged, and a crash mid-push replays the same version ids.
 | Bench guard | 2026-12-12: `initial_push_batches_versions_and_state_saves` (`crates/pkm-sync-server/tests/engine.rs`, 200 synthetic notes): before 200 pushes / 501 saves / 60,000 billed file-records / 683 ms; after 4 pushes (max 64 versions) / 13 saves / 1,768 billed / 408–441 ms. Red without the fix (exit 101, per-file saves), green with it. |
 | Crash resume | 2026-12-12: `crash_mid_initial_push_resumes_without_loss_or_duplicates`: kill after the server accepts the first batch, restart replays idempotently, peer byte-identical, server sequence exactly one per note. Passes before (correctness unchanged) and after the fix. |
 | Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native -p pkm-sync-web` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait`; workspace `cargo clippy -- -D warnings` and `cargo fmt --check` exit 0. |
+
+## Security hunt: MCP + sync server (`iris/mcp-security-hunt`, 2026-12-12)
+
+Findings and live-probe evidence: `docs/bugs/2026-12-12-security-hunt.md`
+(SECRET-01 hidden-folder note paths, fixed; SECRET-02 unbounded note reads,
+fixed). Probes ran on the Bazzite desktop against synthetic vaults and a
+loopback sync server through `scripts/run_heavy.sh --wait`.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12: `hidden_folder_note_paths_are_refused` FAILED (hidden read succeeded); `oversized_note_is_refused` passed only after `MAX_NOTE_BYTES` existed (compile error E0425 before). |
+| Green after the fixes | 2026-12-12: `cargo test -p pkm-vault-fs -p pkm-mcp -p pkm-sync-server` exit 0 (429 tests) on the Bazzite desktop through `scripts/run_heavy.sh --wait`, including the three new tests. |
+| Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
+| GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
