@@ -21,7 +21,7 @@ import { useIsMobile } from "./mobile";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
-import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
+import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, imageSizeFromAlt, type PartsContext } from "./preview-parts";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
@@ -456,6 +456,7 @@ type ViewState = {
   undo: () => void;
   redo: () => void;
   blockMounted: () => void;
+  resizeMedia: (unit: Unit, inline: Inline, width: number) => void;
 };
 
 const ViewContext = createContext<ViewState | null>(null);
@@ -500,14 +501,55 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   );
 }
 
+/** Corner handles that set an image embed's persisted width. */
+function ResizableMedia({ children, width, onResize }: { children: ReactNode; width?: number; onResize: (width: number) => void }) {
+  const [live, setLive] = useState<number | undefined>(width);
+  const drag = useRef<{ pointer: number; start: number; width: number; side: -1 | 1 } | null>(null);
+  useEffect(() => { setLive(width); }, [width]);
+  const start = (event: React.PointerEvent<HTMLButtonElement>, side: -1 | 1) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const box = event.currentTarget.parentElement?.getBoundingClientRect();
+    if (!box) return;
+    drag.current = { pointer: event.pointerId, start: event.clientX, width: box.width, side };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const move = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const state = drag.current;
+    if (state?.pointer !== event.pointerId) return;
+    const next = Math.max(96, Math.min(1400, state.width + (event.clientX - state.start) * state.side));
+    setLive(next);
+  };
+  const finish = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const state = drag.current;
+    if (state?.pointer !== event.pointerId) return;
+    drag.current = null;
+    if (live !== undefined) onResize(Math.round(live));
+  };
+  return <span className="media-resize" style={live ? { width: live } : undefined}>
+    {children}
+    <button type="button" className="media-handle nw" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, -1)} onPointerMove={move} onPointerUp={finish} />
+    <button type="button" className="media-handle ne" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, 1)} onPointerMove={move} onPointerUp={finish} />
+    <button type="button" className="media-handle sw" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, -1)} onPointerMove={move} onPointerUp={finish} />
+    <button type="button" className="media-handle se" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, 1)} onPointerMove={move} onPointerUp={finish} />
+  </span>;
+}
+
 /** Read-only inline atom: a wikilink, embed, image, tag, field, or break, or text that could not be aligned. */
-function InlineAtomNode({ node }: ReactNodeViewProps) {
+function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
   const inline = node.attrs.node as Inline;
   let content: ReactNode;
   if (inline.t === "text") content = inline.text;
   else if (inline.t === "code") content = <code>{inline.text}</code>;
   else content = view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
+  const resizable = view?.canWrite && (inline.t === "image"
+    || (inline.t === "embed" && /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(inline.target)));
+  if (resizable) {
+    const unit = view?.unitAt(getPos());
+    const size = inline.t === "image" ? imageSizeFromAlt(inline.alt).width : (inline as { width?: number }).width;
+    content = <ResizableMedia width={size} onResize={(width) => { if (unit) view?.resizeMedia(unit, inline, width); }}>{content}</ResizableMedia>;
+  }
   return <NodeViewWrapper as="span">{content}</NodeViewWrapper>;
 }
 
@@ -1244,6 +1286,24 @@ class NoteController {
     const { doc, selection } = this.editor.state;
     const text = doc.textBetween(selection.from, selection.to, "", "").replace(/[\[\]\\]/g, "\\$&");
     this.insertFormatted(embed ? `![[${address}]]` : `[${text || address}](${address})`);
+  }
+
+  /** Persists a new width on an image or image embed, leaving the rest of its syntax alone. */
+  resizeMedia(unit: Unit, inline: Inline, width: number) {
+    const base = this.base;
+    if (!base) return;
+    const raw = visibleRaw(base.bytes, unit.start, unit.end);
+    let next = raw;
+    if (inline.t === "image") {
+      const alt = inline.alt.replace(/\|\s*\d+(?:x\d+)?\s*$/, "");
+      const src = inline.src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      next = raw.replace(new RegExp(`!\\[([^\\]]*)\\]\\(${src}(\\s+"[^"]*")?\\)`),
+        (_match, _old, title = "") => `![${alt}|${width}](${inline.src}${title})`);
+    } else if (inline.t === "embed") {
+      const target = inline.target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      next = raw.replace(new RegExp(`!\\[\\[${target}(?:\\|[^\\]]*)?\\]\\]`), `![[${inline.target}|${width}]]`);
+    }
+    if (next !== raw) void this.editBlockSource(unit, raw, next);
   }
 
   attach(files: File[]) {
@@ -3412,6 +3472,7 @@ export default function RichEditor(props: PreviewProps) {
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },
     blockMounted,
+    resizeMedia: (unit, inline, width) => controller.resizeMedia(unit, inline, width),
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh]);
 
