@@ -831,3 +831,11 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
 
 - CMR-04 decided (user): add an optional recovery passphrase. Queued for Iris after crypto-18.
 - The user's report: on nightly 680828f, creating a vault after moving the "Customize organization" sliders shows "The app could not finish that step. Try again." That message means a background task panicked. I could not reproduce it here: the extracted AppImage under xvfb and tauri-driver, with an isolated HOME, created and opened vaults for kepano 0/3, para 2/1 and 3/3, johnny_decimal 3/0 and 1/2, folders 3/2, and the defaults 0/0 and 3/3. Asked the user for the stderr panic line from a terminal launch.
+
+### Status 2026-12-12 18:45 UTC: gate-nlt merged
+
+- Merged gate-nlt baccfd3 (all six CI jobs green, run 49009074120) over the docs-only main:
+  - iris/editor-never-lose-text 9c0ecfe: a draft written after a save is no longer dropped on restart. `DraftQueue` now stamps puts and clears at execution with strictly increasing stamps. Failing-first tests are in `packages/ui/tests/draft-store.test.ts`; desktop_checks 10 out of 10.
+  - iris/ci-android-check bb94fd8: the `desktop` job runs `cargo check --target aarch64-linux-android`. Shown red on a revert of 680828f (E0599) and green on the fix.
+- The Bazzite desktop was never down. It moved by DHCP from .6 to .15, and a short-timeout scan missed it. Iris is adding `ssh bazzite` with a verified finder script (frostflake-bazzite-alias).
+- Iris is checking the X13 logs for the user's AppImage panic (frostflake-x13-appimage-log).
