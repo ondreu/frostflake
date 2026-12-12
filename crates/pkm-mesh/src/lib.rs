@@ -1009,7 +1009,7 @@ fn author_label(author: &Author) -> String {
     }
 }
 
-fn hex(digest: &[u8; 32]) -> String {
+fn hex(digest: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
