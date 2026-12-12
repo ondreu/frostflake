@@ -28,6 +28,17 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Crypto issue 4: pre-auth message cap (mesh transports)
+
+Branch `iris/crypto-preauth-cap`, December 12, 2026. Both mesh transports (Noise LAN and iroh) now refuse a session message above 64 KiB (`PRE_AUTH_CAP`) until the peer's proof verifies, then above 128 MiB (`AUTH_CAP`), raised by `Conn::authenticate` in `session.rs` only after `verify_strict` succeeds; iroh no longer pre-allocates `vec![0u8; length]`. Design and red/green history in `docs/crypto.md` §6(c)/§7.4.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12, `174762ef`/`19143113`: `a_message_above_the_preauth_cap_is_refused_before_buffering` (Noise lib) FAILED with `WouldBlock` vs `InvalidData` (old code waited for the body); `a_preauth_announcement_above_the_cap_is_refused_without_waiting_for_the_body` (iroh lib) FAILED with a 5 s timeout waiting for the body. Both exit 101 on the Bazzite desktop through `scripts/run_heavy.sh --wait`. |
+| Green after the fix | 2026-12-12: `pkm-mesh-native --lib` ok (incl. both new pre-auth tests and `an_oversized_announcement_is_refused_before_buffering` now announcing `AUTH_CAP + 1`); `pkm-mesh-iroh --lib` ok (pre-auth refusal + post-auth acceptance); `pkm-mesh --test session` 6 passed; `pkm-mesh --test churn` 3 passed; `pkm-mesh-iroh --test iroh` 4 passed. Desktop through `scripts/run_heavy.sh --wait` on `ee2e67b3` (pre-merge); the merged+formatted SHA re-gates below. |
+| `scripts/check.sh` / `scripts/web_checks.sh` | Final SHA: see the gate row. |
+| Branch CI | Final SHA: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`, `supply-chain`) on the exact commit; run link in the task report. |
+
 ## Write-path properties and patch fuzzing
 
 Latest: December 12, gate `e425d68` green on all six jobs (run 48926230532). `crates/pkm-vault-fs/tests/write_path_props.rs` holds 7 properties:
