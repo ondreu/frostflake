@@ -817,3 +817,9 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - **Question for the user (morning, CMR-04):** recovery-kit derivations accept a passphrase, but every caller passes an empty one, so the 24 words are the only secret. Should the recovery kit offer an optional passphrase?
 - Codex started on the artifact runtime (branch `claude/artifacts-runtime-state` seen at 17:05 UTC).
 - December 12, 2026, ~17:30 UTC: crypto issue 18 / CMR-03 and CMR-05 on `iris/crypto-18`. Device-signed history checkpoints bind vault, sequence, canonical head digest and epoch; the server stores one per signer and serves them, and clients refuse rollback, trimmed history, superseded and removed-device checkpoints with typed codes. The three secret key types now wipe on drop. RED run 49003236802 (missing wire types) and 49003613476 (scaffold refuses nothing); final SHA and all six jobs recorded in `docs/verification.md`.
+  - Gate `claude/gate-cmr` c2baa59 passed all 6 jobs and was merged; CMR-01 and CMR-02 are on main.
+
+### Status 2026-12-12 evening: CMR-04 decided; AppImage custom-profile report
+
+- CMR-04 decided (user): add an optional recovery passphrase. Queued for Iris after crypto-18.
+- The user's report: on nightly 680828f, creating a vault after moving the "Customize organization" sliders shows "The app could not finish that step. Try again." That message means a background task panicked. I could not reproduce it here: the extracted AppImage under xvfb and tauri-driver, with an isolated HOME, created and opened vaults for kepano 0/3, para 2/1 and 3/3, johnny_decimal 3/0 and 1/2, folders 3/2, and the defaults 0/0 and 3/3. Asked the user for the stderr panic line from a terminal launch.
