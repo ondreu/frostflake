@@ -386,6 +386,12 @@ export interface NoteHost {
   /** Drops the stored draft for `path` once it is saved or answered. Optional like `putDraft`. */
   clearDraft?(path: string): Promise<void>;
   /**
+   * The tombstone for `path`: when the last successful save/answer cleared
+   * its draft, or null. A draft older than the tombstone is stale history
+   * and must never restore (gate c8 resurrection). Optional like `putDraft`.
+   */
+  draftTombstone?(path: string): Promise<{ clearedAt: number } | null>;
+  /**
    * Three-way merges `ours` and `theirs`, two edits of `base`, with the
    * core merge (pkm_core::merge3, the sync auto-merge rules): a clean
    * merge combines both, an overlap refuses. Optional: a host without the

@@ -452,6 +452,10 @@ export function browserHost(
       const side = await drafts();
       if (side) await side.clear(path);
     },
+    async draftTombstone(path: string) {
+      const side = await drafts();
+      return side?.tombstone ? side.tombstone(path) : null;
+    },
     async mergeNotes(base: string, ours: string, theirs: string) {
       return core.mergeNotes(base, ours, theirs);
     },

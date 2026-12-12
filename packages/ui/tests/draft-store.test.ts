@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  conflictDraftText, decideDraft, decideDraftAsync, DraftQueue, draftForOpen, mergeDecision,
+  conflictDraftText, decideDraft, decideDraftAsync, DraftQueue, draftForOpen, isTombstoned, mergeDecision,
   type DraftMerge, type NoteDraft,
 } from "../src/draft-store.ts";
 
@@ -78,35 +78,37 @@ test("draftForOpen only offers a draft for the note being opened", () => {
   assert.equal(draftForOpen(undefined, "Note.md"), null);
 });
 
-test("stale draft: a pre-save snapshot over a reset base must never restore", async () => {
-  // The gate-c8 resurrection: type "$$" (draft written), save the full
-  // text, then the file is reset externally to the ORIGINAL base. The old
-  // "$$"-only snapshot (baseRevision = the original, text = base+"$$")
-  // must be "saved"/discarded on reopen, never restored or merged: its
-  // text is an ancestor state of a note that has since been saved and
-  // reset, and restoring it would resurrect text the user did not type
-  // into this note state.
-  const draft = {
+test("stale draft: a pre-save snapshot over a reset base is tombstoned, never restored", async () => {
+  // The gate-c8 resurrection: type "$$" (draft written at t=5), save the
+  // full text (clear tombstones at t=10), then the file is reset
+  // externally to the ORIGINAL base. The old "$$"-only snapshot predates
+  // the tombstone, so the reopen check discards it (this is what
+  // openDraft does with host.draftTombstone before deciding).
+  const draft: NoteDraft = {
     path: "Data/Pending structure.md", baseRevision: "rev-base",
     baseText: BASE, text: BASE + "$$\n", time: 5,
   };
-  const current = { revision: "rev-base", source: BASE };
-  const outcome = await decideDraftAsync(draft, current, async () => ({ clean: true, text: "merged" }));
-  assert.notEqual(outcome.action, "restore", "a reset to the draft's own base must not restore the stale snapshot");
-  assert.notEqual(outcome.action, "merged", "a stale snapshot must never silently merge");
+  assert.equal(isTombstoned(draft, 10), true, "the pre-save snapshot predates the save's tombstone");
+  // And if it somehow has no tombstone, it is still an ancestor of the
+  // saved state the note passed through: decideDraftAsync must not merge
+  // it silently over a later saved state.
+  const later = { revision: "rev-saved", source: BASE + "$$\ny2typed\n" };
+  const outcome = await decideDraftAsync(draft, later, async () => ({ clean: true, text: "merged" }));
+  assert.equal(outcome.action, "saved", "an ancestor snapshot over its own saved descendant is discarded");
 });
 
-test("stale draft: an ancestor snapshot over a later saved state is discarded, not merged", async () => {
-  // Saved state S1 = base+"$$\ny2typed\n" (the math case, saved). File then
-  // reset to base again (rev-base). A snapshot of S1's prefix must not
-  // merge into the reset note.
-  const draft = {
+test("stale draft: a post-clear snapshot over a reset base is new work, bannered not merged", async () => {
+  // Typed AFTER the save (new generation, time after the tombstone) over
+  // the reset base: genuine unsaved work. Over its own base it restores;
+  // the generation gate is what kept it from being the old snapshot.
+  const draft: NoteDraft = {
     path: "Data/Pending structure.md", baseRevision: "rev-base",
-    baseText: BASE, text: BASE + "$$\ny2typed\n", time: 9,
+    baseText: BASE, text: BASE + "new work\n", time: 15,
   };
+  assert.equal(isTombstoned(draft, 10), false);
   const current = { revision: "rev-base", source: BASE };
-  const outcome = await decideDraftAsync(draft, current, async () => ({ clean: true, text: "merged" }));
-  assert.equal(outcome.action, "saved", "an ancestor of a saved state over its own base is already-saved history");
+  const outcome = await decideDraftAsync(draft, current, async () => ({ clean: false }));
+  assert.deepEqual(outcome, { action: "restore" });
 });
 
 test("a genuine crash draft still restores over an unchanged base", async () => {
@@ -146,4 +148,12 @@ test("draft queue: a write queued before a clear can never store after it", asyn
   q2.enqueuePutAt(gen, a, async (d: NoteDraft) => { stored2.push(d); });
   await q2.drain();
   assert.deepEqual(stored2, [], "a stale-generation put after a clear is dropped");
+});
+
+test("tombstone: a draft predating the last clear is stale, a newer one is not", () => {
+  const draft: NoteDraft = { path: "N.md", baseRevision: "r1", baseText: BASE, text: "$$\n", time: 5 };
+  assert.equal(isTombstoned(draft, 10), true, "written before the save's clear: stale history");
+  assert.equal(isTombstoned(draft, 3), false, "written after the clear: new unsaved work");
+  assert.equal(isTombstoned(draft, null), false, "never cleared: not tombstoned");
+  assert.equal(isTombstoned(draft, undefined), false);
 });

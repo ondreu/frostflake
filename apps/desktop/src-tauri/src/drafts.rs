@@ -70,10 +70,41 @@ pub fn get(
     (draft.path == note_path).then_some(draft)
 }
 
-/// Deletes the stored draft for `note_path`; absent is fine.
+/// Deletes the stored draft for `note_path`; absent is fine. Writes the
+/// tombstone first (`<key>.cleared.json` with the clear time): a draft
+/// whose `time` predates it is stale history and must never restore on
+/// reopen (the gate-c8 resurrection).
 pub fn clear(data: &std::path::Path, vault_path: &std::path::Path, note_path: &str) {
-    let file = draft_file(&vault_drafts_dir(data, vault_path), note_path);
+    let dir = vault_drafts_dir(data, vault_path);
+    let _ = std::fs::create_dir_all(&dir);
+    let key = pkm_core::Note::from_source(note_path.to_owned())
+        .revision()
+        .to_string();
+    let tombstone_file = dir.join(format!("{key}.cleared.json"));
+    let cleared_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let marker = format!("{{\"path\":{note_path:?},\"clearedAt\":{cleared_at}}}");
+    let _ = std::fs::write(&tombstone_file, marker);
+    let file = draft_file(&dir, note_path);
     let _ = std::fs::remove_file(file);
+}
+
+/// The tombstone for `note_path`: when its draft was last cleared, or
+/// `None` when never cleared (or the marker is unreadable).
+pub fn tombstone(
+    data: &std::path::Path,
+    vault_path: &std::path::Path,
+    note_path: &str,
+) -> Option<i64> {
+    let dir = vault_drafts_dir(data, vault_path);
+    let key = pkm_core::Note::from_source(note_path.to_owned())
+        .revision()
+        .to_string();
+    let bytes = std::fs::read(dir.join(format!("{key}.cleared.json"))).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    value.get("clearedAt")?.as_i64()
 }
 
 /// The outcome of one core three-way merge (host.ts `mergeNotes`).

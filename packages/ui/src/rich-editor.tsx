@@ -8,7 +8,7 @@ import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { errorMessage, type NoteDraft, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
 import { PropertiesCard } from "./properties";
-import { decideDraftAsync, draftForOpen } from "./draft-store";
+import { decideDraftAsync, DraftQueue, draftForOpen } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
@@ -522,8 +522,13 @@ class NoteController {
    * a draft is unsaved, `beforeunload` asks before the tab goes.
    */
   private draft: NoteDraft | null = null;
-  /** Serialises draft writes behind the save queue; newest wins. */
-  private draftChain: Promise<unknown> = Promise.resolve();
+  /**
+   * Serialises draft writes behind a save generation (gate c8): a clear
+   * (every successful save) bumps the generation and tombstones the
+   * store, so a mid-typing snapshot queued before the save can never
+   * land after it - that was the "$$" resurrection.
+   */
+  private draftQueue = new DraftQueue();
   /** Whether the held draft has landed in the persistent store. */
   private draftStored = false;
   /** Bumped by every sync(); a deferred focus may only act for the latest. */
@@ -1514,35 +1519,31 @@ class NoteController {
     };
     this.draft = draft;
     this.draftStored = false;
-    this.draftChain = this.draftChain.then(async () => {
-      // A newer write (or a save that cleared us) wins: only the latest
-      // held draft is stored, and a save between means ours is stale.
-      if (this.draft !== draft) return;
-      try {
-        await host.putDraft!(draft);
-        if (this.draft === draft) this.draftStored = true;
-      } catch {
-        // The draft store is a safety net, never a save path: a failed
-        // write leaves the autosave as the only protection, and the
-        // in-memory draft still guards `beforeunload`.
-      }
+    // Generation-gated: a save's clear bumps the generation, so this put
+    // is dropped if it runs after the save (gate c8). Identity alone was
+    // not enough - the put carries its queue generation with it.
+    const generation = this.draftQueue.generationOf(draft);
+    this.draftQueue.enqueuePutAt(generation, draft, async (d) => {
+      await host.putDraft!(d);
+      if (this.draft === d) this.draftStored = true;
     });
   }
 
-  /** Deletes the stored draft once the note is saved or the conflict answered. */
+  /**
+   * Deletes the stored draft once the note is saved or the conflict
+   * answered. The queue bump is the tombstone: every put queued before
+   * this clear is dropped, and a post-save keystroke starts a new
+   * generation against the new base - it can never resurrect the
+   * pre-save snapshot (gate c8).
+   */
   private clearDraft(): void {
     this.draft = null;
     this.draftStored = false;
     const base = this.base;
     const host = this.env.host;
     if (!base || !host.clearDraft) return;
-    this.draftChain = this.draftChain.then(async () => {
-      try {
-        await host.clearDraft!(base.path);
-      } catch {
-        // A leftover draft is reconciled on the next open (it equals the
-        // saved note then, or merges), never silently dropped here.
-      }
+    this.draftQueue.enqueueClear(async () => {
+      await host.clearDraft!(base.path);
     });
   }
 
@@ -1590,6 +1591,17 @@ class NoteController {
     }
     const draft = draftForOpen(stored, snapshot.path);
     if (!draft) return;
+    // Tombstone gate (gate c8): a draft written before the last clear was
+    // already saved then; restoring or merging it resurrects old text.
+    // Discard it (clearDraft re-tombstones) and keep the note as-is.
+    if (host.draftTombstone) {
+      const tombstone = await host.draftTombstone(snapshot.path).catch(() => null);
+      if (tombstone && draft.time < tombstone.clearedAt) {
+        this.clearDraft();
+        this.env.clearConflict();
+        return;
+      }
+    }
     const merge = async (baseText: string, ours: string, theirs: string) => {
       if (!host.mergeNotes) return { clean: false } as const;
       try {
@@ -1663,11 +1675,16 @@ class NoteController {
     const draft = this.draft;
     const host = this.env.host;
     if (!draft || !host.putDraft) return;
-    try {
-      await host.putDraft(draft);
-    } catch {
-      // See writeDraftSoon: the net is best-effort, never a save path.
-    }
+    // Generation-gated like every other put: a clear since (an answer, a
+    // save) makes this write stale and it is dropped.
+    const generation = this.draftQueue.generationOf(draft);
+    await new Promise<void>((resolve) => {
+      this.draftQueue.enqueuePutAt(generation, draft, async (d) => {
+        await host.putDraft!(d);
+        resolve();
+      });
+      void this.draftQueue.drain().then(() => resolve());
+    });
   }
 
   /**

@@ -14,6 +14,13 @@ export type DraftStore = {
   put(draft: NoteDraft): Promise<void>;
   get(path: string): Promise<NoteDraft | null>;
   clear(path: string): Promise<void>;
+  /**
+   * The tombstone marker for `path`: `{ clearedAt }` of the last clear, or
+   * null. A draft whose `time` predates the marker is stale history (its
+   * save already cleared it) and must never restore on reopen - the
+   * gate-c8 resurrection, persisted across reloads.
+   */
+  tombstone?(path: string): Promise<{ clearedAt: number } | null>;
 };
 
 function request<T>(call: () => IDBRequest<T>): Promise<T> {
@@ -43,7 +50,10 @@ export function openDraftStore(vaultName: string): Promise<DraftStore> {
   const name = `${vaultName}-drafts`;
   return new Promise((resolve, reject) => {
     const opening = indexedDB.open(name, 1);
-    opening.onupgradeneeded = () => opening.result.createObjectStore("drafts", { keyPath: "path" });
+    opening.onupgradeneeded = () => {
+      opening.result.createObjectStore("drafts", { keyPath: "path" });
+      opening.result.createObjectStore("tombstones", { keyPath: "path" });
+    };
     opening.onerror = () => reject(opening.error);
     opening.onsuccess = () => {
       const db = opening.result;
@@ -57,7 +67,21 @@ export function openDraftStore(vaultName: string): Promise<DraftStore> {
           return found ?? null;
         },
         async clear(path) {
-          await transaction(db, "readwrite", (objectStore) => objectStore.delete(path));
+          // Tombstone first, then delete: a reload between the two still
+          // reads the marker and discards any pre-clear draft (gate c8).
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(["drafts", "tombstones"], "readwrite");
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error);
+            tx.objectStore("tombstones").put({ path, clearedAt: Date.now() });
+            tx.objectStore("drafts").delete(path);
+          });
+        },
+        async tombstone(path) {
+          const tx = db.transaction("tombstones", "readonly");
+          const found = await request(() => tx.objectStore("tombstones").get(path));
+          return found ?? null;
         },
       });
     };

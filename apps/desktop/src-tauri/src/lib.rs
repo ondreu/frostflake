@@ -2760,6 +2760,19 @@ async fn clear_draft(
     .await
 }
 
+/// The tombstone for `path`: when its draft was last cleared, or null.
+#[tauri::command]
+async fn draft_tombstone(
+    config: tauri::State<'_, AppConfig>,
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Option<i64>, CommandError> {
+    let open = session.current()?;
+    let data = config.data.clone();
+    let vault_path = open.path.clone();
+    command_task(move || Ok(drafts::tombstone(&data, &vault_path, &path))).await
+}
+
 /// Three-way merges `ours` and `theirs` over `base` with the core merge
 /// (WEX-01): a clean merge combines both edits, an overlap refuses.
 #[tauri::command]
@@ -3042,6 +3055,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         put_draft,
         get_draft,
         clear_draft,
+        draft_tombstone,
         merge_notes,
         edit_note,
         write_config,

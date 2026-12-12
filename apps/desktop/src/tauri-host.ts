@@ -37,6 +37,10 @@ export const tauriHost: NoteHost = {
   putDraft: (draft: NoteDraft) => invoke<void>("put_draft", { draft: { path: draft.path, baseRevision: draft.baseRevision, baseText: draft.baseText, text: draft.text, time: draft.time } }),
   getDraft: (path) => invoke<NoteDraft | null>("get_draft", { path }),
   clearDraft: (path) => invoke<void>("clear_draft", { path }),
+  draftTombstone: async (path) => {
+    const clearedAt = await invoke<number | null>("draft_tombstone", { path });
+    return clearedAt === null ? null : { clearedAt };
+  },
   mergeNotes: (base, ours, theirs) => invoke<{ clean: true; text: string } | { clean: false }>("merge_notes", { base, ours, theirs }),
   detectConventions: () => invoke<Conventions>("detect_conventions"),
   editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
