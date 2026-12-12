@@ -37,14 +37,37 @@ export function PendingConflictReview({ host, refresh, canWrite, open, onChanged
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState("");
   const record = records.find(({ path }) => path === selected);
+  const [loaded, setLoaded] = useState<{ record: PendingConflict; shown: string; other: string } | null>(null);
+  const [readError, setReadError] = useState<{ record: PendingConflict; message: string } | null>(null);
+  useEffect(() => {
+    if (!record || record.binary || (record.shown !== undefined && record.other !== undefined) ||
+      !host.readNoteVersion || !record.shown_revision || !record.other_revision) return;
+    let active = true;
+    void Promise.all([
+      host.readNoteVersion(record.path, record.shown_revision),
+      host.readNoteVersion(record.path, record.other_revision),
+    ]).then(([current, incoming]) => {
+      if (active) setLoaded({ record, shown: current.source, other: incoming.source });
+    }, (failure) => {
+      if (active) setReadError({ record, message: errorMessage(failure) });
+    });
+    return () => { active = false; };
+  }, [host, record]);
+  const retained = record && loaded && sameVersions(record, loaded.record) ? loaded : null;
+  const shownText = record?.shown ?? retained?.shown;
+  const otherText = record?.other ?? retained?.other;
+  const textReady = !!record && !record.binary && shownText !== undefined && otherText !== undefined;
+  const canLoadText = !!record && !record.binary && !!host.readNoteVersion && !!record.shown_revision && !!record.other_revision;
+  const versionError = record && readError && sameVersions(record, readError.record) ? readError.message : null;
   const shown = t("sync.conflictCurrent", "Current version");
   const incoming = t("sync.conflictIncoming", "Incoming version");
-  const comparison = record && (record.binary || record.shown === undefined || record.other === undefined
-    ? <p className="instruction">{t("sync.binaryConflict", "A text comparison is unavailable for these versions.")}</p>
-    : <div className="pending-comparison">
-      <section aria-label={shown}><h4>{shown}</h4><pre>{record.shown}</pre></section>
-      <section aria-label={incoming}><h4>{incoming}</h4><pre>{record.other}</pre></section>
-    </div>);
+  const comparison = record && (textReady
+    ? <div className="pending-comparison">
+      <section aria-label={shown}><h4>{shown}</h4><pre>{shownText}</pre></section>
+      <section aria-label={incoming}><h4>{incoming}</h4><pre>{otherText}</pre></section>
+    </div> : versionError ? <p role="alert">{versionError}</p>
+      : canLoadText ? <p role="status">{t("sync.conflictLoading", "Loading both versions…")}</p>
+      : <p className="instruction">{t("sync.binaryConflict", "A text comparison is unavailable for these versions.")}</p>);
 
   async function resolve(item: PendingConflict, choice: Choice) {
     if (!canWrite || working || !host.resolvePendingConflict || !host.listPendingConflicts) return;
@@ -91,7 +114,7 @@ export function PendingConflictReview({ host, refresh, canWrite, open, onChanged
               <button type="button" className="secondary" disabled={working} onClick={() => void resolve(item, "keep_both")}>{t("sync.keepBoth", "Keep both in history")}</button>
             </>}
             <button type="button" className="secondary" onClick={() => open(item.path)}>{t("sync.openCurrent", "Open the note")}</button>
-            <button type="button" className="secondary" disabled={item.binary || item.shown === undefined || item.other === undefined}
+            <button type="button" className="secondary" disabled={!textReady}
               onClick={() => setBoth(true)}>{t("sync.openBoth", "Open both versions")}</button>
           </div>
           {both && <FullScreen title={compareLabel} onClose={() => setBoth(false)}>{comparison}</FullScreen>}
