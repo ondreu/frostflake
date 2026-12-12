@@ -312,7 +312,13 @@ pub fn inspected_batch_bytes(
         .ok_or(VaultError::UndoNotFound)?;
     let request = inspected.request.clone();
     let mut items = Vec::new();
-    for (index, item) in request.as_ref().map(|r| r.items.clone()).unwrap_or_default().iter().enumerate() {
+    for (index, item) in request
+        .as_ref()
+        .map(|r| r.items.clone())
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
         let entry = inspected.entries.get(index).cloned().flatten();
         let outcome = entry.as_ref().and_then(|entry| entry.outcome.clone());
         let captured = entry.and_then(|entry| entry.before_bytes);
@@ -328,25 +334,35 @@ pub fn inspected_batch_bytes(
             BatchOperation::Create { .. } | BatchOperation::CreateNote { .. } => {
                 (None, None, "create")
             }
-            BatchOperation::Edit { expected_revision, .. } => {
-                (Some(expected_revision.clone()), None, "edit")
-            }
-            BatchOperation::AppendTask { expected_revision, .. } => {
-                (Some(expected_revision.clone()), None, "append_task")
-            }
-            BatchOperation::SetFrontmatter { expected_revision, .. } => {
-                (Some(expected_revision.clone()), None, "set_frontmatter")
-            }
-            BatchOperation::Move { expected_revision, new_path, .. } => {
-                (Some(expected_revision.clone()), Some(new_path.clone()), "move")
-            }
+            BatchOperation::Edit {
+                expected_revision, ..
+            } => (Some(expected_revision.clone()), None, "edit"),
+            BatchOperation::AppendTask {
+                expected_revision, ..
+            } => (Some(expected_revision.clone()), None, "append_task"),
+            BatchOperation::SetFrontmatter {
+                expected_revision, ..
+            } => (Some(expected_revision.clone()), None, "set_frontmatter"),
+            BatchOperation::Move {
+                expected_revision,
+                new_path,
+                ..
+            } => (
+                Some(expected_revision.clone()),
+                Some(new_path.clone()),
+                "move",
+            ),
             BatchOperation::RenameTag { .. } => (None, None, "tag_rename"),
             BatchOperation::Delete { expected_revision } => {
                 (Some(expected_revision.clone()), None, "delete")
             }
         };
         let (other_paths, moved_from) = match &item.operation {
-            BatchOperation::Move { new_path, link_updates, .. } => {
+            BatchOperation::Move {
+                new_path,
+                link_updates,
+                ..
+            } => {
                 // Link updates name notes at their after-move paths; the
                 // moved note's own updates are part of the move itself.
                 let mut others: Vec<String> = link_updates
@@ -1025,10 +1041,7 @@ impl Vault {
     /// without batch state. A journal written before requests were kept
     /// inspects with `request: None` (explainable from the audit log,
     /// not undoable).
-    pub fn inspected_batch(
-        &self,
-        batch_id: &str,
-    ) -> Result<Option<InspectedBatch>, VaultError> {
+    pub fn inspected_batch(&self, batch_id: &str) -> Result<Option<InspectedBatch>, VaultError> {
         let store = self
             .batch_store
             .as_ref()

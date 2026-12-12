@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::Path;
 
-use pkm_core::blocks::{BlockKind, blocks};
 use pkm_core::Revision;
+use pkm_core::blocks::{BlockKind, blocks};
 use pkm_retrieval::links::LinkResolver;
 use pkm_retrieval::metadata::{self, LinkKind, Task, TaskEdit, TaskField};
 use serde::Serialize;
@@ -292,7 +292,11 @@ fn days_after(date: &str, days: i64) -> String {
         let mp = (5 * doy + 2) / 153;
         let day = doy - (153 * mp + 2) / 5 + 1;
         let month = if mp < 10 { mp + 3 } else { mp - 9 };
-        (if month <= 2 { year + 1 } else { year }, month as u32, day as u32)
+        (
+            if month <= 2 { year + 1 } else { year },
+            month as u32,
+            day as u32,
+        )
     };
     let (year, month, day) = (
         date[..4].parse::<i64>().unwrap_or(0),
@@ -325,12 +329,18 @@ fn today_of(now: Option<&str>) -> Result<String, VaultError> {
         Some(value) => {
             let resolved = crate::typed::resolve_now(Some(value), None)?;
             let clock = crate::typed::local_time(&resolved)?;
-            Ok(format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day))
+            Ok(format!(
+                "{:04}-{:02}-{:02}",
+                clock.year, clock.month, clock.day
+            ))
         }
         None => {
             let resolved = crate::typed::resolve_now(None, None)?;
             let clock = crate::typed::local_time(&resolved)?;
-            Ok(format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day))
+            Ok(format!(
+                "{:04}-{:02}-{:02}",
+                clock.year, clock.month, clock.day
+            ))
         }
     }
 }
@@ -360,10 +370,11 @@ impl Vault {
     /// the log can be read; `None` otherwise. Records of other vaults are
     /// filtered by the vault id the host recorded.
     fn audit_records(&self) -> Option<Vec<AuditRecord>> {
-        let path = self
-            .audit_log_path
-            .clone()
-            .or_else(|| self.audit.as_ref().and_then(|audit| audit.sink_path().map(|p| p.to_path_buf())))?;
+        let path = self.audit_log_path.clone().or_else(|| {
+            self.audit
+                .as_ref()
+                .and_then(|audit| audit.sink_path().map(|p| p.to_path_buf()))
+        })?;
         let vault = crate::audit::vault_id(&self.root_path);
         let records = crate::read_audit_log(&path).ok()?;
         Some(
@@ -385,11 +396,7 @@ impl Vault {
             &mut |directory, name, path| {
                 visited.push(path.to_owned());
                 if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
-                    let tasks = parsed
-                        .tasks_for(Some(&filter))?
-                        .iter()
-                        .cloned()
-                        .collect();
+                    let tasks = parsed.tasks_for(Some(&filter))?.iter().cloned().collect();
                     notes.push(ScannedNote {
                         path: path.to_owned(),
                         revision: parsed.revision.to_string(),
@@ -668,7 +675,10 @@ impl Vault {
             if other.path == path {
                 continue;
             }
-            candidates.push((other.path.clone(), candidate_names(&other.path, &other.source)));
+            candidates.push((
+                other.path.clone(),
+                candidate_names(&other.path, &other.source),
+            ));
         }
         // Candidates this note already links to are not re-reported for
         // this note (they are linked); reverse mentions still count.
@@ -712,7 +722,9 @@ impl Vault {
                 .then_with(|| a.start_byte.cmp(&b.start_byte))
         });
         found.dedup_by(|a, b| {
-            a.path == b.path && a.candidate == b.candidate && a.start_byte == b.start_byte
+            a.path == b.path
+                && a.candidate == b.candidate
+                && a.start_byte == b.start_byte
                 && a.end_byte == b.end_byte
         });
         found.sort_by(|a, b| {
@@ -771,7 +783,11 @@ impl Vault {
                     path: item.path,
                     kind: item.kind,
                     status: item.status,
-                    reason: if reason.is_empty() { None } else { Some(reason) },
+                    reason: if reason.is_empty() {
+                        None
+                    } else {
+                        Some(reason)
+                    },
                     after_revision: item.after_revision,
                     base_revision: item.base_revision,
                     new_path: item.new_path,
@@ -884,25 +900,23 @@ impl Vault {
                         Err(_) => changed.push(item.path.clone()),
                     }
                 }
-                "delete" => {
-                    match &item.before_bytes {
-                        Some(bytes) => match self.read_note(&item.path) {
-                            Ok(_) => changed.push(item.path.clone()),
-                            Err(error) if error.code() == "note_not_found" => {
-                                items.push(UndoItem {
-                                    item_id: item.item_id.clone(),
-                                    path: item.path.clone(),
-                                    kind: "delete".to_owned(),
-                                    expected_revision: String::new(),
-                                    restore_revision: Revision::of(bytes).to_string(),
-                                    action: "create".to_owned(),
-                                });
-                            }
-                            Err(error) => return Err(error),
-                        },
-                        None => not_undoable.push(item.path.clone()),
-                    }
-                }
+                "delete" => match &item.before_bytes {
+                    Some(bytes) => match self.read_note(&item.path) {
+                        Ok(_) => changed.push(item.path.clone()),
+                        Err(error) if error.code() == "note_not_found" => {
+                            items.push(UndoItem {
+                                item_id: item.item_id.clone(),
+                                path: item.path.clone(),
+                                kind: "delete".to_owned(),
+                                expected_revision: String::new(),
+                                restore_revision: Revision::of(bytes).to_string(),
+                                action: "create".to_owned(),
+                            });
+                        }
+                        Err(error) => return Err(error),
+                    },
+                    None => not_undoable.push(item.path.clone()),
+                },
                 "move" | "tag_rename" => {
                     // The moved note itself could return by an inverse
                     // move; this host reports it instead of guessing at
@@ -1104,7 +1118,9 @@ impl Vault {
                 };
                 if task.state == "done" {
                     let when = task.completion.as_deref().or(task.due.as_deref());
-                    if when.is_some_and(|date| date >= range_start.as_str() && date <= range_end.as_str()) {
+                    if when.is_some_and(|date| {
+                        date >= range_start.as_str() && date <= range_end.as_str()
+                    }) {
                         done.push(hit);
                     }
                     continue;
@@ -1236,7 +1252,9 @@ impl Vault {
             VaultError::InvalidTaskText("no such task line or id in this note".to_owned())
         })?;
         let patch = metadata::plan_task_edit(&source, task.start_byte, task.end_byte, &edit)
-            .map_err(|code| VaultError::InvalidTaskText(format!("the task edit was refused: {code}")))?;
+            .map_err(|code| {
+                VaultError::InvalidTaskText(format!("the task edit was refused: {code}"))
+            })?;
         let Some(patch) = patch else {
             // Nothing would change: report the current line.
             return Ok(CompleteTaskReceipt {
@@ -1404,7 +1422,9 @@ fn collect_mentions(
         .collect();
     let prose = prose_ranges_of(source);
     let in_prose = |at: usize, end: usize| {
-        prose.iter().any(|(start, stop)| at >= *start && end <= *stop)
+        prose
+            .iter()
+            .any(|(start, stop)| at >= *start && end <= *stop)
     };
     let inside_link = |at: usize, end: usize| {
         link_spans
@@ -1509,7 +1529,10 @@ fn prose_ranges_of(source: &str) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     for block in &all {
         match block.kind {
-            BlockKind::Frontmatter | BlockKind::Fence | BlockKind::IndentedCode | BlockKind::Bom => {
+            BlockKind::Frontmatter
+            | BlockKind::Fence
+            | BlockKind::IndentedCode
+            | BlockKind::Bom => {
                 continue;
             }
             _ => {}
@@ -1534,10 +1557,7 @@ fn prose_ranges_of(source: &str) -> Vec<(usize, usize)> {
                 break;
             }
             if text.as_bytes()[index] == b'`' {
-                let ticks = text[index..]
-                    .bytes()
-                    .take_while(|&b| b == b'`')
-                    .count();
+                let ticks = text[index..].bytes().take_while(|&b| b == b'`').count();
                 if let Some(close) = text[index + ticks..].find(&"`".repeat(ticks)) {
                     let stop = index + ticks + close + ticks;
                     if segment < block.start + index {
@@ -1619,9 +1639,9 @@ impl Vault {
             || crate::sheets::is_sheet_path(new_path)
             || !new_path.to_ascii_lowercase().ends_with(".md")
             || pkm_core::portable::check_relative_path(new_path).is_err()
-            || new_path.split('/').any(|segment| {
-                segment.starts_with('.') && segment != "." && segment != ".."
-            })
+            || new_path
+                .split('/')
+                .any(|segment| segment.starts_with('.') && segment != "." && segment != "..")
             || new_path == path
         {
             return Err(VaultError::InvalidNotePath);
@@ -1636,15 +1656,22 @@ impl Vault {
         }
         let note = self.read_note(path)?;
         let source = note.source();
-        let nl = if source.contains("\r\n") { "\r\n" } else { "\n" };
+        let nl = if source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         let all = blocks(source);
         let heading_text = |block: &pkm_core::blocks::Block| -> String {
-            source[block.content_start..block.content_end].trim().to_owned()
+            source[block.content_start..block.content_end]
+                .trim()
+                .to_owned()
         };
         let start_block = all
             .iter()
             .position(|block| {
-                block.kind == BlockKind::Heading && heading_text(block).eq_ignore_ascii_case(heading)
+                block.kind == BlockKind::Heading
+                    && heading_text(block).eq_ignore_ascii_case(heading)
             })
             .ok_or_else(|| {
                 VaultError::Io(io::Error::new(
@@ -1687,7 +1714,8 @@ impl Vault {
         };
         // Outgoing links of the section, rewritten for the new folder.
         let section_edits = rewrite_section_links(path, new_path, section, &files);
-        let section_refs: Vec<&pkm_retrieval::link_update::LinkEdit> = section_edits.iter().collect();
+        let section_refs: Vec<&pkm_retrieval::link_update::LinkEdit> =
+            section_edits.iter().collect();
         let new_note_after = pkm_retrieval::link_update::apply_link_edits(section, &section_refs);
 
         // Inbound heading links from other notes.
@@ -1756,7 +1784,10 @@ impl Vault {
         if !problems.is_empty() {
             return Err(VaultError::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("link_problems: {} link(s) cannot be retargeted", problems.len()),
+                format!(
+                    "link_problems: {} link(s) cannot be retargeted",
+                    problems.len()
+                ),
             )));
         }
         if dry_run {
@@ -1766,7 +1797,9 @@ impl Vault {
         if total > 6 {
             return Err(VaultError::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("too many items ({total} > 6): apply through preview_batch and apply_batch with this plan"),
+                format!(
+                    "too many items ({total} > 6): apply through preview_batch and apply_batch with this plan"
+                ),
             )));
         }
         let batch_id_owned = batch_id
@@ -1860,7 +1893,11 @@ fn target_span_of(
     let raw = &text[start..end];
     let lead = raw.len() - raw.trim_start().len();
     let trail = raw.len() - raw.trim_end().len();
-    Some((link.start_byte + start + lead, link.start_byte + end - trail, angle))
+    Some((
+        link.start_byte + start + lead,
+        link.start_byte + end - trail,
+        angle,
+    ))
 }
 
 fn encode_path(path: &str) -> String {
@@ -1893,9 +1930,7 @@ fn rewrite_section_links(
             continue;
         };
         let inserted = match link.kind {
-            LinkKind::Wikilink | LinkKind::Embed => {
-                wikilink_target(&link, &target)
-            }
+            LinkKind::Wikilink | LinkKind::Embed => wikilink_target(&link, &target),
             LinkKind::Markdown => {
                 let rel = pkm_retrieval::link_update::relative_to(new_path, &target);
                 encode_path(&rel)
@@ -1953,7 +1988,10 @@ fn rewrite_heading_link(
     let (start, end, _angle) = target_span_of(source, link)?;
     let inserted = match link.kind {
         LinkKind::Wikilink | LinkKind::Embed => wikilink_target(link, new_path),
-        LinkKind::Markdown => encode_path(&pkm_retrieval::link_update::relative_to(source_path, new_path)),
+        LinkKind::Markdown => encode_path(&pkm_retrieval::link_update::relative_to(
+            source_path,
+            new_path,
+        )),
     };
     Some((start, end, inserted))
 }

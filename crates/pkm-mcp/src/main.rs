@@ -3650,33 +3650,35 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let path = input.path.clone();
         let reason = input.reason.clone();
-        let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, VaultError> {
-            if dry_run {
-                let receipt = vault.plan_complete_task(
+        let result =
+            tokio::task::spawn_blocking(move || -> Result<serde_json::Value, VaultError> {
+                if dry_run {
+                    let receipt = vault.plan_complete_task(
+                        &path,
+                        input.line,
+                        input.task_id.as_deref(),
+                        action,
+                    )?;
+                    let mut value =
+                        serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
+                    value["dry_run"] = json!(true);
+                    return Ok(value);
+                }
+                let receipt = vault.complete_task(
                     &path,
                     input.line,
                     input.task_id.as_deref(),
                     action,
+                    reason.as_deref(),
                 )?;
                 let mut value = serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
-                value["dry_run"] = json!(true);
-                return Ok(value);
-            }
-            let receipt = vault.complete_task(
-                &path,
-                input.line,
-                input.task_id.as_deref(),
-                action,
-                reason.as_deref(),
-            )?;
-            let mut value = serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
-            if let Some(status) = index_after_write(&vault, vec![path.clone()]) {
-                value["search_index"] = serde_json::to_value(status).unwrap_or_default();
-            }
-            Ok(value)
-        })
-        .await
-        .map_err(|_| ErrorData::internal_error("Task completion task failed", None))?;
+                if let Some(status) = index_after_write(&vault, vec![path.clone()]) {
+                    value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+                }
+                Ok(value)
+            })
+            .await
+            .map_err(|_| ErrorData::internal_error("Task completion task failed", None))?;
         let result = vault_result(result);
         if dry_run {
             return result;
@@ -7914,11 +7916,19 @@ mod tests {
     fn new_tools_are_gated_by_write_and_batch() {
         let root = tempfile::tempdir().unwrap();
         let readonly = server(root.path(), false);
-        for name in ["changes_since", "suggest_links", "weekly_review", "complete_task"] {
+        for name in [
+            "changes_since",
+            "suggest_links",
+            "weekly_review",
+            "complete_task",
+        ] {
             assert!(readonly.tool_router.has_route(name), "{name} read-only");
         }
         for name in ["explain_change", "undo_batch", "extract_section"] {
-            assert!(!readonly.tool_router.has_route(name), "{name} read-only removed");
+            assert!(
+                !readonly.tool_router.has_route(name),
+                "{name} read-only removed"
+            );
         }
         let plain_writable = batchless(root.path());
         assert!(!plain_writable.tool_router.has_route("explain_change"));
@@ -7986,7 +7996,12 @@ mod tests {
         let suggestions = value["suggestions"].as_array().unwrap();
         let candidates: Vec<(&str, &str)> = suggestions
             .iter()
-            .map(|s| (s["candidate"].as_str().unwrap(), s["path"].as_str().unwrap()))
+            .map(|s| {
+                (
+                    s["candidate"].as_str().unwrap(),
+                    s["path"].as_str().unwrap(),
+                )
+            })
             .collect();
         assert!(
             candidates.contains(&("Pump.md", "Note.md")),
@@ -8007,7 +8022,12 @@ mod tests {
         let pump_suggestions = pump_value["suggestions"].as_array().unwrap();
         let pump_candidates: Vec<(&str, &str)> = pump_suggestions
             .iter()
-            .map(|s| (s["candidate"].as_str().unwrap(), s["path"].as_str().unwrap()))
+            .map(|s| {
+                (
+                    s["candidate"].as_str().unwrap(),
+                    s["path"].as_str().unwrap(),
+                )
+            })
             .collect();
         assert!(
             pump_candidates.contains(&("Pump.md", "Home.md")),
@@ -8015,9 +8035,9 @@ mod tests {
         );
         // No false positive from the title heading itself.
         assert!(
-            !suggestions
-                .iter()
-                .any(|s| s["candidate"] == "Note.md" && s["path"] == "Note.md" && s["mention"] == "Note"),
+            !suggestions.iter().any(|s| s["candidate"] == "Note.md"
+                && s["path"] == "Note.md"
+                && s["mention"] == "Note"),
             "{suggestions:?}"
         );
         let _ = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
@@ -8056,7 +8076,11 @@ mod tests {
                 .collect()
         };
         assert_eq!(texts("overdue"), vec!["Overdue one".to_owned()], "{value}");
-        assert_eq!(texts("upcoming"), vec!["Upcoming one".to_owned()], "{value}");
+        assert_eq!(
+            texts("upcoming"),
+            vec!["Upcoming one".to_owned()],
+            "{value}"
+        );
         assert_eq!(texts("done"), vec!["Done one".to_owned()], "{value}");
         assert_eq!(value["truncated"], false, "{value}");
     }
@@ -8076,9 +8100,18 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(dry["dry_run"], true, "{dry}");
-        assert!(dry["replacement"].as_str().unwrap().contains("[x]"), "{dry}");
+        assert!(
+            dry["replacement"].as_str().unwrap().contains("[x]"),
+            "{dry}"
+        );
         // Emoji due form preserved, completion in emoji form.
-        assert!(dry["replacement"].as_str().unwrap().contains("📅 2026-12-10"), "{dry}");
+        assert!(
+            dry["replacement"]
+                .as_str()
+                .unwrap()
+                .contains("📅 2026-12-10"),
+            "{dry}"
+        );
         assert_eq!(
             std::fs::read_to_string(root.path().join("Daily.md")).unwrap(),
             source,
@@ -8094,9 +8127,15 @@ mod tests {
         );
         assert_eq!(donecheck["status"], "done", "{donecheck}");
         let after = std::fs::read_to_string(root.path().join("Daily.md")).unwrap();
-        assert!(after.starts_with("\u{feff}---\r\ntags: [daily]\r\n---\r\n"), "BOM/frontmatter kept");
+        assert!(
+            after.starts_with("\u{feff}---\r\ntags: [daily]\r\n---\r\n"),
+            "BOM/frontmatter kept"
+        );
         assert!(after.contains("- [x] Call Ada"), "{after}");
-        assert!(after.contains("- [ ] Other #task\r\n"), "other line untouched: {after}");
+        assert!(
+            after.contains("- [ ] Other #task\r\n"),
+            "other line untouched: {after}"
+        );
     }
 
     #[tokio::test]
@@ -8143,10 +8182,15 @@ mod tests {
                 .await
                 .unwrap(),
         );
-        assert_eq!(batch_result["items"][0]["status"], "applied", "{batch_result}");
+        assert_eq!(
+            batch_result["items"][0]["status"], "applied",
+            "{batch_result}"
+        );
         let explained = structured(
             &writer
-                .explain_change(call_params::<ExplainChange>(json!({"batch_id": "undo-target"})))
+                .explain_change(call_params::<ExplainChange>(
+                    json!({"batch_id": "undo-target"}),
+                ))
                 .await
                 .unwrap(),
         );
@@ -8206,7 +8250,10 @@ mod tests {
             "{plan}"
         );
         assert!(
-            plan["source_after"].as_str().unwrap().contains("[[Details]]"),
+            plan["source_after"]
+                .as_str()
+                .unwrap()
+                .contains("[[Details]]"),
             "{plan}"
         );
         assert_eq!(plan["link_updates"].as_array().unwrap().len(), 1, "{plan}");
@@ -8233,8 +8280,14 @@ mod tests {
         assert!(!main_after.contains("Detail body"), "{main_after}");
         let details = std::fs::read_to_string(root.path().join("Details.md")).unwrap();
         assert!(details.contains("## Details"), "{details}");
-        assert!(details.contains("Detail body with ~~strike~~."), "{details}");
+        assert!(
+            details.contains("Detail body with ~~strike~~."),
+            "{details}"
+        );
         let ref_after = std::fs::read_to_string(root.path().join("Refs/Ref.md")).unwrap();
-        assert!(ref_after.contains("[[Details#Details|the details]]"), "{ref_after}");
+        assert!(
+            ref_after.contains("[[Details#Details|the details]]"),
+            "{ref_after}"
+        );
     }
 }

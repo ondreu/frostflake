@@ -74,8 +74,8 @@ pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
 };
 pub use batch::{
-    BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, InspectedBatch,
-    InspectedEntry, InspectedItem, PreviewItem, PreviewOutcome, batch_fingerprint,
+    BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult,
+    InspectedBatch, InspectedEntry, InspectedItem, PreviewItem, PreviewOutcome, batch_fingerprint,
     inspected_batch_bytes,
 };
 pub use canvases::{CardReceipt, is_canvas_path};
@@ -84,8 +84,8 @@ pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use digest::{
     BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, ExplainedItem,
-    ExtractPlan, ExtractProblem, LinkSuggestion, ReviewTask, TaskAction, UndoItem, UndoPlan,
-    WeeklyReview, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS, MAX_SUGGEST_LIMIT,
+    ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,
+    MAX_SUGGEST_LIMIT, ReviewTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
 };
 pub use durable::SYNC_POINTS;
 pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
