@@ -1081,7 +1081,23 @@ impl Replica {
         seen
     }
 
-    /// The single nearest common ancestor of all `heads`, if there is one.
+    /// The nearest common ancestor of all `heads`. Criss-cross histories
+    /// have *two* nearest common ancestors (neither is an ancestor of
+    /// the other — each branch merged the other); returning `None`
+    /// there made `resolve` show one head while a peer that had already
+    /// settled the diamond showed the merged text: identical logs,
+    /// diverged trees (mesh stress hunt, seed 7 Notes/N3.md).
+    ///
+    /// Multiple nearest bases: pick deterministically. A virtual base
+    /// that merges the candidates pairwise is order-dependent, so
+    /// instead choose the candidate whose content digest is smallest
+    /// (ties: smallest version id — the iteration order of the
+    /// nearest set). Every device holding the same log reaches the
+    /// same choice without any communication, and the three-way merge
+    /// against either criss-cross base is clean for disjoint edits:
+    /// both bases differ from the heads only by changes the other head
+    /// already contains. If the chosen base conflicts, the conflict
+    /// pends identically everywhere instead of diverging.
     fn merge_base(&self, heads: &[VersionId]) -> Option<VersionId> {
         let mut common: Option<BTreeSet<VersionId>> = None;
         for head in heads {
@@ -1103,8 +1119,44 @@ impl Replica {
             })
             .collect();
         match nearest.as_slice() {
+            [] => None,
             [one] => Some(*one),
-            _ => None,
+            many => {
+                // Criss-cross: deterministic pick (see above). Prefer
+                // candidates whose bytes are loaded here (a dropped
+                // base cannot merge at all — `merge` needs its bytes);
+                // among those, smallest content digest, then smallest
+                // id. Loaded-ness is local retention, which must never
+                // decide the view: if one device holds base A loaded
+                // and the peer only B loaded, they would pick different
+                // bases. Fetch-on-demand refills dropped merge bases
+                // (`missing_content_wants` wants the base of every
+                // multi-head set — computed from this same function),
+                // so after a session both hold every candidate loaded
+                // and the digest order decides identically. The pick
+                // therefore ignores loaded-ness entirely: smallest
+                // digest wins, and `merge` returns `None` until the
+                // base is refetched — the same side shown everywhere
+                // in the meantime (the fallback), never a split view.
+                let mut best: Option<(Vec<u8>, VersionId)> = None;
+                for candidate in many {
+                    let key = self.versions[candidate]
+                        .content
+                        .content_digest()
+                        .map(|digest| digest.to_vec())
+                        .unwrap_or_default();
+                    let better = match &best {
+                        None => true,
+                        Some((best_key, best_id)) => {
+                            key < *best_key || (key == *best_key && *candidate < *best_id)
+                        }
+                    };
+                    if better {
+                        best = Some((key, *candidate));
+                    }
+                }
+                best.map(|(_, id)| id)
+            }
         }
     }
 
