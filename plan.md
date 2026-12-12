@@ -906,3 +906,18 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
   - Adds `npm run dev` in apps/web, `scripts/ui_live.sh` (Vite on :5173 and the draft on :5174), `scripts/ui_compare.mjs` and `docs/design/UI-LIVE.md`.
   - Hot reload of a CSS edit took 16 ms.
 - **Live UI servers.** Running on the Bazzite desktop as the user unit `frostflake-ui-live` (checkout 379cc6b) for the user's own Iris refinement session; stop it when that session ends. It holds no heavy slot: both slots were held when it started.
+
+### Status 2026-12-12 23:30 UTC: connecting the UI's "Planned" features (user)
+
+- The user asked to start with the features the UI is missing. The live UI server has been stopped to free capacity; Iris restarts it for the user's refinement session.
+- 18 placeholders are marked "· Planned" in the UI. Most already have a backend.
+- Running:
+  - **Tags and search** (frostflake-ui-connect-tags-search): tag explorer, tagged lists and rename, similar notes, semantic search.
+  - **Tasks** (frostflake-ui-connect-tasks): add task, rendered task queries.
+  - **Mermaid** (frostflake-ui-connect-mermaid): the visual flowchart editor.
+- Queued:
+  1. **Sheets and Bases**: sheet formulas (pkm-formula), XLSX export, Bases view definition editing, template from fields.
+  2. **Vault**: apply detected conventions, default folder, open a folder on web.
+  3. **Local network sync**: setup and join, over the existing mesh.
+  4. **AI**: planned features. These wait for the AI connection design.
+- Nightly run 49038753569 started on 50d8583, with the TYP-01 typing fix.
