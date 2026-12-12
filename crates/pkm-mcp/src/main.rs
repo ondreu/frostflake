@@ -7996,10 +7996,22 @@ mod tests {
             candidates.contains(&("Valve guide.md", "Note.md")),
             "forward valve: {suggestions:?}"
         );
-        // Reverse: Home mentions Pump without linking it.
+        // Reverse: Home mentions Pump without linking it, so asking about
+        // Pump surfaces Home as a note that mentions it unlinked.
+        let pump_value = structured(
+            &reader
+                .suggest_links(call_params::<SuggestLinks>(json!({"path": "Pump.md"})))
+                .await
+                .unwrap(),
+        );
+        let pump_suggestions = pump_value["suggestions"].as_array().unwrap();
+        let pump_candidates: Vec<(&str, &str)> = pump_suggestions
+            .iter()
+            .map(|s| (s["candidate"].as_str().unwrap(), s["path"].as_str().unwrap()))
+            .collect();
         assert!(
-            candidates.contains(&("Pump.md", "Home.md")),
-            "reverse Pump from Home: {suggestions:?}"
+            pump_candidates.contains(&("Pump.md", "Home.md")),
+            "reverse Pump from Home: {pump_suggestions:?}"
         );
         // No false positive from the title heading itself.
         assert!(
@@ -8108,8 +8120,9 @@ mod tests {
                 .unwrap(),
         );
         let after_revision = applied["revision"].as_str().unwrap().to_owned();
-        // edit_note is not a batch; undo needs a batch. Apply one via preview+apply path instead:
-        let _ = after_revision;
+        // edit_note is not a batch; undo needs a batch. Apply one real edit
+        // through the batch so undo has bytes to restore.
+        let second_start = source.find("First").unwrap();
         let batch_result = structured(
             &writer
                 .apply_batch(call_params::<BatchRequest>(json!({
@@ -8120,10 +8133,10 @@ mod tests {
                         "path": "Alpha.md",
                         "operation": {
                             "kind": "edit",
-                            "expected_revision": applied["revision"].as_str().unwrap(),
-                            "start_byte": 0,
-                            "end_byte": 0,
-                            "replacement": ""
+                            "expected_revision": after_revision,
+                            "start_byte": second_start,
+                            "end_byte": second_start + 5,
+                            "replacement": "Second"
                         }
                     }]
                 })))

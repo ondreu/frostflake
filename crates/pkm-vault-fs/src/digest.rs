@@ -316,13 +316,23 @@ fn start_of_day_ms(date: &str) -> Option<u64> {
 
 /// The local `today` (`YYYY-MM-DD`) from a resolved `now`, or the system
 /// date when no `now` is given. Invalid `now` is `invalid_now`.
+/// The digest's `today` (`YYYY-MM-DD`). A `YYYY-MM-DD` value is taken
+/// as-is (validated as a real date); an RFC 3339 value resolves through
+/// the vault's clock; omitted means the vault's local date.
 fn today_of(now: Option<&str>) -> Result<String, VaultError> {
-    let now = crate::typed::resolve_now(now, None)?;
-    let clock = crate::typed::local_time(&now)?;
-    Ok(format!(
-        "{:04}-{:02}-{:02}",
-        clock.year, clock.month, clock.day
-    ))
+    match now {
+        Some(value) if valid_date(value).is_some() => Ok(value.to_owned()),
+        Some(value) => {
+            let resolved = crate::typed::resolve_now(Some(value), None)?;
+            let clock = crate::typed::local_time(&resolved)?;
+            Ok(format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day))
+        }
+        None => {
+            let resolved = crate::typed::resolve_now(None, None)?;
+            let clock = crate::typed::local_time(&resolved)?;
+            Ok(format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day))
+        }
+    }
 }
 
 /// One scanned note for the digest queries: its path, revision, stamps,
@@ -674,6 +684,9 @@ impl Vault {
             if other.path == path {
                 continue;
             }
+            // A note's own mention of itself is not reported twice: only
+            // other notes' unlinked mentions of `path` count here. The
+            // forward pass above already covered `path`'s own text.
             let is_linked = metadata::links(&other.source)
                 .iter()
                 .any(|link| resolver.resolve(&other.path, link).as_deref() == Some(path));
@@ -688,6 +701,20 @@ impl Vault {
                 &mut found,
             );
         }
+        // Deduplicate identical mentions (same note, candidate, range):
+        // a title that is also an alias yields one suggestion, the
+        // highest-scored form.
+        found.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.path.cmp(&b.path))
+                .then_with(|| a.start_byte.cmp(&b.start_byte))
+        });
+        found.dedup_by(|a, b| {
+            a.path == b.path && a.candidate == b.candidate && a.start_byte == b.start_byte
+                && a.end_byte == b.end_byte
+        });
         found.sort_by(|a, b| {
             b.score
                 .partial_cmp(&a.score)
