@@ -398,10 +398,11 @@ fn claim_main(arguments: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Approves one web session as a member, as the phone does: opens a slot,
-/// prints `code=` and `join_url=`, waits for a session request, approves it
-/// with the lease and bootstrap, and prints `approved name=...`. A device
-/// request (not a session) is refused. For tests on synthetic vaults.
+/// Approves one joiner as a member, as the phone does: opens a slot,
+/// prints `code=` and `join_url=`, waits for a request, and approves it —
+/// a web session with the lease/bootstrap given, a durable device
+/// otherwise — then prints `approved name=...`. For tests on synthetic
+/// vaults; `pair-device` is the same flow without lease options.
 fn add_session_main(arguments: &[String]) -> Result<(), String> {
     use std::io::Write as _;
     let mut values = flags(arguments)?;
@@ -472,7 +473,7 @@ fn add_session_main(arguments: &[String]) -> Result<(), String> {
                 let _ = writeln!(out, "request name={name} session={session}");
                 let _ = out.flush();
                 host.answer_with(
-                    session,
+                    true,
                     pkm_sync_native::setup::SessionApproval {
                         lease_seconds,
                         read_only,

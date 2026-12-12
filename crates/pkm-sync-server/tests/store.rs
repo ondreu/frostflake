@@ -1,6 +1,6 @@
 use pkm_sync::{
-    BlobId, Content, FileId, GroupId, KeyEpoch, KeyRing, Metadata, Push, PushResult, VaultId,
-    VaultKey, Version, VersionId,
+    BlobId, Content, DeviceId, FileId, GroupId, KeyEpoch, KeyRing, Metadata, Push, PushResult,
+    VaultId, VaultKey, Version, VersionId,
     protocol::{open_content, open_metadata, seal_content, seal_metadata},
 };
 use pkm_sync_server::store::{Store, StoreError};

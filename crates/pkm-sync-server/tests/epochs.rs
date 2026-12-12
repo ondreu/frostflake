@@ -19,12 +19,12 @@ struct World {
     store: Store,
     vault: VaultId,
     /// Chain tips in order (op ids, hex) for signing the next Add.
-    tips: std::cell::RefCell<Vec<String>>,
+    tips: std::sync::Mutex<Vec<String>>,
     /// First member signing key, for signing Adds.
     first_signing: DeviceSigningKey,
     /// Per-device signing keys by device id.
-    signers: std::cell::RefCell<std::collections::HashMap<DeviceId, DeviceSigningKey>>,
-    counter: std::cell::Cell<u8>,
+    signers: std::sync::Mutex<std::collections::HashMap<DeviceId, DeviceSigningKey>>,
+    counter: std::sync::Mutex<u8>,
 }
 
 impl World {
@@ -39,18 +39,22 @@ impl World {
             _root: root,
             store,
             vault,
-            tips: std::cell::RefCell::new(Vec::new()),
+            tips: std::sync::Mutex::new(Vec::new()),
             first_signing: member_signing(0x31),
-            signers: std::cell::RefCell::new(std::collections::HashMap::new()),
-            counter: std::cell::Cell::new(0),
+            signers: std::sync::Mutex::new(std::collections::HashMap::new()),
+            counter: std::sync::Mutex::new(0),
         }
     }
 
     /// Adds a chain member: device row plus a signed op (genesis for
     /// the first, member Add for later ones).
     fn device(&self, name: &str) -> (DeviceId, String) {
-        let n = self.counter.get();
-        self.counter.set(n + 1);
+        let n = {
+            let mut counter = self.counter.lock().unwrap();
+            let n = *counter;
+            *counter += 1;
+            n
+        };
         let id = DeviceId::from_bytes([0xA1 + n; 16]);
         let signing = member_signing(0x31 + n);
         let wrapping = format!("{:064x}", 0x41u8.wrapping_add(n) as u32);
@@ -60,7 +64,7 @@ impl World {
             .unwrap();
         assert_eq!(actual_id, id);
         let op = {
-            let mut tips = self.tips.borrow_mut();
+            let mut tips = self.tips.lock().unwrap();
             if tips.is_empty() {
                 let op = owner_key().sign_create(
                     &owner_key().public_hex(),
@@ -79,13 +83,14 @@ impl World {
             }
         };
         self.store.append_chain_op(self.vault, &op).unwrap();
-        self.signers.borrow_mut().insert(id, signing);
+        self.signers.lock().unwrap().insert(id, signing);
         (id, token)
     }
 
     fn signer(&self, device: DeviceId) -> DeviceSigningKey {
         self.signers
-            .borrow()
+            .lock()
+            .unwrap()
             .get(&device)
             .cloned()
             .expect("member signer")
