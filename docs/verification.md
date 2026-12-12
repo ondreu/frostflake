@@ -1802,3 +1802,39 @@ The first exact-commit branch gate (`9f7838b`, run `48874404302`) found two issu
 | Tasks and comments | `WEB_SPIKE_ONLY=tasks-workspace`, `WEB_SPIKE_ONLY=tasksquery`, and `WEB_SPIKE_ONLY=comment-workspace` with `node scripts/web_spike.mjs` exited 0 in focused Chromium runs. The tests verify exact stored bytes and the phone List restriction. |
 | Rendering | `WEB_SPIKE_ONLY=rendering` and `WEB_SPIKE_ONLY=render` with `node scripts/web_spike.mjs` exited 0 on both stores. `node scripts/web_attachments.mjs` and `node scripts/web_embeds.mjs` exited 0. |
 | Visual evidence | Paired production web and V9 captures use a disposable Snowbox copy. See `docs/design/COVERAGE.md` for the capture commands and coverage. Native screenshots and physical phone interaction need separate checks. |
+## Nightly fuzzing: parsers and write-path planners (branch `iris/nightly-fuzz`, 2026-12-12)
+
+`fuzz/` (cargo-fuzz/libFuzzer, outside the main workspace) gained seven
+targets alongside the seven pre-existing ones (sync_envelope,
+sync_responses, recovery_kit, mesh_frames, mesh_roster, noise_framing,
+patch_apply): `markdown_roundtrip` (leaf tokens tile the source,
+node ranges valid/ordered/parent-contained, JSON export bounded),
+`frontmatter_edit` (byte-range split tiles the body; planned edits
+re-parse), `canvas_patch` (file references span exact JSON strings;
+planned edits are idempotent), `move_planner` (deterministic plans;
+removed text equals the source slice), `tasks_query` (parse/evaluate
+total and deterministic), `bases_formula` (base parse/evaluate and
+formula recalculation bounded), `sync_wire` (serde round-trips,
+`Push::validate` deterministic, mesh disk records refuse damage).
+Seed corpora live under `fuzz/corpus/<target>/` (168 KiB total),
+including the three crash inputs below. `.github/workflows/fuzz.yml`
+runs nightly (03:37 UTC) plus `workflow_dispatch`, 300 s per target,
+SHA-pinned actions, crash artifacts uploaded on failure; `check.yml`
+and `scripts/check.sh` are unaffected (the fuzz crate stays outside
+the workspace).
+
+Two crashes found and fixed, each with a failing-first test in the
+owning crate:
+
+| Crash | Crate | Fix | Test |
+| --- | --- | --- | --- |
+| `crash-982d378a…` and `crash-f1ea9ec8…`: panic `finalize(...).unwrap()` on `None` (and double-finalize assert) in the vendored comrak block parser | `third_party/comrak` (via `pkm-syntax`) | `close_blocks_down_to`/`add_child` stop at the root; `finalize_borrowed` is idempotent for already-finalized nodes | `markdown_roundtrip_crash_input_parses`, `move_planner_crash_input_parses` (`crates/pkm-syntax/tests/fuzz_regressions.rs`); RED: both panicked at `parser/mod.rs:2478`, GREEN: 2/2 plus the full `pkm-syntax` suite (47 tests) |
+| `crash-27c6bce0…`: stack overflow from 1616 nested `(` in the tasks query parser | `pkm-core` | `Parser.depth` bounded at 128 groups; deeper nesting refuses with a `QueryError` | `deeply_nested_groups_refuse_instead_of_overflowing_the_stack` (`crates/pkm-core/tests/fuzz_regressions.rs`); RED: stack overflow abort, GREEN: 3/3 plus the `pkm-core` suite |
+
+Local runs (Bazzite desktop, `scripts/run_heavy.sh`, 600 s per
+target): `markdown_roundtrip`, `frontmatter_edit`, `canvas_patch`,
+`move_planner` clean; `tasks_query` found the crash above. Remaining
+targets ran on GitHub runners through `fuzz.yml` (see the task
+report for run ids). CI's first fuzz run also caught the comrak
+panic, which is how the fix's first iteration was verified before
+the local regression tests went green.
