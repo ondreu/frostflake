@@ -586,7 +586,9 @@ fn a_remote_rename_onto_a_claimed_path_does_not_wedge() {
     // Now Alpha pulls Beta's rename of Plan.md onto Other.md: the path
     // is claimed by Alpha's fresh file. The pull must not error-loop;
     // settle must place both files deterministically.
+    eprintln!("after setup alpha={:?} beta={:?}", alpha.replica.snapshot(), beta.replica.snapshot());
     settle(&[&alpha, &beta]);
+    eprintln!("after settle alpha={:?} beta={:?}", alpha.replica.snapshot(), beta.replica.snapshot());
     // Both byte sets survive somewhere, identically on both devices.
     let a = alpha.replica.snapshot();
     let b = beta.replica.snapshot();
