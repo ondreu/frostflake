@@ -63,6 +63,20 @@ async function openPage(context, url) {
   return page;
 }
 
+/**
+ * Waits until no draft is held for `path` in the store, so a following
+ * reload does not race a landing put / tombstone (the beforeunload guard
+ * prompts while a write is in flight - correct, but a test setup reload
+ * must not hang on it).
+ */
+async function settleDrafts(page, path) {
+  await page.waitForFunction(async (p) => {
+    const host = window.pkmSpike?.host;
+    if (!host?.getDraft) return true;
+    return (await host.getDraft(p)) === null;
+  }, path, { timeout: 10_000 }).catch(() => {});
+}
+
 async function putExternal(page, path, bytes) {
   await page.evaluate(async ([path, bytes]) => {
     await window.pkmSpike.store.put(path, new Uint8Array(bytes));
@@ -156,6 +170,7 @@ async function reloadWithoutEscape(page) {
 async function twoTabsMerge(page, other) {
   const path = "Data/Drafts two tabs.md";
   const base = "First paragraph.\n\nSecond paragraph.\n";
+  await settleDrafts(page, "Data/Drafts reload.md");
   await putExternal(page, path, encode(base));
   await page.reload();
   await other.reload();
