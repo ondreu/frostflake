@@ -34,6 +34,7 @@ fn settings(folder: &Path, vault_id: &str) -> std::path::PathBuf {
         &file,
         &format!(
             r#"{{"server": "http://127.0.0.1:1", "vault_id": "{vault_id}", "device": "NAS",
+                "device_id": "fedcba9876543210fedcba9876543210",
                 "token_file": "token", "key_file": "keys/key", "state": "state"}}"#
         ),
     );
