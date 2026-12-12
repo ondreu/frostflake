@@ -1,0 +1,482 @@
+//! CMR-03 end to end: a real sync server over HTTP, honest devices and a
+//! malicious relay in front of it that rolls history back, trims it for a
+//! fresh device, or replays a superseded checkpoint. Every refusal must be
+//! typed and must leave the local vault bytes untouched.
+
+use std::{cell::RefCell, collections::BTreeMap, net::SocketAddr, sync::Arc, time::Duration};
+
+use futures_executor::block_on;
+use pkm_sync::{
+    BlobId, Checkpoint, DeviceId, KeyRing, VaultId, VaultKey,
+    api::{ApiTransport, Http},
+    engine::{Engine, Replica, Report, StateStore, SyncError, SyncState, revision_of},
+};
+use pkm_sync_keys::{chain_trust::PinnedTrust, signing::DeviceSigningKey};
+use pkm_sync_server::{
+    api::{Server, router},
+    store::Store,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use ureq::Agent;
+
+const NOTE: &str = "Daily/2026-12-12.md";
+const FIRST: &str = "# First\n\npump\n";
+const SECOND: &str = "# Second\n\nvalve\n";
+
+fn listed(bytes: &[u8]) -> Vec<Checkpoint> {
+    let value: Value = serde_json::from_slice(bytes).unwrap();
+    serde_json::from_value(value["checkpoints"].clone()).unwrap()
+}
+
+fn owner() -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([0x21; 32])
+}
+fn signer(index: u8) -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([0x31 + index; 32])
+}
+fn device(index: u8) -> DeviceId {
+    DeviceId::from_bytes([0xD1 + index; 16])
+}
+fn wrapping(index: u8) -> String {
+    format!("{:064x}", 0xA1u32 + index as u32)
+}
+
+/// One HTTP client. The optional bodies are what a malicious relay serves
+/// instead of the real server's answer; everything else is passed through.
+#[derive(Clone)]
+struct Proxy {
+    agent: Agent,
+    heads: Option<Vec<u8>>,
+    changes: Option<Vec<u8>>,
+    checkpoints: Option<Vec<u8>>,
+}
+
+impl Proxy {
+    fn honest(agent: Agent) -> Self {
+        Self {
+            agent,
+            heads: None,
+            changes: None,
+            checkpoints: None,
+        }
+    }
+
+    async fn raw(&self, method: &str, url: &str, token: &str, body: Option<&[u8]>) -> Vec<u8> {
+        self.request(
+            method,
+            url,
+            &[("Authorization", &format!("Bearer {token}"))],
+            body,
+        )
+        .await
+        .unwrap()
+        .1
+    }
+}
+
+impl Http for Proxy {
+    async fn request(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+    ) -> Result<(u16, Vec<u8>), SyncError> {
+        if method == "GET" && url.contains("/heads?") && let Some(bytes) = &self.heads {
+            return Ok((200, bytes.clone()));
+        }
+        if method == "GET" && url.contains("/changes?") && let Some(bytes) = &self.changes {
+            return Ok((200, bytes.clone()));
+        }
+        if method == "GET" && url.contains("/checkpoints") && let Some(bytes) = &self.checkpoints {
+            return Ok((200, bytes.clone()));
+        }
+        let mut request = ureq::http::Request::builder().method(method).uri(url);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let mut response = self
+            .agent
+            .run(request.body(body.unwrap_or_default().to_vec()).unwrap())
+            .map_err(|error| SyncError::Transport(error.to_string()))?;
+        Ok((
+            response.status().as_u16(),
+            response
+                .body_mut()
+                .read_to_vec()
+                .map_err(|error| SyncError::Transport(error.to_string()))?,
+        ))
+    }
+}
+
+#[derive(Default)]
+struct Memory {
+    files: RefCell<BTreeMap<String, Vec<u8>>>,
+}
+
+impl Memory {
+    fn put(&self, path: &str, text: &str) {
+        self.files
+            .borrow_mut()
+            .insert(path.into(), text.as_bytes().to_vec());
+    }
+    fn snapshot(&self) -> BTreeMap<String, Vec<u8>> {
+        self.files.borrow().clone()
+    }
+    fn check(&self, path: &str, expected: Option<&str>) -> Result<(), SyncError> {
+        let current = self
+            .files
+            .borrow()
+            .get(path)
+            .map(|bytes| revision_of(bytes));
+        if current.as_deref() == expected {
+            Ok(())
+        } else {
+            Err(SyncError::Replica(format!("{path} changed")))
+        }
+    }
+}
+
+impl Replica for Memory {
+    async fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
+        Ok(self
+            .files
+            .borrow()
+            .iter()
+            .map(|(path, bytes)| (path.clone(), revision_of(bytes)))
+            .collect())
+    }
+    async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {
+        self.files
+            .borrow()
+            .get(path)
+            .cloned()
+            .ok_or_else(|| SyncError::Replica(format!("{path} missing")))
+    }
+    async fn write(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        expected: Option<&str>,
+    ) -> Result<(), SyncError> {
+        self.check(path, expected)?;
+        self.files.borrow_mut().insert(path.into(), bytes.to_vec());
+        Ok(())
+    }
+    async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), SyncError> {
+        self.check(from, Some(expected))?;
+        self.check(to, None)?;
+        let bytes = self.files.borrow_mut().remove(from).unwrap();
+        self.files.borrow_mut().insert(to.into(), bytes);
+        Ok(())
+    }
+    async fn delete(&self, path: &str, expected: &str) -> Result<(), SyncError> {
+        self.check(path, Some(expected))?;
+        self.files.borrow_mut().remove(path);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct MemoryState {
+    state: RefCell<Option<SyncState>>,
+    bases: RefCell<BTreeMap<String, Vec<u8>>>,
+    outgoing: RefCell<BTreeMap<BlobId, Vec<u8>>>,
+}
+
+impl StateStore for MemoryState {
+    async fn load(&self) -> Result<Option<SyncState>, SyncError> {
+        Ok(self.state.borrow().clone())
+    }
+    async fn save(&self, state: &SyncState) -> Result<(), SyncError> {
+        *self.state.borrow_mut() = Some(state.clone());
+        Ok(())
+    }
+    async fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError> {
+        self.bases
+            .borrow_mut()
+            .insert(revision.into(), bytes.to_vec());
+        Ok(())
+    }
+    async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        Ok(self.bases.borrow().get(revision).cloned())
+    }
+    async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
+        self.outgoing.borrow_mut().insert(blob, bytes.to_vec());
+        Ok(())
+    }
+    async fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
+        self.outgoing
+            .borrow()
+            .get(&blob)
+            .cloned()
+            .ok_or_else(|| SyncError::State("outgoing blob missing".into()))
+    }
+    async fn clear_outgoing(&self) -> Result<(), SyncError> {
+        self.outgoing.borrow_mut().clear();
+        Ok(())
+    }
+}
+
+/// A device talking to the real server through its own proxy.
+struct Device<'a> {
+    name: String,
+    transport: ApiTransport<Proxy>,
+    replica: Memory,
+    state: MemoryState,
+    trust: PinnedTrust,
+    signing: DeviceSigningKey,
+    keys: &'a KeyRing,
+    trust_vault: VaultId,
+}
+
+impl Device<'_> {
+    /// RED wiring: the engine still syncs without a history guard. The
+    /// green change routes this through the shared guard in pkm-sync-keys.
+    fn round(&self) -> Result<Report, SyncError> {
+        let engine = Engine {
+            vault: self.trust_check_vault(),
+            keys: self.keys,
+            device: self.name.clone(),
+            now_ms: 1_796_556_180_000,
+            transport: &self.transport,
+            replica: &self.replica,
+            store: &self.state,
+            lazy: None,
+        };
+        block_on(engine.sync())
+    }
+
+    fn trust_check_vault(&self) -> VaultId {
+        // Every fixture vault is derived from the owner root; the harness
+        // fills this in when it constructs the device.
+        self.trust_vault
+    }
+
+    fn sync(&self) -> Report {
+        self.round().unwrap()
+    }
+}
+
+struct Harness {
+    _root: TempDir,
+    server: Arc<Server>,
+    base: String,
+    task: tokio::task::JoinHandle<()>,
+    vault: VaultId,
+    keys: KeyRing,
+    tokens: [String; 2],
+    trust: PinnedTrust,
+    agent: Agent,
+}
+
+impl Harness {
+    async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let code = store.ensure_setup_code().unwrap().unwrap();
+        let server = Server::new(store, Vec::new());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = router(server.clone()).into_make_service_with_connect_info::<SocketAddr>();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let base = format!("http://{addr}");
+        let genesis = owner().sign_create(
+            &owner().public_hex(),
+            device(0),
+            &signer(0).public_hex(),
+            &wrapping(0),
+        );
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build()
+            .new_agent();
+        let request = ureq::http::Request::builder()
+            .method("POST")
+            .uri(format!("{base}/v1/setup"))
+            .header("Content-Type", "application/json");
+        let setup = serde_json::to_vec(&json!({
+            "setup_code": code,
+            "device_name": "Laptop",
+            "chain": genesis,
+        }))
+        .unwrap();
+        let mut response = agent.run(request.body(setup).unwrap()).unwrap();
+        let body: Value = serde_json::from_slice(&response.body_mut().read_to_vec().unwrap()).unwrap();
+        let vault: VaultId = body["vault_id"].as_str().unwrap().parse().unwrap();
+        let first_token = body["token"].as_str().unwrap().to_owned();
+        assert_eq!(body["device_id"].as_str().unwrap(), device(0).to_string());
+
+        let (second_id, second_token) = server
+            .store()
+            .add_device(
+                vault,
+                "Phone",
+                device(1),
+                &signer(1).public_hex(),
+                &wrapping(1),
+            )
+            .unwrap();
+        assert_eq!(second_id, device(1));
+        let add = signer(0).sign_add(
+            vec![genesis.id()],
+            device(1),
+            &signer(1).public_hex(),
+            &wrapping(1),
+        );
+        server.store().append_chain_op(vault, &add).unwrap();
+        let (ops, _) = server.store().chain_ops(vault).unwrap();
+        let mut trust = PinnedTrust::new_from_root(owner().public_hex());
+        trust.verify_chain(&ops, vault).unwrap();
+        Self {
+            _root: root,
+            server,
+            base,
+            task,
+            vault,
+            keys: KeyRing::single(VaultKey::generate().unwrap()),
+            tokens: [first_token, second_token],
+            trust,
+            agent,
+        }
+    }
+
+    fn device(&self, index: usize, proxy: Proxy) -> Device<'_> {
+        Device {
+            name: if index == 0 { "Laptop" } else { "Phone" }.into(),
+            transport: ApiTransport::new(
+                proxy,
+                &self.base,
+                self.vault,
+                &self.tokens[index],
+            ),
+            replica: Memory::default(),
+            state: MemoryState::default(),
+            trust: self.trust.clone(),
+            signing: signer(index as u8),
+            keys: &self.keys,
+            trust_vault: self.vault,
+        }
+    }
+
+    fn honest(&self, index: usize) -> Device<'_> {
+        self.device(index, Proxy::honest(self.agent.clone()))
+    }
+
+    fn checkpoints_bytes(&self) -> Vec<u8> {
+        block_on(Proxy::honest(self.agent.clone()).raw(
+            "GET",
+            &format!("{}/v1/vaults/{}/checkpoints", self.base, self.vault),
+            &self.tokens[0],
+            None,
+        ))
+    }
+
+    fn snapshot_bytes(&self, path: &str) -> Vec<u8> {
+        block_on(Proxy::honest(self.agent.clone()).raw(
+            "GET",
+            &format!("{}/v1/vaults/{}{}", self.base, self.vault, path),
+            &self.tokens[0],
+            None,
+        ))
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        self.server.stop_waiting();
+        self.task.abort();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn honest_two_devices_publish_and_honor_checkpoints() {
+    let h = Harness::new().await;
+    let laptop = h.honest(0);
+    laptop.replica.put(NOTE, FIRST);
+    laptop.sync();
+    let phone = h.honest(1);
+    phone.sync();
+    assert_eq!(phone.replica.snapshot(), laptop.replica.snapshot());
+
+    let checkpoints = listed(&h.checkpoints_bytes());
+    assert_eq!(checkpoints.len(), 1);
+    assert!(checkpoints[0].verifies());
+    assert_eq!(checkpoints[0].sequence, 1);
+    assert_eq!(checkpoints[0].signer, signer(0).public_hex());
+
+    phone.replica.put("Daily/other.md", SECOND);
+    phone.sync();
+    laptop.sync();
+    assert_eq!(laptop.replica.snapshot(), phone.replica.snapshot());
+    let checkpoints = listed(&h.checkpoints_bytes());
+    assert_eq!(checkpoints.len(), 2);
+    assert!(checkpoints.iter().any(|checkpoint| checkpoint.sequence == 2));
+    // A converged round adds no history and does not re-sign a checkpoint.
+    assert_eq!(laptop.sync().pushed, 0);
+    assert_eq!(phone.sync().pushed, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rollback_to_an_older_snapshot_is_refused_and_applies_nothing() {
+    let h = Harness::new().await;
+    let laptop = h.honest(0);
+    laptop.replica.put(NOTE, FIRST);
+    laptop.sync();
+    let old_heads = h.snapshot_bytes("/heads?after=0&limit=200");
+    let old_changes = h.snapshot_bytes("/changes?after=0&limit=200");
+    laptop.replica.put(NOTE, SECOND);
+    laptop.sync();
+    let before = laptop.replica.snapshot();
+
+    let mut proxy = Proxy::honest(h.agent.clone());
+    proxy.heads = Some(old_heads);
+    proxy.changes = Some(old_changes);
+    let attacked = h.device(0, proxy);
+    let error = attacked.round().unwrap_err();
+    assert_eq!(error, SyncError::Untrusted("history_rollback".into()));
+    assert_eq!(attacked.replica.snapshot(), before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_trimmed_history_for_a_fresh_device_is_refused_and_applies_nothing() {
+    let h = Harness::new().await;
+    let laptop = h.honest(0);
+    laptop.replica.put(NOTE, FIRST);
+    laptop.sync();
+    let old_heads = h.snapshot_bytes("/heads?after=0&limit=200");
+    let old_changes = h.snapshot_bytes("/changes?after=0&limit=200");
+    laptop.replica.put(NOTE, SECOND);
+    laptop.sync();
+
+    let mut proxy = Proxy::honest(h.agent.clone());
+    proxy.heads = Some(old_heads);
+    proxy.changes = Some(old_changes);
+    let fresh = h.device(1, proxy);
+    let error = fresh.round().unwrap_err();
+    assert_eq!(error, SyncError::Untrusted("history_trimmed".into()));
+    assert!(fresh.replica.snapshot().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_superseded_checkpoint_replay_is_refused_and_applies_nothing() {
+    let h = Harness::new().await;
+    let laptop = h.honest(0);
+    laptop.replica.put(NOTE, FIRST);
+    laptop.sync();
+    let old_checkpoints = h.checkpoints_bytes();
+    laptop.replica.put(NOTE, SECOND);
+    laptop.sync();
+    let before = laptop.replica.snapshot();
+
+    let mut proxy = Proxy::honest(h.agent.clone());
+    proxy.checkpoints = Some(old_checkpoints);
+    let attacked = h.device(0, proxy);
+    let error = attacked.round().unwrap_err();
+    assert_eq!(error, SyncError::Untrusted("checkpoint_replay".into()));
+    assert_eq!(attacked.replica.snapshot(), before);
+}
