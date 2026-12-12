@@ -2344,14 +2344,22 @@ export default function RichEditor(props: PreviewProps) {
   // Shows the heading, block, or unit a link pointed at, once the note is drawn.
   useEffect(() => {
     if (!anchor || !controller.base || !root.current || jumped.current === anchor.nonce) return;
-    jumped.current = anchor.nonce;
     const target = anchorTarget(root.current, controller, anchor);
     if (!target) {
+      // Not drawn yet (the note's units are still syncing into the DOM):
+      // retry on the next render instead of spending the jump. Only a
+      // settled miss -- the note drawn and no such heading/block -- is
+      // reported, once. (With a trailing pending paragraph the editor now
+      // renders a unit before the note's own units land, so an early miss
+      // here would never retry.)
+      if (root.current.querySelectorAll(".unit").length === 0) return;
+      jumped.current = anchor.nonce;
       if (anchor.heading || anchor.block) {
         onStatus(anchor.heading ? `The heading “${anchor.heading}” is not in this note.` : "That block is not in this note.");
       }
       return;
     }
+    jumped.current = anchor.nonce;
     target.scrollIntoView({ block: "start" });
     target.classList.add("anchored");
     const timer = window.setTimeout(() => target.classList.remove("anchored"), 1600);

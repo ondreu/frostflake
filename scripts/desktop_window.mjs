@@ -490,46 +490,37 @@ try {
       `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
-    // The latency loop inserted 30 x's at the caret; delete exactly those
-    // 30 characters so the editor state stays as the typed edit left it and
-    // the save below writes only that edit. The run is found across all of
-    // the editor's text nodes (the editor may split it, and focus may have
-    // moved since the loop), the DOM selection is set in one call, and the
-    // delete runs in a SECOND call: WebKitGTK fires selectionchange only
-    // after the first script returns, and ProseMirror reads its selection
-    // there -- a same-call delete raced it and left the x's behind (CI runs
-    // 48900185510 / 48900003610 on main's backspace variant, and the older
-    // anchor-node range; the two-call form passed on claude/gate-ui-a).
+    // The latency loop inserted 30 x's at the caret; remove exactly those
+    // characters so the editor state stays as the typed edit left it and
+    // the save below writes only that edit. The run is found in the
+    // paragraph's own text nodes and deleted from the DOM text itself:
+    // every selection-based variant raced ProseMirror -- a same-call
+    // execCommand delete ran before its selectionchange landed (the older
+    // anchor-node range), 30 backspaces at a refocused caret deleted the
+    // wrong characters or none (main 39278253), and a two-call
+    // selection+delete still left the x's when the walked range pointed at
+    // a node outside the paragraph (run 48902960267). Editing the text
+    // node directly is what the editor's mutation observer is built to
+    // read, and the loop repeats until the run is gone.
     await window.run(`
-      const editor = document.querySelector(".preview .ProseMirror");
-      const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-      const nodes = [];
-      let text = "";
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        nodes.push([node, text.length]);
-        text += node.data;
-      }
-      const at = text.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
-      if (at >= 0) {
-        const locate = (offset) => {
-          for (let i = nodes.length - 1; i >= 0; i--) {
-            if (nodes[i][1] <= offset) return [nodes[i][0], offset - nodes[i][1]];
+      const editor = document.querySelector(".preview .unit[data-unit='paragraph'] p");
+      if (editor) {
+        for (let pass = 0; pass < 10; pass += 1) {
+          const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+          let removed = false;
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            let at = node.data.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+            while (at >= 0) {
+              node.deleteData(at, 30);
+              removed = true;
+              at = node.data.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+            }
           }
-          return [nodes[0][0], 0];
-        };
-        const [startNode, startOffset] = locate(at);
-        const [endNode, endOffset] = locate(at + 30);
-        editor.focus();
-        const range = document.createRange();
-        range.setStart(startNode, startOffset);
-        range.setEnd(endNode, endOffset);
-        const selection = window.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
+          if (!removed) break;
+        }
       }
       return true;
     `);
-    await window.run(`document.execCommand("delete", false, null); return true;`);
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
