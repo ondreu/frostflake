@@ -471,6 +471,28 @@ async fn a_rollback_to_an_older_snapshot_is_refused_and_applies_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_trimmed_changes_page_is_refused_even_when_heads_are_honest() {
+    let h = Harness::new().await;
+    let laptop = h.honest(0);
+    laptop.replica.put(NOTE, FIRST);
+    laptop.sync();
+    let old_changes = h.snapshot_bytes("/changes?after=0&limit=200");
+    laptop.replica.put(NOTE, SECOND);
+    laptop.sync();
+    let before = laptop.replica.snapshot();
+
+    // Only the change feed is malicious: the gate sees honest heads and
+    // checkpoints, so binding the gate to the applied bytes is essential.
+    laptop
+        .transport
+        .http()
+        .attack(None, Some(old_changes), None);
+    let error = laptop.round().unwrap_err();
+    assert_eq!(error, SyncError::Untrusted("history_rollback".into()));
+    assert_eq!(laptop.replica.snapshot(), before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_trimmed_history_for_a_fresh_device_is_refused_and_applies_nothing() {
     let h = Harness::new().await;
     let laptop = h.honest(0);
