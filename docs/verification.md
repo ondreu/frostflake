@@ -28,6 +28,10 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Large-vault speed
+
+Latest: December 12, `0ebc638`, CI gate green on all six jobs. `crates/pkm-vault-fs/tests/large_vault_search.rs` (2,000-note temp vault) passes: a repeat search takes at most a quarter of the cold search, and an external edit or a delete is seen. Iris checked that the test fails with the cache disabled. Measurements on a 10,000-note vault are in `docs/perf/2026-12-12-large-vault.md`.
+
 ## Sync step 2 (pending conflicts) and mesh B1 (churn convergence)
 
 Latest: December 12, `cb63dcb`, CI gate green on all six jobs. Sync step 2 is covered by:
