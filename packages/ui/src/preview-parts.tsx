@@ -607,7 +607,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   /** Opens the structure menu beside its handle, in a fixed layer above the table. */
   function openHandle(kind: "row" | "column", index: number, event: React.MouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
-    setHandleMenu({ kind, index, x: rect.left, y: rect.bottom + 4 });
+    setHandleMenu({ kind, index, x: Math.max(8, Math.min(rect.left, window.innerWidth - 200)),
+      y: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 180)) });
   }
   function structure(label: string, edit: TableEdit, disabled = false) {
     return <button type="button" role="menuitem" disabled={disabled}
