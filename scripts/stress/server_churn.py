@@ -147,7 +147,8 @@ class Server:
 
 
 class Dev:
-    def __init__(self, name, work, client_bin, server_url, vault_id, key):
+    def __init__(self, name, work, client_bin, server_url, vault_id, key,
+                 token_path=None):
         self.name = name
         self.vault = os.path.join(work, name + ".vault")
         self.state = os.path.join(work, name + ".sync")
@@ -161,7 +162,7 @@ class Dev:
         self.url = server_url
         self.vault_id = vault_id
         self.key = key
-        self.token = os.path.join(work, name + ".token")
+        self.token = token_path or os.path.join(work, name + ".token")
         self.args_base = [client_bin, self.vault, "--state", self.state,
                           "--server", server_url, "--vault-id", vault_id,
                           "--token-file", self.token, "--key-file", key,
@@ -230,23 +231,47 @@ def main():
     names = ["Alpha", "Beta", "Gamma", "Delta"][: a.devices]
     server = Server(server_bin, a.work)
     server.start()
-    vault_id = run_cmd([server_bin, server.state, "create-vault"]).strip()
-    key = os.path.join(a.work, "vault.key")
-    run_cmd([client_bin, "new-key", key])
+    code = run_cmd([server_bin, server.state, "setup-code"]).strip()
+    first_state = os.path.join(a.work, names[0] + ".sync")
+    info = {}
+    info[names[0]] = dict(
+        line.split("=", 1)
+        for line in run_cmd([
+            client_bin, "claim", "--state", first_state, "--server", server.url,
+            "--code", code, "--name", names[0],
+        ]).strip().splitlines() if "=" in line
+    )
+    vault_id = info[names[0]]["vault_id"]
+    for name in names[1:]:
+        host = subprocess.Popen(
+            [client_bin, "add-session", "--state", first_state, "--server", server.url,
+             "--vault-id", vault_id,
+             "--token-file", os.path.join(first_state, "token"),
+             "--key-file", os.path.join(first_state, "key"),
+             "--device-id", info[names[0]]["device_id"]],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        offer = {}
+        for line in host.stdout:
+            if "=" in line:
+                key, value = line.strip().split("=", 1)
+                offer[key] = value
+            if "join_url" in offer and "code" in offer:
+                break
+        host.wait(timeout=60)
+        dev_state = os.path.join(a.work, name + ".sync")
+        info[name] = dict(
+            line.split("=", 1)
+            for line in run_cmd([
+                client_bin, "join", offer["join_url"], offer["code"], name,
+                "--state", dev_state,
+            ]).strip().splitlines() if "=" in line
+        )
     devs = []
     for name in names:
-        out = run_cmd([server_bin, server.state, "add-device", vault_id, name])
-        token = None
-        for line in out.splitlines():
-            if line.startswith("token "):
-                token = line.split()[1]
-        if not token:
-            raise SystemExit("add-device printed no token")
-        token_path = os.path.join(a.work, name + ".token")
-        with open(token_path, "w") as f:
-            f.write(token)
-        os.chmod(token_path, 0o600)
-        devs.append(Dev(name, a.work, client_bin, server.url, vault_id, key))
+        state = os.path.join(a.work, name + ".sync")
+        devs.append(Dev(name, a.work, client_bin, server.url, vault_id,
+                        os.path.join(state, "key"),
+                        token_path=os.path.join(state, "token")))
 
     def op(d, step):
         vault = d.vault
