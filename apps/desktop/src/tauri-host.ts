@@ -77,8 +77,14 @@ export const tauriHost: NoteHost = {
     const name = request.path.slice(slash + 1);
     const dot = name.lastIndexOf(".");
     const extension = dot > 0 ? name.slice(dot) : ".md";
-    const title = request.newTitle.trim().replace(/\.[^./]*$/, "").trim();
-    if (!title || title === "." || title === ".." || title.includes("/") || title.includes("\\")) {
+    let title = request.newTitle.trim();
+    // Only the note's own trailing extension is redundant; a dotted title
+    // ("Version 2.0") must keep every character, or links follow a wrong name.
+    if (title.length > extension.length && title.toLowerCase().endsWith(extension.toLowerCase())) {
+      title = title.slice(0, -extension.length).trim();
+    }
+    title = title.replace(/\.+$/, "").trim();
+    if (!title || title.startsWith(".") || title.includes("/") || title.includes("\\")) {
       throw { kind: "failed" as const, code: "invalid_title", message: "The new title is not a valid note name." };
     }
     return tauriHost.moveNote!(request.path, (await invoke<Snapshot>("read_note", { path: request.path })).revision, `${folder}${title}${extension}`);
