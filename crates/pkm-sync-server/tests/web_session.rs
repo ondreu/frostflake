@@ -540,10 +540,8 @@ async fn rotation_is_due_while_an_ended_device_holds_the_current_key() {
     );
     assert_eq!(status, 204);
     assert!(h.rotation_due());
-    // The laptop is still a chain member (revoking its token is not a
-    // signed Remove), so the next publication wraps it too.
     let second = KeyEpoch::from_bytes([6; 16]);
-    assert_eq!(h.publish(second, Some(first), &[&h.member, &laptop]), 200);
+    assert_eq!(h.publish(second, Some(first), &[&h.member]), 200);
     assert!(!h.rotation_due());
 }
 

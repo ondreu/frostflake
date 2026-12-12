@@ -1270,10 +1270,11 @@ impl Store {
         {
             return Err(StoreError::InvalidEpoch);
         }
-        // Coverage: every member wrapped; extra wraps may go only to
-        // active web sessions (docs 4.9 addendum: a session is not a
-        // member and cannot publish, but a rotation wrap for its
-        // registered, signed wrapping key keeps web server mode
+        // Coverage: every ACTIVE member wrapped (revoked members need
+        // a signed Remove, not a wrap); extra wraps may go only to
+        // members or active web sessions (docs 4.9 addendum: a session
+        // is not a member and cannot publish, but a rotation wrap for
+        // its registered, signed wrapping key keeps web server mode
         // working across rotations). The publisher's signature covers
         // the full list, so the server cannot add recipients itself.
         {
@@ -1281,7 +1282,7 @@ impl Store {
                 members.keys().copied().collect();
             let wrapped_ids: std::collections::BTreeSet<DeviceId> =
                 publish.wraps.iter().map(|wrap| wrap.device).collect();
-            let session_ids: std::collections::BTreeSet<DeviceId> = {
+            let active_ids: std::collections::BTreeSet<DeviceId> = {
                 let mut statement = transaction.prepare(&format!(
                     "SELECT device_id FROM devices WHERE vault_id = ?1 AND kind = ?2 AND {}",
                     ACTIVE.replace("?now", "?3")
@@ -1298,10 +1299,24 @@ impl Store {
                     .filter_map(|text| text.parse().ok())
                     .collect()
             };
-            if !member_ids.is_subset(&wrapped_ids)
+            let active_members: std::collections::BTreeSet<DeviceId> = {
+                let mut statement = transaction.prepare(&format!(
+                    "SELECT device_id FROM devices WHERE vault_id = ?1 AND {}",
+                    ACTIVE.replace("?now", "?2")
+                ))?;
+                let rows = statement
+                    .query_map(params![vault.to_string(), to_sql(self.now())], |row| {
+                        row.get::<_, String>(0)
+                    })?;
+                rows.filter_map(|row| row.ok())
+                    .filter_map(|text| text.parse::<DeviceId>().ok())
+                    .filter(|id| member_ids.contains(id))
+                    .collect()
+            };
+            if !active_members.is_subset(&wrapped_ids)
                 || wrapped_ids
                     .iter()
-                    .any(|id| !member_ids.contains(id) && !session_ids.contains(id))
+                    .any(|id| !member_ids.contains(id) && !active_ids.contains(id))
             {
                 return Err(StoreError::InvalidEpoch);
             }
