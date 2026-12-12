@@ -29,10 +29,14 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const TEMPLATE = "Templates/Person.md";
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
   "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
+// The empty-note step below: part of the fixture vault from the start, so
+// the quick switcher can open it (a file written mid-session is not listed).
+const EMPTY_DESKTOP = "Data/Empty desktop.md";
 const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
 const fixture = Object.fromEntries(Object.entries(
   JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
   .filter(([path]) => !INBOX_CAPTURES.has(path)));
+fixture[EMPTY_DESKTOP] = "";
 const DAILY = "Daily/2026-12-05.md";
 const ARCHIVED = "Archive/Old survey.md";
 const SOURCES = "Research/Café sources.md";
@@ -633,12 +637,9 @@ try {
   // the desktop host shares the same RichEditor). No click, no wait for
   // focus: open through the switcher, wait only for the loaded status, type.
   {
-    const EMPTY_NOTE = "Data/Empty desktop.md";
-    await mkdir(join(vault, "Data"), { recursive: true });
-    await writeFile(join(vault, EMPTY_NOTE), encode(""));
+    const EMPTY_NOTE = EMPTY_DESKTOP;
     await window.goTo(EMPTY_NOTE);
     await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
-    await window.until("return document.querySelector('.preview .ProseMirror') !== null");
     const emptyField = await window.css(".preview .ProseMirror");
     await window.type(emptyField, "desktop first line");
     await window.type(emptyField, ESCAPE);

@@ -2317,9 +2317,13 @@ export default function RichEditor(props: PreviewProps) {
   }, [controller, controller.menu]);
 
   // The note changed (on load, or from outside): the editor follows it.
+  // The follow's sync bumps the version through env.changed(), but a sync
+  // that changes nothing (a fresh load whose document is already the built
+  // one) may not: force one render after it settles so the anchor effect
+  // below sees the drawn units.
   useEffect(() => {
     if (controller.base?.revision === note.revision) return;
-    void controller.follow(note);
+    void controller.follow(note).then(() => setVersion((value) => value + 1));
   }, [controller, note]);
 
   useEffect(() => {
