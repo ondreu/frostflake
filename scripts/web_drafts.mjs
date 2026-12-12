@@ -24,6 +24,8 @@ const { values: options } = parseArgs({
   options: {
     browser: { type: "string", default: "chromium" },
     store: { type: "string", default: "opfs" },
+    throttle: { type: "boolean", default: false },
+    burstOnly: { type: "boolean", default: false },
   },
 });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
@@ -341,6 +343,44 @@ async function bytePreservation(page) {
   report.checks.push({ case: "bom-crlf-autosave", stored: expected.toString("utf8") });
 }
 
+// (5) Fast typing: short bursts of characters separated by Enter. The
+// autosave/draft/sync round trips must never roll the editor back to an
+// older snapshot: every typed line must be in the editor and in the file,
+// both after settling and after a reload (TYP-01).
+async function typingBurst(page) {
+  const path = "Data/Typing burst.md";
+  const lines = Array.from({ length: 24 }, (_, i) => `line${String(i).padStart(2, "0")}`);
+  await putExternal(page, path, encode(""));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  const cdp = options.throttle ? await page.context().newCDPSession(page) : null;
+  if (cdp) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  try {
+    for (const [i, line] of lines.entries()) {
+      for (const [j, char] of [...line].entries()) {
+        await page.keyboard.type(char, { delay: 5 + ((i + j) % 6) * 5 });
+      }
+      await page.keyboard.press("Enter");
+    }
+  } finally {
+    if (cdp) await cdp.detach().catch(() => {});
+  }
+  // Settle past several 1 s autosaves, then check the document and the bytes.
+  await page.waitForTimeout(5_000);
+  const shown = await page.locator(".preview").textContent();
+  for (const line of lines) assert.ok(shown?.includes(line), `editor lost ${line} after settling`);
+  await settleDrafts(page, path);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  const after = await page.locator(".preview").textContent();
+  for (const line of lines) assert.ok(after?.includes(line), `editor lost ${line} after reload`);
+  const stored = (await bytesOf(page, path)).toString("utf8");
+  for (const line of lines) assert.ok(stored.includes(line), `file lost ${line}`);
+  report.checks.push({ case: "typing-burst", lines: lines.length, throttle: options.throttle });
+}
+
 const { server, url } = await serve();
 let browser;
 try {
@@ -348,10 +388,15 @@ try {
   const context = await browser.newContext();
   const page = await openPage(context, url);
   const other = await openPage(context, url);
-  await reloadWithoutEscape(page);
-  await twoTabsMerge(page, other);
-  await twoTabsConflict(page, other);
-  await bytePreservation(page);
+  if (options.burstOnly) {
+    await typingBurst(page);
+  } else {
+    await reloadWithoutEscape(page);
+    await twoTabsMerge(page, other);
+    await twoTabsConflict(page, other);
+    await bytePreservation(page);
+    await typingBurst(page);
+  }
   const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);
   assert.deepEqual(other.errors, [], `page two errors: ${describe(other.errors)}`);

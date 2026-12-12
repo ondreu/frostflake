@@ -32,6 +32,9 @@ const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent captu
 // The empty-note step below (in the LAST window's vault) opens this file:
 // written before that app starts, so the switcher lists it.
 const EMPTY_DESKTOP = "Data/Empty desktop.md";
+// TYP-01: fast short bursts separated by Enter, checked after autosaves and a
+// window restart. Written before the app starts so the switcher lists it.
+const BURST_DESKTOP = "Data/Typing burst.md";
 const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
 const fixture = Object.fromEntries(Object.entries(
   JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
@@ -846,6 +849,7 @@ try {
   }
   await mkdir(join(emptyVault, "Data"), { recursive: true });
   await writeFile(join(emptyVault, EMPTY_DESKTOP), encode(""));
+  await writeFile(join(emptyVault, BURST_DESKTOP), encode(""));
   await mkdir(emptyState, { mode: 0o700 });
   await chmod(emptyState, 0o700);
   const emptyWrapper = join(workspace, "pkm-desktop-empty");
@@ -884,6 +888,39 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     }
   }
   await emptyWindow.until("return !document.body.innerText.includes('Your text was not saved:')");
+
+  // TYP-01: 24 short bursts separated by Enter, typed fast against the slower
+  // desktop IPC. Wait past the autosaves, then assert the editor AND the file;
+  // reload the window and assert both again. An older snapshot applied over
+  // newer local text shows up here as missing lines.
+  const burstLines = Array.from({ length: 24 }, (_, i) => `line${String(i).padStart(2, "0")}`);
+  await emptyWindow.goTo(BURST_DESKTOP);
+  await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null");
+  for (const [i, line] of burstLines.entries()) {
+    for (const [j, char] of [...line].entries()) {
+      await emptyWindow.type(await emptyWindow.css(".preview .ProseMirror"), char);
+      await new Promise((done) => setTimeout(done, 5 + ((i + j) % 6) * 5));
+    }
+    await emptyWindow.type(await emptyWindow.css(".preview .ProseMirror"), "\uE007");
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  await new Promise((done) => setTimeout(done, 5_000));
+  const assertAllLines = async (what) => {
+    const editor = await emptyWindow.run("return document.querySelector('.preview').innerText");
+    const disk = await readFile(join(emptyVault, BURST_DESKTOP), "utf8");
+    for (const line of burstLines) {
+      assert.ok(editor?.includes(line), `${what}: editor lost ${line}`);
+      assert.ok(disk.includes(line), `${what}: file lost ${line}`);
+    }
+    return { editor: editor.length, disk: disk.length };
+  };
+  const settled = await assertAllLines("after settling");
+  await emptyWindow.run("window.location.reload()");
+  await emptyWindow.until("return document.querySelector('button.quick-open') !== null");
+  await emptyWindow.goTo(BURST_DESKTOP);
+  await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  const restarted = await assertAllLines("after restart");
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;
 
@@ -1371,6 +1408,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     moved_link_updates: planned,
     sync_config: configText,
     typed_note: meetingPath,
+    typing_burst: { settled, restarted },
     daily_revision: sha256(encode(daily)),
     unchanged_files: Object.keys(original).filter((path) => finalFiles[path] === original[path]).length,
     recovery_records: recoveries.records?.length ?? recoveries,
