@@ -592,6 +592,7 @@ fn a_remote_rename_onto_a_claimed_path_does_not_wedge() {
     settle(&[&alpha, &beta]);
     let a = alpha.replica.snapshot();
     let b = beta.replica.snapshot();
+    eprintln!("SSS08 alpha={a:?} beta={b:?}");
     assert_eq!(a, b, "devices differ");
     let texts: Vec<String> = a
         .values()
