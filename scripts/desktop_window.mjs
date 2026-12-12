@@ -909,6 +909,11 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const assertAllLines = async (what) => {
     const editor = await emptyWindow.run("return document.querySelector('.preview').innerText");
     const disk = await readFile(join(emptyVault, BURST_DESKTOP), "utf8");
+    const status = await emptyWindow.status();
+    const missing = burstLines.filter((line) => !editor?.includes(line) || !disk.includes(line));
+    if (missing.length > 0) {
+      console.log(`TYP-01 ${what}: missing ${missing.join(",")}; status=${status}; editor tail=${JSON.stringify(String(editor).slice(-600))}; disk tail=${JSON.stringify(disk.slice(-600))}`);
+    }
     for (const line of burstLines) {
       assert.ok(editor?.includes(line), `${what}: editor lost ${line}`);
       assert.ok(disk.includes(line), `${what}: file lost ${line}`);

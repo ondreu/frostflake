@@ -369,6 +369,8 @@ async function typingBurst(page) {
   // Settle past several 1 s autosaves, then check the document and the bytes.
   await page.waitForTimeout(5_000);
   const shown = await page.locator(".preview").textContent();
+  const missing = lines.filter((line) => !shown?.includes(line));
+  if (missing.length > 0) console.log(`TYP-01 settling: missing ${missing.join(",")}; editor tail=${JSON.stringify(String(shown).slice(-600))}`);
   for (const line of lines) assert.ok(shown?.includes(line), `editor lost ${line} after settling`);
   await settleDrafts(page, path);
   await page.reload();
