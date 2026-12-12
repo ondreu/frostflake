@@ -802,3 +802,10 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - Iris is adding an Android compile check to check.yml (`frostflake-ci-android-check`), proven red on the broken commit.
   - The Android fix merged as a fast-forward to 680828f (green on all 6 jobs). Nightly run 48997746993 was dispatched on it.
 - December 12, 2026, 16:50 UTC: nightly 680828f published after one rerun of the android job, which had hit a Maven Central 429. It contains the V9 UI, the fresh-note keystroke fix and the Android decorations fix; assets for Android, web, Windows, AppImage and deb. The user tests the V9 UI on it.
+- December 12, 2026, combined gate c12 merged (0d8cc53 green on all 6 jobs; merged by hand over docs-only changes):
+  - **Crypto keychain** (crypto issue 1 closed). It adds a signed membership operation log, device signing keys and member-signed epoch publication. Clients refuse unsigned or forged material, non-member signers and rollbacks. The attacks are tested in `keychain_attacks.rs`. Main's newer server tests were ported to the new APIs.
+  - **V9 review fixes.**
+    - V9R-01 (high): a stale Source-view selection after a Preview save could write at old offsets. Test: browser scenario `sourceStaleSelection`.
+    - V9R-03 (medium): comment edit and remove now re-derive the comment from source bytes.
+    - V9R-02 (unload flush is fire-and-forget) goes to the never-lose-text work. V9R-04 to V9R-09 are low or accepted, see `docs/bugs/2026-12-12-v9-review.md`.
+  - Next: crypto issue 18 (the server withholds service, trims history for new devices, or replays within a consistent snapshot).
