@@ -944,13 +944,18 @@ pub fn plan_move_links(request: &[u8]) -> (i32, String) {
 
 /// The request [`plan_broken_links`] reads: the vault's notes (path and
 /// source before the deletion), the paths of its sheets, canvases, and
-/// bases, and the file being deleted.
+/// bases, the vault's canvases (path and source) and every file's path
+/// for which file a canvas card shows, and the file being deleted.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlanBrokenLinks {
     notes: Vec<NoteSource>,
     #[serde(default)]
     files: Vec<String>,
+    #[serde(default)]
+    canvases: Vec<NoteSource>,
+    #[serde(default)]
+    all_paths: Vec<String>,
     deleted: String,
 }
 
@@ -965,11 +970,16 @@ pub fn plan_broken_links(request: &[u8]) -> (i32, String) {
                 .into_iter()
                 .map(|note| (note.path, note.source))
                 .collect();
+            let canvases: Vec<(String, String)> = request
+                .canvases
+                .into_iter()
+                .map(|note| (note.path, note.source))
+                .collect();
             let broken = pkm_retrieval::link_update::plan_broken_links(
                 &notes,
                 &request.files,
-                &[],
-                &[],
+                &canvases,
+                &request.all_paths,
                 &request.deleted,
             );
             (
