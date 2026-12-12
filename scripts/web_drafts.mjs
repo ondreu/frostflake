@@ -56,6 +56,8 @@ async function openPage(context, url) {
   const record = (error) => page.errors.push({
     name: error?.name, message: error?.message, asString: String(error),
     keys: Object.keys(error ?? {}), log: error?.log,
+    values: Object.fromEntries(Object.entries(error ?? {}).map(([k, v]) => [k, String(v).slice(0, 200)])),
+    ctor: Object.getPrototypeOf(error ?? {})?.constructor?.name,
   });
   page.on("pageerror", record);
   page.on("dialog", (dialog) => {
