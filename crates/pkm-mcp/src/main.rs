@@ -1217,12 +1217,12 @@ impl From<VaultError> for DiffFailure {
     }
 }
 
-fn diff_result(result: Result<serde_json::Value, DiffFailure>) -> Result<CallToolResult, ErrorData> {
+fn diff_result(
+    result: Result<serde_json::Value, DiffFailure>,
+) -> Result<CallToolResult, ErrorData> {
     match result {
         Ok(value) => Ok(CallToolResult::structured(value)),
-        Err(DiffFailure::Vault(error)) => {
-            vault_result(Err::<serde_json::Value, _>(error))
-        }
+        Err(DiffFailure::Vault(error)) => vault_result(Err::<serde_json::Value, _>(error)),
         Err(DiffFailure::TooLong {
             path,
             revision_a,
@@ -1550,8 +1550,7 @@ impl Server {
                     revision_b.clone(),
                 ),
                 None => {
-                    let current =
-                        vault.read_note(&input.path).map_err(DiffFailure::Vault)?;
+                    let current = vault.read_note(&input.path).map_err(DiffFailure::Vault)?;
                     let revision = current.revision().to_string();
                     (current.into_source(), revision)
                 }
@@ -5539,8 +5538,8 @@ mod tests {
     /// history tools can be driven end to end without a replica.
     fn server_with_history(root: &std::path::Path, history: FakeHistory) -> Server {
         let mut server = server(root, false);
-        server.history_override =
-            Some(std::sync::Arc::new(history) as std::sync::Arc<dyn pkm_vault_fs::HistorySource + Send + Sync>);
+        server.history_override = Some(std::sync::Arc::new(history)
+            as std::sync::Arc<dyn pkm_vault_fs::HistorySource + Send + Sync>);
         server
     }
 
@@ -5603,9 +5602,12 @@ mod tests {
         fs_write(&root.path().join("Note.md"), "text\n");
         let server = server(root.path(), false);
         let result = server
-            .diff_versions(Parameters(serde_json::from_value(json!({
-                "path": "Note.md", "revision_a": "0".repeat(64),
-            })).unwrap()))
+            .diff_versions(Parameters(
+                serde_json::from_value(json!({
+                    "path": "Note.md", "revision_a": "0".repeat(64),
+                }))
+                .unwrap(),
+            ))
             .await
             .unwrap();
         assert_eq!(result.is_error, Some(true), "{result:?}");
@@ -5658,7 +5660,10 @@ mod tests {
         assert_eq!(value["revision_b"], newer_rev);
         assert_eq!(value["identical"], false);
         let diff = value["diff"].as_str().unwrap();
-        assert!(diff.starts_with("--- a/Note.md\n+++ b/Note.md\n@@ "), "{diff}");
+        assert!(
+            diff.starts_with("--- a/Note.md\n+++ b/Note.md\n@@ "),
+            "{diff}"
+        );
         assert!(
             diff.contains("-First line.\n+First line changed.\n"),
             "{diff}"
@@ -5733,9 +5738,12 @@ mod tests {
             },
         );
         let result = server
-            .diff_versions(Parameters(serde_json::from_value(json!({
-                "path": "Note.md", "revision_a": long_rev,
-            })).unwrap()))
+            .diff_versions(Parameters(
+                serde_json::from_value(json!({
+                    "path": "Note.md", "revision_a": long_rev,
+                }))
+                .unwrap(),
+            ))
             .await
             .unwrap();
         // Current text equals revision_a and is too long to compare.
