@@ -1131,7 +1131,15 @@ impl Store {
                 approval.signing_public.as_deref(),
                 Some(device_public),
             )?,
-            None => insert_device(&transaction, vault, name, &new_device)?,
+            None => insert_device_with_id(
+                &transaction,
+                vault,
+                DeviceId::random().map_err(random_error)?,
+                name,
+                &new_device,
+                approval.signing_public.as_deref(),
+                Some(device_public),
+            )?,
         };
         if let (Some(op), Some(_)) = (&approval.chain_add, chain_device) {
             transaction.execute(

@@ -199,10 +199,11 @@ async fn a_private_ca_is_added_to_the_public_roots() {
         first.vault_id,
         &first.token,
         &first.key,
-        None,
-        first.signing_key.clone(),
-        trust_for(&harness, &first, &ca_pem),
-        first.device_id.unwrap(),
+        setup::HostKeys {
+            wrapping: None,
+            signing: first.signing_key.clone(),
+            trust: trust_for(&harness, &first, &ca_pem),
+        },
         Some(&ca_pem),
     )
     .unwrap();
@@ -224,10 +225,11 @@ async fn a_private_ca_is_added_to_the_public_roots() {
         first.vault_id,
         &first.token,
         &first.key,
-        None,
-        first.signing_key.clone(),
-        trust_for(&harness, &first, &ca_pem),
-        first.device_id.unwrap(),
+        setup::HostKeys {
+            wrapping: None,
+            signing: first.signing_key.clone(),
+            trust: trust_for(&harness, &first, &ca_pem),
+        },
         Some(&ca_pem),
     )
     .unwrap();
@@ -268,10 +270,11 @@ async fn ssl_cert_file_is_used_when_ca_file_is_absent() {
         first.vault_id,
         &first.token,
         &first.key,
-        None,
-        first.signing_key.clone(),
-        trust_for(&harness, &first, &ca_pem),
-        first.device_id.unwrap(),
+        setup::HostKeys {
+            wrapping: None,
+            signing: first.signing_key.clone(),
+            trust: trust_for(&harness, &first, &ca_pem),
+        },
         Some(&ca_pem),
     )
     .unwrap();

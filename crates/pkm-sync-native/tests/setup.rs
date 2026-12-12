@@ -118,17 +118,6 @@ fn signed_publish(
     }
 }
 
-fn add_device(
-    h: &Harness,
-    vault: VaultId,
-    token: &str,
-    key: &pkm_sync::envelope::VaultKey,
-    name: &str,
-    link: bool,
-) -> setup::ServerCredentials {
-    add_device_as(h, vault, token, key, name, link, None)
-}
-
 fn add_device_as(
     h: &Harness,
     vault: VaultId,
@@ -136,26 +125,22 @@ fn add_device_as(
     key: &pkm_sync::envelope::VaultKey,
     name: &str,
     link: bool,
-    member: Option<&setup::ServerCredentials>,
+    member: &setup::ServerCredentials,
 ) -> setup::ServerCredentials {
-    let (host, offer) = match member {
-        Some(member) => {
-            let trust = trust_for(h, member);
-            setup::open_pairing(
-                &h.base,
-                vault,
-                token,
-                key,
-                None,
-                member.signing_key.clone(),
-                trust,
-                member.device_id.unwrap(),
-                None,
-            )
-            .unwrap()
-        }
-        None => setup::open_pairing(&h.base, vault, token, key, None).unwrap(),
-    };
+    let trust = trust_for(h, member);
+    let (host, offer) = setup::open_pairing(
+        &h.base,
+        vault,
+        token,
+        key,
+        setup::HostKeys {
+            wrapping: None,
+            signing: member.signing_key.clone(),
+            trust,
+        },
+        None,
+    )
+    .unwrap();
     let address = if link {
         offer.join_url.clone()
     } else {
@@ -202,7 +187,7 @@ async fn first_device_values_and_join_by_link_and_address() {
         &first.key,
         "Laptop",
         true,
-        Some(&first),
+        &first,
     );
     assert_eq!(second.vault_id, first.vault_id);
     assert_eq!(second.key.as_bytes(), first.key.as_bytes());
@@ -214,7 +199,7 @@ async fn first_device_values_and_join_by_link_and_address() {
         &first.key,
         "Phone",
         false,
-        Some(&first),
+        &first,
     );
     assert_eq!(third.vault_id, first.vault_id);
 
@@ -232,10 +217,11 @@ async fn a_wrong_code_fails_and_consumes_the_slot() {
         first.vault_id,
         &first.token,
         &first.key,
-        None,
-        first.signing_key.clone(),
-        trust_for(&h, &first),
-        first.device_id.unwrap(),
+        setup::HostKeys {
+            wrapping: None,
+            signing: first.signing_key.clone(),
+            trust: trust_for(&h, &first),
+        },
         None,
     )
     .unwrap();
@@ -262,10 +248,11 @@ async fn a_wrong_code_fails_and_consumes_the_slot() {
         first.vault_id,
         &first.token,
         &first.key,
-        None,
-        first.signing_key.clone(),
-        trust_for(&h, &first),
-        first.device_id.unwrap(),
+        setup::HostKeys {
+            wrapping: None,
+            signing: first.signing_key.clone(),
+            trust: trust_for(&h, &first),
+        },
         None,
     );
     assert!(again.is_ok(), "second open: {:?}", again.err());
@@ -281,10 +268,11 @@ async fn an_expired_slot_refuses_a_joiner() {
         first.vault_id,
         &first.token,
         &first.key,
-        None,
-        first.signing_key.clone(),
-        trust_for(&h, &first),
-        first.device_id.unwrap(),
+        setup::HostKeys {
+            wrapping: None,
+            signing: first.signing_key.clone(),
+            trust: trust_for(&h, &first),
+        },
         None,
     )
     .unwrap();
@@ -311,7 +299,7 @@ async fn a_revoked_device_sync_stops_with_the_plain_error() {
         &first.key,
         "Laptop",
         true,
-        Some(&first),
+        &first,
     );
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("Note.md"), "synthetic\n").unwrap();
@@ -383,7 +371,7 @@ async fn a_revoked_device_is_gone_from_the_list_and_its_token_fails() {
         &first.key,
         "Laptop",
         true,
-        Some(&first),
+        &first,
     );
     let device: DeviceId = setup::devices(&h.base, first.vault_id, &first.token)
         .unwrap()
@@ -418,7 +406,7 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
         &first.key,
         "Phone",
         true,
-        Some(&first),
+        &first,
     );
     let store = h.server.store();
     let registration = first.signing_key.sign_wrapping_registration(
@@ -636,10 +624,11 @@ async fn a_web_session_approved_after_a_rotation_gets_a_lease_and_every_epoch_ke
         first.vault_id,
         &first.token,
         &first.key,
-        None,
-        first.signing_key.clone(),
-        trust_for(&h, &first),
-        first.device_id.unwrap(),
+        setup::HostKeys {
+            wrapping: None,
+            signing: first.signing_key.clone(),
+            trust: trust_for(&h, &first),
+        },
         None,
     )
     .unwrap();
@@ -675,10 +664,11 @@ async fn a_web_session_approved_after_a_rotation_gets_a_lease_and_every_epoch_ke
         first.vault_id,
         &first.token,
         &first.key,
-        Some(first.wrapping_key.clone()),
-        first.signing_key.clone(),
-        trust_for(&h, &first),
-        first.device_id.unwrap(),
+        setup::HostKeys {
+            wrapping: Some(first.wrapping_key.clone()),
+            signing: first.signing_key.clone(),
+            trust: trust_for(&h, &first),
+        },
         None,
     )
     .unwrap();
@@ -763,10 +753,11 @@ async fn a_host_dropped_right_after_approval_still_lets_the_joiner_finish() {
             first.vault_id,
             &first.token,
             &first.key,
-            Some(first.wrapping_key.clone()),
-            first.signing_key.clone(),
-            trust_for(&h, &first),
-            first.device_id.unwrap(),
+            setup::HostKeys {
+                wrapping: Some(first.wrapping_key.clone()),
+                signing: first.signing_key.clone(),
+                trust: trust_for(&h, &first),
+            },
             None,
         )
         .unwrap();
