@@ -1361,7 +1361,8 @@ impl Replica {
         // collapse, both paths stay visible, nothing is lost. A later
         // session re-fetches the base (fetch-on-demand) and the next
         // reconcile collapses then.
-        let base_bytes = self.versions[&link.base].content_bytes()?;
+        let base_arc = self.versions[&link.base].content_bytes()?;
+        let base_bytes: &[u8] = &base_arc;
         let winner_content = self.resolve(&link.winner)?.1;
         let source_live: Vec<VersionId> = self
             .heads(&link.source)
