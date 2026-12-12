@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage } from "./host";
-import { t } from "./i18n.ts";
+import { t } from "./i18n.js";
 
 // The first screen when no vault is open: recent vaults, create a vault
 // (where, its name, and how notes are organized), or open a folder from

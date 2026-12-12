@@ -3,7 +3,7 @@
 // runs it; the view is in `conflict-review.tsx`.
 
 import type { ComparedLine, ConflictCopy } from "./host";
-import { t } from "./i18n.ts";
+import { t } from "./i18n.js";
 
 /** The list of copies for the pill and Settings, refreshed when asked. */
 export function conflictStore(load: () => Promise<ConflictCopy[]>) {
