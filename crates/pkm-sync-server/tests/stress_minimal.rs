@@ -368,6 +368,7 @@ fn rename_beats_a_concurrent_delete_either_order() {
             beta.sync();
             alpha.sync();
         }
+        eprintln!("SSS02 rf={rename_first} alpha={:?} beta={:?}", alpha.replica.snapshot(), beta.replica.snapshot());
         settle(&[&alpha, &beta]);
         for device in [&alpha, &beta] {
             assert_eq!(
