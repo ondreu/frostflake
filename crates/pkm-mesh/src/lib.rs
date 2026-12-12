@@ -539,36 +539,30 @@ impl Replica {
     /// dependency order, plus frontier agreement at the floor. The
     /// receiver adopts only what it can place (see
     /// [`Replica::receive_snapshot`]).
-    pub fn snapshot_for(&self, peer: &Frontier) -> Vec<Entry> {
-        let _ = peer;
+        pub fn snapshot_for(&self, peer: &Frontier) -> Vec<Entry> {
+        // Delta snapshot (bug B2): everything the peer lacks after its
+        // frontier position, per author — the prefix rounds' job, but
+        // without the floor skip, and with loaded bytes attached where
+        // the sender still holds them (dropped entries travel as
+        // digest-only metadata; the receiver resolves live heads from
+        // later rounds/snapshots). Sending the whole history per
+        // session made churn sessions crawl (B2 rerun), so the
+        // snapshot stays delta-sized like the rounds it replaces.
         let mut out = Vec::new();
-        for log in self.logs.values() {
-            for (entry, _) in log {
-                // Every entry travels (seqs stay consecutive on the
-                // receiver). Loaded bytes travel with it — the receiver
-                // cannot know our keep set, and a head for us may be the
-                // only copy the receiver needs; already-dropped entries
-                // travel as digest-only metadata. The transfer size is
-                // bounded by what the sender still holds in RAM, which
-                // compaction has already bounded to the live set.
-                let mut version = entry.version.clone();
-                if entry.version.has_content() && entry.version.content_bytes().is_none() {
-                    version.content = ContentCell::dropped_with_digest(
-                        true,
-                        entry.version.content.content_digest(),
-                    );
-                }
-                out.push(Entry {
-                    version,
-                    ..entry.clone()
-                });
+        for (author, log) in &self.logs {
+            let start = peer.get(author).map_or(0, |(len, _)| *len as usize);
+            if start > log.len() {
+                continue;
+            }
+            for (entry, _) in &log[start..] {
+                out.push(entry.clone());
             }
         }
         out.sort_by(|x, y| x.author.cmp(&y.author).then(x.seq.cmp(&y.seq)));
         out
     }
 
-    /// Adopts snapshot entries: entries at or after our floor (or with
+/// Adopts snapshot entries: entries at or after our floor (or with
     /// unknown positions) merge normally; entries below the floor only
     /// fill dropped content cells and are otherwise ignored. Idempotent
     /// and safe against replays. Returns entries newly placed.
