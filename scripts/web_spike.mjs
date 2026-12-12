@@ -3936,13 +3936,13 @@ async function tasksWorkspace(kind, url) {
     assert.equal(await tasks.getByRole("button", { name: "Board", exact: true }).getAttribute("aria-pressed"), "true");
     await tasks.locator(".tboard").waitFor();
     await tasks.getByRole("button", { name: "List", exact: true }).click();
-    await tasks.getByRole("region", { name: "Done", exact: true }).getByText("Completed task", { exact: true }).waitFor();
+    await tasks.getByRole("region", { name: "Done", exact: true }).getByText("Completed task #todo", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pkm-settings")).tasksUrgencyDays), 7);
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
     await page.getByRole("navigation", { name: "Main", exact: true }).getByRole("button", { name: "Tasks" }).click();
     await tasks.locator(".tlist").first().waitFor();
-    await tasks.getByText("Completed task", { exact: true }).waitFor();
+    await tasks.getByText("Completed task #todo", { exact: true }).waitFor();
     assert.equal(await tasks.getByRole("button", { name: /^(Board|Matrix)$/ }).count(), 0);
     assert.deepEqual(page.errors, []);
   } finally {
