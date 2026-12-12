@@ -368,7 +368,6 @@ fn rename_beats_a_concurrent_delete_either_order() {
             beta.sync();
             alpha.sync();
         }
-        eprintln!("SSS02 rf={rename_first} alpha={:?} beta={:?}", alpha.replica.snapshot(), beta.replica.snapshot());
         settle(&[&alpha, &beta]);
         for device in [&alpha, &beta] {
             assert_eq!(
@@ -596,7 +595,6 @@ fn a_remote_rename_onto_a_claimed_path_does_not_wedge() {
     }
     let a = alpha.replica.snapshot();
     let b = beta.replica.snapshot();
-    eprintln!("SSS08 alpha={a:?} beta={b:?}");
     assert_eq!(a, b, "devices differ");
     let texts: Vec<String> = a
         .values()
