@@ -1226,12 +1226,17 @@ async def digest_smoke(command, root):
         assert "Body." in (root / "Details.md").read_text()
         assert "[[Details#Details|details]]" in ref.read_text(), ref.read_text()
         # complete_task: dry run, then write; the other line untouched.
+        # Take the line from list_tasks so the fixture cannot drift out of
+        # sync with the note (line 3 is prose, the checkbox is line 4).
+        listed = (await client.tool("list_tasks", {}))["structuredContent"]["tasks"]
+        pump_line = next(t["line"] for t in listed if "Fix pump" in t["text"])
+        assert pump_line == 4, listed
         home_read2 = (await client.tool("read_note", {"path": "Home.md"}))["structuredContent"]
         dry = (await client.tool("complete_task", {
-            "path": "Home.md", "line": 3, "action": "done", "dry_run": True}))["structuredContent"]
+            "path": "Home.md", "line": pump_line, "action": "done", "dry_run": True}))["structuredContent"]
         assert dry["dry_run"] is True and "[x]" in dry["replacement"], dry
         done = (await client.tool("complete_task", {
-            "path": "Home.md", "line": 3, "action": "done", "reason": "smoke done"}))["structuredContent"]
+            "path": "Home.md", "line": pump_line, "action": "done", "reason": "smoke done"}))["structuredContent"]
         assert done["status"] == "done", done
         assert "- [x] Fix pump" in home.read_text(), home.read_text()
         # weekly_review: the overdue task is still overdue after completing? No:
