@@ -975,10 +975,12 @@ impl Replica {
             }
             if version_revision(self, *id) == revision && self.versions[id].has_content() {
                 let version = &self.versions[id];
+                // Dropped content (compaction, B2) reads back empty
+                // until a peer re-sends it; the listing revision above
+                // is digest-based, so it stays stable either way.
                 return Some(
                     version
-                        .content
-                        .as_ref()
+                        .content_bytes()
                         .map(|bytes| bytes.to_vec())
                         .unwrap_or_default(),
                 );
@@ -988,7 +990,7 @@ impl Replica {
         // as empty; only when no content version carries the revision.
         for id in ids {
             if !self.hidden(*id)
-                && self.versions[id].content.is_none()
+                && !self.versions[id].has_content()
                 && version_revision(self, *id) == revision
             {
                 return Some(Vec::new());
