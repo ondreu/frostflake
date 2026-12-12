@@ -1,6 +1,6 @@
 /** The info string of a fenced block, read once by the editor and the preview. */
 
-export type FenceKind = "mermaid" | "artifact" | "base" | "code";
+export type FenceKind = "mermaid" | "artifact" | "base" | "tasks" | "code";
 
 /**
  * Obsidian spells the HTML-embed fence `artifact`; older Frostflake notes use
@@ -12,5 +12,6 @@ export function fenceKind(info: string): FenceKind {
   if (word === "mermaid") return "mermaid";
   if (word === "artifact" || word === "artefact") return "artifact";
   if (word === "base") return "base";
+  if (word === "tasks") return "tasks";
   return "code";
 }

@@ -142,6 +142,9 @@ test("matrix: important is high or highest, urgent is due within 2 days or overd
   assert.deepEqual(quadrants.map((quadrant) => quadrant.tasks.map((item) => item.text)), [
     ["do 1", "do 2"], ["schedule 1", "schedule 2"], ["delegate"], ["eliminate 2", "eliminate 1"],
   ]);
+  const narrow = matrixQuadrants(tasks, TODAY, 0);
+  assert.deepEqual(narrow[0].tasks.map((item) => item.text), ["do 1"]);
+  assert.deepEqual(narrow[2].tasks.map((item) => item.text), []);
 });
 
 test("findTask follows a task across a reload by text, nearest line", () => {

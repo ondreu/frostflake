@@ -444,25 +444,36 @@ impl Vault {
         reason: Option<&str>,
         kind: &'static str,
     ) -> Result<(), VaultError> {
-        let base: Revision = updates[0]
+        let first = updates.first().ok_or(VaultError::InvalidBatch)?;
+        let base: Revision = first
             .expected_revision
             .parse()
             .map_err(|_| VaultError::InvalidBatch)?;
         let current = self.read_note(path)?;
-        let edits: Vec<(usize, usize, &str)> = updates
-            .iter()
-            .map(|update| {
-                (
-                    update.start_byte,
-                    update.end_byte,
-                    update.replacement.as_str(),
-                )
-            })
-            .collect();
-        let start = edits.iter().map(|edit| edit.0).min().unwrap_or(0);
-        let end = edits.iter().map(|edit| edit.1).max().unwrap_or(0);
         let source = current.source();
-        if current.revision() != base || end > source.len() {
+        // Updates on a resume come from the request and the journal, so
+        // their ranges are untrusted: refuse anything that is not a
+        // sorted, non-overlapping set of in-bounds character ranges
+        // instead of letting `replace_range` panic on it.
+        let mut edits: Vec<(usize, usize, &str)> = Vec::with_capacity(updates.len());
+        for update in updates {
+            let (start, end) = (update.start_byte, update.end_byte);
+            if start > end
+                || end > source.len()
+                || !source.is_char_boundary(start)
+                || !source.is_char_boundary(end)
+            {
+                return Err(VaultError::InvalidBatch);
+            }
+            edits.push((start, end, update.replacement.as_str()));
+        }
+        edits.sort_by_key(|edit| (edit.0, edit.1));
+        if edits.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+            return Err(VaultError::InvalidBatch);
+        }
+        let start = edits.first().map_or(0, |edit| edit.0);
+        let end = edits.last().map_or(0, |edit| edit.1);
+        if current.revision() != base {
             return Err(EditError::StaleRevision {
                 actual: current.revision(),
             }

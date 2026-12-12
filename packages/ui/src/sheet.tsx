@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { columnName } from "./grid";
 import { errorMessage, type NoteHost, type SheetGrid, type Snapshot } from "./host";
+import { CellBar, csvText, downloadGrid, gridAddress } from "./grid-controls";
+import { t } from "./i18n";
 
 // Sheets: a CSV file as a grid. The shared core parses it and plans each
 // cell edit as one byte patch (quoting as needed), so every other byte of
@@ -157,8 +159,16 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
   };
 
   return (
-    <div className="base-scroll sheet-scroll">
-      <table className="base-grid sheet-grid" role="grid" aria-label="Sheet" ref={table}
+    <div className="sheet-layout">
+      <div className="grid-toolbar">
+        <button type="button" className="secondary" onClick={() => downloadGrid("sheet.csv", "text/csv", csvText(rows))}>
+          {t("grid.exportCsv", "Export CSV")}
+        </button>
+        <span className="planned-feature">{t("grid.sheetFormulasPlanned", "Sheet formula calculations · Planned")}</span>
+      </div>
+      <CellBar key={gridAddress(active)} at={active} value={value(active)} canWrite={canWrite} onCommit={(draft) => void commit(active, draft)} />
+      <div className="base-scroll sheet-scroll">
+        <table className="base-grid sheet-grid" role="grid" aria-label="Sheet" ref={table}
         aria-rowcount={height} aria-colcount={columns} aria-readonly={!canWrite}>
         <thead>
           <tr>
@@ -176,7 +186,8 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
             </tr>
           ))}
         </tbody>
-      </table>
+        </table>
+      </div>
     </div>
   );
 }

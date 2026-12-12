@@ -5,6 +5,9 @@ edition = "2024"
 license = "AGPL-3.0-or-later"
 publish = false
 
+[features]
+fill-counters = []
+
 [dependencies]
 cap-fs-ext = "4"
 cap-std = "4"
@@ -38,6 +41,9 @@ uuid = { version = "1", features = ["v4"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+# Self dev-dependency so integration tests (which link the library
+# without `cfg(test)`) can enable the fill counters.
+pkm-vault-fs = { path = ".", features = ["fill-counters"] }
 pkm-template = { path = "../pkm-template" }
 proptest = "1"
 tempfile = "3"

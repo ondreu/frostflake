@@ -4109,6 +4109,7 @@ dependencies = [
  "pkm-sync",
  "pkm-syntax",
  "pkm-template",
+ "pkm-vault-fs",
  "proptest",
  "rustix",
  "schemars",

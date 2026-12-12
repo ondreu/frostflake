@@ -17,6 +17,7 @@ pub const SYNC_POINTS: &[&str] = &[
     "saved_types",
     "journal_file",
     "config_folder",
+    "types_folder",
     // After the change is visible.
     "note_directory",
     "config_directory",
