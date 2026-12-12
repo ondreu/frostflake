@@ -199,7 +199,9 @@ type Request =
   | { id: number; location: SyncLocation; op: "wait"; settingsJson: string; after: number; seconds: number }
   | { id: number; location: SyncLocation; op: "rotate"; settingsJson: string; fresh: boolean }
   | { id: number; location: SyncLocation; op: "listPending"; settingsJson: string }
-  | { id: number; location: SyncLocation; op: "resolvePending"; settingsJson: string; path: string; choice: string };
+  | { id: number; location: SyncLocation; op: "resolvePending"; settingsJson: string; path: string; choice: string }
+  | { id: number; location: SyncLocation; op: "listVersions"; settingsJson: string; path: string }
+  | { id: number; location: SyncLocation; op: "readVersion"; settingsJson: string; path: string; revision: string };
 
 self.onmessage = async (event: MessageEvent<Request>) => {
   const request = event.data;
@@ -216,6 +218,12 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     } else if (request.op === "resolvePending") {
       if (!sync.resolvePending) throw new Error("this sync runner cannot resolve conflicts");
       value = await sync.resolvePending(request.settingsJson, request.path, request.choice);
+    } else if (request.op === "listVersions") {
+      if (!sync.listVersions) throw new Error("this sync runner cannot list note versions");
+      value = await sync.listVersions(request.settingsJson, request.path);
+    } else if (request.op === "readVersion") {
+      if (!sync.readVersion) throw new Error("this sync runner cannot read note versions");
+      value = await sync.readVersion(request.settingsJson, request.path, request.revision);
     } else {
       if (!sync.rotate) throw new Error("this sync runner cannot rotate keys");
       value = await sync.rotate(request.settingsJson, request.fresh);
