@@ -1792,3 +1792,13 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | Full local checks | `scripts/check.sh` stopped during Clippy with exit 130 when Cloud storage dropped below the 5 GB floor. The `scripts/desktop_checks.sh` invocation was refused by `run_heavy.sh` with exit 75 for the same floor. Native WebKitGTK and WebDriver are also unavailable in this Cloud checkout. The aggregate web and native suites are covered by the GitHub branch gate. |
 
 The first exact-commit branch gate (`9f7838b`, run `48874404302`) found two issues. The desktop harness looked for citation search before opening Deep search. The web harness caught Excalidraw's remote font fallback when the app restored a drawing tab. The follow-up exercises citation search through its new entry, uses bundled fonts with system fallback, and asserts that restoring a drawing requests no remote fonts. The production frontend bundle, `web_shell.mjs` and `web_mobile.mjs` exited 0 after the fixes.
+
+## Glacier V9 follow-up (December 12, 2026)
+
+| Check | Latest focused result |
+| --- | --- |
+| Browser and desktop types | `apps/web/node_modules/.bin/tsc -p apps/web` and `apps/desktop/node_modules/.bin/tsc -p apps/desktop` exited 0 in the focused checkouts. |
+| Editor and conflicts | `WEB_SPIKE_ONLY=pending node scripts/web_spike.mjs` and `WEB_SPIKE_ONLY=block-controls node scripts/web_spike.mjs` exited 0 on both browser stores. `cargo test --locked --offline -p pkm-sync a_pended_conflict_survives_a_restart_and_resolves_each_way` passed. `node scripts/web_sync.mjs /dev/shm/frostflake-sync-test/debug` and the same command with `--store indexeddb` exited 0, including vault rename, pending versions, and history restore. |
+| Tasks and comments | `WEB_SPIKE_ONLY=tasks-workspace`, `WEB_SPIKE_ONLY=tasksquery`, and `WEB_SPIKE_ONLY=comment-workspace` with `node scripts/web_spike.mjs` exited 0 in focused Chromium runs. The tests verify exact stored bytes and the phone List restriction. |
+| Rendering | `WEB_SPIKE_ONLY=rendering` and `WEB_SPIKE_ONLY=render` with `node scripts/web_spike.mjs` exited 0 on both stores. `node scripts/web_attachments.mjs` and `node scripts/web_embeds.mjs` exited 0. |
+| Visual evidence | Paired production web and V9 captures use a disposable Snowbox copy. See `docs/design/COVERAGE.md` for the capture commands and coverage. Native screenshots and physical phone interaction need separate checks. |
