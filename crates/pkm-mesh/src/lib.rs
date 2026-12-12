@@ -973,7 +973,7 @@ impl Replica {
             if self.hidden(*id) {
                 continue;
             }
-            if version_revision(self, *id) == revision && self.versions[id].content.is_some() {
+            if version_revision(self, *id) == revision && self.versions[id].has_content() {
                 let version = &self.versions[id];
                 return Some(
                     version
@@ -1441,7 +1441,7 @@ fn version_revision(replica: &Replica, id: VersionId) -> String {
         let Some(version) = replica.versions.get(&next) else {
             continue;
         };
-        if let Some(bytes) = &version.content {
+        if let Some(bytes) = version.content_bytes() {
             return hex(&Sha256::digest(bytes.as_ref()));
         }
         stack.extend(version.parents.iter().copied());
@@ -1462,7 +1462,7 @@ fn version_size(replica: &Replica, id: VersionId) -> u64 {
         let Some(version) = replica.versions.get(&next) else {
             continue;
         };
-        if let Some(bytes) = &version.content {
+        if let Some(bytes) = version.content_bytes() {
             return bytes.len() as u64;
         }
         stack.extend(version.parents.iter().copied());
