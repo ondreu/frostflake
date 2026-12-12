@@ -59,7 +59,7 @@ type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[
 /** The note the entries describe: the editor's base. */
 type Base = { path: string; source: string; revision: string; bytes: Uint8Array; units: Unit[] };
 
-type SaveOptions = { restore?: { entry: Entry; position: number }; group?: boolean; caret?: { entry: Entry; offset: number } };
+type SaveOptions = { restore?: { entry: Entry; position: number }; group?: boolean; caret?: { entry: Entry; offset: number } | null };
 type SyncOptions = { restoreByte?: number; discard?: Set<Entry> };
 
 /** The open slash card: `from`/`to` are document positions around "/query". */
