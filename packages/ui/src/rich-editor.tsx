@@ -539,7 +539,14 @@ window.addEventListener("keydown", (event) => {
   if (!preReadyCaptureActive()) return;
   const key = (event as KeyboardEvent).key;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  if (key === "Backspace") {
+  // Printable keys are captured HERE, not via beforeinput: with focus on
+  // <body> (exactly the pre-ready state) the browser never fires
+  // beforeinput -- it targets the focused editable, and there is none.
+  // keydown always reaches the window.
+  if (key.length === 1) {
+    preReadyBuffer.text += key;
+    event.preventDefault();
+  } else if (key === "Backspace") {
     preReadyBuffer.text = preReadyBuffer.text.slice(0, -1);
     event.preventDefault();
   } else if (key === "Enter") {
