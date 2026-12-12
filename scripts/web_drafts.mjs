@@ -25,7 +25,7 @@ const { values: options } = parseArgs({
     browser: { type: "string", default: "chromium" },
     store: { type: "string", default: "opfs" },
     throttle: { type: "boolean", default: false },
-    burstOnly: { type: "boolean", default: false },
+    "burst-only": { type: "boolean", default: false },
   },
 });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
@@ -401,7 +401,7 @@ try {
   const context = await browser.newContext();
   const page = await openPage(context, url);
   const other = await openPage(context, url);
-  if (options.burstOnly) {
+  if (options["burst-only"]) {
     await typingBurst(page);
   } else {
     await reloadWithoutEscape(page);
