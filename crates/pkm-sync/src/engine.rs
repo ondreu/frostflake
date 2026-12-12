@@ -963,6 +963,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         // Set by the known-file branch when the recorded path after this
         // version differs from the metadata path (a winning local rename).
         let mut state_path_override: Option<String> = None;
+        // Set when the local file survives an incoming tombstone (an edit
+        // or an unpushed rename beat the delete, SSS-02). The state tail
+        // then keeps the file alive under the tombstone head so the next
+        // scan re-asserts it (rename or edit) instead of dropping it.
+        let mut delete_survived = false;
         // Web server mode does not download attachments until they are opened.
         // Keep the head's content reference in the state, and leave the replica
         // without a file; `scan` knows that is not a delete.
@@ -1137,10 +1142,14 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             // stays at its path (the next scan pushes it as a
                             // new version); the delete stays in history. A
                             // local rename that has not landed yet wins the
-                            // same way (SSS-02): the moved file stays at its
-                            // new name and the scan re-asserts it under the
-                            // tombstone head instead of deleting it.
-                            state_path_override = Some(at.clone());
+                            // same way (SSS-02): record the file at its OLD
+                            // path so the scan finds it missing there and
+                            // re-asserts the rename under the tombstone head
+                            // (recording the new path with the tombstone's
+                            // revision would look already-synced and the
+                            // rename would never be pushed).
+                            delete_survived = true;
+                            state_path_override = Some(file.path.clone());
                         } else {
                             self.replica.delete(&at, current).await?;
                             local.removed(&at);
@@ -1425,14 +1434,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             self.store.save_base(&metadata.revision, &theirs).await?;
         }
         // When the local file survived a tombstone (an edit or a rename
-        // beat the delete), the state keeps it alive at its path so the
-        // next scan re-asserts it under the tombstone head (SSS-02). The
-        // surviving path is recorded even when it equals the recorded one:
-        // without this the bytes would resurface as an unrelated create.
-        let survived_delete = deleted
-            && state_path_override
-                .as_ref()
-                .is_some_and(|path| local.get(path).is_some());
+        // beat the delete), the state keeps it alive at its recorded path
+        // so the next scan re-asserts it under the tombstone head (SSS-02).
+        let survived_delete = deleted && delete_survived;
         state.files.insert(
             version.file_id,
             FileState {
