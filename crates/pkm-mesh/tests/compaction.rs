@@ -322,3 +322,35 @@ fn three_devices_converge_when_one_was_offline_across_compactions() {
     assert_eq!(b.replica.view(), c.replica.view(), "beta/gamma diverged");
     assert_eq!(a.replica.view(), b.replica.view(), "alpha/beta diverged");
 }
+
+/// Regression (churn run 2+): interleaved edits from two authors, then
+/// compaction and reopen. The checkpoint rewrite must emit entries
+/// parents-before-children across authors; grouped by author it
+/// reopens only when device-key order luckily places parents first,
+/// and a restarted device then fails with UnknownParent forever.
+#[test]
+fn interleaved_two_author_history_reopens_after_compaction() {
+    let (mut a, mut b) = vault_pair();
+    for step in 0..25 {
+        write(&mut a, "shared.md", &format!("alpha {step}\n"));
+        write(&mut b, "shared.md", &format!("beta {step}\n"));
+        write(&mut a, "alpha-only.md", &format!("a {step}\n"));
+        write(&mut b, "beta-only.md", &format!("b {step}\n"));
+        if step % 3 == 0 {
+            connect(&mut a, &mut b, None).unwrap();
+        }
+    }
+    connect(&mut a, &mut b, None).unwrap();
+    let view_before = a.replica.view();
+    assert_eq!(a.replica.view(), b.replica.view());
+    a.compact(0).expect("compact alpha");
+    b.compact(0).expect("compact beta");
+    for device in [&a, &b] {
+        let key = std::sync::Arc::clone(&device.key);
+        let bytes = device.bytes().to_vec();
+        let (reopened, kept) = Device::open(key, &bytes)
+            .expect("compacted interleaved log must reopen");
+        assert_eq!(kept, bytes.len());
+        assert_eq!(reopened.replica.view(), view_before);
+    }
+}

@@ -1383,7 +1383,11 @@ impl Replica {
         frontier
     }
 
-    /// Every entry this replica holds, in log order (checkpoint rewrite).
+    /// Every entry this replica holds, parents before children across
+    /// authors (checkpoint rewrite): `Device::open` replays entries one
+    /// by one and refuses unknown parents, so a per-author grouping
+    /// whose later authors' parents sit in earlier groups reopens only
+    /// by luck of device-key ordering (churn restart failure, B2).
     pub fn all_entries_in_order(&self) -> Vec<Entry> {
         let mut out = Vec::new();
         for log in self.logs.values() {
@@ -1391,7 +1395,7 @@ impl Replica {
                 out.push(entry.clone());
             }
         }
-        out
+        self.dependency_order(out)
     }
 
     /// Adopts a checkpoint frontier as the floor: authors below it keep
