@@ -846,7 +846,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // rollback even when the heads look current; refuse it
                 // before a single byte is written to the replica.
                 if !fresh && !page.rewound && sequenced.seq <= state.applied {
-                    return Err(SyncError::Untrusted("history_rollback".into()));
+                    let served = self.transport.checkpoints().await?;
+                    return Err(restore_error(
+                        SyncError::Untrusted("history_rollback".into()),
+                        state.history_checkpoint.as_ref(),
+                        &served,
+                    ));
                 }
                 self.apply(state, sequenced, report, &mut local, rules)
                     .await?;
