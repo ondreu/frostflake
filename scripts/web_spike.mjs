@@ -3846,7 +3846,7 @@ async function mermaidEditor(kind, url) {
     const outside = renamed.replace(added[0], "").replace("A[Order]", "A[Captured]");
     await putExternal(page, path, encode(outside));
     await editor.locator("[data-mermaid-reload]").click();
-    await editor.locator('[data-mermaid-node="D"] title').filter({ hasText: "Captured" }).waitFor();
+    await editor.locator('[data-mermaid-node="D"] title').filter({ hasText: "Captured" }).waitFor({ state: "attached" });
     assert.equal(await stored(), outside, "reload did not write the note");
 
     // Both themes and densities, plus the phone width, from the approved draft.

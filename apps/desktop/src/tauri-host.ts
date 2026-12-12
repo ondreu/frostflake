@@ -1,6 +1,6 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -274,6 +274,23 @@ export const tauriHost: NoteHost = {
   resolveConflict: (copy, copyRevision, keep, noteRevision) =>
     invoke<{ resolved_to?: string; note_revision: string }>("resolve_conflict",
       { copy, copyRevision, keep, noteRevision: noteRevision ?? null }),
+  async mermaidModel(source, index) {
+    const request = JSON.stringify(index === undefined ? {} : { index });
+    const result = JSON.parse(await invoke<string>("mermaid_model", { source, request }));
+    if (result?.error) throw { message: result.message ?? "The mermaid model could not be read." };
+    return result as MermaidModelResult;
+  },
+  async planMermaidEdit(source, index, operations: MermaidOperation[]) {
+    const request = JSON.stringify({ index, operations });
+    const result = JSON.parse(await invoke<string>("plan_mermaid_edit", { source, request }));
+    if (result?.error) throw { message: result.message ?? "The mermaid diagram could not be changed." };
+    return {
+      changed: result?.changed === true,
+      patches: (result?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
+        startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
+      })),
+    };
+  },
   async planCanvasEdit(source, edit) {
     const plan = JSON.parse(await invoke<string>("plan_canvas_edit", {
       source, id: edit.id, x: edit.x ?? null, y: edit.y ?? null, width: edit.width ?? null,
