@@ -1,0 +1,7 @@
+/target/
+/artifacts/
+crash-*
+leak-*
+/corpus/*
+!/corpus/*/
+!/corpus/*/seed-*

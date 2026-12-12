@@ -1,0 +1,3087 @@
+mod attachments;
+mod secret_store;
+mod sync_setup;
+mod vaults;
+
+use std::{
+    env, io,
+    path::PathBuf,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use pkm_core::{EditError, Note, Revision};
+use pkm_mesh_native::{
+    config::MeshConfig,
+    map::{DeviceMap, device_map},
+    state::MeshState,
+};
+use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
+use pkm_vault_fs::{
+    AddTaskReceipt, BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest,
+    BatchResult, Citation, CitationResult, ConflictCopy, Conventions, ListKind, ListPage,
+    NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt, SearchPage, TagTree,
+    TaskHit, TaskQuery, TaskStateFilter, Vault, VaultError,
+};
+use serde::Serialize;
+use vaults::{KnownVault, Registry, VaultKind};
+
+/// An open vault and the services that belong to it. `info` and
+/// `allow_write` change together when the user confirms or revokes
+/// editing (`set_allow_write`); sync and mesh reads go through the
+/// same fields, so a revoked vault stops being written by them too.
+struct Open {
+    info: std::sync::Mutex<VaultInfo>,
+    vault: Arc<Vault>,
+    /// The vault's folder.
+    path: PathBuf,
+    /// Where writes are recorded, when they are (`PKM_AUDIT_LOG`).
+    audit: Option<Arc<pkm_vault_fs::FileAuditLog>>,
+    allow_write: std::sync::atomic::AtomicBool,
+    /// Background sync, when the app owns the vault's replica (`--sync`).
+    sync: std::sync::RwLock<Option<Arc<SyncService>>>,
+    /// Serverless sync between the user's devices (`--mesh`, or set up in
+    /// Settings → Sync); it can start while the vault is open.
+    mesh: std::sync::RwLock<Option<Arc<sync_setup::MeshRun>>>,
+    /// The vault's sync files in app configuration; `None` for a vault
+    /// named on the command line, which is not in the app's list.
+    sync_files: Option<sync_setup::SyncFiles>,
+    /// Sync setup in progress.
+    setup: std::sync::Mutex<sync_setup::Setup>,
+}
+
+/// What the app shows about the open vault.
+#[derive(Clone, Serialize)]
+struct VaultInfo {
+    /// The ID in the app's vault list; `None` for a vault named on the
+    /// command line (tests and scripts), which is not listed.
+    id: Option<String>,
+    name: String,
+    path: String,
+    kind: VaultKind,
+    writable: bool,
+}
+
+/// What the UI can do on the platform it runs on.
+#[derive(Clone, Serialize)]
+struct PlatformInfo {
+    mobile: bool,
+    folder_picker: bool,
+}
+
+type AnyError = Box<dyn std::error::Error + Send + Sync>;
+
+/// App configuration outside every vault.
+struct AppConfig {
+    /// The app's configuration folder (`pkm_vault_fs::app_config_dir`).
+    dir: PathBuf,
+    /// The app's private data folder; mobile vaults live under it.
+    #[cfg_attr(not(mobile), allow(dead_code))]
+    data: PathBuf,
+    registry: Registry,
+}
+
+/// The app's state: the open vault, if any. It can change while the app
+/// runs (the welcome screen opens one).
+#[derive(Default)]
+struct Session {
+    open: std::sync::RwLock<Option<Arc<Open>>>,
+}
+
+impl Session {
+    fn with(open: Open) -> Self {
+        Self {
+            open: std::sync::RwLock::new(Some(Arc::new(open))),
+        }
+    }
+
+    /// The open vault, if any.
+    fn get(&self) -> Option<Arc<Open>> {
+        self.open
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The open vault, or `no_vault` for commands that need one.
+    fn current(&self) -> Result<Arc<Open>, CommandError> {
+        self.get().ok_or_else(|| CommandError::Failed {
+            code: "no_vault",
+            message: "No vault is open.".into(),
+        })
+    }
+}
+
+impl Open {
+    fn new(info: VaultInfo, vault: Arc<Vault>, path: PathBuf, allow_write: bool) -> Self {
+        Self {
+            info: std::sync::Mutex::new(info),
+            vault,
+            path,
+            audit: None,
+            allow_write: std::sync::atomic::AtomicBool::new(allow_write),
+            sync: std::sync::RwLock::new(None),
+            mesh: std::sync::RwLock::new(None),
+            sync_files: None,
+            setup: std::sync::Mutex::new(sync_setup::Setup::default()),
+        }
+    }
+
+    /// The running server sync, if any.
+    fn sync(&self) -> Option<Arc<SyncService>> {
+        self.sync
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_sync(&self, sync: Arc<SyncService>) {
+        *self
+            .sync
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sync);
+    }
+
+    /// The running mesh, if any.
+    fn mesh(&self) -> Option<Arc<sync_setup::MeshRun>> {
+        self.mesh
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_mesh(&self, run: Arc<sync_setup::MeshRun>) {
+        *self
+            .mesh
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(run);
+    }
+
+    /// Confirms (or revokes) editing this vault, in the session and in
+    /// what the UI shows; the registry keeps it across restarts.
+    fn set_allow_write(&self, writable: bool) {
+        let mut info = self
+            .info
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        info.writable = writable;
+        self.allow_write
+            .store(writable, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// What the UI shows about the open vault.
+    fn info(&self) -> VaultInfo {
+        self.info
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether writes are allowed (the user's editing confirmation).
+    fn allow_write(&self) -> bool {
+        self.allow_write.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Starts a sync round soon after a write.
+    fn wrote(&self) {
+        if let Some(sync) = self.sync() {
+            sync.notify_write();
+        }
+    }
+
+    /// Stops server sync and the device group, if running, and waits until
+    /// both have released their state.
+    fn stop_sync(&self) {
+        if let Some(sync) = self.sync() {
+            sync.stop();
+        }
+        let mesh = self
+            .mesh
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(mesh) = mesh {
+            mesh.stop();
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Snapshot {
+    path: String,
+    source: String,
+    revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery_id: Option<String>,
+}
+
+impl Snapshot {
+    fn new(path: String, note: Note) -> Self {
+        Self {
+            path,
+            revision: note.revision().to_string(),
+            source: note.into_source(),
+            recovery_id: None,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum CommandError {
+    Conflict { current_revision: String },
+    RecoveryRequired { recovery_id: String },
+    Failed { code: &'static str, message: String },
+}
+
+impl From<VaultError> for CommandError {
+    fn from(error: VaultError) -> Self {
+        match error {
+            VaultError::Edit(EditError::StaleRevision { actual }) => Self::Conflict {
+                current_revision: actual.to_string(),
+            },
+            VaultError::RecoveryRequired { id } => Self::RecoveryRequired { recovery_id: id },
+            other => Self::Failed {
+                code: other.code(),
+                message: other.to_string(),
+            },
+        }
+    }
+}
+
+#[tauri::command]
+fn can_write(session: tauri::State<'_, Session>) -> bool {
+    session.get().is_some_and(|open| open.allow_write())
+}
+
+#[tauri::command]
+fn can_batch(session: tauri::State<'_, Session>) -> bool {
+    session
+        .get()
+        .is_some_and(|open| open.allow_write() && open.vault.can_batch())
+}
+
+#[tauri::command]
+fn can_recover(session: tauri::State<'_, Session>) -> bool {
+    session
+        .get()
+        .is_some_and(|open| open.allow_write() && open.vault.can_recover())
+}
+
+#[tauri::command]
+async fn list_recoveries(
+    session: tauri::State<'_, Session>,
+) -> Result<Vec<RecoverySummary>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.recovery_summaries()).await
+}
+
+#[tauri::command]
+async fn read_recovery(
+    session: tauri::State<'_, Session>,
+    id: String,
+) -> Result<RecoveryReport, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.recovery_report(&id)).await
+}
+
+#[tauri::command]
+async fn acknowledge_recovery(
+    session: tauri::State<'_, Session>,
+    id: String,
+    review_revision: String,
+) -> Result<RecoveryReport, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.acknowledge_recovery(&id, &review_revision)).await
+}
+
+#[tauri::command]
+async fn prune_recovery(
+    session: tauri::State<'_, Session>,
+    dry_run: bool,
+    quiet_days: u32,
+    keep_per_path: usize,
+    ids: Option<Vec<String>>,
+) -> Result<pkm_vault_fs::PruneReport, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let options = pkm_vault_fs::PruneOptions {
+        quiet: std::time::Duration::from_secs(u64::from(quiet_days) * 24 * 60 * 60),
+        keep_per_path,
+        dry_run,
+        only: ids,
+    };
+    vault_task(move || vault.prune_recovery(&options, Some("desktop cleanup"))).await
+}
+
+/// One folder's direct children for the file explorer: folders, then
+/// notes, by name, paginated; hidden entries and links are skipped.
+#[tauri::command]
+async fn list_folder(
+    session: tauri::State<'_, Session>,
+    folder: String,
+    cursor: Option<String>,
+) -> Result<ListPage, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.list_notes(&folder, ListKind::All, cursor.as_deref(), 100)).await
+}
+
+/// Every note, base, and sheet this session may read, for the quick
+/// switcher.
+#[tauri::command]
+async fn list_paths(session: tauri::State<'_, Session>) -> Result<Vec<String>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.list_paths()).await
+}
+
+/// The conventions the open vault already uses. Read-only: the walk writes
+/// nothing, not even in `.frostflake/`, and needs no `allow_write` flag.
+#[tauri::command]
+async fn detect_conventions(
+    session: tauri::State<'_, Session>,
+) -> Result<Conventions, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || Ok(vault.detect_conventions())).await
+}
+
+/// The tag hierarchy of the notes this session may read, with direct and
+/// descendant note counts; with `prefix`, only that tag's subtree.
+#[tauri::command]
+async fn tag_tree(
+    session: tauri::State<'_, Session>,
+    prefix: Option<String>,
+) -> Result<TagTree, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.tag_tree(prefix.as_deref())).await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct SearchCriteriaInput {
+    folder: Option<String>,
+    tags: Vec<String>,
+    tag_match: Option<String>,
+    note_type: Option<String>,
+    properties: Vec<pkm_vault_fs::PropertyFilter>,
+    updated_from: Option<String>,
+    updated_to: Option<String>,
+    created_from: Option<String>,
+    created_to: Option<String>,
+    mode: Option<String>,
+}
+
+impl Default for SearchCriteriaInput {
+    fn default() -> Self {
+        Self {
+            folder: None,
+            tags: Vec::new(),
+            tag_match: None,
+            note_type: None,
+            properties: Vec::new(),
+            updated_from: None,
+            updated_to: None,
+            created_from: None,
+            created_to: None,
+            mode: None,
+        }
+    }
+}
+
+#[tauri::command]
+async fn search(
+    session: tauri::State<'_, Session>,
+    query: String,
+    criteria: Option<SearchCriteriaInput>,
+    cursor: Option<String>,
+) -> Result<SearchPage, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let input = criteria.unwrap_or_default();
+        let mode = match input.mode.as_deref() {
+            Some("hybrid") => pkm_vault_fs::SearchMode::Hybrid,
+            _ => {
+                if input.mode.is_none() && vault.ranking().starts_with("hybrid-") {
+                    pkm_vault_fs::SearchMode::Hybrid
+                } else {
+                    pkm_vault_fs::SearchMode::Bm25
+                }
+            }
+        };
+        let criteria = pkm_vault_fs::SearchCriteria {
+            folder: input.folder,
+            tags: input.tags,
+            tag_match: match input.tag_match.as_deref() {
+                Some("exact") => pkm_vault_fs::TagMatch::Exact,
+                _ => pkm_vault_fs::TagMatch::Descendants,
+            },
+            note_type: input.note_type,
+            properties: input.properties,
+            updated_from: input.updated_from,
+            updated_to: input.updated_to,
+            created_from: input.created_from,
+            created_to: input.created_to,
+            mode,
+        };
+        vault.search_criteria(&query, &criteria, cursor.as_deref(), 5)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn resolve_citation(
+    session: tauri::State<'_, Session>,
+    citation: Citation,
+) -> Result<CitationResult, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.resolve_citation(&citation)).await
+}
+
+/// Saves text shared by another Android app as a note at the vault root.
+/// The share target names the note from the current time; the editor opens it
+/// through the `pkm-share` event once the command returns the path.
+#[tauri::command]
+async fn save_shared_text(
+    session: tauri::State<'_, Session>,
+    text: String,
+) -> Result<String, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(CommandError::Failed {
+            code: "empty_share",
+            message: "There is no text to save.".into(),
+        });
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|time| time.as_millis())
+        .unwrap_or(0);
+    let path = format!("Shared {stamp}.md");
+    let request = BatchRequest {
+        batch_id: format!("share-{stamp}"),
+        items: vec![BatchItem {
+            item_id: "share".into(),
+            path: path.clone(),
+            operation: BatchOperation::Create {
+                source: format!("{text}\n"),
+                create_folders: false,
+            },
+        }],
+        reason: Some("Shared into the app".into()),
+        now: None,
+        time_zone: None,
+    };
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.apply_batch(request)).await?;
+    session.wrote();
+    result
+        .items
+        .first()
+        .map(|item| item.path.clone())
+        .ok_or_else(|| CommandError::Failed {
+            code: "share_failed",
+            message: "The shared note was not created.".into(),
+        })
+}
+
+/// The daily note of `date` (YYYY-MM-DD), opened or created through the shared
+/// write path with the UI's daily-notes settings (the defaults when none).
+#[tauri::command]
+async fn daily_note(
+    session: tauri::State<'_, Session>,
+    date: String,
+    settings: Option<pkm_vault_fs::DailySettings>,
+) -> Result<pkm_vault_fs::DailyNoteReceipt, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let settings = settings.unwrap_or_default();
+    // An existing daily note opens without writing; creating a missing one
+    // goes through the shared write path, which refuses while read-only.
+    let writable = session.allow_write();
+    let result = vault_task(move || vault.daily_note(&date, &settings, None, writable)).await;
+    if result.as_ref().is_ok_and(|receipt| receipt.created) {
+        session.wrote();
+    }
+    result
+}
+
+/// The daily notes of the open vault, newest first, with the UI's
+/// daily-notes settings (the defaults when none).
+#[tauri::command]
+async fn list_daily_notes(
+    session: tauri::State<'_, Session>,
+    cursor: Option<String>,
+    limit: Option<usize>,
+    settings: Option<pkm_vault_fs::DailySettings>,
+) -> Result<pkm_vault_fs::DailyNotePage, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let settings = settings.unwrap_or_default();
+    vault_task(move || vault.list_daily_notes(&settings, cursor.as_deref(), limit.unwrap_or(100)))
+        .await
+}
+
+/// The vault's object types from `.frostflake/types.json`, the definitions
+/// `create_object` uses; a vault without the file declares no types.
+#[tauri::command]
+async fn object_types(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || match vault.object_types() {
+        Ok(set) => serde_json::to_value(set)
+            .map_err(|error| VaultError::from(std::io::Error::other(error))),
+        Err(error) if error.code() == "unknown_type" => {
+            Ok(serde_json::json!({"version": 1, "types": []}))
+        }
+        Err(error) => Err(error),
+    })
+    .await
+}
+
+/// The raw `.frostflake/types.json` and its revision; both null when the
+/// vault has none.
+#[tauri::command]
+async fn object_types_file(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        vault
+            .object_types_file()
+            .map(|(source, revision)| serde_json::json!({"source": source, "revision": revision}))
+    })
+    .await
+}
+
+/// Validates and writes `.frostflake/types.json` through the shared core,
+/// only while the file is at `revision` (null: it must not exist).
+#[tauri::command]
+async fn save_object_types(
+    session: tauri::State<'_, Session>,
+    source: String,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .save_object_types(&source, revision.as_deref(), true)
+            .map(|revision| serde_json::json!({"revision": revision}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// The pinned notes from `.frostflake/pinned.json`, in order, each marked
+/// missing when its note is gone. A missing file lists none.
+#[tauri::command]
+async fn list_pinned(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        vault.list_pinned().map(
+            |receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}),
+        )
+    })
+    .await
+}
+
+/// Pins `path` (at `position`, appended by default), requiring the note to
+/// exist. Refused read-only; a changed pin file is a conflict.
+#[tauri::command]
+async fn pin_note(
+    session: tauri::State<'_, Session>,
+    path: String,
+    position: Option<usize>,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .pin_note(&path, position, revision.as_deref(), None)
+            .map(|receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Unpins `path`; a path that is not pinned is refused.
+#[tauri::command]
+async fn unpin_note(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault.unpin_note(&path, revision.as_deref(), None).map(
+            |receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}),
+        )
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Moves `path` to `to_index` in the pin list.
+#[tauri::command]
+async fn move_pinned(
+    session: tauri::State<'_, Session>,
+    path: String,
+    to_index: usize,
+    revision: Option<String>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .move_pinned(&path, to_index, revision.as_deref(), None)
+            .map(|receipt| serde_json::json!({"pinned": receipt.pinned, "revision": receipt.revision}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `create_object` takes: the type's name, the title, and values for
+/// the type's declared properties as text.
+#[derive(serde::Deserialize)]
+struct CreateObjectRequest {
+    #[serde(rename = "type")]
+    type_name: String,
+    title: String,
+    #[serde(default)]
+    properties: std::collections::BTreeMap<String, String>,
+}
+
+/// Creates one object through the shared core and reports its path, revision,
+/// and base status.
+#[tauri::command]
+async fn create_object(
+    session: tauri::State<'_, Session>,
+    request: CreateObjectRequest,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let now = pkm_vault_fs::resolve_now(None, None)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| time.as_nanos())
+        .unwrap_or(0);
+    let batch_id = format!("object-{stamp}");
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .create_object(
+                &batch_id,
+                &request.type_name,
+                &request.title,
+                &now,
+                &request.properties,
+            )
+            .map(object_receipt)
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `create_note` takes (T5): the title, an optional vault folder, an
+/// optional body, and an optional template note path.
+#[derive(serde::Deserialize)]
+struct CreateNoteRequest {
+    title: String,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    template_path: Option<String>,
+}
+
+/// Creates one plain note through the shared core (the same planner and
+/// bytes as MCP `create_note`), and reports its path. A second create of
+/// the same note is `exists`.
+#[tauri::command]
+async fn create_note(
+    session: tauri::State<'_, Session>,
+    request: CreateNoteRequest,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let now = pkm_vault_fs::resolve_now(None, None)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .create_note(
+                &request.title,
+                request.folder.as_deref(),
+                &request.body,
+                request.template_path.as_deref(),
+                &now,
+            )
+            .map(|receipt| serde_json::json!({"path": receipt.path}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `import_attachment` takes (T5b): the file's exact bytes as base64
+/// (raw IPC is unavailable on Android), its plain name, an optional
+/// explicit vault folder, and the note the file goes into when imported
+/// inside one.
+#[derive(serde::Deserialize)]
+struct ImportAttachmentRequest {
+    name: String,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    note_path: Option<String>,
+    #[serde(rename = "bytesBase64")]
+    bytes_base64: String,
+}
+
+fn decode_base64(text: &str) -> Result<Vec<u8>, CommandError> {
+    fn value(byte: u8) -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let invalid = || CommandError::Failed {
+        code: "invalid_attachment_name",
+        message: "The file bytes could not be read.".into(),
+    };
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut nbits = 0u32;
+    for &byte in bytes {
+        if byte == b'=' {
+            break;
+        }
+        let v = value(byte).ok_or_else(invalid)? as u32;
+        acc = (acc << 6) | v;
+        nbits += 6;
+        if nbits >= 8 {
+            nbits -= 8;
+            out.push((acc >> nbits) as u8);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn import_attachment(
+    session: tauri::State<'_, Session>,
+    request: ImportAttachmentRequest,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let data = decode_base64(&request.bytes_base64)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .import_attachment(
+                &data,
+                &request.name,
+                request.folder.as_deref(),
+                request.note_path.as_deref(),
+            )
+            .map(|receipt| serde_json::json!({"path": receipt.path, "embed": receipt.embed}))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `import_paths` takes: absolute system paths from a Tauri drag and
+/// drop, an optional explicit vault folder, and the note the drop lands in.
+#[derive(serde::Deserialize)]
+struct ImportPathsRequest {
+    paths: Vec<String>,
+    #[serde(default)]
+    folder: Option<String>,
+    #[serde(default)]
+    note_path: Option<String>,
+}
+
+/// Imports files given by absolute system path (desktop drag and drop): each
+/// file's bytes are read natively without following a symbolic link, its
+/// base name must be a plain attachment name, and the core picks the folder
+/// and unique name. Refused while read-only; a file over 64 MiB is
+/// `too_large`.
+#[tauri::command]
+async fn import_paths(
+    session: tauri::State<'_, Session>,
+    request: ImportPathsRequest,
+) -> Result<Vec<pkm_vault_fs::AttachmentReceipt>, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        let mut receipts = Vec::with_capacity(request.paths.len());
+        for path in &request.paths {
+            let absolute = std::path::PathBuf::from(path);
+            let name = absolute
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| VaultError::Attachment {
+                    code: "invalid_attachment_name",
+                    message: "The dropped file has no usable name.".into(),
+                })?
+                .to_owned();
+            // Never follow a symlink out of the drop: metadata must say a
+            // regular file and be reached without links.
+            let metadata =
+                std::fs::symlink_metadata(&absolute).map_err(|error| VaultError::Attachment {
+                    code: "invalid_attachment_name",
+                    message: format!("The dropped file {name} could not be read: {error}"),
+                })?;
+            if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
+                return Err(VaultError::Attachment {
+                    code: "invalid_attachment_name",
+                    message: format!("The dropped file {name} is not a regular file."),
+                });
+            }
+            if metadata.len() > 64 * 1024 * 1024 {
+                return Err(VaultError::Attachment {
+                    code: "too_large",
+                    message: format!(
+                        "The file {name} is {} bytes, more than the {}-byte limit.",
+                        metadata.len(),
+                        64 * 1024 * 1024
+                    ),
+                });
+            }
+            let data = std::fs::read(&absolute).map_err(|error| VaultError::Attachment {
+                code: "invalid_attachment_name",
+                message: format!("The dropped file {name} could not be read: {error}"),
+            })?;
+            let receipt = vault.import_attachment_limited(
+                &data,
+                &name,
+                request.folder.as_deref(),
+                request.note_path.as_deref(),
+                64 * 1024 * 1024,
+            )?;
+            receipts.push(receipt);
+        }
+        Ok(receipts)
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// The create result, with the base status the docs name: `created`,
+/// `unchanged`, `base_modified` (the core's tag for a hand-edited base is
+/// `modified`), or `failed` with the message.
+fn object_receipt(created: pkm_vault_fs::ObjectCreate) -> serde_json::Value {
+    use pkm_vault_fs::BaseOutcome;
+    let base = match &created.base {
+        BaseOutcome::Created { path, revision } => {
+            serde_json::json!({"status": "created", "path": path, "revision": revision})
+        }
+        BaseOutcome::Unchanged { path } => serde_json::json!({"status": "unchanged", "path": path}),
+        BaseOutcome::Modified { path } => {
+            serde_json::json!({"status": "base_modified", "path": path})
+        }
+        BaseOutcome::Failed { path, message } => {
+            serde_json::json!({"status": "failed", "path": path, "message": message})
+        }
+    };
+    serde_json::json!({
+        "path": created.path,
+        "revision": created.revision,
+        "base": base,
+    })
+}
+
+#[tauri::command]
+async fn apply_batch(
+    session: tauri::State<'_, Session>,
+    request: BatchRequest,
+) -> Result<BatchResult, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.apply_batch(request)).await;
+    session.wrote();
+    result
+}
+
+/// What sync is doing, or `None` without `--sync`.
+#[tauri::command]
+fn sync_status(session: tauri::State<'_, Session>) -> Option<SyncStatus> {
+    session.get()?.sync().map(|sync| sync.status())
+}
+
+/// The open vault, or `None` while the welcome screen shows.
+#[tauri::command]
+fn current_vault(session: tauri::State<'_, Session>) -> Option<VaultInfo> {
+    session.get().map(|open| open.info())
+}
+
+/// What this build can do: mobile hides the folder picker until Android's
+/// storage access framework is wired up.
+#[tauri::command]
+fn platform_info() -> PlatformInfo {
+    PlatformInfo {
+        mobile: cfg!(mobile),
+        folder_picker: cfg!(not(mobile)),
+    }
+}
+
+/// The vaults this app knows, the most recently opened first.
+#[tauri::command]
+fn known_vaults(config: tauri::State<'_, AppConfig>) -> Vec<KnownVault> {
+    config.registry.list()
+}
+
+/// Asks for a folder with the system's picker; `None` when cancelled.
+/// Tests answer through `PKM_TEST_PICK_FOLDER`, since WebDriver cannot
+/// reach a native dialog. Android has no picker here yet (the storage
+/// access framework is a separate task), so it always answers `None` and
+/// the welcome screen hides the button.
+#[tauri::command]
+async fn pick_folder(app: tauri::AppHandle, title: String) -> Option<String> {
+    #[cfg(mobile)]
+    {
+        let _ = (app, title);
+        None
+    }
+    #[cfg(not(mobile))]
+    {
+        if let Some(folder) = env::var_os("PKM_TEST_PICK_FOLDER") {
+            return Some(PathBuf::from(folder).display().to_string());
+        }
+        use tauri_plugin_dialog::DialogExt;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        app.dialog()
+            .file()
+            .set_title(title)
+            .pick_folder(move |folder| {
+                let _ = sender.send(folder.and_then(|folder| folder.into_path().ok()));
+            });
+        tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
+            .await
+            .ok()
+            .flatten()
+            .map(|path| path.display().to_string())
+    }
+}
+
+fn failed(code: &'static str, message: impl Into<String>) -> CommandError {
+    CommandError::Failed {
+        code,
+        message: message.into(),
+    }
+}
+
+/// The read-only refusal every write command answers with while the user
+/// has not confirmed editing the open vault.
+fn read_only() -> CommandError {
+    CommandError::Failed {
+        code: "read_only",
+        message: "The vault is open in read-only mode.".into(),
+    }
+}
+
+/// Refuses with `read_only` while the user has not confirmed editing.
+fn require_writable(open: &Open) -> Result<(), CommandError> {
+    if open.allow_write() {
+        Ok(())
+    } else {
+        Err(read_only())
+    }
+}
+
+/// Where a new vault goes: the picked absolute folder on desktop, or a bare
+/// name under the app's own storage on mobile.
+fn new_vault_path(config: &AppConfig, folder: &str) -> Result<PathBuf, CommandError> {
+    #[cfg(mobile)]
+    {
+        pkm_vault_fs::vault_path(&config.data, folder)
+            .map_err(|error| failed("invalid_name", error.to_string()))
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = config;
+        let path = PathBuf::from(folder);
+        if !path.is_absolute() {
+            return Err(failed(
+                "invalid_folder",
+                "Choose a folder for the new vault.",
+            ));
+        }
+        Ok(path)
+    }
+}
+
+/// The folder an open request names: absolute on desktop, under the app's
+/// own storage on mobile.
+fn opened_vault_path(config: &AppConfig, folder: &str) -> Result<PathBuf, CommandError> {
+    #[cfg(mobile)]
+    {
+        pkm_vault_fs::vault_location(&config.data, folder)
+            .map_err(|error| failed("invalid_folder", error.to_string()))
+    }
+    #[cfg(not(mobile))]
+    {
+        let _ = config;
+        let path = PathBuf::from(folder);
+        if !path.is_absolute() {
+            return Err(failed("invalid_folder", "That folder does not exist."));
+        }
+        Ok(path)
+    }
+}
+
+/// Opens `path` as the session's vault, replacing the open one; sync for
+/// the open vault stops first, and the new vault's own sync starts.
+async fn switch_to(
+    session: &Session,
+    config: &AppConfig,
+    path: PathBuf,
+    name: &str,
+    kind: VaultKind,
+) -> Result<VaultInfo, CommandError> {
+    // Sync belongs to the open vault: it stops (after a round in progress)
+    // and releases that vault's sync state before another vault opens.
+    if let Some(previous) = session.get() {
+        tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
+            .await
+            .map_err(|error| failed("worker_failed", error.to_string()))?;
+    }
+    let known = config
+        .registry
+        .remember(&path, name, kind)
+        .map_err(|error| {
+            failed(
+                "config_failed",
+                format!("The vault list could not be saved: {error}"),
+            )
+        })?;
+    let writable = known.writable;
+    let opened = path.clone();
+    let data = config.data.clone();
+    let vault_id = known.id.clone();
+    let (vault, audit) = tauri::async_runtime::spawn_blocking(move || {
+        let (vault, audit) = open_vault_at(&opened, writable, None, Some(&data), &vault_id)?;
+        Ok::<_, AnyError>((finish_vault(vault, &opened), audit))
+    })
+    .await
+    .map_err(|error| failed("worker_failed", error.to_string()))?
+    .map_err(|error| {
+        failed(
+            "open_failed",
+            format!("The vault could not be opened: {error}"),
+        )
+    })?;
+    let info = VaultInfo {
+        id: Some(known.id.clone()),
+        name: known.name,
+        path: path.display().to_string(),
+        kind: known.kind,
+        writable,
+    };
+    let mut open = Open::new(info.clone(), vault, path, writable);
+    open.audit = audit;
+    open.sync_files = Some(sync_setup::SyncFiles::for_vault(&config.dir, &known.id));
+    // The vault's own sync, when it has one, starts with it.
+    let open = tauri::async_runtime::spawn_blocking(move || {
+        sync_setup::autostart(&open);
+        open
+    })
+    .await
+    .map_err(|error| failed("worker_failed", error.to_string()))?;
+    *session
+        .open
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(open));
+    Ok(info)
+}
+
+/// A preset of the vault profile step, with where it puts the sliders.
+#[derive(Serialize)]
+struct PresetChoice {
+    preset: pkm_profile::Preset,
+    label: &'static str,
+    nesting: u8,
+    structure: u8,
+}
+
+/// The presets the profile step offers, and the sliders' highest value.
+#[tauri::command]
+fn profile_presets() -> (Vec<PresetChoice>, u8) {
+    let presets = pkm_profile::Preset::ALL
+        .iter()
+        .map(|preset| {
+            let profile = preset.profile();
+            PresetChoice {
+                preset: *preset,
+                label: preset.label(),
+                nesting: profile.nesting,
+                structure: profile.structure,
+            }
+        })
+        .collect();
+    (presets, pkm_profile::MAX_LEVEL)
+}
+
+/// Creates a vault in `folder` (missing or empty) named `name` with the
+/// chosen profile (kept in app config, where every client finds it), and
+/// opens it; the app may write it.
+#[tauri::command]
+async fn create_vault(
+    session: tauri::State<'_, Session>,
+    config: tauri::State<'_, AppConfig>,
+    folder: String,
+    name: String,
+    preset: pkm_profile::Preset,
+    nesting: u8,
+    structure: u8,
+) -> Result<VaultInfo, CommandError> {
+    let profile = pkm_profile::Profile {
+        preset,
+        nesting,
+        structure,
+        custom_types: Vec::new(),
+    };
+    profile
+        .check()
+        .map_err(|error| failed("invalid_profile", error.to_string()))?;
+    let path = new_vault_path(&config, &folder)?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(failed("invalid_name", "Give the vault a name."));
+    }
+    vaults::prepare_new(&path).map_err(|error| failed("invalid_folder", error.to_string()))?;
+    // The profile goes where `find_profile` looks for this vault.
+    let saved = pkm_vault_fs::default_profile_path(&path)
+        .ok_or_else(|| io::Error::other("no app configuration folder"))
+        .and_then(|file| {
+            std::fs::create_dir_all(file.parent().unwrap_or(std::path::Path::new(".")))?;
+            let json = serde_json::to_vec_pretty(&profile).map_err(io::Error::other)?;
+            std::fs::write(file, json)
+        });
+    saved.map_err(|error| {
+        failed(
+            "config_failed",
+            format!("The profile could not be saved: {error}"),
+        )
+    })?;
+    // Seed the new vault from the shared core plan (T6): the same bytes
+    // the web app writes through its store. `prepare_new` already refused
+    // a non-empty folder; `seed` refuses again before writing anything.
+    // An external vault opened from disk is never seeded.
+    {
+        let seeded_path = path.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
+            let vault = Vault::open(&seeded_path)
+                .map_err(|error| failed("open_failed", error.to_string()))?;
+            vault
+                .seed()
+                .map_err(|error| failed(error.code(), error.to_string()))
+        })
+        .await
+        .map_err(|error| failed("worker_failed", error.to_string()))??;
+    }
+    switch_to(&session, &config, path, name, VaultKind::App).await
+}
+
+/// Confirms (or revokes) editing the open vault: the one switch behind
+/// "Allow editing" for a folder from another app. The decision is kept
+/// per vault in the registry (`vaults.json`), so it survives restarts;
+/// the open vault is re-opened through the same path as any open, with
+/// the new permission, so its writes go to its own folders in place.
+/// A vault named on the command line is not in the list: its `--allow-write`
+/// flag stays the decision, and sync is refused rather than changed.
+#[tauri::command]
+async fn set_vault_writable(
+    session: tauri::State<'_, Session>,
+    config: tauri::State<'_, AppConfig>,
+    writable: bool,
+) -> Result<VaultInfo, CommandError> {
+    let current = session.current()?;
+    let Some(id) = current.info().id else {
+        return Err(failed(
+            "not_in_list",
+            "This vault was opened from the command line; pass --allow-write to edit it.",
+        ));
+    };
+    let known = config
+        .registry
+        .set_writable(&current.path, writable)
+        .map_err(|error| {
+            failed(
+                "config_failed",
+                format!("The vault list could not be saved: {error}"),
+            )
+        })?;
+    if known.id != id {
+        return Err(failed(
+            "config_failed",
+            "The vault list changed while it was being saved.",
+        ));
+    }
+    // Re-open through the same path as any open, with the new permission,
+    // so its batch journal and search index match the decision (a revoked
+    // vault must not keep writing through a journal opened earlier).
+    switch_to(
+        &session,
+        &config,
+        current.path.clone(),
+        &known.name,
+        known.kind,
+    )
+    .await
+}
+
+/// Opens a folder: a known vault as it was, any other folder read-only
+/// (it belongs to another app, such as Obsidian).
+#[tauri::command]
+async fn open_vault(
+    session: tauri::State<'_, Session>,
+    config: tauri::State<'_, AppConfig>,
+    folder: String,
+) -> Result<VaultInfo, CommandError> {
+    let path = opened_vault_path(&config, &folder)?;
+    if !path.is_dir() {
+        return Err(failed("invalid_folder", "That folder does not exist."));
+    }
+    let name = vaults::folder_name(&path);
+    // On mobile every vault lives in the app's own storage, so it is the
+    // app's to write; the desktop opens an arbitrary folder read-only.
+    #[cfg(mobile)]
+    let kind = VaultKind::App;
+    #[cfg(not(mobile))]
+    let kind = VaultKind::External;
+    switch_to(&session, &config, path, &name, kind).await
+}
+
+/// Closes the open vault for the welcome screen: sync for it stops first
+/// and releases its state, so another vault (or another process) can sync.
+#[tauri::command]
+async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
+    let previous = session
+        .open
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some(previous) = previous {
+        tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
+            .await
+            .map_err(|error| failed("worker_failed", error.to_string()))?;
+    }
+    Ok(())
+}
+
+/// Forgets a vault in the list. On desktop the folder is not touched; on
+/// mobile the vault lives in the app's private storage, so deleting it from
+/// the list also deletes its folder (the welcome screen asks first).
+#[tauri::command]
+fn forget_vault(config: tauri::State<'_, AppConfig>, folder: String) -> Result<(), CommandError> {
+    #[cfg(mobile)]
+    {
+        let path = pkm_vault_fs::vault_location(&config.data, &folder)
+            .map_err(|error| failed("invalid_folder", error.to_string()))?;
+        if path.exists() {
+            pkm_vault_fs::remove_vault(&config.data, &path)
+                .map_err(|error| failed("delete_failed", error.to_string()))?;
+        }
+        config
+            .registry
+            .forget(&path)
+            .map_err(|error| failed("config_failed", error.to_string()))
+    }
+    #[cfg(not(mobile))]
+    {
+        config
+            .registry
+            .forget(std::path::Path::new(&folder))
+            .map_err(|error| failed("config_failed", error.to_string()))
+    }
+}
+
+/// The device map (Settings → Sync), or `None` without `--mesh`.
+#[tauri::command]
+fn mesh_devices(session: tauri::State<'_, Session>) -> Option<DeviceMap> {
+    session.get()?.mesh().map(|run| {
+        device_map(
+            &run.service.status(),
+            pkm_mesh_native::contacts::now(),
+            run.interval,
+        )
+    })
+}
+
+/// Conflict copies in the vault, found by name.
+#[tauri::command]
+async fn sync_conflicts(
+    session: tauri::State<'_, Session>,
+) -> Result<Vec<ConflictCopy>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.conflict_copies()).await
+}
+
+/// A conflict copy beside its note, for review.
+#[derive(Serialize)]
+struct ConflictComparison {
+    copy_revision: String,
+    /// `None` when the note no longer exists.
+    note_revision: Option<String>,
+    /// `compare_json` of the note and the copy, or `None` when either is
+    /// not UTF-8 text (an image, a PDF).
+    comparison: Option<String>,
+}
+
+fn parse_revision(revision: &str) -> Result<Revision, CommandError> {
+    revision
+        .parse::<Revision>()
+        .map_err(|error| CommandError::Failed {
+            code: "invalid_revision",
+            message: error.to_string(),
+        })
+}
+
+/// Reads a conflict copy and its note and compares them line by line when
+/// both are text.
+#[tauri::command]
+async fn compare_conflict(
+    session: tauri::State<'_, Session>,
+    copy: String,
+) -> Result<ConflictComparison, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let note_path =
+            pkm_core::paths::conflict_note(&copy).ok_or(VaultError::NotAConflictCopy)?;
+        let copy = vault.sync_read(&copy)?;
+        let note = match vault.sync_read(&note_path) {
+            Ok(note) => Some(note),
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let text = |bytes: &[u8]| std::str::from_utf8(bytes).ok().map(str::to_owned);
+        let comparison = match (note.as_deref().map(text), text(&copy)) {
+            (None, Some(copy)) => Some(pkm_core::compare::compare_json("", &copy)),
+            (Some(Some(note)), Some(copy)) => Some(pkm_core::compare::compare_json(&note, &copy)),
+            _ => None,
+        };
+        Ok(ConflictComparison {
+            copy_revision: Revision::of(&copy).to_string(),
+            note_revision: note.map(|note| Revision::of(&note).to_string()),
+            comparison,
+        })
+    })
+    .await
+}
+
+/// Keeps the note (`keep` = `note`), takes the copy's version into it
+/// (`copy`), or restores an orphan copy as its note (`restore`). The
+/// version not kept goes to `Conflicts/Resolved/`.
+#[tauri::command]
+async fn resolve_conflict(
+    session: tauri::State<'_, Session>,
+    copy: String,
+    copy_revision: String,
+    keep: String,
+    note_revision: Option<String>,
+) -> Result<ResolveReceipt, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let copy_revision = parse_revision(&copy_revision)?;
+    let note_revision = note_revision.as_deref().map(parse_revision).transpose()?;
+    let resolution = match (keep.as_str(), note_revision) {
+        ("note", note_revision) => Resolution::KeepNote { note_revision },
+        ("copy", Some(note_revision)) => Resolution::UseCopy { note_revision },
+        ("restore", None) => Resolution::RestoreNote,
+        _ => {
+            return Err(CommandError::Failed {
+                code: "invalid_request",
+                message: "Keep the note, use the copy with the note's revision, or restore an orphan copy.".into(),
+            });
+        }
+    };
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.resolve_conflict(&copy, copy_revision, resolution)).await;
+    session.wrote();
+    result
+}
+
+/// The note's edit units as JSON, the same as the web build computes.
+#[tauri::command]
+fn note_blocks(source: String) -> String {
+    pkm_core::blocks::blocks_json(&source)
+}
+
+/// Maps UTF-16 editor offsets and byte offsets, with the web build's JSON.
+#[tauri::command]
+fn offset(source: String, request: String) -> String {
+    pkm_core::offset_json(&source, &request)
+}
+
+/// The note's lossless syntax tree as versioned JSON for the byte range
+/// `start..end` (the whole note by default), at most `maxBytes`. Parsing runs
+/// on a blocking thread, so the webview's UI thread stays free while a large
+/// note parses; the export is refused, never truncated.
+#[tauri::command]
+async fn syntax_tree(
+    source: String,
+    start: Option<usize>,
+    end: Option<usize>,
+    max_bytes: Option<usize>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || syntax_json(&source, start, end, max_bytes))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// The parsing body of `syntax_tree`: validate the byte range, then export the
+/// tree without truncation. It runs on a blocking pool thread, never the
+/// webview's thread.
+fn syntax_json(
+    source: &str,
+    start: Option<usize>,
+    end: Option<usize>,
+    max_bytes: Option<usize>,
+) -> Result<String, String> {
+    let start = start.unwrap_or(0);
+    let end = end.unwrap_or(source.len());
+    if start > end || end > source.len() {
+        return Err("invalid_range".to_owned());
+    }
+    pkm_syntax::parse(source)
+        .to_json(start..end, max_bytes.unwrap_or(16 * 1024 * 1024))
+        .map_err(|_| "too_large".to_owned())
+}
+
+#[cfg(test)]
+mod recalc_tests {
+    use super::*;
+
+    #[test]
+    fn recalculation_writes_only_values_through_the_revision_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = "# Parts\r\n\r\n| Item | Qty | Total |\r\n|---|--:|--:|\r\n\
+                    | Valve | 2 | 0 %% =B2*3 %% |\r\n| Sum | | %% =SUM(C2:C2) %% |\r\n\r\nEnd.\r\n";
+        std::fs::write(dir.path().join("Parts.md"), note).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let current = vault.read_note("Parts.md").unwrap();
+        let range = pkm_core::table_recalc::table_ranges(note)[0].clone();
+        let stale = Revision::of(b"other");
+        assert!(matches!(
+            recalculate_in_vault(&vault, "Parts.md".into(), stale, range.clone()),
+            Err(CommandError::Conflict { .. })
+        ));
+        let written =
+            recalculate_in_vault(&vault, "Parts.md".into(), current.revision(), range.clone())
+                .unwrap_or_else(|_| panic!("recalculation failed"));
+        assert_eq!(
+            written.source,
+            note.replace("| 0 %% =B2*3", "| 6 %% =B2*3")
+                .replace("| %% =SUM", "| 6 %% =SUM")
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Parts.md")).unwrap(),
+            written.source
+        );
+        // Current values: nothing is written and the revision stays.
+        let revision = written.revision.parse::<Revision>().unwrap();
+        let again = recalculate_in_vault(&vault, "Parts.md".into(), revision, range)
+            .unwrap_or_else(|_| panic!("recalculation failed"));
+        assert_eq!(again.revision, written.revision);
+    }
+}
+
+#[cfg(test)]
+mod transaction_tests {
+    use super::*;
+    use pkm_core::transaction::{Patch, Step};
+
+    const FIXTURE: &str =
+        include_str!("../../../../crates/pkm-core/tests/fixtures/transaction/two-unit.json");
+
+    fn fixture() -> (String, String, Vec<Step>, Vec<Patch>, String, String) {
+        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        let text = |key: &str| fixture[key].as_str().unwrap().to_owned();
+        (
+            text("path"),
+            text("source"),
+            serde_json::from_value(fixture["steps"].clone()).unwrap(),
+            serde_json::from_value(fixture["patches"].clone()).unwrap(),
+            text("expected"),
+            text("expectedSha256"),
+        )
+    }
+
+    #[test]
+    fn a_planned_transaction_writes_the_fixture_bytes_through_the_revision_check() {
+        let (path, source, steps, expected_patches, expected, expected_sha256) = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Transactions")).unwrap();
+        std::fs::write(dir.path().join(&path), source.as_bytes()).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let revision = vault.read_note(&path).unwrap().revision();
+
+        let patches = plan_transaction(source.clone(), steps)
+            .unwrap_or_else(|_| panic!("the transaction was refused"));
+        assert_eq!(patches, expected_patches);
+        let written = edit_note_in_vault(&vault, path.clone(), revision, &patches)
+            .unwrap_or_else(|_| panic!("the transaction failed to write"));
+
+        let bytes = std::fs::read(dir.path().join(&path)).unwrap();
+        assert_eq!(bytes, expected.as_bytes());
+        assert_eq!(Revision::of(&bytes).to_string(), expected_sha256);
+        assert_eq!(written.source, expected);
+    }
+
+    #[test]
+    fn a_stale_revision_writes_nothing_and_reports_a_conflict() {
+        let (path, source, steps, _, _, _) = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Transactions")).unwrap();
+        std::fs::write(dir.path().join(&path), source.as_bytes()).unwrap();
+        let vault = Vault::open(dir.path()).unwrap();
+        let patches = plan_transaction(source.clone(), steps)
+            .unwrap_or_else(|_| panic!("the transaction was refused"));
+
+        let stale = Revision::of(b"changed elsewhere");
+        let result =
+            edit_note_in_vault(&vault, path.clone(), stale, &patches).map_err(CommandError::from);
+        assert!(matches!(result, Err(CommandError::Conflict { .. })));
+        assert_eq!(
+            std::fs::read(dir.path().join(&path)).unwrap(),
+            source.as_bytes()
+        );
+    }
+
+    #[test]
+    fn a_stale_unit_is_refused_with_its_code() {
+        let (_, source, mut steps, _, _, _) = fixture();
+        steps[0].unit_hash = "0000000000000000".into();
+        let error = plan_transaction(source, steps).err().unwrap();
+        assert!(matches!(
+            error,
+            CommandError::Failed {
+                code: "stale_unit",
+                ..
+            }
+        ));
+    }
+}
+
+#[cfg(test)]
+mod syntax_tests {
+    use super::syntax_json;
+
+    #[test]
+    fn the_command_exports_versioned_json_and_validates_the_range() {
+        let source = "# Heading\n\nA paragraph.\n";
+        let json = syntax_json(source, None, None, None).unwrap();
+        assert!(
+            json.starts_with(r#"{"version":1,"nodes":[{"id":0,"node":{"kind":"Document""#),
+            "{json}"
+        );
+        assert!(json.contains("\"kind\":\"Heading\""));
+        assert_eq!(
+            syntax_json(source, Some(2), Some(1), None).unwrap_err(),
+            "invalid_range"
+        );
+        assert_eq!(
+            syntax_json(source, None, Some(source.len() + 1), None).unwrap_err(),
+            "invalid_range"
+        );
+    }
+
+    #[test]
+    fn the_command_refuses_an_export_over_its_byte_budget() {
+        let source = "# Heading\n\nA paragraph with text.\n";
+        let json = syntax_json(source, None, None, None).unwrap();
+        assert_eq!(
+            syntax_json(source, None, None, Some(json.len() - 1)).unwrap_err(),
+            "too_large"
+        );
+        assert_eq!(
+            syntax_json(source, None, None, Some(json.len())).unwrap(),
+            json
+        );
+    }
+
+    #[test]
+    fn the_command_parses_on_a_blocking_thread() {
+        let caller = std::thread::current().id();
+        let worker = tauri::async_runtime::block_on(tauri::async_runtime::spawn_blocking(|| {
+            std::thread::current().id()
+        }))
+        .unwrap();
+        assert_ne!(caller, worker);
+    }
+}
+
+/// The note's properties for the editor, as JSON (the same as the web build).
+#[tauri::command]
+fn note_properties(source: String) -> String {
+    pkm_retrieval::metadata::properties_json(&source)
+}
+
+/// Plans a property edit as one byte patch (JSON, or `null` for no
+/// change); the editor writes it with `edit_note`. The note's declared kinds
+/// are checked by the shared core against this vault's object types before
+/// any patch is planned; a mismatch is `CommandError::Failed` with the same
+/// code and sentence the web host reports.
+#[tauri::command]
+async fn plan_property_edit(
+    session: tauri::State<'_, Session>,
+    source: String,
+    request: String,
+) -> Result<String, CommandError> {
+    let types = match session.get() {
+        Some(open) => {
+            let vault = Arc::clone(&open.vault);
+            vault_task(move || {
+                Ok::<_, VaultError>(vault.object_types_file().ok().and_then(|(text, _)| text))
+            })
+            .await?
+        }
+        None => None,
+    };
+    match pkm_retrieval::metadata::frontmatter_edit_json_with_types(
+        &source,
+        &request,
+        types.as_deref(),
+    ) {
+        Ok(json) => Ok(json),
+        Err(error) => Err(CommandError::Failed {
+            code: error.code(),
+            message: error.message().to_owned(),
+        }),
+    }
+}
+
+/// Every checkbox task of the open vault under a global filter (`null` for
+/// every checkbox), in the vault's task order (due date, path, position),
+/// collected over the paged vault query.
+#[tauri::command]
+async fn list_tasks(
+    session: tauri::State<'_, Session>,
+    global_filter: Option<String>,
+) -> Result<Vec<TaskHit>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let query = TaskQuery {
+            state: TaskStateFilter::Any,
+            global_filter: global_filter.as_deref(),
+            ..TaskQuery::default()
+        };
+        let mut all = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = vault.list_tasks(&query, cursor.as_deref(), pkm_vault_fs::MAX_TASK_LIMIT)?;
+            let done = page.next_cursor.is_none();
+            cursor = page.next_cursor;
+            all.extend(page.tasks);
+            if done {
+                return Ok(all);
+            }
+        }
+    })
+    .await
+}
+
+/// The vault's global task filter, from `.frostflake/tasks.json` or `#task`.
+#[tauri::command]
+async fn task_filter(session: tauri::State<'_, Session>) -> Result<String, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.task_filter()).await
+}
+
+/// What `add_task` takes: its text and an optional vault-relative note path.
+#[derive(serde::Deserialize)]
+struct AddTaskRequest {
+    text: String,
+    target: Option<String>,
+}
+
+/// Appends a task to today's daily note (or `target`) through the shared
+/// write path, creating the daily note when it is missing; refused while
+/// the vault is read-only.
+#[tauri::command]
+async fn add_task(
+    session: tauri::State<'_, Session>,
+    request: AddTaskRequest,
+) -> Result<AddTaskReceipt, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result =
+        vault_task(move || vault.add_task(&request.text, request.target.as_deref(), None, true))
+            .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Plans a task edit as one byte patch on the task line (JSON, or `null`
+/// for no change); the caller writes it with `edit_note`. Errors are
+/// `task_edit_json`'s codes.
+#[tauri::command]
+fn plan_task_edit(source: String, request: String) -> Result<String, String> {
+    pkm_retrieval::metadata::task_edit_json(&source, &request).map_err(str::to_owned)
+}
+
+/// Applies one planned comment edit through the vault's revision-checked
+/// write: the note is read, the core plans the edit against those bytes,
+/// and the write re-checks the revision under the save lock, so a change
+/// between the read and the write is a conflict and nothing is written.
+fn comment_edit_in_vault(
+    vault: &Vault,
+    path: String,
+    revision: Revision,
+    plan: impl FnOnce(&str) -> Result<pkm_core::comments::CommentEdit, pkm_core::comments::CommentError>,
+) -> Result<Snapshot, CommandError> {
+    let note = vault.read_note(&path)?;
+    if note.revision() != revision {
+        return Err(CommandError::Conflict {
+            current_revision: note.revision().to_string(),
+        });
+    }
+    let edit = plan(note.source()).map_err(|error| CommandError::Failed {
+        code: error.code(),
+        message: error.to_string(),
+    })?;
+    let receipt = vault.edit_note_with_receipt(&path, revision, edit.range, &edit.replacement)?;
+    let mut snapshot = Snapshot::new(path, receipt.note);
+    snapshot.recovery_id = receipt.recovery_id;
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+mod comment_plan_tests {
+    use super::*;
+
+    fn request(source: &str, index: usize) -> CommentRequest {
+        let comments: Vec<serde_json::Value> =
+            serde_json::from_str(&note_comments(source.to_owned())).unwrap();
+        let comment = &comments[index];
+        serde_json::from_value(comment.clone()).unwrap()
+    }
+
+    fn patch(json: &str) -> (usize, usize, String) {
+        let plan: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert!(plan.get("error").is_none(), "plan refused: {plan}");
+        (
+            plan["start_byte"].as_u64().unwrap() as usize,
+            plan["end_byte"].as_u64().unwrap() as usize,
+            plan["replacement"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    fn apply(source: &str, patch: (usize, usize, String)) -> String {
+        let (start, end, replacement) = patch;
+        format!("{}{}{}", &source[..start], replacement, &source[end..])
+    }
+
+    #[test]
+    fn planned_comment_edits_round_trip_and_keep_every_other_byte() {
+        let source = "# Note\n\nSecond and third word of this sentence.\n";
+        let start = source.find("third").unwrap();
+        let end = start + "third word".len();
+
+        let added = apply(
+            source,
+            patch(&plan_comment_add(
+                source.to_owned(),
+                start,
+                end,
+                "check this".into(),
+            )),
+        );
+        assert_eq!(
+            added,
+            source.replace("third word", "%%>%%third word%%check this%%")
+        );
+        let listed = request(&added, 0);
+        assert_eq!(listed.text, "check this");
+        assert_eq!(listed.kind, "range");
+
+        let edited = apply(
+            &added,
+            patch(&plan_comment_edit(
+                added.clone(),
+                listed.clone(),
+                "pump checked".into(),
+            )),
+        );
+        assert_eq!(edited, added.replace("%%check this%%", "%%pump checked%%"));
+        assert_eq!(request(&edited, 0).text, "pump checked");
+
+        let removed = apply(
+            &edited,
+            patch(&plan_comment_remove(edited.clone(), request(&edited, 0))),
+        );
+        assert_eq!(
+            removed, source,
+            "bytes outside the comment marker are unchanged"
+        );
+
+        // Refusals carry the core's codes, the same as MCP and the web build.
+        let bad_text: serde_json::Value = serde_json::from_str(&plan_comment_add(
+            source.to_owned(),
+            start,
+            end,
+            "bad %% text".into(),
+        ))
+        .unwrap();
+        assert_eq!(bad_text["error"], "comment_invalid_text");
+        let empty_range: serde_json::Value = serde_json::from_str(&plan_comment_add(
+            source.to_owned(),
+            start,
+            start,
+            "x".into(),
+        ))
+        .unwrap();
+        assert_eq!(empty_range["error"], "comment_invalid_range");
+        let stale_comment = CommentRequest {
+            text: "stale".into(),
+            start_byte: source.len() + 100,
+            end_byte: source.len() + 110,
+            marker_start_byte: None,
+            marker_end_byte: None,
+            anchor_start_byte: None,
+            anchor_end_byte: None,
+            kind: "word".into(),
+            block_start_byte: 0,
+            block_end_byte: source.len(),
+        };
+        let stale: serde_json::Value =
+            serde_json::from_str(&plan_comment_remove(source.to_owned(), stale_comment)).unwrap();
+        assert_eq!(stale["error"], "comment_invalid_range");
+    }
+}
+
+/// One comment as the core reports it, as the comment commands take it.
+#[derive(Clone, serde::Deserialize)]
+struct CommentRequest {
+    text: String,
+    start_byte: usize,
+    end_byte: usize,
+    marker_start_byte: Option<usize>,
+    marker_end_byte: Option<usize>,
+    anchor_start_byte: Option<usize>,
+    anchor_end_byte: Option<usize>,
+    kind: String,
+    block_start_byte: usize,
+    block_end_byte: usize,
+}
+
+impl From<&CommentRequest> for pkm_core::comments::Comment {
+    fn from(request: &CommentRequest) -> Self {
+        let range = |start: Option<usize>, end: Option<usize>| Some(start?..end?);
+        Self {
+            text: request.text.clone(),
+            range: request.start_byte..request.end_byte,
+            marker: range(request.marker_start_byte, request.marker_end_byte),
+            anchor: range(request.anchor_start_byte, request.anchor_end_byte),
+            kind: match request.kind.as_str() {
+                "range" => pkm_core::comments::CommentKind::Range,
+                "block" => pkm_core::comments::CommentKind::Block,
+                _ => pkm_core::comments::CommentKind::Word,
+            },
+            block: request.block_start_byte..request.block_end_byte,
+        }
+    }
+}
+
+/// The note's Obsidian comments as JSON (the same as the web build).
+#[tauri::command]
+fn note_comments(source: String) -> String {
+    pkm_core::comments::comments_json(&source)
+}
+
+/// Plans adding a comment on `start..end` of `source` as JSON (the same as
+/// the web build): the one byte patch, or `{"error", "message"}` with the
+/// core's codes. Planning writes nothing; the caller writes the patch with
+/// `edit_note` at the note's revision, like the other planners.
+#[tauri::command]
+fn plan_comment_add(source: String, start: usize, end: usize, text: String) -> String {
+    pkm_core::comments::comment_edit_json(&pkm_core::comments::add_comment(
+        &source, start, end, &text,
+    ))
+}
+
+/// Plans replacing a comment's text as JSON; `comment` is as
+/// `note_comments` reported it. See [`plan_comment_add`].
+#[tauri::command]
+fn plan_comment_edit(source: String, comment: CommentRequest, text: String) -> String {
+    let comment = pkm_core::comments::Comment::from(&comment);
+    pkm_core::comments::comment_edit_json(&pkm_core::comments::edit_comment_text(
+        &source, &comment, &text,
+    ))
+}
+
+/// Plans removing a comment (and its marker) as JSON; see
+/// [`plan_comment_add`].
+#[tauri::command]
+fn plan_comment_remove(source: String, comment: CommentRequest) -> String {
+    let comment = pkm_core::comments::Comment::from(&comment);
+    pkm_core::comments::comment_edit_json(&pkm_core::comments::remove_comment(&source, &comment))
+}
+
+/// Adds a comment on `start..end` of the note at `path` and `revision`:
+/// `%%>%%` before the range and `%%text%%` right after it. Refused in a
+/// read-only vault, on a stale revision, or by the core's range and text
+/// rules; nothing is written then.
+#[tauri::command]
+async fn add_comment(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    start: usize,
+    end: usize,
+    text: String,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write() {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let revision = parse_revision(&revision)?;
+    let vault = Arc::clone(&session.vault);
+    let result = command_task(move || {
+        comment_edit_in_vault(&vault, path, revision, |source| {
+            pkm_core::comments::add_comment(source, start, end, &text)
+        })
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Replaces the text of one comment of the note at `path` and `revision`;
+/// `comment` is as `note_comments` reported it.
+#[tauri::command]
+async fn edit_comment(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    comment: CommentRequest,
+    text: String,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write() {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let revision = parse_revision(&revision)?;
+    let comment = pkm_core::comments::Comment::from(&comment);
+    let vault = Arc::clone(&session.vault);
+    let result = command_task(move || {
+        comment_edit_in_vault(&vault, path, revision, |source| {
+            pkm_core::comments::edit_comment_text(source, &comment, &text)
+        })
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Removes one comment (and its `%%>%%` marker) from the note at `path` and
+/// `revision`; the annotated text stays byte for byte.
+#[tauri::command]
+async fn remove_comment(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    comment: CommentRequest,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    if !session.allow_write() {
+        return Err(CommandError::Failed {
+            code: "read_only",
+            message: "The vault is open in read-only mode.".into(),
+        });
+    }
+    let revision = parse_revision(&revision)?;
+    let comment = pkm_core::comments::Comment::from(&comment);
+    let vault = Arc::clone(&session.vault);
+    let result = command_task(move || {
+        comment_edit_in_vault(&vault, path, revision, |source| {
+            pkm_core::comments::remove_comment(source, &comment)
+        })
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// A sheet (CSV text) as a grid: JSON `{"delimiter", "rows"}` or
+/// `{"error"}` in words.
+#[tauri::command]
+fn sheet_grid(source: String) -> String {
+    pkm_core::sheet::sheet_json(&source)
+}
+
+/// Plans one cell edit as a byte patch (JSON, `null` for no change, or
+/// `{"error"}`); the grid writes it with `edit_note`.
+#[tauri::command]
+fn plan_cell_edit(source: String, row: usize, column: usize, value: String) -> String {
+    pkm_core::sheet::cell_edit_json(&source, row, column, &value)
+}
+
+/// Plans one Markdown table cell edit in the table unit at `start..end`
+/// (JSON patch, `null`, or `{"error"}`); the preview writes it with
+/// `edit_note`.
+#[tauri::command]
+fn plan_table_cell_edit(
+    source: String,
+    start: usize,
+    end: usize,
+    row: usize,
+    column: usize,
+    value: String,
+) -> String {
+    pkm_core::table::table_cell_edit_json(&source, start, end, row, column, &value)
+}
+
+/// Plans one structural Markdown table edit in the table unit at
+/// `start..end` (JSON patch, `null`, or `{"error"}`); the request is the
+/// JSON edit (`{"op": …}`) the shared UI sends.
+#[tauri::command]
+fn plan_table_edit(source: String, start: usize, end: usize, request: String) -> String {
+    pkm_core::table::table_edit_request_json(&source, start, end, &request)
+}
+
+/// Plans the recalculation of the table unit at `start..end`: JSON
+/// `{"patches": [...]}` (empty when every formula value is current) or
+/// `{"error"}`.
+#[tauri::command]
+fn plan_table_recalc(source: String, start: usize, end: usize) -> String {
+    pkm_core::table_recalc::recalculate_table_json(&source, start, end)
+}
+
+/// Recalculates the formula cells of the table at `start..end` in the note
+/// at `revision` and writes the changed values through the vault's
+/// revision-checked edit, as one covering patch. Returns the note as
+/// written, or as it was when nothing changed.
+#[tauri::command]
+async fn recalculate_table(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    start: usize,
+    end: usize,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let revision = revision
+        .parse::<Revision>()
+        .map_err(|error| CommandError::Failed {
+            code: "invalid_revision",
+            message: error.to_string(),
+        })?;
+    let vault = Arc::clone(&session.vault);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        recalculate_in_vault(&vault, path, revision, start..end)
+    })
+    .await
+    .map_err(|error| CommandError::Failed {
+        code: "worker_failed",
+        message: error.to_string(),
+    })?;
+    session.wrote();
+    result
+}
+
+fn recalculate_in_vault(
+    vault: &Vault,
+    path: String,
+    revision: Revision,
+    range: std::ops::Range<usize>,
+) -> Result<Snapshot, CommandError> {
+    let note = vault.read_note(&path)?;
+    if note.revision() != revision {
+        return Err(CommandError::Conflict {
+            current_revision: note.revision().to_string(),
+        });
+    }
+    let patches =
+        pkm_core::table_recalc::recalculate_table(note.source(), range).map_err(|error| {
+            CommandError::Failed {
+                code: "not_a_table",
+                message: error.to_string(),
+            }
+        })?;
+    let Some(patch) = pkm_core::table_recalc::covering_patch(note.source(), &patches) else {
+        return Ok(Snapshot::new(path, note));
+    };
+    let receipt = vault.edit_note_with_receipt(
+        &path,
+        revision,
+        patch.start..patch.end,
+        &patch.replacement,
+    )?;
+    let mut snapshot = Snapshot::new(path, receipt.note);
+    snapshot.recovery_id = receipt.recovery_id;
+    Ok(snapshot)
+}
+
+/// Writes one `.frostflake/` config file with the shared core's staged,
+/// revision-checked write; refused when the vault is read-only.
+#[tauri::command]
+async fn write_config(
+    session: tauri::State<'_, Session>,
+    path: String,
+    text: String,
+) -> Result<(), CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        let expected = vault.config_revision(&path)?;
+        vault.write_config(&path, expected, &text)
+    })
+    .await;
+    session.wrote();
+    result.map_err(CommandError::from)
+}
+
+/// Plans one canvas card edit (move, resize, or text) as a byte patch
+/// (JSON, `null` for no change, or `{"error", "message"}`); the canvas view
+/// writes it with `edit_note`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn plan_canvas_edit(
+    source: String,
+    id: String,
+    x: Option<f64>,
+    y: Option<f64>,
+    width: Option<f64>,
+    height: Option<f64>,
+    text: Option<String>,
+) -> String {
+    let edit = pkm_core::canvas::CardEdit {
+        x,
+        y,
+        width,
+        height,
+        text,
+        color: None,
+    };
+    pkm_core::canvas::card_edit_json(&source, &id, &edit)
+}
+
+/// Plans a list of canvas changes (`{"ops": [...]}`: edit, move, add,
+/// remove, connect, disconnect, applied in order) as one byte patch (JSON,
+/// `null` for no change, or `{"error", "message"}`); the canvas view writes
+/// it with `edit_note`.
+#[tauri::command]
+fn plan_canvas_changes(source: String, request: String) -> String {
+    pkm_core::canvas::canvas_changes_json(&source, &request)
+}
+
+/// The mermaid diagrams of a note as JSON (see `pkm_mermaid::model_json`).
+#[tauri::command]
+fn mermaid_model(source: String, request: String) -> String {
+    pkm_mermaid::model_json(&source, &request)
+}
+
+/// Plans one mermaid edit (see `pkm_mermaid::edit_note_json`).
+#[tauri::command]
+fn plan_mermaid_edit(source: String, request: String) -> String {
+    pkm_mermaid::edit_note_json(&source, &request)
+}
+
+/// Reads an Excalidraw drawing from its path and the text `read_note` returned:
+/// `{"kind", "compressed", "scene"}`, or `{"error", "message"}` (see
+/// `pkm_excalidraw::host::read_json`).
+#[tauri::command]
+fn read_drawing(path: String, source: String) -> String {
+    pkm_excalidraw::host::read_json(&path, &source)
+}
+
+/// Plans the save of a drawing scene (JSON) into the drawing's text: the byte
+/// patch (JSON, `null` for no change, or `{"error", "message"}`); the drawing
+/// view writes it with `edit_note` (see `pkm_excalidraw::host::save_json`).
+#[tauri::command]
+fn plan_drawing_save(path: String, source: String, scene: String) -> String {
+    pkm_excalidraw::host::save_json(&path, &source, &scene)
+}
+
+/// Creates a blank drawing at `path` (`.excalidraw.md` or `.excalidraw`)
+/// through the shared batch write, and returns it as `read_note` does. A name
+/// that is taken is `exists`.
+#[tauri::command]
+async fn create_drawing(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    if !pkm_excalidraw::host::is_drawing_path(&path) {
+        return Err(CommandError::Failed {
+            code: "not_a_drawing",
+            message: "A drawing is named .excalidraw.md or .excalidraw.".into(),
+        });
+    }
+    let text = pkm_excalidraw::format::new_file(&path, &pkm_excalidraw::format::blank_scene())
+        .map_err(|error| CommandError::Failed {
+            code: error.code(),
+            message: error.to_string(),
+        })?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|time| time.as_nanos())
+        .unwrap_or(0);
+    let request = BatchRequest {
+        batch_id: format!("drawing-{stamp}"),
+        items: vec![BatchItem {
+            item_id: "drawing".into(),
+            path: path.clone(),
+            operation: BatchOperation::Create {
+                source: text,
+                create_folders: true,
+            },
+        }],
+        reason: Some("New drawing".into()),
+        now: None,
+        time_zone: None,
+    };
+    let vault = Arc::clone(&session.vault);
+    // The inner result is the rejection reason when the item was not applied.
+    let created = vault_task(move || {
+        let result = vault.apply_batch(request)?;
+        match result.items.first().map(|item| &item.outcome) {
+            Some(BatchOutcome::Applied { .. }) => {
+                let note = vault.read_note(&path)?;
+                Ok(Ok(Snapshot::new(path, note)))
+            }
+            Some(BatchOutcome::Rejected { reason, .. }) => Ok(Err(reason.clone())),
+            _ => Ok(Err("not_created".to_owned())),
+        }
+    })
+    .await?;
+    match created {
+        Ok(snapshot) => {
+            session.wrote();
+            Ok(snapshot)
+        }
+        Err(reason)
+            if matches!(
+                reason.as_str(),
+                "exists" | "equivalent_exists" | "case_collision"
+            ) =>
+        {
+            Err(CommandError::Failed {
+                code: "exists",
+                message: "A file with this name already exists.".into(),
+            })
+        }
+        Err(reason) => Err(CommandError::Failed {
+            code: "create_failed",
+            message: reason,
+        }),
+    }
+}
+
+/// Evaluates a base over the notes this session may read: the `.base` file
+/// at `base`, or the automatic base. `now_ms` and `utc_offset_minutes` come
+/// from the window, so dates follow the user's clock.
+#[tauri::command]
+async fn query_base(
+    session: tauri::State<'_, Session>,
+    base: Option<String>,
+    view: usize,
+    now_ms: i64,
+    utc_offset_minutes: i32,
+) -> Result<pkm_retrieval::bases::QueryResult, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.query_base(base.as_deref(), view, now_ms, utc_offset_minutes)).await
+}
+
+/// The note graph from explicit links over the notes this session may
+/// read: the whole vault, or the notes within `depth` links of `center`.
+#[tauri::command]
+async fn note_graph(
+    session: tauri::State<'_, Session>,
+    center: Option<String>,
+    depth: usize,
+) -> Result<pkm_retrieval::graph::Graph, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let options = pkm_retrieval::graph::GraphOptions {
+        center,
+        depth: depth.clamp(1, 3),
+        ..Default::default()
+    };
+    vault_task(move || vault.graph(&options)).await
+}
+
+/// The top similar-note pairs over the notes this session may read
+/// (TF-IDF cosine at least 0.30, bounded; see `pkm_retrieval::similar`).
+#[tauri::command]
+async fn note_similar_pairs(
+    session: tauri::State<'_, Session>,
+    per_note: Option<usize>,
+    max_pairs: Option<usize>,
+) -> Result<Vec<pkm_retrieval::similar::SimilarPair>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let options = pkm_retrieval::similar::SimilarOptions {
+        per_note: per_note
+            .unwrap_or(pkm_retrieval::similar::DEFAULT_PER_NOTE)
+            .clamp(1, pkm_retrieval::similar::MAX_PER_NOTE),
+        max_pairs: max_pairs
+            .unwrap_or(pkm_retrieval::similar::DEFAULT_MAX_PAIRS)
+            .clamp(1, pkm_retrieval::similar::MAX_PAIRS),
+    };
+    vault_task(move || vault.similar_pairs(&options)).await
+}
+
+/// Where a wikilink in `source` leads (file, heading, block), among the
+/// files this session may read, or `None` when no file matches.
+#[tauri::command]
+async fn resolve_link(
+    session: tauri::State<'_, Session>,
+    source: String,
+    target: String,
+) -> Result<Option<pkm_retrieval::links::Target>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        // A wikilink may name any visible file: notes, bases, sheets,
+        // canvases, and attachments such as docx, PDF, PNG, and CSV.
+        let paths = vault.list_files()?;
+        Ok(pkm_retrieval::links::resolve_wikilink(
+            paths, &source, &target,
+        ))
+    })
+    .await
+}
+
+/// The vault profile's note types; a batch item of kind `create_note`
+/// creates one. Available in read-only mode, where no type is available.
+#[tauri::command]
+async fn note_types(session: tauri::State<'_, Session>) -> Result<NoteTypes, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let can_create = session.allow_write() && vault.can_batch();
+    vault_task(move || vault.note_types(can_create)).await
+}
+
+/// Plans a batch without writing; available in read-only mode too.
+#[tauri::command]
+async fn preview_batch(
+    session: tauri::State<'_, Session>,
+    request: BatchRequest,
+) -> Result<BatchPreview, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.preview_batch(&request)).await
+}
+
+async fn vault_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, VaultError> + Send + 'static,
+) -> Result<T, CommandError> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| CommandError::Failed {
+            code: "worker_failed",
+            message: error.to_string(),
+        })?
+        .map_err(CommandError::from)
+}
+
+/// Runs a blocking task whose errors are already command errors, such as
+/// the comment edits that report a core refusal or a revision conflict.
+async fn command_task<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
+) -> Result<T, CommandError> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| CommandError::Failed {
+            code: "worker_failed",
+            message: error.to_string(),
+        })?
+}
+
+#[tauri::command]
+fn read_note(session: tauri::State<'_, Session>, path: String) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    let note = session.vault.read_note(&path)?;
+    Ok(Snapshot::new(path, note))
+}
+
+/// Writes the patches to the note at `revision`: every patch applies or
+/// none does, through the vault's revision-checked edit.
+fn edit_note_in_vault(
+    vault: &Vault,
+    path: String,
+    revision: Revision,
+    patches: &[pkm_core::transaction::Patch],
+) -> Result<Snapshot, VaultError> {
+    let receipt = vault.edit_note_patches(&path, revision, patches, None)?;
+    let mut snapshot = Snapshot::new(path, receipt.note);
+    snapshot.recovery_id = receipt.recovery_id;
+    Ok(snapshot)
+}
+
+#[tauri::command]
+async fn edit_note(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+    patches: Vec<pkm_core::transaction::Patch>,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let revision = revision
+        .parse::<Revision>()
+        .map_err(|error| CommandError::Failed {
+            code: "invalid_revision",
+            message: error.to_string(),
+        })?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || edit_note_in_vault(&vault, path, revision, &patches)).await;
+    session.wrote();
+    result
+}
+
+/// Plans an editor transaction (its steps against `source`) as byte patches,
+/// sorted and non-overlapping. Errors carry `PlanError`'s code (for example
+/// `stale_unit`); the editor writes the patches with `edit_note`.
+#[tauri::command]
+fn plan_transaction(
+    source: String,
+    steps: Vec<pkm_core::transaction::Step>,
+) -> Result<Vec<pkm_core::transaction::Patch>, CommandError> {
+    pkm_core::transaction::plan_transaction(&source, &steps)
+        .map_err(|error| failed(error.as_str(), error.to_string()))
+}
+
+/// Plans a block-handle operation (move, transform, duplicate, delete) as
+/// editor steps for `plan_transaction`. The request is the JSON in
+/// `pkm_core::blocks_edit::plan_block_json`; errors carry its code
+/// (for example `stale_unit`, `unsupported`).
+#[tauri::command]
+fn plan_block(
+    source: String,
+    request: serde_json::Value,
+) -> Result<Vec<pkm_core::transaction::Step>, CommandError> {
+    let json = serde_json::to_string(&request)
+        .map_err(|error| failed("invalid_request", error.to_string()))?;
+    let answer = pkm_core::blocks_edit::plan_block_json(&source, &json);
+    let value: serde_json::Value = serde_json::from_str(&answer)
+        .map_err(|error| failed("invalid_request", error.to_string()))?;
+    if let Some(code) = value.get("error").and_then(|error| error.as_str()) {
+        let known: &'static str = match code {
+            "stale_unit" => "stale_unit",
+            "read_only" => "read_only",
+            "unsupported" => "unsupported",
+            "empty_selection" => "empty_selection",
+            "invalid_level" => "invalid_level",
+            "invalid_request" => "invalid_request",
+            "outside_unit" => "outside_unit",
+            _ => "block_plan_failed",
+        };
+        return Err(failed(known, format!("block plan refused: {known}")));
+    }
+    let steps: Vec<pkm_core::transaction::Step> = value
+        .get("steps")
+        .cloned()
+        .and_then(|steps| serde_json::from_value(steps).ok())
+        .ok_or_else(|| failed("invalid_request", "block plan returned no steps"))?;
+    Ok(steps)
+}
+
+#[derive(Clone)]
+struct Arguments {
+    vault: Option<PathBuf>,
+    allow_write: bool,
+    sync: Option<PathBuf>,
+    mesh: Option<PathBuf>,
+    profile: Option<PathBuf>,
+}
+
+fn arguments() -> io::Result<Arguments> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: pkm-desktop [VAULT [--allow-write] [--sync SETTINGS_FILE | --mesh SETTINGS_FILE] \
+             [--profile PROFILE_FILE]]",
+        )
+    };
+    let mut args = env::args_os().skip(1).peekable();
+    // Without a vault the app starts on its welcome screen.
+    let vault = match args.peek() {
+        Some(value) if !value.to_string_lossy().starts_with("--") => {
+            let value = args.next().unwrap_or_default();
+            if value.is_empty() {
+                return Err(invalid());
+            }
+            Some(PathBuf::from(value))
+        }
+        _ => None,
+    };
+    let mut parsed = Arguments {
+        vault,
+        allow_write: false,
+        sync: None,
+        mesh: None,
+        profile: None,
+    };
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--allow-write") if !parsed.allow_write => parsed.allow_write = true,
+            Some("--sync") if parsed.sync.is_none() => {
+                parsed.sync = Some(args.next().ok_or_else(invalid)?.into());
+            }
+            Some("--mesh") if parsed.mesh.is_none() => {
+                parsed.mesh = Some(args.next().ok_or_else(invalid)?.into());
+            }
+            Some("--profile") if parsed.profile.is_none() => {
+                parsed.profile = Some(args.next().ok_or_else(invalid)?.into());
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    if parsed.sync.is_some() && !parsed.allow_write {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--sync writes what other devices changed into the vault: pass --allow-write",
+        ));
+    }
+    if parsed.mesh.is_some() && !parsed.allow_write {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--mesh writes what other devices changed into the vault: pass --allow-write",
+        ));
+    }
+    if parsed.vault.is_none()
+        && (parsed.sync.is_some() || parsed.mesh.is_some() || parsed.profile.is_some())
+    {
+        return Err(invalid());
+    }
+    if parsed.mesh.is_some() && parsed.sync.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "--sync and --mesh are two ways to sync the vault: choose one",
+        ));
+    }
+    Ok(parsed)
+}
+
+/// Opens a web address in the system browser. The webview may pass any
+/// string, so the address is checked again here.
+#[tauri::command]
+fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    let url = web_url(&url).ok_or("Only web addresses open in the browser.")?;
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
+/// The address as a web URL the system browser may open, or None. Only http
+/// and https, with a host and no credentials; the Tauri hosts that serve the
+/// app itself are refused.
+fn web_url(raw: &str) -> Option<tauri::Url> {
+    let url = tauri::Url::parse(raw).ok()?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return None;
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let host = url.host_str().filter(|host| !host.is_empty())?;
+    if matches!(
+        host,
+        "ipc.localhost" | "tauri.localhost" | "asset.localhost"
+    ) {
+        return None;
+    }
+    Some(url)
+}
+
+#[cfg(test)]
+mod open_url_tests {
+    use super::web_url;
+
+    #[test]
+    fn accepts_web_addresses() {
+        assert!(web_url("https://example.com/a").is_some());
+        assert!(web_url("http://127.0.0.1:8080/").is_some());
+    }
+
+    #[test]
+    fn refuses_other_schemes_and_hosts() {
+        for raw in [
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "file:///etc/passwd",
+            "tauri://localhost",
+            "http://ipc.localhost/",
+            "https://u:p@example.com/",
+            "",
+        ] {
+            assert!(web_url(raw).is_none(), "accepted {raw:?}");
+        }
+    }
+}
+
+fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder.invoke_handler(tauri::generate_handler![
+        open_url,
+        current_vault,
+        tag_tree,
+        platform_info,
+        known_vaults,
+        pick_folder,
+        profile_presets,
+        create_vault,
+        open_vault,
+        set_vault_writable,
+        forget_vault,
+        close_vault,
+        sync_setup::sync_setup_state,
+        sync_setup::mesh_new_kit,
+        sync_setup::mesh_save_kit,
+        sync_setup::mesh_discard_kit,
+        sync_setup::mesh_create_group,
+        sync_setup::mesh_add_device,
+        sync_setup::mesh_pairing,
+        sync_setup::mesh_pairing_answer,
+        sync_setup::mesh_pairing_cancel,
+        sync_setup::mesh_find_devices,
+        sync_setup::mesh_join,
+        sync_setup::server_setup,
+        sync_setup::server_new_kit,
+        sync_setup::server_needs_kit,
+        sync_setup::server_join,
+        sync_setup::server_is_configured,
+        sync_setup::server_add_device,
+        sync_setup::server_pairing,
+        sync_setup::server_pairing_answer,
+        sync_setup::server_pairing_cancel,
+        sync_setup::server_devices,
+        sync_setup::server_remove_device,
+        can_write,
+        can_batch,
+        can_recover,
+        list_recoveries,
+        read_recovery,
+        acknowledge_recovery,
+        prune_recovery,
+        read_note,
+        edit_note,
+        write_config,
+        plan_transaction,
+        plan_block,
+        search,
+        resolve_citation,
+        preview_batch,
+        save_shared_text,
+        apply_batch,
+        daily_note,
+        list_daily_notes,
+        note_types,
+        object_types,
+        object_types_file,
+        save_object_types,
+        list_pinned,
+        pin_note,
+        unpin_note,
+        move_pinned,
+        create_object,
+        create_note,
+        import_attachment,
+        import_paths,
+        note_blocks,
+        note_comments,
+        plan_comment_add,
+        plan_comment_edit,
+        plan_comment_remove,
+        add_comment,
+        edit_comment,
+        remove_comment,
+        offset,
+        syntax_tree,
+        list_folder,
+        list_paths,
+        detect_conventions,
+        note_graph,
+        note_similar_pairs,
+        note_properties,
+        plan_property_edit,
+        plan_task_edit,
+        task_filter,
+        add_task,
+        list_tasks,
+        sheet_grid,
+        plan_cell_edit,
+        plan_table_cell_edit,
+        plan_table_edit,
+        plan_table_recalc,
+        recalculate_table,
+        plan_canvas_edit,
+        plan_canvas_changes,
+        mermaid_model,
+        plan_mermaid_edit,
+        read_drawing,
+        plan_drawing_save,
+        create_drawing,
+        resolve_link,
+        query_base,
+        sync_status,
+        mesh_devices,
+        sync_conflicts,
+        compare_conflict,
+        resolve_conflict,
+        attachments::file_kind,
+        attachments::read_attachment,
+        attachments::read_text,
+        attachments::decode_image,
+        attachments::open_external,
+        attachments::reveal_in_folder
+    ])
+}
+
+/// Enables hybrid search when the default model is cached (shared with MCP
+/// through `pkm_embed::open_default`); otherwise search stays BM25.
+fn with_search_model(mut vault: Vault, index_dir: Option<PathBuf>) -> Vault {
+    match pkm_embed::open_default() {
+        Ok(Some(embedder)) => {
+            vault.set_embedder(Arc::new(embedder));
+            if let Some(dir) = index_dir {
+                match vault.persist_vectors(&dir) {
+                    Ok(loaded) => eprintln!("pkm-desktop: loaded {loaded} cached passage vectors"),
+                    Err(error) => eprintln!("pkm-desktop: vectors stay in memory: {error}"),
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(error) => eprintln!("pkm-desktop: no embedding model, search uses BM25: {error}"),
+    }
+    eprintln!("pkm-desktop: search ranking {}", vault.ranking());
+    vault
+}
+
+/// Embeds the vault in the background so the first search does not wait.
+fn warm_search_index(vault: &Arc<Vault>) {
+    let vault = Arc::clone(vault);
+    std::thread::spawn(move || match vault.warm_index() {
+        Ok(warmed) if warmed.passages > 0 => eprintln!(
+            "pkm-desktop: search index ready: {} passages, {} newly embedded",
+            warmed.passages, warmed.embedded
+        ),
+        Ok(_) => {}
+        Err(error) => eprintln!("pkm-desktop: embedding failed, search uses BM25: {error}"),
+    });
+}
+
+/// The session for a vault named on the command line, with the sync or
+/// mesh it names.
+fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, AnyError> {
+    let Arguments {
+        allow_write,
+        sync,
+        mesh,
+        profile,
+        ..
+    } = arguments;
+    // Take the replica before anything else, so a second owner fails fast.
+    let sync = match sync {
+        Some(file) => {
+            let config = SyncConfig::load(&file).map_err(io::Error::other)?;
+            let store = FileStateStore::open_owned(&config.state)?;
+            Some((config, store))
+        }
+        None => None,
+    };
+    // The mesh device too: opening it takes its owner lock.
+    let mesh = match mesh {
+        Some(file) => {
+            let config = MeshConfig::load(&file).map_err(io::Error::other)?;
+            let state = MeshState::open(&config.state)
+                .map_err(|error| io::Error::other(format!("mesh state: {error}")))?;
+            Some((config, state))
+        }
+        None => None,
+    };
+    let (vault, audit_log) = open_vault_at(
+        &path,
+        allow_write,
+        profile.as_deref(),
+        None,
+        &pkm_vault_fs::vault_id(&path),
+    )?;
+    let sync = match sync {
+        Some((config, store)) => {
+            let mut replica = vault.view()?;
+            replica.set_scopes(None, None)?;
+            if let Some(log) = &audit_log {
+                replica.set_audit(log.clone(), "sync", &pkm_vault_fs::vault_id(&path));
+            }
+            eprintln!(
+                "pkm-desktop: syncing the vault as device {} with {}",
+                config.device, config.server
+            );
+            Some(Arc::new(SyncService::start(replica, config, store)))
+        }
+        None => None,
+    };
+    let mesh = match mesh {
+        Some((config, state)) => Some(
+            sync_setup::start_mesh(&vault, &path, audit_log.as_ref(), &config, state)
+                .map_err(io::Error::other)?,
+        ),
+        None => None,
+    };
+    let info = VaultInfo {
+        id: None,
+        name: vaults::folder_name(&path),
+        path: path.display().to_string(),
+        kind: if allow_write {
+            VaultKind::App
+        } else {
+            VaultKind::External
+        },
+        writable: allow_write,
+    };
+    let vault = finish_vault(vault, &path);
+    let mut open = Open::new(info, vault, path, allow_write);
+    open.audit = audit_log;
+    if let Some(sync) = sync {
+        open.set_sync(sync);
+    }
+    if let Some(run) = mesh {
+        open.set_mesh(run);
+    }
+    Ok(Session::with(open))
+}
+
+/// Desktop entry point: `pkm-desktop [VAULT [--allow-write] [--sync FILE |
+/// --mesh FILE] [--profile FILE]]`. Without a vault the welcome screen
+/// opens one.
+pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
+    let arguments = arguments()?;
+    let session = match arguments.vault.clone() {
+        Some(path) => open_from_arguments(path, arguments)
+            .map_err(|error| error as Box<dyn std::error::Error>)?,
+        None => Session::default(),
+    };
+    with_commands(with_plugins(tauri::Builder::default()))
+        .manage(session)
+        .on_window_event(|window, event| {
+            // A file dropped from the system (T5b): forward the paths and
+            // the drop position (CSS pixels in the webview) as a
+            // `pkm-file-drop` event; the webview then decides note vs.
+            // explorer from what is under the cursor and imports through
+            // `import_paths`, which reads the bytes natively.
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) =
+                event
+            {
+                use tauri::Emitter;
+                let factor = window.scale_factor().unwrap_or(1.0);
+                let payload = serde_json::json!({
+                    "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+                    "x": position.x / factor,
+                    "y": position.y / factor,
+                });
+                let _ = window.emit("pkm-file-drop", payload);
+            }
+        })
+        .setup(|app| {
+            use tauri::Manager;
+            // Known vaults live in app config beside the vault profiles
+            // (shared with MCP); tests point it elsewhere.
+            let dir = match pkm_vault_fs::app_config_dir() {
+                Some(dir) => dir,
+                None => app.path().app_config_dir()?,
+            };
+            let data = app.path().app_data_dir()?;
+            app.manage(AppConfig {
+                registry: Registry::new(dir.clone()),
+                dir,
+                data,
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())?;
+    Ok(())
+}
+
+/// Opens the vault at `path` with its profile and, when writing is allowed,
+/// the test session state and audit log from the environment.
+fn open_vault_at(
+    path: &std::path::Path,
+    allow_write: bool,
+    profile: Option<&std::path::Path>,
+    app_data: Option<&std::path::Path>,
+    vault_id: &str,
+) -> Result<(Vault, Option<Arc<pkm_vault_fs::FileAuditLog>>), AnyError> {
+    let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
+    let recovery = session_state("PKM_TEST_RECOVERY_STATE");
+    let mut vault = if let Some(state) = session_state("PKM_BATCH_STATE") {
+        // Harness state is shared with MCP on the desktop; it stays explicit.
+        Vault::open_session(path.to_path_buf(), Some(state), recovery)?
+    } else if recovery.is_some() {
+        Vault::open_session(path.to_path_buf(), None, recovery)?
+    } else if allow_write {
+        // Both entry points use this path: the journal is in the app's
+        // private data, keyed by the vault id, never inside the vault.
+        match app_data {
+            Some(data) => pkm_vault_fs::open_app_vault(path, data, vault_id)?,
+            None => Vault::open(path.to_path_buf())?,
+        }
+    } else {
+        Vault::open(path.to_path_buf())?
+    };
+    // The vault profile lives in app config, outside the vault, shared with MCP.
+    if let Some(profile) = pkm_vault_fs::find_profile(path, profile)? {
+        eprintln!(
+            "pkm-desktop: vault profile {}",
+            pkm_vault_fs::profile_hash(&profile)
+        );
+        vault.set_profile(profile);
+    }
+    let mut audit_log = None;
+    if let Some(log) = session_state("PKM_AUDIT_LOG") {
+        let log = Arc::new(pkm_vault_fs::FileAuditLog::open(log, path)?);
+        let client = env::var("PKM_CLIENT_ID").unwrap_or_else(|_| "desktop".into());
+        eprintln!("pkm-desktop: recording writes in {}", log.path().display());
+        vault.set_audit(log.clone(), &client, &pkm_vault_fs::vault_id(path));
+        audit_log = Some(log);
+    }
+    Ok((vault, audit_log))
+}
+
+/// Search for an opened vault: the model when cached, and warming.
+fn finish_vault(vault: Vault, path: &std::path::Path) -> Arc<Vault> {
+    let index_dir = pkm_vault_fs::default_index_dir(path);
+    let vault = Arc::new(with_search_model(vault, index_dir));
+    warm_search_index(&vault);
+    vault
+}
+
+/// The plugins every build registers, desktop and Android alike: the kit
+/// save calls the dialog and file plugins on both, so a list kept per
+/// platform drifts (December 10: Android lacked the dialog plugin and the
+/// kit save panicked).
+fn with_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+}
+
+/// Mobile entry point: like the desktop without a vault named on the command
+/// line, it starts on the welcome screen. Vaults live in the app's private
+/// storage (`<app data>/vaults/<name>`) because Android folder picking is not
+/// wired up yet; the app still writes them (test-write mode).
+#[cfg(mobile)]
+#[tauri::mobile_entry_point]
+pub fn run_mobile() {
+    with_commands(with_plugins(tauri::Builder::default()))
+        .setup(|app| {
+            use tauri::Manager;
+            // Android has no HOME/XDG, so point the shared profile and
+            // configuration lookup at the app's private folder before any
+            // command or vault opens.
+            let dir = app.path().app_config_dir()?;
+            let data = app.path().app_data_dir()?;
+            // SAFETY: this runs in setup, before any command or vault opens;
+            // the value is process-wide and only read by this app.
+            unsafe { std::env::set_var("PKM_CONFIG_DIR", &dir) };
+            app.manage(AppConfig {
+                registry: Registry::new(dir.clone()),
+                dir,
+                data,
+            });
+            app.manage(Session::default());
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("the mobile app failed to start");
+}
+
+#[cfg(test)]
+mod plugin_tests {
+    /// Both entry points take their plugins from one list.
+    #[test]
+    fn desktop_and_mobile_register_the_same_plugins() {
+        let source = include_str!("lib.rs");
+        for entry in ["pub fn run_mobile() {", "pub fn run_desktop() ->"] {
+            let body = source.split(entry).nth(1).expect("entry point");
+            let start: String = body.chars().take(1200).collect();
+            assert!(
+                start.contains("with_plugins(tauri::Builder::default())"),
+                "{entry} must register plugins through with_plugins"
+            );
+        }
+    }
+}

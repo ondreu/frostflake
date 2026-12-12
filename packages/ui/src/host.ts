@@ -1,0 +1,824 @@
+// The note host connects the shared editor to its platform: Tauri commands on
+// desktop and mobile, browser storage on the web.
+
+import type { FileKind, FolderPage } from "./tree";
+import type { Patch, Step, Unit } from "./units";
+
+export type { FileKind, FolderEntry, FolderPage } from "./tree";
+export { folderPage, kindFromName } from "./tree";
+
+export type { Patch, Step, Unit, UnitKind } from "./units";
+
+/** One block a host asks about: its exact byte range and content hash,
+ * the way the editor already identifies a unit. A stale id is refused. */
+export type BlockId = { start: number; end: number; hash: string };
+
+/** What a block becomes. Heading levels are 1 to 6. */
+export type BlockKindTarget =
+  | { heading: number }
+  | "paragraph"
+  | "bulletList"
+  | "numberedList"
+  | "task"
+  | "quote"
+  | "codeFence";
+
+/** A block-handle operation, planned by the shared core as `Step[]`. */
+export type BlockPlan =
+  | { op: "move"; units: BlockId[]; before: BlockId | null }
+  | { op: "duplicate"; units: BlockId[] }
+  | { op: "delete"; units: BlockId[] }
+  | { op: "transform"; unit: BlockId; kind: BlockKindTarget };
+
+/** A property value as the core reads it from YAML. */
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+
+/** The note's properties, typed and in source order; null properties: not a valid mapping. */
+export type Properties = { present: boolean; properties: [string, Json][] | null; error: string | null };
+
+/** Keys to set (to JSON values) and keys to remove. */
+export type PropertyEdit = { set?: Record<string, Json>; remove?: string[] };
+
+export type Snapshot = { path: string; source: string; revision: string; recovery_id?: string };
+
+/** Renames a note within its folder: the new file name without its extension. */
+export type RenameNoteRequest = { path: string; newTitle: string };
+
+/** Deletes a note still at `expectedRevision` (the revision `readNote` returned). */
+export type DeleteNoteRequest = { path: string; expectedRevision: string };
+
+/** One inbound link a delete broke (or would break): its note, the link as written, its target's file part, and its byte range. */
+export type BrokenLink = { path: string; link: string; target: string; start_byte: number; end_byte: number };
+
+/** What a delete reports: the inbound links it broke. */
+export type DeleteNoteResult = { brokenLinks: BrokenLink[] };
+
+/** Applies every patch or none, against the revision the editor read. */
+export type EditRequest = {
+  path: string;
+  revision: string;
+  patches: Patch[];
+};
+
+export type Capabilities = { write: boolean; batch: boolean; recover: boolean; search: boolean };
+
+/** One full-text search result: the note, its title, and the matching line. */
+export type SearchHit = { path: string; title: string; excerpt: string };
+export type SearchPage = { hits: SearchHit[]; next_cursor?: string | null };
+
+/** Full search criteria, the same on desktop, web, server and MCP. */
+export type SearchCriteria = {
+  folder?: string | null;
+  tags?: string[];
+  tagMatch?: "descendants" | "exact";
+  noteType?: string | null;
+  properties?: { key: string; value: string }[];
+  updatedFrom?: string | null;
+  updatedTo?: string | null;
+  createdFrom?: string | null;
+  createdTo?: string | null;
+  mode?: "bm25" | "hybrid";
+};
+
+/** A daily note: its vault path, and whether this call created it. */
+export type DailyNote = { path: string; created: boolean };
+/** One daily note of a page: the day it stands for and its vault path. */
+export type DailyNoteEntry = { date: string; path: string };
+/** Daily notes, newest first; `next` continues after the last note. */
+export type DailyNotePage = { notes: DailyNoteEntry[]; next?: string };
+
+/** One declared property of an object type: text, number, date, checkbox, list, or a link to another type. */
+export type ObjectProperty = {
+  key: string;
+  kind: "text" | "number" | "date" | "checkbox" | "list" | "link";
+  /** The type a `link` property points at. */
+  target?: string;
+  /** The value a property takes when the caller and the template set none. */
+  default?: Json;
+};
+
+/** The base view a type's `.base` file starts with. */
+export type ObjectBaseView = {
+  kind: "table" | "list" | "cards";
+  name?: string;
+  columns: string[];
+  sort: { property: string; descending: boolean }[];
+};
+
+/** One object type from `.frostflake/types.json`. */
+export type ObjectType = {
+  name: string;
+  icon: string;
+  /** The vault folder the type's notes go in (a pattern with variables). */
+  folder: string;
+  /** The file name pattern, rendered and made safe on every platform. */
+  file_name: string;
+  /** The vault-relative template note. */
+  template: string;
+  /** The vault-relative `.base` view the type writes. */
+  base: string;
+  properties: ObjectProperty[];
+  view: ObjectBaseView;
+};
+
+/** `.frostflake/types.json` as stored: its text and revision, or nulls when missing. */
+export type ObjectTypesFile = { source: string | null; revision: string | null };
+
+/** The vault's object types; `types` is empty when the vault declares none. */
+export type ObjectTypes = { version: number; types: ObjectType[] };
+
+/**
+ * What happened to the type's base when an object was created: written,
+ * already identical, left alone because the user edited it (`base_modified`),
+ * or failed with a message (the object itself was still created).
+ */
+export type ObjectBaseStatus = "created" | "unchanged" | "base_modified" | "failed";
+export type ObjectBase = { status: ObjectBaseStatus; path: string; revision?: string; message?: string };
+
+/** A created object: its vault path, its revision, and what happened to the type's base. */
+export type ObjectReceipt = { path: string; revision: string; base: ObjectBase };
+
+/** What `createObject` asks for: the type, the title, and declared property values as text. */
+export type CreateObjectRequest = { type: string; title: string; properties?: Record<string, string> };
+
+/** What `createNote` asks for: the title, an optional vault folder ("" or absent: the type's folder), an optional body, and an optional template note to render. */
+export type CreateNoteRequest = { title: string; folder?: string; body?: string; templatePath?: string };
+
+/** A created plain note: its vault path. */
+export type NoteReceipt = { path: string };
+
+/** What `importAttachment` asks for: the file's exact bytes and plain name, an optional explicit vault folder (an explorer drop target), and the note the file goes into when imported inside one. */
+export type ImportAttachmentRequest = { bytes: Uint8Array; name: string; folder?: string; notePath?: string };
+
+/** An imported attachment: its vault path and the text a note inserts for it. */
+export type ImportedAttachment = { path: string; embed: string };
+
+/** Daily-notes settings: the folder, a moment-style path format (YYYY, MM, DD,
+ * ddd, dddd, MMM, MMMM), a template note path, and carry-over of unfinished
+ * tasks.
+ */
+export type DailySettings = { folder: string; format: string; template: string | null; carryOver: boolean };
+
+/** Errors are thrown with the same shape on every host. */
+export type CommandError =
+  | { kind: "conflict"; current_revision: string }
+  | { kind: "recovery_required"; recovery_id: string }
+  | { kind: "failed"; code: string; message: string };
+
+/**
+ * What a vault already uses, exactly as `pkm_core::conventions::Conventions`
+ * serialises it: snake_case fields, `null` for missing Rust `Option`s. Used by
+ * the setup UI to propose conventions for a vault the app did not create.
+ */
+export type Conventions = {
+  daily: DetectedDaily | null;
+  templates_folder: string | null;
+  tasks: DetectedTaskCounts;
+  object_candidates: DetectedObjectCandidate[];
+  bases: string[];
+  read_files: string[];
+  skipped_files: DetectedSkippedFile[];
+};
+
+export type DetectedDaily = {
+  folder: string;
+  date_format: string;
+  template: string | null;
+  confidence: "configured" | "inferred";
+  matched_notes: number;
+  sampled_notes: number;
+  match_share: number;
+};
+
+export type DetectedTaskCounts = {
+  checkboxes: number;
+  tasks_plugin: number;
+  dataview: number;
+  plain: number;
+};
+
+export type DetectedPropertyHint = {
+  name: string;
+  kind: "text" | "number" | "date" | "checkbox" | "list";
+  notes: number;
+};
+
+export type DetectedObjectCandidate = {
+  name: string;
+  folder: string;
+  common_properties: DetectedPropertyHint[];
+  template: string | null;
+  note_count: number;
+};
+
+export type DetectedSkippedFile = { path: string; reason: string };
+
+/** A base's evaluated view, from the shared core (the same as MCP's `query_base`). */
+export type BaseResult = {
+  views: { name: string; type: string }[];
+  view: number;
+  columns: { id: string; name: string }[];
+  groups: { key: Json; rows: { path: string; cells: Json[] }[] }[];
+  total: number;
+  /** Parts of the base that are not supported yet, in words. */
+  unsupported: string[];
+};
+
+/** What a structural table edit does; rows count as planTableCellEdit (row 0 is the header for set_cell, body rows from 1 for the row operations). */
+export type TableEdit =
+  | { op: "set_cell"; row: number; column: number; value: string }
+  | { op: "insert_row"; row: number; values?: string[] }
+  | { op: "delete_row"; row: number }
+  | { op: "move_row"; from: number; to: number }
+  | { op: "insert_column"; column: number; header?: string; values?: string[] }
+  | { op: "delete_column"; column: number }
+  | { op: "move_column"; from: number; to: number }
+  | { op: "sort"; column: number; direction?: "ascending" | "descending" }
+  | { op: "fill_down"; column: number; from_row: number; to_row: number }
+  | { op: "duplicate_row"; row: number }
+  | { op: "duplicate_column"; column: number }
+  | { op: "set_alignment"; column: number; alignment: "left" | "center" | "right" | "none" };
+
+/** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
+export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
+
+/** One similar-note pair from the shared core: `a` before `b` by path,
+ * `score` in 0.30..=1.00 (TF-IDF cosine over the indexed text). */
+export type SimilarPair = { a: string; b: string; score: number };
+
+/** The note graph from explicit links, from the shared core. One edge per
+ * link, so a note pair linked twice appears twice. */
+export type GraphData = {
+  nodes: { id: string; name: string; ghost: boolean; tags: string[]; degree: number }[];
+  edges: { source: number; target: number; context: BacklinkContext }[];
+  /** Nodes before the limit. */
+  total: number;
+};
+
+/** The block around a link, trimmed for display (item #11). */
+export type BacklinkContext = {
+  /** The block text around the link (about 280 chars max, `…` where cut). */
+  context: string;
+  /** Where the link sits inside `context`: UTF-16 code units and bytes. */
+  highlight: { utf16_start: number; utf16_end: number; byte_start: number; byte_end: number };
+  /** The block's byte range in the source note. */
+  block_start_byte: number;
+  block_end_byte: number;
+};
+
+/**
+ * A range-scoped syntax tree export: versioned JSON, or why it was refused.
+ * `superseded` means a newer request replaced this one before it ran.
+ */
+export type SyntaxResult =
+  | { ok: true; json: string }
+  | { ok: false; error: "too_large" | "invalid_range" | "superseded" | "failed" };
+
+/** One pinned note as hosts report it: its vault path, and whether the note is gone. */
+export type PinnedEntry = { path: string; missing: boolean };
+
+/** A URL the webview can load (a blob: URL) and its release; release is idempotent. */
+export type AttachmentUrl = { url: string; release: () => void };
+
+/** A task's status; custom statuses of other vaults arrive as other strings. */
+export type TaskStatus = "open" | "in_progress" | "done" | "cancelled" | string;
+export type TaskPriority = "highest" | "high" | "medium" | "low" | "lowest";
+
+/** A checkbox task found in a note by the shared core (see docs/ui-spec.md, "Tasks contract"). */
+export type VaultTask = {
+  /** The note and its revision when read. */
+  path: string; revision: string;
+  line: number; start_byte: number; end_byte: number;
+  status: TaskStatus;
+  /** Display text: fields, the global filter, and the checkbox removed. */
+  text: string;
+  /** Normalized, the global filter excluded. */
+  tags: string[];
+  /** YYYY-MM-DD. */
+  due?: string; scheduled?: string; start?: string;
+  created?: string; completion?: string;
+  priority?: TaskPriority;
+  repeat?: string;
+};
+
+/** `globalFilter: null` lists every checkbox. */
+export type TaskFilter = { globalFilter: string | null };
+
+/** What to change on one task; the core plans it as a byte patch. */
+export type TaskEdit =
+  | { kind: "status"; status: TaskStatus; today: string }
+  | { kind: "field"; field: "due" | "scheduled" | "start" | "priority" | "repeat"; value: string | null };
+
+/**
+ * One Obsidian comment (`%%…%%`) of a note, as the shared core reports it:
+ * its text, its byte range, the annotated range (`anchor_start_byte` /
+ * `anchor_end_byte`, or null for a block comment), how it anchors, the
+ * range marker's range when it has one, and the containing block's range.
+ * Offsets are UTF-8 bytes.
+ */
+export type Comment = {
+  text: string;
+  start_byte: number;
+  end_byte: number;
+  marker_start_byte: number | null;
+  marker_end_byte: number | null;
+  anchor_start_byte: number | null;
+  anchor_end_byte: number | null;
+  kind: "range" | "word" | "block";
+  block_start_byte: number;
+  block_end_byte: number;
+};
+
+/** A drawing read by the shared core: its file form and its scene (Excalidraw JSON, as text). */
+export type DrawingData = { kind: "markdown" | "json"; compressed: boolean; scene: string };
+
+export interface NoteHost {
+  capabilities(): Promise<Capabilities>;
+  readNote(path: string): Promise<Snapshot>;
+  /**
+   * The conventions the open vault already uses, detected by the shared core.
+   * Read-only: this never creates, changes, or deletes a vault file, and it
+   * never asks the user for write access.
+   */
+  detectConventions(): Promise<Conventions>;
+  /** Applies every patch of the request or none; a conflict or an invalid patch changes nothing. */
+  editNote(request: EditRequest): Promise<Snapshot>;
+  /**
+   * Moves the note at `path` (still at `revision`) to `newPath` and returns
+   * the note there. Optional: a host without moves leaves it out.
+   */
+  moveNote?(path: string, revision: string, newPath: string): Promise<Snapshot>;
+  /**
+   * Renames the note at `path` within its own folder: `newTitle` is the
+   * new file name without its extension (any extension present is
+   * dropped; the note's extension is kept). Returns the note at its new
+   * path. Throws `{kind: "failed", code}` (`invalid_title`, `exists`,
+   * `read_only`, ...) and changes nothing on failure. Optional like
+   * `moveNote`.
+   */
+  renameNote?(request: RenameNoteRequest): Promise<Snapshot>;
+  /**
+   * Deletes the note at `path`, still at `expectedRevision`, and reports
+   * the inbound links that broke. Throws `{kind: "failed", code}`
+   * (`read_only`, `conflict`, ...) and deletes nothing on failure.
+   * Optional like `moveNote`.
+   */
+  deleteNote?(request: DeleteNoteRequest): Promise<DeleteNoteResult>;
+  /**
+   * The inbound links deleting `path` would break, without writing.
+   * Optional like `moveNote`.
+   */
+  planDelete?(path: string): Promise<BrokenLink[]>;
+  /**
+   * The sorted, non-overlapping byte patches for an editor transaction,
+   * planned by the shared core. Throws `{code}`: stale_unit, outside_unit,
+   * invalid_offset, read_only, overlap.
+   */
+  planTransaction(source: string, steps: Step[]): Promise<Patch[]>;
+  /**
+   * Plans a block-handle operation (move/transform/duplicate/delete) as
+   * editor steps for `planTransaction`, by the shared core. Throws
+   * `{code}`: stale_unit, read_only, unsupported, empty_selection,
+   * invalid_level, invalid_request.
+   */
+  planBlock(source: string, plan: BlockPlan): Promise<Step[]>;
+  /** The note's edit units, computed by the shared core. */
+  blocks(source: string): Promise<Unit[]>;
+  /**
+   * The note's lossless syntax tree as versioned JSON for the byte range
+   * `start..end` (the whole note by default), at most `maxBytes` of JSON.
+   * Parsing runs off the UI thread: a worker on the web, a background thread
+   * natively. The export is refused, never truncated.
+   */
+  syntax(source: string, start?: number, end?: number, maxBytes?: number): Promise<SyntaxResult>;
+  /** The note's properties, read by the shared core. */
+  properties(source: string): Promise<Properties>;
+  /**
+   * The byte patch for a property edit, planned by the shared core with the
+   * same rules as MCP's `set_frontmatter` and the note's declared property
+   * kinds; null when nothing changes. Hosts read the vault's types text, so
+   * callers pass only the source and edit. Throws `{kind, code, message}`;
+   * a kind mismatch's message names the property and its declared kind.
+   */
+  planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
+  /** Every task in the notes this app may read, found by the shared core. Hosts without tasks leave it out, and the Tasks view is hidden. */
+  listTasks?(filter: TaskFilter): Promise<VaultTask[]>;
+  /** The vault's global task filter, from `.frostflake/tasks.json` (`#task` by default). */
+  taskFilter?(): Promise<string>;
+  /** Appends one checkbox task to the target note, or today's daily note. */
+  addTask?(text: string, target?: string): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
+  /**
+   * The byte patch for a task edit, planned by the shared core against
+   * `source` (the note at the task's revision); null when nothing changes.
+   * Done adds `[completion:: today]`, reopening removes it. Throws `{code}`.
+   */
+  planTaskEdit?(
+    source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit,
+  ): Promise<Patch | null>;
+  /** A note's Obsidian comments, computed by the shared core. Optional: a host without them leaves it out. */
+  listComments?(source: string): Promise<Comment[]>;
+  /**
+   * The byte patch that adds a comment on `start..end` of `source`, planned
+   * by the shared core; the caller writes it with `editNote` at the note's
+   * revision. Throws `{error, message}`: comment_invalid_range,
+   * comment_invalid_target, comment_invalid_text. Optional like
+   * `listComments`.
+   */
+  planCommentAdd?(source: string, start: number, end: number, text: string): Promise<Patch>;
+  /** The byte patch that replaces a comment's text; same contract as `planCommentAdd`. */
+  planCommentEdit?(source: string, comment: Comment, text: string): Promise<Patch>;
+  /** The byte patch that removes a comment (and its marker); same contract as `planCommentAdd`. */
+  planCommentRemove?(source: string, comment: Comment): Promise<Patch>;
+  /** A folder's direct children (`""` is the vault root): folders first, then notes, by name. */
+  listFolder(folder: string, cursor?: string | null): Promise<FolderPage>;
+  /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */
+  listPaths(): Promise<string[]>;
+  /** Full-text search, by note title and body, like the desktop's search panel. */
+  search(query: string, criteria?: SearchCriteria | null, cursor?: string | null): Promise<SearchPage>;
+  /**
+   * Opens the daily note of `date` (YYYY-MM-DD), creating it from the vault's
+   * daily-notes settings when it does not exist, as one write through the
+   * shared core. `settings` defaults to one note per day in `Daily/`, no
+   * template, no carry-over. Optional: a host without daily notes leaves it
+   * out, and the Daily view is hidden.
+   */
+  dailyNote?(date: string, settings?: DailySettings): Promise<DailyNote>;
+  /**
+   * The vault's daily notes, newest first, `limit` per page. Optional like
+   * `dailyNote`. `settings` defaults to one note per day in `Daily/`.
+   */
+  listDailyNotes?(cursor?: string, limit?: number, settings?: DailySettings): Promise<DailyNotePage>;
+  /**
+   * The vault's object types from `.frostflake/types.json`; `types` is empty
+   * when the vault declares none. Optional: a host without objects leaves it
+   * out, and object creation is hidden.
+   */
+  objectTypes?(): Promise<ObjectTypes>;
+  /**
+   * Creates an object of `type` through the shared core: the note at the
+   * type's folder and file name, its properties, and the type's base.
+   * Throws `{code}`: unknown_type, exists, equivalent_exists, out_of_scope,
+   * missing_template, invalid_template, invalid_title, unsafe_path.
+   */
+  createObject?(request: CreateObjectRequest): Promise<ObjectReceipt>;
+  /**
+   * Creates one plain note through the shared core (the same planner and
+   * bytes as MCP `create_note`): the vault profile's Note type places it,
+   * or `templatePath` renders that vault template instead, with `body`
+   * appended after it. Throws `{kind: "failed", code}`: exists,
+   * equivalent_exists, invalid_title, unsafe_path, template_missing,
+   * template_folder_missing, read_only.
+   */
+  createNote?(request: CreateNoteRequest): Promise<NoteReceipt>;
+  /**
+   * Imports one external file's exact bytes into the vault (any file type):
+   * the core picks the folder (an explicit `folder`, else the vault's
+   * Obsidian `attachmentFolderPath`, else `Attachments/`) and a unique name
+   * (`name 1.ext`, never overwriting), and returns the vault path with the
+   * text to insert (`![[...]]` for images and embeddable types, otherwise a
+   * vault link). Throws `{kind: "failed", code}`: invalid_attachment_name,
+   * too_large, read_only.
+   */
+  importAttachment?(request: ImportAttachmentRequest): Promise<ImportedAttachment>;
+  /**
+   * Imports files given by absolute system paths (desktop drag and drop):
+   * each file's bytes are read natively, never following a symbolic link,
+   * and imported as `importAttachment` does. The returned embeds are in
+   * request order. Optional: a host without system paths leaves it out.
+   * Throws `{kind: "failed", code}`: invalid_attachment_name, too_large,
+   * read_only.
+   */
+  importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
+  /**
+   * The raw `.frostflake/types.json` and its revision; both null when the
+   * vault has none. Optional, with `saveObjectTypes`: a host without them
+   * shows the types read-only.
+   */
+  objectTypesFile?(): Promise<ObjectTypesFile>;
+  /**
+   * Validates `source` with the shared core (the same rules `objectTypes`
+   * reads with) and writes it as `.frostflake/types.json` through the shared
+   * write path, only if the file is still at `revision` (null: the file must
+   * not exist). Invalid source writes nothing and throws `{kind: "failed",
+   * code}` with `invalid_json`, `unsupported_version`, or `invalid_type`; a
+   * changed file throws `{kind: "conflict"}`; a read-only vault throws
+   * `read_only`.
+   */
+  saveObjectTypes?(source: string, revision: string | null): Promise<{ revision: string }>;
+  /**
+   * The pinned notes from `.frostflake/pinned.json`, in order, each marked
+   * missing when the note is gone. A missing file lists none. Optional: a
+   * host without pins leaves it out, and the sidebar Pinned section is
+   * hidden.
+   */
+  listPinned?(): Promise<PinnedEntry[]>;
+  /**
+   * Pins `path` (at `position`, appended by default), requiring the note to
+   * exist. Validated and written by the shared core, revision-checked like
+   * `saveObjectTypes`: a duplicate throws `already_pinned`, a missing note
+   * `not_found`, a changed pin file `{kind: "conflict"}`, and a read-only
+   * vault `read_only`. Returns the list afterwards.
+   */
+  pin?(path: string, position?: number): Promise<PinnedEntry[]>;
+  /** Unpins `path`; a path that is not pinned throws `not_pinned`. Returns the list afterwards. */
+  unpin?(path: string): Promise<PinnedEntry[]>;
+  /** Moves `path` to `toIndex` (0-based) in the pin list. Returns the list afterwards. */
+  movePinned?(path: string, toIndex: number): Promise<PinnedEntry[]>;
+  /** The note graph: the whole vault, or the notes within `depth` links of `center`. */
+  graph(center: string | null, depth: number): Promise<GraphData>;
+  /** Notes similar to `path`, best first, when the host has an embedding index. */
+  similar?(path: string, limit: number): Promise<{ path: string; score: number }[]>;
+  /**
+   * The top similar-note pairs in the vault (TF-IDF cosine at least 0.30,
+   * each pair once, best first), for the graph's similar-note edges.
+   * Optional bounds: neighbours per note (default 5) and pairs in total
+   * (default 2000), capped by the core.
+   */
+  similarPairs?(perNote?: number, maxPairs?: number): Promise<SimilarPair[]>;
+  /**
+   * Evaluates a base over the notes this app may read: the `.base` file at
+   * `base`, or the automatic base (all notes, then one view per type) when null.
+   */
+  queryBase(base: string | null, view: number): Promise<BaseResult>;
+  /** A sheet's grid, parsed by the shared core. */
+  sheet(source: string): Promise<SheetGrid>;
+  /**
+   * The byte patch that sets one cell (quoting as needed, every other byte
+   * kept), or null when nothing changes. Throws `{message}`.
+   */
+  planCellEdit(source: string, row: number, column: number, value: string): Promise<Patch | null>;
+  /**
+   * The byte patch that sets one cell of the Markdown table unit at
+   * `unit.start..unit.end` (row 0 is the header; pipes escaped, padding
+   * kept), or null when nothing changes. Throws `{message}`.
+   */
+  planTableCellEdit(
+    source: string, unit: { start: number; end: number }, row: number, column: number, value: string,
+  ): Promise<Patch | null>;
+  /**
+   * The byte patch for one structural edit of the Markdown table unit at
+   * `unit.start..unit.end` (insert/delete/move row or column, sort by a
+   * column, or set one cell), planned by the shared core: padding, the
+   * alignment row, line endings, and every byte outside the table are
+   * kept, and a formula comment moves with its cell. Or null when
+   * nothing changes. Throws `{message}`.
+   */
+  planTableEdit(source: string, unit: { start: number; end: number }, edit: TableEdit): Promise<Patch | null>;
+  /**
+   * The byte patches that bring the formula cells of the Markdown table
+   * unit at `unit.start..unit.end` up to date (empty when every value is
+   * current), planned by the shared core; the caller writes them covering
+   * the range with `editNote` at the note's revision. Throws `{message}`.
+   */
+  recalculateTable(source: string, unit: { start: number; end: number }): Promise<Patch[]>;
+  /**
+   * The patch that moves, resizes, or retexts one canvas card, changing
+   * only those values in the file, or null when nothing changes. Throws
+   * `{message}`.
+   */
+  planCanvasEdit(source: string, edit: CanvasCardEdit): Promise<Patch | null>;
+  /** Reads the drawing at `path` from `source` (the core unpacks `.excalidraw.md` and `.excalidraw`). Throws {kind:"failed", code, message}: not_a_drawing, missing_drawing, decompress_failed, invalid_json, invalid_scene. */
+  readDrawing(path: string, source: string): Promise<DrawingData>;
+  /** The one patch that saves `scene` (JSON text) into the drawing, touching only its text-element and drawing parts, or null when nothing changes. Throws like readDrawing. */
+  planDrawingSave(path: string, source: string, scene: string): Promise<Patch | null>;
+  /** Creates a new, blank drawing at `path` through the shared write path. Optional: hosts without writes leave it out. Throws {kind:"failed", code:"exists"} when the path is taken, read_only without writes. */
+  createDrawing?(path: string): Promise<Snapshot>;
+  /**
+   * The one patch that applies `changes` in order (each sees the ones
+   * before it): card edits, moves (a group with what lies inside it), and
+   * nodes and edges added or removed in the file's own layout; null when
+   * nothing changes. Throws `{message}`; the first failing change plans
+   * nothing.
+   */
+  planCanvasChanges(source: string, changes: CanvasChange[]): Promise<Patch | null>;
+  /** The mermaid diagrams of `source` as typed models. Optional: a host without them leaves it out. */
+  mermaidModel?(source: string, index?: number): Promise<MermaidModelResult>;
+  /** Patches (note coordinates) for one mermaid edit; the caller writes them at the note revision. Optional like mermaidModel. Throws {message}. */
+  planMermaidEdit?(source: string, index: number, operations: MermaidOperation[]): Promise<{ changed: boolean; patches: Patch[] }>;
+  /**
+   * Where a wikilink in the note at `source` leads, as Obsidian resolves it
+   * (by name, preferring the note's folder, then the shortest path), or null
+   * when no file matches. `target` is the link as written: `Note`,
+   * `Folder/Note`, `Note#Heading`, `Note#^block`, or `#Heading`.
+   */
+  resolveLink(source: string, target: string): Promise<LinkTarget | null>;
+  /** Conflict copies that sync or the mesh left beside notes, found by name. */
+  listConflicts(): Promise<ConflictCopy[]>;
+  /** A conflict copy and its note, read and, when both are text, compared line by line by the shared core. */
+  compareConflict(copy: string): Promise<ConflictComparison>;
+  /**
+   * Keeps the note (`note`), takes the copy's version into it (`copy`, with
+   * the note's revision), or restores a copy whose note is gone as the note
+   * (`restore`). The version not kept goes to `Conflicts/Resolved/`, a
+   * visible folder that syncs, so nothing is lost. Revision checked: throws
+   * `{kind: "conflict"}` when the note or the copy changed.
+   */
+  resolveConflict(copy: string, copyRevision: string, keep: "note" | "copy" | "restore", noteRevision?: string):
+    Promise<{ resolved_to?: string; note_revision: string }>;
+  /** How the file opens, classified by the shared core (extension and magic bytes). */
+  fileKind(path: string): Promise<FileKind>;
+  /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */
+  attachmentUrl(path: string, mime: string): Promise<AttachmentUrl>;
+  /** For an image the webview could not decode: a PNG converted natively, or null when the host cannot convert. */
+  convertImage(path: string): Promise<AttachmentUrl | null>;
+  /** A text file's content, read-only (at most 2 MiB). Throws {kind:"failed", code: "too_large" | "not_text"}. */
+  readText(path: string): Promise<string>;
+  /**
+   * Writes a vault config file under `.frostflake/` exactly as given,
+   * checking the revision read here; a missing file is created on the first
+   * change. Throws `{kind:"failed", code:"invalid_config_path" | "conflict" | "read_only"}`.
+   */
+  writeConfig(path: string, text: string): Promise<void>;
+  /** Desktop: the system's default app ("opened"); Android: an ACTION_VIEW intent ("opened"); browser: a download ("downloaded"). */
+  openExternal(path: string): Promise<"opened" | "downloaded">;
+  /** The label of the openExternal button: "Open with default app" (desktop), "Open with another app" (Android), "Download" (browser). */
+  readonly openExternalLabel: string;
+  /** Opens an http(s) address outside the app: desktop and Android the system browser, web a new tab. Rejects other schemes with {kind:"failed", code:"bad_url"}. */
+  openUrl(url: string): Promise<void>;
+  /** Whether a file can also open in a new browser tab (browser only, for PDFs and audio or video). */
+  readonly canOpenInTab: boolean;
+  /** Desktop only: shows the file in the system file manager; null when the host has none. */
+  revealInFolder: ((path: string) => Promise<void>) | null;
+}
+
+/** A conflict copy and the note it belongs to. */
+/**
+ * A conflict copy and its note. `moved_to`, when the note is gone, names the
+ * one file that looks like it now (renamed or moved), so restoring the copy
+ * would duplicate it.
+ */
+export type ConflictCopy = {
+  copy: string; note: string; note_exists: boolean; copy_revision?: string; note_revision?: string; moved_to?: string;
+};
+
+/** One line of a comparison: in both versions, only in the note, or only in the copy. */
+export type ComparedLine = { side: "same" | "note" | "copy"; text: string };
+
+/**
+ * A copy beside its note. `text` is false when either is not UTF-8 text
+ * (an image, a PDF); `lines` is null then, or when the files are too long.
+ * `unrelated` is true when the note now at the path shares almost no text
+ * with the copy, so it may be a different note: the copy is not used then.
+ */
+export type ConflictComparison = {
+  copy_revision: string; note_revision: string | null; text: boolean; lines: ComparedLine[] | null; unrelated?: boolean;
+};
+
+/** Where a link leads: a vault path and, optionally, a heading or block in it. */
+export type LinkTarget = { path: string; heading?: string; block?: string };
+
+/** One mermaid fence as the shared core reports it (see docs/mermaid-editor.md). */
+export type MermaidFence = {
+  index: number;
+  language: string;
+  kind: "flowchart" | "sequence" | "state" | "class" | "other" | "unknown";
+  body_start_byte: number;
+  body_end_byte: number;
+  model: MermaidModel;
+};
+
+/** The typed model of one diagram; flowchart and sequence fields are present per kind. */
+export type MermaidModel = {
+  kind: string;
+  direction?: string | null;
+  nodes?: { id: string; label: string | null; shape: string; line: number; subgraph: string | null }[];
+  edges?: { from: string; to: string; label: string | null; arrow: string; line: number; index: number; segment: number }[];
+  subgraphs?: { id: string; label: string | null; line: number; parent: string | null; direction: string | null }[];
+  class_defs?: { name: string; line: number }[];
+  styles?: { line: number; text: string }[];
+  link_styles?: { line: number; text: string }[];
+  participants?: { id: string; alias: string | null; kind: string; line: number; implicit?: boolean }[];
+  messages?: { from: string; to: string; arrow: string; text: string; line: number; index: number; activate: boolean; deactivate: boolean }[];
+  notes?: { position: string; participants: string[]; text: string; line: number; index: number }[];
+  activations?: { participant: string; line: number; kind: string }[];
+  blocks?: { kind: string; label: string; line: number; index: number }[];
+  states?: { id: string; description: string | null; kind: string; composite: boolean; parent: string | null; direction: string | null; line: number }[];
+  transitions?: { from: string; to: string; label: string | null; line: number; index: number }[];
+  classes?: { name: string; annotation: string | null; generic: string | null; label: string | null; namespace: string | null; line: number; members: MermaidMember[] }[];
+  relationships?: { from: string; to: string; arrow: string; left_cardinality: string | null; right_cardinality: string | null; label: string | null; line: number; index: number }[];
+  namespaces?: { name: string; label: string | null; line: number; parent: string | null }[];
+};
+
+/** One class member as the shared core reports it (see docs/mermaid-editor.md). */
+export type MermaidMember = {
+  text: string;
+  visibility: string | null;
+  type: string | null;
+  name: string;
+  kind: string;
+  return_type: string | null;
+  classifier: string | null;
+  line: number | null;
+};
+
+/** The result of reading a note's mermaid diagrams. */
+export type MermaidModelResult = { fences: MermaidFence[] };
+
+/** One operation of a mermaid edit, applied in order (see docs/mermaid-editor.md). */
+export type MermaidOperation =
+  | { op: "add_node"; id?: string; label: string; shape?: string; subgraph?: string }
+  | { op: "rename_node"; id: string; new_id: string }
+  | { op: "relabel_node"; id: string; label: string }
+  | { op: "reshape_node"; id: string; shape: string }
+  | { op: "delete_node"; id: string }
+  | { op: "add_edge"; from: string; to: string; label?: string; arrow?: string }
+  | { op: "relabel_edge"; from?: string; to?: string; index?: number; label?: string | null }
+  | { op: "retype_edge"; from?: string; to?: string; index?: number; arrow: string }
+  | { op: "delete_edge"; from?: string; to?: string; index?: number }
+  | { op: "set_direction"; direction: string; subgraph?: string }
+  | { op: "add_to_subgraph"; id: string; subgraph: string }
+  | { op: "remove_from_subgraph"; id: string }
+  | { op: "create_subgraph"; id?: string; label: string; parent?: string }
+  | { op: "delete_subgraph"; id: string }
+  | { op: "add_participant"; id?: string; alias?: string }
+  | { op: "add_actor"; id?: string; alias?: string }
+  | { op: "rename_participant"; id: string; alias?: string; new_id?: string }
+  | { op: "reorder_participant"; id: string; to_index: number }
+  | { op: "delete_participant"; id: string }
+  | { op: "add_message"; from: string; to: string; arrow?: string; text?: string }
+  | { op: "edit_message"; index: number; text?: string; arrow?: string; from?: string; to?: string }
+  | { op: "delete_message"; index: number }
+  | { op: "move_message"; index: number; to_index: number }
+  | { op: "add_note"; position: string; participant?: string; participants?: string[]; text: string }
+  | { op: "edit_note"; index: number; text: string }
+  | { op: "delete_note"; index: number }
+  | { op: "add_activation"; participant: string }
+  | { op: "delete_activation"; participant: string }
+  | { op: "add_block"; kind: string; label?: string; after_index?: number }
+  | { op: "edit_block"; index: number; label?: string }
+  | { op: "delete_block"; index: number }
+  | { op: "add_state"; id?: string; description?: string; composite?: string; kind?: string }
+  | { op: "rename_state"; id: string; new_id: string }
+  | { op: "relabel_state"; id: string; description?: string | null }
+  | { op: "delete_state"; id: string }
+  | { op: "add_transition"; from: string; to: string; label?: string }
+  | { op: "relabel_transition"; from?: string; to?: string; index?: number; label?: string | null }
+  | { op: "delete_transition"; from?: string; to?: string; index?: number }
+  | { op: "move_state"; id: string; composite?: string | null }
+  | { op: "add_class"; name?: string; annotation?: string; namespace?: string }
+  | { op: "rename_class"; name: string; new_name: string }
+  | { op: "delete_class"; name: string }
+  | { op: "add_member"; class: string; member: string }
+  | { op: "edit_member"; class: string; index: number; member: string }
+  | { op: "delete_member"; class: string; index: number }
+  | { op: "add_relationship"; from: string; to: string; arrow?: string; left_cardinality?: string; right_cardinality?: string; label?: string }
+  | { op: "relabel_relationship"; from?: string; to?: string; index?: number; label?: string | null }
+  | { op: "retype_relationship"; from?: string; to?: string; index?: number; arrow: string }
+  | { op: "delete_relationship"; from?: string; to?: string; index?: number };
+
+/** A canvas color: a preset "1" to "6" or a hex color like "#FF0000". */
+export type CanvasColor = string;
+
+/** What to change on one canvas card; leave out what stays. `color: null` removes the color. */
+export type CanvasCardEdit = {
+  id: string; x?: number; y?: number; width?: number; height?: number; text?: string; color?: CanvasColor | null;
+};
+
+/** A node to add to a canvas, in JSON Canvas form; the caller chooses the id. */
+export type CanvasNewNode = {
+  id: string; x: number; y: number; width: number; height: number; color?: CanvasColor;
+} & (
+  | { type: "text"; text: string }
+  | { type: "file"; file: string; subpath?: string }
+  | { type: "link"; url: string }
+  | { type: "group"; label?: string }
+);
+
+/** An edge to add between two nodes, in JSON Canvas form; the caller chooses the id. */
+export type CanvasNewEdge = {
+  id: string; fromNode: string; toNode: string;
+  fromSide?: "top" | "right" | "bottom" | "left"; toSide?: "top" | "right" | "bottom" | "left";
+  fromEnd?: "none" | "arrow"; toEnd?: "none" | "arrow"; label?: string; color?: CanvasColor;
+};
+
+/** One change of a canvas change list, applied in order. */
+export type CanvasChange =
+  | ({ op: "edit" } & CanvasCardEdit)
+  | { op: "move"; ids: string[]; dx: number; dy: number }
+  | { op: "add"; node: CanvasNewNode }
+  | { op: "remove"; id: string }
+  | { op: "connect"; edge: CanvasNewEdge }
+  | { op: "disconnect"; id: string }
+  /** Sets a label or color; `null` removes it, and a missing field stays as it is. */
+  | { op: "edit_edge"; id: string; label?: string | null; color?: CanvasColor | null };
+
+export function errorMessage(error: unknown): string {
+  const result = error as CommandError | null;
+  if (result?.kind === "failed") {
+    if (result.code === "cursor_expired") return "The results have changed. Search again.";
+    if (result.code === "storage_full") {
+      return "The disk is full. Nothing was changed. Free some space and try again.";
+    }
+    if (result.code === "sync_failed") {
+      return "The change was saved but could not be confirmed on disk, so it may not survive a crash. "
+        + "Reopen the note to check it.";
+    }
+    if (result.code === "damaged_state") {
+      return "A saved recovery or batch file is damaged, so it was not used. Nothing was changed. "
+        + `Run pkm-mcp with --check for details. (${result.message})`;
+    }
+    return result.message;
+  }
+  if (error instanceof Error) return error.message;
+  return String(error);
+}

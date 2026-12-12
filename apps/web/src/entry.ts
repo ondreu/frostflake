@@ -1,0 +1,14 @@
+// The page's entry. `?mode=server` opens web server mode: the storage guard
+// goes in before any app module loads, so nothing the app or the shared UI
+// does can reach OPFS, IndexedDB, localStorage, or the Cache API. Every
+// other address opens the local-first app unchanged.
+
+import { installStorageGuard } from "./storage-guard.ts";
+
+if (new URLSearchParams(location.search).get("mode") === "server") {
+  const guard = installStorageGuard();
+  Object.assign(window, { frostflakeStorageGuard: guard });
+  await import("./server-main.tsx");
+} else {
+  await import("./main.tsx");
+}

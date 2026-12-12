@@ -1,0 +1,8 @@
+[
+  {"id": "tasks-1", "origin": "https://help.obsidian.md/syntax", "source": "- [-] Review\n", "covers": ["custom-task-states", "tasks"], "expect": [{"kind": "TaskMarker", "text": "[-]", "mode": "exact", "within": "ListItem"}]},
+  {"id": "tasks-2", "origin": "https://help.obsidian.md/syntax", "source": "- [/] Review\n", "covers": ["custom-task-states", "tasks"], "expect": [{"kind": "TaskMarker", "text": "[/]", "mode": "exact", "within": "ListItem"}]},
+  {"id": "tasks-3", "origin": "https://help.obsidian.md/syntax", "source": "- [?] Review\n", "covers": ["custom-task-states", "tasks"], "expect": [{"kind": "TaskMarker", "text": "[?]", "mode": "exact", "within": "ListItem"}]},
+  {"id": "tasks-4", "origin": "https://help.obsidian.md/syntax", "source": "- [!] Review\n", "covers": ["custom-task-states", "tasks"], "expect": [{"kind": "TaskMarker", "text": "[!]", "mode": "exact", "within": "ListItem"}]},
+  {"id": "tasks-5", "origin": "https://help.obsidian.md/syntax", "source": "- [>] Review\n", "covers": ["custom-task-states", "tasks"], "expect": [{"kind": "TaskMarker", "text": "[>]", "mode": "exact", "within": "ListItem"}]},
+  {"id": "tasks-standard", "origin": "https://help.obsidian.md/syntax", "source": "- [ ] Open\n- [x] Done\n", "covers": ["tasks"], "expect": [{"kind": "TaskMarker", "text": "[ ]", "mode": "exact"}, {"kind": "TaskMarker", "text": "[x]", "mode": "exact"}]}
+]

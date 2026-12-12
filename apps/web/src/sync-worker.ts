@@ -1,0 +1,219 @@
+// The sync engine in a dedicated worker; see `workerRunner` in sync.ts.
+
+import type { Core } from "./core.ts";
+import { IndexedDbStore, OpfsStore } from "./storage.ts";
+import { IndexedDbSyncState, OpfsSyncState, localRunner, syncHost, type SyncLocation, type SyncRunner } from "./sync.ts";
+
+// Sync reads and writes exact bytes; it never edits through the core.
+const noCore: Core = {
+  dailyPath() {
+    throw new Error("the sync worker does not create notes");
+  },
+  dailyPlan() {
+    throw new Error("the sync worker does not create notes");
+  },
+  dailyDates() {
+    throw new Error("the sync worker does not list daily notes");
+  },
+  objectTypes() {
+    throw new Error("the sync worker does not create objects");
+  },
+  createObject() {
+    throw new Error("the sync worker does not create objects");
+  },
+  configPath() {
+    throw new Error("the sync worker does not write config files");
+  },
+  pinnedPlan() {
+    throw new Error("the sync worker does not pin notes");
+  },
+  detectConventions() {
+    throw new Error("the sync worker does not detect conventions");
+  },
+  seedPlan() {
+    throw new Error("the sync worker does not create notes");
+  },
+  comments() {
+    throw new Error("the sync worker does not read comments");
+  },
+  planCommentAdd() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planCommentEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planCommentRemove() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  revision() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  applyPatches() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planTransaction() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planBlock() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  newNote() {
+    throw new Error("the sync worker does not create notes");
+  },
+  planNote() {
+    throw new Error("the sync worker does not create notes");
+  },
+  noteTypes() {
+    throw new Error("the sync worker does not create notes");
+  },
+  presets() {
+    throw new Error("the sync worker does not create vaults");
+  },
+  blocks() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  syntax() {
+    throw new Error("the sync worker does not parse notes");
+  },
+  properties() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  search() {
+    throw new Error("the sync worker does not search notes");
+  },
+  queryBase() {
+    throw new Error("the sync worker does not evaluate bases");
+  },
+  fileKind() {
+    throw new Error("the sync worker does not open attachments");
+  },
+  planPropertyEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  listTasks() {
+    throw new Error("the sync worker does not read tasks");
+  },
+  taskFilter() {
+    throw new Error("the sync worker does not read tasks");
+  },
+  addTask() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planTaskEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  sheet() {
+    throw new Error("the sync worker does not edit sheets");
+  },
+  planCellEdit() {
+    throw new Error("the sync worker does not edit sheets");
+  },
+  graph() {
+    throw new Error("the sync worker does not build graphs");
+  },
+  similarPairs() {
+    throw new Error("the sync worker does not build similar pairs");
+  },
+  planTableCellEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planTableEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  recalculateTable() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  resolveLink() {
+    throw new Error("the sync worker does not follow links");
+  },
+  planMoveLinks() {
+    throw new Error("the sync worker does not move notes");
+  },
+  planBrokenLinks() {
+    throw new Error("the sync worker does not delete notes");
+  },
+  planCanvasEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  planCanvasChanges() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  mermaidModel() {
+    throw new Error("the sync worker does not read diagrams");
+  },
+  planMermaidEdit() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  drawingRead() {
+    throw new Error("the sync worker does not read drawings");
+  },
+  drawingSave() {
+    throw new Error("the sync worker does not edit notes");
+  },
+  drawingNew() {
+    throw new Error("the sync worker does not create notes");
+  },
+  conflicts() {
+    throw new Error("the sync worker does not list conflicts");
+  },
+  compare() {
+    throw new Error("the sync worker does not compare notes");
+  },
+  kinship() {
+    throw new Error("the sync worker does not compare notes");
+  },
+  movedNote() {
+    throw new Error("the sync worker does not list conflicts");
+  },
+  indexClear() {
+    throw new Error("the sync worker does not index notes");
+  },
+  indexUpsert() {
+    throw new Error("the sync worker does not index notes");
+  },
+  indexRemove() {
+    throw new Error("the sync worker does not index notes");
+  },
+  indexSearch() {
+    throw new Error("the sync worker does not search notes");
+  },
+};
+
+let runner: Promise<SyncRunner> | null = null;
+
+function open(location: SyncLocation): Promise<SyncRunner> {
+  runner ??= (async () => {
+    const vault = location.kind === "opfs"
+      ? await OpfsStore.open(noCore, location.vault)
+      : await IndexedDbStore.open(noCore, location.vault);
+    const state = location.kind === "opfs"
+      ? await OpfsSyncState.open(location.state)
+      : await IndexedDbSyncState.open(location.state);
+    return localRunner(syncHost(vault, state, location.maxFileBytes, location.secrets));
+  })();
+  return runner;
+}
+
+type Request =
+  | { id: number; location: SyncLocation; op: "round"; settingsJson: string; nowMs: number }
+  | { id: number; location: SyncLocation; op: "wait"; settingsJson: string; after: number; seconds: number }
+  | { id: number; location: SyncLocation; op: "rotate"; settingsJson: string; fresh: boolean };
+
+self.onmessage = async (event: MessageEvent<Request>) => {
+  const request = event.data;
+  try {
+    const sync = await open(request.location);
+    let value: unknown;
+    if (request.op === "round") {
+      value = await sync.round(request.settingsJson, request.nowMs);
+    } else if (request.op === "wait") {
+      value = await sync.wait(request.settingsJson, request.after, request.seconds);
+    } else {
+      if (!sync.rotate) throw new Error("this sync runner cannot rotate keys");
+      value = await sync.rotate(request.settingsJson, request.fresh);
+    }
+    self.postMessage({ id: request.id, value });
+  } catch (error) {
+    self.postMessage({ id: request.id, error: error instanceof Error ? error.message : String(error) });
+  }
+};

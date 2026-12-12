@@ -1,0 +1,61 @@
+[package]
+name = "frostflake-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+pkm-mesh = { path = "../crates/pkm-mesh" }
+pkm-mesh-native = { path = "../crates/pkm-mesh-native" }
+pkm-pairing = { path = "../crates/pkm-pairing" }
+pkm-sync = { path = "../crates/pkm-sync" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "sync_envelope"
+path = "fuzz_targets/sync_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sync_responses"
+path = "fuzz_targets/sync_responses.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recovery_kit"
+path = "fuzz_targets/recovery_kit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_frames"
+path = "fuzz_targets/mesh_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_roster"
+path = "fuzz_targets/mesh_roster.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "noise_framing"
+path = "fuzz_targets/noise_framing.rs"
+test = false
+doc = false
+bench = false

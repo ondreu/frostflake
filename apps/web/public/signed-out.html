@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Session ended – Frostflake</title>
+  </head>
+  <body>
+    <!-- Web server mode lands here after logout. The session origin serves
+         this page with Clear-Site-Data and Cache-Control: no-store (see
+         deploy/web/Caddyfile), so the browser drops anything the origin
+         holds, and it has no script that could restore the vault. -->
+    <main>
+      <p>Session ended. This tab no longer has your vault. You can close it.</p>
+    </main>
+  </body>
+</html>

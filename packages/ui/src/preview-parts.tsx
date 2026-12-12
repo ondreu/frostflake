@@ -1,0 +1,663 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { MermaidDiagram } from "./mermaid-view";
+import { ArtefactFrame } from "./artefact-view";
+import { BaseView } from "./bases";
+import { FullScreen } from "./fullscreen";
+import { AttachmentImage } from "./attachments";
+import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
+import type { FileKind, NoteHost, Unit } from "./host";
+import type { TableOp } from "./edit-map";
+import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
+import { fenceKind } from "./fence-info";
+import { sanitizeHtmlBlock } from "./sanitized-html";
+import { highlightedParts, highlightTokens, type HighlightToken } from "./highlight";
+import { MathSpan } from "./math";
+import { markdownImageEmbed, safeWebUrl, iframeEmbed } from "./web-embed-url";
+import { WebEmbed } from "./web-embed";
+import { DrawingEmbed } from "./drawing-embed";
+import { isDrawingPath } from "./drawing-model";
+
+/** The `found.mime` of a drawing embed (its file is not an image). */
+const DRAWING = "drawing";
+
+/** What the parts need from the note view. */
+export type PartsContext = {
+  host: NoteHost;
+  notePath: string;
+  settings: { relativeDates: boolean; loadRemote: boolean };
+  /** Follows a wikilink (Preview's `follow`). */
+  follow: (target: string) => void;
+  openPath: (path: string) => void;
+};
+
+/** Obsidian's `![alt|300](img.png)` and `![alt|300x200](img.png)` size suffix. */
+export function imageSizeFromAlt(alt: string): { alt: string; width?: number; height?: number } {
+  const parts = alt.split("|");
+  if (parts.length < 2) return { alt };
+  const last = parts[parts.length - 1].trim();
+  const size = /^(\d+)(?:x(\d+))?$/i.exec(last);
+  if (!size) return { alt };
+  return {
+    alt: parts.slice(0, -1).join("|"),
+    width: Number(size[1]),
+    ...(size[2] ? { height: Number(size[2]) } : {}),
+  };
+}
+
+type EmbedAnchor = { heading?: string; block?: string };
+
+/** Note embeds nested in note embeds stop at this depth, before a cycle repeats forever. */
+const EmbedDepth = createContext(0);
+const MAX_EMBED_DEPTH = 3;
+
+function inlineText(nodes: Inline[]): string {
+  return nodes.map((node) => {
+    if (node.t === "text" || node.t === "code") return node.text;
+    if ("children" in node) return inlineText(node.children);
+    return "";
+  }).join("");
+}
+
+const normalized = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** The units an embed shows: all of them, one block, or a heading and its section. */
+function embeddedUnits(units: Unit[], source: string, anchor: EmbedAnchor): Unit[] {
+  if (anchor.block) {
+    const escaped = anchor.block.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(`\\^${escaped}\\s*$`);
+    const at = units.findIndex((unit) => pattern.test(sliceBytes(source, unit.start, unit.end)));
+    return at < 0 ? [] : [units[at]];
+  }
+  if (!anchor.heading) return units;
+  const wanted = normalized(anchor.heading);
+  const at = units.findIndex((unit) => unit.kind === "heading" && normalized(inlineText(unit.inline)) === wanted);
+  if (at < 0) return [];
+  const level = units[at].level;
+  const section = [units[at]];
+  for (let index = at + 1; index < units.length; index += 1) {
+    if (units[index].kind === "heading" && units[index].level <= level) break;
+    section.push(units[index]);
+  }
+  return section;
+}
+
+/** A vault image's file, confirmed by the core: its MIME type, or "missing" when it is not an image. */
+function useImageFile(host: NoteHost, path: string | null): { mime: string } | "missing" | null {
+  const [state, setState] = useState<{ mime: string } | "missing" | null>(null);
+  useEffect(() => {
+    let live = true;
+    setState(null);
+    if (!path) {
+      setState("missing");
+      return;
+    }
+    host.fileKind(path).then((kind: FileKind) => {
+      if (live) setState(kind.kind === "image" ? { mime: kind.mime } : "missing");
+    }, () => {
+      if (live) setState("missing");
+    });
+    return () => { live = false; };
+  }, [host, path]);
+  return state;
+}
+
+/**
+ * A Markdown image: a vault image shown inline, a web page Obsidian embeds (YouTube, X) as a
+ * web embed, a remote image (shown only when remote content is on), or alt text.
+ */
+export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
+  host: NoteHost;
+  /** The note's path; relative image paths start here. */
+  from: string;
+  src: string;
+  alt: string;
+  open: (path: string) => void;
+  /** The "Load remote content" setting. */
+  loadRemote: boolean;
+}) {
+  const path = isRemoteSource(src) || hasScheme(src) ? null : imageSrcToVaultPath(from, src);
+  const image = useImageFile(host, path);
+  const embed = markdownImageEmbed(src, location.origin);
+  const size = imageSizeFromAlt(alt);
+  if (embed) {
+    return <WebEmbed embed={embed} load={loadRemote} openUrl={(url) => void host.openUrl(url)} />;
+  }
+  if (isRemoteSource(src)) {
+    const url = safeWebUrl(src, location.origin)?.href;
+    if (loadRemote && url) {
+      // Remote images load only when the setting is on; no referrer is sent to the site.
+      return <img src={url} alt={size.alt} width={size.width} height={size.height} referrerPolicy="no-referrer"
+        loading="lazy" className="att-markdown" data-remote-image="" />;
+    }
+    // Off: the link opens the address in a new tab, and the image is never fetched.
+    const href = safeHref(src);
+    const web = webHref(src);
+    return (
+      <span className="att-remote">
+        {size.alt}
+        {href && <>{" "}<a href={href} target="_blank" rel="noreferrer noopener"
+          onClick={web ? (event) => { event.preventDefault(); void host.openUrl(web); } : undefined}>{size.alt || href}</a></>}
+      </span>
+    );
+  }
+  if (hasScheme(src)) return <span className="link-local">{size.alt}</span>;
+  if (!path) return <span className="att-missing">{size.alt || src}</span>;
+  if (image === null) return <span className="att-pending">{size.alt}</span>;
+  if (image === "missing") return <span className="att-missing">{size.alt || path}</span>;
+  return <AttachmentImage host={host} path={path} mime={image.mime} alt={size.alt}
+    width={size.width} height={size.height} className="att-markdown" onActivate={() => open(path)} />;
+}
+
+/** The read-only units of an embedded note, drawn with the same inline parts as the note itself. */
+function EmbeddedBlocks({ units, source, ctx }: { units: Unit[]; source: string; ctx: PartsContext }) {
+  return <>{units.map((unit, index) => {
+    if (unit.kind === "bom" || unit.kind === "frontmatter" || unit.kind === "blank") return null;
+    if (unit.kind === "heading") {
+      const Tag = `h${Math.min(6, Math.max(1, unit.level))}` as "h1";
+      return <Tag key={index} className="embed-heading"><InlineView nodes={unit.inline} ctx={ctx} /></Tag>;
+    }
+    if (unit.kind === "fence" || unit.kind === "indented_code") {
+      return <pre key={index}><code>{sliceBytes(source, unit.start, unit.end)}</code></pre>;
+    }
+    if (unit.kind === "html") {
+      return <div key={index} className="u-html"
+        dangerouslySetInnerHTML={{ __html: sanitizeHtmlBlock(sliceBytes(source, unit.content_start, unit.content_end)) }} />;
+    }
+    return <p key={index} className="embed-line"><InlineView nodes={unit.inline} ctx={ctx} /></p>;
+  })}</>;
+}
+
+/** `![[Note]]`, `![[Note#Heading]]` and `![[Note#^block]]`: read-only content and an Open link. */
+export function NoteEmbed({ host, path, anchor, ctx }: {
+  host: NoteHost; path: string; anchor: EmbedAnchor; ctx: PartsContext;
+}) {
+  const depth = useContext(EmbedDepth);
+  const [note, setNote] = useState<{ source: string; units: Unit[] } | "missing" | null>(null);
+  useEffect(() => {
+    let live = true;
+    setNote(null);
+    host.readNote(path).then(async (snapshot) => {
+      const units = await host.blocks(snapshot.source);
+      if (live) setNote({ source: snapshot.source, units });
+    }, () => { if (live) setNote("missing"); });
+    return () => { live = false; };
+  }, [host, path]);
+  const open = <button type="button" className="embed-open" onClick={() => ctx.openPath(path)}>Open {path}</button>;
+  const depthReached = depth >= MAX_EMBED_DEPTH;
+  const shown = note && note !== "missing" ? embeddedUnits(note.units, note.source, anchor) : [];
+  const nested = useMemo(() => ({ ...ctx, notePath: path }), [ctx, path]);
+  return (
+    <article className="embed-note" data-embed-note="" data-embed-path={path} data-embed-depth={depth}
+      data-embed-heading={anchor.heading} data-embed-block={anchor.block}>
+      <header className="embed-head">{open}<span>{path}</span></header>
+      {depthReached ? <p className="diagram-note">Embedding depth limit reached.</p>
+        : note === null ? <p className="att-pending">Loading {path}…</p>
+          : note === "missing" ? <p className="att-missing">No file named “{path}” yet.</p>
+            : shown.length === 0 ? <p className="att-missing">Nothing found in {path}.</p>
+              : <div className="embed-body">
+                <EmbedDepth.Provider value={depth + 1}>
+                  <EmbeddedBlocks units={shown} source={note.source} ctx={nested} />
+                </EmbedDepth.Provider>
+              </div>}
+    </article>
+  );
+}
+
+/** A `.base` file embedded in a note: the core's own evaluation, read-only. */
+export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; ctx: PartsContext }) {
+  const [found, setFound] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    setFound(null);
+    host.readText(path).then(() => { if (live) setFound(true); }, () => { if (live) setFound(false); });
+    return () => { live = false; };
+  }, [host, path]);
+  return (
+    <article className="base-embed" data-base-embed="" data-base-path={path}>
+      <header className="embed-head">
+        <button type="button" className="embed-open" onClick={() => ctx.openPath(path)}>Open {path}</button>
+        <span>{path}</span>
+      </header>
+      {found === null ? <p className="att-pending">Loading {path}…</p>
+        : found === false ? <p className="att-missing">No file named “{path}” yet.</p>
+          : <BaseView host={host} target={{ base: path, view: 0 }} canWrite={false} refresh={0}
+            onOpen={ctx.openPath} onTarget={() => undefined} />}
+    </article>
+  );
+}
+
+type FoundEmbed =
+  | { path: string; mime: string }
+  | { path: string; kind: "note" | "base"; heading?: string; block?: string }
+  | "missing" | "other" | null;
+
+/** An embed (`![[target]]`): an image, drawing, note or base inline; anything else stays a link. */
+export function EmbedSpan({ host, from, target, label, width, height, follow, open }: {
+  host: NoteHost;
+  from: string;
+  target: string;
+  label: string;
+  width?: number;
+  height?: number;
+  follow: (target: string) => void;
+  open: (path: string) => void;
+}) {
+  const [found, setFound] = useState<FoundEmbed>(null);
+  useEffect(() => {
+    let live = true;
+    setFound(null);
+    host.resolveLink(from, target).then(async (link) => {
+      if (!live) return;
+      if (link && isDrawingPath(link.path)) return setFound({ path: link.path, mime: DRAWING });
+      if (!link && /\.excalidraw$/i.test(target)) {
+        // Obsidian links `![[Name.excalidraw]]` to `Name.excalidraw.md`.
+        const drawing = await host.resolveLink(from, `${target}.md`).catch(() => null);
+        if (live) setFound(drawing && isDrawingPath(drawing.path) ? { path: drawing.path, mime: DRAWING } : "missing");
+        return;
+      }
+      if (!link) {
+        // A bare `.base` name does not get an implicit `.md` from the link
+        // resolver; look for the base in the note's folder as Obsidian does.
+        if (/\.base$/i.test(target)) {
+          const folder = from.split("/").slice(0, -1).join("/");
+          for (const candidate of [target, folder && `${folder}/${target}`]) {
+            const exists = await host.readText(candidate).then(() => true, () => false);
+            if (exists) {
+              if (live) setFound({ path: candidate, kind: "base" });
+              return;
+            }
+          }
+        }
+        // A bare image name gets the same folder preference as a base.
+        if (!link && /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(target)) {
+          const folder = from.split("/").slice(0, -1).join("/");
+          for (const candidate of [target, folder && `${folder}/${target}`]) {
+            const kind = await host.fileKind(candidate).catch(() => null);
+            if (kind?.kind === "image") {
+              if (live) setFound({ path: candidate, mime: kind.mime });
+              return;
+            }
+          }
+        }
+        setFound("missing");
+        return;
+      }
+      if (/\.base$/i.test(link.path)) {
+        setFound({ path: link.path, kind: "base" });
+        return;
+      }
+      if (/\.md$/i.test(link.path)) {
+        setFound({ path: link.path, kind: "note", heading: link.heading, block: link.block });
+        return;
+      }
+      if (!isImageName(link.path)) {
+        setFound("other");
+        return;
+      }
+      const kind = await host.fileKind(link.path).catch(() => null);
+      if (live) setFound(kind?.kind === "image" ? { path: link.path, mime: kind.mime } : "other");
+    }, () => {
+      if (live) setFound("missing");
+    });
+    return () => { live = false; };
+  }, [host, from, target]);
+  if (found !== null && typeof found === "object" && "kind" in found
+    && (found.kind === "note" || found.kind === "base")) {
+    const ctx: PartsContext = {
+      host, notePath: from,
+      settings: { relativeDates: false, loadRemote: false },
+      follow, openPath: open,
+    };
+    return found.kind === "note"
+      ? <NoteEmbed host={host} path={found.path} anchor={{ heading: found.heading, block: found.block }} ctx={ctx} />
+      : <BaseEmbed host={host} path={found.path} ctx={ctx} />;
+  }
+  if (found !== null && typeof found === "object" && "mime" in found && found.mime === DRAWING) {
+    return <DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} />;
+  }
+  if (found === null) return <span className="att-pending">{label}</span>;
+  if (found === "missing") return <span className="att-missing">{target}</span>;
+  if (found === "other") {
+    return <>!<button type="button" className="wikilink" title={target} onClick={() => follow(target)}>{label}</button></>;
+  }
+  if (!("mime" in found)) return <span className="att-missing">{target}</span>;
+  return <AttachmentImage host={host} path={found.path} mime={found.mime} alt={label} width={width} height={height}
+    className="att-embed" onActivate={() => open(found.path)} />;
+}
+
+/**
+ * A Markdown table's Full screen view: a scrollable grid with a sticky header
+ * row, styled like the CSV grid (`sheet.tsx`). READ-ONLY for now: cells are
+ * not editable here. Editing waits for the syntax tree, which will give each
+ * cell's exact range for a cell patch.
+ */
+export function FullScreenTable({ head, rows, align, render, tools }: {
+  head: Cell[];
+  rows: Cell[][];
+  align: ("center" | "right" | undefined)[];
+  render: (cell: Cell) => ReactNode;
+  /** Buttons shown before "Full screen" (table structure edits). */
+  tools?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <div className="table-tools">
+        {tools}
+        <button type="button" className="secondary" onClick={() => setOpen(true)}>Full screen</button>
+      </div>
+      {open && (
+        <FullScreen title="Table" onClose={() => setOpen(false)}>
+          <div className="base-scroll fullscreen-table">
+            <table className="base-grid" role="grid" aria-label="Table" aria-readonly="true">
+              <thead>
+                <tr>{head.map((cell, i) => <th key={i} scope="col" style={{ textAlign: align[i] }}>{render(cell)}</th>)}</tr>
+              </thead>
+              <tbody>
+                {rows.map((row, r) => (
+                  <tr key={r}>
+                    {head.map((_, i) => <td key={i} style={{ textAlign: align[i] }}>{render(row[i] ?? "")}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </FullScreen>
+      )}
+    </>
+  );
+}
+
+/** #26: a reference links down to its definition; the definition links back. */
+function FootnoteRef({ id, label }: { id: string; label: string }): ReactNode {
+  return (
+    <sup className="footnote-ref" data-footnote-ref={id}>
+      <a href={`#fn-${id}`} aria-label={`Footnote ${label}`}
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById(`fn-${id}`)?.scrollIntoView();
+        }}>{label}</a>
+    </sup>
+  );
+}
+
+function FootnoteDef({ id, body }: { id: string; body: string }): ReactNode {
+  return (
+    <div className="footnote-def" id={`fn-${id}`}>
+      <span className="footnote-label">[^{id}]:</span> {body}{" "}
+      <a href={`#fnref-${id}`} className="footnote-backref" aria-label="Back to the footnote reference"
+        onClick={(event) => {
+          event.preventDefault();
+          const escaped = typeof CSS !== "undefined" ? CSS.escape(id) : id;
+          document.querySelector(`[data-footnote-ref="${escaped}"]`)?.scrollIntoView();
+        }}>↩</a>
+    </div>
+  );
+}
+
+/** #18: highlighted code, loaded lazily; the source text is never changed. */
+function CodeBlock({ code, info }: { code: string; info: string }): ReactNode {
+  const lang = (info.split(/\s+/)[0] ?? "").replace(/^\./, "");
+  const [tokens, setTokens] = useState<HighlightToken[]>([]);
+  useEffect(() => {
+    let live = true;
+    setTokens([]);
+    void highlightTokens(code, lang).then((next) => { if (live) setTokens(next); });
+    return () => { live = false; };
+  }, [code, lang]);
+  const parts = highlightedParts(code, tokens);
+  return (
+    <figure className="u-code">
+      {info && <figcaption>{info}</figcaption>}
+      <pre><code>{parts.map((part, i) => part.className
+        ? <span key={i} className={part.className}>{part.text}</span>
+        : part.text)}</code></pre>
+    </figure>
+  );
+}
+
+/** One inline atom (wikilink, embed, image, tag, field, br) exactly as InlineView renders it. */
+export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext }): ReactNode {
+  switch (node.t) {
+    case "br": return <br />;
+    // A %%…%% comment (the %%>%% range marker included) is hidden in
+    // reading mode: it renders nothing, so neither its text nor its
+    // markers reach the reader. The note bytes are untouched.
+    case "comment": return null;
+    case "field": {
+      const date = ctx.settings.relativeDates ? dateLink(node.value) : null;
+      return (
+        <span className="u-field" title={date ?? undefined}>
+          <b>{node.key}</b> {date ? relativeDate(date, new Date()) : node.value}
+        </span>
+      );
+    }
+    case "tag": return <span className="u-tag">#{node.tag}</span>;
+    case "wikilink": {
+      const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
+      return (
+        <button type="button" className={date ? "wikilink date" : "wikilink"} title={node.target}
+          onClick={() => void ctx.follow(node.target)}>
+          {date ? relativeDate(date, new Date()) : node.label}
+        </button>
+      );
+    }
+    case "embed": return (
+      <EmbedSpan host={ctx.host} from={ctx.notePath} target={node.target} label={node.label}
+        width={node.width} height={node.height} follow={ctx.follow}
+        open={ctx.openPath} />
+    );
+    case "image": return (
+      <MarkdownImage host={ctx.host} from={ctx.notePath} src={node.src} alt={node.alt}
+        open={ctx.openPath} loadRemote={ctx.settings.loadRemote} />
+    );
+    case "footnote": return <FootnoteRef id={node.id} label={node.label || node.id} />;
+    case "math": return <MathSpan tex={node.tex} display={node.display} />;
+    default: return null;
+  }
+}
+
+/** Inline nodes as React elements (today's renderInline). */
+export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext }): ReactNode {
+  return nodes.map((node, index) => {
+    switch (node.t) {
+      case "text": return node.text;
+      case "code": return <code key={index}>{node.text}</code>;
+      case "strong": return <strong key={index}><InlineView nodes={node.children} ctx={ctx} /></strong>;
+      case "em": return <em key={index}><InlineView nodes={node.children} ctx={ctx} /></em>;
+      case "del": return <del key={index}><InlineView nodes={node.children} ctx={ctx} /></del>;
+      case "mark": return <mark key={index}><InlineView nodes={node.children} ctx={ctx} /></mark>;
+      case "link": {
+        const href = safeHref(node.href);
+        const web = webHref(node.href);
+        return href
+          ? <a key={index} href={href} target="_blank" rel="noreferrer noopener"
+              onClick={web ? (event) => { event.preventDefault(); void ctx.host.openUrl(web); } : undefined}>
+              <InlineView nodes={node.children} ctx={ctx} /></a>
+          : <span key={index} className="link-local" title={node.href}><InlineView nodes={node.children} ctx={ctx} /></span>;
+      }
+      case "br":
+      case "comment":
+      case "field":
+      case "tag":
+      case "wikilink":
+      case "embed":
+      case "image":
+      case "footnote":
+      case "math":
+        return <InlineAtomView key={index} node={node} ctx={ctx} />;
+    }
+  });
+}
+
+
+/**
+ * A Markdown table with in-place cell editing (today's `tableCell` logic and the `table` case of `body()`,
+ * including FullScreenTable). The cell being edited is local state of this component.
+ * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
+ */
+export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure }: {
+  unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
+  onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
+  /** Table structure edits (add or remove a row or column); shown only when given. */
+  onStructure?: (unit: Unit, op: TableOp) => void;
+}): ReactNode {
+  /** A table cell being edited in place: its table unit's start, row (0 is the header), and column. */
+  const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
+  const cellOpen = useRef(false);
+  const setCell = (next: typeof cell) => {
+    cellOpen.current = next !== null;
+    setCellState(next);
+  };
+
+  /** A table cell: shown formatted, edited in place on click, Enter, or F2. */
+  function tableCell(unit: Unit, row: number, column: number, cellData: Cell, width: number, align?: "center" | "right") {
+    const raw = text(cellData.start, cellData.end);
+    const Tag = row === 0 ? "th" : "td";
+    const editing = cell?.start === unit.start && cell.row === row && cell.column === column;
+    const editableCell = canWrite && column < width;
+    const name = `Row ${row === 0 ? "header" : row}, column ${column + 1}`;
+    if (editing) {
+      const next = (draft: string, step: number) => {
+        setCell(null);
+        void onCellEdit(unit, row, column, draft);
+        if (step) {
+          const index = row * width + column + step;
+          if (index >= 0) setCell({ start: unit.start, row: Math.floor(index / width), column: index % width, draft: "" });
+        }
+      };
+      return (
+        <Tag key={column} style={{ textAlign: align }}>
+          <input className="cell-input" aria-label={name} autoFocus defaultValue={raw}
+            onBlur={(event) => { if (cellOpen.current) next(event.currentTarget.value, 0); }}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === "Escape") { event.preventDefault(); setCell(null); }
+              if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.value, 0); }
+              if (event.key === "Tab") { event.preventDefault(); next(event.currentTarget.value, event.shiftKey ? -1 : 1); }
+            }} />
+        </Tag>
+      );
+    }
+    return (
+      <Tag key={column} style={{ textAlign: align }} data-cell={`${row}:${column}`}
+        tabIndex={editableCell ? 0 : undefined} aria-label={editableCell ? `Edit ${name}` : undefined}
+        onClick={editableCell ? (event) => {
+          if ((event.target as HTMLElement).closest("a, button")) return;
+          event.stopPropagation();
+          setCell({ start: unit.start, row, column, draft: raw });
+        } : undefined}
+        onKeyDown={editableCell ? (event) => {
+          if (event.key !== "Enter" && event.key !== "F2") return;
+          event.preventDefault();
+          event.stopPropagation();
+          setCell({ start: unit.start, row, column, draft: raw });
+        } : undefined}>
+        <InlineView nodes={cellData.inline} ctx={ctx} />
+      </Tag>
+    );
+  }
+
+  const rows = unit.cells;
+  const head = rows[0] ?? [];
+  const align = unit.aligns.map((value) =>
+    value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
+  const bodyRows = rows.length - 1;
+  const tools = canWrite && onStructure ? (
+    <>
+      <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "addRow" })}>Add row</button>
+      <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "addColumn" })}>Add column</button>
+      {bodyRows > 0 && (
+        <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "removeRow", row: rows.length - 1 })}>
+          Remove row
+        </button>
+      )}
+      {head.length > 1 && (
+        <button type="button" className="secondary"
+          onClick={() => onStructure(unit, { kind: "removeColumn", column: head.length - 1 })}>
+          Remove column
+        </button>
+      )}
+    </>
+  ) : undefined;
+  return (
+    <>
+      <div className="u-table">
+        <table>
+          <thead><tr>{head.map((cell, i) => tableCell(unit, 0, i, cell, head.length, align[i]))}</tr></thead>
+          <tbody>
+            {rows.slice(1).map((row, r) => (
+              <tr key={r}>{row.map((cell, i) => tableCell(unit, r + 1, i, cell, head.length, align[i]))}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <FullScreenTable head={head} rows={rows.slice(1)} align={align} tools={tools}
+        render={(cell) => <InlineView nodes={cell.inline} ctx={ctx} />} />
+    </>
+  );
+}
+
+/**
+ * The read-only body of a non-text unit: `fence` (Mermaid, artefact, or a code figure), `indented_code`,
+ * `html` (web embed, refused embed note, or raw), `reference`, `rule`. Null for other kinds.
+ * `content` is the visible text of `content_start..content_end` (today: visible(text(...))).
+ */
+export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string; ctx: PartsContext }): ReactNode {
+  switch (unit.kind) {
+    case "fence": {
+      const lines = content.split("\n");
+      const info = lines[0].replace(/^\s*(`{3,}|~{3,})/, "").trim();
+      const closed = lines.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]);
+      const code = lines.slice(1, closed ? -1 : undefined).join("\n");
+      const kind = fenceKind(info);
+      if (kind === "mermaid") return <MermaidDiagram code={code} id={String(unit.start)} />;
+      if (kind === "artifact") return <ArtefactFrame html={code} id={String(unit.start)} />;
+      if (kind === "base") {
+        const path = code.trim().split("\n")[0]?.trim() ?? "";
+        return path
+          ? <BaseEmbed host={ctx.host} path={path} ctx={ctx} />
+          : <figure className="u-code"><figcaption>base</figcaption>
+            <p className="diagram-note">Name a .base file inside the fence.</p></figure>;
+      }
+      return <CodeBlock code={code} info={info} />;
+    }
+    case "indented_code":
+      return <CodeBlock code={content.replace(/^( {4}|\t)/gm, "")} info="" />;
+    case "footnote_definition": {
+      const definition = footnoteDefinition(content);
+      return definition
+        ? <FootnoteDef id={definition.id} body={definition.body} />
+        : <pre className="u-raw">{content}</pre>;
+    }
+    case "math_block": {
+      const tex = mathBlockOf(content);
+      return tex === null ? <pre className="u-raw">{content}</pre> : <MathSpan tex={tex} display />;
+    }
+    case "rule":
+      return <hr />;
+    case "html": {
+      // A raw HTML block that is exactly one iframe shows as a web embed.
+      // Everything else is sanitized HTML, as in Obsidian: markup becomes
+      // markup, with no scripts, event handlers, styles or remote loads.
+      const result = iframeEmbed(content, location.origin);
+      if (result && "embed" in result) {
+        return <WebEmbed embed={result.embed} load={ctx.settings.loadRemote}
+          openUrl={(url) => void ctx.host.openUrl(url)} />;
+      }
+      if (result && "refused" in result) {
+        return (
+          <>
+            <p className="diagram-note">This embed's address is not allowed: {result.refused}</p>
+            <pre className="u-raw">{content}</pre>
+          </>
+        );
+      }
+      return <div className="u-html" dangerouslySetInnerHTML={{ __html: sanitizeHtmlBlock(content) }} />;
+    }
+    case "reference":
+      return <pre className="u-raw">{content}</pre>;
+    default:
+      return null;
+  }
+}

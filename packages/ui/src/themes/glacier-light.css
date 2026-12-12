@@ -1,0 +1,48 @@
+/* Factory theme: Glacier Light */
+:root, :root[data-theme="light"] {
+  color-scheme: light;
+  --color-canvas: #E3EDF2;
+  --color-canvas-deep: #D5E3EB;
+  --color-surface: #F7FBFD;
+  --color-surface-2: #EDF4F7;
+  --color-surface-3: #DFEBF1;
+  --color-surface-4: #CEDFE8;
+  --color-text: #101820;
+  --color-text-secondary: #344C5F;
+  --color-text-muted: #496071;
+  --color-text-faint: #4E6273;
+  --color-border: #CCDDE6;
+  --color-border-strong: #607E91;
+  --color-accent: #89DCEB;
+  --color-accent-hover: #9CE4F0;
+  --color-accent-pressed: #6BC4D6;
+  --color-accent-strong: #326E83;
+  --color-accent-ink: #2B6276;
+  --color-accent-soft: #D6EEF4;
+  --color-accent-softer: #E6F3F7;
+  --color-on-accent: #101820;
+  --color-focus: #2B6276;
+  --color-success: #286848;
+  --color-success-soft: #DCEFE5;
+  --color-danger: #993D4D;
+  --color-danger-soft: #F5DFE3;
+  --color-warning: #7D5420;
+  --color-warning-soft: #F5E9D3;
+  --color-moss: #456738;
+  --color-moss-soft: #E4EEDC;
+  --color-slate: #496681;
+  --color-slate-soft: #E2EBF4;
+  --color-frost: #C9E6F0;
+  --color-sky: #F7FBFD;
+  --color-sky-2: #D6EEF4;
+  --color-code-keyword: #67468C;
+  --color-code-string: #286848;
+  --color-code-number: #993D4D;
+  --color-code-comment: #4E6273;
+  --color-code-function: #2B6276;
+  --color-snow: #526D82;
+  --accent: var(--color-accent-ink); --on-accent: #FFFFFF;
+  --elevation-panel: 0 1px 2px #1018200A, 0 5px 16px #1018200B;
+  --elevation-popover: 0 4px 16px #10182016, 0 12px 32px #10182012;
+  --elevation-dialog: 0 8px 36px #10182020;
+}

@@ -1,0 +1,50 @@
+@import "./themes/glacier-light.css";
+@import "./themes/glacier-dark.css";
+
+/* Frostflake design kit — candidate for packages/ui/src/tokens.css.
+   Theme modules provide semantic colours; geometry, type, density and motion are independent.
+   Legacy aliases remain temporarily compatible with the existing UI. */
+@font-face { font-family: Inter; src: url("../fonts/InterVariable.woff2") format("woff2"), local("Inter"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("../fonts/JetBrainsMono-Regular.woff2") format("woff2"), local("JetBrains Mono"); font-weight: 400; font-display: swap; }
+:root {
+  --font-ui: Inter, system-ui, sans-serif;
+  --font-editor: var(--font-ui);
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --type-page: 1.75rem; --type-heading: 1.25rem; --type-subheading: 1rem;
+  --type-editor: .9375rem; --type-ui: .8125rem; --type-meta: .75rem; --type-label: .6875rem;
+  --type-code: .8125rem; --leading-ui: 1.45; --leading-editor: 1.7;
+  --space-0: 0px; --space-1: 2px; --space-2: 4px; --space-3: 8px; --space-4: 12px;
+  --space-5: 16px; --space-6: 20px; --space-7: 24px; --space-8: 32px;
+  --space-9: 40px; --space-10: 48px; --space-11: 64px;
+  --radius-square: 0px; --radius-subtle: 6px; --radius-control: 9px;
+  --radius-card: 12px; --radius-panel: 18px; --radius-pill: 999px;
+  --panel-gap: var(--space-3); --side-default: 270px; --context-default: 300px;
+  --left-rail: 64px; --right-rail: 48px; --readable-width: 72ch;
+  --icon-inline: 12px; --icon-default: 16px; --icon-action: 20px; --icon-mobile: 24px; --icon-large: 32px;
+  --icon-stroke: 1.75; --target-touch: 44px; --target-touch-preferred: 48px;
+  --control-height: 36px; --row-height: 38px; --control-pad: 12px; --row-pad: 8px;
+  --motion-instant: 0ms; --motion-fast: 100ms; --motion-normal: 180ms; --motion-slow: 240ms;
+  --motion-page: 300ms; --motion-caret: 100ms; --ease-ui: cubic-bezier(.2,.8,.2,1);
+  --loader-inline: 20px; --loader-standard: 36px; --loader-workspace: 56px;
+  --brand-dark: #101820; --brand-slate: #526D82; --brand-ice: #89DCEB; --brand-light: #C9E6F0;
+  --font: var(--font-ui); --mono: var(--font-mono);
+  --bg: var(--color-canvas); --bg-deep: var(--color-canvas-deep); --panel: var(--color-surface);
+  --panel-2: var(--color-surface-2); --panel-3: var(--color-surface-3); --panel-4: var(--color-surface-4);
+  --ink: var(--color-text); --ink-2: var(--color-text-secondary); --muted: var(--color-text-muted); --faint: var(--color-text-muted);
+  --line: var(--color-border); --line-2: var(--color-border-strong); --line-strong: var(--color-border-strong);
+  --accent-strong: var(--color-accent-strong); --accent-ink: var(--color-accent-ink);
+  --accent-soft: var(--color-accent-soft); --accent-softer: var(--color-accent-softer);
+  --frost: var(--color-frost); --sky: var(--color-sky); --sky-2: var(--color-sky-2);
+  --green: var(--color-success); --green-soft: var(--color-success-soft);
+  --clay: var(--color-danger); --clay-soft: var(--color-danger-soft);
+  --sand: var(--color-warning); --sand-soft: var(--color-warning-soft);
+  --moss: var(--color-moss); --moss-soft: var(--color-moss-soft);
+  --slate: var(--color-slate); --slate-soft: var(--color-slate-soft);
+  --r-panel: var(--radius-panel); --r-card: var(--radius-card); --r-ctrl: var(--radius-control); --pill: var(--radius-pill);
+  --shadow: var(--elevation-panel); --shadow-lg: var(--elevation-dialog);
+  --body-size: var(--type-editor); --line-width: var(--readable-width);
+}
+:root[data-density="compact"] { --control-height: 32px; --row-height: 28px; --control-pad: 8px; --row-pad: 6px; }
+@media (pointer: coarse) { :root, :root[data-density="compact"] { --control-height: 44px; --row-height: 48px; --control-pad: 12px; --row-pad: 8px; } }
+@media (prefers-reduced-motion: reduce) { :root { --motion-fast: 0ms; --motion-normal: 0ms; --motion-slow: 0ms; --motion-page: 0ms; --motion-caret: 0ms; } }
+:root[data-motion="reduce"] { --motion-fast: 0ms; --motion-normal: 0ms; --motion-slow: 0ms; --motion-page: 0ms; --motion-caret: 0ms; }

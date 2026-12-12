@@ -1,0 +1,48 @@
+/* Factory theme: Glacier Dark */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #101820;
+  --color-canvas-deep: #0B1118;
+  --color-surface: #18242E;
+  --color-surface-2: #202E3A;
+  --color-surface-3: #293B49;
+  --color-surface-4: #354B5C;
+  --color-text: #E2EDF3;
+  --color-text-secondary: #C9D9E4;
+  --color-text-muted: #A9BDCB;
+  --color-text-faint: #96ADBD;
+  --color-border: #354B5C;
+  --color-border-strong: #7F98AA;
+  --color-accent: #89DCEB;
+  --color-accent-hover: #9CE4F0;
+  --color-accent-pressed: #6BC4D6;
+  --color-accent-strong: #6BC4D6;
+  --color-accent-ink: #89DCEB;
+  --color-accent-soft: #263F4B;
+  --color-accent-softer: #20343F;
+  --color-on-accent: #101820;
+  --color-focus: #89DCEB;
+  --color-success: #8CCBAA;
+  --color-success-soft: #233D36;
+  --color-danger: #F0A5AE;
+  --color-danger-soft: #402B35;
+  --color-warning: #D7B579;
+  --color-warning-soft: #403725;
+  --color-moss: #A8C995;
+  --color-moss-soft: #293D31;
+  --color-slate: #ADC6DE;
+  --color-slate-soft: #263747;
+  --color-frost: #C9E6F0;
+  --color-sky: #0B1118;
+  --color-sky-2: #18242E;
+  --color-code-keyword: #D4B7F1;
+  --color-code-string: #8CCBAA;
+  --color-code-number: #F0A5AE;
+  --color-code-comment: #96ADBD;
+  --color-code-function: #89DCEB;
+  --color-snow: #C9E6F0;
+  --accent: var(--color-accent); --on-accent: var(--color-on-accent);
+  --elevation-panel: 0 1px 3px #00000020, 0 6px 20px #00000018;
+  --elevation-popover: 0 4px 18px #00000040, 0 12px 32px #00000030;
+  --elevation-dialog: 0 12px 48px #00000055;
+}

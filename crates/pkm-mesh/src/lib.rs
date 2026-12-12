@@ -1,0 +1,1148 @@
+//! Serverless sync between the user's devices (see `docs/p2p.md`, the
+//! mesh design and Iris's review). This crate is the state model only: no
+//! transport, no disk, no keys yet.
+//!
+//! Every device appends the versions it writes to its own log. A log entry
+//! names its author (device and incarnation), its sequence number, the hash
+//! of the previous entry, and the version. Logs travel in order, so a device
+//! always holds a prefix of every other device's log, and the summary "how
+//! many entries of each log I have" says exactly what it lacks. A device
+//! restored from a backup starts a new incarnation: reusing old sequence
+//! numbers would fork its log, and a fork is refused, never merged.
+//!
+//! The visible files are a pure function of the set of versions: two
+//! devices holding the same entries show the same bytes at the same paths,
+//! whatever order the entries arrived in. For each path, the versions that
+//! no later version replaces (its heads) are merged with the three-way
+//! merge when they share one common ancestor and the merge is clean;
+//! otherwise the head with the lowest version ID keeps the path and each
+//! other head is shown as a conflict copy named after its version ID.
+//!
+//! Decisions recorded in `docs/p2p.md`:
+//! - A path is a file's identity. A rename is a delete and a create, so an
+//!   edit made concurrently with a rename stays at the old path.
+//! - An edit concurrent with a delete wins: the file stays, nothing is lost.
+//! - A merge is a view, not a version: it becomes a version when a device
+//!   writes the file. Devices must use the same merge algorithm
+//!   ([`MERGE_ALGORITHM`]), which peers compare before syncing.
+//! - Deletions are versions and are never collected on a timer; logs are
+//!   kept whole until compaction is designed with membership.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+pub mod disk;
+pub mod membership;
+pub mod pairing;
+pub mod session;
+pub mod store;
+
+pub use membership::{
+    Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey, Roster,
+    RosterError, Signer,
+};
+
+use pkm_core::paths::path_key;
+use sha2::{Digest, Sha256};
+
+/// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
+/// peers with different values must not sync.
+pub const MERGE_ALGORITHM: u16 = 6;
+
+/// A SHA-256 digest.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Hash([u8; 32]);
+
+impl Hash {
+    /// Builds a hash from raw bytes (tests, wire decoding).
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    pub fn hex(&self) -> String {
+        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
+impl std::fmt::Debug for Hash {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", &self.hex()[..12])
+    }
+}
+
+/// A version's ID: the hash of its path, sorted parents, and content (or
+/// deletion). It names no device, so the same change made twice is one
+/// version, and its order is the same on every device.
+pub type VersionId = Hash;
+
+/// One device in one incarnation. A device restored from a backup gets a
+/// new incarnation.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Author {
+    pub device: String,
+    pub incarnation: u32,
+}
+
+/// A file at a path: its new content, or its deletion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub path: String,
+    /// The heads it replaces, sorted.
+    pub parents: Vec<VersionId>,
+    /// `None` for a deletion.
+    pub content: Option<Vec<u8>>,
+}
+
+impl Version {
+    pub fn id(&self) -> VersionId {
+        let mut hasher = Sha256::new();
+        hasher.update(b"pkm-mesh version 1\0");
+        hasher.update((self.path.len() as u64).to_be_bytes());
+        hasher.update(self.path.as_bytes());
+        hasher.update((self.parents.len() as u64).to_be_bytes());
+        for parent in &self.parents {
+            hasher.update(parent.0);
+        }
+        match &self.content {
+            Some(content) => {
+                hasher.update([1]);
+                hasher.update(Sha256::digest(content));
+            }
+            None => hasher.update([0]),
+        }
+        Hash(hasher.finalize().into())
+    }
+}
+
+/// One entry of a device's log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub author: Author,
+    /// 0 for the first entry of the author's log.
+    pub seq: u64,
+    /// The previous entry's hash; all zero for the first.
+    pub prev: Hash,
+    pub version: Version,
+    /// The author device's Ed25519 signature over the entry's hash.
+    pub signature: [u8; 64],
+}
+
+impl Entry {
+    pub fn hash(&self) -> Hash {
+        let mut hasher = Sha256::new();
+        hasher.update(b"pkm-mesh entry 1\0");
+        hasher.update((self.author.device.len() as u64).to_be_bytes());
+        hasher.update(self.author.device.as_bytes());
+        hasher.update(self.author.incarnation.to_be_bytes());
+        hasher.update(self.seq.to_be_bytes());
+        hasher.update(self.prev.0);
+        hasher.update(self.version.id().0);
+        Hash(hasher.finalize().into())
+    }
+
+    /// Whether the author's device key signed this entry.
+    pub fn verify(&self) -> bool {
+        let Some(key) = MemberKey::from_hex(&self.author.device) else {
+            return false;
+        };
+        let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(&key.0) else {
+            return false;
+        };
+        key.verify_strict(
+            &self.hash().0,
+            &ed25519_dalek::Signature::from_bytes(&self.signature),
+        )
+        .is_ok()
+    }
+}
+
+/// How much of each log a device holds: the entry count and the last
+/// entry's hash, per author.
+pub type Frontier = BTreeMap<Author, (u64, Hash)>;
+
+/// Why entries from a peer were refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SyncError {
+    /// The peer's log of this author differs from ours at the same
+    /// position: one of them was restored without a new incarnation, or
+    /// tampered with. Nothing from that log is taken.
+    Fork { author: Author, seq: u64 },
+    /// An entry skips ahead of what we hold.
+    Gap { author: Author, seq: u64 },
+    /// A parent version is unknown, so the entry cannot be placed.
+    UnknownParent { author: Author, seq: u64 },
+    /// The entry is not signed by its author's device key.
+    BadSignature { author: Author, seq: u64 },
+}
+
+/// Conflict copy paths, each with the version it shows and its note's path.
+type Copies = BTreeMap<String, (VersionId, String)>;
+
+/// A path's shown spelling, its bytes, and the heads shown as copies.
+type Resolved = (String, Vec<u8>, Vec<VersionId>);
+
+/// One device's copy of the vault history and the files it shows.
+#[derive(Clone, Debug)]
+pub struct Replica {
+    me: Author,
+    key: std::sync::Arc<DeviceKey>,
+    logs: BTreeMap<Author, Vec<(Entry, Hash)>>,
+    versions: HashMap<VersionId, Version>,
+    /// Version IDs per path identity ([`path_key`]), in arrival order.
+    by_path: BTreeMap<String, Vec<VersionId>>,
+    /// The log entries that carry each version.
+    carriers: HashMap<VersionId, Vec<(Author, u64)>>,
+    /// Per removed author: entries from this position on are hidden (see
+    /// [`Replica::set_cutoffs`]).
+    cutoffs: BTreeMap<Author, u64>,
+}
+
+impl Replica {
+    /// A replica with a fresh device key. `label` is only for test output;
+    /// the author's device is the key.
+    pub fn new(label: &str) -> Self {
+        let _ = label;
+        Self::with_key(std::sync::Arc::new(DeviceKey::generate()))
+    }
+
+    /// A replica that signs its entries with `key`.
+    pub fn with_key(key: std::sync::Arc<DeviceKey>) -> Self {
+        Self {
+            me: Author {
+                device: key.member_key().hex(),
+                incarnation: 0,
+            },
+            key,
+            logs: BTreeMap::new(),
+            versions: HashMap::new(),
+            by_path: BTreeMap::new(),
+            carriers: HashMap::new(),
+            cutoffs: BTreeMap::new(),
+        }
+    }
+
+    pub fn author(&self) -> &Author {
+        &self.me
+    }
+
+    /// This replica as restored from a backup: the same history, written
+    /// from now on under a new incarnation, so its next entries cannot
+    /// collide with entries it wrote after the backup.
+    pub fn restored(&self) -> Self {
+        let mut copy = self.clone();
+        let highest = self
+            .logs
+            .keys()
+            .filter(|author| author.device == self.me.device)
+            .map(|author| author.incarnation)
+            .max()
+            .unwrap_or(0)
+            .max(self.me.incarnation);
+        copy.me.incarnation = highest + 1;
+        copy
+    }
+
+    /// A restore that wrongly keeps the old incarnation (for tests of fork
+    /// detection).
+    pub fn restored_without_new_incarnation(&self) -> Self {
+        self.clone()
+    }
+
+    pub fn frontier(&self) -> Frontier {
+        self.logs
+            .iter()
+            .filter_map(|(author, log)| {
+                log.last()
+                    .map(|(_, hash)| (author.clone(), (log.len() as u64, *hash)))
+            })
+            .collect()
+    }
+
+    /// Checks a peer's frontier against our logs: where both hold an
+    /// entry at the same position of the same log, it must be the same
+    /// entry. A difference is a fork (a restore that kept its incarnation,
+    /// or tampering) and is reported, never skipped, so two devices cannot
+    /// silently diverge.
+    pub fn check_frontier(&self, peer: &Frontier) -> Result<(), SyncError> {
+        for (author, &(len, hash)) in peer {
+            let Some(log) = self.logs.get(author) else {
+                continue;
+            };
+            let len = len as usize;
+            if len == 0 {
+                continue;
+            }
+            if len <= log.len() && log[len - 1].1 != hash {
+                return Err(SyncError::Fork {
+                    author: author.clone(),
+                    seq: len as u64 - 1,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Entries a peer with `frontier` lacks, in an order it can apply.
+    /// Entries of logs whose prefix differs from the peer's are left out
+    /// (the peer would refuse them as a fork).
+    pub fn missing_for(&self, frontier: &Frontier) -> Vec<Entry> {
+        let mut out = Vec::new();
+        for (author, log) in &self.logs {
+            let start = match frontier.get(author) {
+                None => 0,
+                Some(&(len, hash)) => {
+                    let len = len as usize;
+                    if len > log.len() || log[len - 1].1 != hash {
+                        continue;
+                    }
+                    len
+                }
+            };
+            out.extend(log[start..].iter().map(|(entry, _)| entry.clone()));
+        }
+        // Parents may live in other authors' logs: order by dependency.
+        self.dependency_order(out)
+    }
+
+    fn dependency_order(&self, entries: Vec<Entry>) -> Vec<Entry> {
+        let mut pending: Vec<Entry> = entries;
+        let mut placed: BTreeSet<VersionId> = BTreeSet::new();
+        let included: BTreeSet<VersionId> = pending.iter().map(|e| e.version.id()).collect();
+        let mut next_seq: BTreeMap<Author, u64> = BTreeMap::new();
+        for entry in &pending {
+            let seq = next_seq.entry(entry.author.clone()).or_insert(entry.seq);
+            *seq = (*seq).min(entry.seq);
+        }
+        let mut ordered = Vec::with_capacity(pending.len());
+        while !pending.is_empty() {
+            let before = pending.len();
+            let mut rest = Vec::new();
+            for entry in pending {
+                let ready = next_seq.get(&entry.author) == Some(&entry.seq)
+                    && entry
+                        .version
+                        .parents
+                        .iter()
+                        .all(|parent| !included.contains(parent) || placed.contains(parent));
+                if ready {
+                    placed.insert(entry.version.id());
+                    *next_seq.get_mut(&entry.author).expect("known author") += 1;
+                    ordered.push(entry);
+                } else {
+                    rest.push(entry);
+                }
+            }
+            pending = rest;
+            if pending.len() == before {
+                // Cannot happen for entries from a valid replica; keep them
+                // so the receiver reports the problem.
+                ordered.extend(pending);
+                break;
+            }
+        }
+        ordered
+    }
+
+    /// Applies entries from a peer in order. Stops at the first refused
+    /// entry; everything before it is kept, so an interrupted or refused
+    /// transfer leaves a valid prefix.
+    pub fn receive(&mut self, entries: &[Entry]) -> Result<usize, SyncError> {
+        let mut applied = 0;
+        for entry in entries {
+            let log = self.logs.entry(entry.author.clone()).or_default();
+            let position = entry.seq as usize;
+            if position < log.len() {
+                if log[position].1 != entry.hash() {
+                    return Err(SyncError::Fork {
+                        author: entry.author.clone(),
+                        seq: entry.seq,
+                    });
+                }
+                continue;
+            }
+            if position > log.len() {
+                return Err(SyncError::Gap {
+                    author: entry.author.clone(),
+                    seq: entry.seq,
+                });
+            }
+            let expected_prev = log.last().map_or(Hash([0; 32]), |(_, hash)| *hash);
+            if entry.prev != expected_prev {
+                return Err(SyncError::Fork {
+                    author: entry.author.clone(),
+                    seq: entry.seq,
+                });
+            }
+            if !entry.verify() {
+                return Err(SyncError::BadSignature {
+                    author: entry.author.clone(),
+                    seq: entry.seq,
+                });
+            }
+            if entry
+                .version
+                .parents
+                .iter()
+                .any(|parent| !self.versions.contains_key(parent))
+            {
+                return Err(SyncError::UnknownParent {
+                    author: entry.author.clone(),
+                    seq: entry.seq,
+                });
+            }
+            self.insert(entry.clone());
+            applied += 1;
+        }
+        Ok(applied)
+    }
+
+    fn insert(&mut self, entry: Entry) {
+        let hash = entry.hash();
+        let id = entry.version.id();
+        if !self.versions.contains_key(&id) {
+            self.by_path
+                .entry(path_key(&entry.version.path))
+                .or_default()
+                .push(id);
+            self.versions.insert(id, entry.version.clone());
+        }
+        self.carriers
+            .entry(id)
+            .or_default()
+            .push((entry.author.clone(), entry.seq));
+        self.logs
+            .entry(entry.author.clone())
+            .or_default()
+            .push((entry, hash));
+    }
+
+    fn append(&mut self, version: Version) {
+        let log = self.logs.entry(self.me.clone()).or_default();
+        let mut entry = Entry {
+            author: self.me.clone(),
+            seq: log.len() as u64,
+            prev: log.last().map_or(Hash([0; 32]), |(_, hash)| *hash),
+            version,
+            signature: [0; 64],
+        };
+        entry.signature = self.key.sign(&entry.hash().0);
+        self.insert(entry);
+    }
+
+    /// How many entries of each incarnation of `device` this replica
+    /// holds, for a removal of that device.
+    pub fn accepted_from(&self, device: &MemberKey) -> BTreeMap<u32, u64> {
+        let hex = device.hex();
+        self.logs
+            .iter()
+            .filter(|(author, _)| author.device == hex)
+            .map(|(author, log)| (author.incarnation, log.len() as u64))
+            .collect()
+    }
+
+    /// The versions at `path` (in any spelling of it) that no other
+    /// version there replaces.
+    pub fn heads(&self, path: &str) -> Vec<VersionId> {
+        let Some(ids) = self.by_path.get(&path_key(path)) else {
+            return Vec::new();
+        };
+        let replaced: BTreeSet<VersionId> = ids
+            .iter()
+            .flat_map(|id| self.versions[id].parents.iter().copied())
+            .collect();
+        let raw: Vec<VersionId> = ids
+            .iter()
+            .copied()
+            .filter(|id| !replaced.contains(id))
+            .collect();
+        if self.cutoffs.is_empty() {
+            let mut heads = raw;
+            heads.sort();
+            heads.dedup();
+            return heads;
+        }
+        // A hidden head gives way to its nearest visible ancestors.
+        let mut visible = BTreeSet::new();
+        let mut stack = raw;
+        let mut seen = BTreeSet::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if self.hidden(id) {
+                stack.extend(self.versions[&id].parents.iter().copied());
+            } else {
+                visible.insert(id);
+            }
+        }
+        // Keep only versions no other visible one descends from.
+        let candidates: Vec<VersionId> = visible.iter().copied().collect();
+        candidates
+            .iter()
+            .copied()
+            .filter(|id| {
+                !candidates
+                    .iter()
+                    .any(|other| other != id && self.ancestors(*other).contains(id))
+            })
+            .collect()
+    }
+
+    /// Whether every entry carrying `id` lies beyond its author's cutoff.
+    fn hidden(&self, id: VersionId) -> bool {
+        self.carriers[&id].iter().all(|(author, seq)| {
+            self.cutoffs
+                .get(author)
+                .is_some_and(|cutoff| *seq >= *cutoff)
+        })
+    }
+
+    /// Hides what removed devices wrote after their removal: entries of
+    /// `author` from position `cutoff` on stay in the history (so later
+    /// entries built on them still fit) but never show in the view. A
+    /// device that learns of a removal calls this, so every device that
+    /// knows the same membership shows the same files.
+    pub fn set_cutoffs(&mut self, cutoffs: BTreeMap<Author, u64>) {
+        self.cutoffs = cutoffs;
+    }
+
+    /// The authors whose entries this replica holds.
+    pub fn authors(&self) -> impl Iterator<Item = &Author> {
+        self.logs.keys()
+    }
+
+    fn ancestors(&self, id: VersionId) -> BTreeSet<VersionId> {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![id];
+        while let Some(next) = stack.pop() {
+            if seen.insert(next) {
+                stack.extend(self.versions[&next].parents.iter().copied());
+            }
+        }
+        seen
+    }
+
+    /// The single nearest common ancestor of all `heads`, if there is one.
+    fn merge_base(&self, heads: &[VersionId]) -> Option<VersionId> {
+        let mut common: Option<BTreeSet<VersionId>> = None;
+        for head in heads {
+            let ancestors = self.ancestors(*head);
+            common = Some(match common {
+                None => ancestors,
+                Some(set) => set.intersection(&ancestors).copied().collect(),
+            });
+        }
+        let common = common?;
+        // Nearest: common ancestors that are not an ancestor of another one.
+        let nearest: Vec<VersionId> = common
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                !common
+                    .iter()
+                    .any(|other| other != candidate && self.ancestors(*other).contains(candidate))
+            })
+            .collect();
+        match nearest.as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        }
+    }
+
+    /// What `path` shows on its own: the spelling it is shown under (the
+    /// winning head's), merged content or the winning head's, and the
+    /// losing heads for conflict copies. `None` when deleted.
+    fn resolve(&self, path: &str) -> Option<Resolved> {
+        let heads = self.heads(path);
+        // An edit concurrent with a deletion wins.
+        let mut live: Vec<VersionId> = heads
+            .into_iter()
+            .filter(|id| self.versions[id].content.is_some())
+            .collect();
+        // Heads with the same bytes (the same change made on two devices,
+        // with different histories) are one file, not a conflict.
+        let mut seen = BTreeSet::new();
+        live.retain(|id| seen.insert(self.versions[id].content.clone()));
+        let first = *live.first()?;
+        let shown = self.spelling(&live);
+        let content = |id: &VersionId| self.versions[id].content.as_deref().expect("live");
+        if live.len() == 1 {
+            return Some((shown, content(&first).to_vec(), Vec::new()));
+        }
+        if let Some(merged) = self.merge(&shown, &live) {
+            return Some((shown, merged, Vec::new()));
+        }
+        Some((shown, content(&first).to_vec(), live[1..].to_vec()))
+    }
+
+    /// The spelling a path is shown under when its live heads disagree: a
+    /// spelling that differs from their common ancestor's is a deliberate
+    /// rename (by case) and wins over the old one; among several, and
+    /// without an ancestor, the lowest version ID decides.
+    fn spelling(&self, live: &[VersionId]) -> String {
+        let path = |id: &VersionId| &self.versions[id].path;
+        let first = path(&live[0]);
+        if live.iter().all(|id| path(id) == first) {
+            return first.clone();
+        }
+        let Some(base) = self.merge_base(live) else {
+            return first.clone();
+        };
+        let old = path(&base);
+        live.iter()
+            .map(path)
+            .find(|spelling| *spelling != old)
+            .unwrap_or(first)
+            .clone()
+    }
+
+    fn merge(&self, path: &str, live: &[VersionId]) -> Option<Vec<u8>> {
+        if !path_key(path).ends_with(".md") {
+            return None;
+        }
+        let base = self.merge_base(live)?;
+        let base = std::str::from_utf8(self.versions[&base].content.as_deref()?).ok()?;
+        let mut merged = std::str::from_utf8(self.versions[&live[0]].content.as_deref()?)
+            .ok()?
+            .to_owned();
+        for head in &live[1..] {
+            let theirs = std::str::from_utf8(self.versions[head].content.as_deref()?).ok()?;
+            match pkm_core::merge::merge3(base, &merged, theirs) {
+                pkm_core::merge::Merge::Clean(text) => merged = text,
+                pkm_core::merge::Merge::Conflict => return None,
+            }
+        }
+        Some(merged.into_bytes())
+    }
+
+    /// The files this replica shows: path to bytes, conflict copies
+    /// included. The same entries give the same view on every device.
+    pub fn view(&self) -> BTreeMap<String, Vec<u8>> {
+        self.view_with_copies().0
+    }
+
+    /// The view, and for each conflict copy path the version it shows and
+    /// the path it belongs to.
+    fn view_with_copies(&self) -> (BTreeMap<String, Vec<u8>>, Copies) {
+        let mut files = BTreeMap::new();
+        let mut all_copies = Copies::new();
+        for key in self.by_path.keys() {
+            let (shown, copies) = self.view_of_owner(key);
+            if let Some((path, content)) = shown {
+                files.insert(path, content);
+            }
+            for (name, (id, owner)) in copies {
+                files.insert(
+                    name.clone(),
+                    self.versions[&id].content.clone().expect("live"),
+                );
+                all_copies.insert(name, (id, owner));
+            }
+        }
+        (files, all_copies)
+    }
+
+    /// Records the user's write of `path` (`None` deletes it). A write
+    /// that leaves the view unchanged records nothing. Writing the path of
+    /// a conflict copy keeps that copy as a note of its own and settles
+    /// the conflict in favor of the shown winner; deleting a copy dismisses
+    /// it the same way. Writing a conflicted path settles it with the
+    /// written bytes.
+    pub fn write(&mut self, path: &str, content: Option<Vec<u8>>) {
+        // Only this path is looked at, so a write costs the same in a vault
+        // of ten notes or ten thousand.
+        if let Some((shown, current, _)) = self.resolve(path) {
+            // Writing another spelling of the path (`plan.md` for `Plan.md`)
+            // renames it: on Windows and Android they are one file.
+            if content.as_ref() != Some(&current) || (content.is_some() && shown != path) {
+                self.settle(path, content);
+            }
+            return;
+        }
+        if let Some((owner, copy)) = self.conflict_copy_at(path) {
+            if content.as_ref() == Some(&copy) {
+                return;
+            }
+            let winner = self.resolve(&owner).map(|(shown, bytes, _)| (shown, bytes));
+            match winner {
+                Some((shown, bytes)) => self.settle(&shown, Some(bytes)),
+                None => self.settle(&owner, None),
+            }
+            if let Some(content) = content {
+                self.settle(path, Some(content));
+            }
+            return;
+        }
+        if content.is_some() {
+            self.settle(path, content);
+        }
+    }
+
+    /// The versions the view of `path` shows: its heads (after hiding),
+    /// or for a conflict copy the version it shows. The base of an edit
+    /// later made to that file on disk.
+    pub fn shows(&self, path: &str) -> Vec<VersionId> {
+        if self.resolve(path).is_none()
+            && let Some((owner, _)) = self.conflict_copy_at(path)
+        {
+            let (_, copies) = self.view_of_owner(&owner);
+            return copies
+                .into_iter()
+                .filter(|(name, _)| path_key(name) == path_key(path))
+                .map(|(_, (id, _))| id)
+                .collect();
+        }
+        self.heads(path)
+    }
+
+    /// Records an edit made outside the mesh (in the vault folder) on top
+    /// of `base`, the heads the file on disk showed, rather than on top of
+    /// whatever arrived since: an editor that saved over an older version
+    /// must not silently replace a newer one. It merges with, or conflicts
+    /// against, anything newer. Bytes equal to what the view shows record
+    /// nothing, whatever the base.
+    /// Returns the version recorded, if any.
+    pub fn write_based(
+        &mut self,
+        path: &str,
+        content: Option<Vec<u8>>,
+        base: &[VersionId],
+    ) -> Option<VersionId> {
+        match self.resolve(path) {
+            Some((shown, current, _)) => {
+                if content.as_ref() == Some(&current) && shown == path {
+                    return None;
+                }
+            }
+            None => {
+                if self.conflict_copy_at(path).is_some() {
+                    // Keeping or dismissing a conflict copy.
+                    let before = self.logs.get(&self.me).map_or(0, Vec::len);
+                    self.write(path, content);
+                    let log = self.logs.get(&self.me)?;
+                    return (log.len() > before).then(|| log[log.len() - 1].0.version.id());
+                }
+                content.as_ref()?;
+            }
+        }
+        let mut parents: Vec<VersionId> = base
+            .iter()
+            .copied()
+            .filter(|id| self.versions.contains_key(id))
+            .collect();
+        parents.sort();
+        parents.dedup();
+        if content.is_none() && parents.is_empty() {
+            return None;
+        }
+        let version = Version {
+            path: path.to_owned(),
+            parents,
+            content,
+        };
+        let id = version.id();
+        self.append(version);
+        Some(id)
+    }
+
+    /// When `path` names a conflict copy (and no note of its own): the
+    /// note it belongs to and the bytes it shows.
+    fn conflict_copy_at(&self, path: &str) -> Option<(String, Vec<u8>)> {
+        let (folder, name) = match path.rfind('/') {
+            Some(index) => (&path[..=index], &path[index + 1..]),
+            None => ("", path),
+        };
+        let start = name.find(" (conflict ")?;
+        let rest = &name[start + " (conflict ".len()..];
+        let end = rest.find(')')?;
+        let tag = &rest[..end];
+        let owner = format!("{folder}{}{}", &name[..start], &rest[end + 1..]);
+        let (_, _, losers) = self.resolve(&owner)?;
+        let id = losers.into_iter().find(|id| id.hex().starts_with(tag))?;
+        // The name must be the one the view gives this copy (in any case or
+        // Unicode form); any other name is an ordinary new note.
+        let (_, copies) = self.view_of_owner(&owner);
+        let shown = copies.into_iter().find(|(_, (copy, _))| *copy == id)?;
+        (path_key(&shown.0) == path_key(path))
+            .then(|| (owner, self.versions[&id].content.clone().expect("live")))
+    }
+
+    /// One note as shown (its spelling and bytes) and its conflict copies,
+    /// named as in [`Replica::view`].
+    fn view_of_owner(&self, owner: &str) -> (Option<(String, Vec<u8>)>, Copies) {
+        let Some((shown, content, mut losers)) = self.resolve(owner) else {
+            return (None, Copies::new());
+        };
+        losers.sort();
+        let mut copies = Copies::new();
+        let mut taken = BTreeSet::new();
+        for id in losers {
+            let hex = id.hex();
+            let mut length = 8;
+            let name = loop {
+                let candidate = copy_name(&shown, &hex[..length]);
+                let used =
+                    self.resolve(&candidate).is_some() || taken.contains(&path_key(&candidate));
+                if !used || length == hex.len() {
+                    break candidate;
+                }
+                length += 4;
+            };
+            taken.insert(path_key(&name));
+            copies.insert(name, (id, shown.clone()));
+        }
+        (Some((shown, content)), copies)
+    }
+
+    fn settle(&mut self, path: &str, content: Option<Vec<u8>>) {
+        let parents = self.heads(path);
+        if content.is_none() && parents.is_empty() {
+            return;
+        }
+        self.append(Version {
+            path: path.to_owned(),
+            parents,
+            content,
+        });
+    }
+}
+
+/// `Notes/Plan.md` with `3f9edc47` becomes `Notes/Plan (conflict 3f9edc47).md`.
+pub fn copy_name(path: &str, tag: &str) -> String {
+    let (folder, name) = match path.rfind('/') {
+        Some(index) => (&path[..=index], &path[index + 1..]),
+        None => ("", path),
+    };
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => {
+            format!("{folder}{} (conflict {tag}){}", &name[..dot], &name[dot..])
+        }
+        _ => format!("{folder}{name} (conflict {tag})"),
+    }
+}
+
+/// The note a conflict copy belongs to, read from its name as
+/// [`copy_name`] gives it (`Notes/Plan (conflict 3f9edc47).md` belongs to
+/// `Notes/Plan.md`), or `None` for any other name. Only the name is read:
+/// the note may since have been renamed or deleted.
+pub fn copy_origin(path: &str) -> Option<String> {
+    let (folder, name) = match path.rfind('/') {
+        Some(index) => (&path[..=index], &path[index + 1..]),
+        None => ("", path),
+    };
+    let start = name.rfind(" (conflict ")?;
+    let rest = &name[start + " (conflict ".len()..];
+    let end = rest.find(')')?;
+    let tag = &rest[..end];
+    let after = &rest[end + 1..];
+    let hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
+    if start == 0 || tag.len() < 8 || !tag.chars().all(hex) {
+        return None;
+    }
+    if !(after.is_empty() || after.starts_with('.')) {
+        return None;
+    }
+    Some(format!("{folder}{}{after}", &name[..start]))
+}
+
+/// Two replicas exchange what the other lacks, both ways. `limit` caps how
+/// many entries each direction delivers (an interrupted connection).
+pub fn meet(a: &mut Replica, b: &mut Replica, limit: Option<usize>) -> Result<(), SyncError> {
+    // Each side checks the other's summary against what it holds; between
+    // them every shared position of every log is compared.
+    a.check_frontier(&b.frontier())?;
+    b.check_frontier(&a.frontier())?;
+    let for_b = a.missing_for(&b.frontier());
+    let for_a = b.missing_for(&a.frontier());
+    let cap = |entries: Vec<Entry>| match limit {
+        Some(limit) => entries.into_iter().take(limit).collect::<Vec<_>>(),
+        None => entries,
+    };
+    b.receive(&cap(for_b))?;
+    a.receive(&cap(for_a))?;
+    Ok(())
+}
+
+/// A device in a vault's mesh: its key, its copy of the membership, and its
+/// copy of the vault.
+pub struct Device {
+    pub key: std::sync::Arc<DeviceKey>,
+    pub roster: Roster,
+    pub replica: Replica,
+    /// The durable records (see [`store`]): what the caller has written to
+    /// disk, plus what [`Device::sync`] appended since.
+    bytes: Vec<u8>,
+    saved: store::Saved,
+}
+
+/// Why a device's saved bytes could not be opened.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OpenError {
+    /// The first record is not the vault's create operation.
+    NoVault,
+    Roster(RosterError),
+    Sync(SyncError),
+}
+
+impl Device {
+    /// The first device of a new vault, admitted by the recovery kit's
+    /// root key.
+    pub fn first(root: &RootKey, name: &str) -> Self {
+        let key = DeviceKey::generate();
+        let roster = Roster::create(root, key.member_key(), name);
+        Self::with(key, roster)
+    }
+
+    /// A device joining from a pairing code that carries the vault's
+    /// create operation; a member must still approve it with `add`.
+    pub fn joining(create: Op) -> Result<Self, RosterError> {
+        Self::joining_with(create, DeviceKey::generate())
+    }
+
+    /// A joining device with a key made beforehand, as pairing does: the
+    /// key is shown to the approving device before the vault is known.
+    pub fn joining_with(create: Op, key: DeviceKey) -> Result<Self, RosterError> {
+        Ok(Self::with(key, Roster::join(create)?))
+    }
+
+    fn with(key: DeviceKey, roster: Roster) -> Self {
+        let key = std::sync::Arc::new(key);
+        let replica = Replica::with_key(key.clone());
+        Self {
+            key,
+            roster,
+            replica,
+            bytes: Vec::new(),
+            saved: store::Saved::default(),
+        }
+    }
+
+    /// Appends what changed since the last sync to [`Device::bytes`] and
+    /// returns the new bytes; the caller writes them and makes them
+    /// durable before anything leaves the device. [`connect`] calls it.
+    pub fn sync(&mut self) -> Vec<u8> {
+        let mut out = Vec::new();
+        let ops = self.roster.missing_for(&self.saved.ops);
+        for op in ops {
+            self.saved.ops.insert(op.id());
+            out.extend(store::frame(&store::Record::Op(op)));
+        }
+        for entry in self.replica.missing_for(&self.saved.frontier) {
+            out.extend(store::frame(&store::Record::Entry(entry)));
+        }
+        self.saved.frontier = self.replica.frontier();
+        self.bytes.extend(&out);
+        out
+    }
+
+    /// Everything saved so far.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// A device read back from its saved bytes (after a restart or a
+    /// crash). A record torn by the crash, and anything after it, is
+    /// dropped; the returned length is what was kept, so the caller can
+    /// truncate the file there.
+    pub fn open(key: std::sync::Arc<DeviceKey>, bytes: &[u8]) -> Result<(Self, usize), OpenError> {
+        let (records, kept) = store::read(bytes);
+        let mut records = records.into_iter();
+        let Some(store::Record::Op(create)) = records.next() else {
+            return Err(OpenError::NoVault);
+        };
+        let roster = Roster::join(create).map_err(OpenError::Roster)?;
+        let mut device = Self {
+            replica: Replica::with_key(key.clone()),
+            key,
+            roster,
+            bytes: bytes[..kept].to_vec(),
+            saved: store::Saved::default(),
+        };
+        for record in records {
+            match record {
+                store::Record::Op(op) => {
+                    device.roster.receive(&[op]).map_err(OpenError::Roster)?;
+                }
+                store::Record::Entry(entry) => {
+                    device.replica.receive(&[entry]).map_err(OpenError::Sync)?;
+                }
+            }
+        }
+        // Continue the newest incarnation this device has written in. When
+        // bytes were dropped, peers may hold entries this device lost, and
+        // reusing their positions would fork its log: start a new one.
+        let me = device.member_key().hex();
+        let newest = device
+            .replica
+            .authors()
+            .filter(|author| author.device == me)
+            .map(|author| author.incarnation)
+            .max();
+        device.replica.me.incarnation = match (newest, kept < bytes.len()) {
+            (Some(newest), false) => newest,
+            (Some(newest), true) => newest + 1,
+            (None, _) => 0,
+        };
+        device.saved = store::Saved {
+            ops: device.roster.ids(),
+            frontier: device.replica.frontier(),
+        };
+        device.refresh_cutoffs();
+        Ok((device, kept))
+    }
+
+    pub fn member_key(&self) -> MemberKey {
+        self.key.member_key()
+    }
+
+    /// Hides what removed devices wrote after their removal.
+    pub fn refresh_cutoffs(&mut self) {
+        let cutoffs = self
+            .replica
+            .authors()
+            .filter_map(|author| {
+                let key = MemberKey::from_hex(&author.device)?;
+                let limit = self.roster.accepts_until(&key, author.incarnation)?;
+                Some((author.clone(), limit))
+            })
+            .collect();
+        self.replica.set_cutoffs(cutoffs);
+    }
+
+    /// Approves another device (for example after scanning its QR code).
+    /// Refused when this device is no longer a member: its approval would
+    /// not count.
+    pub fn approve(&mut self, device: MemberKey, name: &str) -> Result<(), NotAMember> {
+        self.check_member()?;
+        self.roster.add(self.key.as_ref(), device, name);
+        Ok(())
+    }
+
+    /// Removes a device from the mesh, for example a stolen one. The
+    /// removal records how much of that device's history this device has
+    /// accepted; whatever it wrote later is hidden everywhere. Refused when
+    /// this device is no longer a member (its removal would silently not
+    /// count); the recovery kit can remove instead ([`Device::remove_with`]).
+    pub fn remove(&mut self, device: MemberKey) -> Result<(), NotAMember> {
+        self.check_member()?;
+        let key = self.key.clone();
+        self.remove_with(key.as_ref(), device);
+        Ok(())
+    }
+
+    /// Removes a device with another signer, such as the recovery kit's
+    /// root key, which always counts.
+    pub fn remove_with(&mut self, signer: &dyn Signer, device: MemberKey) {
+        let accepted = self.replica.accepted_from(&device);
+        self.roster.remove(signer, device, accepted);
+        self.refresh_cutoffs();
+    }
+
+    /// Removes a stolen device and every device it admitted, directly or
+    /// through one it admitted (a thief may have approved its own devices
+    /// before the theft was noticed). Returns the removed devices.
+    pub fn remove_stolen(&mut self, device: MemberKey) -> Result<Vec<MemberKey>, NotAMember> {
+        let admitted = self.admitted_by(device);
+        self.remove(device)?;
+        for other in &admitted {
+            self.remove(*other)?;
+        }
+        Ok(std::iter::once(device).chain(admitted).collect())
+    }
+
+    fn check_member(&self) -> Result<(), NotAMember> {
+        let me = self.member_key();
+        if self.roster.is_member(&me) {
+            Ok(())
+        } else {
+            Err(NotAMember(me))
+        }
+    }
+}
+
+impl Device {
+    /// The current members that `device` admitted, directly or through a
+    /// device it admitted. A thief can approve its own devices before the
+    /// theft is noticed; the removal screen offers to remove these too.
+    pub fn admitted_by(&self, device: MemberKey) -> Vec<MemberKey> {
+        let members = self.roster.members();
+        let mut found: Vec<MemberKey> = Vec::new();
+        let mut frontier = vec![device];
+        while let Some(admitter) = frontier.pop() {
+            for (key, member) in &members {
+                if member.added_by == Some(admitter) && *key != device && !found.contains(key) {
+                    found.push(*key);
+                    frontier.push(*key);
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+}
+
+/// This device is not a member, so a change it signs would not count.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotAMember(pub MemberKey);
+
+/// Why two devices did not sync.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConnectError {
+    Roster(RosterError),
+    /// The named device is not a member in the other's membership.
+    NotMember(MemberKey),
+    Sync(SyncError),
+}
+
+/// Two devices meet: they first share membership changes both ways, then
+/// each refuses the other unless it is a member, then they exchange vault
+/// history. `limit` caps how many items (membership operations, then vault
+/// entries) each direction delivers: a dropped connection. Membership always
+/// travels first, so a device can only hold an entry written after a
+/// removal once it has heard of that removal, and from then on it refuses
+/// the removed device. This is why the mesh needs no vault key to rotate
+/// (`docs/p2p.md`, **Removal without key rotation**).
+pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(), ConnectError> {
+    if a.roster.create_op() != b.roster.create_op() {
+        return Err(ConnectError::Roster(RosterError::OtherVault));
+    }
+    // Nothing leaves a device before it is durable there.
+    a.sync();
+    b.sync();
+    let for_b = a.roster.missing_for(&b.roster.ids());
+    let for_a = b.roster.missing_for(&a.roster.ids());
+    let cut = |count: usize| limit.is_some_and(|limit| count > limit);
+    let take = |ops: Vec<Op>| match limit {
+        Some(limit) => ops.into_iter().take(limit).collect::<Vec<_>>(),
+        None => ops,
+    };
+    let dropped = cut(for_b.len()) || cut(for_a.len());
+    b.roster
+        .receive(&take(for_b.clone()))
+        .map_err(ConnectError::Roster)?;
+    a.roster
+        .receive(&take(for_a.clone()))
+        .map_err(ConnectError::Roster)?;
+    if dropped {
+        // The connection dropped while membership was still travelling.
+        a.refresh_cutoffs();
+        b.refresh_cutoffs();
+        return Ok(());
+    }
+    for (judge, other) in [(&a.roster, b.member_key()), (&b.roster, a.member_key())] {
+        if !judge.is_member(&other) {
+            return Err(ConnectError::NotMember(other));
+        }
+    }
+    // What is left of each direction's budget after membership.
+    let rest = limit.map(|limit| limit - for_b.len().max(for_a.len()));
+    meet(&mut a.replica, &mut b.replica, rest).map_err(ConnectError::Sync)?;
+    // Entries removed devices wrote after their removal stay in the history
+    // but are hidden on both sides.
+    a.refresh_cutoffs();
+    b.refresh_cutoffs();
+    Ok(())
+}

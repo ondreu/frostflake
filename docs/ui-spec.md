@@ -1,0 +1,301 @@
+# UI spec
+
+Design-first rule (author, December 11): define the intended interaction before adapting existing functionality. Approved design changes may reshape behavior; update this document when they do. Preserve format compatibility, local-first operation, data integrity, permissions and recovery. See [UI workflow](design/WORKFLOW.md).
+
+The author-approved revision 3 design kit in `docs/design/README.md` governs visual and interaction design; the December 10 UI review records approved behavior. Use shared semantic Glacier tokens, 8px gaps, both density modes, and inspect actual desktop and phone screens in both themes before merging. Use stable i18n keys with English defaults; translate other locales before release, preferably through a low-cost subagent.
+
+What every view and control of the UI does. The [approved design kit](design/README.md) governs visuals; this specification and the December 10 review govern behavior.
+
+Every view is a view over plain files. Nothing a view shows lives only in the
+app: tasks are Markdown checkboxes, the inbox and object views are bases,
+daily notes are notes, canvases are JSON Canvas files. A vault opened in
+Obsidian keeps working.
+
+## Design principle: clear by design (user, December 10)
+
+Frostflake is for everyday users as much as for power users. The first APK
+felt like a typical self-hosted, developer-focused app: rough, and you have
+to work things out yourself. Everything must be clear and easy, and that
+comes from the design, not from explanatory text everywhere:
+
+- Sensible defaults that work without setup; settings only refine them.
+- One obvious next step on each screen; secondary options stay out of the way.
+- Labels in plain words, never internal names, paths, variables or error
+  codes (no "configure PKM_BATCH_STATE"); a problem says what happened and
+  offers the fix as a button.
+- Pick from what exists (notes, folders, fields, templates) instead of typing
+  paths; create in place what does not exist yet.
+- Help text only where a choice has consequences that design alone cannot show.
+- Power features (MCP, sync internals, patterns) stay available but behind
+  an Advanced section or a second step.
+- The same ease holds in vaults that do not follow our layout (an existing
+  Obsidian or plain Markdown vault; see Vault kinds). The app adapts to the
+  vault, never the other way round: it detects what is there (the daily notes
+  folder and date format, templates, property names and types, task format,
+  bases) and offers it as the choice, so turning a feature on is one
+  confirmation, not a configuration. The vault is edited only after the user
+  confirms editing, in its own structure; nothing is created or rewritten without the
+  user asking, a feature that cannot work with the vault says why in plain words,
+  and the rest of the app keeps working.
+
+## Vault kinds
+
+| Kind | What the app adds |
+| --- | --- |
+| Frostflake vault (created by the app) | Inbox, Tasks, Daily, and object types, configured in Settings; their bases and templates are files in the vault. |
+| Other people's vaults (opened, Obsidian or plain Markdown) | Opened read-only; editing starts after one confirmation, and from then on notes are edited in place following the vault's own structure, never ours (user decision, December 10). Features adapt as far as the vault allows: the file explorer and tags work as is; object types are detected from the vault's folders, templates and properties where possible, otherwise the app asks or skips them, and then the sidebar shows all of the vault's bases and New object creates a note from a template the user picks. Tasks and Daily are offered from the conventions the app detects (folder, date format, task format), turned on with one confirmation. |
+
+## Desktop shell
+
+Four separate rounded panels with 8px gaps and a minimal draggable title strip: sidebar, document (with
+tabs), context, and the agent dock under the context panel.
+
+### Sidebar
+
+| Control | Function |
+| --- | --- |
+| Vault switcher (mark, name, kind) | Switch or add vaults; the second line says local, synced, or read-only. |
+| Collapse | Sidebar becomes a rail of icons. |
+| **New object** | Create a note from a template. In a vault without object types it creates a plain note. The arrow beside it lists the object types (Settings → Objects). |
+| Search (magnifier) | Command palette (Ctrl/⌘ K): go to a file, run a command, create. Deep search of note content is a separate view, opened from the palette ("Search notes for ...") and from its own shortcut. |
+| Inbox | The inbox base (below), with the unprocessed count. Hidden when the inbox is off. |
+| Tasks | The tasks view, with the open count. |
+| Daily | Today's daily note, with today's date. |
+| Pinned | Pinned notes; stored in the vault (`.frostflake/` settings) so they sync. |
+| Explorer: Files / Objects / Tags | Files is the folder tree. Objects lists object types, each opening its base. Tags is the nested tag tree. Bases are also ordinary files in the tree, so Obsidian sees them. |
+| Graph | Opens the graph view in a tab. |
+| Settings | Appearance contains theme and density. The sync pill stays in navigation. |
+
+### Document panel
+
+- **Tabs.** Notes, canvases, bases, the graph, tasks, settings, and the
+  agent chat open as tabs. Open tabs are per device.
+- **Editor toolbar** (notes): block type, bold, italic, strikethrough,
+  inline code; H2, H3, quote; list, task, task query; link, table, image,
+  Mermaid diagram; undo, redo; full screen; more.
+- **Table "Grid" button** opens the table in the full-screen grid.
+- **Version history** (user request, December 10). A note's earlier versions
+  on every device: a list with time and device, a compare view, and restore
+  as a new version. It reads the versions sync already keeps (the server keeps
+  every version; the mesh keeps append-only logs), not git.
+- **Markdown as you type** (user, December 10). Markdown typed in the rich
+  editor becomes structure: `### ` makes a level-3 heading, and `- `, `1. `,
+  `> `, `- [ ] `, and a code fence work the same way. The bytes are what
+  was typed; the rendered node follows the reparse.
+- **Slash menu** (user request, December 10). `/` opens a filterable menu at
+  the caret: block formats (headings, quote, lists, task, divider), a table, a
+  Mermaid diagram, a code block with a language picker, a task, and a new
+  canvas created and embedded (`![[Name.canvas]]`). Excalidraw drawings
+  (user decision, December 10): compatible with the Obsidian Excalidraw
+  plugin's files (`.excalidraw.md`), created and embedded like a canvas; not
+  urgent, a later slice. Each choice is one byte patch at the caret.
+- **@ menu** (user request, December 10). `@` opens link suggestions and
+  inserts a wikilink: today's daily note, a date picker (that day's daily
+  note), existing notes matching the typed text (shared search), and "New
+  object…", which creates an object of a chosen type (the core's
+  `create_object`) and inserts its link. A daily or object note that does not
+  exist yet is created through the core first; the link is inserted as one
+  patch.
+- **Look of both menus** (user, December 10): visual and easy to use,
+  inspired by Capacities: a floating card with icons and short labels,
+  grouped sections, live filtering as you type, keyboard and pointer
+  navigation, and a preview or hint for the selected item. Inspiration only;
+  nothing is copied.
+
+### Context panel
+
+Follows what the document shows: for a note its card (type, title, path,
+words, revision, sync state), properties (frontmatter, editable), backlinks,
+and similar notes (from the local embedding index, with the score). Each
+backlink row shows the surrounding sentence or block with the link
+highlighted: the core returns `context` (the block text, trimmed to about
+280 characters around the link with an ellipsis marker where cut),
+`highlight` (the link's place in it, in UTF-16 code units and in bytes),
+and the block's byte range in the source note. For other
+views it explains and filters that view (graph legend and filters, canvas
+counts, task details, inbox view settings). It collapses to the right edge.
+
+### Agent
+
+The dock under the context panel ("Ask anything", connection state) opens the
+chat. The chat can also open as a tab, big and central; the user prefers that
+for longer work. Two kinds of agent:
+
+1. **An agent connected over MCP** (for example Iris on the NAS). The app talks
+   to it; the agent reads and writes the vault through Frostflake's MCP server,
+   so every write is a reviewable batch like any other MCP write. On the phone
+   this works the same way when the agent is reachable on the network, for
+   example through the same host as the sync server.
+2. **A built-in assistant**, later. Same chat, same write path.
+
+The chat shows scopes (which notes or folders it may see), the conversation,
+and quick actions; it picks its own tools.
+
+## Views
+
+### Inbox
+
+A base over notes marked as captures, newest first. The default filter is
+the frontmatter property `inbox` (`inbox: agent`, `inbox: mobile`,
+`inbox: webclip`, ...) without `processed: true`. Settings → Inbox changes the
+filter or turns the inbox off and hides it. Processing a capture follows a
+setting: add `processed: true` (default; keeps the source in `inbox`),
+replace the source with `inbox: processed`, or move the note to a folder. Captures come from
+agents now, and later from a phone quick-capture (in the app and as a widget)
+and a web clipper. Agents write them with the MCP tool `capture` (title, body,
+source, folder, tags), which creates `<folder>/<title>.md` (folder `Inbox` by
+default) with `inbox: <source>`, `created` (UTC), and `tags` when given.
+
+### Tasks
+
+The Obsidian Tasks plugin's model, in its Dataview format: a task is a
+checkbox line that carries the global filter (default `#task`), so ordinary
+checkboxes stay checkboxes. The filter is a vault setting in
+`.frostflake/tasks.json` (`{"filter": "#task"}`); an empty filter makes every
+checkbox a task. Hosts read it through `taskFilter()` and write it through
+`writeConfig`; the Settings control belongs to the UI slice. Dates, priority,
+and recurrence are Dataview-style
+inline fields (`[due:: 2026-12-12]`, `[priority:: high]`, `[repeat:: every
+week]`, `[completion:: ...]`), as the Tasks plugin writes them in Dataview
+mode. The app never shows the raw fields: it renders a checkbox, the text, and
+chips for due date, priority, and tags; editing a chip rewrites the field.
+
+- **List**: Overdue, Today, Next 7 days, No date; filters Open, Today, Next 7
+  days, Done.
+- **Board**: columns by status (Todo, In progress, Done); `[status:: ...]` is
+  our decision, as the Tasks plugin's custom statuses map to it.
+- **Matrix**: Eisenhower; important = priority high or highest, urgent = due
+  within 2 days or overdue. Our decision; adjustable in Settings → Tasks.
+- **Task query block** in a note: a `tasks` code block (the Tasks plugin's
+  query syntax) rendered as a live list.
+
+#### Tasks contract (core and hosts)
+
+The core parses tasks and plans every edit as a byte patch; the UI never
+edits task text itself. Hosts (desktop, web, MCP) expose:
+
+```ts
+type TaskStatus = "open" | "in_progress" | "done" | "cancelled" | string;
+type TaskPriority = "highest" | "high" | "medium" | "low" | "lowest";
+type VaultTask = {
+  path: string; revision: string;          // the note and its revision when read
+  line: number; start_byte: number; end_byte: number;
+  status: TaskStatus;
+  text: string;                            // display text: fields, global filter, and the checkbox removed
+  tags: string[];                          // normalized, the global filter excluded
+  due?: string; scheduled?: string; start?: string;
+  created?: string; completion?: string;   // YYYY-MM-DD
+  priority?: TaskPriority;
+  repeat?: string;
+};
+type TaskFilter = { globalFilter: string | null };   // vault setting from taskFilter(), default "#task"; null = every checkbox
+listTasks(filter: TaskFilter): Promise<VaultTask[]>;
+taskFilter(): Promise<string>;                       // reads .frostflake/tasks.json
+addTask(text: string, target?: string): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
+planTaskEdit(source: string, task: { start_byte: number; end_byte: number },
+  edit: { kind: "status"; status: TaskStatus; today: string }      // done adds [completion:: today], reopening removes it
+      | { kind: "field"; field: "due" | "scheduled" | "start" | "priority" | "repeat"; value: string | null },
+): Promise<Patch | null>;
+```
+
+Fields are read in Dataview form (`[due:: 2026-12-12]`, also `(due:: ...)`)
+and, for vaults that use them, the Tasks plugin's emoji form (`📅 2026-12-12`,
+`⏫`); edits write the Dataview form. A UI host without `listTasks` hides the
+Tasks view.
+
+### Daily
+
+One note per day (`Daily/YYYY-MM-DD.md` by default, a template from
+Settings). The header has previous, today, next.
+
+- **Editor** (default): one day.
+- **Outliner** (optional, Settings → Daily notes): every daily note in one
+  column, newest on top, each day editable in place. This is the "chain of
+  daily notes"; a block outliner with folding and zoom is not planned now.
+- **Carry-over** (optional, off by default): unfinished tasks of the last
+  daily note are copied into today's note when it is created.
+
+### Graph
+
+Notes as dots, solid wikilinks and semantic edges: similarity 30–100% maps to 0–70% opacity; below 30% invisible. Click opens the second editor; preserve graph state.
+
+### Canvas
+
+JSON Canvas files (`.canvas`), as Obsidian reads them: file, text, link, and
+group nodes, labelled edges between side ports. Tools: select, pan, connect,
+add file, add group, add text. Clicking a card edits its note in the context
+panel.
+
+### Objects
+
+An object is a note created from a template with frontmatter (like
+Capacities), for vaults organized around object types (Person, Project,
+Source, ...). Settings → Objects defines each type: name, folder, template,
+properties. Each type has a base listing its objects, created from the
+settings and kept as a `.base` file in the vault, so it is visible in the file
+explorer and in Obsidian.
+
+The core design — where definitions live, the schema, creation, base
+generation, and errors — is in [objects.md](objects.md).
+
+### Settings
+
+Categories: Appearance, Editor, Vault, Objects, Inbox, Tasks, Daily notes,
+Sync & devices (with the device graph and the vault's sync toggles and extra
+exclude/include patterns), Agents, Keyboard, About.
+
+## Mobile
+
+One app with a bottom dock: Home, Inbox, Tasks, Daily, Agent.
+
+- **Home**: explorer (Files / Tags / Objects), Graph pill, sync pill,
+  settings, search, and a floating new-object button.
+- **Editor**: a floating top pill (back, title, sync, more) and a bottom
+  toolbar. The toolbar has three states: compact (default, the important
+  tools), half open (swipe up), full open (swipe up again). The left edge
+  tab of the prototype is dropped; back is the top pill's button. Vertical
+  tabs may come later.
+- **Graph, Canvas**: full screen from Home.
+- **Agent**: full-screen chat.
+- **Settings**: full screen, a category list where each category opens as a
+  nested full-screen page with a back button, not a dialog window (user
+  review of the first APK, December 10).
+
+## Delivery order
+
+1. Tokens and the desktop shell (this file's look: four panels, no top bar,
+   sidebar structure, context panel, agent dock placeholder).
+2. Context panel content (card, properties, backlinks, similar).
+3. Tasks (parser for the Tasks plugin's Dataview format in the core, then
+   list, board, matrix, query block).
+4. Daily (editor, outliner, carry-over) and Inbox (base and settings).
+5. Objects (settings, templates, bases).
+6. Mobile dock and toolbar states.
+7. Agent chat over MCP.
+8. Slash menu and @ menu in the rich editor (after the Tiptap slice merges).
+9. Excalidraw drawings compatible with the Obsidian Excalidraw plugin (built December 10 on `claude/inspiring-brown-4uek9d`; see `docs/excalidraw.md`).
+10. Version history per note, from the versions sync keeps.
+
+## Fidelity backlog
+
+The user's Linux review of December 10 (51 findings) is planned in
+[ui-review-2026-12-10.md](ui-review-2026-12-10.md); where it differs from
+this file, the review wins.
+
+User decision, December 9: usable UI first, refinement later. After the
+feature slices land, each screen gets one pass against the prototypes with
+side-by-side screenshots. Known gaps so far:
+
+- Phone: pill shapes differ from `mobile.html`; Home lacks the Files / Tags /
+  Objects switch and the folder controls; some buttons and the toolbar are
+  too large.
+- Shared: control sizes and pill radii across the phone dock, toolbar and
+  pills (fix once in the shared styles).
+- Placeholders: controls whose feature is not built yet appear disabled so
+  the layout matches the draft.
+- Phone, first APK install (user, December 10; overall "very good for a first
+  install"): UI behaviour needs tuning; Settings is a dialog window instead of
+  nested full-screen pages; positions of buttons and switches; help texts.
+- Daily notes and object types: Settings asks for a template path inside the
+  vault. It should also offer picking fields (properties) and creating the
+  template from them in place, not only naming an existing file.

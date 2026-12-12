@@ -1,0 +1,3385 @@
+{
+  "fixture": "rag_english.json",
+  "fixture_sha256": "188a0e1687e953adfd6dc093f0aa6c9bedb72315e336228bdac3ae520e49ff87",
+  "notes": 18,
+  "passages": 32,
+  "queries": 15,
+  "embeddings": {
+    "all-MiniLM-L6-v2": {
+      "model": "all-MiniLM-L6-v2",
+      "repo": "Xenova/all-MiniLM-L6-v2",
+      "revision": "751bff37182d3f1213fa05d7196b954e230abad9",
+      "license": "Apache-2.0",
+      "onnx_file": "onnx/model_quantized.onnx",
+      "pooling": "mean",
+      "query_prefix": "",
+      "document_prefix": "",
+      "dimension": 384,
+      "files_bytes": 23684031,
+      "threads": 1,
+      "onnxruntime": "1.29.0",
+      "load_seconds": 0.128,
+      "document_latency": {
+        "count": 32,
+        "p50_ms": 2.45,
+        "p95_ms": 3.57,
+        "max_tokens_seen": 19
+      },
+      "query_latency": {
+        "count": 15,
+        "p50_ms": 1.86,
+        "p95_ms": 2.58,
+        "max_tokens_seen": 16
+      },
+      "peak_rss_mib": 106.1
+    },
+    "bge-small-en-v1.5": {
+      "model": "bge-small-en-v1.5",
+      "repo": "Xenova/bge-small-en-v1.5",
+      "revision": "ea104dacec62c0de699686887e3f920caeb4f3e3",
+      "license": "MIT",
+      "onnx_file": "onnx/model_quantized.onnx",
+      "pooling": "cls",
+      "query_prefix": "Represent this sentence for searching relevant passages: ",
+      "document_prefix": "",
+      "dimension": 384,
+      "files_bytes": 34725822,
+      "threads": 1,
+      "onnxruntime": "1.29.0",
+      "load_seconds": 0.158,
+      "document_latency": {
+        "count": 32,
+        "p50_ms": 3.96,
+        "p95_ms": 5.1,
+        "max_tokens_seen": 19
+      },
+      "query_latency": {
+        "count": 15,
+        "p50_ms": 4.01,
+        "p95_ms": 5.44,
+        "max_tokens_seen": 24
+      },
+      "peak_rss_mib": 126.7
+    },
+    "snowflake-arctic-embed-xs": {
+      "model": "snowflake-arctic-embed-xs",
+      "repo": "Snowflake/snowflake-arctic-embed-xs",
+      "revision": "d8c86521100d3556476a063fc2342036d45c106f",
+      "license": "Apache-2.0",
+      "onnx_file": "onnx/model_quantized.onnx",
+      "pooling": "cls",
+      "query_prefix": "Represent this sentence for searching relevant passages: ",
+      "document_prefix": "",
+      "dimension": 384,
+      "files_bytes": 23684641,
+      "threads": 1,
+      "onnxruntime": "1.29.0",
+      "load_seconds": 0.1,
+      "document_latency": {
+        "count": 32,
+        "p50_ms": 2.17,
+        "p95_ms": 2.7,
+        "max_tokens_seen": 19
+      },
+      "query_latency": {
+        "count": 15,
+        "p50_ms": 2.34,
+        "p95_ms": 2.98,
+        "max_tokens_seen": 24
+      },
+      "peak_rss_mib": 105.1
+    },
+    "nomic-embed-text-v1.5": {
+      "model": "nomic-embed-text-v1.5",
+      "repo": "nomic-ai/nomic-embed-text-v1.5",
+      "revision": "e9b6763023c676ca8431644204f50c2b100d9aab",
+      "license": "Apache-2.0",
+      "onnx_file": "onnx/model_quantized.onnx",
+      "pooling": "mean",
+      "query_prefix": "search_query: ",
+      "document_prefix": "search_document: ",
+      "dimension": 768,
+      "files_bytes": 138007688,
+      "threads": 1,
+      "onnxruntime": "1.29.0",
+      "load_seconds": 0.417,
+      "document_latency": {
+        "count": 32,
+        "p50_ms": 18.12,
+        "p95_ms": 29.28,
+        "max_tokens_seen": 23
+      },
+      "query_latency": {
+        "count": 15,
+        "p50_ms": 14.62,
+        "p95_ms": 19.45,
+        "max_tokens_seen": 20
+      },
+      "peak_rss_mib": 255.5
+    },
+    "embeddinggemma-300m": {
+      "model": "embeddinggemma-300m",
+      "repo": "onnx-community/embeddinggemma-300m-ONNX",
+      "revision": "5090578d9565bb06545b4552f76e6bc2c93e4a66",
+      "license": "Gemma Terms of Use",
+      "onnx_file": "onnx/model_quantized.onnx",
+      "pooling": "sentence_embedding",
+      "query_prefix": "task: search result | query: ",
+      "document_prefix": "title: none | text: ",
+      "dimension": 768,
+      "files_bytes": 329781810,
+      "threads": 1,
+      "onnxruntime": "1.29.0",
+      "load_seconds": 1.409,
+      "document_latency": {
+        "count": 32,
+        "p50_ms": 241.45,
+        "p95_ms": 277.62,
+        "max_tokens_seen": 22
+      },
+      "query_latency": {
+        "count": 15,
+        "p50_ms": 241.62,
+        "p95_ms": 277.51,
+        "max_tokens_seen": 22
+      },
+      "peak_rss_mib": 1502.9
+    }
+  },
+  "stale_citation_check": "passed",
+  "summary": {
+    "lexical": {
+      "hit_at_3": 5,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 0.385,
+      "hit_at_3_ci95": [
+        0.154,
+        0.615
+      ],
+      "mrr_at_10": 0.385,
+      "mrr_at_10_ci95": [
+        0.154,
+        0.615
+      ],
+      "ndcg_at_3": 0.385,
+      "ndcg_at_10": 0.385,
+      "recall_at_3": 0.385,
+      "multi_passage_complete_at_3": "0/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 0,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "1/2",
+        "inflection": "0/3",
+        "multi_passage": "0/1",
+        "paraphrase": "0/3"
+      },
+      "verified_citations": 5
+    },
+    "bm25": {
+      "hit_at_3": 11,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 0.846,
+      "hit_at_3_ci95": [
+        0.615,
+        1.0
+      ],
+      "mrr_at_10": 0.827,
+      "mrr_at_10_ci95": [
+        0.635,
+        1.0
+      ],
+      "ndcg_at_3": 0.818,
+      "ndcg_at_10": 0.855,
+      "recall_at_3": 0.846,
+      "multi_passage_complete_at_3": "0/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "0/1",
+        "paraphrase": "2/3"
+      },
+      "verified_citations": 27
+    },
+    "dense:all-MiniLM-L6-v2": {
+      "hit_at_3": 13,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 1.0,
+      "hit_at_3_ci95": [
+        1.0,
+        1.0
+      ],
+      "mrr_at_10": 0.962,
+      "mrr_at_10_ci95": [
+        0.885,
+        1.0
+      ],
+      "ndcg_at_3": 0.972,
+      "ndcg_at_10": 0.972,
+      "recall_at_3": 1.0,
+      "multi_passage_complete_at_3": "1/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "1/1",
+        "paraphrase": "3/3"
+      },
+      "verified_citations": 45
+    },
+    "hybrid:all-MiniLM-L6-v2": {
+      "hit_at_3": 13,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 1.0,
+      "hit_at_3_ci95": [
+        1.0,
+        1.0
+      ],
+      "mrr_at_10": 0.923,
+      "mrr_at_10_ci95": [
+        0.808,
+        1.0
+      ],
+      "ndcg_at_3": 0.924,
+      "ndcg_at_10": 0.945,
+      "recall_at_3": 0.962,
+      "multi_passage_complete_at_3": "0/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "1/1",
+        "paraphrase": "3/3"
+      },
+      "verified_citations": 45
+    },
+    "dense:bge-small-en-v1.5": {
+      "hit_at_3": 13,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 1.0,
+      "hit_at_3_ci95": [
+        1.0,
+        1.0
+      ],
+      "mrr_at_10": 1.0,
+      "mrr_at_10_ci95": [
+        1.0,
+        1.0
+      ],
+      "ndcg_at_3": 1.0,
+      "ndcg_at_10": 1.0,
+      "recall_at_3": 1.0,
+      "multi_passage_complete_at_3": "1/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "1/1",
+        "paraphrase": "3/3"
+      },
+      "verified_citations": 45
+    },
+    "hybrid:bge-small-en-v1.5": {
+      "hit_at_3": 13,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 1.0,
+      "hit_at_3_ci95": [
+        1.0,
+        1.0
+      ],
+      "mrr_at_10": 0.923,
+      "mrr_at_10_ci95": [
+        0.808,
+        1.0
+      ],
+      "ndcg_at_3": 0.948,
+      "ndcg_at_10": 0.948,
+      "recall_at_3": 1.0,
+      "multi_passage_complete_at_3": "1/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "1/1",
+        "paraphrase": "3/3"
+      },
+      "verified_citations": 45
+    },
+    "dense:snowflake-arctic-embed-xs": {
+      "hit_at_3": 13,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 1.0,
+      "hit_at_3_ci95": [
+        1.0,
+        1.0
+      ],
+      "mrr_at_10": 1.0,
+      "mrr_at_10_ci95": [
+        1.0,
+        1.0
+      ],
+      "ndcg_at_3": 1.0,
+      "ndcg_at_10": 1.0,
+      "recall_at_3": 1.0,
+      "multi_passage_complete_at_3": "1/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "1/1",
+        "paraphrase": "3/3"
+      },
+      "verified_citations": 45
+    },
+    "hybrid:snowflake-arctic-embed-xs": {
+      "hit_at_3": 13,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 1.0,
+      "hit_at_3_ci95": [
+        1.0,
+        1.0
+      ],
+      "mrr_at_10": 0.962,
+      "mrr_at_10_ci95": [
+        0.885,
+        1.0
+      ],
+      "ndcg_at_3": 0.942,
+      "ndcg_at_10": 0.962,
+      "recall_at_3": 0.962,
+      "multi_passage_complete_at_3": "0/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "1/1",
+        "paraphrase": "3/3"
+      },
+      "verified_citations": 45
+    },
+    "dense:nomic-embed-text-v1.5": {
+      "hit_at_3": 13,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 1.0,
+      "hit_at_3_ci95": [
+        1.0,
+        1.0
+      ],
+      "mrr_at_10": 1.0,
+      "mrr_at_10_ci95": [
+        1.0,
+        1.0
+      ],
+      "ndcg_at_3": 1.0,
+      "ndcg_at_10": 1.0,
+      "recall_at_3": 1.0,
+      "multi_passage_complete_at_3": "1/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "1/1",
+        "paraphrase": "3/3"
+      },
+      "verified_citations": 45
+    },
+    "hybrid:nomic-embed-text-v1.5": {
+      "hit_at_3": 13,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 1.0,
+      "hit_at_3_ci95": [
+        1.0,
+        1.0
+      ],
+      "mrr_at_10": 0.962,
+      "mrr_at_10_ci95": [
+        0.885,
+        1.0
+      ],
+      "ndcg_at_3": 0.942,
+      "ndcg_at_10": 0.962,
+      "recall_at_3": 0.962,
+      "multi_passage_complete_at_3": "0/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "1/1",
+        "paraphrase": "3/3"
+      },
+      "verified_citations": 45
+    },
+    "dense:embeddinggemma-300m": {
+      "hit_at_3": 13,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 1.0,
+      "hit_at_3_ci95": [
+        1.0,
+        1.0
+      ],
+      "mrr_at_10": 1.0,
+      "mrr_at_10_ci95": [
+        1.0,
+        1.0
+      ],
+      "ndcg_at_3": 1.0,
+      "ndcg_at_10": 1.0,
+      "recall_at_3": 1.0,
+      "multi_passage_complete_at_3": "1/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "1/1",
+        "paraphrase": "3/3"
+      },
+      "verified_citations": 45
+    },
+    "hybrid:embeddinggemma-300m": {
+      "hit_at_3": 13,
+      "answerable_queries": 13,
+      "hit_at_3_rate": 1.0,
+      "hit_at_3_ci95": [
+        1.0,
+        1.0
+      ],
+      "mrr_at_10": 0.923,
+      "mrr_at_10_ci95": [
+        0.808,
+        1.0
+      ],
+      "ndcg_at_3": 0.924,
+      "ndcg_at_10": 0.945,
+      "recall_at_3": 0.962,
+      "multi_passage_complete_at_3": "0/1",
+      "distractor_above_evidence": "0/0",
+      "no_answer_queries_with_candidates": 2,
+      "no_answer_queries": 2,
+      "hit_at_3_by_category": {
+        "accent": "1/1",
+        "duplicates": "1/1",
+        "exact": "2/2",
+        "filter": "2/2",
+        "inflection": "3/3",
+        "multi_passage": "1/1",
+        "paraphrase": "3/3"
+      },
+      "verified_citations": 45
+    }
+  },
+  "abstention": {
+    "dense:all-MiniLM-L6-v2:top_cosine": {
+      "auc": 1.0,
+      "sweep": [
+        {
+          "threshold": 0.2653,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 0
+        },
+        {
+          "threshold": 0.4454,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 0
+        }
+      ]
+    },
+    "dense:all-MiniLM-L6-v2:top_margin": {
+      "auc": 0.904,
+      "sweep": [
+        {
+          "threshold": 0.0,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 1
+        },
+        {
+          "threshold": 0.0397,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 2
+        }
+      ]
+    },
+    "dense:bge-small-en-v1.5:top_cosine": {
+      "auc": 0.846,
+      "sweep": [
+        {
+          "threshold": 0.6079,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 1
+        },
+        {
+          "threshold": 0.615,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 3
+        }
+      ]
+    },
+    "dense:bge-small-en-v1.5:top_margin": {
+      "auc": 0.942,
+      "sweep": [
+        {
+          "threshold": 0.0,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 1
+        },
+        {
+          "threshold": 0.0221,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 1
+        }
+      ]
+    },
+    "dense:snowflake-arctic-embed-xs:top_cosine": {
+      "auc": 0.846,
+      "sweep": [
+        {
+          "threshold": 0.5411,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 0
+        },
+        {
+          "threshold": 0.632,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 4
+        }
+      ]
+    },
+    "dense:snowflake-arctic-embed-xs:top_margin": {
+      "auc": 0.942,
+      "sweep": [
+        {
+          "threshold": 0.0,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 1
+        },
+        {
+          "threshold": 0.0022,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 1
+        }
+      ]
+    },
+    "dense:nomic-embed-text-v1.5:top_cosine": {
+      "auc": 1.0,
+      "sweep": [
+        {
+          "threshold": 0.581,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 0
+        },
+        {
+          "threshold": 0.654,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 0
+        }
+      ]
+    },
+    "dense:nomic-embed-text-v1.5:top_margin": {
+      "auc": 0.942,
+      "sweep": [
+        {
+          "threshold": 0.0,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 1
+        },
+        {
+          "threshold": 0.0038,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 1
+        }
+      ]
+    },
+    "dense:embeddinggemma-300m:top_cosine": {
+      "auc": 0.923,
+      "sweep": [
+        {
+          "threshold": 0.3482,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 0
+        },
+        {
+          "threshold": 0.4696,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 2
+        }
+      ]
+    },
+    "dense:embeddinggemma-300m:top_margin": {
+      "auc": 0.827,
+      "sweep": [
+        {
+          "threshold": 0.0,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 1
+        },
+        {
+          "threshold": 0.095,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 4
+        }
+      ]
+    },
+    "bm25:top_score": {
+      "auc": 0.596,
+      "sweep": [
+        {
+          "threshold": 3.3151,
+          "no_answer_abstained": 1,
+          "answerable_dropped": 4
+        },
+        {
+          "threshold": 5.8456,
+          "no_answer_abstained": 2,
+          "answerable_dropped": 7
+        }
+      ]
+    }
+  },
+  "per_query": [
+    {
+      "id": "latch-location",
+      "kind": "exact",
+      "lexical": {
+        "top": [
+          "Field/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "bm25": {
+        "top": [
+          "Field/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Battery.md:1",
+          "Archive/Battery.md:1",
+          "Field/Weather.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Battery.md:1",
+          "Archive/Battery.md:1",
+          "Field/Weather.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Spare.md:1",
+          "Research/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Spare.md:1",
+          "Research/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Battery.md:1",
+          "Archive/Battery.md:1",
+          "Research/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Battery.md:1",
+          "Archive/Battery.md:1",
+          "Research/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Spare.md:1",
+          "Field/Weather.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Spare.md:1",
+          "Field/Weather.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Service.md:2",
+          "Field/Spare.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Service.md:2",
+          "Field/Spare.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "gauge-test",
+      "kind": "exact",
+      "lexical": {
+        "top": [
+          "Field/Calibration.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "bm25": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Research/Acoustics.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 2
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Research/Acoustics.md:2",
+          "Field/Spare.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Research/Acoustics.md:2",
+          "Field/Spare.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Research/Acoustics.md:2",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Research/Acoustics.md:2",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Research/Acoustics.md:2",
+          "Field/Spare.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Research/Acoustics.md:2",
+          "Field/Spare.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Field/Calibration.md:2",
+          "Research/Acoustics.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Research/Acoustics.md:2",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Field/Calibration.md:2",
+          "Research/Acoustics.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Calibration.md:1",
+          "Research/Acoustics.md:2",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "cafe-receipt",
+      "kind": "accent",
+      "lexical": {
+        "top": [
+          "Operations/Cafe.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "bm25": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 2
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1",
+          "Operations/Checklist.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1",
+          "Operations/Checklist.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1",
+          "Operations/Checklist.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1",
+          "Operations/Checklist.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Operations/Cafe.md:1",
+          "Archive/Cafe.md:1",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "visitor-badge",
+      "kind": "inflection",
+      "lexical": {
+        "top": [],
+        "hit": false,
+        "reciprocal_rank_10": 0,
+        "ndcg_3": 0.0,
+        "ndcg_10": 0.0,
+        "recall_3": 0.0,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 0
+      },
+      "bm25": {
+        "top": [
+          "Operations/Access.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Operations/Access.md:1",
+          "Research/Network.md:2",
+          "Operations/Transport.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Operations/Access.md:1",
+          "Research/Network.md:2",
+          "Operations/Transport.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Operations/Access.md:1",
+          "Research/Network.md:2",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Operations/Access.md:1",
+          "Research/Network.md:2",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Operations/Access.md:1",
+          "Research/Network.md:2",
+          "Field/Spare.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Operations/Access.md:1",
+          "Research/Network.md:2",
+          "Field/Spare.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Operations/Access.md:1",
+          "Research/Network.md:2",
+          "Archive/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Operations/Access.md:1",
+          "Research/Network.md:2",
+          "Archive/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Operations/Access.md:1",
+          "Research/Network.md:2",
+          "Operations/Transport.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Operations/Access.md:1",
+          "Research/Network.md:2",
+          "Operations/Transport.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "offline-buffer",
+      "kind": "inflection",
+      "lexical": {
+        "top": [],
+        "hit": false,
+        "reciprocal_rank_10": 0,
+        "ndcg_3": 0.0,
+        "ndcg_10": 0.0,
+        "recall_3": 0.0,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 0
+      },
+      "bm25": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Research/Network.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Research/Network.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Research/Network.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Research/Network.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Research/Network.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Research/Network.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "antenna-orientation",
+      "kind": "inflection",
+      "lexical": {
+        "top": [],
+        "hit": false,
+        "reciprocal_rank_10": 0,
+        "ndcg_3": 0.0,
+        "ndcg_10": 0.0,
+        "recall_3": 0.0,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 0
+      },
+      "bm25": {
+        "top": [
+          "Field/Installation.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Installation.md:1",
+          "Archive/Battery.md:1",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Installation.md:1",
+          "Archive/Battery.md:1",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Installation.md:1",
+          "Field/Installation.md:2",
+          "Field/Spare.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Installation.md:1",
+          "Field/Installation.md:2",
+          "Field/Spare.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Installation.md:1",
+          "Field/Installation.md:2",
+          "Archive/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Installation.md:1",
+          "Field/Installation.md:2",
+          "Archive/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Installation.md:1",
+          "Field/Calibration.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Installation.md:1",
+          "Field/Calibration.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Installation.md:1",
+          "Field/Installation.md:2",
+          "Field/Weather.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Installation.md:1",
+          "Field/Installation.md:2",
+          "Field/Weather.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "out-of-power",
+      "kind": "paraphrase",
+      "lexical": {
+        "top": [],
+        "hit": false,
+        "reciprocal_rank_10": 0,
+        "ndcg_3": 0.0,
+        "ndcg_10": 0.0,
+        "recall_3": 0.0,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 0
+      },
+      "bm25": {
+        "top": [
+          "Research/Battery.md:1",
+          "Field/Battery.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 0.5,
+        "ndcg_3": 0.6309297535714575,
+        "ndcg_10": 0.6309297535714575,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 2
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Battery.md:2",
+          "Field/Installation.md:2",
+          "Archive/Battery.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Battery.md:2",
+          "Research/Battery.md:1",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Battery.md:2",
+          "Field/Spare.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Battery.md:2",
+          "Research/Battery.md:1",
+          "Field/Spare.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Battery.md:2",
+          "Operations/Checklist.md:2",
+          "Field/Installation.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Battery.md:2",
+          "Research/Battery.md:1",
+          "Operations/Checklist.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Battery.md:2",
+          "Archive/Battery.md:2",
+          "Research/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Battery.md:2",
+          "Research/Battery.md:1",
+          "Archive/Battery.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Battery.md:2",
+          "Archive/Battery.md:2",
+          "Research/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Battery.md:2",
+          "Research/Battery.md:1",
+          "Archive/Battery.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "after-dark-approval",
+      "kind": "paraphrase",
+      "lexical": {
+        "top": [],
+        "hit": false,
+        "reciprocal_rank_10": 0,
+        "ndcg_3": 0.0,
+        "ndcg_10": 0.0,
+        "recall_3": 0.0,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 0
+      },
+      "bm25": {
+        "top": [
+          "Field/Battery.md:2"
+        ],
+        "hit": false,
+        "reciprocal_rank_10": 0,
+        "ndcg_3": 0.0,
+        "ndcg_10": 0.0,
+        "recall_3": 0.0,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Service.md:1",
+          "Field/Battery.md:2",
+          "Operations/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Battery.md:2",
+          "Field/Service.md:1",
+          "Operations/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 0.5,
+        "ndcg_3": 0.6309297535714575,
+        "ndcg_10": 0.6309297535714575,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Service.md:1",
+          "Field/Battery.md:2",
+          "Operations/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Battery.md:2",
+          "Field/Service.md:1",
+          "Operations/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 0.5,
+        "ndcg_3": 0.6309297535714575,
+        "ndcg_10": 0.6309297535714575,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Service.md:1",
+          "Operations/Service.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Battery.md:2",
+          "Field/Service.md:1",
+          "Operations/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 0.5,
+        "ndcg_3": 0.6309297535714575,
+        "ndcg_10": 0.6309297535714575,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Service.md:1",
+          "Operations/Service.md:1",
+          "Field/Battery.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Battery.md:2",
+          "Field/Service.md:1",
+          "Operations/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 0.5,
+        "ndcg_3": 0.6309297535714575,
+        "ndcg_10": 0.6309297535714575,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Service.md:1",
+          "Operations/Service.md:1",
+          "Field/Battery.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Battery.md:2",
+          "Field/Service.md:1",
+          "Operations/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 0.5,
+        "ndcg_3": 0.6309297535714575,
+        "ndcg_10": 0.6309297535714575,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "online-again",
+      "kind": "paraphrase",
+      "lexical": {
+        "top": [],
+        "hit": false,
+        "reciprocal_rank_10": 0,
+        "ndcg_3": 0.0,
+        "ndcg_10": 0.0,
+        "recall_3": 0.0,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 0
+      },
+      "bm25": {
+        "top": [
+          "Field/Gateway.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Research/Network.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 0.5,
+        "ndcg_3": 0.6309297535714575,
+        "ndcg_10": 0.6309297535714575,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Gateway.md:2",
+          "Field/Gateway.md:1",
+          "Research/Network.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Gateway.md:2",
+          "Field/Gateway.md:1",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Gateway.md:2",
+          "Field/Gateway.md:1",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Gateway.md:2",
+          "Field/Calibration.md:2",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Gateway.md:2",
+          "Field/Calibration.md:2",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Gateway.md:2",
+          "Field/Gateway.md:1",
+          "Research/Network.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Gateway.md:2",
+          "Field/Gateway.md:1",
+          "Research/Network.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Gateway.md:2",
+          "Field/Gateway.md:1",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Gateway.md:2",
+          "Field/Gateway.md:1",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "outage-cycle",
+      "kind": "multi_passage",
+      "lexical": {
+        "top": [],
+        "hit": false,
+        "reciprocal_rank_10": 0,
+        "ndcg_3": 0.0,
+        "ndcg_10": 0.0,
+        "recall_3": 0.0,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 0
+      },
+      "bm25": {
+        "top": [
+          "Field/Battery.md:2",
+          "Field/Calibration.md:2",
+          "Operations/Service.md:1"
+        ],
+        "hit": false,
+        "reciprocal_rank_10": 0.25,
+        "ndcg_3": 0.0,
+        "ndcg_10": 0.48247555939075504,
+        "recall_3": 0.0,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Research/Network.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Battery.md:2",
+          "Field/Gateway.md:1",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 0.5,
+        "ndcg_3": 0.38685280723454163,
+        "ndcg_10": 0.6509209298071326,
+        "recall_3": 0.5,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Gateway.md:2",
+          "Field/Gateway.md:1",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Calibration.md:2",
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 0.5,
+        "ndcg_3": 0.6934264036172708,
+        "ndcg_10": 0.6934264036172708,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Research/Network.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Battery.md:2",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 0.6131471927654584,
+        "ndcg_10": 0.8772153153380493,
+        "recall_3": 0.5,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Research/Network.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Calibration.md:2",
+          "Field/Battery.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 0.6131471927654584,
+        "ndcg_10": 0.8772153153380493,
+        "recall_3": 0.5,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Gateway.md:1",
+          "Field/Gateway.md:2",
+          "Field/Battery.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Battery.md:2",
+          "Field/Gateway.md:1",
+          "Field/Calibration.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 0.5,
+        "ndcg_3": 0.38685280723454163,
+        "ndcg_10": 0.6509209298071326,
+        "recall_3": 0.5,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "replacement-probe",
+      "kind": "duplicates",
+      "lexical": {
+        "top": [
+          "Field/Spare.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "bm25": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Gateway.md:1",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Spare.md:2",
+          "Field/Calibration.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Gateway.md:1",
+          "Field/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Spare.md:2",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:2",
+          "Field/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Spare.md:2",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:2",
+          "Field/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:1",
+          "Field/Gateway.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Gateway.md:1",
+          "Field/Service.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Spare.md:2",
+          "Field/Service.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:2",
+          "Field/Gateway.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "field-battery",
+      "kind": "filter",
+      "lexical": {
+        "top": [
+          "Field/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "bm25": {
+        "top": [
+          "Field/Battery.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Battery.md:2",
+          "Field/Spare.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Battery.md:2",
+          "Field/Spare.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Battery.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Battery.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Battery.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Battery.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Battery.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Battery.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Battery.md:2",
+          "Field/Spare.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Battery.md:1",
+          "Field/Battery.md:2",
+          "Field/Spare.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "careful-loading",
+      "kind": "filter",
+      "lexical": {
+        "top": [],
+        "hit": false,
+        "reciprocal_rank_10": 0,
+        "ndcg_3": 0.0,
+        "ndcg_10": 0.0,
+        "recall_3": 0.0,
+        "complete_at_3": false,
+        "distractor_above_evidence": null,
+        "verified_citations": 0
+      },
+      "bm25": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Checklist.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 2
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Transport.md:1",
+          "Operations/Checklist.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Checklist.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Checklist.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Checklist.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Checklist.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Checklist.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Checklist.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Checklist.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Transport.md:1",
+          "Operations/Access.md:2"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Operations/Checklist.md:1",
+          "Operations/Transport.md:1"
+        ],
+        "hit": true,
+        "reciprocal_rank_10": 1.0,
+        "ndcg_3": 1.0,
+        "ndcg_10": 1.0,
+        "recall_3": 1.0,
+        "complete_at_3": true,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "safety-threshold",
+      "kind": "no_answer",
+      "lexical": {
+        "top": [],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 0
+      },
+      "bm25": {
+        "top": [
+          "Field/Weather.md:1"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 1
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Weather.md:1",
+          "Operations/Transport.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Weather.md:1",
+          "Operations/Transport.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Weather.md:1",
+          "Field/Installation.md:2",
+          "Research/Network.md:1"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Weather.md:1",
+          "Field/Installation.md:2",
+          "Research/Network.md:1"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Operations/Transport.md:2",
+          "Field/Weather.md:1",
+          "Field/Installation.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Weather.md:1",
+          "Operations/Transport.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Weather.md:1",
+          "Field/Installation.md:2",
+          "Field/Gateway.md:1"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Weather.md:1",
+          "Field/Installation.md:2",
+          "Field/Gateway.md:1"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Weather.md:1",
+          "Operations/Transport.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Weather.md:1",
+          "Operations/Transport.md:2",
+          "Field/Installation.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    },
+    {
+      "id": "warranty",
+      "kind": "no_answer",
+      "lexical": {
+        "top": [],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 0
+      },
+      "bm25": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Gateway.md:1",
+          "Field/Service.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:2",
+          "Field/Service.md:1"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:all-MiniLM-L6-v2": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:2",
+          "Field/Service.md:1"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:bge-small-en-v1.5": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:2",
+          "Field/Spare.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:bge-small-en-v1.5": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:2",
+          "Field/Gateway.md:1"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:2",
+          "Field/Spare.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:snowflake-arctic-embed-xs": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:2",
+          "Field/Service.md:1"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:1",
+          "Field/Service.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:nomic-embed-text-v1.5": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:1",
+          "Field/Service.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "dense:embeddinggemma-300m": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Spare.md:2",
+          "Field/Service.md:2"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      },
+      "hybrid:embeddinggemma-300m": {
+        "top": [
+          "Field/Spare.md:1",
+          "Field/Service.md:2",
+          "Field/Gateway.md:1"
+        ],
+        "hit": null,
+        "reciprocal_rank_10": null,
+        "ndcg_3": null,
+        "ndcg_10": null,
+        "recall_3": null,
+        "complete_at_3": null,
+        "distractor_above_evidence": null,
+        "verified_citations": 3
+      }
+    }
+  ]
+}
