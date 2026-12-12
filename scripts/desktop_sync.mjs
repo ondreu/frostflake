@@ -174,15 +174,37 @@ try {
   const serverState = join(workspace, "server");
   await mkdir(serverState, { mode: 0o700 });
   await chmod(serverState, 0o700);
-  const vaultId = run(serverBinary, serverState, "create-vault").trim();
-  for (const name of ["laptop", "desktop"]) {
-    run(serverBinary, serverState, "add-device", vaultId, name, "--token-file",
-      join(workspace, `${name}.token`));
-  }
-  run(clientBinary, "new-key", join(workspace, "vault.key"));
   let port;
   ({ server, port } = await startServer(serverState));
   const url = `http://127.0.0.1:${port}`;
+  const parseLines = (text) => Object.fromEntries(text.trim().split("\n").filter((l) => l.includes("=")).map((l) => l.split(/=(.*)/s).slice(0, 2)));
+  const code = run(serverBinary, serverState, "setup-code").trim();
+  const laptopState = join(workspace, "laptop.sync");
+  const claimed = parseLines(run(clientBinary, "claim", "--state", laptopState,
+    "--server", url, "--code", code, "--name", "laptop"));
+  const vaultId = claimed.vault_id;
+  const keyFile = join(laptopState, "key");
+  const host = spawn(clientBinary,
+    ["add-session", "--state", laptopState, "--server", url, "--vault-id", vaultId,
+     "--token-file", join(laptopState, "token"), "--key-file", keyFile,
+     "--device-id", claimed.device_id],
+    { stdio: ["ignore", "pipe", "pipe"] });
+  const offer = await new Promise((resolveOffer, rejectOffer) => {
+    const found = {};
+    host.stdout.setEncoding("utf8");
+    host.stdout.on("data", (chunk) => {
+      for (const line of String(chunk).split("\n")) {
+        const at = line.indexOf("=");
+        if (at > 0) found[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+      }
+      if (found.join_url && found.code) resolveOffer(found);
+    });
+    host.on("error", rejectOffer);
+    setTimeout(() => rejectOffer(new Error("pairing host produced no offer")), 30_000);
+  });
+  const joined = parseLines(run(clientBinary, "join", offer.join_url, offer.code, "desktop",
+    "--state", join(workspace, "desktop.sync")));
+  await new Promise((done) => host.on("exit", done));
 
   const laptop = join(workspace, "laptop");
   const desktop = join(workspace, "desktop");
@@ -191,9 +213,9 @@ try {
     await mkdir(dirname(join(laptop, path)), { recursive: true });
     await writeFile(join(laptop, path), encode(text));
   }
-  const syncLaptop = () => JSON.parse(run(clientBinary, laptop, "--state", join(workspace, "laptop.sync"),
-    "--server", url, "--vault-id", vaultId, "--token-file", join(workspace, "laptop.token"),
-    "--key-file", join(workspace, "vault.key"), "--device", "laptop").trim().split("\n").at(-1));
+  const syncLaptop = () => JSON.parse(run(clientBinary, laptop, "--state", laptopState,
+    "--server", url, "--vault-id", vaultId, "--token-file", join(laptopState, "token"),
+    "--key-file", keyFile, "--device", "laptop", "--device-id", claimed.device_id).trim().split("\n").at(-1));
   // Hidden folders such as .obsidian and .frostflake sync too (December 10);
   // the fixture has none of the files the shared exclude rule keeps local.
   const visible = Object.keys(fixture);
@@ -210,8 +232,8 @@ try {
 
   const settings = join(workspace, "desktop-sync.json");
   await writeFile(settings, JSON.stringify({
-    server: url, vault_id: vaultId, device: "desktop", token_file: "desktop.token",
-    key_file: "vault.key", state: "desktop.sync", max_file_mb: 1,
+    server: url, vault_id: vaultId, device: "desktop", device_id: joined.device_id,
+    token_file: "desktop.sync/token", key_file: "laptop.sync/key", state: "desktop.sync", max_file_mb: 1,
   }));
   await chmod(settings, 0o600);
   const wrapper = join(workspace, "pkm-desktop-test");

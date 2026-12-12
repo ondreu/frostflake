@@ -123,10 +123,7 @@ async def main(directory):
         run = lambda *args: subprocess.run([str(arg) for arg in args], capture_output=True,
                                            text=True, timeout=60, check=True).stdout
         server_binary = directory / "pkm-sync-server"
-        vault_id = run(server_binary, server_state, "create-vault").strip()
-        key = root / "vault.key"
-        run(directory / "pkm-sync-client", "new-key", key)
-        secrets = [key.read_text().strip()]
+        secrets = []
 
         def start_server(port="0"):
             process = subprocess.Popen([str(server_binary), str(server_state), "serve",
@@ -139,23 +136,47 @@ async def main(directory):
         ca = make_certificates(root)
         url = f"https://localhost:{tls_proxy(root, lambda: port)}"
 
-        def device(name):
-            token = root / f"{name}.token"
-            out = run(server_binary, server_state, "add-device", vault_id, name,
-                      "--token-file", token)
-            assert token.stat().st_mode & 0o077 == 0
-            secrets.append(token.read_text().strip())
-            assert secrets[-1] not in out and out.startswith("device "), out
-            vault = root / name
-            vault.mkdir()
-            return vault, token
+        def parse_lines(text):
+            return dict(line.split("=", 1) for line in text.strip().splitlines() if "=" in line)
 
-        laptop, laptop_token = device("Laptop")
-        nas, nas_token = device("NAS")
+        code = run(server_binary, server_state, "setup-code").strip()
+        laptop_state = root / "Laptop.sync"
+        claimed = parse_lines(run(directory / "pkm-sync-client", "claim", "--state", laptop_state,
+                                  "--server", url, "--code", code, "--name", "Laptop",
+                                  "--ca-file", ca))
+        vault_id = claimed["vault_id"]
+        key = laptop_state / "key"
+        secrets.append(claimed["key"])
+        host = subprocess.Popen(
+            [str(directory / "pkm-sync-client"), "add-session", "--state", str(laptop_state),
+             "--server", url, "--vault-id", vault_id, "--token-file", str(laptop_state / "token"),
+             "--key-file", str(key), "--device-id", claimed["device_id"], "--ca-file", str(ca)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        offer = {}
+        for line in host.stdout:
+            if "=" in line:
+                k, v = line.strip().split("=", 1)
+                offer[k] = v
+            if "join_url" in offer and "code" in offer:
+                break
+        nas_state = root / "NAS.sync"
+        joined = parse_lines(run(directory / "pkm-sync-client", "join", offer["join_url"],
+                                 offer["code"], "NAS", "--state", nas_state, "--ca-file", ca))
+        host.wait(timeout=60)
+        secrets.append(claimed["token"])
+        secrets.append(joined["token"])
+
+        laptop = root / "Laptop"
+        laptop.mkdir()
+        nas = root / "NAS"
+        nas.mkdir()
+        laptop_token = laptop_state / "token"
+        nas_token = nas_state / "token"
         laptop_sync = [str(directory / "pkm-sync-client"), str(laptop), "--state",
-                       str(root / "Laptop.sync"), "--server", url, "--vault-id", vault_id,
+                       str(laptop_state), "--server", url, "--vault-id", vault_id,
                        "--token-file", str(laptop_token), "--key-file", str(key),
-                       "--device", "Laptop", "--ca-file", str(ca)]
+                       "--device", "Laptop", "--ca-file", str(ca),
+                       "--device-id", claimed["device_id"]]
 
         def sync_laptop():
             result = subprocess.run(laptop_sync, capture_output=True, text=True, timeout=60)
@@ -164,8 +185,8 @@ async def main(directory):
 
         settings = root / "nas-sync.json"
         settings.write_text(json.dumps({
-            "server": url, "vault_id": vault_id, "device": "NAS",
-            "token_file": nas_token.name, "key_file": "vault.key", "state": "NAS.sync",
+            "server": url, "vault_id": vault_id, "device": "NAS", "device_id": joined["device_id"],
+            "token_file": "NAS.sync/token", "key_file": "Laptop.sync/key", "state": "NAS.sync",
             "ca_file": "ca.pem"}))
         settings.chmod(0o600)
         audit = root / "audit.jsonl"

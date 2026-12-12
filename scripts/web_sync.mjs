@@ -137,25 +137,41 @@ try {
   const state = join(work, "server");
   await mkdir(state, { mode: 0o700 });
   const admin = (...args) => execFileSync(join(bin, "pkm-sync-server"), [state, ...args], { encoding: "utf8" });
-  const vault = admin("create-vault").trim().split(/\s+/).pop();
-  const device = (name) => admin("add-device", vault, name).match(/^token (\w+)$/m)[1];
-  const laptopToken = device("laptop");
-  const browserToken = device("browser");
   syncServer = new SyncServer(state, origin);
   const port = await syncServer.port();
   const serverUrl = `http://127.0.0.1:${port}`;
-
-  const secrets = join(work, "secrets");
-  await mkdir(secrets, { mode: 0o700 });
-  execFileSync(join(bin, "pkm-sync-client"), ["new-key", join(secrets, "vault.key")]);
-  const key = (await readFile(join(secrets, "vault.key"), "utf8")).trim();
-  await writeFile(join(secrets, "laptop.token"), laptopToken, { mode: 0o600 });
-  await chmod(join(secrets, "laptop.token"), 0o600);
+  const parseLines = (text) => Object.fromEntries(text.trim().split("\n").filter((l) => l.includes("=")).map((l) => l.split(/=(.*)/s).slice(0, 2)));
+  const code = admin("setup-code").trim();
+  const laptopState = join(work, "laptop.sync");
+  const claimed = parseLines(execFileSync(join(bin, "pkm-sync-client"),
+    ["claim", "--state", laptopState, "--server", serverUrl, "--code", code, "--name", "laptop"],
+    { encoding: "utf8" }));
+  const vault = claimed.vault_id;
+  const key = claimed.key;
   const laptopSync = () => JSON.parse(execFileSync(join(bin, "pkm-sync-client"), [laptop,
-    "--state", join(work, "laptop.sync"), "--server", serverUrl, "--vault-id", vault,
-    "--token-file", join(secrets, "laptop.token"), "--key-file", join(secrets, "vault.key"),
-    "--device", "laptop"], { encoding: "utf8" }).trim().split("\n").pop());
+    "--state", laptopState, "--server", serverUrl, "--vault-id", vault,
+    "--token-file", join(laptopState, "token"), "--key-file", join(laptopState, "key"),
+    "--device", "laptop", "--device-id", claimed.device_id], { encoding: "utf8" }).trim().split("\n").pop());
   laptopSync();
+  // The laptop member approves the browser's join (host runs until approved).
+  const pairHost = spawn(join(bin, "pkm-sync-client"),
+    ["add-session", "--state", laptopState, "--server", serverUrl, "--vault-id", vault,
+     "--token-file", join(laptopState, "token"), "--key-file", join(laptopState, "key"),
+     "--device-id", claimed.device_id],
+    { stdio: ["ignore", "pipe", "pipe"] });
+  const offer = await new Promise((resolveOffer, rejectOffer) => {
+    const found = {};
+    pairHost.stdout.setEncoding("utf8");
+    pairHost.stdout.on("data", (chunk) => {
+      for (const line of String(chunk).split("\n")) {
+        const at = line.indexOf("=");
+        if (at > 0) found[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+      }
+      if (found.join_url && found.code) resolveOffer(found);
+    });
+    pairHost.on("error", rejectOffer);
+    setTimeout(() => rejectOffer(new Error("pairing host produced no offer")), 30_000);
+  });
 
   // The browser joins the vault through the provisional sync panel.
   // A persistent profile, as a real browser has: some engines (WebKit)
@@ -180,11 +196,16 @@ try {
   await openSyncSettings(tab);
   await tab.getByRole("button", { name: "Start sync" }).click();
   assert.equal(await tab.getByRole("alert").textContent(), "Enter the server address, vault id, device token, vault key.");
-  await fillSync(tab, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key: "abc" });
+  await fillSync(tab, { server: serverUrl, vault_id: vault, device: "browser", token: "0".repeat(64), key: "abc" });
   await tab.getByRole("button", { name: "Start sync" }).click();
   assert.equal(await tab.getByRole("alert").textContent(), "The vault key is 64 characters, digits and the letters a to f.");
-  await fillSync(tab, { server: serverUrl, vault_id: vault, device: "browser", token: browserToken, key });
-  await tab.getByRole("button", { name: "Start sync" }).click();
+  // The browser joins for real: the laptop host approves its request.
+  await tab.getByRole("button", { name: "Join a server vault" }).click();
+  await tab.getByLabel("Join link or server address").fill(offer.join_url);
+  await tab.getByLabel("Pairing code").fill(offer.code);
+  await tab.getByLabel("Name this device").fill("browser");
+  await tab.getByRole("button", { name: "Join", exact: true }).click();
+  await until("the browser join finishes", () => tab.evaluate(() => window.pkmSpike.sync?.current() != null));
   await tab.getByRole("button", { name: "Close settings" }).click();
   const status = () => tab.evaluate(() => window.pkmSpike.sync?.current() ?? null);
   const browserFiles = () => tab.evaluate(async () => {
@@ -475,7 +496,7 @@ try {
 
   // 6. Secrets stay out of everything the page shows.
   const shown = JSON.stringify(await status()) + (await tab.locator("body").innerText());
-  for (const secret of [browserToken, laptopToken, key]) assert.ok(!shown.includes(secret));
+  for (const secret of [claimed.token, key]) assert.ok(!shown.includes(secret));
   // Connection failures while the server is down are expected; Chromium
   // reports them as refused connections, Firefox as CORS requests that
   // did not succeed (no response). Anything else fails the check.

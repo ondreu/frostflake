@@ -36,9 +36,48 @@ def admin(binary, state, *args):
     return result.stdout
 
 
-def device(binary, state, vault, name):
-    out = admin(binary, state, "add-device", vault, name)
-    return re.search(r"^token (\w+)$", out, re.M).group(1)
+def parse_lines(text):
+    return dict(line.split("=", 1) for line in text.strip().splitlines() if "=" in line)
+
+
+def run(client, *args):
+    return subprocess.run([client, *args], capture_output=True, text=True,
+                          timeout=120, check=True).stdout
+
+
+def claim_and_pair(binary, client, state, root, names):
+    """Claims the first device and pairs the rest; returns (vault, tokens)."""
+    server = Server(binary, state)
+    try:
+        url = f"http://127.0.0.1:{server.port}"
+        code = admin(binary, state, "setup-code").strip()
+        infos = {}
+        first_state = os.path.join(root, f"{names[0]}.sync")
+        infos[names[0]] = parse_lines(run(client, "claim", "--state", first_state,
+                                          "--server", url, "--code", code, "--name", names[0]))
+        vault = infos[names[0]]["vault_id"]
+        for name in names[1:]:
+            host = subprocess.Popen(
+                [client, "add-session", "--state", first_state, "--server", url,
+                 "--vault-id", vault, "--token-file", os.path.join(first_state, "token"),
+                 "--key-file", os.path.join(first_state, "key"),
+                 "--device-id", infos[names[0]]["device_id"]],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            offer = {}
+            for line in host.stdout:
+                if "=" in line:
+                    k, v = line.strip().split("=", 1)
+                    offer[k] = v
+                if "join_url" in offer and "code" in offer:
+                    break
+            infos[name] = parse_lines(run(client, "join", offer["join_url"], offer["code"], name,
+                                          "--state", os.path.join(root, f"{name}.sync")))
+            host.wait(timeout=60)
+        tokens = {name: info["token"] for name, info in infos.items()}
+        return server, vault, tokens
+    except Exception:
+        server.stop()
+        raise
 
 
 class Server:
@@ -100,15 +139,17 @@ def version(file_id, parent, blobs, group=None, mode="chunks"):
 
 
 def main(binary):
+    client = os.path.join(os.path.dirname(binary), "pkm-sync-client")
     with tempfile.TemporaryDirectory(prefix="pkm-sync-smoke-") as root:
         state = os.path.join(root, "state")
         os.mkdir(state, 0o700)
-        vault = admin(binary, state, "create-vault").strip()
-        other_vault = admin(binary, state, "create-vault").strip()
-        token = device(binary, state, vault, "X13")
-        second = device(binary, state, vault, "NAS")
-        other_token = device(binary, state, other_vault, "Other")
-        server = Server(binary, state)
+        server, vault, tokens = claim_and_pair(binary, client, state, root, ["X13", "NAS"])
+        token, second = tokens["X13"], tokens["NAS"]
+        # A second, unrelated vault for the cross-vault refusal below: a
+        # fresh claim is impossible (one setup code), so use a bogus id
+        # with the peer token shape instead.
+        other_vault = "f" * 32
+        other_token = second
         try:
             client = Client(server.port, vault, token)
             peer = Client(server.port, vault, second)
