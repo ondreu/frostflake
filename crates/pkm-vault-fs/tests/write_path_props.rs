@@ -89,9 +89,6 @@ fn applied(outcome: &BatchOutcome) -> bool {
     matches!(outcome, BatchOutcome::Applied { .. })
 }
 
-fn show_outcome(outcome: &BatchOutcome) -> String {
-    serde_json::to_string(outcome).unwrap_or_else(|_| "<unprintable>".into())
-}
 fn show(result: &pkm_vault_fs::BatchResult) -> String {
     serde_json::to_string(result).unwrap_or_else(|_| "<unprintable>".into())
 }
@@ -512,7 +509,10 @@ fn recovery_record_restores_the_displaced_bytes() {
         assert!(applied(&result.items[0].outcome), "{}", show(&result));
         let recovery_id = match &result.items[0].outcome {
             BatchOutcome::Applied { recovery_id, .. } => recovery_id.clone(),
-            other => panic!("unexpected outcome: {}", show_outcome(other)),
+            other => panic!(
+                "unexpected outcome: {}",
+                serde_json::to_string(other).unwrap_or_else(|_| "<unprintable>".into())
+            ),
         };
         let recovery_id = recovery_id.expect("recovery mode records the edit");
 
