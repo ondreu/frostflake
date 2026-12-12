@@ -116,6 +116,8 @@ Main itself is red on web (empty-note first keystroke; dropped PDF vanishing onc
 
 **UI chunk A rebase (December 12):** T14 pin listing, pin, unpin and ordered moves are now wired. The browser switcher regression checks each seeded vault's exact file list and store identity. The desktop latency probe keeps its temporary input inside the edited paragraph, checks all 30 insertions, and checks the full saved bytes after Escape.
 
+Chunk A gate (December 12): all six GitHub jobs passed on `d5611f8be32db007eaccb2776345f4be9d0d9009` (run 48906593678). The native harness includes the second-editor drop and checks both files. The following rebase incorporates the mesh removal fix from main and retains its same-script latency cleanup.
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).
