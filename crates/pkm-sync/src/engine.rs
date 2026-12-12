@@ -18,8 +18,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    BlobId, Changes, Content, EnvelopeError, FileId, GroupId, Heads, KeyEpoch, KeyRing, Metadata,
-    Push, PushResult, Sequenced, Source, VaultId, Version, VersionId,
+    BlobId, Changes, Checkpoint, Content, EnvelopeError, FileId, GroupId, Heads, HistoryListing,
+    KeyEpoch, KeyRing, Metadata, Push, PushResult, Sequenced, Source, VaultId, Version, VersionId,
+    chain,
     excludes::{SETTINGS_PATH, SyncRules, SyncSettings, syncable},
     naming::{Placed, free_numbered, path_key, resolve_collisions},
     protocol::{MAX_GROUP, open_content, open_metadata, seal_content, seal_metadata},
@@ -58,6 +59,75 @@ pub trait Transport {
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError>;
     /// One file's whole retained history, oldest first by sequence (T17).
     async fn file_versions(&self, file: crate::FileId) -> Result<Vec<Sequenced>, SyncError>;
+    /// The latest member-signed checkpoint per signer, for the listing gate.
+    async fn checkpoints(&self) -> Result<Vec<Checkpoint>, SyncError>;
+    /// Stores a checkpoint signed by this device after an accepted push.
+    async fn publish_checkpoint(&self, checkpoint: &Checkpoint) -> Result<(), SyncError>;
+}
+
+/// The device's pinned history trust, supplied by `pkm-sync-keys` so native,
+/// web, server-mode and MCP hosts share one implementation (CMR-03).
+#[allow(async_fn_in_trait)]
+pub trait HistoryGuard {
+    /// Verifies every served checkpoint: signature, signer membership and
+    /// monotonicity against this device's pin. A replay or a fork is refused.
+    fn check_served(
+        &self,
+        vault: VaultId,
+        pin: Option<&Checkpoint>,
+        served: &[Checkpoint],
+    ) -> Result<(), SyncError>;
+    /// Verifies the listing about to be applied, before any of it is visible.
+    fn check_listing(
+        &self,
+        vault: VaultId,
+        listing: &HistoryListing,
+        served: &[Checkpoint],
+        pin: Option<&Checkpoint>,
+    ) -> Result<(), SyncError>;
+    /// Signs a checkpoint over the server's current head set. `None` when
+    /// this device has no signing key and therefore cannot attest history.
+    fn sign(
+        &self,
+        vault: VaultId,
+        sequence: u64,
+        head_digest: &str,
+        epoch: KeyEpoch,
+    ) -> Option<Checkpoint>;
+}
+
+/// Read-only callers (history views, legacy tests) opt out explicitly.
+pub struct NoGuard;
+
+impl HistoryGuard for NoGuard {
+    fn check_served(
+        &self,
+        _vault: VaultId,
+        _pin: Option<&Checkpoint>,
+        _served: &[Checkpoint],
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    fn check_listing(
+        &self,
+        _vault: VaultId,
+        _listing: &HistoryListing,
+        _served: &[Checkpoint],
+        _pin: Option<&Checkpoint>,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    fn sign(
+        &self,
+        _vault: VaultId,
+        _sequence: u64,
+        _head_digest: &str,
+        _epoch: KeyEpoch,
+    ) -> Option<Checkpoint> {
+        None
+    }
 }
 
 /// The local vault. Paths are vault-relative with `/` separators. Writes
@@ -228,6 +298,11 @@ pub struct SyncState {
     /// out even when this device pulled nothing after it.
     #[serde(default)]
     pub checkpoint: Option<(u64, VersionId)>,
+    /// The highest member-signed history checkpoint this device accepted.
+    /// Persisted with the rest of the sync state, so the high-water mark
+    /// survives restarts on native, web and server-mode hosts alike.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_checkpoint: Option<Checkpoint>,
     pub files: BTreeMap<FileId, FileState>,
     pub pending: Option<Pending>,
     /// Pending conflicts per file id, by path key when the file is gone.
@@ -389,14 +464,21 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     }
 
     pub async fn sync(&self) -> Result<Report, SyncError> {
+        self.sync_with(&NoGuard).await
+    }
+
+    /// One round with the device's history guard. Unlike `sync`, this
+    /// checks every served listing before applying any of it and signs a
+    /// checkpoint after each accepted push (CMR-03).
+    pub async fn sync_with(&self, guard: &dyn HistoryGuard) -> Result<Report, SyncError> {
         let mut state = self.store.load().await?.unwrap_or_default();
         let mut report = Report::default();
         let rules = self.rules().await;
         for _ in 0..MAX_ROUNDS {
             if let Some(pending) = state.pending.clone() {
-                self.send(&mut state, pending, &mut report).await?;
+                self.send(&mut state, pending, &mut report, guard).await?;
             }
-            self.pull(&mut state, &mut report, &rules).await?;
+            self.pull(&mut state, &mut report, &rules, guard).await?;
             let changes = self.scan(&state, &mut report, &rules).await?;
             if changes.is_empty() {
                 report.converged = true;
@@ -428,7 +510,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 let pending = self.prepare_batch(batch).await?;
                 state.pending = Some(pending.clone());
                 self.store.save(&state).await?;
-                if !self.send(&mut state, pending, &mut report).await? {
+                if !self.send(&mut state, pending, &mut report, guard).await? {
                     // Lost a compare-and-swap: pull and merge first.
                     break;
                 }
@@ -444,6 +526,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         state: &mut SyncState,
         pending: Pending,
         report: &mut Report,
+        guard: &dyn HistoryGuard,
     ) -> Result<bool, SyncError> {
         let blobs: Vec<(BlobId, KeyEpoch)> = pending
             .push
@@ -522,10 +605,91 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             }
             PushResult::Invalid { reason } => return Err(SyncError::Invalid(reason)),
         };
+        if accepted {
+            self.attest_push(state, &pending, guard).await?;
+        }
         state.pending = None;
         self.store.save(state).await?;
         self.store.clear_outgoing().await?;
         Ok(accepted)
+    }
+
+    /// After an accepted push, attests the server's current head set with a
+    /// signed checkpoint. The pin rises only once the server stored it.
+    async fn attest_push(
+        &self,
+        state: &mut SyncState,
+        pending: &Pending,
+        guard: &dyn HistoryGuard,
+    ) -> Result<(), SyncError> {
+        let heads = self.transport.heads().await?;
+        // Attest only what this device actually knows. Signing arbitrary
+        // wire heads would let a relay make a member pin a history it
+        // never verified.
+        let known: BTreeSet<VersionId> = state
+            .files
+            .values()
+            .map(|file| file.version)
+            .chain(
+                pending
+                    .push
+                    .versions
+                    .iter()
+                    .map(|version| version.version_id),
+            )
+            .collect();
+        if heads
+            .heads
+            .iter()
+            .any(|head| !known.contains(&head.version.version_id))
+        {
+            return Ok(());
+        }
+        let digest = chain::heads_digest_of(self.vault, &heads);
+        let Some(checkpoint) = guard.sign(
+            self.vault,
+            heads.sequence,
+            &digest,
+            self.keys.current_epoch(),
+        ) else {
+            return Ok(());
+        };
+        let pin = state.history_checkpoint.clone();
+        guard.check_served(self.vault, pin.as_ref(), std::slice::from_ref(&checkpoint))?;
+        self.transport.publish_checkpoint(&checkpoint).await?;
+        state.history_checkpoint = Some(checkpoint);
+        Ok(())
+    }
+
+    /// The gate every pull passes before a single remote version is applied.
+    /// A refusal leaves the replica and the applied sequence untouched.
+    async fn check_history(
+        &self,
+        state: &mut SyncState,
+        guard: &dyn HistoryGuard,
+    ) -> Result<(), SyncError> {
+        let heads = self.transport.heads().await?;
+        let served = self.transport.checkpoints().await?;
+        let listing = HistoryListing {
+            vault: self.vault,
+            sequence: heads.sequence,
+            head_digest: chain::heads_digest_of(self.vault, &heads),
+            epoch: self.keys.current_epoch(),
+        };
+        let pin = state.history_checkpoint.clone();
+        guard.check_served(self.vault, pin.as_ref(), &served)?;
+        guard.check_listing(self.vault, &listing, &served, pin.as_ref())?;
+        for checkpoint in served {
+            if state
+                .history_checkpoint
+                .as_ref()
+                .is_none_or(|pinned| checkpoint.sequence > pinned.sequence)
+            {
+                state.history_checkpoint = Some(checkpoint);
+            }
+        }
+        self.store.save(state).await?;
+        Ok(())
     }
 
     async fn pull(
@@ -533,7 +697,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         state: &mut SyncState,
         report: &mut Report,
         rules: &SyncRules,
+        guard: &dyn HistoryGuard,
     ) -> Result<(), SyncError> {
+        self.check_history(state, guard).await?;
+        let fresh = state.applied == 0 && state.files.is_empty();
         let mut local = LocalView::new(self.local_revisions(rules).await?);
         if state.applied == 0 && state.files.is_empty() {
             // A new device starts from the heads, not the whole history.
@@ -560,6 +727,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 continue;
             }
             for sequenced in &page.versions {
+                // The gate only covers the checked heads. A change feed
+                // replaying versions this device already applied is a
+                // rollback even when the heads look current; refuse it
+                // before a single byte is written to the replica.
+                if !fresh && !page.rewound && sequenced.seq <= state.applied {
+                    return Err(SyncError::Untrusted("history_rollback".into()));
+                }
                 self.apply(state, sequenced, report, &mut local, rules)
                     .await?;
                 state.applied = sequenced.seq;
@@ -2396,6 +2570,15 @@ mod tests {
                 .filter(|head| head.version.file_id == file)
                 .cloned()
                 .collect())
+        }
+        async fn checkpoints(&self) -> Result<Vec<crate::Checkpoint>, SyncError> {
+            Ok(Vec::new())
+        }
+        async fn publish_checkpoint(
+            &self,
+            _checkpoint: &crate::Checkpoint,
+        ) -> Result<(), SyncError> {
+            Ok(())
         }
     }
 

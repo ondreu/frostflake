@@ -862,6 +862,7 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
     - CMR-03: signed history checkpoints, with server storage and endpoints. A pinned high-water mark refuses rollback and trimming. Eight attack tests, failing first.
     - CMR-05: key zeroize on drop.
     - Remaining work: the sync clients still have to call `sign_checkpoint` on push and `check_history_listing` on pull. Queued.
+  - **2026-12-12 / iris/checkpoint-wiring**: CMR-03 closed end to end. Shared engine signs and POSTs a checkpoint after each accepted push and gates every pull before applying anything; native service/CLI and the web worker use the same Rust guard. Wire-level attack tests against a real server (rollback, trim, replay) plus an honest two-device round trip; primitive tests stay in `pkm-sync-keys`.
 - Iris's bazzite alias is only half done: the `~/.ssh/config` write was refused at the consent gate. The guard and NAS build wrapper are moving to an explicit `ssh-bazzite` wrapper (frostflake-bazzite-alias-fix).
 
 ### Status 2026-12-12 20:30 UTC: the Gear Lever vault bug fixed; nightly started
@@ -878,3 +879,30 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
 - Nightly dispatched on 0f74e77 (run 49022372715).
 - New user report, data loss: typing quickly (a few letters, Enter, repeated) rolls back recent lines. Iris is on it as frostflake-typing-rollback, top priority.
 - The session container disk filled up; target-agents was pruned.
+
+### Status 2026-12-12 evening: old UI drafts removed (user)
+
+Removed at the user's request (they remain in git history):
+- `sketches/` (57 MB of pre-V9 sketches, reviews and screenshots)
+- `docs/ui-brief.md` (the pre-V9 drafting brief)
+- `docs/briefs/codex-artifact-runtime.md` (done and merged)
+
+Kept:
+- The current V9 kit, `docs/design/` and `docs/design/examples/`.
+- `docs/ui-spec.md` and the December 10 review, which govern behavior.
+- The Hearth brief.
+
+UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md`): an audit first, then fixes, then refinement one item at a time on the live setup.
+
+### Status 2026-12-12 22:10 UTC: checkpoint wiring merged; live UI servers up
+
+- **Merged gate-ck2 d802e24.** All six CI jobs green on run 49031289357. It brings iris/checkpoint-wiring 8ffc5e2: CMR-03 history checkpoints are now enforced end to end.
+  - Every pull checks the listing digest before applying anything, and refuses with a typed `SyncError::Untrusted` without writing vault bytes.
+  - Every accepted push signs a checkpoint; the high-water mark persists in SyncState.
+  - Five end-to-end attack tests, failing first (red run 6eae17a, second red e0b672b).
+  - Residuals: web sessions and unchained devices stay unguarded. Withholding checkpoints entirely is only detectable.
+  - A server restored from a backup is now refused with no way forward. Iris frostflake-cmr04-passphrase adds a user-confirmed re-baseline together with the CMR-04 optional recovery passphrase.
+- **Merged iris/ui-live-setup.**
+  - Adds `npm run dev` in apps/web, `scripts/ui_live.sh` (Vite on :5173 and the draft on :5174), `scripts/ui_compare.mjs` and `docs/design/UI-LIVE.md`.
+  - Hot reload of a CSS edit took 16 ms.
+- **Live UI servers.** Running on the Bazzite desktop as the user unit `frostflake-ui-live` (checkout 379cc6b) for the user's own Iris refinement session; stop it when that session ends. It holds no heavy slot: both slots were held when it started.

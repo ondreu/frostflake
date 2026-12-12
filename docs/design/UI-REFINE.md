@@ -8,41 +8,17 @@ through the list item by item with live reload.
 ## Brief to paste into Iris's chat
 
 ```text
-/goal Make the Frostflake UI match the approved design draft, item by item from my gap list.
+/goal Finish the Frostflake UI so it matches the approved design.
 
-RULES
-- ABSOLUTE: never delete my data, never damage the machines. No firewall,
-  network or power changes, no sudo.
-- No opencode subagents: do the work yourself.
-- The design draft is the authority: docs/design/examples/*.html and
-  reference.css. Copy values (spacing, sizes, radii, colours, font weights,
-  line heights, icon choice, labels) from the draft's HTML/CSS for the same
-  element. Never eyeball from a screenshot alone.
-- Use shared semantic Glacier tokens, 8 px gaps, both density modes
-  (Comfortable/Compact) and both themes (Glacier light and dark). Use stable
-  i18n keys with English defaults for any new or changed text.
-- Keep every capability that exists today, even if the draft omits it. Ask me
-  before removing or hiding one.
-- Work on branch iris/ui-refine-N from current origin/main and push often. A
-  batch is done only when all six CI jobs (check, web, desktop, docker,
-  windows, supply-chain) are green on its final SHA. The coding session
-  merges it.
-- Builds and dev servers run only on the Bazzite desktop through ssh-bazzite
-  and scripts/run_heavy.sh. Use synthetic vaults only, never my notes.
-- Stop the dev server and any browsers when we finish.
+Go strictly by the design rules: docs/design/ (README, PRINCIPLES, FOUNDATIONS, COMPONENTS, PATTERNS, WORKFLOW) and the draft in docs/design/examples/ (HTML + reference.css). Copy the draft's values, don't guess them. Both themes, both densities.
 
-PHASE 1: FULL PASS
-I attach my gap list (numbered). For each item: find the element in the draft,
-make the app match, and note what you changed. Then run scripts/ui_compare.mjs
-and send me the side-by-side images (draft left, app right) for every screen
-you touched, in both themes, plus a table: item, status (done / partly / needs
-my decision), files changed.
+1. Audit first, change nothing yet: go through the whole UI against the design rules and common sense, keeping in mind it must be beginner friendly. Send me the findings as a numbered list.
+2. Then fix everything: the points I paste below plus your audit findings. If something I ask for has no backend yet, build the UI for it and mark it as prepared; it gets connected later.
+3. Then go through it with me one item at a time on the live setup (docs/design/UI-LIVE.md) until it's done.
 
-PHASE 2: ONE BY ONE
-Start scripts/ui_live.sh (see docs/design/UI-LIVE.md) and give me the two URLs.
-I open the app and the draft side by side. I name one item; you change it;
-the page reloads; I say "good" or what to change. When a few items are good,
-commit them with a message naming the items.
+Push to iris/ui-refine branches; a batch is done when all six CI jobs are green.
+
+My points:
 ```
 
 ## How to report a gap
