@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { columnName } from "./grid";
-import { CellBar, csvText, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
+import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import type { TableEdit } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
@@ -15,12 +15,14 @@ type Props = {
   recalculate?: () => void;
   undo?: () => void;
   redo?: () => void;
+  /** Exports the grid as XLSX through the host (values plus formulas). */
+  exportXlsx?: (name: string, rows: { text: string; formula: string | null }[][]) => Promise<Uint8Array>;
 };
 
 const formulaPattern = /^(.*?)\s*%%\s*(=[^\r\n]*?)\s*%%\s*$/;
 
 /** The Markdown grid shows the same table as the note and edits it through the shared planners. */
-export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, recalculate, undo, redo }: Props) {
+export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, recalculate, undo, redo, exportXlsx }: Props) {
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const table = useRef<HTMLTableElement>(null);
   const actions = useRef<HTMLDetailsElement>(null);
@@ -125,7 +127,15 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, rec
             {t("grid.exportCsv", "Export CSV")}
           </button>
           <button type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>{t("grid.exportMarkdown", "Export Markdown")}</button>
-          <button type="button" className="secondary" disabled>{t("grid.xlsxPlanned", "XLSX export · Planned")}</button>
+          {exportXlsx && <button type="button" className="secondary" onClick={() => {
+            const cells = rows.map((line, rowIndex) => line.map((cell) => {
+              const parsed = rowIndex > 0 ? formulaPattern.exec(cell) : null;
+              const formula = parsed?.[2]?.trim().slice(1) ?? null;
+              return { text: (parsed?.[1] ?? cell).trimEnd().replace(/\\\|/g, "|"), formula };
+            }));
+            void exportXlsx("table.xlsx", cells).then((bytes) =>
+              downloadBytes("table.xlsx", bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+          }}>{t("grid.exportXlsx", "Export XLSX")}</button>}
         </div>
       </details>
     </div>

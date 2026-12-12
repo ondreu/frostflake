@@ -766,6 +766,12 @@ export function browserHost(
     async sheet(source) {
       return core.sheet(source);
     },
+    async sheetFormulas(source) {
+      return core.sheetFormulas(source);
+    },
+    async exportXlsx(name, rows) {
+      return core.exportXlsx(name, rows);
+    },
     async planCellEdit(source, row, column, value) {
       return core.planCellEdit(source, row, column, value);
     },

@@ -627,6 +627,13 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .fullscreen-grid .fullscreen-body { padding: 0; overflow: hidden; }
 .fullscreen-grid .fullscreen-bar { background: var(--color-surface); border-color: var(--color-border); }
 .markdown-grid, .sheet-layout { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; height: 100%; }
+.sheet-layout.sheet-formulas { grid-template-rows: auto auto auto minmax(0, 1fr); }
+.formula-bar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-4);
+  background: var(--color-surface-2); border-block-end: 1px solid var(--color-border); font-family: var(--mono); min-width: 0; }
+.formula-bar b { color: var(--color-text-secondary); }
+.formula-bar [data-sheet-formula] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.formula-status { color: var(--color-text-muted); }
+.sheet-formula-cell { color: var(--color-accent-ink); }
 .grid-toolbar, .table-context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
   color: var(--color-text); background: var(--color-surface); border-block-end: 1px solid var(--color-border); }
 .grid-actions { position: relative; z-index: 3; }

@@ -7,6 +7,8 @@
 //! so an edit replaces exactly that range and every other byte, the line
 //! endings and the quoting style of untouched cells, stays as it was.
 
+use pkm_formula::Cell;
+
 /// One cell: its value and the byte range of its raw text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
@@ -306,6 +308,66 @@ pub fn sheet_json(source: &str) -> String {
             )
         }
         Err(error) => format!("{{\"error\":{}}}", json_string(&error.to_string())),
+    }
+}
+
+/// The computed display values of a CSV sheet's formula cells, row by row.
+///
+/// Row 1 is the header. A body cell whose text starts with `=` holds a
+/// formula; every other cell is plain. The same engine, number format and
+/// error values as Markdown table formulas are used (docs/table-formulas.md).
+/// `None` marks a plain cell. Values are display-only: the CSV is never
+/// changed and a cell edit still writes the formula text, not the number.
+pub fn recalculate_sheet(source: &str) -> Result<Vec<Vec<Option<String>>>, SheetError> {
+    let sheet = parse(source)?;
+    let header = sheet
+        .rows
+        .first()
+        .map(|row| row.cells.iter().map(|cell| cell.value.clone()).collect())
+        .unwrap_or_default();
+    let mut rows: Vec<Vec<Cell>> = sheet
+        .rows
+        .iter()
+        .skip(1)
+        .map(|row| {
+            row.cells
+                .iter()
+                .map(|cell| match cell.value.strip_prefix('=') {
+                    Some(formula) => Cell::Formula(formula.trim().to_owned()),
+                    None => Cell::Plain(cell.value.clone()),
+                })
+                .collect()
+        })
+        .collect();
+    let format = pkm_formula::number::infer(
+        rows.iter()
+            .flatten()
+            .filter_map(|cell| match cell {
+                Cell::Plain(text) => Some(text.as_str()),
+                Cell::Formula(_) => None,
+            }),
+    );
+    let table = pkm_formula::Table {
+        header,
+        rows: std::mem::take(&mut rows),
+        format,
+    };
+    Ok(pkm_formula::recalculate(&table)
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|value| value.map(|value| pkm_formula::render(&value, &format)))
+                .collect()
+        })
+        .collect())
+}
+
+/// Sheet formula values as JSON: `{"values": [[null|"shown", ...], ...]}`
+/// (one row per body row, one entry per cell of that row), or `{"error"}`.
+pub fn sheet_formulas_json(source: &str) -> String {
+    match recalculate_sheet(source) {
+        Ok(values) => serde_json::json!({ "values": values }).to_string(),
+        Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
     }
 }
 

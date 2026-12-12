@@ -676,6 +676,23 @@ pub fn sheet(source: &[u8]) -> (i32, String) {
     }
 }
 
+/// A sheet's computed formula values as JSON `{"values"}` or `{"error"}`
+/// ([`pkm_core::sheet::sheet_formulas_json`]). This never writes the CSV.
+pub fn sheet_formulas(source: &[u8]) -> (i32, String) {
+    match std::str::from_utf8(source) {
+        Ok(source) => (status::OK, pkm_core::sheet::sheet_formulas_json(source)),
+        Err(_) => (status::INVALID_UTF8, String::new()),
+    }
+}
+
+/// An export-only XLSX workbook from JSON rows, or an error message.
+pub fn xlsx_export(request: &[u8]) -> (i32, Vec<u8>) {
+    match pkm_core::xlsx_export::export(request) {
+        Ok(bytes) => (status::OK, bytes),
+        Err(message) => (status::INVALID_REQUEST, message.into_bytes()),
+    }
+}
+
 /// The request [`cell_edit`] reads.
 #[derive(serde::Deserialize)]
 struct CellEdit {
@@ -2325,6 +2342,30 @@ pub unsafe extern "C" fn pkm_sheet(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = sheet(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
+    code
+}
+
+/// A sheet's computed formula values; the input is the CSV text.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_sheet_formulas(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = sheet_formulas(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// An export-only XLSX workbook; the input is the JSON request.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_xlsx_export(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, bytes) = xlsx_export(unsafe { input(ptr, len) });
+    set_result(bytes);
     code
 }
 

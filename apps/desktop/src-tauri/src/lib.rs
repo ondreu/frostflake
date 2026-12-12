@@ -2380,6 +2380,20 @@ fn sheet_grid(source: String) -> String {
     pkm_core::sheet::sheet_json(&source)
 }
 
+/// A sheet's computed formula values as JSON, or `{"error"}` in words.
+/// Evaluation never writes the CSV.
+#[tauri::command]
+fn sheet_formulas(source: String) -> String {
+    pkm_core::sheet::sheet_formulas_json(&source)
+}
+
+/// Exports an XLSX workbook (values plus formulas); the JSON request is
+/// `{"name", "rows"}`. It never writes a vault file.
+#[tauri::command]
+fn export_xlsx(request: String) -> Result<Vec<u8>, String> {
+    pkm_core::xlsx_export::export(request.as_bytes())
+}
+
 /// Plans one cell edit as a byte patch (JSON, `null` for no change, or
 /// `{"error"}`); the grid writes it with `edit_note`.
 #[tauri::command]
@@ -3283,6 +3297,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         add_task,
         list_tasks,
         sheet_grid,
+        sheet_formulas,
+        export_xlsx,
         plan_cell_edit,
         plan_table_cell_edit,
         plan_table_edit,

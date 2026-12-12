@@ -1,6 +1,6 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -225,6 +225,11 @@ export const tauriHost: NoteHost = {
   }),
   properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
   sheet: async (source) => JSON.parse(await invoke<string>("sheet_grid", { source })) as SheetGrid,
+  sheetFormulas: async (source) => JSON.parse(await invoke<string>("sheet_formulas", { source })) as SheetFormulas,
+  async exportXlsx(name, rows) {
+    const bytes = await invoke<number[]>("export_xlsx", { request: JSON.stringify({ name, rows }) });
+    return new Uint8Array(bytes);
+  },
   async planTableCellEdit(source, unit, row, column, value) {
     const plan = JSON.parse(await invoke<string>("plan_table_cell_edit", {
       source, start: unit.start, end: unit.end, row, column, value,

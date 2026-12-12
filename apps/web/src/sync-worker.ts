@@ -120,6 +120,12 @@ const noCore: Core = {
   sheet() {
     throw new Error("the sync worker does not edit sheets");
   },
+  sheetFormulas() {
+    throw new Error("the sync worker does not evaluate sheet formulas");
+  },
+  exportXlsx() {
+    throw new Error("the sync worker does not export workbooks");
+  },
   planCellEdit() {
     throw new Error("the sync worker does not edit sheets");
   },

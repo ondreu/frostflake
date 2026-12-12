@@ -47,6 +47,8 @@ type Exports = {
   pkm_index_remove(ptr: number, len: number): number;
   pkm_index_search(ptr: number, len: number): number;
   pkm_sheet(ptr: number, len: number): number;
+  pkm_sheet_formulas(ptr: number, len: number): number;
+  pkm_xlsx_export(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -127,7 +129,7 @@ export type TemplateNoteRequest = {
 };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, SheetGrid, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Files the browser store read, passed to the shared detection rules. */
 export type DetectionRequest = {
@@ -234,6 +236,10 @@ export type Core = {
   queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[], path?: string): BaseResult;
   /** A sheet's grid (CSV text), or `{error}` in words. */
   sheet(source: string): SheetGrid;
+  /** Computed formula values for a sheet, shown without writing the CSV. */
+  sheetFormulas(source: string): SheetFormulas;
+  /** The bytes of an XLSX workbook with the shown values and formulas; throws `{message}`. */
+  exportXlsx(name: string, rows: { text: string; formula: string | null }[][]): Uint8Array;
   /** One byte patch for a cell edit, or null when nothing changes; throws `{message}`. */
   planCellEdit(source: string, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
@@ -751,6 +757,17 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_sheet(ptr, len));
       if (status !== 0) return { error: "The sheet is not valid UTF-8." };
       return JSON.parse(new TextDecoder().decode(result())) as SheetGrid;
+    },
+    sheetFormulas(source) {
+      const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_sheet_formulas(ptr, len));
+      if (status !== 0) return { error: "The sheet is not valid UTF-8." };
+      return JSON.parse(new TextDecoder().decode(result())) as SheetFormulas;
+    },
+    exportXlsx(name, rows) {
+      const request = new TextEncoder().encode(JSON.stringify({ name, rows }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_xlsx_export(ptr, len));
+      if (status !== 0) throw { message: new TextDecoder().decode(result()) };
+      return result();
     },
     planCellEdit(source, row, column, value) {
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ row, column, value }))];

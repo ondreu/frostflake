@@ -13,6 +13,7 @@ pub mod paths;
 pub mod pinned;
 pub mod portable;
 pub mod sheet;
+pub mod xlsx_export;
 pub mod table;
 pub mod table_recalc;
 pub mod tasks;

@@ -266,6 +266,8 @@ export type TableEdit =
 
 /** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
+/** Computed display values for a sheet's cells; `null` for a plain cell. */
+export type SheetFormulas = { values: (string | null)[][] } | { error: string };
 
 /** One similar-note pair from the shared core: `a` before `b` by path,
  * `score` in 0.30..=1.00 (TF-IDF cosine over the indexed text). */
@@ -621,6 +623,10 @@ export interface NoteHost {
   queryBase(base: string | null, view: number): Promise<BaseResult>;
   /** A sheet's grid, parsed by the shared core. */
   sheet(source: string): Promise<SheetGrid>;
+  /** Computed values of the sheet's formulas, shown without writing the CSV. */
+  sheetFormulas(source: string): Promise<SheetFormulas>;
+  /** The bytes of an XLSX workbook with shown values and formulas (export only). */
+  exportXlsx?(name: string, rows: { text: string; formula: string | null }[][]): Promise<Uint8Array>;
   /**
    * The byte patch that sets one cell (quoting as needed, every other byte
    * kept), or null when nothing changes. Throws `{message}`.
