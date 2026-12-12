@@ -336,9 +336,7 @@ try {
   await twoTabsMerge(page, other);
   await twoTabsConflict(page, other);
   await bytePreservation(page);
-  const describe = (errors) => errors.map((e) => JSON.stringify({
-    name: e.name, message: e.message, stack: String(e.stack ?? "").slice(0, 400),
-  })).join("; ");
+  const describe = (errors) => errors.map((e) => JSON.stringify(e)).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);
   assert.deepEqual(other.errors, [], `page two errors: ${describe(other.errors)}`);
   await context.close();
