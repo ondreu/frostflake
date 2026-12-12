@@ -1270,18 +1270,17 @@ impl Replica {
                                     .first()
                                     .and_then(|id| self.versions[id].content_bytes())
                                     .and_then(|b| std::str::from_utf8(&b).ok().map(str::to_owned));
-                                let folded_value = match pair_base.clone() {
+                                match pair_base {
                                     Some(ref base) => match pkm_core::merge::merge3(
                                         base,
                                         &current,
                                         &candidate_text,
                                     ) {
                                         pkm_core::merge::Merge::Clean(merged) => merged,
-                                        pkm_core::merge::Merge::Conflict => current.clone(),
+                                        pkm_core::merge::Merge::Conflict => current,
                                     },
-                                    None => current.clone(),
-                                };
-                                folded_value
+                                    None => current,
+                                }
                             } else {
                                 current
                             }
