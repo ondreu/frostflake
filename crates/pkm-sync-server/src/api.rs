@@ -38,6 +38,11 @@ pub const MAX_WAIT_SECONDS: u64 = 25;
 /// The interval of SSE heartbeat comments.
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
 const JSON_LIMIT: usize = 1 << 20;
+/// The body limit for the small JSON endpoints that carry no `Bytes`
+/// extractor of their own (setup, pairing messages, approvals, epochs).
+/// Axum's 2 MiB default would also bound them, but naming the limit here
+/// keeps it explicit and independent of framework defaults.
+const SMALL_JSON_LIMIT: usize = 64 << 10;
 
 /// Limits for the pairing and setup endpoints. The defaults are the
 /// production values; tests can lower the TTL and limits.
@@ -261,7 +266,12 @@ pub fn router(server: Arc<Server>) -> Router {
         .route("/chain", get(chain_ops).post(append_chain_op))
         .route("/devices/self", delete(remove_self))
         .route("/devices/{device}", delete(revoke_device))
-        .route("/epochs", get(epochs).post(publish_epoch))
+        .route(
+            "/epochs",
+            get(epochs)
+                .post(publish_epoch)
+                .layer(DefaultBodyLimit::max(JSON_LIMIT)),
+        )
         .route(
             "/versions",
             post(push).layer(DefaultBodyLimit::max(JSON_LIMIT)),
@@ -282,13 +292,21 @@ pub fn router(server: Arc<Server>) -> Router {
         );
     Router::new()
         .route("/v1/about", get(about))
-        .route("/v1/setup", post(setup))
+        .route(
+            "/v1/setup",
+            post(setup).layer(DefaultBodyLimit::max(SMALL_JSON_LIMIT)),
+        )
         .route("/v1/pairing", get(find_pairing))
         .route(
             "/v1/pairing/{slot}/messages",
-            get(pairing_messages).post(pairing_message),
+            get(pairing_messages)
+                .post(pairing_message)
+                .layer(DefaultBodyLimit::max(SMALL_JSON_LIMIT)),
         )
-        .route("/v1/pairing/{slot}/approve", post(approve_pairing))
+        .route(
+            "/v1/pairing/{slot}/approve",
+            post(approve_pairing).layer(DefaultBodyLimit::max(SMALL_JSON_LIMIT)),
+        )
         .route("/v1/pairing/{slot}", delete(cancel_pairing))
         .nest("/v1/vaults/{vault}", vault)
         .layer(middleware::from_fn_with_state(server.clone(), check_host))

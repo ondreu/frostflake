@@ -369,6 +369,13 @@ impl BatchStore {
                     Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
                         std::thread::sleep(std::time::Duration::from_millis(25));
                     }
+                    // Past the deadline the holder is simply slow, not gone:
+                    // fall through to the blocking lock instead of failing
+                    // the write (BUG-D2, desktop-explore).
+                    Err(fs::TryLockError::WouldBlock) => {
+                        lock.lock()?;
+                        break;
+                    }
                     Err(error) => return Err(error.into()),
                 }
             }
@@ -1302,6 +1309,23 @@ impl Vault {
             }
             _ => {}
         }
+        // A hidden segment (`.obsidian`, `.frostflake`, `.git`, any
+        // dot-name) is never a note path, for creates and moves alike:
+        // refuse before any folder is created or opened (SECRET-01).
+        // `location()` refuses the same for reads and edits.
+        let hidden_segment = |path: &str| {
+            path.split('/')
+                .any(|segment| segment.starts_with('.') && segment != "." && segment != "..")
+        };
+        match &item.operation {
+            BatchOperation::Create { .. } if hidden_segment(&item.path) => {
+                return Err(item.rejected("invalid_note_path", None, None));
+            }
+            BatchOperation::Move { new_path, .. } if hidden_segment(new_path) => {
+                return Err(item.rejected("invalid_note_path", None, None));
+            }
+            _ => {}
+        }
         let path = Path::new(&item.path);
         self.check_write(path)
             .map_err(|error| item.failure(error))?;
@@ -1548,12 +1572,15 @@ impl Vault {
         }
         let mut notes = Vec::new();
         let mut files = Vec::new();
+        let mut canvases = Vec::new();
+        let mut all_paths = Vec::new();
         visit_files(
             &self.root,
             "",
             &self.access,
             false,
             &mut |directory, name, path| {
+                all_paths.push(path.to_owned());
                 let extension = Path::new(name)
                     .extension()
                     .and_then(|extension| extension.to_str())
@@ -1569,6 +1596,12 @@ impl Vault {
                             ) => {}
                         Err(error) => return Err(error),
                     },
+                    Some("canvas") => {
+                        files.push(path.to_owned());
+                        if let Ok((note, _)) = crate::load_note(directory, name.as_ref()) {
+                            canvases.push((path.to_owned(), note.source().to_owned()));
+                        }
+                    }
                     Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
                         files.push(path.to_owned());
                     }
@@ -1578,8 +1611,9 @@ impl Vault {
             },
         )
         .map_err(|error| item.failure(error))?;
-        let broken_links =
-            pkm_retrieval::link_update::plan_broken_links(&notes, &files, &[], &[], &item.path);
+        let broken_links = pkm_retrieval::link_update::plan_broken_links(
+            &notes, &files, &canvases, &all_paths, &item.path,
+        );
         // A deleted note leaves the pin list in the same batch.
         let pinned = match self.pinned_after(&item.path, None) {
             Ok(Some((base, text))) => match base {
@@ -1677,12 +1711,15 @@ impl Vault {
     ) -> Result<Vec<crate::BrokenLink>, BatchOutcome> {
         let mut notes = Vec::new();
         let mut files = Vec::new();
+        let mut canvases = Vec::new();
+        let mut all_paths = Vec::new();
         visit_files(
             &self.root,
             "",
             &self.access,
             false,
             &mut |directory, name, path| {
+                all_paths.push(path.to_owned());
                 let extension = Path::new(name)
                     .extension()
                     .and_then(|extension| extension.to_str())
@@ -1698,6 +1735,12 @@ impl Vault {
                             ) => {}
                         Err(error) => return Err(error),
                     },
+                    Some("canvas") => {
+                        files.push(path.to_owned());
+                        if let Ok((note, _)) = crate::load_note(directory, name.as_ref()) {
+                            canvases.push((path.to_owned(), note.source().to_owned()));
+                        }
+                    }
                     Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
                         files.push(path.to_owned());
                     }
@@ -1711,12 +1754,9 @@ impl Vault {
         // to the resolver's path set: its inbound links still resolve to
         // it in the before picture, which is what "broken" means.
         files.push(deleted.to_owned());
+        all_paths.push(deleted.to_owned());
         Ok(pkm_retrieval::link_update::plan_broken_links(
-            &notes,
-            &files,
-            &[],
-            &[],
-            deleted,
+            &notes, &files, &canvases, &all_paths, deleted,
         ))
     }
 
@@ -1995,6 +2035,42 @@ impl BatchItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-D2 (desktop-explore): in recovery mode the bounded lock wait must
+    /// still acquire the lock once the holder releases it after the 2 s
+    /// deadline — falling through to `lock()` — instead of erroring out.
+    /// RED on the old code: the WouldBlock arm converted the error and the
+    /// lock call failed while the holder still held it.
+    #[test]
+    fn bounded_lock_waits_past_the_deadline_until_the_holder_releases()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let store = BatchStore {
+            directory: Dir::open_ambient_dir(dir.path(), ambient_authority())?,
+            journals: "probe".into(),
+            namespace: "probe".into(),
+            bounded_lock_wait: true,
+        };
+        // Hold the lock from a second handle on a thread, releasing well
+        // past the 2 s deadline.
+        let holder = store.lock()?;
+        let path = dir.path().join("probe.lock");
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(2600));
+            drop(holder);
+        });
+        let started = std::time::Instant::now();
+        let lock = store.lock()?;
+        let waited = started.elapsed();
+        releaser.join().unwrap();
+        assert!(
+            waited >= std::time::Duration::from_millis(2_000),
+            "lock returned after {waited:?} without waiting for the holder"
+        );
+        drop(lock);
+        let _ = path;
+        Ok(())
+    }
 
     #[test]
     fn preview_plans_items_in_order_without_writing() -> Result<(), Box<dyn std::error::Error>> {
@@ -2740,6 +2816,53 @@ mod tests {
             );
         }
         assert_eq!(fs::read_dir(root.path().join("Notes"))?.count(), 0);
+        Ok(())
+    }
+
+    /// SECRET-01: creates and moves into hidden folders (`.obsidian`,
+    /// `.frostflake`, `.git`, any dot-folder) are rejected before any
+    /// folder or file is written, even with `create_folders`.
+    #[test]
+    fn creates_and_moves_into_hidden_folders_are_rejected() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join(".obsidian"))?;
+        fs::create_dir(root.path().join("Notes"))?;
+        fs::write(root.path().join("Notes/Plan.md"), "Body\n")?;
+        let vault = Vault::open(root.path())?;
+        for path in [
+            ".obsidian/pwned.md",
+            ".frostflake/pwned.md",
+            ".git/pwned.md",
+            ".hidden/pwned.md",
+            "Notes/.hidden/pwned.md",
+        ] {
+            let request = single_item(
+                path,
+                BatchOperation::Create {
+                    create_folders: true,
+                    source: "Body\n".into(),
+                },
+            );
+            assert_eq!(
+                rejected_reason(&vault, &request),
+                "invalid_note_path",
+                "{path}"
+            );
+            assert!(!root.path().join(path).exists(), "{path} was written");
+        }
+        assert!(!root.path().join(".hidden").exists());
+        assert!(!root.path().join(".frostflake").exists());
+        let move_request = single_item(
+            "Notes/Plan.md",
+            BatchOperation::Move {
+                expected_revision: Revision::of(b"Body\n").to_string(),
+                new_path: ".obsidian/Plan.md".into(),
+                link_updates: Vec::new(),
+            },
+        );
+        assert_eq!(rejected_reason(&vault, &move_request), "invalid_note_path");
+        assert!(root.path().join("Notes/Plan.md").exists());
         Ok(())
     }
 

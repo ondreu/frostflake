@@ -19,10 +19,10 @@
 
 use std::collections::BTreeSet;
 
-pub use pkm_pairing::Conn;
+pub use pkm_pairing::{AUTH_CAP, Conn, PRE_AUTH_CAP};
 
 use crate::{
-    Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError,
+    Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError, VersionId,
     membership::{MemberKey, Op, OpId, RosterError, Signer},
     store::{Reader, put_bytes, put_entry, put_op},
 };
@@ -243,7 +243,7 @@ pub fn verdict(member: bool) -> Vec<u8> {
 /// A drop mid-transfer then costs one round, not the whole history, and
 /// every landed round is applied and saved before the next is sent — this
 /// is what makes repeated drops converge instead of starving (bug B1).
-const MAX_HISTORY_CHUNK: usize = 4 * 1024 * 1024;
+pub const MAX_HISTORY_CHUNK: usize = 4 * 1024 * 1024;
 
 /// The next history round from `entries` starting at `from`: a prefix of
 /// at most [`MAX_HISTORY_CHUNK`] bytes of content (at least one entry),
@@ -253,11 +253,7 @@ fn chunk_from(entries: &[Entry], from: usize) -> (&[Entry], usize) {
     let mut next = from;
     let mut bytes = 0usize;
     while next < entries.len() {
-        let size = entries[next]
-            .version
-            .content
-            .as_ref()
-            .map_or(0, |c| c.len());
+        let size = entries[next].version.content_bytes().map_or(0, |c| c.len());
         if next > from && bytes + size > MAX_HISTORY_CHUNK {
             break;
         }
@@ -289,6 +285,120 @@ pub struct Outcome {
     pub received: usize,
     /// Entries sent.
     pub sent: usize,
+}
+
+/// A fetch-on-demand wants message (bug B2): HISTORY byte, tag 2, then
+/// the wanted version ids. The peer replies with the entries it holds
+/// loaded as ordinary None-frontier rounds (see `recv_round`).
+pub fn wants_message(wants: &[VersionId]) -> Vec<u8> {
+    let mut out = vec![HISTORY, 2];
+    out.extend((wants.len() as u64).to_be_bytes());
+    for want in wants {
+        out.extend(want.0);
+    }
+    out
+}
+
+/// Parses a wants message, if `bytes` is one.
+pub fn parse_wants(bytes: &[u8]) -> Option<Vec<VersionId>> {
+    let mut reader = Reader(bytes);
+    (reader.u8()? == HISTORY).then_some(())?;
+    (reader.u8()? == 2).then_some(())?;
+    let count = reader.count()?;
+    let mut wants = Vec::with_capacity(count);
+    for _ in 0..count {
+        wants.push(Hash(reader.take(32)?.try_into().ok()?));
+    }
+    reader.0.is_empty().then_some(wants)
+}
+
+/// Sends entries as None-frontier rounds in bounded chunks, ending
+/// with an empty round so the peer knows the reply is complete.
+fn send_entries(conn: &mut dyn Conn, entries: &[Entry]) -> Result<(), SessionError> {
+    let mut cursor = 0usize;
+    while cursor < entries.len() {
+        let (chunk, next) = chunk_from(entries, cursor);
+        cursor = next;
+        conn.send(&history_message(None, chunk))?;
+    }
+    // Exactly one empty terminator round: the peer reads until it.
+    conn.send(&history_message(None, &[]))?;
+    Ok(())
+}
+
+/// Receives entry rounds (None frontier) until the empty terminator,
+/// applying each via `receive_snapshot` (twin-resolving dropped cells).
+fn recv_entries(
+    device: &mut Device,
+    save: &mut dyn Save,
+    conn: &mut dyn Conn,
+    received: &mut usize,
+) -> Result<(), SessionError> {
+    loop {
+        let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        match frontier {
+            None => {
+                let done = entries.is_empty();
+                *received += device
+                    .replica
+                    .receive_snapshot(&entries)
+                    .map_err(SessionError::Sync)?;
+                device.refresh_cutoffs();
+                save.save(device).map_err(SessionError::Save)?;
+                if done {
+                    return Ok(());
+                }
+            }
+            Some(frontier) => {
+                // The peer may lag one round behind our drain point and
+                // send its final (empty) history round first; apply any
+                // entries and keep reading for the reply rounds.
+                device
+                    .replica
+                    .check_frontier(&frontier)
+                    .map_err(SessionError::Sync)?;
+                *received += device
+                    .replica
+                    .receive(&entries)
+                    .map_err(SessionError::Sync)?;
+                device.refresh_cutoffs();
+                save.save(device).map_err(SessionError::Save)?;
+            }
+        }
+    }
+}
+
+/// Receives one history round, transparently consuming any
+/// full-state snapshot extras (frontier `None`, bug B2) that precede it:
+/// a snapshot is applied and saved, then the next round is read. Returns
+/// the peer frontier and the round's entries (already frontier-checked;
+/// the caller still applies them with `receive`).
+fn recv_round(
+    device: &mut Device,
+    save: &mut dyn Save,
+    conn: &mut dyn Conn,
+    received: &mut usize,
+) -> Result<(Frontier, Vec<Entry>), SessionError> {
+    loop {
+        let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        match frontier {
+            None => {
+                *received += device
+                    .replica
+                    .receive_snapshot(&entries)
+                    .map_err(SessionError::Sync)?;
+                device.refresh_cutoffs();
+                save.save(device).map_err(SessionError::Save)?;
+            }
+            Some(frontier) => {
+                device
+                    .replica
+                    .check_frontier(&frontier)
+                    .map_err(SessionError::Sync)?;
+                return Ok((frontier, entries));
+            }
+        }
+    }
 }
 
 /// Runs one sync with a peer. `initiator` is true on the side that opened
@@ -353,6 +463,10 @@ pub fn run_gated(
         &ed25519_dalek::Signature::from_bytes(&signature),
     )
     .map_err(|_| SessionError::BadProof)?;
+    // The peer proved its device key on this connection: raise the
+    // announce cap from the pre-auth bound to the history bound for
+    // every message after this point (OPS, VERDICT, HISTORY rounds).
+    conn.authenticate();
 
     // 3. Membership: the initiator sends what it has, the responder
     // answers with what the initiator lacks and what it has, and the
@@ -409,13 +523,13 @@ pub fn run_gated(
         let mut to_send: Vec<Entry> = Vec::new();
         let mut cursor = 0usize;
         loop {
-            let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
-            let frontier = frontier.ok_or(SessionError::Protocol)?;
-            device
-                .replica
-                .check_frontier(&frontier)
-                .map_err(SessionError::Sync)?;
+            let (frontier, entries) = recv_round(device, save, conn, &mut received)?;
             if cursor == 0 && to_send.is_empty() {
+                // No snapshot fallback (bug B2): compaction keeps the
+                // whole log index, so a peer behind the floor still
+                // prefix-agrees and the normal chunked rounds carry it
+                // across. A per-session snapshot duplicated the delta
+                // on the wire and churn sessions never finished.
                 to_send = device.replica.missing_for(&frontier);
             }
             received += device
@@ -436,6 +550,15 @@ pub fn run_gated(
                 break;
             }
         }
+        // Fetch-on-demand (bug B2): ask for dropped content we need
+        // (merge bases, live heads), receive replies, then answer the
+        // responder's wants (read after our reply round below).
+        let wants = device.replica.missing_content_wants();
+        conn.send(&wants_message(&wants))?;
+        recv_entries(device, save, conn, &mut received)?;
+        let wants = parse_wants(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let reply = device.replica.entries_for_versions(&wants);
+        send_entries(conn, &reply)?;
     } else {
         let (frontier, _) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
         let frontier = frontier.ok_or(SessionError::Protocol)?;
@@ -445,6 +568,7 @@ pub fn run_gated(
             .map_err(SessionError::Sync)?;
         let to_send = device.replica.missing_for(&frontier);
         let mut cursor = 0usize;
+        let mut pending_wants: Option<Vec<VersionId>> = None;
         loop {
             if !on_round(&peer) {
                 return Err(SessionError::NotMember(peer));
@@ -454,24 +578,60 @@ pub fn run_gated(
             sent += mine.len();
             let sent_empty = mine.is_empty();
             conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
-            let (next_frontier, entries) =
-                parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
-            if let Some(next_frontier) = next_frontier {
-                device
-                    .replica
-                    .check_frontier(&next_frontier)
-                    .map_err(SessionError::Sync)?;
-            }
+            // The initiator may finish sending a round before us and
+            // move to fetch-on-demand while we still owe rounds: accept
+            // its wants message at any round boundary (bug B2).
+            let mut round_wants: Option<Vec<VersionId>> = None;
+            let entries = loop {
+                let raw = conn.recv()?;
+                if let Some(w) = parse_wants(&raw) {
+                    round_wants = Some(w);
+                    break Vec::new();
+                }
+                let (frontier, entries) = parse_history(&raw).ok_or(SessionError::Protocol)?;
+                match frontier {
+                    None => {
+                        received += device
+                            .replica
+                            .receive_snapshot(&entries)
+                            .map_err(SessionError::Sync)?;
+                        device.refresh_cutoffs();
+                        save.save(device).map_err(SessionError::Save)?;
+                    }
+                    Some(frontier) => {
+                        device
+                            .replica
+                            .check_frontier(&frontier)
+                            .map_err(SessionError::Sync)?;
+                        break entries;
+                    }
+                }
+            };
             received += device
                 .replica
                 .receive(&entries)
                 .map_err(SessionError::Sync)?;
             device.refresh_cutoffs();
             save.save(device).map_err(SessionError::Save)?;
+            if round_wants.is_some() {
+                pending_wants = round_wants;
+                break;
+            }
             if sent_empty && entries.is_empty() {
                 break;
             }
         }
+        // Fetch-on-demand (bug B2): answer the initiator's wants,
+        // state our own, then receive the initiator's reply entries.
+        let wants = match pending_wants {
+            Some(w) => w,
+            None => parse_wants(&conn.recv()?).ok_or(SessionError::Protocol)?,
+        };
+        let reply = device.replica.entries_for_versions(&wants);
+        send_entries(conn, &reply)?;
+        let own = device.replica.missing_content_wants();
+        conn.send(&wants_message(&own))?;
+        recv_entries(device, save, conn, &mut received)?;
     }
     Ok(Outcome {
         peer,

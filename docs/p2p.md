@@ -58,7 +58,7 @@ section). Without one, the order comes from the devices:
    (device, counter) entries and its content hash. A version replaces
    another only if its vector dominates; concurrent versions are merged by
    the existing three-way merge when a common ancestor is known, otherwise
-   kept as a conflict copy, chosen the same way on every device so all
+   kept as a pending record (both versions in history), chosen the same way on every device so all
    devices end up with the same files.
 2. **Pairwise reconciliation.** Two devices exchange a summary (each
    device's highest counter seen), then send only the versions the other
@@ -150,7 +150,7 @@ points, adopted unless noted:
   the availability is not.
 - **Simulation before transport.** Twelve test groups: convergence under
   random schedules and permutations, forwarding holes, chains of
-  intermediaries, merge determinism, conflict copies, deletion and rename
+  intermediaries, merge determinism, pending-conflict records, deletion and rename
   cases, rewind and restore, membership and revocation, crash and
   durability, scale, web and Android interruptions, and security. No QUIC
   work until groups 1 to 9 pass.
@@ -165,16 +165,20 @@ points, adopted unless noted:
 
 Decisions taken in the first model (`crates/pkm-mesh`, December 6):
 
-- A path is a file's identity; a rename is a delete and a create, so an
-  edit concurrent with a rename stays at the old path. (Stable file IDs
-  would break when external editors move files.)
+- A path is a file's identity; a rename travels as a delete and a create.
+  The view recognises the pair by content (step 3 of
+  `docs/sync-auto-merge.md`): an edit concurrent with a rename lands at
+  the new name with the edit, and two renames of one note collapse to the
+  smaller author device's name, the other name staying in history. (Stable
+  file IDs would break when external editors move files.)
 - An edit concurrent with a delete wins; the note stays.
 - A clean merge is a view computed from the heads, not a stored version:
   every device holding the same entries shows the same bytes, and the
   merge becomes a version when a device next writes the file.
-- Writing a conflicted note settles it with the written bytes; writing a
-  conflict copy keeps it as a note of its own and settles the original in
-  favor of the shown winner; deleting a copy dismisses it.
+- Writing a conflicted note settles it with the written bytes; a legacy
+  on-disk conflict copy written by an older version keeps working as a note
+  of its own (writing it settles the original in favor of the shown
+  winner). No new copies are written: conflicts pend as records.
 - Peers compare log summaries before exchanging anything, so a log that
   differs at a shared position (a restore that kept its incarnation) is
   refused as a fork, never skipped or merged.
@@ -378,7 +382,7 @@ server path uses), so on every platform those spellings are one file:
 
 - Two devices creating `Plan.md` and `plan.md` concurrently conflict like
   any two creations: the lowest version ID keeps the path in its own
-  spelling, and the other is a conflict copy named after that spelling.
+  spelling, and the other side pends as a record.
 - Writing another spelling of an existing note renames it (a rename by case
   in Explorer), and deleting any spelling deletes it.
 - When heads disagree on spelling, a spelling that differs from their
@@ -576,7 +580,7 @@ Sync today (`docs/sync.md`) relies on one place that:
 3. **Stores sealed blobs and history** while the other devices are offline.
 4. **Authenticates devices** with per-device tokens and revocation.
 
-Everything else (encryption, merging, conflict copies, renames, collisions,
+Everything else (encryption, merging, pending records, renames, collisions,
 rewinds, the size limit) already runs on the devices. The server never
 reads content.
 

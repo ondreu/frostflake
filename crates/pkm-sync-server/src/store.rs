@@ -102,6 +102,24 @@ const MAX_NEW_FRAMES: i64 = 2;
 /// The longest lease a web session may get: 8 hours.
 pub const MAX_SESSION_SECONDS: u64 = 8 * 60 * 60;
 
+/// The most epoch wraps one approval or publish may name. A vault's device
+/// count is far below this; the cap bounds the work a single request can
+/// make the store do.
+pub const MAX_WRAPS: usize = 1024;
+/// The most base64 bytes one sealed key may have (8 KiB decoded, plus
+/// padding and growth room).
+const MAX_SEALED_CHARS: usize = 16 << 10;
+/// The most chunks one version may name. Files are split into ~4 MiB
+/// blobs, so this allows multi-terabyte files while bounding the JSON a
+/// push can make the server parse and store.
+pub const MAX_CHUNKS: usize = 1 << 20;
+/// The most decoded bytes one version's metadata may hold. A real
+/// metadata record is a few hundred bytes; the cap is generous.
+pub const MAX_METADATA: usize = 64 << 10;
+/// The longest inherit chain `with_sources` follows before it gives up.
+/// A rename chain is short; the cap keeps a crafted cycle from looping.
+const MAX_INHERIT_DEPTH: usize = 1024;
+
 /// What kind of device a token belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -923,11 +941,12 @@ impl Store {
         if count as usize >= max_messages {
             return Err(StoreError::TooMany);
         }
-        let seq: i64 = transaction.query_row(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM pairing_messages WHERE slot = ?1",
+        let max_seq: i64 = transaction.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM pairing_messages WHERE slot = ?1",
             [slot],
             |row| row.get(0),
         )?;
+        let seq: i64 = max_seq.checked_add(1).ok_or(StoreError::TooMany)?;
         transaction.execute(
             "INSERT INTO pairing_messages (slot, seq, sender, body) VALUES (?1, ?2, ?3, ?4)",
             params![slot, seq, sender, body],
@@ -1019,7 +1038,13 @@ impl Store {
                 created_at: now,
             },
         };
+        if approval.wraps.len() > MAX_WRAPS {
+            return Err(StoreError::InvalidWraps);
+        }
         for (_, sealed) in &approval.wraps {
+            if sealed.len() > MAX_SEALED_CHARS {
+                return Err(StoreError::InvalidWraps);
+            }
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(sealed)
                 .map_err(|_| StoreError::InvalidWraps)?;
@@ -1227,8 +1252,14 @@ impl Store {
         if publish.epoch.is_initial() {
             return Err(StoreError::InvalidEpoch);
         }
+        if publish.wraps.len() > MAX_WRAPS {
+            return Err(StoreError::InvalidEpoch);
+        }
         let mut seen = std::collections::BTreeSet::new();
         for wrap in &publish.wraps {
+            if wrap.sealed.len() > MAX_SEALED_CHARS {
+                return Err(StoreError::InvalidEpoch);
+            }
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(&wrap.sealed)
                 .map_err(|_| StoreError::InvalidEpoch)?;
@@ -1237,6 +1268,9 @@ impl Store {
             }
         }
         if let Some(recovery) = &publish.recovery {
+            if recovery.len() > MAX_SEALED_CHARS {
+                return Err(StoreError::InvalidEpoch);
+            }
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(recovery)
                 .map_err(|_| StoreError::InvalidEpoch)?;
@@ -2141,13 +2175,27 @@ impl Store {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let Some((_, stored_epoch)) = known else {
+        let Some((size, stored_epoch)) = known else {
             return Err(StoreError::NotFound);
         };
         if stored_epoch != epoch.to_string() {
             return Err(StoreError::NotFound);
         }
-        Ok(fs::read(self.blob_path(vault, blob))?)
+        // Bound the read by the recorded size, so a replaced or grown blob
+        // file cannot make the server allocate unboundedly.
+        let limit = u64::try_from(size)
+            .ok()
+            .filter(|size| *size <= MAX_BLOB as u64)
+            .ok_or(StoreError::BadBlob)?;
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        File::open(self.blob_path(vault, blob))?
+            .take(limit + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != limit || BlobId::of(&bytes) != blob {
+            return Err(StoreError::BadBlob);
+        }
+        Ok(bytes)
     }
 
     /// Legacy helper for tests.
@@ -2203,6 +2251,27 @@ impl Store {
     pub fn push(&self, vault: VaultId, device: DeviceId, push: &Push) -> Result<PushResult> {
         if let Err(reason) = push.validate() {
             return Ok(PushResult::Invalid { reason });
+        }
+        // Bound what one push makes the server decode and store: a version's
+        // metadata and chunk list are attacker-controlled spellings of a
+        // sealed object and a file's chunking, and neither may grow without
+        // limit inside the 1 MiB body cap.
+        for version in &push.versions {
+            if version.metadata.len() > MAX_METADATA * 4 / 3 + 16 {
+                return Ok(invalid("metadata is too large"));
+            }
+            match base64::engine::general_purpose::STANDARD.decode(&version.metadata) {
+                Ok(decoded) if decoded.len() > MAX_METADATA => {
+                    return Ok(invalid("metadata is too large"));
+                }
+                Ok(_) => {}
+                Err(_) => return Ok(invalid("metadata is not base64")),
+            }
+            if let Content::Chunks { blobs } = &version.content
+                && blobs.len() > MAX_CHUNKS
+            {
+                return Ok(invalid("a version names too many chunks"));
+            }
         }
         for version in &push.versions {
             if !self.device_has_epoch(vault, device, version.key_epoch)? {
@@ -2323,7 +2392,12 @@ impl Store {
 
         let mut seqs = Vec::with_capacity(push.versions.len());
         for (version, created) in push.versions.iter().zip(created) {
-            sequence += 1;
+            sequence = sequence
+                .checked_add(1)
+                .ok_or(StoreError::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "vault sequence overflow",
+                )))?;
             transaction.execute(
                 "INSERT INTO versions (vault_id, seq, version_id, file_id, body, device_id)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -2573,12 +2647,22 @@ fn query_versions(
     .collect()
 }
 
-/// Names the chunks behind each inherited content, following parents.
+/// Names the chunks behind each inherited content, following parents. The
+/// walk is bounded and cycle-safe: a stored cycle (two versions inheriting
+/// each other) or an over-long chain stops instead of looping forever.
 fn with_sources(connection: &Connection, vault: VaultId, versions: &mut [Sequenced]) -> Result<()> {
     for sequenced in versions {
         let mut parent = sequenced.version.parent;
+        let mut seen = std::collections::HashSet::new();
+        seen.insert(sequenced.version.version_id);
         while sequenced.version.content == Content::Inherit {
             let Some(id) = parent else { break };
+            if !seen.insert(id) {
+                break;
+            }
+            if seen.len() > MAX_INHERIT_DEPTH {
+                break;
+            }
             let body: Option<String> = connection
                 .query_row(
                     "SELECT body FROM versions WHERE vault_id = ?1 AND version_id = ?2",

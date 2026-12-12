@@ -15,19 +15,20 @@ use std::{
     time::Duration,
 };
 
-use pkm_mesh::session::Conn;
+use pkm_mesh::session::{AUTH_CAP, Conn, PRE_AUTH_CAP};
 
 const PATTERN: &str = "Noise_NN_25519_ChaChaPoly_BLAKE2s";
 const MAX_NOISE: usize = 65_535;
 const TAG: usize = 16;
-/// The largest session message accepted (a cap against a peer announcing
-/// an absurd length).
-const MAX_MESSAGE: u64 = 1 << 32;
 
 pub struct NoiseConn {
     stream: TcpStream,
     transport: snow::TransportState,
     binding: [u8; 32],
+    /// The largest message this end will buffer, before the header is
+    /// trusted. Starts at [`PRE_AUTH_CAP`]; the session raises it to
+    /// [`AUTH_CAP`] only after the peer's proof verifies.
+    cap: u64,
 }
 
 fn other(error: snow::Error) -> io::Error {
@@ -89,6 +90,7 @@ impl NoiseConn {
             stream,
             transport,
             binding,
+            cap: PRE_AUTH_CAP,
         })
     }
 
@@ -130,7 +132,7 @@ impl Conn for NoiseConn {
             .and_then(|bytes| bytes.try_into().ok())
             .ok_or(io::ErrorKind::InvalidData)?;
         let length = u64::from_be_bytes(header);
-        if length > MAX_MESSAGE {
+        if length > self.cap {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let total = 8 + length as usize;
@@ -141,6 +143,10 @@ impl Conn for NoiseConn {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(data.split_off(8))
+    }
+
+    fn authenticate(&mut self) {
+        self.cap = AUTH_CAP;
     }
 
     fn binding(&self) -> [u8; 32] {
@@ -171,9 +177,10 @@ mod tests {
         });
         let mut client = NoiseConn::handshake(TcpStream::connect(address).unwrap(), true).unwrap();
         let mut server = server_thread.join().unwrap().unwrap();
-        // Announce MAX_MESSAGE + 1, with no body: recv must refuse at the
-        // header instead of looping for chunks that never arrive validly.
-        let header = (MAX_MESSAGE + 1).to_be_bytes();
+        // Announce more than any cap allows, with no body: recv must
+        // refuse at the header instead of looping for chunks that
+        // never arrive validly.
+        let header = (AUTH_CAP + 1).to_be_bytes();
         let mut framed = header.to_vec();
         framed.extend_from_slice(b"payload");
         for chunk in framed.chunks(MAX_NOISE - TAG) {
@@ -219,5 +226,61 @@ mod tests {
         let mut client = client.expect("client handshake must clear O_NONBLOCK");
         server.send(b"one").unwrap();
         assert_eq!(client.recv().unwrap(), b"one");
+    }
+
+    /// Crypto issue 4 (pre-auth announcement): the peer has completed only
+    /// the unauthenticated Noise handshake — no device proof yet. A
+    /// message announcing more than the small pre-auth cap must be refused
+    /// at the header, before the body is buffered, instead of waiting for
+    /// chunks up to the old 4 GiB bound. The announcement here (2 MiB) is
+    /// above the pre-auth cap but far below the old bound, and only the
+    /// header is sent: with the old bound `recv` waits for the body (the
+    /// short read timeout turns that wait into a fast failure).
+    #[test]
+    fn a_message_above_the_preauth_cap_is_refused_before_buffering() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server_thread = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut server = NoiseConn::handshake(stream, false).unwrap();
+            server
+                .stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            server.recv()
+        });
+        let mut client = NoiseConn::handshake(TcpStream::connect(address).unwrap(), true).unwrap();
+        let header = (2u64 * 1024 * 1024).to_be_bytes();
+        client.send_chunk(&header).unwrap();
+        let started = std::time::Instant::now();
+        let error = server_thread.join().unwrap().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "recv must refuse promptly, took {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Crypto issue 4, post-auth half (Noise): the same 2 MiB message
+    /// that the pre-auth cap refuses is accepted once the session has
+    /// raised the cap after the proof (`authenticate`). This is the
+    /// size a history round carrying a single large attachment can
+    /// reach; it must still arrive whole.
+    #[test]
+    fn a_message_above_the_preauth_cap_is_accepted_after_authentication() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server_thread = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut server = NoiseConn::handshake(stream, false).unwrap();
+            server.authenticate();
+            server.recv()
+        });
+        let mut client = NoiseConn::handshake(TcpStream::connect(address).unwrap(), true).unwrap();
+        let message = vec![0x5au8; 2 * 1024 * 1024];
+        client.send(&message).unwrap();
+        let received = server_thread.join().unwrap().unwrap();
+        assert_eq!(received, message);
     }
 }

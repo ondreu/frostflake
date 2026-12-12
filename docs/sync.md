@@ -68,12 +68,13 @@ returns `conflict` with the current head (or `missing_blob`), and the client:
 3. pushes the merge result with `parent` set to the head.
 
 Retries are bounded (three rounds); a merge that does not converge, or one
-that overlaps (`Merge::Conflict`), becomes a **conflict copy**: the client
-keeps its queued bytes as a new file next to the note,
-`Note (conflict, Device, 2026-12-06 14.03).md` (a free name, found with the
-core's equivalent-path check), takes the server's version for the note, and
-reports the conflict in the UI and through MCP. Conflict copies are made only
-from queued, saved bytes, never from an editor buffer.
+that overlaps (`Merge::Conflict`), pends as a **pending-conflict record**
+(step 2 of `docs/sync-auto-merge.md`): the client keeps its queued bytes in
+history (the base store and the server hold both versions), takes the
+server's version into the vault, and reports the conflict in the UI and
+through MCP. No copy file is ever written. A rename racing an edit lands
+clean at the new name with the edit (step 3); a rename racing a rename
+settles on the smaller device name, the other name staying in history.
 
 Pushing the same `version_id` again returns the earlier result, so a retry
 after a lost reply is safe, and the outgoing queue can replay without
@@ -98,8 +99,9 @@ have all of it, so no device ever shows half a move.
 - A delete that races an edit: the edit wins if it was accepted first; a
   delete pushed against an older parent gets `conflict`, and the client
   shows that the note changed instead of deleting it.
-- An edit that arrives for a file whose head is a tombstone becomes a
-  conflict copy with the edited bytes, never a silent resurrection.
+- An edit concurrent with a delete wins: the file stays at its path and
+  the next scan pushes it as a new version; the delete stays in history
+  (step 2).
 - A tombstone does not reserve its path. A new file at the same path is a new
   `file_id`.
 
@@ -157,7 +159,8 @@ revision-checked write, with the replica's current revision as the expected
 one, exactly like an external edit. An open draft in an editor is never
 touched: its save is rejected with the current revision, as today, and the
 editor offers to merge the draft with `merge3` (base: the revision the draft
-started from) or to keep it as a conflict copy.
+started from), or to resolve it against the shown version like any pending
+conflict.
 
 ### Detecting changes made outside the core
 
@@ -422,7 +425,8 @@ slice; a future explicit retention feature would need its own user-facing
 decision.
 
 For garbage collection, a **retained version** is every row in `versions`,
-including every conflict copy, parent and `Source` ancestor. Every chunk id in
+including parent and `Source` ancestor versions (and any legacy conflict
+copy a file still is). Every chunk id in
 its `Content::Chunks` and every id in its resolved `Source` is protected. The
 old head version created by a rotation is retained, so its old-epoch blob is
 protected too: moving a head to a new epoch does not by itself make the old
@@ -669,7 +673,7 @@ From Iris's review; each becomes a test or a harness scenario.
    of one blob, a client that dies mid-upload.
 3. Compare-and-swap under real concurrency: two clients editing one note, a
    lost response then a replay, a merge retry that never converges (bounded,
-   then a conflict copy).
+   then a pending-conflict record).
 4. Sleep and resume and network changes during push and pull; the queue
    replays without duplicates; half-open connections are not trusted.
 5. Clock skew of days in both directions changes nothing.
@@ -683,8 +687,8 @@ From Iris's review; each becomes a test or a harness scenario.
    editors, Obsidian workspace files, the client's own writes, mtime then
    revision.
 9. Merge correctness: BOM, CRLF, no final newline, frontmatter edited on both
-   sides, binary attachments (never merged: conflict copy), large notes, a
-   conflict copy name that is already taken.
+   sides, binary attachments (never merged: pending binary record), large
+   notes, a pending record whose path a large file holds.
 10. Browser and Android lifecycle: OPFS quota, IndexedDB eviction, a tab
     closed during upload, Android process kill, doze, storage full.
 11. Authentication and recovery: a token revoked during sync, pairing with
@@ -730,7 +734,7 @@ that had only pulled a note send its older copy over the author's newer one
 (the second X13 power-cut run lost appended lines this way; test
 `after_a_rewind_appended_lines_are_neither_lost_nor_doubled`, both orders).
 When this device pushed the lost version itself and the head is news, its
-bytes are also kept as a conflict copy, never dropped. `merge3` keeps only
+bytes also pend as a `no_base` record, never dropped. `merge3` keeps only
 the longer of two line insertions when one starts with the whole other; files the server lost are sent again as
 new files, and when another device has already sent the same path, it is
 merged with the bytes this device last synced as the base instead of
@@ -753,8 +757,8 @@ revision again, renamed over it, and the directory synced. New files are
 staged under a hidden name and renamed without replacing (`RENAME_NOREPLACE`,
 also on Android, where hard links are denied). Content larger than one blob
 travels as several chunks. Only UTF-8 text is merged; an attachment edited
-on two devices keeps a conflict copy with its extension (`Name (conflict,
-Device, date).png`). A scan reads only files whose stamp changed since the
+on two devices pends as a binary record, and answering keep-both writes
+the other side as a numbered sibling (`Name (2).png`) at resolve time. A scan reads only files whose stamp changed since the
 last scan in the same process: size and modification time, and on Unix the
 inode and change time, which ordinary tools cannot set back (Windows has
 size and modification time only). A file that changes while it is read is
@@ -805,9 +809,12 @@ sent; `sync_status` (`too_large`), the client report (`skipped`), and the
 desktop sync panel list it. A file that was synced and then grew past the
 limit is not deleted elsewhere: the other devices keep its last synced
 version. When another device sends a version of a path that a large local
-file holds, that version is written next to it as a conflict copy, so
-nothing is overwritten and sync does not stall. Back under the limit, the
-file syncs as an ordinary edit. The limit applies to sending only:
+file holds, the incoming version pends as a conflict record (step 3): the
+large bytes stay readable in place as the other side, nothing is
+overwritten, no copy file is made, and sync does not stall. Answering
+keep-shown replaces the large file with the shown bytes; shrinking the
+file back under the limit syncs it again as an ordinary edit and clears
+the record. The limit applies to sending only:
 downloads are not limited. A server-side limit and quotas come with hosted
 sync.
 

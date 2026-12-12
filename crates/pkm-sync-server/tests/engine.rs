@@ -1072,43 +1072,88 @@ fn files_over_the_size_limit_stay_on_their_device() {
     phone.sync();
     assert_eq!(phone.replica.text("Note.md").as_deref(), Some("small\n"));
 
-    // Another device's version of that path goes next to the large local
-    // file as a conflict copy, which syncs; the large file stays as it was.
+    // Another device's version of that path pends as a record instead of
+    // a conflict copy: the large local file stays exactly as it was, the
+    // remote version stays on the server (shown side), and no file is
+    // written next to the large one.
     phone.replica.put("Note.md", "small, edited on the phone\n");
     phone.sync();
     let report = laptop.sync();
-    assert_eq!(report.conflicts.len(), 1, "{report:?}");
-    let (copy, note) = &report.conflicts[0];
-    assert_eq!(note, "Note.md");
+    assert_eq!(
+        report.conflicts,
+        [("Note.md".to_owned(), "no_base".to_owned())],
+        "{report:?}"
+    );
     assert_eq!(
         laptop.replica.text("Note.md").as_deref(),
         Some(big.as_str())
     );
+    assert!(
+        !laptop
+            .replica
+            .snapshot()
+            .keys()
+            .any(|name| name.contains("(conflict")),
+        "{:?}",
+        laptop.replica.snapshot().keys().collect::<Vec<_>>()
+    );
+    let pending = laptop.pending();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].path, "Note.md");
+    assert_eq!(pending[0].kind, "no_base");
+    assert!(!pending[0].binary, "{pending:?}");
+    // The phone's version is untouched on the phone.
     assert_eq!(
-        laptop.replica.text(copy).as_deref(),
+        phone.replica.text("Note.md").as_deref(),
         Some("small, edited on the phone\n")
     );
-    phone.sync();
+    // Answering keep_shown replaces the large file with the shown bytes.
+    assert!(laptop.resolve_pending("Note.md", pkm_sync::engine::ConflictChoice::KeepShown));
     assert_eq!(
-        phone.replica.text(copy).as_deref(),
+        laptop.replica.text("Note.md").as_deref(),
         Some("small, edited on the phone\n")
     );
+    assert!(laptop.pending().is_empty());
 
     // A new remote file whose path is held by a large untracked local file
-    // also lands as a copy, and nothing is stuck.
+    // pends the same way, and nothing is stuck.
     phone
         .replica
         .put("Video.md", "the phone's small video note\n");
     phone.sync();
     let report = laptop.sync();
     assert!(
-        report.conflicts.iter().any(|(_, note)| note == "Video.md"),
+        report.conflicts.iter().any(|(path, _)| path == "Video.md"),
         "{report:?}"
     );
     assert_eq!(
         laptop.replica.text("Video.md").as_deref(),
         Some(big.as_str())
     );
+    assert!(
+        !laptop
+            .replica
+            .snapshot()
+            .keys()
+            .any(|name| name.contains("(conflict")),
+        "{:?}",
+        laptop.replica.snapshot().keys().collect::<Vec<_>>()
+    );
+    assert!(
+        laptop.pending().iter().any(|r| r.path == "Video.md"),
+        "{:?}",
+        laptop.pending()
+    );
+    // Back under the limit, the local file syncs again as an edit and the
+    // record clears with it.
+    laptop.replica.put("Video.md", "laptop shrunk\n");
+    laptop.sync();
+    phone.sync();
+    assert_eq!(
+        phone.replica.text("Video.md").as_deref(),
+        Some("laptop shrunk\n")
+    );
+    assert!(laptop.pending().is_empty(), "{:?}", laptop.pending());
 
     // Back under the limit, the file syncs again as an edit.
     laptop.replica.put("Note.md", "small again\n");
@@ -1119,6 +1164,335 @@ fn files_over_the_size_limit_stay_on_their_device() {
         phone.replica.text("Note.md").as_deref(),
         Some("small again\n")
     );
+}
+
+/// Runs one rename-versus-edit race; `rename_first` picks which push the
+/// server accepts first. Either way the note must end at the new name with
+/// the edit, on both devices: no copy, no pending record, no duplicate.
+fn rename_vs_edit_race(rename_first: bool) {
+    let world = World::new();
+    let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+    alpha.replica.put("Plan.md", "v0\n");
+    settle(&[&alpha, &beta]);
+
+    // Beta edits the note; Alpha renames the file on disk.
+    beta.replica.put("Plan.md", "v0\nedited on Beta\n");
+    let bytes = alpha.replica.files.borrow_mut().remove("Plan.md").unwrap();
+    alpha
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Archive/Plan.md".into(), bytes);
+
+    if rename_first {
+        alpha.sync();
+        beta.sync();
+    } else {
+        beta.sync();
+        alpha.sync();
+    }
+    settle(&[&alpha, &beta]);
+    for device in [&alpha, &beta] {
+        let files = device.replica.snapshot();
+        assert_eq!(
+            files.keys().collect::<Vec<_>>(),
+            ["Archive/Plan.md"],
+            "{}: {:?}",
+            device.name,
+            files.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            device.replica.text("Archive/Plan.md").as_deref(),
+            Some("v0\nedited on Beta\n")
+        );
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
+    }
+    // One file_id with a pure rename in its history: create, (edit,) rename,
+    // (edit push). Both devices list the same retained versions.
+    let engine = Engine {
+        vault: world.vault,
+        keys: &world.key,
+        device: "Alpha".into(),
+        now_ms: 0,
+        transport: &alpha.transport,
+        replica: &alpha.replica,
+        store: &alpha.state,
+        lazy: None,
+    };
+    let versions = block_on(engine.list_note_versions("Archive/Plan.md")).unwrap();
+    assert!(versions.len() >= 2, "rename history visible: {versions:?}");
+}
+
+#[test]
+fn rename_plus_edit_on_the_renaming_device_still_lands_at_the_new_name() {
+    // The renaming device also edits the moved file before syncing; the
+    // other device's edit lands first. The pull must attribute the moved,
+    // edited file (clean trial merge) instead of resurrecting the old path.
+    let world = World::new();
+    let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+    alpha.replica.put("Plan.md", "first\nsecond\n");
+    settle(&[&alpha, &beta]);
+
+    beta.replica
+        .put("Plan.md", "first, edited on Beta\nsecond\n");
+    let bytes = alpha.replica.files.borrow_mut().remove("Plan.md").unwrap();
+    alpha.replica.files.borrow_mut().insert(
+        "Archive/Plan.md".into(),
+        "first\nsecond, edited on Alpha\n".as_bytes().to_vec(),
+    );
+    let _ = bytes;
+    beta.sync();
+    alpha.sync();
+    settle(&[&alpha, &beta]);
+    for device in [&alpha, &beta] {
+        assert_eq!(
+            device.replica.snapshot().keys().collect::<Vec<_>>(),
+            ["Archive/Plan.md"],
+            "{}: {:?}",
+            device.name,
+            device.replica.snapshot().keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            device.replica.text("Archive/Plan.md").as_deref(),
+            Some("first, edited on Beta\nsecond, edited on Alpha\n"),
+            "{}",
+            device.name
+        );
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
+    }
+}
+
+#[test]
+fn rename_vs_rename_with_equal_device_names_still_converges() {
+    // Two devices sharing the display name "Phone": the smaller target
+    // path wins deterministically instead of ping-ponging.
+    let world = World::new();
+    let (one, two) = (world.device("Phone"), world.device("Phone"));
+    one.replica.put("Plan.md", "v0\n");
+    settle(&[&one, &two]);
+    for (device, to) in [(&one, "Bname/Plan.md"), (&two, "Aname/Plan.md")] {
+        let bytes = device.replica.files.borrow_mut().remove("Plan.md").unwrap();
+        device.replica.files.borrow_mut().insert(to.into(), bytes);
+    }
+    two.sync();
+    one.sync();
+    settle(&[&one, &two]);
+    for device in [&one, &two] {
+        assert_eq!(
+            device.replica.snapshot().keys().collect::<Vec<_>>(),
+            ["Aname/Plan.md"],
+            "{}: {:?}",
+            device.name,
+            device.replica.snapshot().keys().collect::<Vec<_>>()
+        );
+        assert!(device.pending().is_empty());
+    }
+}
+
+#[test]
+fn an_oversized_binary_path_pends_as_binary_or_kind() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    laptop.replica.limit.set(Some(64));
+    let big: Vec<u8> = (0..100u8).collect();
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.png".into(), big.clone());
+    laptop.sync();
+    assert_eq!(laptop.sync().pushed, 0);
+    phone
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.png".into(), vec![3, 1, 4]);
+    phone.sync();
+    let report = laptop.sync();
+    assert!(
+        report
+            .conflicts
+            .iter()
+            .any(|(path, kind)| path == "Research/pump.png" && kind == "binary_or_kind"),
+        "{report:?}"
+    );
+    assert_eq!(
+        laptop.replica.files.borrow()["Research/pump.png"],
+        big,
+        "large local bytes untouched"
+    );
+    let pending = laptop.pending();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(pending[0].binary, "{pending:?}");
+    assert_eq!(pending[0].kind, "binary_or_kind", "{pending:?}");
+}
+
+#[test]
+fn rename_vs_edit_lands_at_the_new_name_with_the_edit() {
+    rename_vs_edit_race(true);
+    rename_vs_edit_race(false);
+}
+
+/// Runs one rename-versus-rename race. `beta_first` picks which rename the
+/// server accepts first; the deterministic winner by device id ("Alpha" <
+/// "Beta") must win either way.
+fn rename_vs_rename_race(beta_first: bool) {
+    let world = World::new();
+    let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+    alpha.replica.put("Plan.md", "v0\n");
+    settle(&[&alpha, &beta]);
+
+    for (device, to) in [(&alpha, "Alpha/Plan.md"), (&beta, "Beta/Plan.md")] {
+        let bytes = device.replica.files.borrow_mut().remove("Plan.md").unwrap();
+        device.replica.files.borrow_mut().insert(to.into(), bytes);
+    }
+
+    if beta_first {
+        beta.sync();
+        alpha.sync();
+    } else {
+        alpha.sync();
+        beta.sync();
+    }
+    settle(&[&alpha, &beta]);
+    for device in [&alpha, &beta] {
+        let files = device.replica.snapshot();
+        assert_eq!(
+            files.keys().collect::<Vec<_>>(),
+            ["Alpha/Plan.md"],
+            "{} (beta_first={beta_first}): {:?}",
+            device.name,
+            files.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            device.replica.text("Alpha/Plan.md").as_deref(),
+            Some("v0\n")
+        );
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
+    }
+    // The other name stays in history: the create plus every accepted
+    // rename version is listed for the file (3 when Beta's rename landed
+    // first and Alpha's re-assert followed, 2 when Alpha's landed first).
+    let engine = Engine {
+        vault: world.vault,
+        keys: &world.key,
+        device: "Alpha".into(),
+        now_ms: 0,
+        transport: &alpha.transport,
+        replica: &alpha.replica,
+        store: &alpha.state,
+        lazy: None,
+    };
+    let versions = block_on(engine.list_note_versions("Alpha/Plan.md")).unwrap();
+    assert_eq!(
+        versions.len(),
+        if beta_first { 3 } else { 2 },
+        "history: {versions:?}"
+    );
+    assert!(
+        versions.iter().all(|v| v.revision == revision_of(b"v0\n")),
+        "{versions:?}"
+    );
+    let bytes = block_on(engine.read_note_version("Alpha/Plan.md", &revision_of(b"v0\n"))).unwrap();
+    assert_eq!(bytes, b"v0\n");
+}
+
+#[test]
+fn rename_vs_rename_picks_the_smaller_device_id_either_way() {
+    rename_vs_rename_race(true);
+    rename_vs_rename_race(false);
+}
+
+#[test]
+fn binary_keep_both_writes_the_other_side_as_a_sibling_at_resolve_time() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.png".into(), vec![1, 2, 3]);
+    settle(&[&laptop, &phone]);
+
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.png".into(), vec![1, 2, 4]);
+    phone
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.png".into(), vec![9, 2, 3]);
+    laptop.sync();
+    let report = phone.sync();
+    assert_eq!(report.conflicts.len(), 1, "{report:?}");
+    let pending = phone.pending();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(pending[0].binary, "{pending:?}");
+    assert_eq!(pending[0].kind, "binary_or_kind");
+    // Shown side (the accepted laptop bytes) at the path; no sibling yet.
+    assert_eq!(
+        phone.replica.snapshot().len(),
+        1,
+        "{:?}",
+        phone.replica.snapshot().keys().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        phone.replica.files.borrow()["Research/pump.png"],
+        vec![1, 2, 4]
+    );
+
+    // keep_both: the other side goes under a sibling name chosen now, at
+    // resolve time; the path keeps the shown side.
+    assert!(phone.resolve_pending(
+        "Research/pump.png",
+        pkm_sync::engine::ConflictChoice::KeepBoth
+    ));
+    assert_eq!(
+        phone.replica.files.borrow()["Research/pump.png"],
+        vec![1, 2, 4]
+    );
+    assert_eq!(
+        phone.replica.files.borrow()["Research/pump (2).png"],
+        vec![9, 2, 3]
+    );
+    assert!(phone.pending().is_empty());
+
+    settle(&[&laptop, &phone]);
+    for device in [&laptop, &phone] {
+        let files = device.replica.snapshot();
+        assert_eq!(
+            files.len(),
+            2,
+            "{}: {:?}",
+            device.name,
+            files.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(files["Research/pump.png"], vec![1, 2, 4]);
+        assert_eq!(files["Research/pump (2).png"], vec![9, 2, 3]);
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
+    }
 }
 
 #[test]
@@ -1167,4 +1541,265 @@ fn hidden_folders_sync_and_device_files_stay_local() {
         phone.replica.text(".trash/Spare.md").as_deref(),
         Some("spare\n")
     );
+}
+
+// ----- B4: batched initial push (docs/bugs/2026-12-11-sync.md) -----
+
+/// Counts full-state saves and records the largest push seen, so the B4
+/// guard can fail if the engine goes back to saving per file or pushing
+/// one version at a time.
+#[derive(Default)]
+struct CountingState {
+    inner: MemoryState,
+    saves: Cell<usize>,
+    billed: Cell<usize>,
+    max_push: Cell<usize>,
+}
+
+impl CountingState {
+    fn reset(&self) {
+        self.saves.set(0);
+        self.billed.set(0);
+        self.max_push.set(0);
+    }
+}
+
+impl StateStore for CountingState {
+    async fn load(&self) -> Result<Option<SyncState>, SyncError> {
+        self.inner.load().await
+    }
+    async fn save(&self, state: &SyncState) -> Result<(), SyncError> {
+        self.saves.set(self.saves.get() + 1);
+        self.billed.set(self.billed.get() + state.files.len());
+        self.inner.save(state).await
+    }
+    async fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError> {
+        self.inner.save_base(revision, bytes).await
+    }
+    async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        self.inner.load_base(revision).await
+    }
+    async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
+        self.inner.save_outgoing(blob, bytes).await
+    }
+    async fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
+        self.inner.load_outgoing(blob).await
+    }
+    async fn clear_outgoing(&self) -> Result<(), SyncError> {
+        self.inner.clear_outgoing().await
+    }
+}
+
+/// One device whose transport records push sizes, so the B4 guard sees
+/// how many versions each push carried.
+struct Counting<'a> {
+    inner: Direct<'a>,
+    /// Kill the process (`Err`) after the n-th accepted push, counting
+    /// from 1; 0 disables. The push is applied server-side first, like a
+    /// crash that loses the reply's recording in the client state.
+    die_after_push: Cell<usize>,
+    pushes: Cell<usize>,
+    max_versions: Cell<usize>,
+    last_seq: Cell<u64>,
+}
+
+impl Transport for Counting<'_> {
+    async fn heads(&self) -> Result<Heads, SyncError> {
+        self.inner.heads().await
+    }
+    async fn changes(
+        &self,
+        after: u64,
+        at: Option<(u64, VersionId)>,
+    ) -> Result<Changes, SyncError> {
+        self.inner.changes(after, at).await
+    }
+    async fn missing_blobs(
+        &self,
+        blobs: &[(BlobId, KeyEpoch)],
+    ) -> Result<Vec<(BlobId, KeyEpoch)>, SyncError> {
+        self.inner.missing_blobs(blobs).await
+    }
+    async fn put_blob(&self, blob: BlobId, epoch: KeyEpoch, bytes: &[u8]) -> Result<(), SyncError> {
+        self.inner.put_blob(blob, epoch, bytes).await
+    }
+    async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError> {
+        self.inner.get_blob(blob, epoch).await
+    }
+    async fn push(&self, push: &Push) -> Result<PushResult, SyncError> {
+        let result = self.inner.push(push).await?;
+        if let PushResult::Accepted { seqs } = &result {
+            self.pushes.set(self.pushes.get() + 1);
+            self.max_versions
+                .set(self.max_versions.get().max(push.versions.len()));
+            if let Some(seq) = seqs.last() {
+                self.last_seq.set(*seq);
+            }
+            let die = self.die_after_push.get();
+            if die > 0 && self.pushes.get() >= die {
+                self.die_after_push.set(0);
+                return Err(SyncError::Transport("process killed".into()));
+            }
+        }
+        Ok(result)
+    }
+    async fn file_versions(
+        &self,
+        file: pkm_sync::FileId,
+    ) -> Result<Vec<pkm_sync::Sequenced>, SyncError> {
+        self.inner.file_versions(file).await
+    }
+}
+
+struct BenchDevice<'a> {
+    name: String,
+    key: &'a KeyRing,
+    transport: Counting<'a>,
+    replica: Memory,
+    state: CountingState,
+}
+
+impl<'a> BenchDevice<'a> {
+    fn engine(&self) -> Engine<'_, Counting<'a>, Memory, CountingState> {
+        Engine {
+            vault: self.transport.inner.vault,
+            keys: self.key,
+            device: self.name.clone(),
+            now_ms: 1_796_556_180_000,
+            transport: &self.transport,
+            replica: &self.replica,
+            store: &self.state,
+            lazy: None,
+        }
+    }
+    fn sync(&self) -> Report {
+        let report = block_on(self.engine().sync()).unwrap();
+        assert!(
+            report.converged,
+            "{} did not converge: {report:?}",
+            self.name
+        );
+        report
+    }
+    fn sync_result(&self) -> Result<Report, SyncError> {
+        block_on(self.engine().sync())
+    }
+}
+
+fn bench_world() -> World {
+    World::new()
+}
+
+fn bench_device<'a>(world: &'a World, name: &str) -> BenchDevice<'a> {
+    let device = world.store.add_device(world.vault, name).unwrap().0;
+    BenchDevice {
+        name: name.into(),
+        key: &world.key,
+        transport: Counting {
+            inner: Direct {
+                store: Cell::new(&world.store),
+                vault: world.vault,
+                device,
+                drop_reply: Cell::new(false),
+                fail_pull: Cell::new(0),
+                blob_gets: Cell::new(0),
+            },
+            die_after_push: Cell::new(0),
+            pushes: Cell::new(0),
+            max_versions: Cell::new(0),
+            last_seq: Cell::new(0),
+        },
+        replica: Memory::default(),
+        state: CountingState::default(),
+    }
+}
+
+fn seed_notes(replica: &Memory, count: usize) {
+    for i in 0..count {
+        replica.put(&format!("Notes/note-{i:04}.md"), &format!("# Note {i}\n"));
+    }
+}
+
+/// B4 guard: an initial push of many notes must batch its versions and
+/// persist the full state a constant number of times, not once per file.
+/// Saves are the durable full-state writes (`write_durably` + fsync on
+/// disk) whose count made the server path ~40x slower than mesh.
+#[test]
+fn initial_push_batches_versions_and_state_saves() {
+    let world = bench_world();
+    let phone = bench_device(&world, "Phone");
+    let laptop = bench_device(&world, "X13");
+    const NOTES: usize = 200;
+    seed_notes(&phone.replica, NOTES);
+    phone.state.reset();
+    let started = std::time::Instant::now();
+    let report = phone.sync();
+    let elapsed = started.elapsed();
+    assert_eq!(report.pushed, NOTES);
+    let saves = phone.state.saves.get();
+    let billed = phone.state.billed.get();
+    let pushes = phone.transport.pushes.get();
+    let max_versions = phone.transport.max_versions.get();
+    eprintln!(
+        "B4 bench: {NOTES} notes pushed in {elapsed:?} ({:.0} files/s): \
+         {pushes} pushes (max {max_versions} versions), {saves} state saves, \
+         {billed} file-records billed",
+        NOTES as f64 / elapsed.as_secs_f64()
+    );
+    assert!(
+        saves <= NOTES / 10,
+        "state saved {saves} times for {NOTES} files (per-file saves are the B4 bug)"
+    );
+    assert!(
+        billed <= NOTES * 12,
+        "state saves billed {billed} file-records for {NOTES} files (O(n^2) state writes)"
+    );
+    assert!(
+        max_versions >= 16,
+        "largest push carried {max_versions} versions (one-by-one pushes are the B4 bug)"
+    );
+    assert!(
+        pushes <= NOTES / 16 + 2,
+        "{pushes} pushes for {NOTES} files (batching missing)"
+    );
+    laptop.sync();
+    assert_eq!(laptop.replica.snapshot(), phone.replica.snapshot());
+}
+
+/// B4 crash safety: a process killed mid-initial-push (after the server
+/// accepted a batch, before the client recorded it) must resume by
+/// replaying the same version ids — no lost file, no duplicate version,
+/// and the peer converges byte-identical.
+#[test]
+fn crash_mid_initial_push_resumes_without_loss_or_duplicates() {
+    let world = bench_world();
+    let phone = bench_device(&world, "Phone");
+    let laptop = bench_device(&world, "X13");
+    const NOTES: usize = 120;
+    seed_notes(&phone.replica, NOTES);
+    // Die right after the server accepts the first batch: the client's
+    // durable state still points at the pending push, exactly like a
+    // kill between the server commit and the client's state save.
+    phone.transport.die_after_push.set(1);
+    assert!(
+        phone.sync_result().is_err(),
+        "the kill must surface as an error"
+    );
+    let accepted_before_crash = phone.transport.last_seq.get();
+    assert!(
+        accepted_before_crash > 0,
+        "the first batch reached the server"
+    );
+    // Restart: replay the pending push (idempotent server-side), then
+    // continue with the remaining batches.
+    let report = phone.sync();
+    assert_eq!(report.pushed, NOTES);
+    laptop.sync();
+    assert_eq!(laptop.replica.snapshot(), phone.replica.snapshot());
+    assert_eq!(laptop.replica.snapshot().len(), NOTES);
+    // No version was applied twice: the server sequence is exactly one
+    // per note, whoever sent them.
+    let heads = world.store.heads(world.vault).unwrap();
+    assert_eq!(heads.sequence, NOTES as u64);
+    assert_eq!(heads.heads.len(), NOTES);
 }

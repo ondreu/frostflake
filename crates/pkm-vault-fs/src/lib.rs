@@ -37,6 +37,7 @@ mod linux_metadata;
 mod listing;
 mod mermaids;
 mod moves;
+mod note_cache;
 mod note_info;
 mod objects;
 mod pinned;
@@ -473,6 +474,8 @@ pub struct Vault {
     sync_hashes: Arc<sync_replica::HashCache>,
     /// Each note's tags by size and times, for the tag tree.
     tag_cache: Arc<tag_tree::TagCache>,
+    /// Parsed notes by path under file stamps, shared by whole-vault scans.
+    note_cache: Arc<note_cache::NoteParseCache>,
     /// The vault profile for typed creates; see [`Vault::set_profile`].
     profile: Arc<pkm_profile::Profile>,
     #[cfg(any(target_os = "linux", windows))]
@@ -499,6 +502,7 @@ impl Vault {
             audit: self.audit.clone(),
             sync_hashes: Arc::clone(&self.sync_hashes),
             tag_cache: Arc::clone(&self.tag_cache),
+            note_cache: Arc::clone(&self.note_cache),
             profile: Arc::clone(&self.profile),
             #[cfg(any(target_os = "linux", windows))]
             recovery: self
@@ -544,6 +548,7 @@ impl Vault {
             audit: None,
             sync_hashes: Arc::default(),
             tag_cache: Arc::default(),
+            note_cache: Arc::default(),
             profile: Arc::new(typed::default_profile()),
             #[cfg(any(target_os = "linux", windows))]
             recovery: None,
@@ -837,6 +842,16 @@ impl Vault {
         let Some(Component::Normal(name)) = components.next_back() else {
             return Err(VaultError::InvalidNotePath);
         };
+        // A hidden segment (`.obsidian`, `.frostflake`, `.git`, any dot-name,
+        // including the file name itself) is never a note path: listing,
+        // search, daily notes, and folder scopes already refuse them, and
+        // without this check a whole-vault client could read, create, edit,
+        // move, or delete notes inside app config folders (SECRET-01). Sync
+        // replication goes through `file_location`, so synced hidden files
+        // (`.obsidian` notes and settings) still replicate.
+        if name.to_str().is_none_or(|name| name.starts_with('.')) {
+            return Err(VaultError::InvalidNotePath);
+        }
         if !Path::new(name).extension().is_some_and(|extension| {
             extensions
                 .iter()
@@ -845,15 +860,31 @@ impl Vault {
             return Err(VaultError::InvalidNotePath);
         }
         let mut directory = self.root.try_clone()?;
-        for component in components {
-            let Component::Normal(folder) = component else {
-                return Err(VaultError::InvalidNotePath);
-            };
+        let folders: Vec<&std::ffi::OsStr> = components
+            .map(|component| match component {
+                Component::Normal(folder) => Ok(folder),
+                _ => Err(VaultError::InvalidNotePath),
+            })
+            .collect::<Result<_, _>>()?;
+        // Refuse a hidden folder before opening any of them, so the refusal
+        // does not depend on which folders exist on disk.
+        if folders
+            .iter()
+            .any(|folder| folder.to_str().is_none_or(|folder| folder.starts_with('.')))
+        {
+            return Err(VaultError::InvalidNotePath);
+        }
+        for folder in folders {
             directory = directory.open_dir_nofollow(folder)?;
         }
         Ok((directory, name))
     }
 }
+
+/// The largest note (`.md`, sheet, canvas, or drawing) read whole into
+/// memory, in bytes. A larger file is refused with `TooLarge` instead of
+/// being loaded unbounded (SECRET-02).
+pub const MAX_NOTE_BYTES: u64 = 16 * 1024 * 1024;
 
 fn load_note(directory: &Dir, name: &OsStr) -> Result<(Note, File), VaultError> {
     if !directory.symlink_metadata(name)?.is_file() {
@@ -867,9 +898,31 @@ fn load_note(directory: &Dir, name: &OsStr) -> Result<(Note, File), VaultError> 
     if !metadata.is_file() {
         return Err(VaultError::NotRegularFile);
     }
-    let mut source = String::new();
-    file.read_to_string(&mut source)?;
-    Ok((Note::from_source(source), file))
+    // Refuse an oversized note before reading: a multi-gigabyte file with a
+    // note extension must not be loaded whole into memory. One byte past
+    // the limit is read so a file that grew since the metadata call is
+    // still refused, like `read_attachment`.
+    let size = metadata.len();
+    if size > MAX_NOTE_BYTES {
+        return Err(VaultError::TooLarge {
+            size,
+            limit: MAX_NOTE_BYTES,
+        });
+    }
+    let mut bytes = Vec::with_capacity(size.min(MAX_NOTE_BYTES) as usize);
+    std::io::Read::by_ref(&mut file)
+        .take(MAX_NOTE_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    let read = bytes.len() as u64;
+    if read > MAX_NOTE_BYTES {
+        return Err(VaultError::TooLarge {
+            size: read,
+            limit: MAX_NOTE_BYTES,
+        });
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|error| VaultError::Io(io::Error::new(io::ErrorKind::InvalidData, error)))?;
+    Ok((Note::from_source(text), file))
 }
 
 fn stage_note<'dir>(
@@ -1025,6 +1078,69 @@ mod tests {
             "Changed outside.\r\n"
         );
         assert_eq!(daily.read_dir()?.count(), 1);
+        Ok(())
+    }
+
+    /// SECRET-01: a note path through a hidden folder (`.obsidian`,
+    /// `.frostflake`, `.git`, any dot-folder) is refused on every platform:
+    /// with no folder scope the whole-vault client could otherwise read,
+    /// create, edit, move, or delete notes inside app config folders.
+    /// Sync replication uses `file_location`, not `location`, so synced
+    /// hidden files are unaffected.
+    #[test]
+    fn hidden_folder_note_paths_are_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = tempfile::tempdir()?;
+        fs::create_dir(fixture.path().join(".obsidian"))?;
+        fs::write(fixture.path().join(".obsidian/hidden.md"), "hidden\n")?;
+        fs::create_dir(fixture.path().join(".frostflake"))?;
+        fs::write(fixture.path().join(".frostflake/cfg.md"), "cfg\n")?;
+        fs::create_dir_all(fixture.path().join("Notes/.hidden"))?;
+        fs::write(fixture.path().join("Notes/.hidden/inner.md"), "inner\n")?;
+        fs::write(fixture.path().join(".hidden.md"), "dotfile\n")?;
+        let vault = Vault::open(fixture.path())?;
+        for path in [
+            ".obsidian/hidden.md",
+            ".frostflake/cfg.md",
+            ".hidden.md",
+            "Notes/.hidden/inner.md",
+        ] {
+            assert!(
+                matches!(vault.read_note(path), Err(VaultError::InvalidNotePath)),
+                "{path} read"
+            );
+            assert!(
+                matches!(
+                    vault.edit_note(path, Revision::of(b"hidden\n"), 0..0, "x"),
+                    Err(VaultError::InvalidNotePath)
+                ),
+                "{path} edit"
+            );
+        }
+        // The bytes on disk are untouched, and a visible note still works.
+        assert_eq!(
+            fs::read_to_string(fixture.path().join(".obsidian/hidden.md"))?,
+            "hidden\n"
+        );
+        fs::write(fixture.path().join("visible.md"), "visible\n")?;
+        assert_eq!(vault.read_note("visible.md")?.source(), "visible\n");
+        Ok(())
+    }
+
+    /// SECRET-02: a note file larger than the cap is refused with
+    /// `TooLarge` instead of being read whole into memory.
+    #[test]
+    fn oversized_note_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture = tempfile::tempdir()?;
+        let path = fixture.path().join("big.md");
+        fs::write(&path, vec![b'x'; MAX_NOTE_BYTES as usize + 1])?;
+        let vault = Vault::open(fixture.path())?;
+        assert!(matches!(
+            vault.read_note("big.md"),
+            Err(VaultError::TooLarge {
+                limit: MAX_NOTE_BYTES,
+                ..
+            })
+        ));
         Ok(())
     }
 }

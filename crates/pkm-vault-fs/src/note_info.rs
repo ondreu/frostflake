@@ -1,15 +1,13 @@
 //! Structured views of a note: frontmatter, tags, resolved links, backlinks,
 //! and line-aligned byte ranges. Everything is read-only and derived.
 
-use std::io;
-
 use serde::Serialize;
 
 use pkm_retrieval::backlink_context::BacklinkContext;
 use pkm_retrieval::metadata::{self, Frontmatter, Link};
 
 use crate::search::visit_notes;
-use crate::{Vault, VaultError, load_note};
+use crate::{Vault, VaultError};
 
 #[derive(Debug, Serialize)]
 pub struct ResolvedLink {
@@ -75,39 +73,35 @@ impl Vault {
     pub fn backlinks(&self, path: &str, limit: usize) -> Result<Vec<Backlink>, VaultError> {
         // Fail like read_note for a missing or invalid target.
         self.read_note(path)?;
-        let mut sources = Vec::new();
+        let mut sources: Vec<(String, std::sync::Arc<crate::note_cache::ParsedNote>)> = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
         visit_notes(
             &self.root,
             "",
             &self.access,
             &mut |directory, name, source_path| {
-                match load_note(directory, name.as_ref()) {
-                    Ok((note, _)) => sources.push((source_path.to_owned(), note)),
-                    Err(VaultError::NotRegularFile) => {}
-                    Err(VaultError::Io(error))
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                        ) => {}
-                    Err(error) => return Err(error),
+                if let Some(parsed) = self.cached_note(directory, name.as_ref(), source_path)? {
+                    sources.push((source_path.to_owned(), parsed));
                 }
+                visited.push(source_path.to_owned());
                 Ok(())
             },
         )?;
+        self.evict_note_cache(&visited)?;
         let resolver = LinkResolver::new(sources.iter().map(|(path, _)| path.clone()));
         let mut found = Vec::new();
-        for (source_path, note) in &sources {
-            for link in metadata::links(note.source()) {
-                if resolver.resolve(source_path, &link).as_deref() == Some(path) {
+        for (source_path, parsed) in &sources {
+            for link in parsed.links.iter() {
+                if resolver.resolve(source_path, link).as_deref() == Some(path) {
                     let link_context = pkm_retrieval::backlink_context::for_link_range(
-                        note.source(),
+                        &parsed.source,
                         link.start_byte,
                         link.end_byte,
                     );
                     found.push(Backlink {
                         path: source_path.clone(),
-                        revision: note.revision().to_string(),
-                        link,
+                        revision: parsed.revision.to_string(),
+                        link: link.clone(),
                         link_context,
                     });
                 }
