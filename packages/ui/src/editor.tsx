@@ -341,16 +341,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
   async function newDrawingIn(folder: string) {
-    setBusy(true);
     try {
       const created = await createDrawing(host, folder);
       setFilesVersion((version) => version + 1);
-      setBusy(false);
       await objectCreated(created.path, "Drawing created.");
     } catch (error) {
       setStatus(errorMessage(error));
-    } finally {
-      setBusy(false);
     }
   }
 
