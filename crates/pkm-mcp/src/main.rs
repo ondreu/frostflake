@@ -24,6 +24,19 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// The one item of a single-item batch result, or an internal error when
+/// the batch carries none. The batch builders here always send exactly
+/// one item, but the result is checked rather than indexed so a core
+/// change or a journal mismatch can never panic a tool call.
+fn only_item<T>(items: &[T]) -> Result<&T, VaultError> {
+    items.first().ok_or_else(|| {
+        VaultError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the batch returned no item",
+        ))
+    })
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct ReadNote {
     /// Path to a Markdown file relative to the vault root.
@@ -2810,8 +2823,13 @@ impl Server {
                     })));
                 }
                 // One revision-checked edit, as edit_note writes it.
-                let covering = pkm_core::table_recalc::covering_patch(source, &patches)
-                    .expect("a non-empty patch list has a covering patch");
+                let Some(covering) = pkm_core::table_recalc::covering_patch(source, &patches)
+                else {
+                    return Err(VaultError::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "a changed table has no covering patch",
+                    )));
+                };
                 let receipt = vault.edit_note_with_reason(
                     &path,
                     current,
@@ -2940,7 +2958,12 @@ impl Server {
                         "revision": current.to_string(),
                     })));
                 }
-                let patch = patch.expect("a changed edit has a patch");
+                let Some(patch) = patch else {
+                    return Err(VaultError::Io(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "a changed edit has no patch",
+                    )));
+                };
                 let receipt = vault.edit_note_with_reason(
                     &path,
                     current,
@@ -3164,7 +3187,8 @@ impl Server {
         let index_paths = vec![path];
         let result = tokio::task::spawn_blocking(move || {
             let result = vault.apply_batch(request)?;
-            let mut value = serde_json::to_value(&result.items[0]).map_err(io::Error::other)?;
+            let mut value =
+                serde_json::to_value(only_item(&result.items)?).map_err(io::Error::other)?;
             value["dry_run"] = json!(false);
             if value["status"] == "applied"
                 && let Some(status) = index_after_write(&vault, index_paths)
@@ -3256,7 +3280,8 @@ impl Server {
                 _ => Vec::new(),
             };
             let result = vault.apply_batch(request)?;
-            let mut value = serde_json::to_value(&result.items[0]).map_err(io::Error::other)?;
+            let mut value =
+                serde_json::to_value(only_item(&result.items)?).map_err(io::Error::other)?;
             value["dry_run"] = json!(false);
             if value["status"] == "applied"
                 && let Some(status) = index_after_write(&vault, paths)
@@ -3307,7 +3332,8 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             let preview = vault.preview_batch(&request)?;
-            let mut value = serde_json::to_value(&preview.items[0]).map_err(io::Error::other)?;
+            let mut value =
+                serde_json::to_value(only_item(&preview.items)?).map_err(io::Error::other)?;
             value["dry_run"] = json!(true);
             Ok::<_, VaultError>(value)
         })
@@ -3338,7 +3364,8 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             let preview = vault.preview_batch(&request)?;
-            let mut value = serde_json::to_value(&preview.items[0]).map_err(io::Error::other)?;
+            let mut value =
+                serde_json::to_value(only_item(&preview.items)?).map_err(io::Error::other)?;
             value["dry_run"] = json!(true);
             Ok::<_, VaultError>(value)
         })
@@ -3522,7 +3549,7 @@ fn capture_note(
             time_zone: None,
         };
         let result = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
-        let item = &result.items[0];
+        let item = only_item(&result.items)?;
         match &item.outcome {
             BatchOutcome::Applied { revision, .. } => {
                 let status = index_after_write(vault, vec![path.clone()]);
@@ -3585,7 +3612,12 @@ fn create_typed(vault: &Arc<Vault>, input: CreateNote) -> Result<serde_json::Val
             .iter()
             .map(|(key, value)| (key.clone(), json!(value)))
             .collect();
-        let object = value.as_object_mut().expect("an object");
+        let object = value.as_object_mut().ok_or_else(|| {
+            VaultError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the batch item is not an object",
+            ))
+        })?;
         object.insert("note_type".into(), json!(note_type));
         object.insert("metadata_used".into(), json!(used));
         object.insert("now".into(), json!(now));
@@ -3610,12 +3642,12 @@ fn create_typed(vault: &Arc<Vault>, input: CreateNote) -> Result<serde_json::Val
         }
         request.now = Some(now.clone());
         let preview = vault.preview_batch(&request)?;
-        let item = serde_json::to_value(&preview.items[0]).map_err(io::Error::other)?;
+        let item = serde_json::to_value(only_item(&preview.items)?).map_err(io::Error::other)?;
         return describe(&now, item);
     }
     let result = vault.apply_batch(request)?;
     let now = result.now.clone().unwrap_or_default();
-    let item = &result.items[0];
+    let item = only_item(&result.items)?;
     let status = index_after_write(vault, vec![item.path.clone()]);
     let mut value = describe(&now, serde_json::to_value(item).map_err(io::Error::other)?)?;
     if let Some(status) = status {
@@ -3815,12 +3847,12 @@ fn create_drawing_value(vault: &Arc<Vault>, create: DrawingCreate, dry_run: bool
     if dry_run {
         let preview = vault.preview_batch(&request)?;
         return Ok(merged(
-            to_json(&preview.items[0])?,
+            to_json(only_item(&preview.items)?)?,
             json!({"dry_run": true, "element_count": element_count, "elements": views}),
         ));
     }
     let result = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
-    let item = &result.items[0];
+    let item = only_item(&result.items)?;
     match &item.outcome {
         BatchOutcome::Applied { revision, .. } => {
             let mut value = json!({
@@ -3917,12 +3949,12 @@ fn edit_drawing_value(vault: &Arc<Vault>, edit: DrawingEdit, dry_run: bool) -> D
     if dry_run {
         let preview = vault.preview_batch(&request)?;
         return Ok(merged(
-            to_json(&preview.items[0])?,
+            to_json(only_item(&preview.items)?)?,
             json!({"dry_run": true, "changed": true, "elements": views}),
         ));
     }
     let result = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
-    let item = &result.items[0];
+    let item = only_item(&result.items)?;
     match &item.outcome {
         BatchOutcome::Applied {
             revision: applied, ..
@@ -4564,6 +4596,15 @@ mod tests {
     use super::*;
 
     const BOARD: &str = "{\n\t\"nodes\":[\n\t\t{\"id\":\"a\",\"type\":\"text\",\"text\":\"Pump\",\"x\":0,\"y\":0,\"width\":200,\"height\":60}\n\t],\n\t\"edges\":[]\n}\n";
+
+    /// An empty single-item batch result is an internal error, not a panic:
+    /// tool handlers ask for the one item through `only_item`.
+    #[test]
+    fn only_item_refuses_an_empty_batch() {
+        let empty: Vec<i32> = Vec::new();
+        assert!(only_item(&empty).is_err());
+        assert_eq!(only_item(&[7]).unwrap(), &7);
+    }
 
     fn server(root: &std::path::Path, allow_write: bool) -> Server {
         Server::new(Vault::open(root).unwrap(), allow_write, None)
