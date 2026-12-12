@@ -391,7 +391,7 @@ async fn a_revoked_device_is_gone_from_the_list_and_its_token_fails() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
     use pkm_sync::{
-        Content, EpochPublish, FileId, KeyEpoch, KeyRing, VaultKey, Version, VersionId, WrappedKey,
+        Content, FileId, KeyEpoch, KeyRing, VaultKey, Version, VersionId, WrappedKey,
         protocol::{open_content, seal_content},
     };
     use pkm_sync_native::wrapping::keyring_from_epochs;
