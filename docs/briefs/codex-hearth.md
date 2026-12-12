@@ -1,6 +1,6 @@
 # Codex task: Hearth (home page)
 
-Read first: `AGENTS.md`, `docs/design/WORKFLOW.md`, `docs/design/COVERAGE.md`, the Home page section of `docs/design/artifacts.md`, and `plan.md` (December 12 Hearth decisions). Hearth cards are artifacts. They depend on the artifact runtime (`docs/briefs/codex-artifact-runtime.md`). Build the layout and shell first, then switch the cards to real artifacts once the runtime has merged.
+Read first: `AGENTS.md`, `docs/design/WORKFLOW.md`, `docs/design/COVERAGE.md`, the Home page section of `docs/design/artifacts.md`, and `plan.md` (December 12 Hearth decisions). Hearth cards are artifacts. They depend on the artifact runtime (merged December 12). Build the layout and shell first, then switch the cards to real artifacts once the runtime has merged.
 
 ## Look
 
