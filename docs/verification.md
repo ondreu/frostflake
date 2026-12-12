@@ -39,6 +39,17 @@ Branch `iris/crypto-preauth-cap`, December 12, 2026. Both mesh transports (Noise
 | `scripts/check.sh` / `scripts/web_checks.sh` | Final SHA: see the gate row. |
 | Branch CI | Final SHA: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`, `supply-chain`) on the exact commit; run link in the task report. |
 
+## Crypto/mesh security review (2026-12-12)
+
+Branch `iris/crypto-mesh-review`, December 12, 2026. Findings CMR-01..06 in `docs/security/2026-12-12-crypto-mesh-review.md`. Fixes: CMR-02 (epoch wrap refused a low-order X25519 ephemeral point) and CMR-01 (entry signature verified before a held-position resolve; defense in depth — the position-hash check already refused forged content on current wire shapes).
+
+| Check | Latest result |
+| --- | --- |
+| Red first (CMR-02) | 2026-12-12, Bazzite desktop through `scripts/run_heavy.sh --wait`: `an_order_one_ephemeral_point_is_refused_at_unwrap` FAILED without the all-zero-shared-secret check (exit 101, "unwrap must refuse a low-order ephemeral point…"); passes with it (exit 0). |
+| CMR-01 | Test `a_forged_replay_does_not_resolve_a_digestless_dropped_cell` passes with the fix; without it also passes (position-hash check refuses first) — kept as an invariant pin, rated low. |
+| `scripts/check.sh` / `scripts/web_checks.sh` | Final SHA: see the gate row in the task report; CI on the exact commit. |
+| Branch CI | Final SHA: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`, `supply-chain`) on the exact commit; run link in the task report. |
+
 ## Write-path properties and patch fuzzing
 
 Latest: December 12, gate `e425d68` green on all six jobs (run 48926230532). `crates/pkm-vault-fs/tests/write_path_props.rs` holds 7 properties:
