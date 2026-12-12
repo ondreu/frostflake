@@ -52,6 +52,34 @@ form), `undo_batch_restores_byte_exact_and_refuses_conflict`,
 Desktop/web hosts: the planners are shared-core calls; wiring them into the
 Tauri/WASM hosts is left for later (noted in `docs/mcp-http.md`).
 
+### Merge with current main (December 12)
+
+`origin/main` at `748caf8` was merged into the branch in `684ff8c`; the
+README conflict was resolved as a union (main's Android first-run fix and the
+digest-tool MCP row). Both sides' intent stays: main's signed membership
+chain, mesh signature checks, V9 UI and crypto keychain, and the branch's
+shared-core digest module.
+
+- Tools 6-10: `changes_since` (paged change digest by date or revision),
+  `suggest_links` (unlinked mentions and reverse mentions), `explain_change`
+  (journal + audit explanation, with `undo_batch` to reverse byte-exactly),
+  `extract_section` (reviewed section move with link updates), and
+  `weekly_review` (task/change digest, with `complete_task` for byte-exact
+  task edits). Every write goes through `pkm-vault-fs`; dry runs and all five
+  digests work without `--allow-write`, and external vaults stay read-only.
+- RED after the merge: CI run `49009351149`, `check` and `windows` jobs failed
+  with E0063 at `crates/pkm-vault-fs/src/batch.rs:2616/2622` and
+  `2704/2710` — main's replay-conflict fixtures omitted the digest branch's
+  `Journal.request` and `Entry.before_bytes` fields. Fixed in `41135d1`,
+  which also asserts the crafted interrupted journal keeps its request and
+  has no replaced bytes, the state undo must refuse.
+- Local gates NOT RUN: `~/bin/frostflake-nas-build.sh` refused with exit 77
+  (desktop port 22 answers), so GitHub CI is the gate; no cargo or npm was
+  run directly on the NAS.
+- CI gate: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`,
+  `supply-chain`) on the exact final head SHA; run id and per-job results are
+  in the task report. Checked code tree: `41135d1`.
+
 ## Crypto issue 4: pre-auth message cap (mesh transports)
 
 Branch `iris/crypto-preauth-cap`, December 12, 2026. Both mesh transports (Noise LAN and iroh) now refuse a session message above 64 KiB (`PRE_AUTH_CAP`) until the peer's proof verifies, then above 128 MiB (`AUTH_CAP`), raised by `Conn::authenticate` in `session.rs` only after `verify_strict` succeeds; iroh no longer pre-allocates `vec![0u8; length]`. Design and red/green history in `docs/crypto.md` §6(c)/§7.4.
