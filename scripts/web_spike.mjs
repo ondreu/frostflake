@@ -2005,6 +2005,8 @@ async function scenario(kind, url, workspace) {
   await tableRows.last().hover();
   await tableRows.last().locator(".table-row-handle .table-handle-trigger").click();
   await page.locator(".table-handle-menu[role=menu]").getByRole("menuitem", { name: "Insert row below", exact: true }).click();
+  await page.waitForTimeout(300);
+  console.log("TABLE STATUS:", await page.locator(".status").first().textContent().catch(() => "(none)"));
   slice = slice.replace("| Valve | 5 |\r\n", "| Valve | 5 |\r\n|   |   |\r\n");
   await waitForBytes(page, SLICE, encode(slice));
   assert.equal(await page.locator(".preview textarea").count(), 0, "no Markdown text field");
