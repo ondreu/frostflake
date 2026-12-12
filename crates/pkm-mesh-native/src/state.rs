@@ -86,68 +86,6 @@ pub struct MeshState {
     log: Log,
     pub device: Device,
     pub applied: Applied,
-    /// Bounds simultaneous snapshot-clone sessions per peer (see
-    /// [`SessionGate`]): a clone transiently copies the in-memory index
-    /// (contents are `Arc`-shared), and unbounded concurrent sessions
-    /// thrash; admission is try-only so mutual dials fail fast instead of
-    /// deadlocking, and a refused session retries on the next round.
-    pub session_gate: std::sync::Arc<SessionGate>,
-}
-
-/// One-at-a-time admission for snapshot sessions (see
-/// [`MeshState::session_gate`]).
-pub struct SessionGate {
-    active: std::sync::Mutex<std::collections::BTreeSet<String>>,
-    free: std::sync::Condvar,
-}
-
-/// Most snapshot sessions one device runs at once, across all peers.
-const MAX_SNAPSHOT_SESSIONS: usize = 4;
-
-impl SessionGate {
-    pub fn new() -> Self {
-        Self {
-            active: std::sync::Mutex::new(std::collections::BTreeSet::new()),
-            free: std::sync::Condvar::new(),
-        }
-    }
-
-    /// Takes the slot for `peer` without waiting: fails if a session with
-    /// this peer is already running, or too many sessions are. Failing
-    /// fast (rather than queueing with the connection open) is
-    /// load-bearing: two devices dialing each other at the same moment
-    /// would otherwise deadlock — each side's outgoing session holding
-    /// its gate while the incoming session waits behind it — until read
-    /// timeouts fire (the Dec-10 mutual-dial lesson). A refused session
-    /// retries on the next round. Per-peer keys (not one global slot)
-    /// keep pairwise progress flowing while another pair's long transfer
-    /// runs; a single global slot starved the trio again in testing.
-    pub fn try_acquire(&self, peer: &str) -> bool {
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if active.len() >= MAX_SNAPSHOT_SESSIONS || active.contains(peer) {
-            return false;
-        }
-        active.insert(peer.to_owned());
-        true
-    }
-
-    pub fn release(&self, peer: &str) {
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        active.remove(peer);
-        self.free.notify_all();
-    }
-}
-
-impl Default for SessionGate {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 /// `mesh.log`, and how much of the device's bytes it holds.
@@ -285,7 +223,6 @@ impl MeshState {
             log: Log { file, persisted: 0 },
             device,
             applied: Applied::default(),
-            session_gate: Arc::new(SessionGate::new()),
         };
         state.flush()?;
         Ok(state)
@@ -323,7 +260,6 @@ impl MeshState {
             },
             device,
             applied,
-            session_gate: Arc::new(SessionGate::new()),
         })
     }
 

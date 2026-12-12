@@ -767,10 +767,12 @@ Regression tests: `dropped_long_transfers_still_converge`
 churn schedules in `crates/pkm-mesh/tests/churn.rs`, and the loopback
 process harness rerun (converges in the quiet settle).
 
-Snapshot sessions are admitted at most two at a time per device
-(`MeshState::session_gate`, try-only so mutual dials cannot deadlock
-each other): a clone transiently copies the in-memory history, and
-unbounded concurrent clones OOM-killed a 400 MB-history device at ~9 GB
-RSS in testing. A refused session retries on the next round, with landed
-rounds kept either way.
+Snapshot clones share entry contents with the live device (`Arc`), so a
+snapshot is index-sized; before that sharing, unbounded concurrent
+clones OOM-killed a 400 MB-history device at ~9 GB RSS in testing.
+Admission gates were tried and removed: with contents shared, gating
+only starved mutual dials (each side's outgoing session held the slot
+its incoming responder needed), while duplicate simultaneous sessions
+with one peer are wasteful but correct — entries dedupe on receive and
+merge back by prefix.
 
