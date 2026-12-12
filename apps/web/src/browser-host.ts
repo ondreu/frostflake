@@ -19,7 +19,15 @@ function failed(code: string, message: string): CommandError {
 }
 
 function describe(error: unknown) {
-  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  // A shaped failure keeps its sentence; a bare browser error is named by
+  // its kind, never dumped (its text can carry the vault's storage path).
+  if (error instanceof Error) {
+    const shaped = error as { code?: string; message?: string };
+    if (typeof shaped.code === "string" && typeof shaped.message === "string") return shaped.message;
+    return `${error.name}: ${error.message}`;
+  }
+  if (typeof error === "string") return error;
+  return "Something went wrong. Try again.";
 }
 
 function snapshot(path: string, bytes: Uint8Array, revision: string): Snapshot {
@@ -833,7 +841,7 @@ export function browserHost(
       if (clash !== undefined) {
         throw clash === path
           ? failed("exists", `${path} is already in this vault.`)
-          : failed("equivalent_exists", `${path} collides with ${clash}.`);
+          : failed("equivalent_exists", `${path} already exists in a form that differs only by capitals or accents (${clash}).`);
       }
       const bytes = new TextEncoder().encode(text);
       try {
@@ -1288,7 +1296,7 @@ export function browserHost(
       if (clash !== undefined) {
         throw clash === plan.path
           ? failed("exists", `${plan.path} is already in this vault.`)
-          : failed("equivalent_exists", `${plan.path} collides with ${clash}.`);
+          : failed("equivalent_exists", `${plan.path} already exists in a form that differs only by capitals or accents (${clash}).`);
       }
       const bytes = new TextEncoder().encode(plan.source);
       try {
@@ -1361,7 +1369,7 @@ export function browserHost(
       if (clash !== undefined) {
         throw clash === plan.path
           ? failed("exists", `${plan.path} is already in this vault.`)
-          : failed("equivalent_exists", `${plan.path} collides with ${clash}.`);
+          : failed("equivalent_exists", `${plan.path} already exists in a form that differs only by capitals or accents (${clash}).`);
       }
       const bytes = new TextEncoder().encode(plan.source);
       try {

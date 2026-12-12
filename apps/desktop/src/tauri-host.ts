@@ -46,7 +46,7 @@ export const tauriHost: NoteHost = {
     type Outcome = { status: string; reason?: string; link_updates?: LinkUpdate[] };
     const refused = (reason: string | undefined) => ({
       kind: "failed" as const, code: reason ?? "move_refused",
-      message: `The note could not be moved${reason ? `: ${reason}` : ""}.`,
+      message: `The note could not be moved.${reason ? ` (${reason})` : ""}`,
     });
     const preview = await invoke<{ items: Outcome[] }>("preview_batch", { request: request([]) });
     const plan = preview.items[0];
@@ -81,7 +81,7 @@ export const tauriHost: NoteHost = {
     type Outcome = { status: string; reason?: string; broken_links?: BrokenLink[] };
     const refused = (reason: string | undefined) => ({
       kind: "failed" as const, code: reason ?? "delete_refused",
-      message: `The note could not be deleted${reason ? `: ${reason}` : ""}.`,
+      message: `The note could not be deleted.${reason ? ` (${reason})` : ""}`,
     });
     const preview = await invoke<{ items: Outcome[] }>("preview_batch", { request: batch(requestId()) });
     const plan = preview.items[0];
@@ -101,7 +101,7 @@ export const tauriHost: NoteHost = {
     const plan = preview.items[0];
     if (!plan) throw { kind: "failed" as const, code: "delete_refused", message: "The note could not be planned for deletion." };
     if (plan.status === "rejected" && plan.reason !== "invalid_revision" && plan.reason !== "conflict") {
-      throw { kind: "failed" as const, code: plan.reason ?? "delete_refused", message: `The note could not be planned for deletion: ${plan.reason ?? ""}.` };
+      throw { kind: "failed" as const, code: plan.reason ?? "delete_refused", message: `The note could not be planned for deletion.${plan.reason ? ` (${plan.reason})` : ""}` };
     }
     // With an empty expected revision the preview may refuse as a
     // conflict; the broken links are still listed on a would_apply, and

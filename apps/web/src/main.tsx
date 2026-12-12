@@ -201,7 +201,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
       setConfigured(true);
       setMessage("");
     } catch (error) {
-      setMessage(`Sync could not start: ${error instanceof Error ? error.message : String(error)}`);
+      setMessage("Sync could not start. Check the settings, then try again.");
     }
   }
   return (
@@ -357,7 +357,7 @@ try {
   root.render(
     <main>
       <h1>Frostflake</h1>
-      <p role="alert">This browser does not allow local note storage here. {String(error)}</p>
+      <p role="alert">This browser does not allow local note storage here.</p>
     </main>,
   );
 }

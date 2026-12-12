@@ -893,6 +893,14 @@ export type CanvasChange =
   /** Sets a label or color; `null` removes it, and a missing field stays as it is. */
   | { op: "edit_edge"; id: string; label?: string | null; color?: CanvasColor | null };
 
+/** A plain sentence for a failure the host could not shape into words. */
+const FALLBACK_ERROR = "Something went wrong. Try again.";
+
+/**
+ * A readable sentence for a host failure. Typed failures keep their own
+ * message; a bare Error or string is shown only when it already reads as a
+ * sentence, never as a dump (an object stringifies to "[object Object]").
+ */
 export function errorMessage(error: unknown): string {
   const result = error as CommandError | null;
   if (result?.kind === "failed") {
@@ -906,10 +914,11 @@ export function errorMessage(error: unknown): string {
     }
     if (result.code === "damaged_state") {
       return "A saved recovery or batch file is damaged, so it was not used. Nothing was changed. "
-        + `Run pkm-mcp with --check for details. (${result.message})`;
+        + "Run pkm-mcp with --check for details.";
     }
     return result.message;
   }
-  if (error instanceof Error) return error.message;
-  return String(error);
+  if (error instanceof Error) return error.message || FALLBACK_ERROR;
+  if (typeof error === "string" && error) return error;
+  return FALLBACK_ERROR;
 }

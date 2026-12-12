@@ -1,4 +1,5 @@
 mod attachments;
+mod durable_file;
 mod secret_store;
 mod sync_setup;
 mod vaults;
@@ -883,7 +884,7 @@ async fn import_paths(
             let metadata =
                 std::fs::symlink_metadata(&absolute).map_err(|error| VaultError::Attachment {
                     code: "invalid_attachment_name",
-                    message: format!("The dropped file {name} could not be read: {error}"),
+                    message: format!("The dropped file {name} could not be read."),
                 })?;
             if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
                 return Err(VaultError::Attachment {
@@ -903,7 +904,7 @@ async fn import_paths(
             }
             let data = std::fs::read(&absolute).map_err(|error| VaultError::Attachment {
                 code: "invalid_attachment_name",
-                message: format!("The dropped file {name} could not be read: {error}"),
+                message: format!("The dropped file {name} could not be read."),
             })?;
             let receipt = vault.import_attachment_limited(
                 &data,
@@ -1028,6 +1029,15 @@ fn failed(code: &'static str, message: impl Into<String>) -> CommandError {
     }
 }
 
+/// The worker thread itself failed to run; the inner error is a runtime
+/// detail, not the user's problem to read.
+fn worker_failed() -> CommandError {
+    failed(
+        "worker_failed",
+        "The app could not finish that step. Try again.",
+    )
+}
+
 /// The read-only refusal every write command answers with while the user
 /// has not confirmed editing the open vault.
 fn read_only() -> CommandError {
@@ -1101,7 +1111,7 @@ async fn switch_to(
     if let Some(previous) = session.get() {
         tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
             .await
-            .map_err(|error| failed("worker_failed", error.to_string()))?;
+            .map_err(|error| worker_failed())?;
     }
     let known = config
         .registry
@@ -1109,7 +1119,7 @@ async fn switch_to(
         .map_err(|error| {
             failed(
                 "config_failed",
-                format!("The vault list could not be saved: {error}"),
+                "The vault list could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
     let writable = known.writable;
@@ -1121,11 +1131,11 @@ async fn switch_to(
         Ok::<_, AnyError>((finish_vault(vault, &opened), audit))
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))?
+    .map_err(|error| worker_failed())?
     .map_err(|error| {
         failed(
             "open_failed",
-            format!("The vault could not be opened: {error}"),
+            "The vault could not be opened. Check that the folder exists and is readable, then try again.".to_string(),
         )
     })?;
     let info = VaultInfo {
@@ -1144,7 +1154,7 @@ async fn switch_to(
         open
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))?;
+    .map_err(|error| worker_failed())?;
     *session
         .open
         .write()
@@ -1212,14 +1222,13 @@ async fn create_vault(
     let saved = pkm_vault_fs::default_profile_path(&path)
         .ok_or_else(|| io::Error::other("no app configuration folder"))
         .and_then(|file| {
-            std::fs::create_dir_all(file.parent().unwrap_or(std::path::Path::new(".")))?;
             let json = serde_json::to_vec_pretty(&profile).map_err(io::Error::other)?;
-            std::fs::write(file, json)
+            durable_file::write_file_durably(&file, &json, None)
         });
     saved.map_err(|error| {
         failed(
             "config_failed",
-            format!("The profile could not be saved: {error}"),
+            "The profile could not be saved. Check that the app's storage is writable, then try again.".to_string(),
         )
     })?;
     // Seed the new vault from the shared core plan (T6): the same bytes
@@ -1230,13 +1239,13 @@ async fn create_vault(
         let seeded_path = path.clone();
         tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
             let vault = Vault::open(&seeded_path)
-                .map_err(|error| failed("open_failed", error.to_string()))?;
+                .map_err(|error| failed("open_failed", "The vault could not be opened. Check that the folder exists and is readable, then try again."))?;
             vault
                 .seed()
                 .map_err(|error| failed(error.code(), error.to_string()))
         })
         .await
-        .map_err(|error| failed("worker_failed", error.to_string()))??;
+        .map_err(|error| worker_failed())??;
     }
     switch_to(&session, &config, path, name, VaultKind::App).await
 }
@@ -1267,7 +1276,7 @@ async fn set_vault_writable(
         .map_err(|error| {
             failed(
                 "config_failed",
-                format!("The vault list could not be saved: {error}"),
+                "The vault list could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
     if known.id != id {
@@ -1323,7 +1332,7 @@ async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandEr
     if let Some(previous) = previous {
         tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
             .await
-            .map_err(|error| failed("worker_failed", error.to_string()))?;
+            .map_err(|error| worker_failed())?;
     }
     Ok(())
 }
@@ -2386,7 +2395,7 @@ async fn recalculate_table(
     .await
     .map_err(|error| CommandError::Failed {
         code: "worker_failed",
-        message: error.to_string(),
+        message: "The app could not finish that step. Try again.".into(),
     })?;
     session.wrote();
     result
@@ -2687,7 +2696,7 @@ async fn vault_task<T: Send + 'static>(
         .await
         .map_err(|error| CommandError::Failed {
             code: "worker_failed",
-            message: error.to_string(),
+            message: "The app could not finish that step. Try again.".into(),
         })?
         .map_err(CommandError::from)
 }
@@ -2701,7 +2710,7 @@ async fn command_task<T: Send + 'static>(
         .await
         .map_err(|error| CommandError::Failed {
             code: "worker_failed",
-            message: error.to_string(),
+            message: "The app could not finish that step. Try again.".into(),
         })?
 }
 
