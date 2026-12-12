@@ -2067,12 +2067,12 @@ class NoteController {
   /** Caret in a new empty paragraph at the end (pending, saved when typed). */
   private placeCaretAtEnd(): boolean {
     if (this.hasPending()) {
-      queueMicrotask(() => this.focusPendingCaret());
+      this.focusPendingAfterClick();
       return true;
     }
     const last = this.entries[this.entries.length - 1];
     this.insertPendingAt(this.entries.length, last?.unit ?? last?.after ?? null);
-    queueMicrotask(() => this.focusPendingCaret());
+    this.focusPendingAfterClick();
     return true;
   }
 
@@ -2104,12 +2104,27 @@ class NoteController {
     if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
     if (!this.env.canWrite) return;
     if (this.hasPending()) {
-      queueMicrotask(() => this.focusPendingCaret());
+      this.focusPendingAfterClick();
       return;
     }
     const lastEntry = this.entries[this.entries.length - 1];
     this.insertPendingAt(this.entries.length, lastEntry?.unit ?? lastEntry?.after ?? null);
+    this.focusPendingAfterClick();
+  }
+
+  /**
+   * A click's own default action (mousedown focusing the scroll container)
+   * runs after the pointerdown handler and the microtask, and would take the
+   * focus back from a synchronous focus. So the caret is placed in a
+   * microtask and re-asserted on the next frame if the click stole the focus.
+   */
+  private focusPendingAfterClick(): void {
     queueMicrotask(() => this.focusPendingCaret());
+    const generation = this.syncGeneration;
+    requestAnimationFrame(() => {
+      if (generation !== this.syncGeneration || this.editor.isDestroyed || this.editor.view.hasFocus()) return;
+      this.focusPendingCaret();
+    });
   }
 
   /**
