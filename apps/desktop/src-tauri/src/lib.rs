@@ -1,4 +1,5 @@
 mod attachments;
+mod durable_file;
 mod secret_store;
 mod sync_setup;
 mod vaults;
@@ -1211,9 +1212,8 @@ async fn create_vault(
     let saved = pkm_vault_fs::default_profile_path(&path)
         .ok_or_else(|| io::Error::other("no app configuration folder"))
         .and_then(|file| {
-            std::fs::create_dir_all(file.parent().unwrap_or(std::path::Path::new(".")))?;
             let json = serde_json::to_vec_pretty(&profile).map_err(io::Error::other)?;
-            std::fs::write(file, json)
+            durable_file::write_file_durably(&file, &json, None)
         });
     saved.map_err(|error| {
         failed(

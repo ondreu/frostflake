@@ -368,6 +368,53 @@ fn the_types_file_is_read_raw_with_its_revision() {
     assert_eq!(vault.object_types_file().unwrap(), (None, None));
 }
 
+/// Child of [`a_failed_vault_folder_sync_refuses_to_create_the_types_file`].
+/// It runs only when the parent names its vault, so it is a no-op alone.
+#[test]
+#[ignore]
+fn child_saves_types() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(root) = std::env::var_os("PKM_OC_TYPES_CHILD_ROOT") else {
+        return Ok(());
+    };
+    let vault = Vault::open(root)?;
+    let _ = vault.save_object_types(SMALL, None, true);
+    Ok(())
+}
+
+/// Saving `types.json` into a vault with no `.frostflake` folder creates
+/// the folder in the vault root; that creation must be synced before the
+/// file goes in, or a crash can drop the folder (and the file with it)
+/// after the save reported success. With the sync failed at the
+/// `types_folder` point, the save is refused and no file appears.
+#[cfg(debug_assertions)]
+#[test]
+fn a_failed_vault_folder_sync_refuses_to_create_the_types_file()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let vault_path = root.path();
+    let output = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--ignored",
+            "--exact",
+            "child_saves_types",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("PKM_OC_TYPES_CHILD_ROOT", vault_path)
+        .env("PKM_TEST_FAIL_SYNC", "types_folder")
+        .output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("failing sync point types_folder"),
+        "the child must fail the folder sync, not fail elsewhere: {stderr}"
+    );
+    assert!(
+        !vault_path.join(".frostflake/types.json").exists(),
+        "no types file may appear when the folder sync failed"
+    );
+    Ok(())
+}
+
 #[test]
 fn saving_creates_the_types_file_and_its_folder_when_missing() {
     let fixture = fixture();
