@@ -1053,7 +1053,7 @@ fn worker_failed(step: &str, error: &impl std::fmt::Display) -> CommandError {
     CommandError::WorkerFailed {
         code: "worker_failed",
         step: step.to_string(),
-        message: "The app could not finish that step. Try again.".to_string(),
+        message: format!("The app could not finish that step ({step}). A log was written."),
     }
 }
 
