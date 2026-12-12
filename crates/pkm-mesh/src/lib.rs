@@ -605,9 +605,7 @@ impl Replica {
             let log = self.logs.entry(entry.author.clone()).or_default();
             let position = entry.seq as usize;
             if position < log.len() {
-                if log[position].1 != entry.hash()
-                    || !Self::verifies_before_resolve(entry)
-                {
+                if log[position].1 != entry.hash() || !Self::verifies_before_resolve(entry) {
                     return Err(SyncError::Fork {
                         author: entry.author.clone(),
                         seq: entry.seq,
@@ -707,9 +705,7 @@ impl Replica {
             let log = self.logs.entry(entry.author.clone()).or_default();
             let position = entry.seq as usize;
             if position < log.len() {
-                if log[position].1 != entry.hash()
-                    || !Self::verifies_before_resolve(entry)
-                {
+                if log[position].1 != entry.hash() || !Self::verifies_before_resolve(entry) {
                     return Err(SyncError::Fork {
                         author: entry.author.clone(),
                         seq: entry.seq,
@@ -2538,7 +2534,9 @@ mod cmr_tests {
         // the replayed bytes to what the author signed.
         let root = RecoveryKit::generate().root_key("pass");
         let mut device = Device::first(&root, "A");
-        device.replica.write("note.md", Some(b"honest bytes".to_vec()));
+        device
+            .replica
+            .write("note.md", Some(b"honest bytes".to_vec()));
         let author = device.replica.me.clone();
         let honest = device
             .replica
