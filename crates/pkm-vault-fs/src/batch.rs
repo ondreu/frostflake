@@ -255,6 +255,131 @@ pub struct BatchPreview {
     pub now: Option<String>,
 }
 
+/// One journaled batch as [`Vault::inspected_batch`] reads it: the original
+/// request (when the journal kept it) and each item's recorded outcome and
+/// replaced bytes.
+#[derive(Debug)]
+pub struct InspectedBatch {
+    pub request: Option<BatchRequest>,
+    pub entries: Vec<Option<InspectedEntry>>,
+}
+
+/// One journal entry as inspection sees it: the outcome and the bytes the
+/// item replaced (captured at apply time).
+#[derive(Debug, Clone)]
+pub struct InspectedEntry {
+    pub outcome: Option<BatchOutcome>,
+    pub before_bytes: Option<Vec<u8>>,
+}
+
+/// One item of a journaled batch with the bytes it replaced, for
+/// `explain_change` and `undo_batch`. `before_bytes` is the base note's
+/// bytes as the apply captured them into the journal (for a delete, the
+/// deleted note's bytes); it is `None` for creates (nothing replaced) and
+/// for journals written before replaced bytes were kept — undo refuses
+/// those as `not_undoable` rather than guessing.
+#[derive(Debug)]
+pub struct InspectedItem {
+    pub item_id: String,
+    pub path: String,
+    /// `create`, `edit`, `append_task`, `set_frontmatter`, `move`,
+    /// `tag_rename`, or `delete`.
+    pub kind: String,
+    /// `applied`, `skipped`, or `rejected`.
+    pub status: String,
+    pub base_revision: Option<String>,
+    pub after_revision: Option<String>,
+    pub new_path: Option<String>,
+    /// For a move: the path it moved from.
+    pub moved_from: Option<String>,
+    /// Other notes the item changed (a move's link updates, a tag rename's
+    /// notes): their paths, after the move where applicable.
+    pub other_paths: Vec<String>,
+    /// The bytes the item replaced, as captured at apply time into the
+    /// journal (see [`InspectedItem`]).
+    pub before_bytes: Option<Vec<u8>>,
+}
+
+/// Reads a journaled batch and resolves each item's replaced bytes from
+/// the journal, captured at apply time. Callers treat a missing
+/// `before_bytes` on an applied edit/delete as `not_undoable`.
+pub fn inspected_batch_bytes(
+    vault: &Vault,
+    batch_id: &str,
+) -> Result<crate::digest::InspectedBatchBytes, VaultError> {
+    let inspected = vault
+        .inspected_batch(batch_id)?
+        .ok_or(VaultError::UndoNotFound)?;
+    let request = inspected.request.clone();
+    let mut items = Vec::new();
+    for (index, item) in request.as_ref().map(|r| r.items.clone()).unwrap_or_default().iter().enumerate() {
+        let entry = inspected.entries.get(index).cloned().flatten();
+        let outcome = entry.as_ref().and_then(|entry| entry.outcome.clone());
+        let captured = entry.and_then(|entry| entry.before_bytes);
+        let (status, after_revision) = match &outcome {
+            Some(BatchOutcome::Applied { revision, .. }) => {
+                ("applied".to_owned(), Some(revision.clone()))
+            }
+            Some(BatchOutcome::Skipped { .. }) => ("skipped".to_owned(), None),
+            Some(BatchOutcome::Rejected { .. }) => ("rejected".to_owned(), None),
+            None => ("pending".to_owned(), None),
+        };
+        let (base_revision, new_path, kind) = match &item.operation {
+            BatchOperation::Create { .. } | BatchOperation::CreateNote { .. } => {
+                (None, None, "create")
+            }
+            BatchOperation::Edit { expected_revision, .. } => {
+                (Some(expected_revision.clone()), None, "edit")
+            }
+            BatchOperation::AppendTask { expected_revision, .. } => {
+                (Some(expected_revision.clone()), None, "append_task")
+            }
+            BatchOperation::SetFrontmatter { expected_revision, .. } => {
+                (Some(expected_revision.clone()), None, "set_frontmatter")
+            }
+            BatchOperation::Move { expected_revision, new_path, .. } => {
+                (Some(expected_revision.clone()), Some(new_path.clone()), "move")
+            }
+            BatchOperation::RenameTag { .. } => (None, None, "tag_rename"),
+            BatchOperation::Delete { expected_revision } => {
+                (Some(expected_revision.clone()), None, "delete")
+            }
+        };
+        let (other_paths, moved_from) = match &item.operation {
+            BatchOperation::Move { new_path, link_updates, .. } => {
+                // Link updates name notes at their after-move paths; the
+                // moved note's own updates are part of the move itself.
+                let mut others: Vec<String> = link_updates
+                    .iter()
+                    .map(|update| update.path.clone())
+                    .filter(|path| path != new_path)
+                    .collect();
+                others.sort();
+                others.dedup();
+                (others, Some(item.path.clone()))
+            }
+            _ => (Vec::new(), None),
+        };
+        items.push(InspectedItem {
+            item_id: item.item_id.clone(),
+            path: item.path.clone(),
+            kind: kind.to_owned(),
+            status,
+            base_revision,
+            after_revision,
+            new_path,
+            moved_from,
+            other_paths,
+            before_bytes: captured,
+        });
+    }
+    Ok(crate::digest::InspectedBatchBytes {
+        batch_id: batch_id.to_owned(),
+        items,
+        has_request: request.is_some(),
+    })
+}
+
 pub(crate) struct BatchStore {
     directory: Dir,
     /// Derived from the vault path; names the shared lock file.
@@ -311,7 +436,7 @@ impl BatchStore {
                                 .map(|(path, _)| path.clone())
                                 .collect(),
                         }),
-                    Some(Entry::Done(_)) => {}
+                    Some(Entry::Done(_)) | Some(Entry::DoneWithBytes { .. }) => {}
                     None => unstarted = true,
                 }
             }
@@ -421,6 +546,12 @@ struct Journal {
     /// a capture). A resend with the same fingerprint keeps this journal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     input_fingerprint: Option<String>,
+    /// The full batch request, kept so a past batch can be explained and
+    /// undone byte-exactly (the bytes each item replaced) after the fact.
+    /// Absent in journals written before this field existed; those batches
+    /// can be explained from the audit log but not undone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request: Option<BatchRequest>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -445,8 +576,21 @@ enum Entry {
         /// pin update. Absent when the note is not pinned.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pinned: Option<(String, String)>,
+        /// The bytes this item replaces (its base note, or a deleted
+        /// note's bytes), so a later undo can restore them byte-exactly.
+        /// Captured at apply time, before the write; absent in journals
+        /// written before this field existed, which undo refuses.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_bytes: Option<Vec<u8>>,
     },
     Done(BatchOutcome),
+    /// A finished item that also keeps the bytes it replaced, so undo can
+    /// restore them byte-exactly after the pending entry is gone.
+    DoneWithBytes {
+        outcome: BatchOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_bytes: Option<Vec<u8>>,
+    },
 }
 
 enum Prepared {
@@ -472,6 +616,9 @@ pub(crate) struct PlannedDelete {
     /// The pin file's new text and its planned revision, when the deleted
     /// note was pinned: the entry is removed in the same batch.
     pub(crate) pinned: Option<(Revision, String)>,
+    /// The deleted file's bytes, captured at plan time so undo can
+    /// re-create it byte-exactly.
+    pub(crate) before_bytes: Option<Vec<u8>>,
 }
 
 /// A batch that holds a move, a delete, or a tag rename holds nothing
@@ -863,11 +1010,58 @@ impl Vault {
                     .iter()
                     .map(|entry| match entry {
                         Some(Entry::Done(outcome)) => Some(outcome.clone()),
+                        Some(Entry::DoneWithBytes { outcome, .. }) => Some(outcome.clone()),
                         _ => None,
                     })
                     .collect(),
             ),
             _ => None,
+        })
+    }
+
+    /// Reads one journaled batch for narration and undo: the original
+    /// request and each item's recorded outcome. `None` when no batch with
+    /// this id was journaled for this client; `VaultError::BatchUnavailable`
+    /// without batch state. A journal written before requests were kept
+    /// inspects with `request: None` (explainable from the audit log,
+    /// not undoable).
+    pub fn inspected_batch(
+        &self,
+        batch_id: &str,
+    ) -> Result<Option<InspectedBatch>, VaultError> {
+        let store = self
+            .batch_store
+            .as_ref()
+            .ok_or(VaultError::BatchUnavailable)?;
+        let name = journal_name(store, batch_id);
+        let _guard = store.lock_for_reading()?;
+        Ok(match store.load(&name)? {
+            Some(journal) => Some(InspectedBatch {
+                request: journal.request.clone(),
+                entries: journal
+                    .entries
+                    .iter()
+                    .map(|entry| match entry {
+                        Some(Entry::Done(outcome)) => Some(InspectedEntry {
+                            outcome: Some(outcome.clone()),
+                            before_bytes: None,
+                        }),
+                        Some(Entry::DoneWithBytes {
+                            outcome,
+                            before_bytes,
+                        }) => Some(InspectedEntry {
+                            outcome: Some(outcome.clone()),
+                            before_bytes: before_bytes.clone(),
+                        }),
+                        Some(Entry::Pending { before_bytes, .. }) => Some(InspectedEntry {
+                            outcome: None,
+                            before_bytes: before_bytes.clone(),
+                        }),
+                        None => None,
+                    })
+                    .collect(),
+            }),
+            None => None,
         })
     }
 
@@ -912,6 +1106,7 @@ impl Vault {
                 entries: request.items.iter().map(|_| None).collect(),
                 now: None,
                 input_fingerprint: fingerprint.map(str::to_owned),
+                request: Some(request.clone()),
             },
         };
         if fingerprint.is_some() && journal.now.is_none() {
@@ -940,6 +1135,7 @@ impl Vault {
             let prior = &journal.entries[index];
             let recovered = match prior {
                 Some(Entry::Done(outcome)) => Some(outcome.clone()),
+                Some(Entry::DoneWithBytes { outcome, .. }) => Some(outcome.clone()),
                 Some(Entry::Pending {
                     after_revision,
                     recovery_id: Some(id),
@@ -1080,6 +1276,7 @@ impl Vault {
                                 tag_updates: planned.updates.clone(),
                                 broken_links: Vec::new(),
                                 pinned: None,
+                                before_bytes: None,
                             });
                             store.save(&name, &journal)?;
                             crate::crash_point("batch_pending");
@@ -1154,6 +1351,7 @@ impl Vault {
                                 .pinned
                                 .as_ref()
                                 .map(|(base, text)| (base.to_string(), text.clone())),
+                            before_bytes: planned.before_bytes.clone(),
                         });
                         store.save(&name, &journal)?;
                         crate::crash_point("batch_pending");
@@ -1177,6 +1375,18 @@ impl Vault {
                     }
                     Ok(prepared) => {
                         let after_revision = prepared.revision();
+                        // The bytes this item replaces, captured before the
+                        // write so a later undo restores them byte-exactly.
+                        // An edit's base note is read back from the guarded
+                        // path (the note is still at its base revision);
+                        // a create replaces nothing.
+                        let before_bytes = match &prepared {
+                            Prepared::Edit { note: _, .. } => self
+                                .read_note(&item.path)
+                                .ok()
+                                .map(|note| note.source().as_bytes().to_vec()),
+                            _ => None,
+                        };
                         let recovery_id =
                             self.batch_recovery_id(&prepared, &name, &journal.request_hash, index);
                         journal.entries[index] = Some(Entry::Pending {
@@ -1186,6 +1396,7 @@ impl Vault {
                             tag_updates: Vec::new(),
                             broken_links: Vec::new(),
                             pinned: None,
+                            before_bytes,
                         });
                         store.save(&name, &journal)?;
                         crate::crash_point("batch_pending");
@@ -1211,11 +1422,24 @@ impl Vault {
                     Err(outcome) => outcome,
                 }
             };
-            if !matches!(journal.entries[index], Some(Entry::Done(_))) {
+            if !matches!(
+                journal.entries[index],
+                Some(Entry::Done(_)) | Some(Entry::DoneWithBytes { .. })
+            ) {
                 if matches!(outcome, BatchOutcome::Applied { .. }) {
                     crate::crash_point("batch_applied");
                 }
-                journal.entries[index] = Some(Entry::Done(outcome.clone()));
+                // Keep the captured replaced bytes with the finished
+                // entry: inspection reads them for undo long after the
+                // pending entry is replaced by the outcome.
+                let kept_before = match &journal.entries[index] {
+                    Some(Entry::Pending { before_bytes, .. }) => before_bytes.clone(),
+                    _ => None,
+                };
+                journal.entries[index] = Some(Entry::DoneWithBytes {
+                    outcome: outcome.clone(),
+                    before_bytes: kept_before,
+                });
                 store.save(&name, &journal)?;
             }
             items.push(BatchItemResult {
@@ -1627,6 +1851,7 @@ impl Vault {
             base,
             broken_links,
             pinned,
+            before_bytes: Some(current.source().as_bytes().to_vec()),
         })
     }
 
@@ -2278,6 +2503,7 @@ mod tests {
             &Journal {
                 now: None,
                 input_fingerprint: None,
+                request: None,
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
@@ -2288,6 +2514,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    before_bytes: None,
                 })],
             },
         )?;
@@ -2376,6 +2603,7 @@ mod tests {
             &Journal {
                 now: None,
                 input_fingerprint: None,
+                request: None,
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
@@ -2386,6 +2614,7 @@ mod tests {
                     tag_updates: planned.updates.clone(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    before_bytes: None,
                 })],
             },
         )?;
@@ -2479,6 +2708,7 @@ mod tests {
             &Journal {
                 now: None,
                 input_fingerprint: None,
+                request: None,
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
@@ -2489,6 +2719,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    before_bytes: None,
                 })],
             },
         )?;
@@ -2607,6 +2838,7 @@ mod tests {
             &Journal {
                 now: None,
                 input_fingerprint: None,
+                request: None,
                 request_hash: hash,
                 entries: vec![
                     Some(Entry::Pending {
@@ -2616,6 +2848,7 @@ mod tests {
                         tag_updates: Vec::new(),
                         broken_links: Vec::new(),
                         pinned: None,
+                        before_bytes: None,
                     }),
                     None,
                 ],
@@ -2689,6 +2922,7 @@ mod tests {
             &Journal {
                 now: None,
                 input_fingerprint: None,
+                request: None,
                 request_hash: hash,
                 entries: vec![Some(Entry::Pending {
                     after_revision: prepared.revision(),
@@ -2697,6 +2931,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    before_bytes: None,
                 })],
             },
         )?;
@@ -2750,6 +2985,7 @@ mod tests {
             &Journal {
                 now: Some("2020-01-02T03:04:00+00:00".into()),
                 input_fingerprint: None,
+                request: None,
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
