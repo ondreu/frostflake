@@ -549,6 +549,11 @@ fn a_loser_rename_with_an_edit_merges_into_the_winner() {
     a.write("Plan.md", None);
     write(&mut a, "Work/Plan.md", "first\nsecond\n");
     b.write("Plan.md", None);
+    // The loser shape a disk rename makes: the create carries the base
+    // bytes, the edit lands on it afterwards. (A single write of new bytes
+    // at a new path is indistinguishable from an independent creation and
+    // stays a visible file of its own.)
+    write(&mut b, "Home/Plan.md", "first\nsecond\n");
     write(&mut b, "Home/Plan.md", "first, edited on the loser\nsecond\n");
     meet(&mut a, &mut b, None).unwrap();
     for device in [&a, &b] {

@@ -222,6 +222,10 @@ pub struct Replica {
     /// Per removed author: entries from this position on are hidden (see
     /// [`Replica::set_cutoffs`]).
     cutoffs: BTreeMap<Author, u64>,
+    /// Versions with no content (deletions), counted on insert so
+    /// [`Replica::rename_links`] can skip its scan entirely on a replica
+    /// that never deleted anything (the common case at vault scale).
+    tombstones: usize,
 }
 
 impl Replica {
@@ -245,6 +249,7 @@ impl Replica {
             by_path: BTreeMap::new(),
             carriers: HashMap::new(),
             cutoffs: BTreeMap::new(),
+            tombstones: 0,
         }
     }
 
@@ -427,6 +432,9 @@ impl Replica {
         let hash = entry.hash();
         let id = entry.version.id();
         if !self.versions.contains_key(&id) {
+            if entry.version.content.is_none() {
+                self.tombstones += 1;
+            }
             self.by_path
                 .entry(path_key(&entry.version.path))
                 .or_default()
@@ -852,6 +860,9 @@ impl Replica {
     /// hash. Deterministic: depends only on the version graph and author
     /// device ids, never on arrival order or clocks.
     fn rename_links(&self) -> Vec<RenameLink> {
+        if self.tombstones == 0 {
+            return Vec::new();
+        }
         // source group -> (base version, candidate target groups)
         let mut candidates: BTreeMap<String, (VersionId, Vec<String>)> = BTreeMap::new();
         for key in self.by_path.keys() {
@@ -998,10 +1009,10 @@ impl Replica {
         // loser whose resolved bytes moved past them takes part.
         let mut divergent: Vec<Vec<u8>> = Vec::new();
         for loser in &link.losers {
-            if let Some((_, content)) = self.resolve(loser) {
-                if content != base_bytes {
-                    divergent.push(content);
-                }
+            if let Some((_, content)) = self.resolve(loser)
+                && content != base_bytes
+            {
+                divergent.push(content);
             }
         }
         if source_live.is_empty() && divergent.is_empty() {
@@ -1081,10 +1092,10 @@ impl Replica {
             if let Some(outcome) = self.renamed_content(link) {
                 hidden.insert(link.source.clone());
                 hidden.extend(link.losers.iter().cloned());
-                if let Some(content) = outcome {
-                    if let Some((path, _)) = self.resolve(&link.winner) {
-                        winners.insert(path_key(&path), content);
-                    }
+                if let Some(content) = outcome
+                    && let Some((path, _)) = self.resolve(&link.winner)
+                {
+                    winners.insert(path_key(&path), content);
                 }
             }
         }
