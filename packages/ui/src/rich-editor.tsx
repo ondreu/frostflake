@@ -2372,7 +2372,7 @@ export default function RichEditor(props: PreviewProps) {
       target.classList.remove("anchored");
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anchor?.nonce, version]);
+  }, [anchor?.nonce, version, controller.base]);
 
   const base = controller.base;
   const view = useMemo<ViewState>(() => ({

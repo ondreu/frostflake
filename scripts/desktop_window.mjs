@@ -29,14 +29,13 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const TEMPLATE = "Templates/Person.md";
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
   "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
-// The empty-note step below: part of the fixture vault from the start, so
-// the quick switcher can open it (a file written mid-session is not listed).
+// The empty-note step below opens this file, written into the vault before
+// the app starts (so it is listed) and removed again by the step itself.
 const EMPTY_DESKTOP = "Data/Empty desktop.md";
 const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
 const fixture = Object.fromEntries(Object.entries(
   JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
   .filter(([path]) => !INBOX_CAPTURES.has(path)));
-fixture[EMPTY_DESKTOP] = "";
 const DAILY = "Daily/2026-12-05.md";
 const ARCHIVED = "Archive/Old survey.md";
 const SOURCES = "Research/Café sources.md";
@@ -207,6 +206,8 @@ try {
     await mkdir(dirname(join(vault, path)), { recursive: true });
     await writeFile(join(vault, path), encode(text));
   }
+  await mkdir(join(vault, "Data"), { recursive: true });
+  await writeFile(join(vault, EMPTY_DESKTOP), encode(""));
   await mkdir(state, { mode: 0o700 });
   await chmod(state, 0o700);
   const wrapper = join(workspace, "pkm-desktop-test");
