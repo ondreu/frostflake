@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
@@ -8,8 +8,9 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
-import { errorMessage, type BlockPlan, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
+import { errorMessage, type BlockKindTarget, type BlockPlan, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
 import { BlockControls } from "./block-controls";
+import { FormatBar, type FormatMark } from "./format-bar";
 import { PropertiesCard } from "./properties";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, type Inline, type Patch, type Unit } from "./units";
 import { useSettings } from "./settings";
@@ -203,6 +204,10 @@ function indentFor(kind: string, level: number): string {
 }
 
 /** A text unit's node view: today's markup, with the content hole where the text goes. */
+function blockControlEvent(event: Event): boolean {
+  return event.target instanceof Element && event.target.closest(".block-controls") !== null;
+}
+
 class TextUnitView implements NodeView {
   readonly dom: HTMLElement;
   readonly contentDOM: HTMLElement;
@@ -292,7 +297,7 @@ class TextUnitView implements NodeView {
   }
 
   stopEvent(event: Event): boolean {
-    return this.box !== null && event.target === this.box;
+    return blockControlEvent(event) || (this.box !== null && event.target === this.box);
   }
 
   ignoreMutation(mutation: ViewMutationRecord): boolean {
@@ -343,6 +348,10 @@ class CodeUnitView implements NodeView {
   ignoreMutation(mutation: ViewMutationRecord): boolean {
     if (mutation.type === "selection") return false;
     return !this.contentDOM.contains(mutation.target);
+  }
+
+  stopEvent(event: Event): boolean {
+    return blockControlEvent(event);
   }
 }
 
@@ -402,6 +411,10 @@ class DisplayUnitView implements NodeView {
   ignoreMutation(): boolean {
     return true;
   }
+
+  stopEvent(event: Event): boolean {
+    return blockControlEvent(event);
+  }
 }
 
 /** What the atom views need from the note view: the latest units and source, and the write handlers. */
@@ -413,6 +426,7 @@ type ViewState = {
   unitAt: (pos: number | undefined) => Unit | null;
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   structure: (unit: Unit, op: TableOp) => void;
+  blockMounted: () => void;
 };
 
 const ViewContext = createContext<ViewState | null>(null);
@@ -420,6 +434,8 @@ const ViewContext = createContext<ViewState | null>(null);
 /** A block that is not text or code: a table, a diagram, raw HTML, and the rest. Read-only. */
 function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
+  const blockMounted = view?.blockMounted;
+  useLayoutEffect(() => { blockMounted?.(); }, [blockMounted]);
   const kind = String(node.attrs.kind);
   if (!view) return <NodeViewWrapper className={`unit k-${kind}`} data-unit={kind} />;
   // Definitions and $$ blocks are display-only synthetic kinds: the core still
@@ -1004,6 +1020,57 @@ class NoteController {
     });
   }
 
+  formatMark(name: FormatMark) {
+    const { state, view } = this.editor;
+    const { selection, schema } = state;
+    if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
+    const mark = schema.marks[name];
+    const marked = selection.empty
+      ? Boolean(mark.isInSet(state.storedMarks ?? selection.$from.marks()))
+      : state.doc.rangeHasMark(selection.from, selection.to, mark);
+    const tr = state.tr.setMeta("frostflake", "format");
+    if (selection.empty) {
+      if (marked) tr.removeStoredMark(mark);
+      else tr.addStoredMark(mark.create());
+    } else if (marked) {
+      tr.removeMark(selection.from, selection.to, mark);
+    } else {
+      tr.addMark(selection.from, selection.to, mark.create());
+    }
+    view.dispatch(tr);
+    view.focus();
+    if (!selection.empty) void this.flush();
+  }
+
+  formatBlock(kind: BlockKindTarget) {
+    const { selection, doc } = this.editor.state;
+    const unit = this.entries[selection.$from.index(0)]?.unit;
+    if (unit && selection.$from.pos <= doc.content.size) this.editBlockStructure({ op: "transform", unit, kind });
+  }
+
+  insertFormatted(source: string, block = false) {
+    const { view, state } = this.editor;
+    const { selection } = state;
+    if (!this.env.canWrite || !this.inOneBlock(selection)) return;
+    const next = block && selection.$from.parent.content.size > 0 ? `\n\n${source}\n\n` : source;
+    view.dispatch(state.tr.insertText(next, selection.from, selection.to));
+    view.focus();
+    void this.flush();
+  }
+
+  insertLink(address: string, embed: boolean) {
+    const { doc, selection } = this.editor.state;
+    const text = doc.textBetween(selection.from, selection.to, "", "").replace(/[\[\]\\]/g, "\\$&");
+    this.insertFormatted(embed ? `![[${address}]]` : `[${text || address}](${address})`);
+  }
+
+  attach(files: File[]) {
+    if (!files.length || !this.env.canWrite) return;
+    const { state, view } = this.editor;
+    const { selection } = state;
+    if (this.inOneBlock(selection)) void this.importFiles(view, files, selection.from, selection.to);
+  }
+
   /** Writes only the edited source within the original unit. A stale unit keeps the open draft. */
   editBlockSource(unit: Unit, raw: string, value: string): Promise<boolean> {
     if (!this.env.canWrite) return Promise.resolve(false);
@@ -1025,6 +1092,7 @@ class NoteController {
       } catch (error) {
         const result = error as { kind?: string; recovery_id?: string } | null;
         if (result?.kind === "conflict") {
+          try { await this.adopt(await this.env.host.readNote(base.path)); } catch { /* Keep the open draft if reloading also fails. */ }
           this.env.onStatus(t("block.sourceConflict", "This block changed elsewhere. Your source draft is still open."));
         } else {
           if (result?.recovery_id) this.env.onRecovery(result.recovery_id);
@@ -2409,11 +2477,14 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
 /** The note editor: the Tiptap document, its writes, and the parts shared with the read-only views. */
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
-  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported } = props;
+  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft } = props;
   const [version, setVersion] = useState(0);
+  const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   const [lost, setLost] = useState<string | null>(null);
   const [properties, setProperties] = useState<Properties | null>(null);
   const [blockDraft, setBlockDraft] = useState<{ unit: Unit; raw: string; value: string } | null>(null);
+  const pendingBlockSource = useRef(blockDraft);
+  pendingBlockSource.current = blockDraft;
   const [blockSaving, setBlockSaving] = useState(false);
   const [blockProblem, setBlockProblem] = useState(false);
   const blockWrite = useRef<Promise<boolean> | null>(null);
@@ -2457,7 +2528,7 @@ export default function RichEditor(props: PreviewProps) {
     void write.then((ok) => {
       blockWrite.current = null;
       setBlockSaving(false);
-      if (ok) setBlockDraft(null);
+      if (ok) { pendingBlockSource.current = null; setBlockDraft(null); }
       else setBlockProblem(true);
     });
   }
@@ -2517,6 +2588,11 @@ export default function RichEditor(props: PreviewProps) {
     return () => {
       window.removeEventListener("beforeunload", save);
       document.removeEventListener("visibilitychange", hidden);
+      const draft = pendingBlockSource.current;
+      if (draft && draft.value !== visible(draft.raw)) {
+        const write = blockWrite.current ?? controller.editBlockSource(draft.unit, draft.raw, draft.value);
+        void write.then((ok) => { if (!ok) onAbandonedBlockDraft?.(note.path, draft.value); });
+      }
       controller.dispose();
     };
   }, [controller]);
@@ -2565,6 +2641,7 @@ export default function RichEditor(props: PreviewProps) {
     unitAt: (pos) => controller.unitAt(pos),
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
     structure: (unit, op) => controller.structure(unit, op),
+    blockMounted,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath]);
 
@@ -2582,11 +2659,13 @@ export default function RichEditor(props: PreviewProps) {
     && !controller.hasPending();
 
   const blocks = controller.entries.flatMap((entry, index) => {
-    const element = controller.domAt(index);
+    const node = controller.domAt(index);
+    const element = node?.matches(".unit") ? node : node?.querySelector<HTMLElement>(".unit");
     if (!entry.unit || !element) return [];
     return [{ unit: entry.unit, element, source: entry.kind === "atom" || entry.unit.kind === "quote" }];
   });
-  const draftBlock = blockDraft && blocks.find(({ unit }) => unit.start === blockDraft.unit.start);
+  const draftBlock = blockDraft && blocks.find(({ unit }) =>
+    unit.start === blockDraft.unit.start && unit.hash === blockDraft.unit.hash);
   const sourceInput = blockDraft && <form className="block-source" contentEditable={false} aria-label={t("block.source", "Block source")}
     onSubmit={(event) => { event.preventDefault(); finishBlockSource(); }}
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget) && !blockProblem) finishBlockSource(); }}
@@ -2646,6 +2725,9 @@ export default function RichEditor(props: PreviewProps) {
         </div>
       )}
       {base === null && <p className="instruction">Reading the note…</p>}
+      {canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
+        insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
+        attach={host.importAttachment ? (files) => controller.attach(files) : undefined} />}
       {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null) : propertyCard}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />

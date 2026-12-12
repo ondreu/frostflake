@@ -142,8 +142,8 @@ function NoteCard({ note }: { note: Snapshot }) {
 function LineWidthControl() {
   const { lineMode, setLineMode } = useSettings();
   const label = t("editor.fullWidth", "Full width");
-  return <button type="button" className="icobtn" title={label} aria-label={label} aria-pressed={lineMode === "full"}
-    onClick={() => setLineMode(lineMode === "full" ? "readable" : "full")}><Icon name="square" /></button>;
+  return <button type="button" className="secondary" aria-pressed={lineMode === "full"}
+    onClick={() => setLineMode(lineMode === "full" ? "readable" : "full")}><Icon name="square" />{label}</button>;
 }
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
@@ -166,6 +166,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [beside, setBeside] = useState<{ path: string; note?: Snapshot; error?: string } | null>(null);
   const [contextRequest, setContextRequest] = useState(0);
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
+  const [blockDrafts, setBlockDrafts] = useState<Record<string, string[]>>({});
+  const keepBlockDraft = useCallback((path: string, text: string) => {
+    setBlockDrafts((existing) => {
+      const previous = existing[path] ?? [];
+      return previous.includes(text) ? existing : { ...existing, [path]: [...previous, text] };
+    });
+  }, []);
   const besideRequest = useRef(0);
   const [recent, setRecent] = useState<string[]>(() => workspace.tabs.flatMap((tab) => tab.path ? [tab.path] : []).slice(-RECENT).reverse());
   const [capabilities, setCapabilities] = useState<Capabilities>({
@@ -720,17 +727,38 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!base && <p className="status" role="status">{status}</p>}
           {note && noteShown && (
             <>
-              <LineWidthControl />
               {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
                 aria-label={pinLabel} title={pinLabel} disabled={pinBusy} onClick={() => togglePin(note.path)}><Icon name="pin" /></button>}
               <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
                 onClick={() => void loadNote(note.path)}>
                 <Icon name="refresh" /><span className="visually-hidden">Reload latest version</span>
               </button>
-              <div className="seg" role="group" aria-label="View">
-                <button type="button" aria-pressed={view === "preview"} onClick={() => setView("preview")}>{isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview"}</button>
-                <button type="button" aria-pressed={view === "source"} onClick={() => setView("source")}>Source</button>
-              </div>
+              <details className="editor-options" key={note.path} onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+              }} onKeyDown={(event) => {
+                if (event.key !== "Escape" || !event.currentTarget.open) return;
+                event.preventDefault();
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }}>
+                <summary className="icobtn" aria-label={t("editor.viewOptions", "View options")}><Icon name="dots" /></summary>
+                <div className="editor-options-menu">
+                  <div className="seg" role="group" aria-label={t("editor.view", "View")}>
+                    <button type="button" aria-pressed={view === "preview"} onClick={(event) => {
+                      setView("preview");
+                      const options = event.currentTarget.closest("details");
+                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                    }}>{isSheet(note.path) ? t("editor.grid", "Grid") : isCanvas(note.path) ? t("editor.canvas", "Canvas")
+                      : drawing ? t("editor.drawing", "Drawing") : t("editor.preview", "Preview")}</button>
+                    <button type="button" aria-pressed={view === "source"} onClick={(event) => {
+                      setView("source");
+                      const options = event.currentTarget.closest("details");
+                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                    }}>{t("editor.source", "Source")}</button>
+                  </div>
+                  <LineWidthControl />
+                </div>
+              </details>
             </>
           )}
         </div>
@@ -751,7 +779,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 onNote={(saved) => {
                   setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
                   setNote((current) => current?.path === saved.path ? saved : current);
-                }} onStatus={setStatus} onRecovery={setRecoveryId} onFilesImported={refreshFiles}
+                }} onStatus={setStatus} onRecovery={setRecoveryId} onFilesImported={refreshFiles} onAbandonedBlockDraft={keepBlockDraft}
                 openPath={(next) => void openBeside(next, true)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
@@ -867,6 +895,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {note && noteShown && (
         <section>
           <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} />
+          {blockDrafts[note.path]?.length > 0 && <div className="banner" role="alert">
+            <p>{t("block.recoverDrafts", "Your block source was not saved.")}</p>
+            {blockDrafts[note.path].map((draft) => <pre key={draft}>{draft}</pre>)}
+            <button type="button" className="secondary" onClick={() => setBlockDrafts((existing) => ({ ...existing, [note.path]: [] }))}>
+              {t("common.dismiss", "Dismiss")}
+            </button>
+          </div>}
           {view === "preview" && isSheet(note.path) && (
             <SheetView key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={acceptNote} onStatus={setStatus} />
@@ -885,6 +920,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               propertiesTarget={mobile || beside ? undefined : propertiesTarget}
+              onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />
           )}
           {view === "source" && <div className={canWriteSource ? "editor with-replacement" : "editor"}>

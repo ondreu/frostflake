@@ -11,14 +11,18 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const { values } = parseArgs({ options: { browser: { type: "string", default: "chromium" }, screenshots: { type: "boolean" } } });
+const { values } = parseArgs({ options: {
+  browser: { type: "string", default: "chromium" },
+  screenshots: { type: "boolean" },
+  "editor-screenshots": { type: "boolean" },
+} });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "apps/web/dist");
-const evidence = join(root, "test-results", "ui-a-shell");
+const evidence = join(root, "test-results", values["editor-screenshots"] ? "ui-c-editor" : "ui-a-shell");
 const temp = await mkdtemp(join(tmpdir(), "snowbox-shell-"));
 const browser = await playwright[values.browser].launch();
-const screenshots = values.screenshots;
+const screenshots = values.screenshots || values["editor-screenshots"];
 const files = [];
 
 async function collect(folder, prefix = "") {

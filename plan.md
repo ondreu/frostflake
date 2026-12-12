@@ -129,6 +129,8 @@ Chunk B local verification (December 12): both app TypeScript checks, Vite produ
 
 Chunk B gate (December 12): all six GitHub jobs passed on `f032fad0012592a95b00de1bf11b46a59c67161a` (run 48907013465), including the native welcome, editing-permission and sync setup harnesses. The shell's mesh rebase is included in the next exact-commit gate.
 
+**UI chunk C (December 12, in verification):** Editor changes build on the merged click-to-type and save fixes. Block handles use T8 for move, duplicate, delete and transform. Rendered blocks expose Edit source, with revision checks and the exact edit range. Preview and Source are in View options. Writing width is a device-local setting per vault. Properties can move between Context, the document title and Hidden. Preserve existing source inspection for Canvas pending the author’s decision on the conflicting request in section C. Visual Mermaid editing remains planned separately from editing the Mermaid block's Markdown.
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).

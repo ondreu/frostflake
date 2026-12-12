@@ -257,8 +257,9 @@ async function openNote(page, path, view = "source") {
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
   // A drawing's preview is its Excalidraw editor, named "Drawing" in the toggle.
   const previewName = isDrawingFile(path) ? "Drawing" : "Preview";
+  await page.getByLabel("View options", { exact: true }).click();
   const toggle = page.getByRole("group", { name: "View" }).getByRole("button", { name: view === "source" ? "Source" : previewName });
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+  await toggle.click();
   if (view !== "preview") return;
   if (isDrawingFile(path)) await page.locator(".drawing-editor .excalidraw").waitFor();
   else await page.locator(".preview .unit, .preview .instruction").first().waitFor();
@@ -1422,6 +1423,7 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, SHEET);
+  await page.getByLabel("View options", { exact: true }).click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Grid" }).click();
   const sheet = page.getByRole("grid", { name: "Sheet" });
   await sheet.waitFor();
@@ -1468,6 +1470,7 @@ async function scenario(kind, url, workspace) {
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, CANVAS, "source");
   assert.equal(await page.locator("form.replacement").count(), 0, "a canvas has no text editor");
+  await page.getByLabel("View options", { exact: true }).click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Canvas" }).click();
   const board = page.getByRole("region", { name: "Canvas" });
   await board.locator('.canvas-node[data-id="t"]').waitFor();
@@ -2172,6 +2175,7 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, HELD_SHEET);
+  await page.getByLabel("View options", { exact: true }).click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Grid" }).click();
   await page.getByRole("grid", { name: "Sheet" }).waitFor();
   await holdWrites(page);
@@ -2209,6 +2213,7 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, HELD_CANVAS);
+  await page.getByLabel("View options", { exact: true }).click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Canvas" }).click();
   const board = page.getByRole("region", { name: "Canvas" });
   await board.locator('.canvas-node[data-id="b"]').waitFor();
@@ -3650,6 +3655,7 @@ async function blockControls(kind, url) {
     await page.getByRole("navigation", { name: "Files", exact: true })
       .getByRole("button", { name: "Block source fixture", exact: true }).click();
     const html = page.locator(".preview [data-unit=html]");
+    await html.waitFor();
     await html.getByRole("button", { name: "Edit source" }).focus();
     await html.getByRole("button", { name: "Edit source" }).press("Enter");
     const source = html.getByRole("textbox", { name: "Block Markdown" });
@@ -3677,6 +3683,21 @@ async function blockControls(kind, url) {
       .filter((block) => block.textContent === "A nearby note.").length === 2);
     const duplicated = (await exportStore(page))[path].toString("utf8");
     assert.equal(duplicated.replace(/(A nearby note\.\s+)A nearby note\.\s+/, "$1"), expected);
+
+    await page.getByLabel("View options", { exact: true }).click();
+    await page.getByRole("button", { name: "Full width", exact: true }).click();
+    assert.equal(await page.locator("html").getAttribute("data-line-mode"), "full");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const settings = page.getByRole("region", { name: "Settings" });
+    await settings.getByRole("button", { name: "Editor", exact: true }).click();
+    assert.equal(await settings.getByRole("group", { name: "Writing column" }).getByRole("button", { name: "Full width" }).getAttribute("aria-pressed"), "true");
+    const placement = settings.getByRole("group", { name: "Properties placement" });
+    await placement.getByRole("button", { name: "Below title" }).click();
+    await settings.getByRole("button", { name: "Close settings" }).click();
+    await page.locator(".preview").getByRole("button", { name: "Add property" }).waitFor();
+    await page.reload();
+    assert.equal(await page.locator("html").getAttribute("data-line-mode"), "full");
+    await page.locator(".preview").getByRole("button", { name: "Add property" }).waitFor();
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();

@@ -171,6 +171,7 @@ const ESCAPE = "\uE00C";
 
 /** Shows the source view with the byte-range tools. */
 async function sourceView(window) {
+  await window.click(await window.css(".editor-options summary"));
   await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
   await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
 }
