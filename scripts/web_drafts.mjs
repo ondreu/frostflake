@@ -53,13 +53,7 @@ async function serve() {
 async function openPage(context, url) {
   const page = await context.newPage();
   page.errors = [];
-  const record = (error) => page.errors.push({
-    name: error?.name, message: error?.message, asString: String(error),
-    keys: Object.keys(error ?? {}), log: error?.log,
-    values: Object.fromEntries(Object.entries(error ?? {}).map(([k, v]) => [k, String(v).slice(0, 200)])),
-    ctor: Object.getPrototypeOf(error ?? {})?.constructor?.name,
-  });
-  page.on("pageerror", record);
+  page.on("pageerror", (error) => page.errors.push(error));
   page.on("dialog", (dialog) => {
     page.errors.push(new Error(`Unexpected dialog: ${dialog.message()}`));
     void dialog.dismiss();
@@ -76,23 +70,41 @@ async function openPage(context, url) {
  * must not hang on it).
  */
 async function settleDrafts(page, path) {
-  await page.waitForFunction(async (p) => {
+  const settled = await page.evaluate(async (p) => {
     const host = window.pkmSpike?.host;
     if (!host?.getDraft) return true;
     const draft = await host.getDraft(p);
     if (draft !== null) return false;
-    // Also wait for the tombstone to be at least as new as the last
-    // observed draft time: the in-memory guard stays armed until the
-    // queue drains, and a reload in that window prompts. The tombstone
-    // landing is the observable proxy for the queue draining.
     if (host.draftTombstone) {
       const tomb = await host.draftTombstone(p).catch(() => null);
       return tomb !== null;
     }
     return true;
-  }, path, { timeout: 10_000 }).catch(() => {});
+  }, path);
+  if (!settled) await pollDraft(page, async (p) => {
+    const host = window.pkmSpike?.host;
+    const draft = host?.getDraft ? await host.getDraft(p) : null;
+    if (draft !== null) return false;
+    const tomb = host?.draftTombstone ? await host.draftTombstone(p).catch(() => null) : null;
+    return !!tomb;
+  }, path);
   // Give the queue drain itself a beat after the tombstone lands.
   await page.waitForTimeout(250);
+}
+
+/**
+ * Node-side polling for async page queries. An async waitForFunction
+ * predicate produces a PlaywrightError in the page (observed as a
+ * pageerror in WebKit); evaluating from Node and awaiting the promise
+ * here keeps the page clean while waiting for IndexedDB writes.
+ */
+async function pollDraft(page, predicate, timeout = 10_000) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await page.evaluate(predicate)) return true;
+    if (Date.now() >= deadline) return false;
+    await page.waitForTimeout(100);
+  }
 }
 
 async function putExternal(page, path, bytes) {
@@ -171,21 +183,21 @@ async function reloadWithoutEscape(page) {
   // No Escape, no blur: wait only for the draft write to land (the
   // persistent store is the point - a crash before it would lose the
   // keystrokes, exactly as any debounce does), then reload.
-  await page.waitForFunction(async () => {
+  assert.equal(await pollDraft(page, async () => {
     const host = window.pkmSpike?.host;
     const draft = host?.getDraft ? await host.getDraft("Data/Drafts reload.md") : null;
     return draft?.text?.includes("UNSAVED_MARKER_XYZ") === true;
-  }, null, { timeout: 10_000 });
+  }), true, "the draft with the typed marker landed");
   // The put for the final keystroke must land too: wait until the stored
   // draft holds the complete marker, stable across a beat (the queue
   // drains in order; a reload mid-drain would keep an earlier snapshot -
   // the draft-store contract is "landed writes survive", and this wait
   // is what "landed" means here).
-  await page.waitForFunction(async () => {
+  assert.equal(await pollDraft(page, async () => {
     const host = window.pkmSpike?.host;
     const draft = host?.getDraft ? await host.getDraft("Data/Drafts reload.md") : null;
     return draft?.text === "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n";
-  }, null, { timeout: 10_000 });
+  }), true, "the complete draft landed");
   await page.waitForTimeout(400);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
@@ -263,11 +275,11 @@ async function twoTabsConflict(page, other) {
   assert.ok((await banner.textContent())?.includes("TABONE"), "the banner shows their version");
   // Wait for the conflict draft to land in the store: the reload below
   // relies on it (and on no beforeunload prompt while it is stored).
-  await other.waitForFunction(async () => {
+  assert.equal(await pollDraft(other, async () => {
     const host = window.pkmSpike?.host;
     const draft = host?.getDraft ? await host.getDraft("Data/Drafts conflict.md") : null;
     return draft?.text?.includes("TABTWO") === true;
-  }, null, { timeout: 10_000 });
+  }), true, "the conflict draft landed");
   // Reload: the banner and both versions are still there.
   await other.reload();
   await other.waitForFunction(() => window.pkmSpike);
@@ -338,7 +350,7 @@ try {
   await twoTabsMerge(page, other);
   await twoTabsConflict(page, other);
   await bytePreservation(page);
-  const describe = (errors) => errors.map((e) => JSON.stringify(e)).join("; ");
+  const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);
   assert.deepEqual(other.errors, [], `page two errors: ${describe(other.errors)}`);
   await context.close();
