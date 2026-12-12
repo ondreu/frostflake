@@ -226,8 +226,47 @@ try {
   assert.notEqual(openedId(), second);
   assert.equal(new URL(page.url()).searchParams.has("setup"), false, "the one-time join entry is consumed");
 
+  // 10. WEX2-02: every preset and both slider extremes create a vault and
+  // keep the chosen organization. A generic "could not finish" here would
+  // be the web equivalent of the desktop custom-profile report.
+  await page.goto(url);
+  const organization = [
+    ["Kepano (flat)", "kepano", 0, 0],
+    ["PARA", "para", 3, 3],
+    ["Folders", "folders", 0, 3],
+    ["Johnny Decimal", "johnny_decimal", 3, 0],
+  ];
+  for (const [label, preset, nesting, structure] of organization) {
+    const name = `Org ${preset} ${nesting}${structure}`;
+    await page.getByRole("button", { name: "Create a vault" }).click();
+    await page.getByLabel("Name").fill(name);
+    await page.getByText("Customize organization", { exact: true }).click();
+    await page.getByLabel("Start from").selectOption({ label });
+    const sliders = page.locator("input[type=range]");
+    for (const [index, value] of [[0, nesting], [1, structure]]) {
+      await sliders.nth(index).evaluate((element, wanted) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        if (!setter) throw new Error("no range setter");
+        setter.call(element, String(wanted));
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+        element.dispatchEvent(new Event("change", { bubbles: true }));
+      }, value);
+    }
+    await page.getByRole("button", { name: "Create vault" }).click();
+    const alert = page.getByRole("alert");
+    await page.waitForFunction(() => window.pkmSpike?.store || document.querySelector("[role=alert]"));
+    const problem = await alert.count() ? await alert.textContent() : "";
+    assert.equal(problem, "", `${name}: the app could not finish creating the vault: ${problem}`);
+    const entry = (await vaultList()).find((vault) => vault.name === name);
+    assert.deepEqual(
+      { preset: entry?.profile?.preset, nesting: entry?.profile?.nesting, structure: entry?.profile?.structure },
+      { preset, nesting, structure }, `${name}: the chosen organization is kept`,
+    );
+    await switchVault();
+  }
+
   assert.deepEqual(errors, []);
-  console.log(`web welcome: 9 scenarios passed (${options.browser})`);
+  console.log(`web welcome: 10 scenarios passed (${options.browser})`);
   if (options.screenshots) {
     const evidence = join(root, "test-results", "ui-b-welcome");
     await mkdir(evidence, { recursive: true });

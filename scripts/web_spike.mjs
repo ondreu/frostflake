@@ -2806,6 +2806,20 @@ async function renameDelete(kind, url) {
     assert.equal(await readText(linker),
       "See [[Renamed note]], [[Renamed note#Sec|alias]], ![[Renamed note]], [md](<../Archive/Renamed note.md>), [pct](../Archive/Renamed%20note.md).\r\n");
 
+    // WEX2-01: a title with a dot is a title, not an extension. A rename
+    // through the host must keep every character and rewrite links to the
+    // exact new title; silently dropping " v2" loses the intended name.
+    await putExternal(page, "Archive/Dotted v1.0.md", encode("# Dotted\n"));
+    await putExternal(page, "Archive/Dotted linker.md", encode("See [[Dotted v1.0]].\n"));
+    const dotted = await page.evaluate(async ([from, title]) => {
+      const host = window.pkmSpike.host;
+      return host.renameNote({ path: from, newTitle: title });
+    }, ["Archive/Dotted v1.0.md", "Dotted v2.0"]);
+    assert.equal(dotted.path, "Archive/Dotted v2.0.md", "the dotted title survives the rename");
+    assert.equal(await readText("Archive/Dotted linker.md"), "See [[Dotted v2.0]].\n",
+      "inbound links use the exact new title");
+    assert.ok(!(await storePaths()).includes("Archive/Dotted v1.0.md"), "the old path is gone");
+
     // A changed source refuses the move before anything is written: plan
     // against a stale revision and confirm neither file moved.
     const before = (await exportStore(page))[linker];
