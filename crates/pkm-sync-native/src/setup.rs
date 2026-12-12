@@ -338,11 +338,20 @@ pub fn first_device_with_ca(
         kit.server_content_key(""),
         Some(kit.recovery_public("")),
         genesis,
-        wrapping_key,
-        signing_key,
-        device_id,
+        ClaimKeys {
+            wrapping: wrapping_key,
+            signing: signing_key,
+            device_id,
+        },
         ca_pem,
     )
+}
+
+/// The keys a claiming device generated for itself (docs 4.9).
+pub struct ClaimKeys {
+    pub wrapping: WrappingKey,
+    pub signing: crate::DeviceSigningKey,
+    pub device_id: DeviceId,
 }
 
 /// Claims with a caller-built genesis op (docs 4.9).
@@ -353,11 +362,14 @@ pub fn first_device_genesis(
     key: [u8; 32],
     recovery_public: Option<String>,
     genesis: pkm_sync::ChainOp,
-    wrapping_key: WrappingKey,
-    signing_key: crate::DeviceSigningKey,
-    device_id: DeviceId,
+    keys: ClaimKeys,
     ca_pem: Option<&[u8]>,
 ) -> Result<ServerCredentials, SetupError> {
+    let ClaimKeys {
+        wrapping: wrapping_key,
+        signing: signing_key,
+        device_id,
+    } = keys;
     let client = Client::new_with_ca(server, ca_pem)?;
     let state = SetupState::claim(
         server,
@@ -393,17 +405,28 @@ pub fn first_device_genesis(
 /// every epoch key it holds for the new device, so a device or web session
 /// approved after a rotation can read the current epoch. Without it,
 /// approval works only while the vault is at its root epoch.
+/// The host member's keys for approving joiners (docs 4.9).
+pub struct HostKeys {
+    pub wrapping: Option<WrappingKey>,
+    pub signing: crate::DeviceSigningKey,
+    pub trust: crate::PinnedTrust,
+    pub device: DeviceId,
+}
+
 pub fn open_pairing(
     server: &str,
     vault: VaultId,
     token: &str,
     key: &VaultKey,
-    wrapping: Option<WrappingKey>,
-    signing: crate::DeviceSigningKey,
-    trust: crate::PinnedTrust,
-    device: DeviceId,
+    keys: HostKeys,
     ca_pem: Option<&[u8]>,
 ) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
+    let HostKeys {
+        wrapping,
+        signing,
+        trust,
+        device,
+    } = keys;
     let client = Client::new_with_ca(server, ca_pem)?;
     let mut state = SetupState::add(
         server,
@@ -428,7 +451,6 @@ pub fn open_pairing(
                 wrapping,
                 Some(signing),
                 Some(trust),
-                Some(device),
             );
             Ok((host, offer))
         }
@@ -460,7 +482,6 @@ struct HostShared {
     wrapping: Option<WrappingKey>,
     signing: Option<crate::DeviceSigningKey>,
     trust: Option<crate::PinnedTrust>,
-    device: Option<DeviceId>,
     status: Mutex<MemberStatus>,
     offer: Option<PairingOffer>,
     answer: Mutex<Option<(bool, SessionApproval)>>,
@@ -478,7 +499,6 @@ impl PairingHost {
         wrapping: Option<WrappingKey>,
         signing: Option<crate::DeviceSigningKey>,
         trust: Option<crate::PinnedTrust>,
-        device: Option<DeviceId>,
     ) -> Arc<Self> {
         let status = state.status().unwrap_or(MemberStatus::Ended);
         let shared = Arc::new(HostShared {
@@ -488,7 +508,6 @@ impl PairingHost {
             wrapping,
             signing,
             trust,
-            device,
             status: Mutex::new(status),
             offer: Some(offer),
             answer: Mutex::new(None),

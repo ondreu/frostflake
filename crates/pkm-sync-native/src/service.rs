@@ -397,23 +397,21 @@ impl SyncService {
     fn pending_parts(&self) -> (HttpTransport, KeyRing, VaultReplica<'_>) {
         let transport = self.shared.config.transport();
         let keys = match self.shared.store.wrapping_key() {
-            Ok(wrapping) => {
-                match load_trust(&transport, &self.shared.store, self.shared.config.vault_id) {
-                    Some(trust) => match block_on(transport.epochs()) {
-                        Ok(epochs) => crate::wrapping::keyring_from_epochs(
-                            &wrapping,
-                            self.shared.config.key.clone(),
-                            &epochs,
-                            &trust,
-                            self.shared.config.vault_id,
-                            self.shared.config.device_id,
-                        )
-                        .unwrap_or_else(|_| KeyRing::single(self.shared.config.key.clone())),
-                        Err(_) => KeyRing::single(self.shared.config.key.clone()),
-                    },
-                    None => KeyRing::single(self.shared.config.key.clone()),
-                }
-            }
+            Ok(wrapping) => match load_trust(&transport, &self.shared.store) {
+                Some(trust) => match block_on(transport.epochs()) {
+                    Ok(epochs) => crate::wrapping::keyring_from_epochs(
+                        &wrapping,
+                        self.shared.config.key.clone(),
+                        &epochs,
+                        &trust,
+                        self.shared.config.vault_id,
+                        self.shared.config.device_id,
+                    )
+                    .unwrap_or_else(|_| KeyRing::single(self.shared.config.key.clone())),
+                    Err(_) => KeyRing::single(self.shared.config.key.clone()),
+                },
+                None => KeyRing::single(self.shared.config.key.clone()),
+            },
             Err(_) => KeyRing::single(self.shared.config.key.clone()),
         };
         let replica = VaultReplica::new(&self.shared.vault, self.shared.config.max_file_bytes);
@@ -573,7 +571,6 @@ fn rate_limit_retry_after(message: &str, retry_after: Option<u64>) -> Option<u64
 fn load_trust(
     transport: &crate::HttpTransport,
     store: &crate::FileStateStore,
-    vault_id: pkm_sync::VaultId,
 ) -> Option<crate::PinnedTrust> {
     let stored = store.load_trust().ok().flatten()?;
     let chain = match futures_executor::block_on(transport.chain()) {
@@ -639,7 +636,7 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             )
             .is_ok();
         }
-        let trust = load_trust(&transport, store, config.vault_id);
+        let trust = load_trust(&transport, store);
         if let Ok(epochs) = block_on(transport.epochs()) {
             if epochs.rotation_due && request_due_rotation(shared) {
                 shared.changed.notify_all();
@@ -962,7 +959,7 @@ fn run_rotations(shared: Arc<Shared>, settings: RotationSettings) {
                 break force;
             }
         };
-        let trust_now = load_trust(&transport, &store, settings.vault_id);
+        let trust_now = load_trust(&transport, &store);
         let result = match &trust_now {
             Some(trust) => {
                 let device = settings.device_id;

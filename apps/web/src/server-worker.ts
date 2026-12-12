@@ -49,7 +49,7 @@ export type ServerWorkerMessage =
   | { id: number; error: string }
   | { event: "change"; path: string; kind: "write" | "remove" };
 
-type Secrets = { server: string; vault_id: string; device: string; token: string; key: string; wrapping: string; signing?: string; trust?: string; lazy: true };
+type Secrets = { server: string; vault_id: string; device: string; token: string; key: string; wrapping: string; signing?: string; device_id?: string; trust?: string; lazy: true };
 
 let ready: Promise<unknown> | null = null;
 let secrets: Secrets | null = null;
@@ -155,7 +155,8 @@ async function pairing(address: string, code: string, name: string): Promise<{ s
   const credentials: Secrets = {
     server: String(done.server), vault_id: String(done.vault_id), device: DEVICE,
     token: String(done.token), key: String(done.key), wrapping, signing,
-    ...(rootPublic ? { trust: JSON.stringify({ root_public: rootPublic, op_ids: [], members: {} }) } : {}),
+    device_id: grant.device_id,
+    ...(typeof done.trust === "string" ? { trust: done.trust } : rootPublic ? { trust: JSON.stringify({ root_public: rootPublic, op_ids: [], members: {} }) } : {}),
     lazy: true,
   };
   remember(credentials.token, credentials.key);

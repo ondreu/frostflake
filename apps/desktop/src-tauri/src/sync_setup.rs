@@ -476,9 +476,11 @@ pub async fn server_setup(
                 key,
                 Some(recovery),
                 genesis,
-                wrapping,
-                signing,
-                device_id,
+                server_setup::ClaimKeys {
+                    wrapping,
+                    signing,
+                    device_id,
+                },
                 None,
             )
             .map_err(|error| failed("server_setup_failed", error.to_string()))?
@@ -663,10 +665,12 @@ pub async fn server_add_device(
             vault,
             &token,
             &key,
-            wrapping,
-            signing,
-            trust,
-            device,
+            server_setup::HostKeys {
+                wrapping,
+                signing,
+                trust,
+                device,
+            },
             None,
         )
         .map_err(|error| failed("pairing_failed", error.to_string()))?;

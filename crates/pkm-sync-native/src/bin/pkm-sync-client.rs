@@ -454,10 +454,12 @@ fn add_session_main(arguments: &[String]) -> Result<(), String> {
         vault,
         &token,
         &key,
-        Some(wrapping),
-        signing,
-        trust,
-        device_id,
+        pkm_sync_native::setup::HostKeys {
+            wrapping: Some(wrapping),
+            signing,
+            trust,
+            device: device_id,
+        },
         ca.as_deref(),
     )
     .map_err(|error| error.to_string())?;
