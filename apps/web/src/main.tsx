@@ -299,7 +299,7 @@ async function start() {
   const vaultName = vault?.name ?? "Browser vault";
   const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
     { core, store, fallbackReason, persisted };
-  const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite());
+  const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite(), {}, () => syncStore.sync());
   const conflicts = conflictStore(() => host.listConflicts());
   void conflicts.refresh();
   Object.defineProperty(spike, "sync", { get: () => syncStore.sync() ?? undefined, enumerable: true });

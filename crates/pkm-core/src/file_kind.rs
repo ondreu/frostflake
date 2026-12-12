@@ -207,6 +207,18 @@ fn kind_of_extension(ext: &str) -> Option<FileKind> {
     })
 }
 
+/// Whether a file is text a three-way merge may combine: valid UTF-8
+/// without NUL (a head cut inside its last character still counts when it
+/// fills [`SNIFF_LEN`]) classified by this crate as a note, base, sheet,
+/// canvas, or text file. Magic bytes win over the extension, exactly as in
+/// [`classify`], so valid-UTF-8 toy bytes in a `.png` are binary here just
+/// as a NUL in a `.md` is, and an SVG (image magic) is binary even though
+/// its bytes are text. Sync uses this one rule for both what may merge and
+/// what a pending-conflict record calls `binary`.
+pub fn is_binary_content(path: &str, bytes: &[u8]) -> bool {
+    !is_textual(&classify(path, &bytes[..bytes.len().min(SNIFF_LEN)]))
+}
+
 /// The kind of a file with no extension in the table, from its head alone.
 fn unnamed(head: &[u8]) -> FileKind {
     if is_svg(head) {
@@ -582,6 +594,21 @@ mod tests {
     fn text_with_nul_is_octet_stream() {
         assert_eq!(classify("data.json", b"{\0}"), other(OCTET_STREAM));
         assert_eq!(classify("notes.md", b"# A\0"), other(OCTET_STREAM));
+    }
+
+    #[test]
+    fn binary_content_follows_classification_not_utf8_alone() {
+        // Valid UTF-8 toy bytes in an image stay binary; text notes merge.
+        assert!(is_binary_content("photo.png", &[1, 2, 3]));
+        assert!(is_binary_content("photo.png", &[1, 2, 4]));
+        assert!(!is_binary_content("Plan.md", b"budget: 12\n"));
+        assert!(!is_binary_content("data.json", b"{\"a\":1}"));
+        // A NUL in a note and invalid UTF-8 anywhere are binary.
+        assert!(is_binary_content("notes.md", b"# A\0"));
+        assert!(is_binary_content("blob", &[0xFF, 0xFE, 0x41]));
+        // Real image magic wins over a text-looking name.
+        let svg = "\u{feff}<?xml version=\"1.0\"?>\n<!-- drawn -->\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+        assert!(is_binary_content("drawing", svg.as_bytes()));
     }
 
     #[test]

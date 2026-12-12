@@ -10,8 +10,9 @@
 // Checks: the first pull into the browser (exact bytes, including a BOM
 // note and a binary attachment), a browser edit reaching the native vault,
 // a native edit reaching the browser through the long poll, an offline
-// browser that keeps its edit and retries, a conflict kept as a copy on
-// both sides, and that tokens and keys never appear in the page's status.
+// browser that keeps its edit and retries, an overlapping edit that pends
+// one conflict record (no copy file) and resolves in the browser, and
+// that tokens and keys never appear in the page's status.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -189,9 +190,15 @@ try {
   const browserFiles = () => tab.evaluate(async () => {
     const { store } = window.pkmSpike;
     const result = {};
-    for (const { path } of await store.files()) {
-      // Sync may replace or remove a file between the listing and the read:
-      // IndexedDB then returns null, OPFS throws NotFoundError.
+    // Sync may replace or remove a file between the listing and the read:
+    // either step can then fail with NotFoundError, so missing entries
+    // are skipped rather than failing the check.
+    let listed;
+    try { listed = await store.files(); } catch (error) {
+      if (error?.name !== "NotFoundError") throw error;
+      listed = [];
+    }
+    for (const { path } of listed) {
       let bytes = null;
       try { bytes = await store.readBytes(path); } catch (error) { if (error?.name !== "NotFoundError") throw error; }
       if (bytes) result[path] = Array.from(bytes);
@@ -355,8 +362,9 @@ try {
   });
 
   // 4. Offline: the browser keeps its edit, says so, and retries; the laptop
-  // edits the same line meanwhile and pushes first, so the browser's
-  // version becomes a conflict copy on both devices.
+  // edits the same line meanwhile and pushes first, so the browser pulls a
+  // pending-conflict record (one per note, no copy file) and shows the
+  // server's first version; resolving in the browser converges both.
   await syncServer.stop();
   await editInBrowser("Projects/Atlas.md", "reviewing", "archiving");
   await writeFile(join(laptop, "Projects/Atlas.md"), "# Atlas\n\nStatus: publishing the river survey.\n");
@@ -369,18 +377,79 @@ try {
   syncServer = new SyncServer(state, origin, port);
   await syncServer.port();
   laptopSync();
-  await until("the conflict copy in the browser", async () => {
+  const pending = () => tab.evaluate(async () => {
+    const { host } = window.pkmSpike;
+    return host.listPendingConflicts();
+  });
+  await until("the pending conflict in the browser", async () => {
+    const records = await pending();
     const current = await status();
-    return current.state === "idle" && !current.pending && current.recent_conflicts.length === 1;
+    return records.length === 1 && records[0].path === "Projects/Atlas.md"
+      && current?.recent_conflicts?.length >= 1;
   }, 90_000);
-  const [conflict] = (await status()).recent_conflicts;
-  assert.equal(conflict.note, "Projects/Atlas.md");
-  assert.match(conflict.copy, /^Projects\/Atlas \(conflict, browser, \d{4}-\d\d-\d\d \d\d\.\d\d\)\.md$/);
+  const [record] = await pending();
+  assert.equal(record.kind, "same_words", JSON.stringify(record));
+  assert.ok(record.ranges.length >= 1, JSON.stringify(record));
+  // The shown version is the server's first (the laptop's publishing edit);
+  // the browser's archiving edit is the other side, kept in history.
+  assert.equal(record.shown_revision.length, 64);
+  assert.equal(record.other_revision.length, 64);
+  const shownText = (await browserFiles())["Projects/Atlas.md"].toString();
+  assert.equal(shownText, "# Atlas\n\nStatus: publishing the river survey.\n");
+  assert.ok(await sameFiles(), "both devices hold the same files while pended");
+  assert.ok(!Object.keys(await files(laptop)).some((name) => name.includes("(conflict")), "no copy file on the laptop");
+  assert.ok(!Object.keys(await browserFiles()).some((name) => name.includes("(conflict")), "no copy file in the browser");
+  assert.equal((await status()).recent_conflicts[0]?.note, "Projects/Atlas.md");
+
+  // Resolve in the browser, keep the other (archiving) side: it wins at the
+  // path on both devices, the shown side stays as its parent in history.
+  const resolvedOther = await tab.evaluate(async () => {
+    const { host } = window.pkmSpike;
+    return host.resolvePendingConflict("Projects/Atlas.md", "keep_other");
+  });
+  assert.equal(resolvedOther, true);
   laptopSync();
-  assert.ok(await sameFiles(), "both devices hold the same files after the conflict");
-  const after = await files(laptop);
-  assert.equal(after["Projects/Atlas.md"].toString(), "# Atlas\n\nStatus: publishing the river survey.\n");
-  assert.equal(after[conflict.copy].toString(), "# Atlas\n\nStatus: archiving the river survey.\n");
+  await until("the resolution on the laptop", async () => {
+    laptopSync();
+    return (await files(laptop))["Projects/Atlas.md"]?.toString()
+      === "# Atlas\n\nStatus: archiving the river survey.\n";
+  }, 30_000);
+  await until("the resolution in the browser", async () => {
+    const current = await status();
+    return current.state === "idle" && !current.pending
+      && (await browserFiles())["Projects/Atlas.md"]?.toString()
+        === "# Atlas\n\nStatus: archiving the river survey.\n";
+  }, 30_000);
+  assert.ok(await sameFiles(), "both devices agree byte for byte after keep_other");
+  assert.deepEqual(await pending(), []);
+  laptopSync();
+  assert.ok(await sameFiles(), "both devices still agree after another laptop round");
+
+  // Second round, keep_both: the same-word race again, answered the other
+  // way. The outcome text converges too (other side at the path, shown
+  // side in history), and no record remains.
+  await editInBrowser("Projects/Atlas.md", "archiving", "cataloguing");
+  await writeFile(join(laptop, "Projects/Atlas.md"), "# Atlas\n\nStatus: shelving the river survey.\n");
+  laptopSync();
+  await until("the second pending conflict", async () => {
+    const records = await pending();
+    return records.length === 1 && records[0].path === "Projects/Atlas.md"
+      && (await status())?.state === "idle";
+  }, 90_000);
+  const resolvedBoth = await tab.evaluate(async () => {
+    const { host } = window.pkmSpike;
+    return host.resolvePendingConflict("Projects/Atlas.md", "keep_both");
+  });
+  assert.equal(resolvedBoth, true);
+  laptopSync();
+  await until("keep_both on both devices", async () => {
+    laptopSync();
+    const same = await sameFiles();
+    const textNow = (await files(laptop))["Projects/Atlas.md"]?.toString();
+    return same && textNow === "# Atlas\n\nStatus: cataloguing the river survey.\n";
+  }, 30_000);
+  assert.deepEqual(await pending(), []);
+  assert.ok(!(await files(laptop))["Projects/Atlas (conflict, browser, x).md"]);
 
   // 5. The built app runs under its Content Security Policy without
   // violations, and the policy blocks what it should.
@@ -416,7 +485,7 @@ try {
   console.log(`Web sync passed (${options.browser}, ${storeKind}): first pull with exact bytes (BOM note, ` +
     `70 KB attachment), engine in a worker, ${storeKind === "opfs" ? "idle round without reads" : "IndexedDB state and notes"}, ` +
     `browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
-    "one syncing tab with handover, offline retry keeping the edit, conflict copy on both devices, no CSP violations, no secrets in status or page");
+    "one syncing tab with handover, offline retry keeping the edit, pending conflict resolved in the browser with no copy file, no CSP violations, no secrets in status or page");
 } finally {
   await page.browser?.close();
   await syncServer?.stop();
