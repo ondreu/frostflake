@@ -21,7 +21,7 @@ use crate::{
     BlobId, Changes, Content, EnvelopeError, FileId, Heads, KeyEpoch, KeyRing, Metadata, Push,
     PushResult, Sequenced, Source, VaultId, Version, VersionId,
     excludes::{SETTINGS_PATH, SyncRules, SyncSettings, syncable},
-    naming::{Placed, conflict_copy, free_numbered, path_key, resolve_collisions},
+    naming::{Placed, free_numbered, path_key, resolve_collisions},
     protocol::{open_content, open_metadata, seal_content, seal_metadata},
 };
 
@@ -63,9 +63,10 @@ pub trait Replica {
     /// Every synced file and the SHA-256 of its bytes.
     async fn list(&self) -> Result<Vec<(String, String)>, SyncError>;
     /// Files the last [`Replica::list`] left out for being over the
-    /// replica's size limit. They are never pushed or read; a synced file
-    /// that grew past the limit keeps its last synced version everywhere,
-    /// and a remote version for its path goes to a conflict copy.
+    /// replica's size limit. They are never pushed; a synced file that
+    /// grew past the limit keeps its last synced version everywhere, and
+    /// a remote version for its path pends as a conflict record instead
+    /// of being written over the large local file.
     async fn oversized(&self) -> Result<Vec<String>, SyncError> {
         Ok(Vec::new())
     }
@@ -350,7 +351,8 @@ pub struct Engine<'a, T, R, S> {
     pub vault: VaultId,
     /// Every epoch key this device holds; new writes use its current epoch.
     pub keys: &'a KeyRing,
-    /// Shown in conflict copy names and metadata.
+    /// The device name recorded in version metadata. Rename-versus-rename
+    /// ties break toward the smaller device name (step 3).
     pub device: String,
     /// The device's clock for display only, in milliseconds.
     pub now_ms: u64,
@@ -441,6 +443,17 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // this push lands; a later genuine conflict must pend.
                     if state.resolved.get(&version.file_id) == Some(revision) {
                         state.resolved.remove(&version.file_id);
+                    }
+                    // A push carrying neither recorded side supersedes the
+                    // record (a large file shrunk back under the limit and
+                    // edited on top of the shown head): the sides no longer
+                    // pend against each other.
+                    if matches!(
+                        state.conflicts.get(&version.file_id),
+                        Some(record) if revision != &record.shown_revision
+                            && revision != &record.other_revision
+                    ) {
+                        state.conflicts.remove(&version.file_id);
                     }
                     // A lazy rename has no bytes of its own: keep its
                     // unmaterialized state and content reference, otherwise
@@ -630,6 +643,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // head is shown. Nothing is dropped and no copy is written.
                 let bytes = self.replica.read(&file.path).await?;
                 self.store.save_base(&file.revision, &bytes).await?;
+                let binary = pkm_core::is_binary_content(&file.path, &bytes);
                 state.conflicts.insert(
                     head.version.file_id,
                     PendingRecord {
@@ -637,10 +651,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         base_revision: None,
                         shown_revision: head.version.version_id.to_string(),
                         other_revision: file.revision.clone(),
-                        kind: "no_base".to_owned(),
+                        kind: if binary { "binary_or_kind".to_owned() } else { "no_base".to_owned() },
                         ranges: Vec::new(),
                         heads: vec![head.version.version_id.to_string()],
-                        binary: false,
+                        binary,
                     },
                 );
                 report
@@ -912,6 +926,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             return Ok(());
         }
         let deleted = version.content == Content::Tombstone;
+        // Set by the known-file branch when the recorded path after this
+        // version differs from the metadata path (a winning local rename).
+        let mut state_path_override: Option<String> = None;
         // Web server mode does not download attachments until they are opened.
         // Keep the head's content reference in the state, and leave the replica
         // without a file; `scan` knows that is not a delete.
@@ -970,7 +987,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         self.replica.rename(&path, &aside, &current).await?;
                         local.renamed(&path, &aside);
                     }
-                    self.write_new(&metadata.path, &theirs, local, report)
+                    self.write_new(state, version.file_id, &metadata.path, &theirs, local, report)
                         .await?;
                 }
                 // A tracked file in the way is a path collision: `settle`
@@ -978,8 +995,39 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             }
             Some(file) => {
                 let current = local.get(&file.path).cloned();
+                // A local rename that has not been pushed yet (its push lost
+                // the compare-and-swap, or the pull runs first): the synced
+                // bytes sit at another path. The scan finds renames the same
+                // way, so a pull must look there too, or the incoming version
+                // would be written at the old path next to the renamed file
+                // and the next scan would split one file into two.
+                let in_flight = if current.is_none() {
+                    let claimed: BTreeSet<&str> = state
+                        .files
+                        .values()
+                        .filter(|f| !f.deleted && f.path != file.path)
+                        .map(|f| f.path.as_str())
+                        .collect();
+                    local
+                        .revisions
+                        .iter()
+                        .find(|(path, revision)| {
+                            **revision == file.revision
+                                && path.as_str() != file.path
+                                && !claimed.contains(path.as_str())
+                        })
+                        .map(|(path, _)| path.clone())
+                } else {
+                    None
+                };
+                let at = in_flight.clone().unwrap_or_else(|| file.path.clone());
+                let current = current.or_else(|| local.get(&at).cloned());
                 let edited = current.as_ref() != Some(&file.revision);
-                let mut path = file.path.clone();
+                // Where the state records the file after this version. The
+                // remote metadata path wins, except when this device's own
+                // rename beats the incoming one (below): then the local name
+                // is recorded and the scan pushes it under the new head.
+                let mut final_path = metadata.path.clone();
                 if deleted {
                     if let Some(current) = &current {
                         if edited {
@@ -987,41 +1035,161 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             // stays at its path (the next scan pushes it as a
                             // new version); the delete stays in history.
                         } else {
-                            self.replica.delete(&path, current).await?;
-                            local.removed(&path);
+                            self.replica.delete(&at, current).await?;
+                            local.removed(&at);
                         }
                     }
                 } else {
-                    if metadata.path != path {
-                        if let Some(current) = &current {
-                            self.replica.rename(&path, &metadata.path, current).await?;
-                            local.renamed(&path, &metadata.path);
-                        }
-                        path = metadata.path.clone();
-                    }
-                    match &current {
-                        None => self.write_new(&path, &theirs, local, report).await?,
-                        Some(current) if !edited => {
-                            if *current != metadata.revision {
-                                self.replica.write(&path, &theirs, Some(current)).await?;
-                                local.wrote(&path, &theirs);
-                            }
-                        }
-                        Some(current) => {
+                    // A path a large local file holds is never written over
+                    // and never merged into: the incoming version pends as a
+                    // record (see `pend_oversized`) and the state tail below
+                    // still advances to the remote head.
+                    let oversized = self.replica.oversized().await?;
+                    let blocked = oversized.iter().any(|large| {
+                        path_key(large) == path_key(&at)
+                            || path_key(large) == path_key(&metadata.path)
+                    });
+                    if blocked {
+                        self.pend_oversized(
+                            state,
+                            version.file_id,
+                            &at,
+                            &theirs,
+                            report,
+                        )
+                        .await?;
+                    } else if in_flight.is_some() && metadata.path == file.path {
+                        // Rename (ours, unpushed) versus an incoming edit at
+                        // the old path: the edit lands at our new name. The
+                        // state keeps the metadata path when the merged
+                        // bytes are exactly the incoming ones, so the scan
+                        // pushes our rename under the edit head; when a
+                        // local edit merged too, the state records our name
+                        // and the scan pushes the edit there instead.
+                        let current = current.expect("in flight means present");
+                        if edited {
                             self.merge_into(
                                 state,
                                 version.file_id,
                                 &file,
-                                &path,
-                                current,
+                                &at,
+                                &current,
                                 &theirs,
                                 report,
                                 local,
                             )
                             .await?;
+                            if local.get(&at) != Some(&metadata.revision) {
+                                final_path = at.clone();
+                            }
+                        } else if current != metadata.revision {
+                            self.replica
+                                .write(&at, &theirs, Some(&current))
+                                .await?;
+                            local.wrote(&at, &theirs);
+                        }
+                    } else if in_flight.is_some()
+                        && metadata.path != at
+                        && metadata.revision == file.revision
+                    {
+                        // Rename versus rename (step 3): this device renamed
+                        // locally to `at`, the incoming version renamed to
+                        // `metadata.path`. The smaller device name wins, on
+                        // every device, whatever order the server accepted
+                        // the pushes in: when ours is smaller the local name
+                        // stands (and a scan rename or edit push follows it
+                        // under the new head); otherwise the incoming name
+                        // takes the file.
+                        if self.device < metadata.device {
+                            if edited {
+                                if let Some(current) = &current {
+                                    self.merge_into(
+                                        state,
+                                        version.file_id,
+                                        &file,
+                                        &at,
+                                        current,
+                                        &theirs,
+                                        report,
+                                        local,
+                                    )
+                                    .await?;
+                                }
+                                final_path = at.clone();
+                            }
+                            // Unedited: the local bytes already match the
+                            // incoming revision at `at`; the state tail keeps
+                            // the remote path and the scan pushes our rename.
+                        } else {
+                            let current = current.expect("in flight means present");
+                            self.replica.rename(&at, &metadata.path, &current).await?;
+                            local.renamed(&at, &metadata.path);
+                            if edited {
+                                self.merge_into(
+                                    state,
+                                    version.file_id,
+                                    &file,
+                                    &metadata.path,
+                                    &current,
+                                    &theirs,
+                                    report,
+                                    local,
+                                )
+                                .await?;
+                            } else if current != metadata.revision {
+                                self.replica
+                                    .write(&metadata.path, &theirs, Some(&current))
+                                    .await?;
+                                local.wrote(&metadata.path, &theirs);
+                            }
+                        }
+                    } else {
+                        let mut path = at.clone();
+                        if metadata.path != path {
+                            if let Some(current) = &current {
+                                self.replica
+                                    .rename(&path, &metadata.path, current)
+                                    .await?;
+                                local.renamed(&path, &metadata.path);
+                            }
+                            path = metadata.path.clone();
+                        }
+                        match &current {
+                            None => {
+                                self.write_new(
+                                    state,
+                                    version.file_id,
+                                    &path,
+                                    &theirs,
+                                    local,
+                                    report,
+                                )
+                                .await?
+                            }
+                            Some(current) if !edited => {
+                                if *current != metadata.revision {
+                                    self.replica.write(&path, &theirs, Some(current)).await?;
+                                    local.wrote(&path, &theirs);
+                                }
+                            }
+                            Some(current) => {
+                                self.merge_into(
+                                    state,
+                                    version.file_id,
+                                    &file,
+                                    &path,
+                                    current,
+                                    &theirs,
+                                    report,
+                                    local,
+                                )
+                                .await?;
+                            }
                         }
                     }
                 }
+                // Record the winning path for the state tail below.
+                state_path_override = Some(final_path);
             }
         }
         if !deleted {
@@ -1030,7 +1198,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         state.files.insert(
             version.file_id,
             FileState {
-                path: metadata.path,
+                path: state_path_override.take().unwrap_or_else(|| metadata.path.clone()),
                 version: version.version_id,
                 revision: metadata.revision,
                 created: sequenced.file_created,
@@ -1044,10 +1212,15 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         Ok(())
     }
 
-    /// Writes a file where the replica holds none, or, when a local file
-    /// over the size limit holds the path, next to it as a conflict copy.
+    /// Writes a file where the replica holds none. When a local file over
+    /// the size limit holds the path, the remote version is never written
+    /// over it and no copy file is made either: it pends as a conflict
+    /// record (the large bytes stay readable in place as the other side),
+    /// and the state tail in `apply_once` still records the remote head.
     async fn write_new(
         &self,
+        state: &mut SyncState,
+        file_id: FileId,
         path: &str,
         bytes: &[u8],
         local: &mut LocalView,
@@ -1060,12 +1233,54 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             local.wrote(path, bytes);
             return Ok(());
         }
-        let mut taken = local.taken();
-        taken.extend(oversized.iter().map(|large| path_key(large)));
-        let copy = conflict_copy(path, &self.label(), &taken);
-        self.replica.write(&copy, bytes, None).await?;
-        local.wrote(&copy, bytes);
-        report.conflicts.push((copy, path.to_owned()));
+        self.pend_oversized(state, file_id, path, bytes, report)
+            .await?;
+        Ok(())
+    }
+
+    /// Records the pending conflict for a path a large local file holds:
+    /// the incoming version is shown (its bytes are in the base store),
+    /// the local file's revision is the other side. Reported once per
+    /// shown revision, so repeated pulls do not spam the report. A
+    /// resolution marker for exactly these local bytes (the user already
+    /// answered keep-other) suppresses the record until the bytes change.
+    async fn pend_oversized(
+        &self,
+        state: &mut SyncState,
+        file_id: FileId,
+        path: &str,
+        shown_bytes: &[u8],
+        report: &mut Report,
+    ) -> Result<(), SyncError> {
+        let local_bytes = self.replica.read(path).await?;
+        let other_revision = revision_of(&local_bytes);
+        if state.resolved.get(&file_id) == Some(&other_revision) {
+            return Ok(());
+        }
+        let shown_revision = revision_of(shown_bytes);
+        let binary = pkm_core::is_binary_content(path, shown_bytes)
+            || pkm_core::is_binary_content(path, &local_bytes);
+        let changed = state.conflicts.get(&file_id).is_none_or(|record| {
+            record.shown_revision != shown_revision || record.other_revision != other_revision
+        });
+        state.conflicts.insert(
+            file_id,
+            PendingRecord {
+                path: path.to_owned(),
+                base_revision: None,
+                shown_revision,
+                other_revision,
+                kind: "no_base".to_owned(),
+                ranges: Vec::new(),
+                heads: Vec::new(),
+                binary,
+            },
+        );
+        if changed {
+            report
+                .conflicts
+                .push((path.to_owned(), "no_base".to_owned()));
+        }
         Ok(())
     }
 
@@ -1136,13 +1351,16 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // vault shows the incoming version, which every device
                 // computes the same way; the local side pends as a record.
                 self.store.save_base(&revision_of(&ours), &ours).await?;
-                self.pending_conflict(state, file, file_id, base.as_deref(), &ours, theirs)
+                self.pending_conflict(state, file, file_id, path, base.as_deref(), &ours, theirs)
                     .await;
                 self.replica.write(path, theirs, Some(current)).await?;
                 local.wrote(path, theirs);
-                report
+                let kind = state
                     .conflicts
-                    .push((path.to_owned(), "same_words".to_owned()));
+                    .get(&file_id)
+                    .map(|record| record.kind.clone())
+                    .unwrap_or_else(|| "same_words".to_owned());
+                report.conflicts.push((path.to_owned(), kind));
             }
         }
         Ok(())
@@ -1206,6 +1424,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // the winner's synced bytes are shown.
                     let bytes = self.replica.read(&winner.path).await?;
                     self.store.save_base(&current, &bytes).await?;
+                    let binary = pkm_core::is_binary_content(&winner.path, &bytes);
                     state.conflicts.insert(
                         winner_file,
                         PendingRecord {
@@ -1213,10 +1432,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             base_revision: None,
                             shown_revision: winner.revision.clone(),
                             other_revision: current.clone(),
-                            kind: "no_base".to_owned(),
+                            kind: if binary { "binary_or_kind".to_owned() } else { "no_base".to_owned() },
                             ranges: Vec::new(),
                             heads: vec![winner.version.to_string()],
-                            binary: false,
+                            binary,
                         },
                     );
                     report
@@ -1261,11 +1480,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// Records the pending conflict for a merge that refused: revisions
     /// only, with the incoming version shown and the local side in history.
     /// A clean merge clears any record for the file (the sides agreed).
+    #[allow(clippy::too_many_arguments)]
     async fn pending_conflict(
         &self,
         state: &mut SyncState,
         file: &FileState,
         file_id: FileId,
+        shown_path: &str,
         base: Option<&[u8]>,
         ours: &[u8],
         theirs: &[u8],
@@ -1273,9 +1494,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         // Binary follows the vault's file classification, as in `merge_into`:
         // a `.png` with valid-UTF-8 toy bytes is still binary, and a lost or
         // invalid base never reaches `conflict_info` as an empty text.
-        let binary = pkm_core::is_binary_content(&file.path, ours)
-            || pkm_core::is_binary_content(&file.path, theirs)
-            || base.is_some_and(|b| pkm_core::is_binary_content(&file.path, b));
+        let binary = pkm_core::is_binary_content(shown_path, ours)
+            || pkm_core::is_binary_content(shown_path, theirs)
+            || base.is_some_and(|b| pkm_core::is_binary_content(shown_path, b));
         let info = match (base, std::str::from_utf8(ours), std::str::from_utf8(theirs)) {
             (Some(b), Ok(o), Ok(t)) if !binary => {
                 conflict_info(std::str::from_utf8(b).unwrap_or(""), o, t)
@@ -1313,7 +1534,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         state.conflicts.insert(
             file_id,
             PendingRecord {
-                path: file.path.clone(),
+                path: shown_path.to_owned(),
                 base_revision: base
                     .map(revision_of)
                     .or_else(|| Some(file.revision.clone())),
@@ -1327,10 +1548,6 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         );
     }
 
-    fn label(&self) -> String {
-        format!("{}, {}", self.device, display_time(self.now_ms))
-    }
-
     /// The pending-conflict records this device holds, sorted by path.
     /// Each entry names both revisions; the bytes are in server history.
     pub async fn list_pending_conflicts(&self) -> Result<Vec<PendingRecord>, SyncError> {
@@ -1342,9 +1559,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
 
     /// Answers a pending conflict as an ordinary revision-checked write:
     /// the chosen side's bytes go to the note's path, checked against the
-    /// shown side's revision, and the record clears. `KeepBoth` leaves the
+    /// bytes found there now, and the record clears. `KeepBoth` leaves the
     /// shown side as the parent version in history (the server keeps it),
-    /// so nothing is deleted. The next sync round pushes the answer.
+    /// so nothing is deleted; for a binary record, `KeepBoth` instead
+    /// keeps both byte sets as files: the shown side at the path and the
+    /// other side under a sibling name chosen at resolve time. The next
+    /// sync round pushes the answer (and the sibling, as a new file).
     pub async fn resolve_pending_conflict(
         &self,
         path: &str,
@@ -1359,37 +1579,156 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         else {
             return Ok(false);
         };
-        if choice == ConflictChoice::KeepShown {
-            state.conflicts.remove(&file_id);
-            return self.store.save(&state).await.map(|_| true);
-        }
-        let bytes = self
-            .store
-            .load_base(&record.other_revision)
+        // Read the bytes at the path rather than listing: a path held by a
+        // large local file is absent from the listing but very much there.
+        let current_bytes = self.replica.read(path).await.map_err(|_| {
+            SyncError::State(format!("{path} is not in the vault"))
+        })?;
+        let current_revision = revision_of(&current_bytes);
+        let oversized = self
+            .replica
+            .oversized()
             .await?
-            .ok_or_else(|| SyncError::State("the other side is not in history".into()))?;
-        let current = self.replica.list().await?;
-        let expected = current
             .iter()
-            .find(|(p, _)| p == path)
-            .map(|(_, revision)| revision.clone());
-        let Some(expected) = expected else {
-            return Err(SyncError::State(format!("{path} is not in the vault")));
-        };
-        if expected != record.shown_revision {
-            return Err(SyncError::Replica(format!(
-                "{path} changed since the conflict was recorded; resolve it again"
-            )));
+            .any(|large| path_key(large) == path_key(path));
+        match choice {
+            ConflictChoice::KeepShown => {
+                if current_revision == record.shown_revision {
+                    state.conflicts.remove(&file_id);
+                    return self.store.save(&state).await.map(|_| true);
+                }
+                if !oversized {
+                    // The user edited the shown side themselves to the other
+                    // side's bytes (or past both): the sides agree again and
+                    // the record dissolves without touching the file.
+                    state.conflicts.remove(&file_id);
+                    return self.store.save(&state).await.map(|_| true);
+                }
+                // A large local file holds the path: keeping the shown side
+                // replaces it with the shown bytes, checked against them.
+                let bytes = self
+                    .store
+                    .load_base(&record.shown_revision)
+                    .await?
+                    .ok_or_else(|| SyncError::State("the shown side is not in history".into()))?;
+                self.replica
+                    .write(path, &bytes, Some(&current_revision))
+                    .await?;
+                state.conflicts.remove(&file_id);
+                self.store.save(&state).await?;
+                Ok(true)
+            }
+            ConflictChoice::KeepOther => {
+                if current_revision == record.other_revision {
+                    // The other side is already the file (a large local file
+                    // kept as-is): remember it until the next round so a
+                    // pull does not re-pend the answer.
+                    state.conflicts.remove(&file_id);
+                    state
+                        .resolved
+                        .insert(file_id, record.other_revision.clone());
+                    return self.store.save(&state).await.map(|_| true);
+                }
+                if current_revision != record.shown_revision {
+                    return Err(SyncError::Replica(format!(
+                        "{path} changed since the conflict was recorded; resolve it again"
+                    )));
+                }
+                let bytes = self
+                    .store
+                    .load_base(&record.other_revision)
+                    .await?
+                    .ok_or_else(|| SyncError::State("the other side is not in history".into()))?;
+                self.replica
+                    .write(path, &bytes, Some(&current_revision))
+                    .await?;
+                state.conflicts.remove(&file_id);
+                // Remember the chosen revision until the push lands, so a pull
+                // that re-offers the shown side does not re-pend the answer.
+                state
+                    .resolved
+                    .insert(file_id, record.other_revision.clone());
+                self.store.save(&state).await?;
+                Ok(true)
+            }
+            ConflictChoice::KeepBoth => {
+                if !record.binary {
+                    // Text: the other side at the path, the shown side in
+                    // history — exactly `KeepOther`.
+                    if current_revision != record.shown_revision {
+                        return Err(SyncError::Replica(format!(
+                            "{path} changed since the conflict was recorded; resolve it again"
+                        )));
+                    }
+                    let bytes = self
+                        .store
+                        .load_base(&record.other_revision)
+                        .await?
+                        .ok_or_else(|| {
+                            SyncError::State("the other side is not in history".into())
+                        })?;
+                    self.replica
+                        .write(path, &bytes, Some(&current_revision))
+                        .await?;
+                    state.conflicts.remove(&file_id);
+                    state
+                        .resolved
+                        .insert(file_id, record.other_revision.clone());
+                    return self.store.save(&state).await.map(|_| true);
+                }
+                // Binary: both byte sets become files. The side already at
+                // the path stays there; the other side goes under a sibling
+                // name chosen now, at resolve time, never before.
+                let (sibling_bytes, marker) =
+                    if current_revision == record.shown_revision {
+                        let bytes = self
+                            .store
+                            .load_base(&record.other_revision)
+                            .await?
+                            .ok_or_else(|| {
+                                SyncError::State("the other side is not in history".into())
+                            })?;
+                        (bytes, false)
+                    } else if current_revision == record.other_revision {
+                        let bytes = self
+                            .store
+                            .load_base(&record.shown_revision)
+                            .await?
+                            .ok_or_else(|| {
+                                SyncError::State("the shown side is not in history".into())
+                            })?;
+                        (bytes, true)
+                    } else {
+                        return Err(SyncError::Replica(format!(
+                            "{path} changed since the conflict was recorded; resolve it again"
+                        )));
+                    };
+                let mut taken: BTreeSet<String> = self
+                    .replica
+                    .list()
+                    .await?
+                    .into_iter()
+                    .map(|(listed, _)| path_key(&listed))
+                    .collect();
+                taken.extend(
+                    self.replica
+                        .oversized()
+                        .await?
+                        .iter()
+                        .map(|large| path_key(large)),
+                );
+                let sibling = free_numbered(path, &taken);
+                self.replica.write(&sibling, &sibling_bytes, None).await?;
+                state.conflicts.remove(&file_id);
+                if marker {
+                    state
+                        .resolved
+                        .insert(file_id, record.other_revision.clone());
+                }
+                self.store.save(&state).await?;
+                Ok(true)
+            }
         }
-        self.replica.write(path, &bytes, Some(&expected)).await?;
-        state.conflicts.remove(&file_id);
-        // Remember the chosen revision until the push lands, so a pull
-        // that re-offers the shown side does not re-pend the answer.
-        state
-            .resolved
-            .insert(file_id, record.other_revision.clone());
-        self.store.save(&state).await?;
-        Ok(true)
     }
 
     /// A note's retained versions on the server (T17), newest first:
@@ -1691,7 +2030,7 @@ enum Change {
     },
 }
 
-/// `2026-12-06 14.03` in UTC, for conflict copy names.
+/// `2026-12-06 14.03` in UTC, for display in version listings.
 pub fn display_time(ms: u64) -> String {
     let minutes = ms / 60_000;
     let (days, minute_of_day) = (minutes / 1440, minutes % 1440);

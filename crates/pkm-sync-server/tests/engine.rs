@@ -1111,7 +1111,7 @@ fn files_over_the_size_limit_stay_on_their_device() {
     phone.sync();
     let report = laptop.sync();
     assert!(
-        report.conflicts.iter().any(|(_, note)| note == "Video.md"),
+        report.conflicts.iter().any(|(path, _)| path == "Video.md"),
         "{report:?}"
     );
     assert_eq!(
