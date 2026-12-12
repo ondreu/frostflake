@@ -2619,6 +2619,7 @@ mod tests {
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
+                request: Some(request.clone()),
                 entries: vec![Some(Entry::Pending {
                     after_revision: planned.note.revision().to_string(),
                     recovery_id: None,
@@ -2626,9 +2627,23 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: Some(("not-a-revision".into(), "{}\n".into())),
+                    before_bytes: None,
                 })],
             },
         )?;
+        // This crafted interrupted journal keeps the original request for a
+        // later explanation, but the interrupted move captured no replaced
+        // bytes, so undo must not guess at them.
+        let inspected = vault
+            .inspected_batch("interrupted-pinned-move")?
+            .expect("the crafted journal is inspectable");
+        assert_eq!(
+            inspected.request.as_ref().map(|r| r.batch_id.as_str()),
+            Some("interrupted-pinned-move")
+        );
+        assert!(inspected.entries[0]
+            .as_ref()
+            .is_some_and(|entry| entry.outcome.is_none() && entry.before_bytes.is_none()));
         fs::rename(
             root.path().join("Research/Spills.md"),
             root.path().join("Archive/Spill kit.md"),
@@ -2707,6 +2722,7 @@ mod tests {
                 request_hash: Note::from_source(serde_json::to_string(&request)?)
                     .revision()
                     .to_string(),
+                request: Some(request.clone()),
                 entries: vec![Some(Entry::Pending {
                     after_revision: planned.note.revision().to_string(),
                     recovery_id: None,
@@ -2714,6 +2730,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    before_bytes: None,
                 })],
             },
         )?;
