@@ -1,7 +1,7 @@
 //! Guard for the stamp-keyed per-note parse cache: on a 2,000-note vault a
-//! repeat backlinks/tasks/Bases call must take at most a quarter of the cold
-//! call, an external edit, delete or rename between calls must be seen, and
-//! cached results must equal a fresh uncached vault's results.
+//! repeat backlinks/tasks/Bases/tasks-query call must take at most a quarter
+//! of the cold call, an external edit, delete or rename between calls must
+//! be seen, and cached results must equal a fresh uncached vault's results.
 
 use std::fs;
 use std::io::Write;
@@ -23,7 +23,7 @@ fn build_vault(root: &std::path::Path) {
         let body = format!(
             "---\ntags: [t{i}]\nproject: p{}\n---\n# Note {i}\n\n\
              Links [[Hub]] and [[missing-{i}]].\n\
-             - [ ] Task {i} [due:: 2026-01-{:02}] #ops\n",
+             - [ ] Task {i} [due:: 2026-01-{:02}] #ops #task\n",
             i % 7,
             (i % 28) + 1
         );
@@ -110,11 +110,12 @@ fn repeat_calls_are_fast_and_fresh() {
         "repeat tasks {rep_t2:?} > cold/4 {cold_t2:?}"
     );
 
-    // Bases: cold vs best-of-two repeat. The repeat still clones every
-    // note's text into the evaluator and runs the view, so its floor is
-    // the evaluator cost, not zero: on the windows runner that floor sits
-    // near cold/2 (measured repeat ~0.47 s vs cold ~1.08 s). A cold/2
-    // bound still fails with the cache disabled (repeat ~= cold).
+    // Bases: cold vs best-of-two repeat. The evaluator reads cached
+    // per-note properties/tags/links (no full-text clone, no re-parse of
+    // frontmatter/tags/links), so the repeat must also clear cold/4; the
+    // cold call still pays the parse-cache build. Measured at build time:
+    // cold ~1.0 s vs repeat ~0.05 s on the bench desktop (release), so
+    // cold/4 discriminates a cache miss (repeat ~= cold) with headroom.
     let run_base = |v: &Vault| {
         let r = v
             .query_base(Some("All.base"), 0, 1_700_000_000_000, 0)
@@ -122,19 +123,68 @@ fn repeat_calls_are_fast_and_fresh() {
         format!("{r:?}").len()
     };
     let base_vault = Vault::open(root.path()).unwrap();
-    let (_, cold_t3) = timed(|| run_base(&base_vault));
-    let (_, rep_t3a) = timed(|| run_base(&base_vault));
+    let (cold_base, cold_t3) = timed(|| run_base(&base_vault));
+    let (rep_base, rep_t3a) = timed(|| run_base(&base_vault));
     let (_, rep_t3b) = timed(|| run_base(&base_vault));
     let rep_t3 = rep_t3a.min(rep_t3b);
+    assert_eq!(rep_base, cold_base);
     assert!(
-        rep_t3 * 2 <= cold_t3,
-        "repeat bases {rep_t3:?} > cold/2 {cold_t3:?}"
+        rep_t3 * 4 <= cold_t3,
+        "repeat bases {rep_t3:?} > cold/4 {cold_t3:?}"
     );
 
-    // Freshness: external edit adds a backlink + task; delete removes both.
+    // query_tasks: cold vs best-of-two repeat. The first call routes
+    // through the parse cache (heading path per task line cached per
+    // stamp); the repeat must clear cold/4 and equal a fresh vault.
+    let qt_vault = Vault::open(root.path()).unwrap();
+    let (cold_qt, cold_t4) = timed(|| {
+        qt_vault
+            .query_tasks("not done", Some("2026-01-15"))
+            .unwrap()
+    });
+    let (rep_qt, rep_t4a) = timed(|| {
+        qt_vault
+            .query_tasks("not done", Some("2026-01-15"))
+            .unwrap()
+    });
+    let (_, rep_t4b) = timed(|| {
+        qt_vault
+            .query_tasks("not done", Some("2026-01-15"))
+            .unwrap()
+    });
+    let rep_t4 = rep_t4a.min(rep_t4b);
+    assert_eq!(cold_qt.tasks.len(), NOTES);
+    assert_eq!(
+        rep_qt
+            .tasks
+            .iter()
+            .map(|t| (t.path.clone(), t.task.line))
+            .collect::<Vec<_>>(),
+        cold_qt
+            .tasks
+            .iter()
+            .map(|t| (t.path.clone(), t.task.line))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        cold_qt.tasks.iter().all(|t| t.task.heading.is_some()),
+        "query_tasks headings missing on cold call"
+    );
+    assert!(
+        rep_t4 * 4 <= cold_t4,
+        "repeat query_tasks {rep_t4:?} > cold/4 {cold_t4:?}"
+    );
+    assert!(rep_t4 < std::time::Duration::from_secs(5));
+
+    // Freshness: external edit adds a backlink + task + query_task heading;
+    // delete removes both.
     let target = root.path().join("a/Note 0000.md");
     let mut f = fs::OpenOptions::new().append(true).open(&target).unwrap();
-    writeln!(f, "Another [[Hub]] link.\n- [ ] Fresh task zzfresh").unwrap();
+    writeln!(
+        f,
+        "Another [[Hub]] link.\n## Fresh heading zzfresh\n- [ ] Fresh task zzfresh #task"
+    )
+    .unwrap();
     drop(f);
     bump(&target);
     let after_edit = vault.backlinks("Hub.md", usize::MAX).unwrap();
@@ -163,9 +213,28 @@ fn repeat_calls_are_fast_and_fresh() {
     }
     assert!(seen_fresh, "external edit not seen by tasks");
 
+    let qt_after = vault.query_tasks("not done", Some("2026-01-15")).unwrap();
+    let fresh_hit = qt_after
+        .tasks
+        .iter()
+        .find(|t| t.task.text.contains("Fresh task zzfresh"));
+    assert!(fresh_hit.is_some(), "external edit not seen by query_tasks");
+    assert_eq!(
+        fresh_hit.unwrap().task.heading.as_deref(),
+        Some("Fresh heading zzfresh")
+    );
+
     fs::remove_file(&target).unwrap();
     let after_del = vault.backlinks("Hub.md", usize::MAX).unwrap();
     assert_eq!(after_del.len(), NOTES - 1, "delete not seen by backlinks");
+    let qt_deleted = vault.query_tasks("not done", Some("2026-01-15")).unwrap();
+    assert!(
+        !qt_deleted
+            .tasks
+            .iter()
+            .any(|t| t.task.text.contains("Fresh task zzfresh")),
+        "delete not seen by query_tasks"
+    );
 
     // Rename: old path gone, new path works, backlinks follow the renamed note.
     let renamed = root.path().join("a/Renamed 0002.md");
@@ -178,6 +247,21 @@ fn repeat_calls_are_fast_and_fresh() {
     assert!(
         !rb.iter().any(|b| b.path == "a/b/Note 0003.md"),
         "stale path after rename"
+    );
+    let qt_renamed = vault.query_tasks("not done", Some("2026-01-15")).unwrap();
+    assert!(
+        qt_renamed
+            .tasks
+            .iter()
+            .any(|t| t.path == "a/Renamed 0002.md"),
+        "rename not seen by query_tasks"
+    );
+    assert!(
+        !qt_renamed
+            .tasks
+            .iter()
+            .any(|t| t.path == "a/b/Note 0003.md"),
+        "stale path after rename in query_tasks"
     );
 
     // Equality vs a fresh (uncached) vault over the final tree.
@@ -199,4 +283,28 @@ fn repeat_calls_are_fast_and_fresh() {
         assert_eq!(x.task.text, y.task.text);
         assert_eq!(x.task.start_byte, y.task.start_byte);
     }
+
+    let qa = vault.query_tasks("not done", Some("2026-01-15")).unwrap();
+    let qb = fresh_vault
+        .query_tasks("not done", Some("2026-01-15"))
+        .unwrap();
+    assert_eq!(qa.tasks.len(), qb.tasks.len());
+    for (x, y) in qa.tasks.iter().zip(&qb.tasks) {
+        assert_eq!(x.path, y.path);
+        assert_eq!(x.revision, y.revision);
+        assert_eq!(x.task.text, y.task.text);
+        assert_eq!(x.task.heading, y.task.heading);
+    }
+
+    let ba = vault
+        .query_base(Some("All.base"), 0, 1_700_000_000_000, 0)
+        .unwrap();
+    let bb = fresh_vault
+        .query_base(Some("All.base"), 0, 1_700_000_000_000, 0)
+        .unwrap();
+    assert_eq!(
+        format!("{ba:?}"),
+        format!("{bb:?}"),
+        "cached bases != fresh bases"
+    );
 }
