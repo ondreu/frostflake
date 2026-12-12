@@ -2790,6 +2790,10 @@ export default function RichEditor(props: PreviewProps) {
       // renders a unit before the note's own units land, so an early miss
       // here would never retry.)
       if (root.current.querySelectorAll(".unit").length === 0) return;
+      // A stored draft may still be restoring (openDraft runs after the
+      // follow's sync): hold the jump until it settles, then retry on the
+      // version bump its adopt() produces (WEX-01/WEX-02 + anchor).
+      if (controller.hasUnsavedDraft()) return;
       jumped.current = anchor.nonce;
       if (anchor.heading || anchor.block) {
         onStatus(anchor.heading ? `The heading “${anchor.heading}” is not in this note.` : "That block is not in this note.");
