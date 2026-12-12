@@ -5,10 +5,11 @@ import { useIsMobile } from "./mobile";
 import { t } from "./i18n";
 import { useSettings } from "./settings";
 import {
-  FILTER_CHIPS, GLOBAL_FILTER, boardColumns, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
+  FILTER_CHIPS, GLOBAL_FILTER, boardColumns, composeTaskText, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
   editTask, listGroups, localDate, matrixQuadrants, openCount, taskKey, toggledStatus,
   type FilterChip,
 } from "./tasks-model";
+import { planTaskToggle } from "./units";
 
 // The Tasks view: every checkbox task of the vault as a list, a board, or an
 // Eisenhower matrix. The core finds the tasks and plans each edit as a byte
@@ -151,7 +152,6 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
       <input value={draft ?? ""} readOnly={!canWrite || draft === null || busy} onChange={(event) => setDraft(event.currentTarget.value)} />
     </label>
     <p className="instruction">{t("tasks.globalFilterHint", "Leave this empty to include every checkbox.")}</p>
-    {!host.queryTasks && <p className="planned-feature">{t("tasks.queriesPlanned", "Rendered task queries · Planned")}</p>}
     {canWrite && <button type="submit" className="secondary" disabled={draft === null || busy}>{t("tasks.saveFilter", "Save task filter")}</button>}
     {status && <p role="status">{status}</p>}
     <fieldset className="task-workspace-settings">
@@ -222,6 +222,8 @@ export function TaskQueryBlock({ host, source, refresh, open }: {
 }) {
   const [result, setResult] = useState<TasksQueryResult | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!host.queryTasks) return;
@@ -236,7 +238,45 @@ export function TaskQueryBlock({ host, source, refresh, open }: {
   }, [host, source, refresh, retry]);
 
   const label = t("tasks.query", "Task query");
-  if (!host.queryTasks) return <p className="planned-feature">{t("tasks.queriesPlanned", "Rendered task queries · Planned")}</p>;
+  if (!host.queryTasks) return <section className="task-query" aria-label={label}>
+    <p role="status">{t("tasks.queryUnavailable", "Task queries are not available in this app.")}</p>
+  </section>;
+
+  /** One byte of the source note, planned and written at the revision the query read. */
+  async function toggle(task: VaultTask) {
+    if (busy) return;
+    setBusy(taskKey(task));
+    setNotice("");
+    try {
+      const plan = await planTaskToggle(host, task);
+      if (plan.kind === "conflict") {
+        setNotice(t("tasks.queryConflict", "The note changed since the query was read. The query was refreshed; try again."));
+        setRetry((value) => value + 1);
+        return;
+      }
+      if (plan.kind === "missing") {
+        setNotice(t("tasks.queryMissing", "That checkbox is no longer in the note."));
+        setRetry((value) => value + 1);
+        return;
+      }
+      try {
+        await host.editNote({ path: task.path, revision: plan.revision, patches: [plan.patch] });
+      } catch (problem) {
+        if ((problem as { kind?: string } | null)?.kind === "conflict") {
+          setNotice(t("tasks.queryConflict", "The note changed since the query was read. The query was refreshed; try again."));
+          setRetry((value) => value + 1);
+          return;
+        }
+        throw problem;
+      }
+      setRetry((value) => value + 1);
+    } catch (problem) {
+      setNotice(errorMessage(problem));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const visible = (field: string) => result?.show?.includes(field) || !result?.hide?.includes(field);
   const groups = result?.groups ?? (result ? [{ key: "", tasks: result.tasks }] : []);
   function metadata(task: VaultTask) {
@@ -259,11 +299,12 @@ export function TaskQueryBlock({ host, source, refresh, open }: {
     </header>
     {error ? <p role="alert">{error}</p> : !result ? <p role="status">{t("tasks.queryLoading", "Loading tasks…")}</p>
       : result.tasks.length === 0 && <p>{t("tasks.queryEmpty", "No tasks match this query.")}</p>}
+    {notice && <p role="status">{notice}</p>}
     {groups.map(({ key, tasks }) => <div key={key}>
       {result?.groups && visible("group headings") && <h4>{key || t("tasks.queryNoGroup", "Unspecified")}</h4>}
       <ul className="tlist">
         {tasks.map((task) => <li className="task-query-row" key={taskKey(task)}>
-          <Check task={task} canWrite={false} />
+          <Check task={task} canWrite={!!host.editNote} busy={busy === taskKey(task)} onToggle={() => void toggle(task)} />
           <button type="button" className="ttl" onClick={() => open(task)}>{task.text}</button>
           {metadata(task).map(({ field, label: name, value }) => <span className="tprio" key={field}>{name} {value}</span>)}
           {visible("backlink") && <span className="tsrc">{noteName(task.path)}</span>}
@@ -463,11 +504,15 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   const phone = useIsMobile();
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
+  const [due, setDue] = useState("");
+  const [priority, setPriority] = useState("");
+  const [target, setTarget] = useState("");
   const [creationStatus, setCreationStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   function closeCreate() {
     setCreating(false);
+    setTitle(""); setDue(""); setPriority(""); setTarget("");
     requestAnimationFrame(() => trigger.current?.focus());
   }
   const createPanel = creating && host.addTask && <form className="task-create" aria-label={t("tasks.new", "Add task")} onKeyDown={(event) => {
@@ -477,15 +522,28 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
     if (!canWrite || !host.addTask || !title.trim() || saving) return;
     setSaving(true);
     setCreationStatus("");
-    void host.addTask(title.trim()).then(() => {
-      setTitle("");
+    void host.addTask(composeTaskText(title, due, priority), target.trim() || undefined).then((receipt) => {
       closeCreate();
-      setCreationStatus(t("tasks.added", "Task added to today’s daily note."));
+      setCreationStatus(target.trim()
+        ? t("tasks.addedTo", "Task added to {path}.", { path: receipt.path })
+        : t("tasks.added", "Task added to today’s daily note."));
       onCreated();
       void state.reload();
     }, (problem) => setCreationStatus(errorMessage(problem))).finally(() => setSaving(false));
   }}>
     <label>{t("tasks.newText", "Task text")}<input autoFocus value={title} required disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
+    <div className="task-create-fields">
+      <label>{t("tasks.newDue", "Due date")}<input type="date" value={due} disabled={saving} onChange={(event) => setDue(event.currentTarget.value)} /></label>
+      <label>{t("tasks.newPriority", "Priority")}<select value={priority} disabled={saving}
+        onChange={(event) => setPriority(event.currentTarget.value)}>
+        <option value="">{t("tasks.noPriority", "No priority")}</option>
+        {Object.entries(PRIORITY_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+      </select></label>
+      <label>{t("tasks.newTarget", "Note")}<input value={target} disabled={saving}
+        placeholder={t("tasks.newTargetHint", "Today's daily note")}
+        onChange={(event) => setTarget(event.currentTarget.value)} /></label>
+    </div>
+    <p className="instruction">{t("tasks.newHint", "Leave the note empty for today's daily note. Due dates and priority are written in Obsidian Tasks syntax.")}</p>
     <div className="actions">
       <button type="submit" disabled={!title.trim() || saving}>{t("tasks.new", "Add task")}</button>
       <button type="button" className="secondary" disabled={saving} onClick={closeCreate}>{t("common.cancel", "Cancel")}</button>
@@ -500,9 +558,8 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
       {tasks && (
         <TasksBoard key={settings.tasksView} tasks={tasks} today={state.today} canWrite={canWrite} selected={state.selected} pending={state.pending} filter={state.filter}
           toolPanel={createPanel}
-          actions={canWrite && (host.addTask ? <button ref={trigger} type="button" className="secondary" aria-expanded={creating}
-            onClick={() => { setCreating(!creating); setCreationStatus(""); }}><Icon name="plus" />{t("tasks.new", "Add task")}</button>
-            : <button type="button" className="secondary" disabled>{t("tasks.newPlanned", "Add task · Planned")}</button>)}
+          actions={canWrite && host.addTask ? <button ref={trigger} type="button" className="secondary" aria-expanded={creating}
+            onClick={() => { setCreating(!creating); setCreationStatus(""); }}><Icon name="plus" />{t("tasks.new", "Add task")}</button> : undefined}
           onSelect={state.select} onOpen={onOpen}
           onToggle={(task) => void state.setStatus(task, toggledStatus(task))} />
       )}

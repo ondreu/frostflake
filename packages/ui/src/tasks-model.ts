@@ -274,3 +274,24 @@ export async function editTask(
     throw error;
   }
 }
+
+const PRIORITY_EMOJI: Record<TaskPriority, string> = {
+  highest: "🔺", high: "⏫", medium: "🔼", low: "⏬", lowest: "🔽",
+};
+
+/**
+ * The one line the Add task form sends to the core, before the vault's global
+ * filter is appended. Due and priority use Obsidian Tasks' emoji syntax,
+ * which Frostflake's metadata parser reads back into the task fields.
+ */
+export function composeTaskText(title: string, due: string, priority: string): string {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  if (due && dayNumber(due) !== null && !words.some((word) => /^(📅|\[due::|\(due::)/.test(word))) {
+    words.push(`📅 ${due}`);
+  }
+  const emoji = priority && PRIORITY_EMOJI[priority as TaskPriority];
+  if (emoji) words.push(emoji);
+  return words.join(" ");
+}
+
+

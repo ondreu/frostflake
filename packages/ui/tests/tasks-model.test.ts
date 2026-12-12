@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   addDays, applyChip, boardColumns, compareTasks, dateLabel, daysFrom, findTask, groupOf, isUrgent,
   listGroups, localDate, matrixQuadrants, openCount, setTaskStatus, sortTasks, toggledStatus,
+  composeTaskText,
 } from "../src/tasks-model.ts";
 
 // Synthetic tasks; today is Wednesday 2026-12-09.
@@ -199,3 +200,11 @@ test("setTaskStatus writes nothing when the note changed since the list, or the 
   const failing = fakeHost({ editError: { kind: "failed", code: "read_only", message: "no" } });
   await assert.rejects(setTaskStatus(failing.host, item, "done", TODAY));
 });
+
+test("composeTaskText writes due and priority in Obsidian Tasks syntax", () => {
+  assert.equal(composeTaskText("Wire the review", "2026-12-20", "high"), "Wire the review 📅 2026-12-20 ⏫");
+  assert.equal(composeTaskText("  Wire   the review ", "", ""), "Wire the review");
+  assert.equal(composeTaskText("Wire the review", "not-a-date", "lowest"), "Wire the review 🔽");
+  assert.equal(composeTaskText("Pay 📅 2026-12-01", "2026-12-20", ""), "Pay 📅 2026-12-01");
+});
+

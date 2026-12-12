@@ -241,6 +241,10 @@
 .task-create { padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 .task-create label, .settings-task-filter label, .task-fields label { display: grid; gap: var(--space-2); min-width: 0; }
 .task-create input, .settings-task-filter input, .task-fields :is(input, select) { width: 100%; min-width: 0; }
+.task-create-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-3); min-width: 0; }
+.task-create-fields :is(input, select) { width: 100%; min-width: 0; }
+.task-create-fields label:last-child { grid-column: 1 / -1; }
+@media (max-width: 600px) { .task-create-fields { grid-template-columns: 1fr; } .task-create-fields label:last-child { grid-column: auto; } }
 .task-field-editor summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
 .task-workspace-settings { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: var(--space-3); border-color: var(--color-border); }
 .settings-task-filter .task-completed-setting { display: flex; align-items: center; min-height: var(--control-height); }
