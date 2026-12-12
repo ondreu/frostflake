@@ -1841,6 +1841,20 @@ impl Replica {
             {
                 wants.insert(base);
             }
+            // Rename bases (step 3 + B2): a tombstone head beside a
+            // content head collapses by merging over the deleted
+            // base's bytes; if compaction dropped them, refetch —
+            // otherwise this device shows both paths while a peer
+            // that kept the base collapses (divergent views).
+            for head in &heads {
+                if !self.versions[head].has_content() {
+                    for base in self.deleted_base(*head) {
+                        if !self.versions[&base].content_loaded() {
+                            wants.insert(base);
+                        }
+                    }
+                }
+            }
         }
         wants.into_iter().collect()
     }
