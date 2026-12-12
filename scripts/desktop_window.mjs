@@ -29,8 +29,9 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const TEMPLATE = "Templates/Person.md";
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
   "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
-// The empty-note step below opens this file, written into the vault before
-// the app starts (so it is listed) and removed again by the step itself.
+// The empty-note step below opens this file. It is written after the Bases
+// step (whose note count it would change) and the step refreshes the
+// explorer before opening it, then removes the file again.
 const EMPTY_DESKTOP = "Data/Empty desktop.md";
 const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
 const fixture = Object.fromEntries(Object.entries(
@@ -206,8 +207,7 @@ try {
     await mkdir(dirname(join(vault, path)), { recursive: true });
     await writeFile(join(vault, path), encode(text));
   }
-  await mkdir(join(vault, "Data"), { recursive: true });
-  await writeFile(join(vault, EMPTY_DESKTOP), encode(""));
+
   await mkdir(state, { mode: 0o700 });
   await chmod(state, 0o700);
   const wrapper = join(workspace, "pkm-desktop-test");
@@ -639,6 +639,8 @@ try {
   // focus: open through the switcher, wait only for the loaded status, type.
   {
     const EMPTY_NOTE = EMPTY_DESKTOP;
+    await mkdir(join(vault, "Data"), { recursive: true });
+    await writeFile(join(vault, EMPTY_NOTE), encode(""));
     await window.goTo(EMPTY_NOTE);
     await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
     const emptyField = await window.css(".preview .ProseMirror");

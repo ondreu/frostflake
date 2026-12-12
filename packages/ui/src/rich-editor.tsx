@@ -1215,7 +1215,37 @@ class NoteController {
       newEntries.push(p.entry);
     }
 
+    // Where the cursor was, in bytes, before the nodes change. Captured
+    // before the pending node below joins newNodes: on a note switch the
+    // old document's sizes must never be read against the new one.
+    const { state } = editor;
+    const sel = state.selection;
+    const oldIndex = sel.$from.depth >= 1 ? sel.$from.index(0) : -1;
+
+    // The trailing pending paragraph is part of THIS document, not a later
+    // insert. An empty (blank/BOM-only) note has no shown nodes, so it
+    // follows nothing; a note whose last shown unit is real content (a
+    // freshly created "# Title\n") follows that unit. Building it here
+    // means the first keystroke after opening already lands in a node that
+    // exists with the caret in it: there is no insert-then-focus window --
+    // and for the created note, no caret stranded in the heading -- to lose
+    // it in. Only a fresh load (a note switch) gets one: a sync that follows
+    // an outside change must not yank the caret to the end of the note.
+    const isFreshLoad = oldEntries.length === 0;
+    const oldChildCount = oldNodes.length;
+    const isEmptyDoc = isEmptyDocumentUnits(units);
+    if (this.env.canWrite && isFreshLoad && !newEntries.some((entry) => entry.kind === "pending")
+      && (isEmptyDoc || newNodes.length > 0)) {
+      const after = isEmptyDoc ? null : (newEntries[newEntries.length - 1]?.unit ?? null);
+      newNodes.push(editor.schema.nodes.textUnit.create(PENDING_ATTRS));
+      newEntries.push({ kind: "pending", unit: null, map: null, baseText: "", baseMarks: [], after });
+    }
+    this.entries = newEntries;
+
     // Replace only the changed middle, so later nodes keep their DOM.
+    // Computed here, against the final newNodes (pending included): the
+    // common prefix/suffix lengths must describe this document, or the
+    // replacement range walks off the end of it.
     const limit = Math.min(oldNodes.length, newNodes.length);
     let prefix = 0;
     while (prefix < limit && oldNodes[prefix].eq(newNodes[prefix])) prefix += 1;
@@ -1233,32 +1263,10 @@ class NoteController {
     const from = startOf(prefix);
     const to = startOf(oldNodes.length - suffix);
     const middle = newNodes.slice(prefix, newNodes.length - suffix);
-
-    // Where the cursor was, in bytes, before the nodes change.
-    const { state } = editor;
-    const sel = state.selection;
-    const oldIndex = sel.$from.depth >= 1 ? sel.$from.index(0) : -1;
     const replaced = oldIndex >= prefix && oldIndex < oldNodes.length - suffix;
     let byte = options.restoreByte;
     if (byte === undefined && replaced) byte = this.cursorByte(oldEntries[oldIndex], sel.$from.parentOffset, units);
 
-    // The trailing pending paragraph is part of THIS document, not a later
-    // insert. An empty (blank/BOM-only) note has no shown nodes, so it
-    // follows nothing; a note whose last shown unit is real content (a
-    // freshly created "# Title\n") follows that unit. Building it here
-    // means the first keystroke after opening already lands in a node that
-    // exists with the caret in it: there is no insert-then-focus window --
-    // and for the created note, no caret stranded in the heading -- to lose
-    // it in. Only a fresh load (a note switch) gets one: a sync that follows
-    // an outside change must not yank the caret to the end of the note.
-    const isFreshLoad = oldEntries.length === 0;
-    if (this.env.canWrite && isFreshLoad && !newEntries.some((entry) => entry.kind === "pending")
-      && (isEmptyDocumentUnits(units) || newNodes.length > 0)) {
-      const after = isEmptyDocumentUnits(units) ? null : (newEntries[newEntries.length - 1]?.unit ?? null);
-      newNodes.push(editor.schema.nodes.textUnit.create(PENDING_ATTRS));
-      newEntries.push({ kind: "pending", unit: null, map: null, baseText: "", baseMarks: [], after });
-    }
-    this.entries = newEntries;
     let tr = state.tr;
     if (from !== to || middle.length > 0) tr = tr.replaceWith(from, to, middle);
     const at = byte !== undefined ? positionAt(tr.doc, newEntries, byte, bytes) : null;
@@ -1278,7 +1286,15 @@ class NoteController {
     const pendingIndex = newEntries.findIndex((entry) => entry.kind === "pending");
     if (pendingIndex >= 0 && pendingIndex === newEntries.length - 1 && middle.length > 0
       && options.restoreByte === undefined && at === null && !this.editor.view.hasFocus()) {
-      tr = tr.setSelection(TextSelection.create(tr.doc, tr.doc.content.size - 1));
+      const lastPos = tr.doc.content.size - 1;
+      // The caret sits at the END of the last paragraph (its content end),
+      // never past it -- and never for a note switch, where the old
+      // document's sizes do not describe this one.
+      const lastNode = tr.doc.lastChild;
+      const lastSize = lastNode ? lastNode.nodeSize : 0;
+      if (lastPos >= 0 && lastSize >= 2 && tr.doc.childCount === newEntries.length) {
+        tr = tr.setSelection(TextSelection.create(tr.doc, lastPos));
+      }
     }
     if (tr.docChanged || tr.selectionSet) {
       editor.view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
