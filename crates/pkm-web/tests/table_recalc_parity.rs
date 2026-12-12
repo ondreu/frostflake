@@ -45,7 +45,8 @@ fn t3_sum_cells_recalculate_identically_across_hosts() {
     assert_eq!(desktop, wasm);
     let value: serde_json::Value = serde_json::from_str(&desktop).unwrap();
     let patches = value["patches"].as_array().unwrap();
-    assert_eq!(patches.len(), 2, "{value}");
+    assert_eq!(patches.len(), 3, "{value}");
     assert_eq!(patches[0]["replacement"], "6");
     assert_eq!(patches[1]["replacement"], "20");
+    assert_eq!(patches[2]["replacement"], "26 ");
 }
