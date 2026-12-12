@@ -1270,17 +1270,18 @@ impl Replica {
                                     .first()
                                     .and_then(|id| self.versions[id].content_bytes())
                                     .and_then(|b| std::str::from_utf8(&b).ok().map(str::to_owned));
-                                match pair_base {
-                                    Some(base) => match pkm_core::merge::merge3(
-                                        &base,
+                                let folded_value = match pair_base.clone() {
+                                    Some(ref base) => match pkm_core::merge::merge3(
+                                        base,
                                         &current,
                                         &candidate_text,
                                     ) {
                                         pkm_core::merge::Merge::Clean(merged) => merged,
-                                        pkm_core::merge::Merge::Conflict => current,
+                                        pkm_core::merge::Merge::Conflict => current.clone(),
                                     },
-                                    None => current,
-                                }
+                                    None => current.clone(),
+                                };
+                                folded_value
                             } else {
                                 current
                             }
@@ -1907,10 +1908,16 @@ impl Replica {
                 }
                 // Every nearest base, not just the single pick: a
                 // criss-cross virtual base needs all candidates (and
-                // their shared pair base) resident.
-                for base in self.merge_bases(&live) {
-                    keep.insert(base);
-                    for pair_base in self.merge_bases(&[base, base]) {
+                // their shared pair base) resident. The pair base of
+                // two candidates is the nearest common ancestor of
+                // the pair itself — merging a candidate with itself
+                // would only keep the candidate, so compute pairs.
+                let bases = self.merge_bases(&live);
+                for base in &bases {
+                    keep.insert(*base);
+                }
+                for pair in bases.windows(2) {
+                    for pair_base in self.merge_bases(pair) {
                         keep.insert(pair_base);
                     }
                 }
@@ -2069,13 +2076,27 @@ impl Replica {
                 .filter(|id| self.versions[id].has_content())
                 .collect();
             if live.len() >= 2 {
-                // Every nearest base (criss-cross: both candidates) —
-                // the virtual base needs all of them loaded, and the
-                // pair fold needs their shared base too.
-                for base in self.merge_bases(&live) {
-                    if self.versions[&base].has_content() && !self.versions[&base].content_loaded()
-                    {
-                        wants.insert(base);
+                // Every nearest base (criss-cross: both candidates) — the
+                // virtual base needs all of them loaded, and the pair
+                // fold needs their shared base too. The pair base is an
+                // ancestor of both candidates, not of the heads' nearest
+                // set, so it must be wanted explicitly: without its
+                // bytes the fold silently keeps the first candidate and
+                // this device diverges from a peer holding the root
+                // (mesh stress hunt, criss-cross repro).
+                let bases = self.merge_bases(&live);
+                for base in &bases {
+                    if self.versions[base].has_content() && !self.versions[base].content_loaded() {
+                        wants.insert(*base);
+                    }
+                }
+                for pair in bases.windows(2) {
+                    for base in self.merge_bases(pair) {
+                        if self.versions[&base].has_content()
+                            && !self.versions[&base].content_loaded()
+                        {
+                            wants.insert(base);
+                        }
                     }
                 }
                 if let Some(base) = self.merge_base(&live)
