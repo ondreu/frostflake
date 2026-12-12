@@ -2819,6 +2819,17 @@ async function renameDelete(kind, url) {
     assert.equal(await readText("Archive/Dotted linker.md"), "See [[Dotted v2.0]].\n",
       "inbound links use the exact new title");
     assert.ok(!(await storePaths()).includes("Archive/Dotted v1.0.md"), "the old path is gone");
+    // An explicit extension is still redundant, and a leading dot is refused
+    // rather than hiding the note in a hidden folder.
+    const dottedExt = await page.evaluate(async () => await window.pkmSpike.host.renameNote({
+      path: "Archive/Dotted v2.0.md", newTitle: "Dotted v3.0.md",
+    }));
+    assert.equal(dottedExt.path, "Archive/Dotted v3.0.md", "an explicit extension is not doubled");
+    const hiddenTitle = await page.evaluate(async () => {
+      try { await window.pkmSpike.host.renameNote({ path: "Archive/Dotted v3.0.md", newTitle: ".hidden" }); return null; }
+      catch (error) { return error.code ?? null; }
+    });
+    assert.equal(hiddenTitle, "invalid_title", "a hidden-file title is refused");
 
     // A changed source refuses the move before anything is written: plan
     // against a stale revision and confirm neither file moved.
