@@ -1,0 +1,364 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  OUTLINER_PAGE, addDays, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel, mergeDailyPage,
+  todayString, wordCount,
+} from "./daily-model";
+import { errorMessage, type DailyNoteEntry, type DailySettings, type NoteHost, type Snapshot } from "./host";
+import { Icon } from "./icons";
+import { Preview, type Anchor } from "./preview";
+import { Row, Toggle, useSettings } from "./settings";
+
+// The Daily view: one note per day. The editor shows one day with the note's
+// normal editor (`Preview`); the outliner lists every daily note in one
+// column, newest on top, each day editable in place. The host opens (and, when
+// missing, creates from the template in one write through the core) the
+// day's note; this file never builds a path.
+
+/** What the context panel shows about the open day. */
+export type DailyInfo = { day: string; path: string; created: boolean; words: number };
+
+/** The local day, refreshed when the window gets focus again or a minute passes (midnight rolls over). */
+export function useToday(): string {
+  const [today, setToday] = useState(() => todayString());
+  useEffect(() => {
+    const check = () => setToday(todayString());
+    const timer = window.setInterval(check, 60_000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
+  return today;
+}
+
+/** Whether the host can open and list daily notes. */
+export function hasDaily(host: NoteHost): boolean {
+  return typeof host.dailyNote === "function" && typeof host.listDailyNotes === "function";
+}
+
+type Callbacks = {
+  onStatus: (text: string) => void;
+  onRecovery: (id: string) => void;
+  openPath: (path: string, anchor?: Anchor) => void;
+  /** A daily note was created: the file list and the counts follow. */
+  onCreated: () => void;
+};
+
+function Problem({ message }: { message: string }) {
+  const { open } = useSettings();
+  return (
+    <div className="daily-problem" role="alert">
+      <p>{message}</p>
+      <button type="button" className="secondary" onClick={() => open("daily")}>Daily notes settings</button>
+    </div>
+  );
+}
+
+/** One day in the editor: opens (creating it when missing) and reads the day's note. */
+function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onRecovery, openPath, onCreated }: Callbacks & {
+  host: NoteHost; canWrite: boolean; day: string; settings: DailySettings; today: string;
+  onInfo: (info: DailyInfo | null) => void;
+}) {
+  const [note, setNote] = useState<Snapshot | null>(null);
+  const [created, setCreated] = useState(false);
+  const [error, setError] = useState("");
+  const key = dailySettingsKey(settings);
+  const latest = useRef({ onCreated, onInfo });
+  latest.current = { onCreated, onInfo };
+
+  useEffect(() => {
+    let live = true;
+    setNote(null);
+    setError("");
+    latest.current.onInfo(null);
+    void (async () => {
+      try {
+        const opened = await host.dailyNote!(day, settings);
+        const read = await host.readNote(opened.path);
+        if (!live) return;
+        setCreated(opened.created);
+        setNote(read);
+        if (opened.created) latest.current.onCreated();
+      } catch (problem) {
+        if (live) setError(dailyErrorMessage(problem));
+      }
+    })();
+    return () => { live = false; };
+    // `settings` is compared by value through its key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host, day, key]);
+
+  useEffect(() => {
+    if (note) latest.current.onInfo({ day, path: note.path, created, words: wordCount(note.source) });
+  }, [note, day, created]);
+
+  if (error) return <Problem message={error} />;
+  if (!note) return <p className="instruction" role="status">Opening {dayLabel(day)}…</p>;
+  return (
+    <article className="daily-editor" data-date={day} data-path={note.path}>
+      <header className="note-header" data-path={note.path}>
+        <p className="crumbs daily-kicker">{dayKicker(day, today)}</p>
+        <h1>{dayLabel(day)}</h1>
+      </header>
+      <Preview key={note.path} host={host} note={note} canWrite={canWrite}
+        onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
+    </article>
+  );
+}
+
+/** One day of the outliner: its date, and the note read when the section is drawn, editable in place. */
+function DaySection({ host, canWrite, entry, today, onStatus, onRecovery, openPath }: Omit<Callbacks, "onCreated"> & {
+  host: NoteHost; canWrite: boolean; entry: DailyNoteEntry; today: string;
+}) {
+  const [note, setNote] = useState<Snapshot | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    setNote(null);
+    setError("");
+    host.readNote(entry.path).then((read) => live && setNote(read), (problem) => live && setError(errorMessage(problem)));
+    return () => { live = false; };
+  }, [host, entry.path]);
+  return (
+    <section className="daily-day day-block" data-date={entry.date} data-path={entry.path} aria-label={dayLabel(entry.date)}>
+      <header className="day-head">
+        <h2 className="day-date">{dayLabel(entry.date)}</h2>
+        <span className="day-meta">{dayKicker(entry.date, today)}</span>
+      </header>
+      {error && <p className="instruction" role="alert">{error}</p>}
+      {!note && !error && <p className="instruction">Loading…</p>}
+      {note && (
+        <Preview key={note.path} host={host} note={note} canWrite={canWrite}
+          onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
+      )}
+    </section>
+  );
+}
+
+/** Every daily note in one column, newest first; today's note is made first so it is on top. */
+function Outliner({ host, canWrite, settings, today, onStatus, onRecovery, openPath, onCreated }: Callbacks & {
+  host: NoteHost; canWrite: boolean; settings: DailySettings; today: string;
+}) {
+  const [entries, setEntries] = useState<DailyNoteEntry[] | null>(null);
+  const [next, setNext] = useState<string | undefined>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const key = dailySettingsKey(settings);
+  const busy = useRef(false);
+  const latest = useRef({ onCreated, settings });
+  latest.current = { onCreated, settings };
+  const sentinel = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    busy.current = false;
+    setEntries(null);
+    setNext(undefined);
+    setLoading(false);
+    setError("");
+    void (async () => {
+      try {
+        const opened = await host.dailyNote!(today, latest.current.settings);
+        if (opened.created) latest.current.onCreated();
+        const page = await host.listDailyNotes!(undefined, OUTLINER_PAGE, latest.current.settings);
+        if (!live) return;
+        setEntries(mergeDailyPage([], page.notes));
+        setNext(page.next);
+      } catch (problem) {
+        if (live) setError(dailyErrorMessage(problem));
+      }
+    })();
+    return () => { live = false; };
+  }, [host, key, today, attempt]);
+
+  const more = useCallback(async () => {
+    if (!next || busy.current) return;
+    busy.current = true;
+    setLoading(true);
+    try {
+      const page = await host.listDailyNotes!(next, OUTLINER_PAGE, latest.current.settings);
+      setEntries((current) => mergeDailyPage(current ?? [], page.notes));
+      setNext(page.next);
+    } catch (problem) {
+      setError(dailyErrorMessage(problem));
+    } finally {
+      busy.current = false;
+      setLoading(false);
+    }
+  }, [host, next]);
+
+  // Scrolling the end of the list into view loads the next page; a new
+  // observer reports the state at once, so a short page chains on.
+  const count = entries?.length ?? 0;
+  useEffect(() => {
+    const target = sentinel.current;
+    if (!target || !next || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((seen) => {
+      if (seen.some((entry) => entry.isIntersecting)) void more();
+    }, { rootMargin: "160px" });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [more, next, count]);
+
+  if (error && !entries) {
+    return (
+      <div className="daily-problem" role="alert">
+        <p>{error}</p>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => setAttempt((value) => value + 1)}>Try again</button>
+        </div>
+      </div>
+    );
+  }
+  if (!entries) return <p className="instruction" role="status">Opening the daily notes…</p>;
+  return (
+    <div className="daily-outliner" aria-label="Daily notes">
+      {entries.map((entry) => (
+        <DaySection key={entry.path} host={host} canWrite={canWrite} entry={entry} today={today}
+          onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
+      ))}
+      {error && <p className="instruction" role="alert">{error}</p>}
+      {next && <div ref={sentinel} className="daily-sentinel" aria-hidden="true" />}
+      {next
+        ? <button type="button" className="secondary daily-more" disabled={loading} onClick={() => void more()}>
+          {loading ? "Loading…" : "Load more"}
+        </button>
+        : <p className="instruction daily-end">That is every daily note.</p>}
+    </div>
+  );
+}
+
+/**
+ * The Daily view: a header with the day, previous / Today / next, and the
+ * Editor / Outliner switch, then one day or the column of days. `day` is
+ * kept by the app so the sidebar and the phone dock open it on today.
+ */
+export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineStatus = false, ...callbacks }: Callbacks & {
+  host: NoteHost;
+  canWrite: boolean;
+  day: string;
+  onDay: (day: string) => void;
+  today: string;
+  onInfo: (info: DailyInfo | null) => void;
+  /** Show the save status in the view itself (the phone has no top bar for it). */
+  inlineStatus?: boolean;
+}) {
+  const { settings: app, update } = useSettings();
+  const settings = useMemo(() => dailySettings(app), [app]);
+  const [status, setStatus] = useState("");
+  const outliner = app.dailyOutliner;
+  const onStatus = useCallback((text: string) => { setStatus(text); callbacks.onStatus(text); },
+    // The parent's callback is stable (a state setter).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [callbacks.onStatus]);
+  const shown = { ...callbacks, onStatus };
+  const previous = addDays(day, -1);
+  const following = addDays(day, 1);
+
+  // The context card is for one day; the column has none.
+  useEffect(() => { if (outliner) onInfo(null); }, [outliner, onInfo]);
+
+  return (
+    <section className="daily-view" aria-label="Daily notes">
+      <header className="daily-top">
+        <div className="daily-title">
+          <span className="daily-mark" aria-hidden="true"><Icon name="calendar" /></span>
+          <div>
+            <h2>{outliner ? "Daily notes" : "Daily note"}</h2>
+            <p className="dsub">{outliner ? "Newest first" : dayLabel(day)}</p>
+          </div>
+        </div>
+        <span className="grow" />
+        {!outliner && (
+          <div className="daily-nav" role="group" aria-label="Day">
+            <button type="button" className="daily-prev" aria-label="Previous day" title="Previous day"
+              disabled={!previous} onClick={() => previous && onDay(previous)}><Icon name="chevron" /></button>
+            <button type="button" className="today-pill" aria-pressed={day === today} onClick={() => onDay(today)}>Today</button>
+            <button type="button" className="daily-next" aria-label="Next day" title="Next day"
+              disabled={!following} onClick={() => following && onDay(following)}><Icon name="chevron" /></button>
+          </div>
+        )}
+        <div className="daily-switch" role="group" aria-label="Daily view">
+          <button type="button" aria-pressed={!outliner} onClick={() => update({ dailyOutliner: false })}>Editor</button>
+          <button type="button" aria-pressed={outliner} onClick={() => update({ dailyOutliner: true })}>Outliner</button>
+        </div>
+      </header>
+      {inlineStatus && status && <p className="status daily-status" role="status">{status}</p>}
+      <div className="daily-body">
+        {outliner
+          ? <Outliner host={host} canWrite={canWrite} settings={settings} today={today} {...shown} />
+          : <DayEditor key={day} host={host} canWrite={canWrite} day={day} settings={settings} today={today}
+            onInfo={onInfo} {...shown} />}
+      </div>
+    </section>
+  );
+}
+
+/** The context panel's card for the open day: date, path, whether this open created it, and its words. */
+export function DailyCard({ info, today }: { info: DailyInfo; today: string }) {
+  return (
+    <section className="ctx-card" aria-label="Daily note">
+      <p className="ctx-kicker">Daily · {dayKicker(info.day, today)}</p>
+      <h3>{dayLabel(info.day)}</h3>
+      <p className="ctx-path">{info.path}</p>
+      <p className="ctx-meta">
+        <span>{info.created ? "Created now" : "Existing note"}</span>
+        <span>{info.words} words</span>
+      </p>
+    </section>
+  );
+}
+
+/**
+ * Settings → Daily notes: the folder, the file name format, a template, the
+ * outliner, and carry-over. The core checks the settings (`invalid_settings`);
+ * its message is shown under the fields as soon as they are not valid.
+ */
+export function DailySettingsSection({ host }: { host: NoteHost }) {
+  const { settings, update } = useSettings();
+  const [problem, setProblem] = useState("");
+  const core = dailySettings(settings);
+  const key = dailySettingsKey(core);
+
+  useEffect(() => {
+    let live = true;
+    const timer = window.setTimeout(() => {
+      host.listDailyNotes!(undefined, 1, core).then(
+        () => live && setProblem(""),
+        (error) => live && setProblem(dailyErrorMessage(error)),
+      );
+    }, 250);
+    return () => { live = false; window.clearTimeout(timer); };
+    // `core` is compared by value through its key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host, key]);
+
+  return (
+    <>
+      <Row title="Folder" hint="Where daily notes live. Leave it empty for the vault's top level.">
+        <input aria-label="Daily notes folder" value={settings.dailyFolder} placeholder="Daily"
+          onChange={(event) => update({ dailyFolder: event.currentTarget.value })} />
+      </Row>
+      <Row title="File name format" hint="YYYY, MM, DD, ddd, dddd, MMM, and MMMM; a / makes folders. The default is YYYY-MM-DD.">
+        <input aria-label="Daily note file name format" value={settings.dailyFormat} placeholder="YYYY-MM-DD"
+          onChange={(event) => update({ dailyFormat: event.currentTarget.value })} />
+      </Row>
+      <Row title="Template note" hint="A note in the vault whose text starts every new daily note. Empty: start with an empty note.">
+        <input aria-label="Daily note template" value={settings.dailyTemplate} placeholder="Templates/Daily.md"
+          onChange={(event) => update({ dailyTemplate: event.currentTarget.value })} />
+      </Row>
+      <Row title="Outliner" hint="Show every daily note in one column, newest on top, each day editable in place.">
+        <Toggle label="Outliner" on={settings.dailyOutliner} onChange={(dailyOutliner) => update({ dailyOutliner })} />
+      </Row>
+      <Row title="Carry over unfinished tasks" hint="When a new daily note is created, copy the last daily note's unfinished tasks into it.">
+        <Toggle label="Carry over unfinished tasks" on={settings.dailyCarryOver}
+          onChange={(dailyCarryOver) => update({ dailyCarryOver })} />
+      </Row>
+      {problem && <p className="daily-settings-problem" role="alert">{problem}</p>}
+    </>
+  );
+}

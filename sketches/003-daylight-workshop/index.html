@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Daylight Workshop — Rust PKM</title>
+<style>
+@font-face{font-family:Inter;src:url(../fonts/InterVariable.woff2) format("woff2");font-weight:100 900;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(../fonts/JetBrainsMono-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
+:root{
+  --bg:#EEF0F2; --panel:#F7F8F9; --paper:#FFFFFF;
+  --ink:#1B2026; --ink-2:#39424C; --muted:#68727D; --faint:#8D97A2;
+  --line:#DEE2E6; --line-2:#CDD3D9;
+  --accent:#1F5D4C; --accent-ink:#17453A; --accent-soft:#E4EFE9;
+  --chip-y:#F6EBCB; --chip-b:#E1EBF5; --chip-g:#E2EFE5; --chip-p:#F4E1E5;
+  --amber:#B07420; --amber-bg:#FBF3E2;
+  --font:Inter,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--font);font-size:13px;line-height:1.5;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+svg [fill="currentColor"]{fill:currentColor;stroke:none}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#C6CCD3;border:3px solid transparent;background-clip:content-box;border-radius:6px}
+::-webkit-scrollbar-track{background:transparent}
+
+.app{display:grid;grid-template-rows:46px 38px minmax(0,1fr) 28px;height:100vh}
+
+/* top bar */
+.topbar{display:flex;align-items:center;gap:10px;background:var(--paper);border-bottom:1px solid var(--line);padding:0 12px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:620;font-size:13px;color:var(--ink)}
+.brand .mark{width:22px;height:22px;border-radius:6px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:10px;font-weight:650;letter-spacing:.02em}
+.crumbs{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--faint);min-width:0}
+.crumbs a{color:var(--muted);text-decoration:none;padding:2px 4px;border-radius:4px}
+.crumbs a:hover{background:var(--bg);color:var(--ink)}
+.crumbs .cur{color:var(--ink);font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crumbs svg{color:var(--line-2);width:11px;height:11px}
+.crumbs .sep{color:var(--line-2);padding:0 1px}
+.topbar .grow{flex:1}
+.cmd{display:flex;align-items:center;gap:7px;width:280px;height:30px;padding:0 9px;border:1px solid var(--line-2);border-radius:6px;background:var(--panel);color:var(--faint);font-size:12px}
+.cmd:hover{border-color:#B9C1C9;background:#fff}
+.cmd kbd{margin-left:auto;font-family:var(--font);font-size:10px;border:1px solid var(--line-2);border-radius:3px;padding:0 4px;background:#fff}
+.top-right{display:flex;align-items:center;gap:10px;font-size:11.5px;color:var(--muted)}
+.sync{display:flex;align-items:center;gap:5px;color:#2E7D5B}
+.sync i{width:6px;height:6px;border-radius:50%;background:#3E9B6E}
+.avatar{width:22px;height:22px;border-radius:50%;background:#E8DCC8;color:#6B4F2A;font-size:10px;font-weight:650;display:grid;place-items:center}
+
+/* tab strip */
+.tabbar{display:flex;align-items:center;gap:4px;background:var(--panel);border-bottom:1px solid var(--line);padding:0 10px}
+.tab{display:flex;align-items:center;gap:6px;height:28px;padding:0 7px 0 9px;border-radius:5px 5px 0 0;font-size:12px;color:var(--muted);border:1px solid transparent;border-bottom:0;margin-top:6px;max-width:220px}
+.tab:hover{background:#fff;color:var(--ink-2)}
+.tab.active{background:var(--paper);border-color:var(--line);color:var(--ink);position:relative;top:1px;box-shadow:0 -1px 0 var(--paper) inset}
+.tab svg{color:var(--faint)}
+.tab .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tab .x{width:16px;height:16px;display:grid;place-items:center;border-radius:3px;color:var(--faint);opacity:0}
+.tab.active .x,.tab:hover .x{opacity:1}
+.tab .x:hover{background:var(--bg);color:var(--ink)}
+.tab-add{width:24px;height:24px;display:grid;place-items:center;border-radius:4px;color:var(--faint);margin-left:2px}
+.tab-add:hover{background:#fff;color:var(--ink)}
+.tabbar .grow{flex:1}
+.mini-btn{display:flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:4px;font-size:11.5px;color:var(--muted)}
+.mini-btn:hover{background:#fff;color:var(--ink)}
+
+/* body */
+.body{display:grid;grid-template-columns:236px minmax(0,1fr) 278px;min-height:0}
+.side{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-right:1px solid var(--line)}
+.seg{display:flex;gap:2px;margin:8px 8px 6px;padding:2px;background:#E9ECEF;border-radius:6px;flex:none}
+.seg button{flex:1;height:24px;border-radius:4px;font-size:11.5px;color:var(--muted);font-weight:550}
+.seg button.active{background:#fff;color:var(--ink);box-shadow:0 1px 1px rgba(27,32,38,.06)}
+.side-scroll{overflow:auto;flex:1;padding:0 6px 8px}
+.side-cap{font-size:9.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--faint);padding:9px 7px 4px;font-weight:600}
+.tr{display:flex;align-items:center;gap:6px;height:26px;padding:0 7px;border-radius:4px;font-size:12.5px;color:var(--ink-2);position:relative;white-space:nowrap}
+.tr:hover{background:#EBEEF1}
+.tr .caret{width:12px;height:12px;color:var(--faint)}
+.tr .ico{width:14px;height:14px;color:var(--faint)}
+.tr .count{margin-left:auto;font-size:10px;color:var(--faint);font-variant-numeric:tabular-nums}
+.tr.root{color:var(--ink);font-weight:550}
+.tr.active{background:var(--accent-soft);color:var(--accent-ink);font-weight:550}
+.tr.active:before{content:"";position:absolute;left:-6px;top:4px;bottom:4px;width:2px;border-radius:2px;background:var(--accent)}
+.tr.active .ico{color:var(--accent)}
+.tr.l1{padding-left:19px}
+.tr.l2{padding-left:33px}
+.profile{display:flex;align-items:center;gap:6px;padding:7px 10px;border-top:1px solid var(--line);font-size:10.5px;color:var(--faint);flex:none}
+.profile b{font-weight:550;color:var(--muted)}
+.profile button{margin-left:auto;color:var(--faint);width:18px;height:18px;display:grid;place-items:center;border-radius:3px}
+.profile button:hover{background:#EBEEF1;color:var(--ink)}
+.view-card{display:flex;align-items:center;gap:8px;padding:8px;margin:3px 2px;border:1px solid var(--line);border-radius:6px;background:#fff;font-size:12px;color:var(--ink-2)}
+.view-card:hover{border-color:var(--line-2)}
+.view-card .vico{width:22px;height:22px;border-radius:5px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent)}
+.view-card .meta{display:grid;line-height:1.25}
+.view-card .meta span{font-size:10px;color:var(--faint)}
+.view-card .count{margin-left:auto;font-size:10.5px;color:var(--faint)}
+
+/* editor */
+.main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
+.banner{display:flex;align-items:center;gap:8px;height:30px;padding:0 14px;background:var(--amber-bg);border-bottom:1px solid #EDDFC2;color:#7A5A1E;font-size:11.5px;flex:none}
+.banner svg{color:var(--amber)}
+.banner b{font-weight:600}
+.banner .grow{flex:1}
+.banner button{font-size:11px;font-weight:600;color:#6B4E15;padding:2px 7px;border:1px solid #E3CFA4;border-radius:4px;background:#fffaf0}
+.banner .dismiss{color:#9A7B44;padding:0 4px;background:none;border:0}
+.scroll{flex:1;overflow:auto;padding:20px 26px 60px}
+.sheet{max-width:700px;margin:0 auto;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:30px 40px 34px;box-shadow:0 1px 2px rgba(27,32,38,.03)}
+.doc-meta{display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--faint)}
+.type{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:3px;background:var(--accent-soft);color:var(--accent-ink);font-weight:600;font-size:10px;letter-spacing:.03em;text-transform:uppercase}
+.doc-meta .right{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--faint)}
+h1{font-size:28px;line-height:1.2;letter-spacing:-.02em;font-weight:640;margin:10px 0 10px}
+.chips{display:flex;gap:5px;margin-bottom:20px}
+.chip{font-size:10.5px;padding:2px 7px;border-radius:4px;color:#4A463C}
+.chip.y{background:var(--chip-y)} .chip.b{background:var(--chip-b)} .chip.g{background:var(--chip-g)} .chip.p{background:var(--chip-p)}
+.chip.plain{border:1px dashed var(--line-2);color:var(--faint)}
+p{font-size:15.5px;line-height:1.7;color:var(--ink-2);margin-bottom:14px}
+p.lede{font-size:16px;line-height:1.68;color:#2E3740}
+h2{font-size:17px;font-weight:630;margin:24px 0 8px}
+a.entity{color:var(--accent-ink);text-decoration:none;border-bottom:1px solid rgba(31,93,76,.28)}
+a.entity:hover{border-bottom-color:var(--accent)}
+mark{background:#F6E9A8;padding:0 1px;border-radius:2px}
+.cite{display:inline-flex;align-items:center;gap:3px;font-family:var(--mono);font-size:9.5px;color:#6B6558;background:#F4F2EC;border:1px solid var(--line);border-radius:3px;padding:1px 4px;white-space:nowrap}
+blockquote{margin:18px 0;padding:2px 0 2px 14px;border-left:2px solid var(--accent);font-size:15.5px;line-height:1.62;color:var(--ink)}
+.tasks{list-style:none;display:grid;gap:6px;margin:2px 0 16px}
+.tasks li{display:flex;gap:9px;font-size:14.5px;color:var(--ink-2)}
+.box{width:14px;height:14px;border:1.5px solid #B9C0C7;border-radius:3px;margin-top:3px;flex:none;background:#fff}
+.box.done{background:var(--accent);border-color:var(--accent);position:relative}
+.box.done:after{content:"";position:absolute;left:3.4px;top:.6px;width:4px;height:8px;border:solid #fff;border-width:0 1.6px 1.6px 0;transform:rotate(42deg)}
+.related{margin-top:26px;padding-top:14px;border-top:1px solid var(--line);display:grid;gap:4px}
+.rel-cap{font-size:9.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--faint);font-weight:600;margin-bottom:4px}
+.rel{display:flex;align-items:center;gap:7px;padding:5px 6px;margin:0 -6px;border-radius:4px;font-size:12px;color:var(--ink-2);text-decoration:none}
+.rel:hover{background:var(--panel)}
+.rel svg{color:var(--faint)}
+.rel .where{margin-left:auto;font-size:10px;color:var(--faint)}
+
+/* inspector */
+.ins{display:flex;flex-direction:column;min-height:0;background:var(--panel);border-left:1px solid var(--line)}
+.ins-tabs{display:flex;height:34px;border-bottom:1px solid var(--line);flex:none;padding:0 6px;gap:2px;align-items:flex-end}
+.ins-tabs button{height:30px;padding:0 9px;font-size:11.5px;color:var(--muted);border-bottom:2px solid transparent}
+.ins-tabs button.active{color:var(--ink);border-bottom-color:var(--accent);font-weight:550}
+.ins-scroll{overflow:auto;flex:1}
+.pane{display:none}
+.pane.active{display:block}
+.sec{padding:13px 14px;border-bottom:1px solid var(--line)}
+.sec h4{font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:6px}
+.sec h4 .grow{flex:1}
+.sec h4 .num{color:var(--faint);font-weight:400;letter-spacing:0}
+.kv{display:grid;grid-template-columns:66px 1fr;gap:6px 10px;font-size:11.5px}
+.kv dt{color:var(--faint)}
+.kv dd{margin:0;color:var(--ink-2);text-align:right;overflow-wrap:anywhere}
+.kv dd.mono{font-family:var(--mono);font-size:9.5px;color:#6B7480}
+.lrow{display:flex;align-items:center;gap:7px;padding:4px 6px;margin:0 -6px;border-radius:4px;font-size:11.5px;color:var(--ink-2);text-decoration:none}
+.lrow:hover{background:#EBEEF1}
+.lrow svg{color:var(--faint)}
+.lrow .w{margin-left:auto;font-size:10px;color:var(--faint)}
+.timeline{list-style:none;margin-left:2px}
+.timeline li{position:relative;padding:0 0 12px 14px;font-size:11.5px;color:var(--ink-2)}
+.timeline li:before{content:"";position:absolute;left:0;top:4px;width:6px;height:6px;border-radius:50%;background:#fff;border:1.5px solid #B7BFC7}
+.timeline li.now:before{border-color:var(--accent);background:var(--accent)}
+.timeline li:after{content:"";position:absolute;left:2.5px;top:10px;bottom:0;width:1px;background:var(--line-2)}
+.timeline li:last-child{padding-bottom:0}
+.timeline li:last-child:after{display:none}
+.timeline b{font-weight:550;color:var(--ink)}
+.timeline span{display:block;font-size:10px;color:var(--faint)}
+.agent{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--line);border-radius:5px;background:#fff;margin-bottom:6px}
+.agent .dot{width:6px;height:6px;border-radius:50%;background:#3E9B6E;flex:none}
+.agent .who{flex:1;min-width:0}
+.agent .who b{display:block;font-size:11.5px;font-weight:600}
+.agent .who span{display:block;font-size:10px;color:var(--faint)}
+.agent .scope{font-family:var(--mono);font-size:8.5px;color:var(--muted);border:1px solid var(--line);border-radius:3px;padding:1px 4px}
+.ghost{width:100%;height:25px;border:1px solid var(--line-2);border-radius:4px;font-size:11px;color:var(--ink-2);background:#fff}
+.ghost:hover{border-color:var(--accent);color:var(--accent-ink)}
+.toc{display:grid;gap:2px}
+.toc a{font-size:11.5px;color:var(--ink-2);text-decoration:none;padding:3px 6px;border-radius:3px}
+.toc a:hover{background:#EBEEF1}
+.toc a.sub{padding-left:16px;color:var(--muted)}
+
+/* status */
+.status{display:flex;align-items:center;gap:12px;background:var(--panel);border-top:1px solid var(--line);padding:0 12px;font-size:10.5px;color:var(--faint);font-family:var(--mono)}
+.status .ok{display:flex;align-items:center;gap:5px;color:#2E7D5B;font-family:var(--font)}
+.status .ok i{width:6px;height:6px;border-radius:50%;background:#3E9B6E;display:inline-block}
+.status .grow{flex:1}
+.status .path{color:#7A848F}
+
+/* palette */
+.scrim{position:fixed;inset:0;background:rgba(27,32,38,.14);display:none;z-index:40}
+.scrim.open{display:block}
+.palette{position:fixed;left:50%;top:15vh;transform:translateX(-50%);width:580px;max-width:calc(100vw - 40px);background:#fff;border:1px solid var(--line-2);border-radius:10px;box-shadow:0 24px 60px rgba(27,32,38,.16);z-index:41;display:none;overflow:hidden}
+.palette.open{display:block}
+.palette .input{display:flex;align-items:center;gap:9px;height:44px;padding:0 13px;border-bottom:1px solid var(--line)}
+.palette .input input{flex:1;border:0;outline:0;font:inherit;font-size:13.5px;background:transparent}
+.palette .input svg{color:var(--faint)}
+.palette ul{list-style:none;padding:5px;max-height:300px;overflow:auto}
+.palette li{display:flex;align-items:center;gap:9px;height:34px;padding:0 9px;border-radius:5px;font-size:12.5px;color:var(--ink-2)}
+.palette li.active{background:var(--accent-soft);color:var(--accent-ink)}
+.palette li svg{color:var(--faint)}
+.palette li .hint{margin-left:auto;font-family:var(--mono);font-size:9.5px;color:var(--faint)}
+.palette .foot{display:flex;gap:14px;padding:7px 13px;border-top:1px solid var(--line);font-size:10px;color:var(--faint)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-note" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.4 1.4"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.4-1.4"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-quote" viewBox="0 0 24 24"><path d="M6 17c-2 0-3-1.3-3-3.2C3 10.4 5 7.4 8.4 6l.8 1.6C7 8.6 6 10.2 6 11.7c1.3 0 2.4 1 2.4 2.5S7.4 17 6 17Zm9 0c-2 0-3-1.3-3-3.2 0-3.4 2-6.4 5.4-7.8l.8 1.6C16 8.6 15 10.2 15 11.7c1.3 0 2.4 1 2.4 2.5S16.4 17 15 17Z" fill="currentColor"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.8 2.8M14.9 14.9l2.8 2.8M17.7 6.3l-2.8 2.8M9.1 14.9l-2.8 2.8"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.7 5.7 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3 1.2-6.2L3 9.5l6.3-.8L12 3Z"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-files" viewBox="0 0 24 24"><path d="M8 3h6l4 4v11H8z"/><path d="M14 3v4h4"/><path d="M5 7v14h11"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-views" viewBox="0 0 24 24"><rect x="4" y="5" width="7" height="6" rx="1"/><rect x="13" y="5" width="7" height="6" rx="1"/><rect x="4" y="13" width="16" height="6" rx="1"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M4.5 7.5l2 1.2M17.5 15.3l2 1.2M4.5 16.5l2-1.2M17.5 8.7l2-1.2"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-arrow-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-arrow-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+</defs></svg>
+
+<div class="app">
+  <div class="topbar">
+    <span class="brand"><span class="mark">FN</span>Field notes</span>
+    <div class="crumbs">
+      <span class="sep">/</span>
+      <a href="#">Research</a>
+      <span class="sep">/</span>
+      <span class="cur">Grid stability</span>
+    </div>
+    <div class="grow"></div>
+    <button class="cmd" id="open-palette"><svg width="13" height="13"><use href="#i-search"/></svg>Search or run a command…<kbd>⌘K</kbd></button>
+    <div class="top-right">
+      <span class="sync"><i></i>Synced</span>
+      <span>2 agents</span>
+      <span class="avatar">O</span>
+    </div>
+  </div>
+
+  <div class="tabbar">
+    <div class="tab active"><svg width="12" height="12"><use href="#i-note"/></svg><span class="name">Grid stability</span><button class="x"><svg width="10" height="10"><use href="#i-x"/></svg></button></div>
+    <div class="tab"><svg width="12" height="12"><use href="#i-sun"/></svg><span class="name">Daily · Dec 6</span></div>
+    <div class="tab"><svg width="12" height="12"><use href="#i-note"/></svg><span class="name">Switchboard handbook</span></div>
+    <button class="tab-add"><svg width="12" height="12"><use href="#i-plus"/></svg></button>
+    <div class="grow"></div>
+    <button class="mini-btn"><svg width="13" height="13"><use href="#i-spark"/></svg>Ask Hermes</button>
+    <button class="mini-btn" style="padding:0 5px"><svg width="14" height="14"><use href="#i-dots"/></svg></button>
+  </div>
+
+  <div class="body">
+    <aside class="side">
+      <div class="seg" id="side-seg">
+        <button class="active" data-pane="files">Files</button>
+        <button data-pane="views">Views</button>
+      </div>
+      <div class="side-scroll" id="pane-files">
+        <div class="side-cap">Vault</div>
+        <div class="tr root"><svg class="caret"><use href="#i-chev"/></svg><svg class="ico"><use href="#i-folder"/></svg>Research<span class="count">4</span></div>
+        <div class="tr l1 active"><svg class="ico"><use href="#i-note"/></svg>Grid stability</div>
+        <div class="tr l1"><svg class="ico"><use href="#i-note"/></svg>Café sources</div>
+        <div class="tr l1"><svg class="ico"><use href="#i-note"/></svg>Survey sources</div>
+        <div class="tr l1"><svg class="ico"><use href="#i-note"/></svg>Reserve market notes</div>
+        <div class="tr root"><svg class="caret"><use href="#i-chev"/></svg><svg class="ico"><use href="#i-folder"/></svg>Daily<span class="count">31</span></div>
+        <div class="tr root"><svg class="caret"><use href="#i-chev"/></svg><svg class="ico"><use href="#i-folder"/></svg>Projects<span class="count">6</span></div>
+        <div class="tr root"><svg class="caret"><use href="#i-chev"/></svg><svg class="ico"><use href="#i-folder"/></svg>Notes<span class="count">128</span></div>
+        <div class="side-cap">Pinned</div>
+        <div class="tr"><svg class="ico"><use href="#i-star"/></svg>Daily · Dec 6</div>
+        <div class="tr"><svg class="ico"><use href="#i-clock"/></svg>Recent changes</div>
+      </div>
+      <div class="side-scroll" id="pane-views" style="display:none">
+        <div class="side-cap">Saved views</div>
+        <div class="view-card"><span class="vico"><svg width="12" height="12"><use href="#i-list"/></svg></span><div class="meta"><b>Open tasks</b><span>checkbox unchecked</span></div><span class="count">7</span></div>
+        <div class="view-card"><span class="vico"><svg width="12" height="12"><use href="#i-clock"/></svg></span><div class="meta"><b>Edited this week</b><span>updated ≥ Dec 1</span></div><span class="count">18</span></div>
+        <div class="view-card"><span class="vico"><svg width="12" height="12"><use href="#i-spark"/></svg></span><div class="meta"><b>Agent inbox</b><span>changed via MCP</span></div><span class="count">3</span></div>
+        <div class="view-card"><span class="vico"><svg width="12" height="12"><use href="#i-note"/></svg></span><div class="meta"><b>Orphans</b><span>no incoming links</span></div><span class="count">12</span></div>
+        <button class="ghost" style="margin:8px 2px 0;width:calc(100% - 4px)">New view…</button>
+      </div>
+      <div class="profile"><svg width="12" height="12"><use href="#i-gear"/></svg><span>Profile: <b>Folders</b> + views</span><button title="Change profile"><svg width="12" height="12"><use href="#i-gear"/></svg></button></div>
+    </aside>
+
+    <main class="main">
+      <div class="banner">
+        <svg width="13" height="13"><use href="#i-spark"/></svg>
+        <span><b>Hermes</b> changed this note 4 min ago — 2 edits, no conflicts.</span>
+        <div class="grow"></div>
+        <button>Review</button>
+        <button class="dismiss"><svg width="12" height="12"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="scroll">
+        <article class="sheet">
+          <div class="doc-meta">
+            <span class="type"><svg width="10" height="10"><use href="#i-note"/></svg>Note</span>
+            <span>research · 412 words</span>
+            <span class="right">rev r7f3a2c · saved 14:32</span>
+          </div>
+          <h1>Grid stability under a high PV share</h1>
+          <div class="chips"><span class="chip y">energy</span><span class="chip b">grid</span><span class="chip plain">+ tag</span></div>
+
+          <p class="lede">Solar covers most of the midday load now, but the evening ramp is getting steeper every year. The question is not whether the grid stays stable — it is what it costs to keep it stable when inverters replace spinning mass.</p>
+
+          <p>Notes from the <a class="entity" href="#">Café sources</a> conversation, extended with the 2025 fault-ride-through data. <mark>Inertia is no longer a by-product of generation; it has to be bought.</mark> That changes who pays for frequency control.</p>
+
+          <blockquote>“A grid with 60 % inverter-based generation behaves like a 1990s grid only if someone pays for the difference.”</blockquote>
+
+          <p>The cheapest lever is still demand response, but the real constraint is the 10-minute reserve market. See <span class="cite"><svg width="8" height="8"><use href="#i-quote"/></svg>Kundur 1994 · §12.3</span> and <span class="cite"><svg width="8" height="8"><use href="#i-quote"/></svg>ENTSO-E 2024 · p. 31</span> for the ramp numbers.</p>
+
+          <h2>Open questions</h2>
+          <ul class="tasks">
+            <li><span class="box done"></span><span>Pull the 2025 fault-ride-through table into the vault</span></li>
+            <li><span class="box"></span><span>Compare reserve prices with the 2019 baseline</span></li>
+            <li><span class="box"></span><span>Ask Hermes to find the ENTSO-E methodology note</span></li>
+          </ul>
+
+          <div class="related">
+            <div class="rel-cap">Linked from · 3</div>
+            <a class="rel" href="#"><svg width="12" height="12"><use href="#i-note"/></svg>Switchboard handbook<span class="where">Projects</span></a>
+            <a class="rel" href="#"><svg width="12" height="12"><use href="#i-note"/></svg>Daily · Dec 4<span class="where">Daily</span></a>
+            <a class="rel" href="#"><svg width="12" height="12"><use href="#i-note"/></svg>Reserve market notes<span class="where">Research</span></a>
+          </div>
+        </article>
+      </div>
+    </main>
+
+    <aside class="ins">
+      <div class="ins-tabs" id="ins-tabs">
+        <button class="active" data-pane="links">Links</button>
+        <button data-pane="history">History</button>
+        <button data-pane="agent">Agent</button>
+      </div>
+      <div class="ins-scroll">
+        <div class="pane active" id="pane-links">
+          <section class="sec">
+            <h4>Document</h4>
+            <dl class="kv">
+              <dt>Path</dt><dd class="mono">Research/Grid stability.md</dd>
+              <dt>Revision</dt><dd class="mono">r7f3a2c</dd>
+              <dt>Created</dt><dd>Nov 28</dd>
+              <dt>Updated</dt><dd>Today 14:32</dd>
+            </dl>
+          </section>
+          <section class="sec">
+            <h4>Backlinks <span class="grow"></span><span class="num">3</span></h4>
+            <a class="lrow" href="#"><svg width="12" height="12"><use href="#i-note"/></svg>Switchboard handbook<span class="w">Projects</span></a>
+            <a class="lrow" href="#"><svg width="12" height="12"><use href="#i-note"/></svg>Daily · Dec 4<span class="w">Daily</span></a>
+            <a class="lrow" href="#"><svg width="12" height="12"><use href="#i-note"/></svg>Reserve market notes<span class="w">Research</span></a>
+          </section>
+          <section class="sec">
+            <h4>Outline</h4>
+            <div class="toc">
+              <a href="#">Grid stability under a high PV share</a>
+              <a class="sub" href="#">Open questions</a>
+              <a class="sub" href="#">Linked from</a>
+            </div>
+          </section>
+        </div>
+
+        <div class="pane" id="pane-history">
+          <section class="sec">
+            <h4>Revisions <span class="grow"></span><span class="num">12</span></h4>
+            <ol class="timeline">
+              <li class="now"><b>Saved r7f3a2c</b><span>Today 14:32 · desktop · +38 −6 words</span></li>
+              <li><b>Hermes appended a task</b><span>Today 14:28 · MCP · scope Research/</span></li>
+              <li><b>Synced to NAS</b><span>Today 14:28 · 1 device</span></li>
+              <li><b>Created from Café sources</b><span>Nov 28 · desktop</span></li>
+            </ol>
+            <div style="display:flex;gap:6px;margin-top:10px">
+              <button class="ghost" style="flex:1">Compare</button>
+              <button class="ghost" style="flex:1">Restore</button>
+            </div>
+          </section>
+        </div>
+
+        <div class="pane" id="pane-agent">
+          <section class="sec">
+            <h4>Connected clients</h4>
+            <div class="agent"><i class="dot"></i><div class="who"><b>Hermes</b><span>read/write · Research/, Daily/</span></div><span class="scope">2 writes</span></div>
+            <div class="agent"><i class="dot" style="background:#4E9BFF"></i><div class="who"><b>Desktop</b><span>local editor · full access</span></div><span class="scope">idle</span></div>
+            <button class="ghost" style="margin-top:6px">Review agent changes</button>
+          </section>
+          <section class="sec">
+            <h4>Last agent run</h4>
+            <div style="font-size:11.5px;color:var(--ink-2);line-height:1.5">Added the ENTSO-E citation, one task, and updated the backlink from <b>Switchboard handbook</b>. No conflicts.</div>
+            <button class="ghost" style="margin-top:8px">Open audit log</button>
+          </section>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="status">
+    <span class="ok"><i></i>Index ready · 1,284 notes · hybrid</span>
+    <span class="grow"></span>
+    <span class="path">Research/Grid stability.md</span>
+    <span>rev r7f3a2c</span>
+    <span>v0.1.0</span>
+    <span>2 agents</span>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<div class="palette" id="palette">
+  <div class="input">
+    <svg width="15" height="15"><use href="#i-search"/></svg>
+    <input id="q" placeholder="Search notes, tags, commands…" autocomplete="off">
+    <span style="font-size:10px;color:#8D97A2;border:1px solid #CDD3D9;border-radius:3px;padding:1px 4px">esc</span>
+  </div>
+  <ul id="results">
+    <li class="active"><svg width="13" height="13"><use href="#i-note"/></svg>Grid stability under a high PV share<span class="hint">note</span></li>
+    <li><svg width="13" height="13"><use href="#i-note"/></svg>Café sources<span class="hint">note</span></li>
+    <li><svg width="13" height="13"><use href="#i-note"/></svg>Switchboard handbook<span class="hint">project</span></li>
+    <li><svg width="13" height="13"><use href="#i-spark"/></svg>Ask Hermes about this note<span class="hint">⌘⏎</span></li>
+    <li><svg width="13" height="13"><use href="#i-star"/></svg>Star this note<span class="hint">⌘S</span></li>
+    <li><svg width="13" height="13"><use href="#i-views"/></svg>Switch to saved views<span class="hint">view</span></li>
+  </ul>
+  <div class="foot"><span>↑↓ navigate</span><span>⏎ open</span><span>⌘K toggle</span></div>
+</div>
+
+<script>
+const seg=document.getElementById('side-seg'),paneFiles=document.getElementById('pane-files'),paneViews=document.getElementById('pane-views');
+seg.addEventListener('click',(e)=>{const b=e.target.closest('button');if(!b)return;[...seg.children].forEach(x=>x.classList.toggle('active',x===b));const v=b.dataset.pane==='views';paneFiles.style.display=v?'none':'';paneViews.style.display=v?'':'none'});
+const insTabs=document.getElementById('ins-tabs');
+insTabs.addEventListener('click',(e)=>{const b=e.target.closest('button');if(!b)return;[...insTabs.children].forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('.ins .pane').forEach(p=>p.classList.toggle('active',p.id==='pane-'+b.dataset.pane))});
+const palette=document.getElementById('palette'),scrim=document.getElementById('scrim'),q=document.getElementById('q'),results=document.getElementById('results');
+const toggle=(open)=>{palette.classList.toggle('open',open);scrim.classList.toggle('open',open);if(open)setTimeout(()=>q.focus(),0)};
+document.getElementById('open-palette').addEventListener('click',()=>toggle(true));
+scrim.addEventListener('click',()=>toggle(false));
+addEventListener('keydown',(e)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();toggle(!palette.classList.contains('open'))}if(e.key==='Escape')toggle(false)});
+q.addEventListener('input',()=>{const t=q.value.toLowerCase();[...results.children].forEach(li=>li.style.display=li.textContent.toLowerCase().includes(t)?'':'none')});
+[...document.querySelectorAll('.tab .x')].forEach(x=>x.addEventListener('click',(e)=>{e.stopPropagation();x.closest('.tab').remove()}));
+document.querySelector('.banner .dismiss').addEventListener('click',()=>document.querySelector('.banner').remove());
+</script>
+</body>
+</html>

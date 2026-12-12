@@ -1,0 +1,575 @@
+{
+  "schema": 2,
+  "description": "Second English development set for retrieval tuning. It was the held-out set (commit 85f6a3d) until its single held-out run on December 5; it is tuning data now. Converted to fixture schema 2 with frontmatter dates and archive status.",
+  "notes": {
+    "Lab/Freezers.md": "---\nupdated: 2026-11-20\n---\n# Freezer log\n\nFreezer FRZ-0082-B in room 214 holds the enzyme stocks at minus 80 degrees Celsius.\nFreezer FRZ-0091-A in room 216 holds plasmid preps and is set to minus 20 degrees Celsius.\nIf the FRZ-0082-B alarm sounds, move the enzyme boxes to the backup unit in room 118 within 30 minutes.\nThe backup unit in room 118 is not suitable for antibodies because it cycles through defrost every night.\n",
+    "Lab/Centrifuge.md": "---\nupdated: 2026-03-14\n---\n# Centrifuge rules\n\nBalance every rotor by mass, not by volume, before starting a run.\nThe large floor centrifuge requires a booking at least one day ahead; the bench centrifuges never need a booking.\nRotor JA-25.50 was retired on 2026-03-14 after a crack was found during the annual inspection.\nSpin speeds above 20,000 g are allowed only with the sealed aerosol lids.\n",
+    "Lab/Reagents.md": "---\nupdated: 2026-09-30\n---\n# Reagent ordering\n\nOrder antibodies through ticket queue LAB-ORD; ordinary buffers can be bought on the department card.\nOrders above 2,500 euros need approval from Dr. Okafor before the purchase request is sent.\nEthanol is delivered every second Tuesday and stored in the flammables cabinet next to the fume hood.\nNever store ethanol in the cold room, even for a short time.\n",
+    "Lab/Safety.md": "---\nupdated: 2026-10-20\n---\n# Lab safety\n\nEye wash stations are flushed weekly by whoever closes the lab on Friday.\nSpills of less than 50 ml of buffer can be wiped up; anything larger needs the spill kit and an incident report.\nLone working after 20:00 is not allowed in rooms 214 and 216.\nVisitors must wear lab coats but do not need safety training if they stay in the write-up area.\n",
+    "Facilities/Heating.md": "---\nupdated: 2026-11-02\n---\n# Heating\n\nThe building heating switches to night mode at 22:00 and back to day mode at 06:30.\nTicket INC-20417 tracks the cold radiator in meeting room B; the valve was replaced on 2026-11-02.\nTicket INC-20471 tracks a noisy pump in the basement plant room and is still open.\n",
+    "Facilities/Access.md": "---\nupdated: 2026-09-15\n---\n# Building access\n\nKey cards stop working at midnight on the last day of a contract unless the host extends them.\nThe loading dock door opens with a key card between 07:00 and 18:00 on weekdays only.\nWeekend access requires a request to the facilities desk by Thursday noon.\n",
+    "Facilities/Printing.md": "---\nupdated: 2026-06-01\n---\n# Printing\n\nThe poster printer in room 005 accepts PDF files up to A0 and needs 24 hours notice.\nColor laser printing is charged to the project code; black and white is free.\n",
+    "Facilities/Parking.md": "---\nupdated: 2026-09-01\n---\n# Parking\n\nBicycle cages behind the north entrance are opened with the same key card as the building.\nCar parking permits are renewed every September through the staff portal.\n",
+    "Projects/Soil microbiome.md": "---\nupdated: 2026-11-18\n---\n# Soil microbiome project\n\nSampling at the river meadow site happens on the first Monday of each month.\nSamples are frozen within two hours of collection and logged with the site code RM plus the date.\nThe sequencing run for batch RM-2026-09 was delayed because the library prep failed quality control.\nBatch RM-2026-10 passed quality control and was sent to the sequencing core on 2026-11-18.\n",
+    "Projects/Soil microbiome archive.md": "---\nupdated: 2026-11-05\nstatus: archived\n---\n# Soil microbiome archive\n\nSampling at the river meadow site happens on the first Monday of each month.\nDraft schedule: batch RM-2026-10 was planned to ship to the sequencing core on 2026-11-11.\n",
+    "Projects/Pollinator survey.md": "---\nupdated: 2026-07-10\n---\n# Pollinator survey\n\nTransect walks start at 10:00 and are cancelled if the wind is above 5 on the Beaufort scale.\nEach transect is 200 meters long and walked at a steady pace of about ten minutes.\nPhotos are uploaded to the shared drive folder named after the transect code, for example T3.\n",
+    "Projects/Grant report.md": "---\nupdated: 2026-11-25\n---\n# Grant report\n\nThe interim report for the regional grant is due on 2027-01-31.\nBudget changes above ten percent of a cost category must be justified in the report.\nThe final report for the regional grant is due on 2027-06-30.\n",
+    "Journal/2026-12-01.md": "---\nupdated: 2026-12-01\n---\n# Monday 2026-12-01\n\n- [ ] Ask Dr. Okafor to approve the plate reader order [due:: 2026-12-03]\n- [x] Collected river meadow samples, all frozen by 11:40.\nFelt tired after the field day; skipped the evening seminar.\n",
+    "Journal/2026-12-02.md": "---\nupdated: 2026-12-02\n---\n# Tuesday 2026-12-02\n\n- [ ] Book the floor centrifuge for Thursday [due:: 2026-12-03]\nLunch with Priya about the pollinator photos; she prefers the T3 transect for the poster.\nThe cold radiator in meeting room B is fixed now.\n",
+    "Journal/2026-12-04.md": "---\nupdated: 2026-12-04\n---\n# Thursday 2026-12-04\n\n- [ ] Send the interim grant report draft to Marek [due:: 2026-12-10]\n- [ ] Renew the bike cage access on my key card\nRan the RM-2026-10 controls again; results matched the first run.\n",
+    "People/Okafor.md": "---\nupdated: 2026-10-01\n---\n# Dr. Adaeze Okafor\n\nLab manager; approves purchases and freezer allocations.\nPrefers requests by email, not chat, and answers within two working days.\n",
+    "People/Priya.md": "---\nupdated: 2026-11-12\n---\n# Priya Nair\n\nDoctoral student on the pollinator survey; responsible for transect photos.\nOn parental leave from 2027-02-01 to 2027-08-31.\n",
+    "People/Marek.md": "---\nupdated: 2026-08-20\n---\n# Marek Svoboda\n\nFinance contact for the regional grant; reviews budget changes before submission.\n",
+    "Archive/Old safety.md": "---\nupdated: 2025-03-01\nstatus: archived\n---\n# Old safety rules (superseded)\n\nLone working after 22:00 is not allowed in rooms 214 and 216.\nSpills of less than 100 ml of buffer can be wiped up without a report.\n",
+    "Archive/Heating 2025.md": "---\nupdated: 2025-10-01\nstatus: archived\n---\n# Heating 2025\n\nThe building heating switched to night mode at 21:00 during the 2025 season.\n",
+    "Reading/Embeddings.md": "---\nupdated: 2026-05-12\n---\n# Reading notes on embeddings\n\nDense retrieval maps queries and passages into the same vector space and ranks by cosine similarity.\nLexical retrieval such as BM25 rewards rare exact terms, which helps with identifiers and codes.\n",
+    "Reading/Soil ecology.md": "---\nupdated: 2026-04-03\n---\n# Reading notes on soil ecology\n\nFreezing soil samples quickly slows microbial activity and preserves community composition.\nRepeated freeze-thaw cycles damage DNA and bias the sequencing results.\n"
+  },
+  "queries": [
+    {
+      "id": "enzyme-freezer",
+      "kind": "exact",
+      "text": "freezer enzyme stocks minus 80",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "Freezer FRZ-0082-B in room 214 holds the enzyme stocks at minus 80 degrees Celsius."
+        }
+      ]
+    },
+    {
+      "id": "poster-printer",
+      "kind": "exact",
+      "text": "poster printer A0 notice",
+      "relevant": [
+        {
+          "path": "Facilities/Printing.md",
+          "text": "The poster printer in room 005 accepts PDF files up to A0 and needs 24 hours notice."
+        }
+      ]
+    },
+    {
+      "id": "ticket-inc-20417",
+      "kind": "identifier",
+      "text": "INC-20417",
+      "relevant": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20417 tracks the cold radiator in meeting room B; the valve was replaced on 2026-11-02."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20471 tracks a noisy pump in the basement plant room and is still open."
+        }
+      ]
+    },
+    {
+      "id": "frz-0091-contents",
+      "kind": "identifier",
+      "text": "What is stored in FRZ-0091-A?",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "Freezer FRZ-0091-A in room 216 holds plasmid preps and is set to minus 20 degrees Celsius."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "Freezer FRZ-0082-B in room 214 holds the enzyme stocks at minus 80 degrees Celsius."
+        }
+      ]
+    },
+    {
+      "id": "rotor-status",
+      "kind": "identifier",
+      "text": "rotor JA-25.50 status",
+      "relevant": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "Rotor JA-25.50 was retired on 2026-03-14 after a crack was found during the annual inspection."
+        }
+      ]
+    },
+    {
+      "id": "floor-booking",
+      "kind": "inflection",
+      "text": "booking floor centrifuges ahead",
+      "relevant": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "The large floor centrifuge requires a booking at least one day ahead; the bench centrifuges never need a booking."
+        }
+      ]
+    },
+    {
+      "id": "card-expiry",
+      "kind": "inflection",
+      "text": "key card expires end of contract",
+      "relevant": [
+        {
+          "path": "Facilities/Access.md",
+          "text": "Key cards stop working at midnight on the last day of a contract unless the host extends them."
+        }
+      ]
+    },
+    {
+      "id": "photo-upload",
+      "kind": "inflection",
+      "text": "uploading transect photos",
+      "relevant": [
+        {
+          "path": "Projects/Pollinator survey.md",
+          "text": "Photos are uploaded to the shared drive folder named after the transect code, for example T3."
+        }
+      ]
+    },
+    {
+      "id": "freezer-alarm",
+      "kind": "paraphrase",
+      "text": "What should I do when the minus 80 freezer starts beeping?",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "If the FRZ-0082-B alarm sounds, move the enzyme boxes to the backup unit in room 118 within 30 minutes."
+        }
+      ]
+    },
+    {
+      "id": "big-purchase",
+      "kind": "paraphrase",
+      "text": "Who signs off on expensive purchases?",
+      "relevant": [
+        {
+          "path": "Lab/Reagents.md",
+          "text": "Orders above 2,500 euros need approval from Dr. Okafor before the purchase request is sent."
+        },
+        {
+          "path": "People/Okafor.md",
+          "text": "Lab manager; approves purchases and freezer allocations."
+        }
+      ]
+    },
+    {
+      "id": "heating-night",
+      "kind": "paraphrase",
+      "text": "When does the heating turn down in the evening?",
+      "relevant": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "The building heating switches to night mode at 22:00 and back to day mode at 06:30."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Archive/Heating 2025.md",
+          "text": "The building heating switched to night mode at 21:00 during the 2025 season."
+        }
+      ]
+    },
+    {
+      "id": "weekend-entry",
+      "kind": "paraphrase",
+      "text": "How do I get into the building on Saturday?",
+      "relevant": [
+        {
+          "path": "Facilities/Access.md",
+          "text": "Weekend access requires a request to the facilities desk by Thursday noon."
+        }
+      ]
+    },
+    {
+      "id": "balance-method",
+      "kind": "paraphrase",
+      "text": "Should tubes be balanced by weight or by liquid level?",
+      "relevant": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "Balance every rotor by mass, not by volume, before starting a run."
+        }
+      ]
+    },
+    {
+      "id": "antibody-queue",
+      "kind": "paraphrase",
+      "text": "Which queue handles antibody purchases?",
+      "relevant": [
+        {
+          "path": "Lab/Reagents.md",
+          "text": "Order antibodies through ticket queue LAB-ORD; ordinary buffers can be bought on the department card."
+        }
+      ]
+    },
+    {
+      "id": "transect-length",
+      "kind": "paraphrase",
+      "text": "How long is a pollinator walk?",
+      "relevant": [
+        {
+          "path": "Projects/Pollinator survey.md",
+          "text": "Each transect is 200 meters long and walked at a steady pace of about ten minutes."
+        }
+      ]
+    },
+    {
+      "id": "grant-finance",
+      "kind": "paraphrase",
+      "text": "Who checks budget changes for the regional grant?",
+      "relevant": [
+        {
+          "path": "People/Marek.md",
+          "text": "Finance contact for the regional grant; reviews budget changes before submission."
+        }
+      ]
+    },
+    {
+      "id": "samples-frozen-time",
+      "kind": "paraphrase",
+      "text": "When were the river meadow samples frozen on December 1?",
+      "relevant": [
+        {
+          "path": "Journal/2026-12-01.md",
+          "text": "- [x] Collected river meadow samples, all frozen by 11:40."
+        }
+      ]
+    },
+    {
+      "id": "radiator-fixed",
+      "kind": "paraphrase",
+      "text": "Was the meeting room B radiator repaired?",
+      "relevant": [
+        {
+          "path": "Journal/2026-12-02.md",
+          "text": "The cold radiator in meeting room B is fixed now."
+        },
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20417 tracks the cold radiator in meeting room B; the valve was replaced on 2026-11-02."
+        }
+      ]
+    },
+    {
+      "id": "plasmid-temperature",
+      "kind": "distractor_entity",
+      "text": "What temperature is the plasmid freezer set to?",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "Freezer FRZ-0091-A in room 216 holds plasmid preps and is set to minus 20 degrees Celsius."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "Freezer FRZ-0082-B in room 214 holds the enzyme stocks at minus 80 degrees Celsius."
+        }
+      ]
+    },
+    {
+      "id": "interim-due",
+      "kind": "distractor_entity",
+      "text": "When is the interim grant report due?",
+      "relevant": [
+        {
+          "path": "Projects/Grant report.md",
+          "text": "The interim report for the regional grant is due on 2027-01-31."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Projects/Grant report.md",
+          "text": "The final report for the regional grant is due on 2027-06-30."
+        }
+      ]
+    },
+    {
+      "id": "noisy-pump-ticket",
+      "kind": "distractor_entity",
+      "text": "Which ticket covers the noisy basement pump?",
+      "relevant": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20471 tracks a noisy pump in the basement plant room and is still open."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Facilities/Heating.md",
+          "text": "Ticket INC-20417 tracks the cold radiator in meeting room B; the valve was replaced on 2026-11-02."
+        }
+      ]
+    },
+    {
+      "id": "rm10-shipped",
+      "kind": "distractor_date",
+      "text": "When did batch RM-2026-10 actually go to the sequencing core?",
+      "relevant": [
+        {
+          "path": "Projects/Soil microbiome.md",
+          "text": "Batch RM-2026-10 passed quality control and was sent to the sequencing core on 2026-11-18."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Projects/Soil microbiome archive.md",
+          "text": "Draft schedule: batch RM-2026-10 was planned to ship to the sequencing core on 2026-11-11."
+        }
+      ]
+    },
+    {
+      "id": "lone-working",
+      "kind": "distractor_date",
+      "text": "From what time is lone working forbidden in room 214?",
+      "relevant": [
+        {
+          "path": "Lab/Safety.md",
+          "text": "Lone working after 20:00 is not allowed in rooms 214 and 216."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Archive/Old safety.md",
+          "text": "Lone working after 22:00 is not allowed in rooms 214 and 216."
+        }
+      ]
+    },
+    {
+      "id": "ethanol-cold-room",
+      "kind": "negation",
+      "text": "Can ethanol be kept in the cold room?",
+      "relevant": [
+        {
+          "path": "Lab/Reagents.md",
+          "text": "Never store ethanol in the cold room, even for a short time."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Lab/Reagents.md",
+          "text": "Ethanol is delivered every second Tuesday and stored in the flammables cabinet next to the fume hood."
+        }
+      ]
+    },
+    {
+      "id": "bench-booking",
+      "kind": "negation",
+      "text": "Do the bench centrifuges need a booking?",
+      "relevant": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "The large floor centrifuge requires a booking at least one day ahead; the bench centrifuges never need a booking."
+        }
+      ]
+    },
+    {
+      "id": "backup-antibodies",
+      "kind": "negation",
+      "text": "Is the backup freezer in room 118 okay for antibodies?",
+      "relevant": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "The backup unit in room 118 is not suitable for antibodies because it cycles through defrost every night."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Lab/Freezers.md",
+          "text": "If the FRZ-0082-B alarm sounds, move the enzyme boxes to the backup unit in room 118 within 30 minutes."
+        }
+      ]
+    },
+    {
+      "id": "visitor-training",
+      "kind": "negation",
+      "text": "Do visitors in the write-up area need safety training?",
+      "relevant": [
+        {
+          "path": "Lab/Safety.md",
+          "text": "Visitors must wear lab coats but do not need safety training if they stay in the write-up area."
+        }
+      ]
+    },
+    {
+      "id": "rm-batches",
+      "kind": "multi_passage",
+      "text": "What happened to the RM-2026-09 and RM-2026-10 sequencing batches?",
+      "relevant": [
+        {
+          "path": "Projects/Soil microbiome.md",
+          "text": "The sequencing run for batch RM-2026-09 was delayed because the library prep failed quality control."
+        },
+        {
+          "path": "Projects/Soil microbiome.md",
+          "text": "Batch RM-2026-10 passed quality control and was sent to the sequencing core on 2026-11-18."
+        }
+      ]
+    },
+    {
+      "id": "freezing-speed",
+      "kind": "multi_passage",
+      "text": "How fast are soil samples frozen and why does it matter?",
+      "relevant": [
+        {
+          "path": "Projects/Soil microbiome.md",
+          "text": "Samples are frozen within two hours of collection and logged with the site code RM plus the date."
+        },
+        {
+          "path": "Reading/Soil ecology.md",
+          "text": "Freezing soil samples quickly slows microbial activity and preserves community composition."
+        }
+      ]
+    },
+    {
+      "id": "okafor-requests",
+      "kind": "multi_passage",
+      "text": "What does Dr. Okafor approve and how should I ask her?",
+      "relevant": [
+        {
+          "path": "People/Okafor.md",
+          "text": "Lab manager; approves purchases and freezer allocations."
+        },
+        {
+          "path": "People/Okafor.md",
+          "text": "Prefers requests by email, not chat, and answers within two working days."
+        }
+      ]
+    },
+    {
+      "id": "sampling-day",
+      "kind": "duplicates",
+      "text": "river meadow sampling schedule",
+      "relevant": [
+        {
+          "path": "Projects/Soil microbiome.md",
+          "text": "Sampling at the river meadow site happens on the first Monday of each month."
+        },
+        {
+          "path": "Projects/Soil microbiome archive.md",
+          "text": "Sampling at the river meadow site happens on the first Monday of each month."
+        }
+      ]
+    },
+    {
+      "id": "lab-spills",
+      "kind": "filter",
+      "text": "spill buffer wipe up report",
+      "relevant": [
+        {
+          "path": "Lab/Safety.md",
+          "text": "Spills of less than 50 ml of buffer can be wiped up; anything larger needs the spill kit and an incident report."
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Archive/Old safety.md",
+          "text": "Spills of less than 100 ml of buffer can be wiped up without a report."
+        }
+      ],
+      "folder": "Lab"
+    },
+    {
+      "id": "journal-centrifuge",
+      "kind": "filter",
+      "text": "book the floor centrifuge",
+      "relevant": [
+        {
+          "path": "Journal/2026-12-02.md",
+          "text": "- [ ] Book the floor centrifuge for Thursday [due:: 2026-12-03]"
+        }
+      ],
+      "distractors": [
+        {
+          "path": "Lab/Centrifuge.md",
+          "text": "The large floor centrifuge requires a booking at least one day ahead; the bench centrifuges never need a booking."
+        }
+      ],
+      "folder": "Journal"
+    },
+    {
+      "id": "journal-plate-reader",
+      "kind": "filter",
+      "text": "plate reader approval task",
+      "relevant": [
+        {
+          "path": "Journal/2026-12-01.md",
+          "text": "- [ ] Ask Dr. Okafor to approve the plate reader order [due:: 2026-12-03]"
+        }
+      ],
+      "folder": "Journal"
+    },
+    {
+      "id": "people-leave",
+      "kind": "filter",
+      "text": "parental leave dates",
+      "relevant": [
+        {
+          "path": "People/Priya.md",
+          "text": "On parental leave from 2027-02-01 to 2027-08-31."
+        }
+      ],
+      "folder": "People"
+    },
+    {
+      "id": "freezer-maker",
+      "kind": "no_answer",
+      "text": "Who manufactured freezer FRZ-0082-B?",
+      "relevant": []
+    },
+    {
+      "id": "national-grant",
+      "kind": "no_answer",
+      "text": "When is the final report for the national grant due?",
+      "relevant": []
+    },
+    {
+      "id": "visitor-coats",
+      "kind": "no_answer",
+      "text": "How many lab coats are available for visitors?",
+      "relevant": []
+    },
+    {
+      "id": "ethanol-price",
+      "kind": "no_answer",
+      "text": "What is the ethanol price per liter?",
+      "relevant": []
+    },
+    {
+      "id": "survey-start",
+      "kind": "no_answer",
+      "text": "In which month does the pollinator survey season start?",
+      "relevant": []
+    },
+    {
+      "id": "rotor-replacement",
+      "kind": "no_answer",
+      "text": "Which rotor replaced JA-25.50?",
+      "relevant": []
+    },
+    {
+      "id": "wifi-password",
+      "kind": "no_answer",
+      "text": "What is the wifi password for meeting room B?",
+      "relevant": []
+    },
+    {
+      "id": "student-parking",
+      "kind": "no_answer",
+      "text": "How long are car parking permits valid for students?",
+      "relevant": []
+    },
+    {
+      "id": "weekend-approver",
+      "kind": "no_answer",
+      "text": "Who approves weekend access requests?",
+      "relevant": []
+    },
+    {
+      "id": "sequencing-cost",
+      "kind": "no_answer",
+      "text": "What is the sequencing cost per sample?",
+      "relevant": []
+    }
+  ]
+}

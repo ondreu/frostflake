@@ -1,0 +1,21 @@
+[package]
+name = "pkm-syntax-harness-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+pkm-syntax-harness = { path = ".." }
+
+[[bin]]
+name = "tiling"
+path = "fuzz_targets/tiling.rs"
+test = false
+doc = false
+bench = false
