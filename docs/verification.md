@@ -1914,3 +1914,21 @@ targets ran on GitHub runners through `fuzz.yml` (see the task
 report for run ids). CI's first fuzz run also caught the comrak
 panic, which is how the fix's first iteration was verified before
 the local regression tests went green.
+
+## Android compile check in check.yml (December 12, 2026, branch `iris/ci-android-check`)
+
+The nightly APK build was the only CI job that compiled the `mobile` cfg, so
+`window.set_decorations(false)` (a desktop-only Tauri method) could land on
+`main` and break Android with E0599 until the nightly ran. The `desktop` job
+in `check.yml` now adds `aarch64-linux-android` to its Rust toolchain and,
+after `scripts/desktop_checks.sh` has built `frontendDist`, runs
+`cargo check --locked --lib --target aarch64-linux-android` in
+`apps/desktop/src-tauri` with the runner's preinstalled NDK clang, ar and
+ranlib as target CC/AR/linker. No SDK, Gradle, signing key or seventh job:
+the six job names and the existing rust-cache workspaces are unchanged.
+
+| Check | Latest result |
+| --- | --- |
+| Red (fix reverted) | `check.yml` run 48998806975 on `iris/ci-android-check-red` (head `7daf027dc8`, `680828f` reverted): `desktop` failed with `error[E0599]: no method named set_decorations found for struct tauri::WebviewWindow<R>` at `src/lib.rs:3213`, exit 101, no other compile errors; the other five jobs were green. |
+| Green (fix merged) | `check.yml` run 49003352768 on tree `ca11ffbf57` (merged current `origin/main`, fix present): all six jobs green — `check`, `windows`, `docker`, `desktop`, `web`, `supply-chain`. This line is a docs-only follow-up; the same gate was dispatched again on the final SHA (run id in the task report). |
+| Added CI time | The new step took 109 s in that run (17:39:13–17:41:02 UTC) and 86 s in the earlier interim run; about 1.5–2 min added to the `desktop` job only. Job count and all other jobs are unchanged. |
