@@ -11,13 +11,14 @@
 // note and a binary attachment), a browser edit reaching the native vault,
 // a native edit reaching the browser through the long poll, an offline
 // browser that keeps its edit and retries, an overlapping edit that pends
-// one conflict record (no copy file) and resolves in the browser, and
+// one conflict record (no copy file) and resolves in the browser, a
+// rename racing a browser edit landing clean at the new name, and
 // that tokens and keys never appear in the page's status.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -451,6 +452,26 @@ try {
   assert.deepEqual(await pending(), []);
   assert.ok(!(await files(laptop))["Projects/Atlas (conflict, browser, x).md"]);
 
+  // 4c. Rename versus edit (step 3): the browser edits offline while the
+  // laptop renames the note on disk and pushes first; the browser's edit
+  // lands at the new name on both devices, clean — no record, no copy.
+  await syncServer.stop();
+  await editInBrowser("Projects/Atlas.md", "cataloguing", "indexing");
+  await rename(join(laptop, "Projects/Atlas.md"), join(laptop, "Projects/Atlas-renamed.md"));
+  syncServer = new SyncServer(state, origin, port);
+  await syncServer.port();
+  laptopSync();
+  await until("the rename with the browser edit on both devices", async () => {
+    laptopSync();
+    const renamed = "# Atlas\n\nStatus: indexing the river survey.\n";
+    return (await browserFiles())["Projects/Atlas-renamed.md"]?.toString() === renamed
+      && !(await browserFiles())["Projects/Atlas.md"]
+      && (await files(laptop))["Projects/Atlas-renamed.md"]?.toString() === renamed
+      && !(await files(laptop))["Projects/Atlas.md"];
+  }, 90_000);
+  assert.ok(await sameFiles(), "both devices agree after rename-vs-edit");
+  assert.deepEqual(await pending(), [], "rename-vs-edit pends nothing");
+
   // 5. The built app runs under its Content Security Policy without
   // violations, and the policy blocks what it should.
   const csp = await tab.evaluate(() => ({
@@ -485,7 +506,7 @@ try {
   console.log(`Web sync passed (${options.browser}, ${storeKind}): first pull with exact bytes (BOM note, ` +
     `70 KB attachment), engine in a worker, ${storeKind === "opfs" ? "idle round without reads" : "IndexedDB state and notes"}, ` +
     `browser edit to laptop, laptop edit to browser in ${pullMs} ms (long poll), ` +
-    "one syncing tab with handover, offline retry keeping the edit, pending conflict resolved in the browser with no copy file, no CSP violations, no secrets in status or page");
+    "one syncing tab with handover, offline retry keeping the edit, pending conflict resolved in the browser with no copy file, rename-vs-edit clean at the new name, no CSP violations, no secrets in status or page");
 } finally {
   await page.browser?.close();
   await syncServer?.stop();
