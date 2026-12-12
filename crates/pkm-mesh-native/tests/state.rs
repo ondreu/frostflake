@@ -375,9 +375,12 @@ fn log_budget_reads_the_env_override() {
 /// churn scenarios rely on to force frequent compaction.
 #[test]
 fn a_flush_past_a_tight_budget_compacts_the_log() {
+    // Edition 2024 makes env mutation unsafe (other threads may read
+    // the environment concurrently); one scoped unsafe block, restored
+    // before any assertion, is the accepted shape for this knob.
     let dir = tempfile::tempdir().unwrap();
     let vault_dir = tempfile::tempdir().unwrap();
-    std::env::set_var("PKM_MESH_LOG_BUDGET_BYTES", "4096");
+    unsafe { std::env::set_var("PKM_MESH_LOG_BUDGET_BYTES", "4096") };
     let vault = Vault::open(vault_dir.path()).unwrap();
     let mut state = MeshState::create_first(dir.path(), &root(), "alpha").unwrap();
     // ~100 KiB of same-file history: generations of a 1 KiB note.
@@ -391,7 +394,7 @@ fn a_flush_past_a_tight_budget_compacts_the_log() {
     }
     state.flush().unwrap();
     let on_disk = fs::read(dir.path().join("mesh.log")).unwrap().len();
-    std::env::remove_var("PKM_MESH_LOG_BUDGET_BYTES");
+    unsafe { std::env::remove_var("PKM_MESH_LOG_BUDGET_BYTES") };
     assert!(
         on_disk < 100 * 1024,
         "log did not compact under a tight budget: {on_disk} bytes"
