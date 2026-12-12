@@ -12,7 +12,9 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import sys
+from datetime import date, timedelta
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1239,11 +1241,16 @@ async def digest_smoke(command, root):
             "path": "Home.md", "line": pump_line, "action": "done", "reason": "smoke done"}))["structuredContent"]
         assert done["status"] == "done", done
         assert "- [x] Fix pump" in home.read_text(), home.read_text()
-        # weekly_review: the overdue task is still overdue after completing? No:
-        # it is done now, so done bucket holds it (completion today is not in
-        # the fixed range; due date is), overdue is empty.
+        # weekly_review: the completed task is now in `done` by its recorded
+        # completion date (which takes precedence over the older due date),
+        # and no open task is overdue. Derive the week from the real
+        # completion field so the fixture works on any run date.
+        completion = re.search(r"\[completion:: (\d{4}-\d{2}-\d{2})\]", home.read_text())
+        assert completion, home.read_text()
+        day = date.fromisoformat(completion.group(1))
         review = (await client.tool("weekly_review", {
-            "range_start": "2026-11-29", "range_end": "2026-12-05", "today": "2026-12-12"}))["structuredContent"]
+            "range_start": (day - timedelta(days=6)).isoformat(),
+            "range_end": day.isoformat(), "today": day.isoformat()}))["structuredContent"]
         assert review["overdue"] == [], review
         assert any(t["path"] == "Home.md" for t in review["done"]), review
 
