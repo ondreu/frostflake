@@ -4175,6 +4175,7 @@ dependencies = [
  "base64 0.23.1",
  "pkm-pairing",
  "pkm-sync",
+ "pkm-sync-keys",
  "rand_core 0.6.4",
  "serde",
  "serde_json",

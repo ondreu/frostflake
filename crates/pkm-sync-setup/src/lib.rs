@@ -161,6 +161,8 @@ pub struct Credentials {
     /// The vault owner (root) signing public key pinned from the
     /// envelope or derived at claim (docs 4.9).
     pub root_signing_public: Option<String>,
+    /// The pinned key-chain trust seeded at claim/join (docs 4.9).
+    pub trust: Option<pkm_sync_keys::chain_trust::PinnedTrust>,
     /// This device's own signing public key and pre-chosen device id,
     /// when the caller supplied them (durable join/claim).
     pub signing_public: Option<String>,
@@ -185,6 +187,8 @@ pub struct ApproveOptions {
     pub chain_add: Option<ChainOp>,
     /// The vault owner signing public key to seal for the joiner.
     pub root_signing_public: Option<String>,
+    /// The pinned key-chain trust seeded at claim/join (docs 4.9).
+    pub trust: Option<pkm_sync_keys::chain_trust::PinnedTrust>,
 }
 
 /// The default lease of a web session: 8 hours.
@@ -893,7 +897,17 @@ impl SetupState {
         match &mut self.inner {
             Inner::Claim(claim) => match json(status, body, SetupError::InvalidSetupCode) {
                 Ok(value) => match parse_credentials(&claim.server, &value, claim.key) {
-                    Ok(credentials) => Next::Done(SetupResult::Claimed(credentials)),
+                    Ok(mut credentials) => {
+                        if let Some(genesis) = &claim.chain {
+                            let gid = genesis.id();
+                            let bytes = pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
+                            credentials.trust = Some(pkm_sync_keys::chain_trust::PinnedTrust::new(
+                                genesis.signer.clone(),
+                                bytes,
+                            ));
+                        }
+                        Next::Done(SetupResult::Claimed(credentials))
+                    }
                     Err(error) => Next::Failed(error),
                 },
                 Err(error) => Next::Failed(error),
@@ -1029,6 +1043,9 @@ impl SetupState {
                                     token: secrets.device_token,
                                     session: secrets.session.clone(),
                                     root_signing_public: secrets.root_signing_public.clone(),
+                                    trust: secrets.root_signing_public.clone().map(
+                                        pkm_sync_keys::chain_trust::PinnedTrust::new_from_root,
+                                    ),
                                     signing_public: join.signing_public.clone(),
                                     chosen_device_id: join.chosen_device_id,
                                 }))
@@ -1289,6 +1306,7 @@ fn parse_credentials(
         token,
         session: None,
         root_signing_public: value["owner_signing_public"].as_str().map(str::to_owned),
+        trust: None,
         signing_public: None,
         chosen_device_id: None,
     })
