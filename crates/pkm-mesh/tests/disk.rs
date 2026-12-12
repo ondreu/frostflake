@@ -524,3 +524,25 @@ fn a_device_that_crashes_after_reconciling_finds_its_folder_in_step() {
     assert_eq!(paths, vec!["New.md", "Plan.md"]);
     assert_eq!(nodes[1].folder.text("Plan.md").as_deref(), Some("v2\n"));
 }
+
+/// T17: two synced edits list as two mesh versions (newest first) on a
+/// peer that received them, and the first version's bytes read back.
+#[test]
+fn two_synced_edits_list_as_two_mesh_versions() {
+    let mut nodes = nodes(&[false, false]);
+    nodes[0].folder.put("Plan.md", "first\n");
+    settle(&mut nodes);
+    nodes[0].folder.put("Plan.md", "second\n");
+    settle(&mut nodes);
+    let replica = &nodes[1].device.replica;
+    let listed = replica.note_versions("Plan.md");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].size, 7);
+    assert_eq!(listed[1].size, 6);
+    let first = replica.read_note_version(
+        "Plan.md",
+        &listed[1].revision,
+    );
+    assert_eq!(first.as_deref(), Some(b"first\n".as_slice()));
+}
+

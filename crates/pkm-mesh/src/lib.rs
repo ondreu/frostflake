@@ -525,6 +525,130 @@ impl Replica {
         self.logs.keys()
     }
 
+    /// A note's retained versions (T17), newest first.
+    ///
+    /// This is the one place history retention is read: log compaction
+    /// (bug B2, `docs/bugs/2026-12-11-sync.md`) decides which versions a
+    /// device keeps, and version history then shows exactly what is
+    /// retained — a compacted-away version disappears from this list
+    /// rather than breaking anything. Both heads of a pending conflict
+    /// are versions here, like every other retained version. Hidden
+    /// versions (written by a removed device after its cutoff) are left
+    /// out, as they are from the view. A deletion is a version with no
+    /// bytes: it lists with the size of the bytes it deleted, and reads
+    /// back as empty; restoring it is the caller's ordinary edit of the
+    /// empty content. Mesh entries carry no clock, so `time` is empty;
+    /// `device` is the writing author's incarnation label, which hosts
+    /// may replace with the roster name.
+    ///
+    /// Order is topological: a version always follows the versions that
+    /// descend from it, so the listing is the same on every device
+    /// holding the same history. Ties follow version-ID order.
+    pub fn note_versions(&self, path: &str) -> Vec<pkm_core::versions::NoteVersion> {
+        let Some(ids) = self.by_path.get(&path_key(path)) else {
+            return Vec::new();
+        };
+        let visible: Vec<VersionId> = ids
+            .iter()
+            .copied()
+            .filter(|id| !self.hidden(*id))
+            .collect();
+        let set: BTreeSet<VersionId> = visible.iter().copied().collect();
+        // Kahn's algorithm over the path's versions, children first:
+        // repeatedly take the versions nothing unlisted replaces, lowest
+        // version ID first, so the order is deterministic everywhere.
+        let mut replaced: BTreeSet<VersionId> = BTreeSet::new();
+        for id in &visible {
+            for parent in &self.versions[id].parents {
+                if set.contains(parent) {
+                    replaced.insert(*parent);
+                }
+            }
+        }
+        let mut ready: BTreeSet<VersionId> = set.difference(&replaced).copied().collect();
+        let mut listed: BTreeSet<VersionId> = BTreeSet::new();
+        let mut order = Vec::with_capacity(visible.len());
+        while let Some(&id) = ready.iter().next() {
+            ready.remove(&id);
+            if !listed.insert(id) {
+                continue;
+            }
+            order.push(id);
+            for parent in &self.versions[&id].parents {
+                if set.contains(parent)
+                    && !listed.contains(parent)
+                    && !visible.iter().any(|child| {
+                        child != parent
+                            && *child != id
+                            && !listed.contains(child)
+                            && self.versions[child].parents.contains(parent)
+                    })
+                {
+                    ready.insert(*parent);
+                }
+            }
+        }
+        // A cycle cannot occur (parents predate their children), but a
+        // version left unlisted by a partial history still belongs in
+        // the list, last and in ID order.
+        for id in &set {
+            if !listed.contains(id) {
+                order.push(*id);
+            }
+        }
+        order
+            .into_iter()
+            .map(|id| {
+                pkm_core::versions::NoteVersion {
+                    revision: version_revision(self, id),
+                    time: String::new(),
+                    device: self
+                        .carriers
+                        .get(&id)
+                        .and_then(|carriers| carriers.first())
+                        .map(|(author, _)| author_label(author))
+                        .unwrap_or_default(),
+                    size: version_size(self, id),
+                }
+            })
+            .collect()
+    }
+
+    /// One retained version's bytes by its listing revision (T17), or
+    /// `None` when this replica holds no version of `path` with that
+    /// revision. A deletion version reads back as empty bytes.
+    pub fn read_note_version(&self, path: &str, revision: &str) -> Option<Vec<u8>> {
+        let Some(ids) = self.by_path.get(&path_key(path)) else {
+            return None;
+        };
+        for id in ids {
+            if self.hidden(*id) {
+                continue;
+            }
+            if version_revision(self, *id) == revision && self.versions[id].content.is_some() {
+                let version = &self.versions[id];
+                return Some(
+                    version
+                        .content
+                        .as_ref()
+                        .map(|bytes| bytes.to_vec())
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        // A deletion version names its ancestor's revision but reads back
+        // as empty; only when no content version carries the revision.
+        for id in ids {
+            if !self.hidden(*id)
+                && self.versions[id].content.is_none()
+                && version_revision(self, *id) == revision
+            {
+                return Some(Vec::new());
+            }
+        }
+        None
+    }
+
     fn ancestors(&self, id: VersionId) -> BTreeSet<VersionId> {
         let mut seen = BTreeSet::new();
         let mut stack = vec![id];
@@ -829,6 +953,64 @@ impl Replica {
         }
         self.append(Version::new(path.to_owned(), parents, content));
     }
+}
+
+/// The revision a version listing names: the SHA-256 of its bytes. A
+/// deletion version deleted its parents' bytes, so it names the bytes
+/// of its nearest content ancestor, like sync's tombstones do — the
+/// revision stays one a path's earlier `read_note` could have returned.
+fn version_revision(replica: &Replica, id: VersionId) -> String {
+    let mut stack = vec![id];
+    let mut seen = BTreeSet::new();
+    while let Some(next) = stack.pop() {
+        if !seen.insert(next) {
+            continue;
+        }
+        let Some(version) = replica.versions.get(&next) else {
+            continue;
+        };
+        if let Some(bytes) = &version.content {
+            return hex(&Sha256::digest(bytes.as_ref()));
+        }
+        stack.extend(version.parents.iter().copied());
+    }
+    String::new()
+}
+
+/// The byte length a listing reports. A deletion reports the size of the
+/// bytes it deleted (its nearest content ancestor's), so the size never
+/// disagrees with the revision beside it.
+fn version_size(replica: &Replica, id: VersionId) -> u64 {
+    let mut stack = vec![id];
+    let mut seen = BTreeSet::new();
+    while let Some(next) = stack.pop() {
+        if !seen.insert(next) {
+            continue;
+        }
+        let Some(version) = replica.versions.get(&next) else {
+            continue;
+        };
+        if let Some(bytes) = &version.content {
+            return bytes.len() as u64;
+        }
+        stack.extend(version.parents.iter().copied());
+    }
+    0
+}
+
+/// A version's revision for [`Replica::note_versions`]: its bytes' hash,
+/// or for a deletion the nearest content ancestor's (see module docs on
+/// the function). Computed through the replica because deletions chain.
+fn author_label(author: &Author) -> String {
+    if author.incarnation == 0 {
+        author.device.clone()
+    } else {
+        format!("{} (incarnation {})", author.device, author.incarnation)
+    }
+}
+
+fn hex(digest: &[u8; 32]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// `Notes/Plan.md` with `3f9edc47` becomes `Notes/Plan (conflict 3f9edc47).md`.
