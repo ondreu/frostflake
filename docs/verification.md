@@ -1681,3 +1681,22 @@ yields them, kept as it was and pinned by test.
 | Green after the fix | 2026-12-10: `pkm-retrieval` backlink/graph tests, `pkm-vault-fs` backlink tests, shared UI tests, MCP smoke and web ABI context assertions pass. |
 | `scripts/check.sh` | 2026-12-10, `ba59219f` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
 | `scripts/web_checks.sh` | 2026-12-10, `ba59219f` through `scripts/run_heavy.sh --wait --exclusive` with `NODE_PATH=/var/home/ondreu/pkm-a2-tools/node_modules`: exit 0 (ABI with the new context fields, stores, preview, properties, server sync, welcome, mobile, rotation, large vault). |
+
+## Bughunt A2/A3 (December 12, 2026, branch `iris/bughunt-a2-a3`)
+
+A2: a wikilink keeps the form it was written in — a path-styled link
+stays path-styled through renames of either end, a bare link stays
+bare unless it would become ambiguous or resolve elsewhere, then
+the shortest unambiguous path; rename-then-rename-back is
+byte-identical (one documented exemption: a bare link the outward
+trip itself had to escalate to a path in the moved note comes back
+in that path form). A3: delete reports every canvas file card it
+breaks, symmetric with move planning.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12 on the Bazzite desktop through `scripts/run_heavy.sh --wait`: `pkm-retrieval --test bughunt_link_props`: 8 passed / 1 failed (`delete_reports_canvas_file_cards_pure_planner` returned `[Daily/A.md Target]` without the two canvas entries); `bare_link_escalates_to_shortest_unambiguous_path` failed with `[[Archive/2026/Sub/Kit]]` where `[[Sub/Kit]]` was expected; `pkm-vault-fs --test bughunt_moves delete_of_canvas_shown_note_reports_the_canvas_card` failed (no canvas entry in the preview). The strengthened round-trip property passed its 256 cases before the fix outside the documented collapse. |
+| Green after the fixes | 2026-12-12: `bughunt_link_props` 10/10, `link_update` 4/4, `bughunt_moves` 3/3, `pkm-web` tests pass. |
+| `scripts/check.sh` | 2026-12-12 on the final commit through `scripts/run_heavy.sh --wait` on the Bazzite desktop. |
+| `scripts/web_checks.sh` | 2026-12-12 on the final commit through `scripts/run_heavy.sh --wait --exclusive` on the Bazzite desktop. |
+| GitHub CI | `check.yml` on `iris/bughunt-a2-a3`: all six jobs (check, web, desktop, docker, windows, supply-chain) green on the final SHA; run id in the task report. |
