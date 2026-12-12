@@ -1973,3 +1973,43 @@ the six job names and the existing rust-cache workspaces are unchanged.
   CMR-05: `wrapping_key_wipes_its_secret_on_drop` (unit test in
   `wrapping.rs`). No heavy local jobs: the checkout's cargo shim refuses
   builds (exit 77), so `check.yml` is the gate for all six jobs.
+
+## TYP-01: fast Enter bursts rolled the editor back (iris/typing-rollback)
+
+The user reported that a few letters, Enter, a few letters, Enter, typed
+quickly, leave only the first lines in the editor a moment later. Reproduced
+in both browser stores and in the native desktop window: `scripts/web_drafts.mjs`
+(`typingBurst`, wired into `scripts/web_checks.sh` for OPFS, IndexedDB and a
+4x CPU-throttled IndexedDB pass) and `scripts/desktop_window.mjs` (wired into
+`scripts/desktop_checks.sh`). Each types 24 `lineNN` lines with 5–30 ms per
+key and asserts every line in the editor and on disk after settling and after
+a reload / window restart.
+
+- RED: `check.yml` run 49023715391 on head `a2138bc256f671856bc541e7d5d9152dce6b2732`:
+  `web` and `desktop` both failed with `editor lost line01 after settling`;
+  `check`, `windows`, `docker`, `supply-chain` were green. Time-series probe
+  (run 49029107301 on `67698eb8ed`): at t=500 ms editor 24/24, disk 0/24;
+  at t=1000 ms disk 24/24 but editor 1/24, status `Saved.` — the write was
+  correct, the editor reconcile rolled back.
+- Root cause: `capture()` joins consecutive Enter-separated pending
+  paragraphs into one append. Consecutive lines parse as one paragraph, so
+  `matchSavedPending` maps that merged text onto a single saved unit and
+  rebases the head entry's `baseText` to all 24 lines. The head Tiptap node
+  still holds only `line00`; `sync()` saw text != baseText, kept that stale
+  node as a dirty edit and marked the saved unit absorbed. The other 23
+  pending entries were discarded after the match, so they vanished from the
+  editor while the file held every line. A later save would have written the
+  rolled-back document.
+- Fix (`packages/ui/src/rich-editor.tsx`): pass the rebased set into `sync`;
+  do not keep a rebased node whose text is a strict prefix of its new
+  `baseText` — rebuild it from the saved bytes. Text beyond that prefix is a
+  real edit typed during the save and stays dirty. A caret that was in one
+  of the merged paragraphs now moves to the end of the written text.
+- GREEN evidence while iterating: run 49030095383 on `ab93d4f4c8`
+  showed `TYP-01 t=1000..5000ms: editorLines=24/24 diskLines=24/24` in both
+  OPFS and IndexedDB; that run's `web` job then failed on a harness typo
+  (`--burst-only` declared in camelCase), fixed in `3e8660ed744`. The final
+  all-six-jobs green run and its head SHA are reported in `docs/bugs/2026-12-12-typing-rollback.md`
+  and the task report; no commit follows that run.
+- All heavy execution was on GitHub runners; no builds or desktop jobs ran on
+  the NAS, and no local Bazzite launch was needed.
