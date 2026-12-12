@@ -364,24 +364,31 @@ def main():
     def divergences():
         trees = [tree_hash(d.vault) for d in devs]
         keys = set().union(*[set(t) for t in trees])
-        n = 0
+        bad = []
         for k in keys:
             vals = {t.get(k) for t in trees}
-            if len(vals) > 1: n += 1
-        return n, [len(t) for t in trees]
+            if len(vals) > 1:
+                bad.append(k)
+        return len(bad), [len(t) for t in trees], sorted(bad)
+
+    def show_div(label, triple):
+        n, counts, bad = triple
+        print(f"{label} divergences={n} counts={counts} paths={bad[:8]}", flush=True)
+        return n
     t1 = time.time(); converged_at = None
     while time.time() - t1 < a.settle:
         for d in devs:
             if not d.alive():
                 d.start(a.interval); print(f"  settle restart {d.name}", flush=True)
-        n, counts = divergences()
-        print(f"  settle +{time.time()-t1:5.1f}s divergent paths={n} counts={counts}", flush=True)
+        n, counts, bad = divergences()
+        print(f"  settle +{time.time()-t1:5.1f}s divergent paths={n} counts={counts} paths={bad[:8]}", flush=True)
         if n == 0:
             converged_at = time.time() - t1; break
         time.sleep(5)
     for d in devs: d.kill9()
-    n, counts = divergences()
-    print(f"RESULT divergences={n} counts={counts} converged_at={converged_at}", flush=True)
+    n, counts, bad = divergences()
+    show_div("RESULT", (n, counts, bad))
+    print(f"CONVERGED_AT {converged_at}", flush=True)
     # Log line census + sizes + RSS.
     from collections import Counter
     for d in devs:
@@ -427,11 +434,12 @@ def main():
                 srv.wait(timeout=30)
             except Exception as e:
                 print("probe exc", e, flush=True); srv.kill()
-        n, counts = divergences()
-        print(f"  after probe round {rnd}: divergences={n} counts={counts}", flush=True)
+        n, counts, bad = divergences()
+        print(f"  after probe round {rnd}:", end=" ", flush=True)
+        show_div("", (n, counts, bad))
         if n == 0: break
-    final_n, final_counts = divergences()
-    print(f"PROBE divergences={final_n} counts={final_counts}", flush=True)
+    final_n, final_counts, final_bad = divergences()
+    show_div("PROBE", (final_n, final_counts, final_bad))
     # Post-settle assertions: pending resolvability, history completeness,
     # bounded log sizes.
     findings = []
