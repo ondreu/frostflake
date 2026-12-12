@@ -114,6 +114,9 @@ pub enum SyncError {
     Envelope(String),
     /// The server refused a push as malformed.
     Invalid(String),
+    /// The server's epochs, wraps, or chain failed device-side
+    /// verification (docs/crypto.md 4.9). The code is stable.
+    Untrusted(String),
 }
 
 impl std::fmt::Display for SyncError {
@@ -124,6 +127,7 @@ impl std::fmt::Display for SyncError {
             Self::State(message) => write!(formatter, "sync state: {message}"),
             Self::Envelope(message) => write!(formatter, "encryption: {message}"),
             Self::Invalid(message) => write!(formatter, "refused push: {message}"),
+            Self::Untrusted(code) => write!(formatter, "untrusted server data: {code}"),
         }
     }
 }

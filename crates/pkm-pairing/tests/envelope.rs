@@ -61,6 +61,7 @@ fn secrets() -> PairingSecrets {
         vault_id: "vault-1".into(),
         server_content_key: [3; 32],
         device_token: "a".repeat(64),
+        root_signing_public: None,
         session: None,
     }
 }

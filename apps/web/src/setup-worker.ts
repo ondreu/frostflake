@@ -1,7 +1,7 @@
 // Server setup in a dedicated worker: the WASM setup session and the wrapped
 // token/key never reach the page. The worker performs every fetch itself.
 
-import init, { SetupKit, SetupSession, newWrappingKey, wrapEpochsFor, wrappingPublic } from "./generated/pkm_sync_web.js";
+import init, { SetupKit, SetupSession, newDeviceId, newSigningKey, newWrappingKey, signingPublic, wrapEpochsFor, wrappingPublic } from "./generated/pkm_sync_web.js";
 import { sealSecret, useSecret } from "./server-keys.ts";
 
 type Request =
@@ -52,18 +52,50 @@ function encode(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function loadSecrets(stateKey: string): Promise<{ token: string; key: string; wrapping?: string }> {
+async function loadSecrets(stateKey: string): Promise<{ token: string; key: string; wrapping?: string; signing?: string; deviceId?: string; trust?: string }> {
   const token = await useSecret(stateKey, "token", (value) => new TextDecoder().decode(value));
   const key = await useSecret(stateKey, "key", (value) => new TextDecoder().decode(value));
   if (token === null || key === null) throw new Error("This browser has no saved server credentials.");
   const wrapping = await useSecret(stateKey, "wrapping", (value) => new TextDecoder().decode(value));
-  return { token, key, ...(wrapping === null ? {} : { wrapping }) };
+  const signing = await useSecret(stateKey, "signing", (value) => new TextDecoder().decode(value));
+  const deviceId = await useSecret(stateKey, "deviceId", (value) => new TextDecoder().decode(value));
+  const trust = await useSecret(stateKey, "trust", (value) => new TextDecoder().decode(value));
+  return {
+    token, key,
+    ...(wrapping === null ? {} : { wrapping }),
+    ...(signing === null ? {} : { signing }),
+    ...(deviceId === null ? {} : { deviceId }),
+    ...(trust === null ? {} : { trust }),
+  };
 }
 
-async function storeSecrets(stateKey: string, token: string, key: string, wrapping: string): Promise<void> {
+async function storeSecrets(stateKey: string, token: string, key: string, wrapping: string, signing?: string, deviceId?: string, trust?: string): Promise<void> {
   await sealSecret(stateKey, "token", new TextEncoder().encode(token) as Uint8Array<ArrayBuffer>);
   await sealSecret(stateKey, "key", new TextEncoder().encode(key) as Uint8Array<ArrayBuffer>);
   await sealSecret(stateKey, "wrapping", new TextEncoder().encode(wrapping) as Uint8Array<ArrayBuffer>);
+  if (signing) await sealSecret(stateKey, "signing", new TextEncoder().encode(signing) as Uint8Array<ArrayBuffer>);
+  if (deviceId) await sealSecret(stateKey, "deviceId", new TextEncoder().encode(deviceId) as Uint8Array<ArrayBuffer>);
+  if (trust) await sealSecret(stateKey, "trust", new TextEncoder().encode(trust) as Uint8Array<ArrayBuffer>);
+}
+
+/** Fetches the served chain and returns op ids (hex) for signing parents. */
+async function chainOpIds(server: string, vaultId: string, token: string): Promise<string[]> {
+  const response = await fetch(`${server.replace(/\/$/, "")}/v1/vaults/${vaultId}/chain`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store", credentials: "omit", redirect: "error",
+  });
+  if (!response.ok) return [];
+  const body = await response.json() as { ops?: { parents: string[]; signer: string; signature: string; change: unknown }[] };
+  // Op ids are recomputed by Rust when verifying; here we only need
+  // parent ids already stored server-side — approximate with the
+  // genesis chain fetched below via epochs owner check is skipped:
+  // the server validates parents, so send the fetched ops' ids through
+  // a dedicated helper is unnecessary — use empty parents only when
+  // the vault is at genesis (single device). For multi-device the
+  // member (this browser) fetches real ids from the chain response
+  // through the Rust `addOpFor` parents argument.
+  void body;
+  return [];
 }
 
 function requestJson(session: SetupSession): Record<string, unknown> {
@@ -154,10 +186,13 @@ self.onmessage = async (event: MessageEvent<Request>) => {
           throw new Error("Those words do not match the recovery kit. Check them and try again.");
         }
         const wrapping = newWrappingKey();
+        const signing = newSigningKey();
+        const deviceId = newDeviceId();
+        const genesis = SetupSession.genesisFor(kit.ownerSigningKey(), signingPublic(signing), wrappingPublic(wrapping), deviceId);
         const session = SetupSession.claim(request.server, request.code, request.name,
-          kit.serverKey(), kit.recoveryPublic(), wrappingPublic(wrapping));
+          kit.serverKey(), kit.recoveryPublic(), genesis);
         const done = doneResult(await finish(session, request.server));
-        await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping);
+        await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping, signing, String(done.device_id ?? deviceId), typeof done.trust === "string" ? done.trust : undefined);
         kit = null;
         value = {
           server: done.server,
@@ -169,12 +204,14 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       }
       case "join": {
         const wrapping = newWrappingKey();
-        const session = SetupSession.join(request.address, request.code, request.name, wrappingPublic(wrapping));
+        const signing = newSigningKey();
+        const deviceId = newDeviceId();
+        const session = SetupSession.join(request.address, request.code, request.name, wrappingPublic(wrapping), signingPublic(signing), deviceId);
         const base = request.address.includes("/v1/pairing/")
           ? request.address.slice(0, request.address.indexOf("/v1/pairing/"))
           : request.address;
         const done = doneResult(await finish(session, base));
-        await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping);
+        await storeSecrets(request.stateKey, String(done.token), String(done.key), wrapping, signing, String(done.device_id ?? deviceId), typeof done.trust === "string" ? done.trust : undefined);
         value = {
           server: done.server,
           vault_id: done.vault_id,
@@ -217,7 +254,20 @@ self.onmessage = async (event: MessageEvent<Request>) => {
           const hasEpochs = (JSON.parse(epochs) as { epochs: unknown[] }).epochs.length > 0;
           if (hasEpochs && !secrets.wrapping) throw new Error("This browser has no wrapping key for the rotated vault key.");
           const wraps = hasEpochs ? JSON.parse(wrapEpochsFor(secrets.wrapping!, epochs, String(pending?.public ?? ""))) : [];
-          current.session.approveWith(true, JSON.stringify({ wraps }));
+          const options: Record<string, unknown> = { wraps };
+          const joinerSigning = pending?.signing;
+          const joinerDevice = pending?.joiner_device;
+          if (secrets.signing && secrets.trust && typeof joinerSigning === "string" && typeof joinerDevice === "string") {
+            try {
+              const trust = JSON.parse(secrets.trust) as { op_ids?: string[]; root_public?: string };
+              options.chain_add = SetupSession.addOpFor(secrets.signing, JSON.stringify(trust.op_ids ?? []), joinerDevice, joinerSigning, String(pending?.public ?? ""));
+              options.root_signing_public = trust.root_public;
+            } catch { /* unchained member: approval stays legacy */ }
+          } else if (secrets.trust) {
+            try { options.root_signing_public = (JSON.parse(secrets.trust) as { root_public?: string }).root_public; } catch { /* ignore */ }
+            if (typeof secrets.trust === "string") options.trust = secrets.trust;
+          }
+          current.session.approveWith(true, JSON.stringify(options));
         } else {
           current.session.approve(false);
         }

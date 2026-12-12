@@ -108,21 +108,21 @@ const origin = `http://localhost:${web.address().port}`;
 const state = join(workspace, "server");
 await mkdir(state, { mode: 0o700 });
 const admin = (...args) => execFileSync(serverBinary, [state, ...args], { encoding: "utf8" });
-const vault = admin("create-vault").trim().split(/\s+/).pop();
-const laptopToken = admin("add-device", vault, "laptop").match(/^token (\w+)$/m)[1];
 const sync = new SyncServer(state, origin);
 await sync.start();
 const serverUrl = `http://${sync.address}`;
-const secrets = join(workspace, "secrets");
-await mkdir(secrets, { mode: 0o700 });
-const tokenFile = join(secrets, "laptop.token");
-const keyFile = join(secrets, "vault.key");
-await writePrivate(tokenFile, `${laptopToken}\n`);
-execFileSync(clientBinary, ["new-key", keyFile]);
-const vaultKey = (await readFile(keyFile, "utf8")).trim();
-const laptop = join(workspace, "laptop");
+const parseLines = (text) => Object.fromEntries(text.trim().split("\n").filter((l) => l.includes("=")).map((l) => l.split(/=(.*)/s).slice(0, 2)));
 const laptopState = join(workspace, "laptop.sync");
-const common = ["--server", serverUrl, "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile];
+const claimed = parseLines(execFileSync(clientBinary,
+  ["claim", "--state", laptopState, "--server", serverUrl, "--code", admin("setup-code").trim(), "--name", "laptop"],
+  { encoding: "utf8" }));
+const vault = claimed.vault_id;
+const laptopToken = claimed.token;
+const tokenFile = join(laptopState, "token");
+const keyFile = join(laptopState, "key");
+const vaultKey = claimed.key;
+const laptop = join(workspace, "laptop");
+const common = ["--server", serverUrl, "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile, "--device-id", claimed.device_id];
 const laptopSync = () => execFileSync(clientBinary, [laptop, "--state", laptopState, ...common, "--device", "laptop"],
   { encoding: "utf8" });
 

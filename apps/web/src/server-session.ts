@@ -381,6 +381,9 @@ export class ServerSession {
       void this.end(kind, status.last_error);
       return;
     }
+    if (this.state.kind === "bootstrapping" && status.last_error) {
+      this.set({ kind: "bootstrapping", received: this.received, expected: this.expected, error: status.last_error });
+    }
     if (this.state.kind === "bootstrapping" && status.state === "idle" && (this.received >= this.expected || status.rounds > 1)) {
       this.booted = true;
       this.index.ready = this.indexing === null;
