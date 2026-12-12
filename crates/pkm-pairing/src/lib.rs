@@ -15,7 +15,9 @@ pub mod pake;
 
 pub use conn::{AUTH_CAP, Conn, PRE_AUTH_CAP};
 pub use envelope::{EnvelopeError, MAX_BOOTSTRAP, PairingSecrets, SessionGrant};
-pub use keys::{derive_recovery_wrapping_secret, derive_server_content_key};
+pub use keys::{
+    derive_owner_signing_secret, derive_recovery_wrapping_secret, derive_server_content_key,
+};
 pub use pake::{
     AcceptedJoiner, JOINER, MAX_NAME, MEMBER, Pake, PakeError, PakeHost, PakeJoiner, SystemRng,
     WRONG_CODE, accept_joiner, acceptable, establish, new_code,

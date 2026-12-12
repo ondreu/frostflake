@@ -352,9 +352,10 @@ async function waitForKind(page, kinds, what, timeoutMs) {
 
 // Starts a native add-session process. It prints code= and join_url= first,
 // then request and approved lines, and exits 0 once approved.
-function startAddSession(laptopState, serverUrl, vault, tokenFile, keyFile) {
+function startAddSession(laptopState, serverUrl, vault, tokenFile, keyFile, deviceId) {
   const child = spawn(clientBinary, ["add-session", "--state", laptopState, "--server", serverUrl,
-    "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile], { stdio: ["ignore", "pipe", "pipe"] });
+    "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile, "--device-id", deviceId],
+    { stdio: ["ignore", "pipe", "pipe"] });
   const output = [];
   let resolveOffer;
   let rejectOffer;
@@ -411,13 +412,14 @@ try {
   sync = new SyncServer(state, pageOrigin);
   const serverUrl = `http://${await sync.address()}`;
   const admin = (...args) => execFileSync(serverBinary, [state, ...args], { encoding: "utf8" });
-  const vault = admin("create-vault").trim().split(/\s+/).pop();
-  const laptopToken = admin("add-device", vault, "laptop").match(/^token (\w+)$/m)[1];
-  const tokenFile = join(secrets, "laptop.token");
-  const keyFile = join(secrets, "vault.key");
-  await writePrivate(tokenFile, `${laptopToken}\n`);
-  execFileSync(clientBinary, ["new-key", keyFile]);
-  await chmod(keyFile, 0o600);
+  const parseLines = (text) => Object.fromEntries(text.trim().split("\n").filter((l) => l.includes("=")).map((l) => l.split(/=(.*)/s).slice(0, 2)));
+  const claimed = parseLines(execFileSync(clientBinary,
+    ["claim", "--state", nativeState, "--server", serverUrl, "--code", admin("setup-code").trim(), "--name", "laptop"],
+    { encoding: "utf8" }));
+  const vault = claimed.vault_id;
+  const laptopToken = claimed.token;
+  const tokenFile = join(nativeState, "token");
+  const keyFile = join(nativeState, "key");
 
   // The synthetic vault on the laptop: N notes in 50 folders.
   let bytesOnDisk = 0;
@@ -440,7 +442,8 @@ try {
   console.log(`generate: ${noteCount} notes plus one 70 KB attachment, ${MiB(bytesOnDisk)} MiB`);
 
   const upload = () => execFileSync(clientBinary, [laptop, "--state", nativeState, "--server", serverUrl,
-    "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile, "--device", "laptop"],
+    "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile, "--device", "laptop",
+    "--device-id", claimed.device_id],
   { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   const firstRound = upload();
   console.log(`upload: first round: ${firstRound.trim().split("\n").pop()}`);
@@ -449,19 +452,26 @@ try {
 
   // Baseline: a fresh native device (same server, same debug build) pulls the
   // whole vault, so the browser's start time can be compared with it.
-  const nativeToken = join(secrets, "fresh.token");
-  await writePrivate(nativeToken, `${admin("add-device", vault, "fresh").match(/^token (\w+)$/m)[1]}\n`);
+  const freshSession = startAddSession(nativeState, serverUrl, vault, tokenFile, keyFile, claimed.device_id);
+  sessions.push(freshSession);
+  const freshOffer = await freshSession.offer;
+  const freshState = join(workspace, "fresh.sync");
+  const freshJoined = parseLines(execFileSync(clientBinary,
+    ["join", freshOffer.joinUrl, freshOffer.code, "fresh", "--state", freshState],
+    { encoding: "utf8" }));
+  await freshSession.exited;
   await mkdir(join(workspace, "fresh"));
   const nativeStarted = Date.now();
-  execFileSync(clientBinary, [join(workspace, "fresh"), "--state", join(workspace, "fresh.sync"), "--server", serverUrl,
-    "--vault-id", vault, "--token-file", nativeToken, "--key-file", keyFile, "--device", "fresh"],
+  execFileSync(clientBinary, [join(workspace, "fresh"), "--state", freshState, "--server", serverUrl,
+    "--vault-id", vault, "--token-file", join(freshState, "token"), "--key-file", join(freshState, "key"),
+    "--device", "fresh", "--device-id", freshJoined.device_id],
   { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   nativeMs = Date.now() - nativeStarted;
   console.log(`baseline: a fresh native device pulled the vault in ${nativeMs} ms`);
 
   // Refusal: a 1 MB budget is exceeded by the estimate, so no body is read.
   console.log("refusal: starting a session with a 1 MB budget");
-  const refusalSession = startAddSession(nativeState, serverUrl, vault, tokenFile, keyFile);
+  const refusalSession = startAddSession(nativeState, serverUrl, vault, tokenFile, keyFile, claimed.device_id);
   sessions.push(refusalSession);
   browser = await playwright.chromium.launch();
   const refusalContext = await browser.newContext();
@@ -485,7 +495,7 @@ try {
 
   // Measured bootstrap, with the default budget.
   console.log("bootstrap: starting a session with the default budget");
-  const measuredSession = startAddSession(nativeState, serverUrl, vault, tokenFile, keyFile);
+  const measuredSession = startAddSession(nativeState, serverUrl, vault, tokenFile, keyFile, claimed.device_id);
   sessions.push(measuredSession);
   browser = await playwright.chromium.launch();
   const context = await browser.newContext();

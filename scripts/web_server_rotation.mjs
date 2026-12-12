@@ -142,7 +142,8 @@ try {
   await durable.getByRole("button", { name: "Add a device", exact: true }).click();
   const joinUrl = await until("the join link", () => durable.locator(".server-join-link").textContent());
   const pairing = (await until("the pairing code", () => durable.locator(".pairing-code").textContent())).replace(/\s/g, "");
-  const joinProcess = spawn(clientBinary, ["join", joinUrl, pairing, "Laptop"], { stdio: ["ignore", "pipe", "pipe"] });
+  const joinState = join(workspace, "join-state");
+  const joinProcess = spawn(clientBinary, ["join", joinUrl, pairing, "Laptop", "--state", joinState], { stdio: ["ignore", "pipe", "pipe"] });
   let joinOut = "";
   joinProcess.stdout.on("data", (chunk) => { joinOut += chunk; });
   await until("the browser approval prompt", () => durable.getByRole("button", { name: "Add Laptop" }).count().then((count) => count === 1), 60_000);
@@ -153,13 +154,12 @@ try {
   assert.ok(fields.server && fields.vault_id && fields.token && fields.key, `native join output: ${joinOut}`);
   const vault = fields.vault_id;
   const laptopToken = fields.token;
-  const tokenFile = join(secrets, "laptop.token");
-  const keyFile = join(secrets, "vault.key");
-  await writePrivate(tokenFile, `${laptopToken}\n`);
-  await writePrivate(keyFile, `${fields.key}\n`);
-  const common = ["--server", serverUrl, "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile];
+  assert.ok(fields.device_id, `native join output lacks device_id: ${joinOut}`);
+  const tokenFile = join(joinState, "token");
+  const keyFile = join(joinState, "key");
+  const common = ["--server", serverUrl, "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile, "--device-id", fields.device_id];
   const laptop = join(workspace, "laptop");
-  const laptopState = join(workspace, "laptop.sync");
+  const laptopState = joinState;
   // One-shot syncs only: each call runs one round and exits.
   const laptopSync = (folder = laptop, syncState = laptopState) => execFileSync(clientBinary,
     [folder, "--state", syncState, ...common, "--device", "laptop"], { encoding: "utf8" });

@@ -6,7 +6,9 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use getrandom::Error;
-use pkm_sync::{Epochs, KeyEpoch, KeyRing, VaultKey, engine::SyncError};
+use pkm_sync::{DeviceId, Epochs, KeyEpoch, KeyRing, VaultId, VaultKey, engine::SyncError};
+
+use crate::chain_trust::PinnedTrust;
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -203,22 +205,47 @@ pub fn wraps_for_new_device(
     Ok(wraps)
 }
 
-/// Builds a keyring from the epochs the server returned. Epochs without a
-/// wrap for this device are skipped; a wrapped key that does not open is an
-/// envelope error, never silently ignored.
+/// Builds a keyring from the epochs the server returned, verifying
+/// every publication against the pinned member set first (docs 4.9).
+/// The canonical chain is walked from the initial epoch following
+/// parent links; forks resolve to the lowest child id, as the server
+/// does. Epochs without a wrap for this device are skipped; a wrapped
+/// key that does not open is an envelope error, never ignored.
+#[allow(clippy::too_many_arguments)]
 pub fn keyring_from_epochs(
     wrapping: &WrappingKey,
     initial: VaultKey,
     epochs: &Epochs,
+    trust: &PinnedTrust,
+    vault: VaultId,
+    _device: DeviceId,
 ) -> Result<KeyRing, SyncError> {
+    trust.check_epoch_rollback(&epochs.epochs)?;
     let mut ring = KeyRing::single(initial);
     let mut current = None;
-    for info in &epochs.epochs {
-        let Some(sealed) = &info.wrapped else {
-            continue;
-        };
+    let mut parent: Option<KeyEpoch> = None;
+    let mut seen: std::collections::BTreeSet<KeyEpoch> = std::collections::BTreeSet::new();
+    loop {
+        // Next canonical epoch: lowest child of `parent` (None = the
+        // initial epoch's first rotation, parented to None).
+        let next = epochs
+            .epochs
+            .iter()
+            .filter(|info| info.parent == parent && !seen.contains(&info.epoch))
+            .min_by_key(|info| info.epoch);
+        let Some(info) = next else { break };
+        trust.verify_epoch_info(vault, info)?;
+        seen.insert(info.epoch);
+        parent = Some(info.epoch);
+        let sealed = info.wrapped.clone().or_else(|| {
+            info.wraps
+                .iter()
+                .find(|wrap| wrap.device == _device)
+                .map(|wrap| wrap.sealed.clone())
+        });
+        let Some(sealed) = sealed else { continue };
         let key = wrapping
-            .unwrap(sealed, info.epoch)
+            .unwrap(&sealed, info.epoch)
             .map_err(|error| SyncError::Envelope(error.to_string()))?;
         ring.insert(info.epoch, key);
         current = Some(info.epoch);
@@ -230,14 +257,22 @@ pub fn keyring_from_epochs(
     Ok(ring)
 }
 
-/// Builds a keyring from the recovery-kit wraps. A kit holder can read every
-/// canonical epoch; a missing recovery wrap stops with a clear error rather
-/// than silently serving only the initial epoch.
+/// Builds a keyring from the recovery-kit wraps. A kit holder can read
+/// every canonical epoch listed; a missing recovery wrap stops with a
+/// clear error rather than silently serving only the initial epoch.
+/// The caller verifies publications against a root-seeded pin before
+/// trusting the list (see `keyring_from_epochs`).
+#[allow(clippy::too_many_arguments)]
 pub fn keyring_from_recovery(
     kit: &pkm_mesh::RecoveryKit,
     initial: VaultKey,
     epochs: &Epochs,
+    trust: &PinnedTrust,
+    vault: VaultId,
 ) -> Result<KeyRing, SyncError> {
+    for info in &epochs.epochs {
+        trust.verify_epoch_info(vault, info)?;
+    }
     let wrapping = WrappingKey::from_bytes(kit.recovery_wrapping_secret(""));
     let mut ring = KeyRing::single(initial);
     let mut current = None;

@@ -13,6 +13,12 @@ export type StoredSyncConfig = {
   key: string;
   /** Present after server setup; older manual settings may omit it. */
   wrapping?: string;
+  /** The device Ed25519 signing secret (docs 4.9), after setup/pairing. */
+  signing?: string;
+  /** This device's server device id, after setup/pairing. */
+  device_id?: string;
+  /** The pinned key-chain trust JSON, after setup/pairing. */
+  trust?: string;
 };
 
 type PublicConfig = Pick<StoredSyncConfig, "server" | "vault_id" | "device">;
@@ -33,6 +39,15 @@ export async function saveSyncConfig(key: string, settings: StoredSyncConfig): P
   if (settings.wrapping) {
     await sealSecret(key, "wrapping", new TextEncoder().encode(settings.wrapping.trim()));
   }
+  if (settings.signing) {
+    await sealSecret(key, "signing", new TextEncoder().encode(settings.signing.trim()));
+  }
+  if (settings.device_id) {
+    await sealSecret(key, "deviceId", new TextEncoder().encode(settings.device_id.trim()));
+  }
+  if (settings.trust) {
+    await sealSecret(key, "trust", new TextEncoder().encode(settings.trust.trim()));
+  }
   localStorage.setItem(publicKey(key), JSON.stringify(publicPart));
 }
 
@@ -50,7 +65,16 @@ export async function loadSyncConfig(key: string): Promise<StoredSyncConfig | nu
   const contentKey = await useSecret(key, "key", (value) => new TextDecoder().decode(value));
   if (token === null || contentKey === null) return null;
   const wrapping = await useSecret(key, "wrapping", (value) => new TextDecoder().decode(value));
-  return { ...publicPart, token, key: contentKey, ...(wrapping === null ? {} : { wrapping }) };
+  const signing = await useSecret(key, "signing", (value) => new TextDecoder().decode(value));
+  const deviceId = await useSecret(key, "deviceId", (value) => new TextDecoder().decode(value));
+  const trust = await useSecret(key, "trust", (value) => new TextDecoder().decode(value));
+  return {
+    ...publicPart, token, key: contentKey,
+    ...(wrapping === null ? {} : { wrapping }),
+    ...(signing === null ? {} : { signing }),
+    ...(deviceId === null ? {} : { device_id: deviceId }),
+    ...(trust === null ? {} : { trust }),
+  };
 }
 
 /** Removes the public settings and both wrapped secrets. */

@@ -430,14 +430,20 @@ impl SyncService {
     fn pending_parts(&self) -> (HttpTransport, KeyRing, VaultReplica<'_>) {
         let transport = self.shared.config.transport();
         let keys = match self.shared.store.wrapping_key() {
-            Ok(wrapping) => match block_on(transport.epochs()) {
-                Ok(epochs) => crate::wrapping::keyring_from_epochs(
-                    &wrapping,
-                    self.shared.config.key.clone(),
-                    &epochs,
-                )
-                .unwrap_or_else(|_| KeyRing::single(self.shared.config.key.clone())),
-                Err(_) => KeyRing::single(self.shared.config.key.clone()),
+            Ok(wrapping) => match load_trust(&transport, &self.shared.store) {
+                Some(trust) => match block_on(transport.epochs()) {
+                    Ok(epochs) => crate::wrapping::keyring_from_epochs(
+                        &wrapping,
+                        self.shared.config.key.clone(),
+                        &epochs,
+                        &trust,
+                        self.shared.config.vault_id,
+                        self.shared.config.device_id,
+                    )
+                    .unwrap_or_else(|_| KeyRing::single(self.shared.config.key.clone())),
+                    Err(_) => KeyRing::single(self.shared.config.key.clone()),
+                },
+                None => KeyRing::single(self.shared.config.key.clone()),
             },
             Err(_) => KeyRing::single(self.shared.config.key.clone()),
         };
@@ -608,6 +614,40 @@ fn rate_limit_retry_after(message: &str, retry_after: Option<u64>) -> Option<u64
         .flatten()
 }
 
+/// Loads the pinned trust (if any) and advances it with the served
+/// chain, persisting the result. Returns the trust to verify with.
+fn load_trust(
+    transport: &crate::HttpTransport,
+    store: &crate::FileStateStore,
+) -> Option<crate::PinnedTrust> {
+    let stored = store.load_trust().ok().flatten()?;
+    let chain = match futures_executor::block_on(transport.chain()) {
+        Ok(chain) => chain,
+        Err(_) => return Some(stored),
+    };
+    if chain.ops.is_empty() {
+        return Some(stored);
+    }
+    match stored.advance_chain(&chain.ops) {
+        Ok(next) => {
+            let _ = store.save_trust(&next);
+            Some(next)
+        }
+        Err(_) => Some(stored),
+    }
+}
+
+fn register_signed(
+    transport: &crate::HttpTransport,
+    wrapping: &crate::WrappingKey,
+    signing: &crate::DeviceSigningKey,
+    vault_id: pkm_sync::VaultId,
+    device_id: pkm_sync::DeviceId,
+) -> Result<(), pkm_sync::engine::SyncError> {
+    let signature = signing.sign_wrapping_registration(vault_id, device_id, &wrapping.public_hex());
+    futures_executor::block_on(transport.register_wrapping(&wrapping.public_hex(), &signature))
+}
+
 fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileStateStore) {
     let transport = config.transport();
     let replica = VaultReplica::new(vault, config.max_file_bytes);
@@ -621,18 +661,48 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             return;
         }
     };
+    let signing = match store.signing_key() {
+        Ok(key) => key,
+        Err(error) => {
+            let mut inner = shared.lock();
+            inner.phase = Phase::Stopped;
+            inner.last_error = Some(shared.message(&error));
+            return;
+        }
+    };
     let mut registered = false;
     let mut last_round = None;
     let mut backoff = shared.timing.min_backoff;
     while let Some(writes) = next_round(shared, last_round) {
         if !registered {
-            registered = block_on(transport.register_wrapping(&wrapping.public_hex())).is_ok();
+            registered = register_signed(
+                &transport,
+                &wrapping,
+                &signing,
+                config.vault_id,
+                config.device_id,
+            )
+            .is_ok();
         }
+        let trust = load_trust(&transport, store);
         if let Ok(epochs) = block_on(transport.epochs()) {
             if epochs.rotation_due && request_due_rotation(shared) {
                 shared.changed.notify_all();
             }
-            match keyring_from_epochs(&wrapping, config.key.clone(), &epochs) {
+            let ring_result = match &trust {
+                Some(trust) => keyring_from_epochs(
+                    &wrapping,
+                    config.key.clone(),
+                    &epochs,
+                    trust,
+                    config.vault_id,
+                    config.device_id,
+                ),
+                None => Err(pkm_sync::engine::SyncError::State(
+                    "this device has no pinned key chain; claim or pair it first".into(),
+                )),
+            };
+            match ring_result {
                 Ok(next) => keys = next,
                 Err(error) => {
                     let mut inner = shared.lock();
@@ -704,7 +774,10 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
                                 Some(Instant::now() + retry_delay(backoff, retry_after));
                             backoff = (backoff * 2).min(shared.timing.max_backoff);
                         }
-                        SyncError::State(_) | SyncError::Envelope(_) | SyncError::Invalid(_) => {
+                        SyncError::State(_)
+                        | SyncError::Envelope(_)
+                        | SyncError::Invalid(_)
+                        | SyncError::Untrusted(_) => {
                             inner.phase = Phase::Stopped;
                             inner.retry_at = None;
                         }
@@ -781,6 +854,7 @@ struct RotationSettings {
     key: pkm_sync::VaultKey,
     state: std::path::PathBuf,
     ca_pem: Option<Vec<u8>>,
+    device_id: pkm_sync::DeviceId,
 }
 
 impl RotationSettings {
@@ -792,6 +866,7 @@ impl RotationSettings {
             key: config.key.clone(),
             state: config.state.clone(),
             ca_pem: config.ca_pem.clone(),
+            device_id: config.device_id,
         }
     }
 
@@ -864,9 +939,26 @@ fn run_rotations(shared: Arc<Shared>, settings: RotationSettings) {
             }
         }
     };
+    let signing = loop {
+        match store.signing_key() {
+            Ok(key) => break key,
+            Err(error) => {
+                rotation_error(shared.as_ref(), shared.message(&error));
+                if !wait_rotation_retry(&shared, shared.timing.min_backoff) {
+                    return;
+                }
+            }
+        }
+    };
     let transport = settings.transport();
     loop {
-        match block_on(transport.register_wrapping(&wrapping.public_hex())) {
+        match register_signed(
+            &transport,
+            &wrapping,
+            &signing,
+            settings.vault_id,
+            settings.device_id,
+        ) {
             Ok(()) => break,
             Err(error) => {
                 let message = shared.message(&error);
@@ -915,24 +1007,39 @@ fn run_rotations(shared: Arc<Shared>, settings: RotationSettings) {
                 break force;
             }
         };
-        let result = if force {
-            block_on(rotation::rotate_fresh(
-                &transport,
-                settings.vault_id,
-                &wrapping,
-                settings.key.clone(),
-                &store,
-                None,
-            ))
-        } else {
-            block_on(rotation::rotate(
-                &transport,
-                settings.vault_id,
-                &wrapping,
-                settings.key.clone(),
-                &store,
-                None,
-            ))
+        let trust_now = load_trust(&transport, &store);
+        let result = match &trust_now {
+            Some(trust) => {
+                let device = settings.device_id;
+                if force {
+                    block_on(rotation::rotate_fresh(
+                        &transport,
+                        settings.vault_id,
+                        device,
+                        &wrapping,
+                        &signing,
+                        trust,
+                        settings.key.clone(),
+                        &store,
+                        None,
+                    ))
+                } else {
+                    block_on(rotation::rotate(
+                        &transport,
+                        settings.vault_id,
+                        device,
+                        &wrapping,
+                        &signing,
+                        trust,
+                        settings.key.clone(),
+                        &store,
+                        None,
+                    ))
+                }
+            }
+            None => Err(pkm_sync::engine::SyncError::State(
+                "this device has no pinned key chain; claim or pair it first".into(),
+            )),
         };
         let mut inner = shared.lock();
         match result {
