@@ -5,7 +5,7 @@
 //! pending conflict — both sides and their merge base — survives
 //! compaction on disk and in RAM.
 
-use pkm_mesh::{Device, RecoveryKit, connect};
+use pkm_mesh::{connect, Device, RecoveryKit};
 
 fn vault_pair() -> (Device, Device) {
     let kit = RecoveryKit::generate();
@@ -128,11 +128,19 @@ fn pending_conflicts_survive_compaction() {
     }
     connect(&mut a, &mut b, None).unwrap();
     let pending_before = a.replica.pending_conflicts();
-    assert_eq!(pending_before.len(), 1, "expected one pending conflict, got {pending_before:?}");
+    assert_eq!(
+        pending_before.len(),
+        1,
+        "expected one pending conflict, got {pending_before:?}"
+    );
     let view_before = a.replica.view();
 
     a.compact(0).expect("compact with a pending conflict");
-    assert_eq!(a.replica.view(), view_before, "view changed under compaction");
+    assert_eq!(
+        a.replica.view(),
+        view_before,
+        "view changed under compaction"
+    );
     assert_eq!(a.replica.pending_conflicts(), pending_before);
 
     // Reopen from the compacted bytes: the conflict must still be there.

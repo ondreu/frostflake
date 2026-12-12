@@ -19,15 +19,15 @@ use std::{
 };
 
 use pkm_mesh::{
+    disk::{reconcile, Applied, ReconcileError, Report},
+    session::{run, Conn, Outcome, Save, SessionError},
     Device, DeviceKey, MemberKey, Op, OpenError, RootKey, RosterError,
-    disk::{Applied, ReconcileError, Report, reconcile},
-    session::{Conn, Outcome, Save, SessionError, run},
 };
 use pkm_vault_fs::{Vault, VaultError};
 
 use crate::{
-    VaultDisk,
     contacts::{self, Contact, Contacts, Via},
+    VaultDisk,
 };
 
 const KEY: &str = "device.key";

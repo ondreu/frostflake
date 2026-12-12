@@ -22,9 +22,9 @@ use std::collections::BTreeSet;
 pub use pkm_pairing::Conn;
 
 use crate::{
-    Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError,
     membership::{MemberKey, Op, OpId, RosterError, Signer},
-    store::{Reader, put_bytes, put_entry, put_op},
+    store::{put_bytes, put_entry, put_op, Reader},
+    Author, Device, Entry, Frontier, Hash, SyncError, MERGE_ALGORITHM,
 };
 
 /// Saving the device: called before sending history and after receiving.
@@ -253,10 +253,7 @@ fn chunk_from(entries: &[Entry], from: usize) -> (&[Entry], usize) {
     let mut next = from;
     let mut bytes = 0usize;
     while next < entries.len() {
-        let size = entries[next]
-            .version
-            .content_bytes()
-            .map_or(0, |c| c.len());
+        let size = entries[next].version.content_bytes().map_or(0, |c| c.len());
         if next > from && bytes + size > MAX_HISTORY_CHUNK {
             break;
         }

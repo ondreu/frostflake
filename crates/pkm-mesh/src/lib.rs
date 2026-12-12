@@ -111,9 +111,7 @@ impl ContentCell {
         let present = content.is_some();
         let digest = content.as_ref().map(|bytes| Sha256::digest(bytes).into());
         Self {
-            inner: std::sync::Arc::new(std::sync::Mutex::new(
-                content.map(std::sync::Arc::from),
-            )),
+            inner: std::sync::Arc::new(std::sync::Mutex::new(content.map(std::sync::Arc::from))),
             present,
             digest,
         }
@@ -140,7 +138,9 @@ impl ContentCell {
     }
     pub fn new(content: Option<std::sync::Arc<[u8]>>) -> Self {
         let present = content.is_some();
-        let digest = content.as_ref().map(|bytes| Sha256::digest(bytes.as_ref()).into());
+        let digest = content
+            .as_ref()
+            .map(|bytes| Sha256::digest(bytes.as_ref()).into());
         Self {
             inner: std::sync::Arc::new(std::sync::Mutex::new(content)),
             present,
@@ -178,7 +178,8 @@ impl ContentCell {
         if let Some(digest) = self.digest {
             return Some(digest);
         }
-        self.get().map(|bytes| Sha256::digest(bytes.as_ref()).into())
+        self.get()
+            .map(|bytes| Sha256::digest(bytes.as_ref()).into())
     }
     /// Drops the bytes (compaction). Deletions are already empty.
     pub fn drop_bytes(&self) {
@@ -191,8 +192,10 @@ impl ContentCell {
 
 impl PartialEq for ContentCell {
     fn eq(&self, other: &Self) -> bool {
-        self.present == other.present && self.get() == other.get()
-            && self.is_loaded() && other.is_loaded()
+        self.present == other.present
+            && self.get() == other.get()
+            && self.is_loaded()
+            && other.is_loaded()
     }
 }
 impl Eq for ContentCell {}
@@ -209,9 +212,7 @@ pub struct Version {
 
 impl PartialEq for Version {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path
-            && self.parents == other.parents
-            && self.content == other.content
+        self.path == other.path && self.parents == other.parents && self.content == other.content
     }
 }
 impl Eq for Version {}
@@ -624,9 +625,12 @@ impl Replica {
             }
             // A parent below the floor counts as known (its metadata is
             // kept); a parent we have never seen still refuses.
-            if entry.version.parents.iter().any(|parent| {
-                !self.versions.contains_key(parent)
-            }) {
+            if entry
+                .version
+                .parents
+                .iter()
+                .any(|parent| !self.versions.contains_key(parent))
+            {
                 return Err(SyncError::UnknownParent {
                     author: entry.author.clone(),
                     seq: entry.seq,
@@ -728,10 +732,10 @@ impl Replica {
                 // Parents dropped below the floor are metadata-known.
                 let known_below_floor = entry.version.parents.iter().all(|parent| {
                     self.versions.contains_key(parent)
-                        || self
-                            .carriers
-                            .get(parent)
-                            .is_some_and(|cs| cs.iter().any(|(a, seq)| *seq < self.floor.get(a).copied().unwrap_or(0)))
+                        || self.carriers.get(parent).is_some_and(|cs| {
+                            cs.iter()
+                                .any(|(a, seq)| *seq < self.floor.get(a).copied().unwrap_or(0))
+                        })
                 });
                 if known_below_floor {
                     self.insert(entry.clone());
@@ -942,7 +946,9 @@ impl Replica {
         let first = *live.first()?;
         let shown = self.spelling(&live);
         let content = |id: &VersionId| -> Option<Vec<u8>> {
-            self.versions[id].content_bytes().map(|bytes| bytes.to_vec())
+            self.versions[id]
+                .content_bytes()
+                .map(|bytes| bytes.to_vec())
         };
         if live.len() == 1 {
             // Dropped live content surfaces as absent until a snapshot
@@ -1532,14 +1538,19 @@ impl Device {
                     .iter()
                     .find(|op| matches!(op.change, crate::membership::Change::Create { .. }))
                     .ok_or(OpenError::NoVault)?;
-                (Roster::join(create.clone()).map_err(OpenError::Roster)?, Some(cp))
+                (
+                    Roster::join(create.clone()).map_err(OpenError::Roster)?,
+                    Some(cp),
+                )
             }
             store::Record::Entry(_) => return Err(OpenError::NoVault),
         };
         if let Some(cp) = &pending_checkpoint {
             for op in &cp.ops {
                 if !matches!(op.change, crate::membership::Change::Create { .. }) {
-                    roster.receive(std::slice::from_ref(op)).map_err(OpenError::Roster)?;
+                    roster
+                        .receive(std::slice::from_ref(op))
+                        .map_err(OpenError::Roster)?;
                 }
             }
         }
@@ -1797,11 +1808,15 @@ pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(
     if a_behind || b_behind {
         if b_behind {
             let snap = a.replica.snapshot_for(&b.replica.frontier());
-            b.replica.receive_snapshot(&snap).map_err(ConnectError::Sync)?;
+            b.replica
+                .receive_snapshot(&snap)
+                .map_err(ConnectError::Sync)?;
         }
         if a_behind {
             let snap = b.replica.snapshot_for(&a.replica.frontier());
-            a.replica.receive_snapshot(&snap).map_err(ConnectError::Sync)?;
+            a.replica
+                .receive_snapshot(&snap)
+                .map_err(ConnectError::Sync)?;
         }
     }
     meet(&mut a.replica, &mut b.replica, rest).map_err(ConnectError::Sync)?;
