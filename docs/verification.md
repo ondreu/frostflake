@@ -73,12 +73,22 @@ shared-core digest module.
   `Journal.request` and `Entry.before_bytes` fields. Fixed in `41135d1`,
   which also asserts the crafted interrupted journal keeps its request and
   has no replaced bytes, the state undo must refuse.
-- Local gates NOT RUN: `~/bin/frostflake-nas-build.sh` refused with exit 77
-  (desktop port 22 answers), so GitHub CI is the gate; no cargo or npm was
-  run directly on the NAS.
+- NAS gate NOT RUN: `~/bin/frostflake-nas-build.sh` refused with exit 77 while
+  the desktop port looked up; no cargo or npm was run directly on the NAS.
+  The desktop later proved reachable, and its local gates ran through
+  `scripts/run_heavy.sh` (below).
+- RED after the format fix: CI run `49011860637`, `check` job, `digest_smoke`
+  died with `KeyError: 'dry_run'`; the local batch smoke at `19e1035f` printed
+  `DRYRESP {"error": "invalid_task_text"}`. The fixture asked `complete_task`
+  for line 3, but its checkbox is on line 4 (line 3 is prose). Fixed in
+  `0d69254`: the line is read from `list_tasks` and asserted to be 4.
+- Local gates on the Bazzite desktop through `scripts/run_heavy.sh` at
+  `19e1035f`: `cargo fmt --all -- --check` exit 0,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0,
+  `cargo test --locked -p pkm-vault-fs -p pkm-mcp` exit 0.
 - CI gate: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`,
   `supply-chain`) on the exact final head SHA; run id and per-job results are
-  in the task report. Checked code tree: `41135d1`.
+  in the task report. Checked code tree: `0d69254`.
 
 ## Crypto issue 4: pre-auth message cap (mesh transports)
 
