@@ -793,16 +793,28 @@ impl Replica {
                 .push(id);
             self.versions.insert(id, entry.version.clone());
         } else {
-            // The log copy must share the index cell, or compaction
-            // dropping via the index would leave bytes in the log copy.
-            entry.version.content = self.versions[&id].content.clone();
-            // Share one content cell per version id, and resolve a
-            // dropped twin when a fuller copy arrives.
+            // Share one content cell per version id (mesh stress hunt):
+            // keep whichever twin still holds bytes. Assigning the
+            // index cell into the log copy unconditionally overwrote a
+            // loaded log twin with a dropped index cell after a
+            // compaction reopen (entries replay in dependency order,
+            // index first), so `entries_for_versions` and the durable
+            // rewrite saw dropped content the index had already
+            // resolved — and vice versa. Resolve the empty twin from
+            // the loaded one, then share.
             let held = self.versions[&id].content.clone();
             if entry.version.content.same_cell(&held) {
                 // already shared
-            } else if let Some(bytes) = entry.version.content.get() {
+            } else if entry.version.content.is_loaded() && !held.is_loaded() {
+                let bytes = entry.version.content.get().expect("loaded twin bytes");
                 held.resolve(bytes);
+                entry.version.content = held;
+            } else if held.is_loaded() && !entry.version.content.is_loaded() {
+                entry.version.content = held;
+            } else {
+                // Both loaded (same bytes by id) or both dropped
+                // (digest-only): share the index cell.
+                entry.version.content = held;
             }
         }
         self.carriers
