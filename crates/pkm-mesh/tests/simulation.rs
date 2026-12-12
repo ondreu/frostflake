@@ -507,6 +507,96 @@ fn a_rename_concurrent_with_an_edit_ends_at_the_new_name() {
 }
 
 #[test]
+fn deleting_a_collapsed_winner_deletes_the_note_everywhere() {
+    // After a rename+edit collapse, deleting the winner must not resurrect
+    // the old path with its pre-rename edit.
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "Plan.md", "v0\n");
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("Plan.md", None);
+    write(&mut a, "Archive/Plan.md", "v0\n");
+    write(&mut b, "Plan.md", "v0\nedited on b\n");
+    meet(&mut a, &mut b, None).unwrap();
+    assert_eq!(a.view().keys().collect::<Vec<_>>(), ["Archive/Plan.md"]);
+    a.write("Archive/Plan.md", None);
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        assert!(
+            device.view().is_empty(),
+            "{:?}",
+            device.view().keys().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn a_loser_rename_with_an_edit_merges_into_the_winner() {
+    // Both devices rename; the loser also edits its copy. The edit must
+    // land at the winner name, not vanish with the hidden loser path.
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    let winner = if a.author().device < b.author().device {
+        "Work/Plan.md"
+    } else {
+        "Home/Plan.md"
+    };
+    let loser = if winner == "Work/Plan.md" {
+        "Home/Plan.md"
+    } else {
+        "Work/Plan.md"
+    };
+    write(&mut a, "Plan.md", "first\nsecond\n");
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("Plan.md", None);
+    write(&mut a, "Work/Plan.md", "first\nsecond\n");
+    b.write("Plan.md", None);
+    write(&mut b, "Home/Plan.md", "first, edited on the loser\nsecond\n");
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        let view = device.view();
+        assert_eq!(view.keys().collect::<Vec<_>>(), [winner], "{view:?}");
+        assert_eq!(
+            text(&view, winner).as_deref(),
+            Some("first, edited on the loser\nsecond\n"),
+            "loser edit at {winner} (loser was {loser})"
+        );
+        assert!(device.pending_conflicts().is_empty());
+    }
+}
+
+#[test]
+fn editing_the_winner_does_not_flip_the_rename_winner() {
+    // The winner is scored by the rename's own author, so a later edit by
+    // a third device must not move the file to the losing name.
+    let (mut a, mut b, mut c) = (Replica::new("a"), Replica::new("b"), Replica::new("c"));
+    let winner = if a.author().device < b.author().device {
+        "Work/Plan.md"
+    } else {
+        "Home/Plan.md"
+    };
+    write(&mut a, "Plan.md", "v0\n");
+    meet(&mut a, &mut b, None).unwrap();
+    meet(&mut a, &mut c, None).unwrap();
+    a.write("Plan.md", None);
+    write(&mut a, "Work/Plan.md", "v0\n");
+    b.write("Plan.md", None);
+    write(&mut b, "Home/Plan.md", "v0\n");
+    meet(&mut a, &mut b, None).unwrap();
+    meet(&mut a, &mut c, None).unwrap();
+    meet(&mut b, &mut c, None).unwrap();
+    write(&mut c, winner, "v0\nedited after the rename\n");
+    meet(&mut a, &mut c, None).unwrap();
+    meet(&mut b, &mut c, None).unwrap();
+    for device in [&a, &b, &c] {
+        let view = device.view();
+        assert_eq!(view.keys().collect::<Vec<_>>(), [winner], "{view:?}");
+        assert_eq!(
+            text(&view, winner).as_deref(),
+            Some("v0\nedited after the rename\n")
+        );
+    }
+}
+
+#[test]
 fn two_renames_of_one_note_pick_by_device_id() {
     // Step 3: one deterministic winner (the smaller author device id),
     // the other name only in history; no copy file, no pending record.

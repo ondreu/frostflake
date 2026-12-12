@@ -898,11 +898,32 @@ impl Replica {
             }
         }
         // Winner per source: smallest (carrier device, version id) among
-        // the target groups' heads carrying the base lineage.
-        let key_of = |group: &str| -> (String, VersionId) {
-            let base_heads = self.heads(group);
-            base_heads
+        // the target groups' versions carrying the base bytes. Scoring the
+        // rename's own create (not the group's current heads) keeps the
+        // winner stable when someone later edits the winning file: the
+        // score must not move just because the winner was written to.
+        let base_bytes_of = |base: &VersionId| {
+            self.versions[base]
+                .content
+                .as_deref()
+                .expect("base has content")
+                .to_vec()
+        };
+        let key_of = |group: &str, base: &VersionId| -> (String, VersionId) {
+            let base_bytes = base_bytes_of(base);
+            let creates: Vec<VersionId> = self.by_path[group]
                 .iter()
+                .copied()
+                .filter(|id| {
+                    self.versions[id].content.as_deref() == Some(base_bytes.as_slice())
+                })
+                .collect();
+            let pool: Vec<VersionId> = if creates.is_empty() {
+                self.heads(group)
+            } else {
+                creates
+            };
+            pool.iter()
                 .map(|id| (self.carrier_device(*id), *id))
                 .min()
                 .unwrap_or_else(|| (String::new(), Hash([0; 32])))
@@ -913,7 +934,7 @@ impl Replica {
             let mut scored: Vec<(String, VersionId, String)> = targets
                 .iter()
                 .map(|target| {
-                    let (device, id) = key_of(target);
+                    let (device, id) = key_of(target, base);
                     (device, id, target.clone())
                 })
                 .collect();
@@ -943,11 +964,26 @@ impl Replica {
     /// The bytes a collapse shows at the winner, when the lineage collapses
     /// cleanly: the source's resolved edit over the base bytes, the winner
     /// group's own bytes when they already descend from the source edits,
-    /// or a clean three-way merge of the two edits over the base. `None`
-    /// (no collapse; both paths stay visible, nothing lost) when the
-    /// source or the winner pends a conflict, or the merge refuses.
-    fn renamed_content(&self, link: &RenameLink) -> Option<Vec<u8>> {
-        if self.conflict_live(&link.source).is_some() || self.conflict_live(&link.winner).is_some()
+    /// or a clean three-way merge of the source, winner and loser edits
+    /// over the base. `None` (no collapse; both paths stay visible, nothing
+    /// lost) when any group pends a conflict, or the merge refuses. A
+    /// winner group with no live heads was deleted after the rename:
+    /// `Some(None)` — the whole lineage stays hidden, the delete stands.
+    fn renamed_content(&self, link: &RenameLink) -> Option<Option<Vec<u8>>> {
+        let winner_live: Vec<VersionId> = self
+            .heads(&link.winner)
+            .into_iter()
+            .filter(|id| self.versions[id].content.is_some())
+            .collect();
+        if winner_live.is_empty() && !self.heads(&link.winner).is_empty() {
+            return Some(None);
+        }
+        if self.conflict_live(&link.source).is_some()
+            || self.conflict_live(&link.winner).is_some()
+            || link
+                .losers
+                .iter()
+                .any(|loser| self.conflict_live(loser).is_some())
         {
             return None;
         }
@@ -958,36 +994,61 @@ impl Replica {
             .into_iter()
             .filter(|id| self.versions[id].content.is_some())
             .collect();
-        if source_live.is_empty() {
-            return Some(winner_content);
+        // Loser groups that merely renamed carry the base bytes; only a
+        // loser whose resolved bytes moved past them takes part.
+        let mut divergent: Vec<Vec<u8>> = Vec::new();
+        for loser in &link.losers {
+            if let Some((_, content)) = self.resolve(loser) {
+                if content != base_bytes {
+                    divergent.push(content);
+                }
+            }
+        }
+        if source_live.is_empty() && divergent.is_empty() {
+            return Some(Some(winner_content));
         }
         // The winner's disk file already carries the source edit (a later
         // edit based on both): its bytes stand as written.
         let winner_heads = self.heads(&link.winner);
-        for head in &winner_heads {
+        let descended = winner_heads.iter().any(|head| {
             let ancestors = self.ancestors(*head);
-            if source_live.iter().any(|id| ancestors.contains(id)) {
-                return Some(winner_content);
+            source_live.iter().any(|id| ancestors.contains(id))
+        });
+        if descended && divergent.is_empty() {
+            return Some(Some(winner_content));
+        }
+        let source_content = if source_live.is_empty() {
+            base_bytes.to_vec()
+        } else {
+            self.resolve(&link.source)?.1
+        };
+        if winner_content == base_bytes && divergent.is_empty() {
+            return Some(Some(source_content));
+        }
+        // Several sides edited past the base: merge them all over it, in a
+        // fixed order (source, winner, losers by path), or stay split.
+        let mut sides: Vec<Vec<u8>> = vec![source_content, winner_content];
+        sides.extend(divergent);
+        let mut merged: Option<String> = None;
+        for side in &sides {
+            if pkm_core::is_binary_content(&link.winner, side)
+                || pkm_core::is_binary_content(&link.winner, base_bytes)
+            {
+                return None;
             }
+            let base = std::str::from_utf8(base_bytes).ok()?;
+            let theirs = std::str::from_utf8(side).ok()?;
+            merged = Some(match merged {
+                None => theirs.to_owned(),
+                Some(ours) => {
+                    match pkm_core::merge::merge3(base, &ours, theirs) {
+                        pkm_core::merge::Merge::Clean(text) => text,
+                        pkm_core::merge::Merge::Conflict => return None,
+                    }
+                }
+            });
         }
-        let source_content = self.resolve(&link.source)?.1;
-        if winner_content == base_bytes {
-            return Some(source_content);
-        }
-        // Both sides edited past the base: merge over it, or stay split.
-        if pkm_core::is_binary_content(&link.winner, &source_content)
-            || pkm_core::is_binary_content(&link.winner, &winner_content)
-            || pkm_core::is_binary_content(&link.winner, base_bytes)
-        {
-            return None;
-        }
-        let base = std::str::from_utf8(base_bytes).ok()?;
-        let ours = std::str::from_utf8(&source_content).ok()?;
-        let theirs = std::str::from_utf8(&winner_content).ok()?;
-        match pkm_core::merge::merge3(base, ours, theirs) {
-            pkm_core::merge::Merge::Clean(text) => Some(text.into_bytes()),
-            pkm_core::merge::Merge::Conflict => None,
-        }
+        Some(Some(merged?.into_bytes()))
     }
 
     /// Every path group in the rename lineage of `key` (itself, its rename
@@ -1017,11 +1078,13 @@ impl Replica {
         let mut hidden: BTreeSet<String> = BTreeSet::new();
         let mut winners: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         for link in &links {
-            if let Some(content) = self.renamed_content(link) {
+            if let Some(outcome) = self.renamed_content(link) {
                 hidden.insert(link.source.clone());
                 hidden.extend(link.losers.iter().cloned());
-                if let Some((path, _)) = self.resolve(&link.winner) {
-                    winners.insert(path_key(&path), content);
+                if let Some(content) = outcome {
+                    if let Some((path, _)) = self.resolve(&link.winner) {
+                        winners.insert(path_key(&path), content);
+                    }
                 }
             }
         }
@@ -1257,7 +1320,10 @@ impl Replica {
     }
 
     fn settle(&mut self, path: &str, content: Option<Vec<u8>>) {
-        let parents = self.heads(path);
+        // `shows`, not bare heads: editing a collapsed rename winner must
+        // descend from the source group's heads too, or the old path
+        // resurrects with its pre-rename edit.
+        let parents = self.shows(path);
         if content.is_none() && parents.is_empty() {
             return;
         }

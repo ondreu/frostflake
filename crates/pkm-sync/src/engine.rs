@@ -671,12 +671,15 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 let bytes = self.replica.read(&file.path).await?;
                 self.store.save_base(&file.revision, &bytes).await?;
                 let binary = pkm_core::is_binary_content(&file.path, &bytes);
+                let shown_revision = open_metadata(self.keys, self.vault, &head.version)
+                    .map(|metadata| metadata.revision)
+                    .unwrap_or_default();
                 state.conflicts.insert(
                     head.version.file_id,
                     PendingRecord {
                         path: file.path.clone(),
                         base_revision: None,
-                        shown_revision: head.version.version_id.to_string(),
+                        shown_revision,
                         other_revision: file.revision.clone(),
                         kind: if binary {
                             "binary_or_kind".to_owned()
@@ -1058,6 +1061,65 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 } else {
                     None
                 };
+                // Rename+edit on this device: the moved file's bytes changed
+                // too, so no revision matches. When exactly one unclaimed
+                // local file exists and it merges cleanly over the base
+                // with the incoming version, it is the moved file — the
+                // trial merge is what keeps a brand-new note the user just
+                // created from being mistaken for it.
+                let in_flight = match in_flight {
+                    Some(found) => Some(found),
+                    // Only against an incoming edit at the old path: against
+                    // an incoming pure rename the revision search above is
+                    // the whole rule (a merely deleted file plus one new
+                    // note must never be read as a move).
+                    None if current.is_none() && !deleted && metadata.path == file.path => {
+                        let claimed: BTreeSet<&str> = state
+                            .files
+                            .values()
+                            .filter(|f| !f.deleted && f.path != file.path)
+                            .map(|f| f.path.as_str())
+                            .collect();
+                        let candidates: Vec<&String> = local
+                            .revisions
+                            .keys()
+                            .filter(|path| {
+                                path.as_str() != file.path && !claimed.contains(path.as_str())
+                            })
+                            .collect();
+                        match candidates.as_slice() {
+                            [only] => {
+                                let candidate = self.replica.read(only).await.ok();
+                                let base = self.store.load_base(&file.revision).await.ok().flatten();
+                                let clean = match (&candidate, &base) {
+                                    (Some(bytes), Some(base_bytes)) => {
+                                        let binary = pkm_core::is_binary_content(only, bytes)
+                                            || pkm_core::is_binary_content(only, &theirs)
+                                            || pkm_core::is_binary_content(only, base_bytes);
+                                        match (
+                                            std::str::from_utf8(base_bytes),
+                                            std::str::from_utf8(bytes),
+                                            std::str::from_utf8(&theirs),
+                                        ) {
+                                            (Ok(b), Ok(o), Ok(t)) if !binary => {
+                                                matches!(merge3(b, o, t), Merge::Clean(_))
+                                            }
+                                            _ => false,
+                                        }
+                                    }
+                                    _ => false,
+                                };
+                                if clean {
+                                    Some((*only).clone())
+                                } else {
+                                    None
+                                }
+                            }
+                            _ => None,
+                        }
+                    }
+                    None => None,
+                };
                 let at = in_flight.clone().unwrap_or_else(|| file.path.clone());
                 let current = current.or_else(|| local.get(&at).cloned());
                 let edited = current.as_ref() != Some(&file.revision);
@@ -1088,7 +1150,19 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             || path_key(large) == path_key(&metadata.path)
                     });
                     if blocked {
-                        self.pend_oversized(state, version.file_id, &at, &theirs, report)
+                        // Pend at the path the large file actually holds:
+                        // the incoming target when the rename landed on it,
+                        // else the local path. Reading the wrong path would
+                        // record the small synced bytes as the other side.
+                        let held = if oversized
+                            .iter()
+                            .any(|large| path_key(large) == path_key(&metadata.path))
+                        {
+                            &metadata.path
+                        } else {
+                            &at
+                        };
+                        self.pend_oversized(state, version.file_id, held, &theirs, report)
                             .await?;
                     } else if in_flight.is_some() && metadata.path == file.path {
                         // Rename (ours, unpushed) versus an incoming edit at
@@ -1130,7 +1204,15 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         // stands (and a scan rename or edit push follows it
                         // under the new head); otherwise the incoming name
                         // takes the file.
-                        if self.device < metadata.device {
+                        let mine_wins = match self.device.cmp(&metadata.device) {
+                            std::cmp::Ordering::Less => true,
+                            std::cmp::Ordering::Greater => false,
+                            // Two devices sharing one display name: the
+                            // smaller target path wins, computed identically
+                            // on both, so the names cannot ping-pong.
+                            std::cmp::Ordering::Equal => at < metadata.path,
+                        };
+                        if mine_wins {
                             if edited {
                                 if let Some(current) = &current {
                                     self.merge_into(
@@ -1282,7 +1364,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         shown_bytes: &[u8],
         report: &mut Report,
     ) -> Result<(), SyncError> {
-        let local_bytes = self.replica.read(path).await?;
+        // The large file may have vanished between the listing and here;
+        // then there is no other side to record and the next scan decides.
+        let Ok(local_bytes) = self.replica.read(path).await else {
+            return Ok(());
+        };
         let other_revision = revision_of(&local_bytes);
         if state.resolved.get(&file_id) == Some(&other_revision) {
             return Ok(());
@@ -1290,6 +1376,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let shown_revision = revision_of(shown_bytes);
         let binary = pkm_core::is_binary_content(path, shown_bytes)
             || pkm_core::is_binary_content(path, &local_bytes);
+        let kind = if binary { "binary_or_kind" } else { "no_base" };
         let changed = state.conflicts.get(&file_id).is_none_or(|record| {
             record.shown_revision != shown_revision || record.other_revision != other_revision
         });
@@ -1300,16 +1387,14 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 base_revision: None,
                 shown_revision,
                 other_revision,
-                kind: "no_base".to_owned(),
+                kind: kind.to_owned(),
                 ranges: Vec::new(),
                 heads: Vec::new(),
                 binary,
             },
         );
         if changed {
-            report
-                .conflicts
-                .push((path.to_owned(), "no_base".to_owned()));
+            report.conflicts.push((path.to_owned(), kind.to_owned()));
         }
         Ok(())
     }
@@ -1633,11 +1718,23 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     state.conflicts.remove(&file_id);
                     return self.store.save(&state).await.map(|_| true);
                 }
-                if !oversized {
-                    // The user edited the shown side themselves to the other
-                    // side's bytes (or past both): the sides agree again and
-                    // the record dissolves without touching the file.
+                if !oversized && current_revision == record.other_revision {
+                    // The user edited the shown side to the other side's
+                    // bytes: the sides agree again and the record dissolves
+                    // without touching the file.
                     state.conflicts.remove(&file_id);
+                    return self.store.save(&state).await.map(|_| true);
+                }
+                if !oversized {
+                    // A third byte set: the edit stands (saved to history)
+                    // and the marker keeps a re-pull of the shown side from
+                    // re-pending against it; the record clears because the
+                    // user answered for these bytes.
+                    self.store
+                        .save_base(&current_revision, &current_bytes)
+                        .await?;
+                    state.conflicts.remove(&file_id);
+                    state.resolved.insert(file_id, current_revision);
                     return self.store.save(&state).await.map(|_| true);
                 }
                 // A large local file holds the path: keeping the shown side
