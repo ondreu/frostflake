@@ -1366,7 +1366,7 @@ async function scenario(kind, url, workspace) {
 
   // Bases: the automatic view lists every note, typed; a cell edit is one
   // property edit planned by the core, and a row opens its note.
-  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "All notes" }).click();
+  await page.getByRole("navigation", { name: "Bases" }).getByRole("button", { name: "Bases" }).click();
   const grid = page.locator("table.base-grid");
   await grid.waitFor();
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
@@ -2244,7 +2244,7 @@ async function scenario(kind, url, workspace) {
   // Bases: one cell's save is in flight while another cell is typed in.
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "All notes" }).click();
+  await page.getByRole("navigation", { name: "Bases" }).getByRole("button", { name: "Bases" }).click();
   const baseGrid = page.locator("table.base-grid");
   await baseGrid.waitFor();
   await holdWrites(page);
