@@ -219,6 +219,13 @@ pub struct SyncState {
     /// Pending conflicts per file id, by path key when the file is gone.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub conflicts: BTreeMap<FileId, PendingRecord>,
+    /// Revisions this device resolved a pending conflict to (the other
+    /// side's revision per file id), remembered until the resolution is
+    /// pushed. The next pull can re-offer the shown side (its parent is
+    /// still the pre-edit base) before the push lands; without this the
+    /// resolution would re-pend as a fresh conflict.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub resolved: BTreeMap<FileId, String>,
 }
 
 impl SyncState {
@@ -426,6 +433,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     let previous = state.files.get(&version.file_id).cloned();
                     let created = previous.as_ref().map_or(seq, |f| f.created);
                     let deleted = version.content == Content::Tombstone;
+                    // The resolution marker has served its purpose once
+                    // this push lands; a later genuine conflict must pend.
+                    if state.resolved.get(&version.file_id) == Some(revision) {
+                        state.resolved.remove(&version.file_id);
+                    }
                     // A lazy rename has no bytes of its own: keep its
                     // unmaterialized state and content reference, otherwise
                     // the next scan would mistake the absent replica file for
@@ -1096,8 +1108,25 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 local.wrote(path, text.as_bytes());
                 report.merged.push(path.to_owned());
                 state.conflicts.remove(&file_id);
+                state.resolved.remove(&file_id);
             }
             Merge::Conflict => {
+                // A resolution already written locally is not a new
+                // conflict: `resolve_pending_conflict` cleared the record
+                // and left the chosen bytes in the vault, but the next
+                // round can pull the other device's version again (its
+                // parent is still the pre-edit base) before the local
+                // edit is pushed. When the local bytes are exactly the
+                // remembered resolution, the sides agree again: keep
+                // them, forget the marker only once pushed, and let the
+                // scan push.
+                let settled = state
+                    .resolved
+                    .get(&file_id)
+                    .is_some_and(|revision| *revision == revision_of(&ours));
+                if settled {
+                    return Ok(());
+                }
                 // Nothing is lost: the local side stays in history (its base
                 // is stored, and the server holds the incoming version). The
                 // vault shows the incoming version, which every device
@@ -1349,8 +1378,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             )));
         }
         self.replica.write(path, &bytes, Some(&expected)).await?;
-        let _ = file_id;
         state.conflicts.remove(&file_id);
+        // Remember the chosen revision until the push lands, so a pull
+        // that re-offers the shown side does not re-pend the answer.
+        state.resolved.insert(file_id, record.other_revision.clone());
         self.store.save(&state).await?;
         Ok(true)
     }
