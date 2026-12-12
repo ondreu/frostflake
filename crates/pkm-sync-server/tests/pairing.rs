@@ -280,12 +280,28 @@ fn pair(h: &Harness, vault: &str, member_token: &str) -> (String, String) {
                 .ok_or(pkm_pairing::PakeError::Protocol)?;
             assert_eq!(name, "Browser");
             assert_eq!(public, member_public);
+            let joiner_signer =
+                pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x32; 32]);
+            let joiner_device = pkm_sync::DeviceId::from_bytes([0xD2; 16]);
+            let member_signer =
+                pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+            let genesis_id = serde_json::to_value(genesis_op())
+                .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let chain_add = member_signer.sign_add(
+                vec![genesis_id],
+                joiner_device,
+                &joiner_signer.public_hex(),
+                public,
+            );
             let (status, body) = call(
                 &agent(),
                 "POST",
                 &format!("{member_base}/v1/pairing/{member_slot}/approve"),
                 Some(&member_token),
-                Some(json!({"device_name": "Browser", "device_public": public})),
+                Some(json!({"device_name": "Browser", "device_public": public, "chain_add": chain_add, "signing_public": joiner_signer.public_hex()})),
             );
             assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
             let value = json(&body);
@@ -991,12 +1007,17 @@ fn private_state() -> tempfile::TempDir {
 fn revoke_device_says_when_the_device_is_unknown_and_exits_nonzero() {
     let root = private_state();
     let binary = env!("CARGO_BIN_EXE_pkm-sync-server");
-    let vault = Command::new(binary)
-        .arg(root.path())
-        .arg("create-vault")
-        .output()
-        .unwrap();
-    assert!(vault.status.success());
+    let store = Store::open(root.path()).unwrap();
+    let owner = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x21; 32]);
+    let member_signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+        &member_signer.public_hex(),
+        &"aa".repeat(32),
+    );
+    let code = store.ensure_setup_code().unwrap().unwrap();
+    store.setup_vault(&code, "Member", None, &genesis).unwrap();
     let device = pkm_sync::DeviceId::random().unwrap().to_string();
     let output = Command::new(binary)
         .arg(root.path())
@@ -1012,12 +1033,17 @@ fn revoke_device_says_when_the_device_is_unknown_and_exits_nonzero() {
 fn setup_code_after_a_vault_exists_says_the_server_is_already_set_up() {
     let root = private_state();
     let binary = env!("CARGO_BIN_EXE_pkm-sync-server");
-    let vault = Command::new(binary)
-        .arg(root.path())
-        .arg("create-vault")
-        .output()
-        .unwrap();
-    assert!(vault.status.success());
+    let store = Store::open(root.path()).unwrap();
+    let owner = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x21; 32]);
+    let member_signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+        &member_signer.public_hex(),
+        &"aa".repeat(32),
+    );
+    let code = store.ensure_setup_code().unwrap().unwrap();
+    store.setup_vault(&code, "Member", None, &genesis).unwrap();
     let output = Command::new(binary)
         .arg(root.path())
         .arg("setup-code")
