@@ -540,8 +540,21 @@ impl Replica {
         let mut out = Vec::new();
         for (_author, log) in &self.logs {
             for (entry, _) in log {
-                if keep.contains(&entry.version.id()) {
-                    out.push(entry.clone());
+                let id = entry.version.id();
+                if keep.contains(&id) {
+                    // Attach the loaded bytes from the index: an entry
+                    // clone can carry a dropped cell while the index
+                    // holds the bytes (compaction drops via the index,
+                    // but a re-sent twin may not have resolved the log
+                    // copy). Kept versions are loaded by construction.
+                    let mut version = entry.version.clone();
+                    if let Some(bytes) = self.versions.get(&id).and_then(|v| v.content_bytes()) {
+                        version.content = ContentCell::new(Some(bytes));
+                    }
+                    out.push(Entry {
+                        version,
+                        ..entry.clone()
+                    });
                 }
             }
         }
@@ -557,9 +570,9 @@ impl Replica {
         for entry in entries {
             let id = entry.version.id();
             let floor = self.floor.get(&entry.author).copied().unwrap_or(0);
-            if entry.seq < floor {
-                // Below the floor: resolve dropped content if we hold
-                // this version; never rewind the log index.
+            let held_len = self.logs.get(&entry.author).map_or(0, |log| log.len()) as u64;
+            if entry.seq < floor && entry.seq < held_len {
+                // Already held below our floor: only resolve content.
                 if let Some(version) = self.versions.get(&id) {
                     if let Some(bytes) = entry.version.content.get() {
                         version.content.resolve(bytes);
