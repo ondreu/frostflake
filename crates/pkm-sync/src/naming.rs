@@ -1,5 +1,8 @@
 //! Names that every device computes the same way: path identity across
-//! platforms, the winner of a path collision, and conflict copy names.
+//! platforms and the winner of a path collision. Conflict copies are no
+//! longer written (pending-conflict records replaced them in step 2); the
+//! reader for names older sync versions wrote stays so legacy copies in a
+//! vault still name their note.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,32 +32,9 @@ pub fn free_numbered(path: &str, taken: &BTreeSet<String>) -> String {
         .expect("some number is free")
 }
 
-/// A name for a conflict copy, such as
-/// `Note (conflict, X13, 2026-12-06 14.03).md`, or with ` 2` after the label
-/// when that is taken. `label` is the device name and local time, which the
-/// caller formats; characters that are not allowed in file names on some
-/// platform are replaced.
-pub fn conflict_copy(path: &str, label: &str, taken: &BTreeSet<String>) -> String {
-    let label: String = label
-        .chars()
-        .map(|character| {
-            if character.is_control() || r#"/\:*?"<>|"#.contains(character) {
-                '_'
-            } else {
-                character
-            }
-        })
-        .collect();
-    let base = format!("conflict, {}", label.trim());
-    std::iter::once(numbered(path, &base))
-        .chain((2..).map(|number| numbered(path, &format!("{base} {number}"))))
-        .find(|candidate| !taken.contains(&path_key(candidate)))
-        .expect("some number is free")
-}
-
-/// The file a conflict copy belongs to, for a name that
-/// [`conflict_copy`] made: `Note (conflict, X13 2026-12-06 14.03).md`
-/// gives `Note.md`. `None` for other names.
+/// The file a legacy conflict copy belongs to:
+/// `Note (conflict, X13 2026-12-06 14.03).md` gives `Note.md`.
+/// `None` for other names.
 pub fn conflict_origin(path: &str) -> Option<String> {
     let (folder, name) = match path.rfind('/') {
         Some(slash) => path.split_at(slash + 1),
@@ -109,31 +89,31 @@ pub fn resolve_collisions(files: &[Placed]) -> BTreeMap<FileId, String> {
 mod tests {
     #[test]
     fn a_conflict_copy_names_its_origin() {
-        let taken = BTreeSet::new();
-        for path in ["Notes/Valves.md", "Plan", "a.b/Photo.tar.gz", ".hidden"] {
-            let copy = conflict_copy(path, "X13 2026-12-06 14.03", &taken);
-            assert_eq!(conflict_origin(&copy).as_deref(), Some(path), "{copy}");
+        // Legacy names older sync versions wrote; no new copies are made.
+        for (copy, path) in [
+            (
+                "Notes/Valves (conflict, X13 2026-12-06 14.03).md",
+                "Notes/Valves.md",
+            ),
+            ("Plan (conflict, X13 2026-12-06 14.03)", "Plan"),
+            (
+                "a.b/Photo.tar (conflict, X13 2026-12-06 14.03).gz",
+                "a.b/Photo.tar.gz",
+            ),
+            (".hidden (conflict, X13 2026-12-06 14.03)", ".hidden"),
+            // A device name with a parenthesis still names its note.
+            (
+                "Daily/Plan (conflict, X13) 2026-12-06 14.03).md",
+                "Daily/Plan.md",
+            ),
+        ] {
+            assert_eq!(conflict_origin(copy).as_deref(), Some(path), "{copy}");
             assert_eq!(
-                pkm_core::paths::conflict_note(&copy).as_deref(),
+                pkm_core::paths::conflict_note(copy).as_deref(),
                 Some(path),
                 "{copy}"
             );
         }
-        let mut taken = BTreeSet::new();
-        // A device name with a parenthesis still names its note.
-        let odd = conflict_copy("Daily/Plan.md", "X13) 2026-12-06 14.03", &BTreeSet::new());
-        assert_eq!(
-            conflict_origin(&odd).as_deref(),
-            Some("Daily/Plan.md"),
-            "{odd}"
-        );
-        assert_eq!(
-            pkm_core::paths::conflict_note(&odd).as_deref(),
-            Some("Daily/Plan.md")
-        );
-        taken.insert(path_key(&conflict_copy("Note.md", "X13", &taken)));
-        let second = conflict_copy("Note.md", "X13", &taken);
-        assert_eq!(conflict_origin(&second).as_deref(), Some("Note.md"));
         for path in [
             "Note.md",
             "Note (2).md",
@@ -160,7 +140,7 @@ mod tests {
     }
 
     #[test]
-    fn names_numbered_and_conflict_copies() {
+    fn names_are_numbered_for_free_slots() {
         let taken: BTreeSet<_> = ["Daily/2026-12-06.md", "daily/2026-12-06 (2).md"]
             .iter()
             .map(|path| path_key(path))
@@ -172,18 +152,6 @@ mod tests {
         assert_eq!(free_numbered("README", &taken), "README (2)");
         assert_eq!(free_numbered(".hidden", &taken), ".hidden (2)");
         assert_eq!(free_numbered("v1.2/notes.md", &taken), "v1.2/notes (2).md");
-
-        let label = "X13: work/2026-12-06 14.03";
-        let first = conflict_copy("Daily/Plan.md", label, &BTreeSet::new());
-        assert_eq!(
-            first,
-            "Daily/Plan (conflict, X13_ work_2026-12-06 14.03).md"
-        );
-        let taken = BTreeSet::from([path_key(&first)]);
-        assert_eq!(
-            conflict_copy("Daily/Plan.md", label, &taken),
-            "Daily/Plan (conflict, X13_ work_2026-12-06 14.03 2).md"
-        );
     }
 
     #[test]

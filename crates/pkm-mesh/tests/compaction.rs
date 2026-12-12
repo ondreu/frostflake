@@ -381,3 +381,39 @@ fn dropped_merge_base_is_refetched_so_views_agree() {
         "views must agree whether or not the merge base was retained"
     );
 }
+
+/// Step 3 rename lineage across compaction (B2 + step 3 merge): a file
+/// renamed on beta (delete at old path + create of the same bytes at
+/// the new one) must collapse to the winner name on alpha even after
+/// alpha compacted away the base bytes — lineage matching is by
+/// content digest, and the dropped base is re-fetched on demand for
+/// the collapse merge. Views must agree on both devices.
+#[test]
+fn rename_lineage_collapses_identically_across_a_compaction() {
+    let (mut a, mut b) = vault_pair();
+    write(&mut a, "Notes/Old.md", "rename me\nsecond line\n");
+    connect(&mut a, &mut b, None).unwrap();
+    // Beta renames (delete + create with same bytes) and edits the
+    // renamed file; alpha meanwhile edits the old path's successor
+    // versions and compacts the base away locally.
+    b.replica.write("Notes/Old.md", None);
+    write(&mut b, "Notes/New.md", "rename me\nsecond line\n");
+    write(&mut a, "Notes/Old.md", "rename me\nsecond line\nalpha tail\n");
+    a.compact(0).expect("alpha compacts (drops base bytes)");
+    connect(&mut a, &mut b, None).expect("converge across compaction");
+    assert_eq!(
+        a.replica.view(),
+        b.replica.view(),
+        "rename lineage must collapse to the same view on both devices"
+    );
+    let view = a.replica.view();
+    assert!(
+        view.contains_key("Notes/New.md"),
+        "winner name must be shown, got: {:?}",
+        view.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        !view.contains_key("Notes/Old.md"),
+        "loser name must be collapsed away"
+    );
+}

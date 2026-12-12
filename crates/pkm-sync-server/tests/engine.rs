@@ -1057,43 +1057,88 @@ fn files_over_the_size_limit_stay_on_their_device() {
     phone.sync();
     assert_eq!(phone.replica.text("Note.md").as_deref(), Some("small\n"));
 
-    // Another device's version of that path goes next to the large local
-    // file as a conflict copy, which syncs; the large file stays as it was.
+    // Another device's version of that path pends as a record instead of
+    // a conflict copy: the large local file stays exactly as it was, the
+    // remote version stays on the server (shown side), and no file is
+    // written next to the large one.
     phone.replica.put("Note.md", "small, edited on the phone\n");
     phone.sync();
     let report = laptop.sync();
-    assert_eq!(report.conflicts.len(), 1, "{report:?}");
-    let (copy, note) = &report.conflicts[0];
-    assert_eq!(note, "Note.md");
+    assert_eq!(
+        report.conflicts,
+        [("Note.md".to_owned(), "no_base".to_owned())],
+        "{report:?}"
+    );
     assert_eq!(
         laptop.replica.text("Note.md").as_deref(),
         Some(big.as_str())
     );
+    assert!(
+        !laptop
+            .replica
+            .snapshot()
+            .keys()
+            .any(|name| name.contains("(conflict")),
+        "{:?}",
+        laptop.replica.snapshot().keys().collect::<Vec<_>>()
+    );
+    let pending = laptop.pending();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].path, "Note.md");
+    assert_eq!(pending[0].kind, "no_base");
+    assert!(!pending[0].binary, "{pending:?}");
+    // The phone's version is untouched on the phone.
     assert_eq!(
-        laptop.replica.text(copy).as_deref(),
+        phone.replica.text("Note.md").as_deref(),
         Some("small, edited on the phone\n")
     );
-    phone.sync();
+    // Answering keep_shown replaces the large file with the shown bytes.
+    assert!(laptop.resolve_pending("Note.md", pkm_sync::engine::ConflictChoice::KeepShown));
     assert_eq!(
-        phone.replica.text(copy).as_deref(),
+        laptop.replica.text("Note.md").as_deref(),
         Some("small, edited on the phone\n")
     );
+    assert!(laptop.pending().is_empty());
 
     // A new remote file whose path is held by a large untracked local file
-    // also lands as a copy, and nothing is stuck.
+    // pends the same way, and nothing is stuck.
     phone
         .replica
         .put("Video.md", "the phone's small video note\n");
     phone.sync();
     let report = laptop.sync();
     assert!(
-        report.conflicts.iter().any(|(_, note)| note == "Video.md"),
+        report.conflicts.iter().any(|(path, _)| path == "Video.md"),
         "{report:?}"
     );
     assert_eq!(
         laptop.replica.text("Video.md").as_deref(),
         Some(big.as_str())
     );
+    assert!(
+        !laptop
+            .replica
+            .snapshot()
+            .keys()
+            .any(|name| name.contains("(conflict")),
+        "{:?}",
+        laptop.replica.snapshot().keys().collect::<Vec<_>>()
+    );
+    assert!(
+        laptop.pending().iter().any(|r| r.path == "Video.md"),
+        "{:?}",
+        laptop.pending()
+    );
+    // Back under the limit, the local file syncs again as an edit and the
+    // record clears with it.
+    laptop.replica.put("Video.md", "laptop shrunk\n");
+    laptop.sync();
+    phone.sync();
+    assert_eq!(
+        phone.replica.text("Video.md").as_deref(),
+        Some("laptop shrunk\n")
+    );
+    assert!(laptop.pending().is_empty(), "{:?}", laptop.pending());
 
     // Back under the limit, the file syncs again as an edit.
     laptop.replica.put("Note.md", "small again\n");
@@ -1104,6 +1149,335 @@ fn files_over_the_size_limit_stay_on_their_device() {
         phone.replica.text("Note.md").as_deref(),
         Some("small again\n")
     );
+}
+
+/// Runs one rename-versus-edit race; `rename_first` picks which push the
+/// server accepts first. Either way the note must end at the new name with
+/// the edit, on both devices: no copy, no pending record, no duplicate.
+fn rename_vs_edit_race(rename_first: bool) {
+    let world = World::new();
+    let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+    alpha.replica.put("Plan.md", "v0\n");
+    settle(&[&alpha, &beta]);
+
+    // Beta edits the note; Alpha renames the file on disk.
+    beta.replica.put("Plan.md", "v0\nedited on Beta\n");
+    let bytes = alpha.replica.files.borrow_mut().remove("Plan.md").unwrap();
+    alpha
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Archive/Plan.md".into(), bytes);
+
+    if rename_first {
+        alpha.sync();
+        beta.sync();
+    } else {
+        beta.sync();
+        alpha.sync();
+    }
+    settle(&[&alpha, &beta]);
+    for device in [&alpha, &beta] {
+        let files = device.replica.snapshot();
+        assert_eq!(
+            files.keys().collect::<Vec<_>>(),
+            ["Archive/Plan.md"],
+            "{}: {:?}",
+            device.name,
+            files.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            device.replica.text("Archive/Plan.md").as_deref(),
+            Some("v0\nedited on Beta\n")
+        );
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
+    }
+    // One file_id with a pure rename in its history: create, (edit,) rename,
+    // (edit push). Both devices list the same retained versions.
+    let engine = Engine {
+        vault: world.vault,
+        keys: &world.key,
+        device: "Alpha".into(),
+        now_ms: 0,
+        transport: &alpha.transport,
+        replica: &alpha.replica,
+        store: &alpha.state,
+        lazy: None,
+    };
+    let versions = block_on(engine.list_note_versions("Archive/Plan.md")).unwrap();
+    assert!(versions.len() >= 2, "rename history visible: {versions:?}");
+}
+
+#[test]
+fn rename_plus_edit_on_the_renaming_device_still_lands_at_the_new_name() {
+    // The renaming device also edits the moved file before syncing; the
+    // other device's edit lands first. The pull must attribute the moved,
+    // edited file (clean trial merge) instead of resurrecting the old path.
+    let world = World::new();
+    let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+    alpha.replica.put("Plan.md", "first\nsecond\n");
+    settle(&[&alpha, &beta]);
+
+    beta.replica
+        .put("Plan.md", "first, edited on Beta\nsecond\n");
+    let bytes = alpha.replica.files.borrow_mut().remove("Plan.md").unwrap();
+    alpha.replica.files.borrow_mut().insert(
+        "Archive/Plan.md".into(),
+        "first\nsecond, edited on Alpha\n".as_bytes().to_vec(),
+    );
+    let _ = bytes;
+    beta.sync();
+    alpha.sync();
+    settle(&[&alpha, &beta]);
+    for device in [&alpha, &beta] {
+        assert_eq!(
+            device.replica.snapshot().keys().collect::<Vec<_>>(),
+            ["Archive/Plan.md"],
+            "{}: {:?}",
+            device.name,
+            device.replica.snapshot().keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            device.replica.text("Archive/Plan.md").as_deref(),
+            Some("first, edited on Beta\nsecond, edited on Alpha\n"),
+            "{}",
+            device.name
+        );
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
+    }
+}
+
+#[test]
+fn rename_vs_rename_with_equal_device_names_still_converges() {
+    // Two devices sharing the display name "Phone": the smaller target
+    // path wins deterministically instead of ping-ponging.
+    let world = World::new();
+    let (one, two) = (world.device("Phone"), world.device("Phone"));
+    one.replica.put("Plan.md", "v0\n");
+    settle(&[&one, &two]);
+    for (device, to) in [(&one, "Bname/Plan.md"), (&two, "Aname/Plan.md")] {
+        let bytes = device.replica.files.borrow_mut().remove("Plan.md").unwrap();
+        device.replica.files.borrow_mut().insert(to.into(), bytes);
+    }
+    two.sync();
+    one.sync();
+    settle(&[&one, &two]);
+    for device in [&one, &two] {
+        assert_eq!(
+            device.replica.snapshot().keys().collect::<Vec<_>>(),
+            ["Aname/Plan.md"],
+            "{}: {:?}",
+            device.name,
+            device.replica.snapshot().keys().collect::<Vec<_>>()
+        );
+        assert!(device.pending().is_empty());
+    }
+}
+
+#[test]
+fn an_oversized_binary_path_pends_as_binary_or_kind() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    laptop.replica.limit.set(Some(64));
+    let big: Vec<u8> = (0..100u8).collect();
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.png".into(), big.clone());
+    laptop.sync();
+    assert_eq!(laptop.sync().pushed, 0);
+    phone
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.png".into(), vec![3, 1, 4]);
+    phone.sync();
+    let report = laptop.sync();
+    assert!(
+        report
+            .conflicts
+            .iter()
+            .any(|(path, kind)| path == "Research/pump.png" && kind == "binary_or_kind"),
+        "{report:?}"
+    );
+    assert_eq!(
+        laptop.replica.files.borrow()["Research/pump.png"],
+        big,
+        "large local bytes untouched"
+    );
+    let pending = laptop.pending();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(pending[0].binary, "{pending:?}");
+    assert_eq!(pending[0].kind, "binary_or_kind", "{pending:?}");
+}
+
+#[test]
+fn rename_vs_edit_lands_at_the_new_name_with_the_edit() {
+    rename_vs_edit_race(true);
+    rename_vs_edit_race(false);
+}
+
+/// Runs one rename-versus-rename race. `beta_first` picks which rename the
+/// server accepts first; the deterministic winner by device id ("Alpha" <
+/// "Beta") must win either way.
+fn rename_vs_rename_race(beta_first: bool) {
+    let world = World::new();
+    let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+    alpha.replica.put("Plan.md", "v0\n");
+    settle(&[&alpha, &beta]);
+
+    for (device, to) in [(&alpha, "Alpha/Plan.md"), (&beta, "Beta/Plan.md")] {
+        let bytes = device.replica.files.borrow_mut().remove("Plan.md").unwrap();
+        device.replica.files.borrow_mut().insert(to.into(), bytes);
+    }
+
+    if beta_first {
+        beta.sync();
+        alpha.sync();
+    } else {
+        alpha.sync();
+        beta.sync();
+    }
+    settle(&[&alpha, &beta]);
+    for device in [&alpha, &beta] {
+        let files = device.replica.snapshot();
+        assert_eq!(
+            files.keys().collect::<Vec<_>>(),
+            ["Alpha/Plan.md"],
+            "{} (beta_first={beta_first}): {:?}",
+            device.name,
+            files.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            device.replica.text("Alpha/Plan.md").as_deref(),
+            Some("v0\n")
+        );
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
+    }
+    // The other name stays in history: the create plus every accepted
+    // rename version is listed for the file (3 when Beta's rename landed
+    // first and Alpha's re-assert followed, 2 when Alpha's landed first).
+    let engine = Engine {
+        vault: world.vault,
+        keys: &world.key,
+        device: "Alpha".into(),
+        now_ms: 0,
+        transport: &alpha.transport,
+        replica: &alpha.replica,
+        store: &alpha.state,
+        lazy: None,
+    };
+    let versions = block_on(engine.list_note_versions("Alpha/Plan.md")).unwrap();
+    assert_eq!(
+        versions.len(),
+        if beta_first { 3 } else { 2 },
+        "history: {versions:?}"
+    );
+    assert!(
+        versions.iter().all(|v| v.revision == revision_of(b"v0\n")),
+        "{versions:?}"
+    );
+    let bytes = block_on(engine.read_note_version("Alpha/Plan.md", &revision_of(b"v0\n"))).unwrap();
+    assert_eq!(bytes, b"v0\n");
+}
+
+#[test]
+fn rename_vs_rename_picks_the_smaller_device_id_either_way() {
+    rename_vs_rename_race(true);
+    rename_vs_rename_race(false);
+}
+
+#[test]
+fn binary_keep_both_writes_the_other_side_as_a_sibling_at_resolve_time() {
+    let world = World::new();
+    let (laptop, phone) = (world.device("X13"), world.device("Phone"));
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.png".into(), vec![1, 2, 3]);
+    settle(&[&laptop, &phone]);
+
+    laptop
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.png".into(), vec![1, 2, 4]);
+    phone
+        .replica
+        .files
+        .borrow_mut()
+        .insert("Research/pump.png".into(), vec![9, 2, 3]);
+    laptop.sync();
+    let report = phone.sync();
+    assert_eq!(report.conflicts.len(), 1, "{report:?}");
+    let pending = phone.pending();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert!(pending[0].binary, "{pending:?}");
+    assert_eq!(pending[0].kind, "binary_or_kind");
+    // Shown side (the accepted laptop bytes) at the path; no sibling yet.
+    assert_eq!(
+        phone.replica.snapshot().len(),
+        1,
+        "{:?}",
+        phone.replica.snapshot().keys().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        phone.replica.files.borrow()["Research/pump.png"],
+        vec![1, 2, 4]
+    );
+
+    // keep_both: the other side goes under a sibling name chosen now, at
+    // resolve time; the path keeps the shown side.
+    assert!(phone.resolve_pending(
+        "Research/pump.png",
+        pkm_sync::engine::ConflictChoice::KeepBoth
+    ));
+    assert_eq!(
+        phone.replica.files.borrow()["Research/pump.png"],
+        vec![1, 2, 4]
+    );
+    assert_eq!(
+        phone.replica.files.borrow()["Research/pump (2).png"],
+        vec![9, 2, 3]
+    );
+    assert!(phone.pending().is_empty());
+
+    settle(&[&laptop, &phone]);
+    for device in [&laptop, &phone] {
+        let files = device.replica.snapshot();
+        assert_eq!(
+            files.len(),
+            2,
+            "{}: {:?}",
+            device.name,
+            files.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(files["Research/pump.png"], vec![1, 2, 4]);
+        assert_eq!(files["Research/pump (2).png"], vec![9, 2, 3]);
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
+    }
 }
 
 #[test]

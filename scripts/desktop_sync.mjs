@@ -15,8 +15,9 @@
 // device's edit raises "Sync changed this note" and the reload shows it; with
 // the server down an edit is saved and the panel says offline; after the
 // restart the other device's overlapping edit lands first and the window's
-// version pends as a record (no copy file) until resolved; a file over the
-// size limit stays on the device and the panel lists it.
+// version pends as a record (no copy file) until resolved; a rename on
+// the other device moves the explorer row; a file over the size limit
+// stays on the device and the panel lists it.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -262,6 +263,19 @@ try {
   syncLaptop();
   await window.until("return document.querySelector('nav[aria-label=\"Files\"] button.tree-row[title=\"Fresh from laptop.md\"]') !== null");
 
+  // 3c. A rename on the laptop reaches the window: the explorer row moves
+  // to the new name and the old one goes (step 3 rename propagation).
+  const freshBytes = await readFile(join(laptop, "Fresh from laptop.md"));
+  await writeFile(join(laptop, "Fresh renamed.md"), freshBytes);
+  await rm(join(laptop, "Fresh from laptop.md"));
+  syncLaptop();
+  await window.until("return document.querySelector('nav[aria-label=\"Files\"] button.tree-row[title=\"Fresh renamed.md\"]') !== null");
+  assert.equal(
+    await window.run("return document.querySelector('nav[aria-label=\"Files\"] button.tree-row[title=\"Fresh from laptop.md\"]') !== null"),
+    false,
+    "the old name left the explorer",
+  );
+
   // 4. Server down: the edit is saved and the top-bar pill says offline.
   server.kill("SIGKILL");
   await replace(window, "Draft the outline first", "Draft the outline today");
@@ -359,7 +373,7 @@ try {
   assert.equal((await files(laptop))["Research/recording.wav"], undefined);
 
   console.log(`Desktop sync checks passed: first pull, edits both ways, auto-reload in ${noticed.toFixed(2)} s, `
-    + "offline pill, pending conflict listed and resolved (keep_other, then keep_both, no copy file, both devices converge), file over the size limit listed.");
+    + "offline pill, pending conflict listed and resolved (keep_other, then keep_both, no copy file, both devices converge), rename reaches the explorer, file over the size limit listed.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   server?.kill("SIGKILL");

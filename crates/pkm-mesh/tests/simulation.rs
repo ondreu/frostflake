@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use pkm_core::paths::path_key;
-use pkm_mesh::{Replica, SyncError, copy_name, meet};
+use pkm_mesh::{Replica, SyncError, meet};
 
 /// A small deterministic generator, so a failing seed can be replayed.
 struct Rng(u64);
@@ -410,16 +410,39 @@ fn binary_files_pend_the_same_way() {
 }
 
 #[test]
-fn copy_names_keep_the_folder_and_extension() {
+fn binary_keep_both_writes_a_sibling_at_resolve_time() {
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    a.write("photo.png", Some(vec![1, 2, 3]));
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("photo.png", Some(vec![1, 2, 4]));
+    b.write("photo.png", Some(vec![9, 2, 3]));
+    meet(&mut a, &mut b, None).unwrap();
+    let record = a.pending_conflict("photo.png").expect("pending");
+    assert!(record.binary);
+    // No sibling exists before the user answers.
     assert_eq!(
-        copy_name("Notes/Plan.md", "3f9edc47"),
-        "Notes/Plan (conflict 3f9edc47).md"
+        a.view().len(),
+        1,
+        "{:?}",
+        a.view().keys().collect::<Vec<_>>()
     );
-    assert_eq!(
-        copy_name("README", "3f9edc47"),
-        "README (conflict 3f9edc47)"
-    );
-    assert_eq!(copy_name(".hidden", "ab"), ".hidden (conflict ab)");
+
+    assert!(a.resolve_pending("photo.png", pkm_core::merge::ConflictChoice::KeepBoth));
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        let view = device.view();
+        assert_eq!(
+            view.keys().collect::<Vec<_>>(),
+            ["photo (2).png", "photo.png"],
+            "{:?}",
+            view.keys().collect::<Vec<_>>()
+        );
+        // Shown side stays at the path; the other side is the sibling
+        // chosen at resolve time.
+        assert_eq!(view["photo.png"], record.shown.as_bytes());
+        assert_eq!(view["photo (2).png"], record.other.as_bytes());
+        assert!(device.pending_conflict("photo.png").is_none());
+    }
 }
 
 #[test]
@@ -440,8 +463,9 @@ fn a_new_note_at_a_deleted_path_replaces_the_deletion() {
 }
 
 #[test]
-fn a_rename_concurrent_with_an_edit_keeps_both() {
-    // A rename is a delete and a create, so the edit stays at the old path.
+fn a_rename_concurrent_with_an_edit_ends_at_the_new_name() {
+    // Step 3 (docs/sync-auto-merge.md): the rename lands and the edit with
+    // it — one file, at the new name, edited; no copy, no pending record.
     let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
     write(&mut a, "Plan.md", "v0\n");
     meet(&mut a, &mut b, None).unwrap();
@@ -449,16 +473,148 @@ fn a_rename_concurrent_with_an_edit_keeps_both() {
     write(&mut a, "Archive/Plan.md", "v0\n");
     write(&mut b, "Plan.md", "v0\nedited on b\n");
     meet(&mut a, &mut b, None).unwrap();
+    meet(&mut a, &mut b, None).unwrap();
     for device in [&a, &b] {
         let view = device.view();
-        assert_eq!(text(&view, "Archive/Plan.md").as_deref(), Some("v0\n"));
-        assert_eq!(text(&view, "Plan.md").as_deref(), Some("v0\nedited on b\n"));
+        assert_eq!(
+            view.keys().collect::<Vec<_>>(),
+            ["Archive/Plan.md"],
+            "{:?}",
+            view.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            text(&view, "Archive/Plan.md").as_deref(),
+            Some("v0\nedited on b\n")
+        );
+        assert!(device.pending_conflict("Archive/Plan.md").is_none());
+        assert!(device.pending_conflicts().is_empty());
+        // History follows the rename: both the base and the edit versions
+        // read back through the new name (T17).
+        let base_rev = {
+            use sha2::{Digest, Sha256};
+            let mut h = Sha256::new();
+            h.update(b"v0\n");
+            h.finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        assert_eq!(
+            device.read_note_version("Archive/Plan.md", &base_rev),
+            Some(b"v0\n".to_vec())
+        );
     }
 }
 
 #[test]
-fn two_renames_of_one_note_keep_both_targets() {
+fn deleting_a_collapsed_winner_deletes_the_note_everywhere() {
+    // After a rename+edit collapse, deleting the winner must not resurrect
+    // the old path with its pre-rename edit.
     let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "Plan.md", "v0\n");
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("Plan.md", None);
+    write(&mut a, "Archive/Plan.md", "v0\n");
+    write(&mut b, "Plan.md", "v0\nedited on b\n");
+    meet(&mut a, &mut b, None).unwrap();
+    assert_eq!(a.view().keys().collect::<Vec<_>>(), ["Archive/Plan.md"]);
+    a.write("Archive/Plan.md", None);
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        assert!(
+            device.view().is_empty(),
+            "{:?}",
+            device.view().keys().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn a_loser_rename_with_an_edit_merges_into_the_winner() {
+    // Both devices rename; the loser also edits its copy. The edit must
+    // land at the winner name, not vanish with the hidden loser path.
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    let winner = if a.author().device < b.author().device {
+        "Work/Plan.md"
+    } else {
+        "Home/Plan.md"
+    };
+    let loser = if winner == "Work/Plan.md" {
+        "Home/Plan.md"
+    } else {
+        "Work/Plan.md"
+    };
+    write(&mut a, "Plan.md", "first\nsecond\n");
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("Plan.md", None);
+    write(&mut a, "Work/Plan.md", "first\nsecond\n");
+    b.write("Plan.md", None);
+    // The loser shape a disk rename makes: the create carries the base
+    // bytes, the edit lands on it afterwards. (A single write of new bytes
+    // at a new path is indistinguishable from an independent creation and
+    // stays a visible file of its own.)
+    write(&mut b, "Home/Plan.md", "first\nsecond\n");
+    write(
+        &mut b,
+        "Home/Plan.md",
+        "first, edited on the loser\nsecond\n",
+    );
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        let view = device.view();
+        assert_eq!(view.keys().collect::<Vec<_>>(), [winner], "{view:?}");
+        assert_eq!(
+            text(&view, winner).as_deref(),
+            Some("first, edited on the loser\nsecond\n"),
+            "loser edit at {winner} (loser was {loser})"
+        );
+        assert!(device.pending_conflicts().is_empty());
+    }
+}
+
+#[test]
+fn editing_the_winner_does_not_flip_the_rename_winner() {
+    // The winner is scored by the rename's own author, so a later edit by
+    // a third device must not move the file to the losing name.
+    let (mut a, mut b, mut c) = (Replica::new("a"), Replica::new("b"), Replica::new("c"));
+    let winner = if a.author().device < b.author().device {
+        "Work/Plan.md"
+    } else {
+        "Home/Plan.md"
+    };
+    write(&mut a, "Plan.md", "v0\n");
+    meet(&mut a, &mut b, None).unwrap();
+    meet(&mut a, &mut c, None).unwrap();
+    a.write("Plan.md", None);
+    write(&mut a, "Work/Plan.md", "v0\n");
+    b.write("Plan.md", None);
+    write(&mut b, "Home/Plan.md", "v0\n");
+    meet(&mut a, &mut b, None).unwrap();
+    meet(&mut a, &mut c, None).unwrap();
+    meet(&mut b, &mut c, None).unwrap();
+    write(&mut c, winner, "v0\nedited after the rename\n");
+    meet(&mut a, &mut c, None).unwrap();
+    meet(&mut b, &mut c, None).unwrap();
+    for device in [&a, &b, &c] {
+        let view = device.view();
+        assert_eq!(view.keys().collect::<Vec<_>>(), [winner], "{view:?}");
+        assert_eq!(
+            text(&view, winner).as_deref(),
+            Some("v0\nedited after the rename\n")
+        );
+    }
+}
+
+#[test]
+fn two_renames_of_one_note_pick_by_device_id() {
+    // Step 3: one deterministic winner (the smaller author device id),
+    // the other name only in history; no copy file, no pending record.
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    let winner = if a.author().device < b.author().device {
+        "Work/Plan.md"
+    } else {
+        "Home/Plan.md"
+    };
     write(&mut a, "Plan.md", "v0\n");
     meet(&mut a, &mut b, None).unwrap();
     a.write("Plan.md", None);
@@ -468,10 +624,15 @@ fn two_renames_of_one_note_keep_both_targets() {
     meet(&mut a, &mut b, None).unwrap();
     let view = a.view();
     assert_eq!(view, b.view());
-    assert_eq!(
-        view.keys().collect::<Vec<_>>(),
-        ["Home/Plan.md", "Work/Plan.md"]
-    );
+    assert_eq!(view.keys().collect::<Vec<_>>(), [winner], "{view:?}");
+    assert_eq!(text(&view, winner).as_deref(), Some("v0\n"));
+    for device in [&a, &b] {
+        assert!(device.pending_conflicts().is_empty());
+        // History at the winner name carries the base, both rename
+        // versions and the delete: the losing name stays listed (T17).
+        let history = device.note_versions(winner);
+        assert!(history.len() >= 3, "winner history {history:?}");
+    }
 }
 
 #[test]
@@ -638,17 +799,23 @@ fn heads_with_the_same_bytes_are_one_file_not_a_conflict() {
 
 #[test]
 fn a_conflict_copy_name_gives_its_note() {
-    use pkm_mesh::{copy_name, copy_origin};
-    for (note, tag) in [
-        ("Plan.md", "3f9edc47"),
-        ("Notes/Plan.md", "3f9edc473f9e"),
-        ("Notes/archive.tar.gz", "0123abcd"),
-        ("Notes/README", "deadbeef"),
+    // Legacy on-disk copies (written before pending records) still name
+    // their note; the sync paths write no new ones.
+    use pkm_mesh::copy_origin;
+    for (copy, note) in [
+        ("Plan (conflict 3f9edc47).md", "Plan.md"),
+        ("Notes/Plan (conflict 3f9edc473f9e).md", "Notes/Plan.md"),
+        (
+            "Notes/archive.tar (conflict 0123abcd).gz",
+            "Notes/archive.tar.gz",
+        ),
+        ("Notes/README (conflict deadbeef)", "Notes/README"),
     ] {
-        assert_eq!(copy_origin(&copy_name(note, tag)).as_deref(), Some(note));
+        assert_eq!(copy_origin(copy).as_deref(), Some(note), "{copy}");
         assert_eq!(
-            pkm_core::paths::conflict_note(&copy_name(note, tag)).as_deref(),
-            Some(note)
+            pkm_core::paths::conflict_note(copy).as_deref(),
+            Some(note),
+            "{copy}"
         );
     }
     for name in [
