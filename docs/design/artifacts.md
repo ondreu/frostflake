@@ -16,11 +16,14 @@ Obsidian like any file (see "Storage").
 
 ## What already exists
 
-- **Static HTML embeds.** A fenced block whose info string is `artefact`
-  holds HTML, shown in a sandboxed frame with `sandbox=""` (no scripts, no
-  same-origin, no forms, no popups) and a frame CSP that blocks all network
-  loads (`packages/ui/src/artefact-view.tsx`). A Full screen view of the
-  same frame already exists.
+- **Static HTML embeds (the predecessor).** A fenced block whose info
+  string is `artefact` holds HTML, shown in a sandboxed frame with
+  `sandbox=""` (no scripts, no same-origin, no forms, no popups) and a
+  frame CSP that blocks all network loads
+  (`packages/ui/src/artefact-view.tsx`). A Full screen view of the same
+  frame already exists. "Inline artifact code block" below generalises
+  this one syntax into the single artifact fence; the bare legacy form
+  stays readable as its HTML member.
 - **Web embeds.** A raw `<iframe>` that is exactly one HTML block, and
   canvas link cards, render remote pages through `WebEmbed` with
   `sandbox="allow-scripts allow-same-origin allow-popups allow-forms"`
@@ -57,9 +60,9 @@ Obsidian like any file (see "Storage").
 | # | Type | Renderer | Effort | Why |
 | --- | --- | --- | --- | --- |
 | 1 | **Mermaid** (fenced) | Client-side Mermaid.js into a sandboxed SVG container; the lossless core in `crates/pkm-mermaid` stays the edit model | Low | Core exists; diagram fences are the most common agent output after prose. Obsidian renders ` ```mermaid ` natively. |
-| 2 | **SVG** (file or fence) | Sanitized inline SVG, or `<img>` for static display | Low | `<img>` rendering is already how remote images work, and Obsidian embeds `.svg` natively. Needs the sanitizer in "Security model". |
-| 3 | **HTML app** (fenced `artefact` or `.artifact.html` file) | Opaque-origin sandboxed iframe, click-to-run (see "Security model"); reuses `ArtefactFrame` with a script-enabled profile | Medium | The headline feature: calculators, dashboards, mini-tools, simulators. Claude's render types center on single-page HTML and React components (https://support.claude.com/en/articles/9487310-what-are-artifacts-and-how-do-i-use-them). Vanilla HTML/JS only in v1; no build step, no framework runtime shipped. |
-| 4 | **Vega-Lite chart** (fenced ` ```vega-lite ` or `.vl.json` file) | Vega-Embed renders the declarative JSON spec; data either inline in the spec or supplied by the data bridge from a named Bases view | Medium | Vega-Lite is "a high-level grammar of interactive graphics" with "a concise, declarative JSON syntax", compiling specs to Vega automatically (https://vega.github.io/vega-lite/). Declarative JSON is safe to validate, diff, and feed from `evaluate_base` rows — no arbitrary code to run. |
+| 2 | **SVG** (inline fence, or file) | Sanitized inline SVG, or `<img>` for static display | Low | `<img>` rendering is already how remote images work, and Obsidian embeds `.svg` natively. Needs the sanitizer in "Security model". |
+| 3 | **HTML app** (inline fence, or `.artifact.html` file) | Opaque-origin sandboxed iframe, click-to-run (see "Security model"); reuses `ArtefactFrame` with a script-enabled profile | Medium | The headline feature: calculators, dashboards, mini-tools, simulators. Claude's render types center on single-page HTML and React components (https://support.claude.com/en/articles/9487310-what-are-artifacts-and-how-do-i-use-them). Vanilla HTML/JS only in v1; no build step, no framework runtime shipped. |
+| 4 | **Vega-Lite chart** (inline fence, or `.vl.json` file) | Vega-Embed renders the declarative JSON spec; data either inline in the spec or supplied by the data bridge from a named Bases view | Medium | Vega-Lite is "a high-level grammar of interactive graphics" with "a concise, declarative JSON syntax", compiling specs to Vega automatically (https://vega.github.io/vega-lite/). Declarative JSON is safe to validate, diff, and feed from `evaluate_base` rows — no arbitrary code to run. |
 | 5 | **KaTeX math** (fenced ` ```math ` or `$$…$$`) | KaTeX renders synchronously, no page reflow, self-contained with no dependencies (https://katex.org/) | Low | Agents produce formulas constantly; KaTeX is a pure function from TeX string to HTML, trivially sandboxed. Obsidian renders `$$…$$` natively. |
 | 6 | **JSON Canvas / Excalidraw embed** | Existing canvas/excalidraw views | Low (already built) | Already supported in core and MCP. An artifact here means: agent creates the file, and `embed_artifact` links it from a note. Listed so agents know to offer it. |
 | 7 | **GeoJSON map** (fenced ` ```geojson ` or `.geojson` file) | Leaflet (or similar) rendering the GeoJSON layer; base tiles are the open question below | Medium–high | Real value for field notes, routes, coverage areas. GeoJSON the data is plain JSON; the problem is tiles (below). |
@@ -74,6 +77,114 @@ MCP connectors are Claude's direction per
 https://support.claude.com/en/articles/9487310-what-are-artifacts-and-how-do-i-use-them;
 Frostflake's equivalent is the local data bridge below, later phase).
 
+## Inline artifact code block
+
+**Recommended default for small artifacts: a fenced code block rendered
+inline inside the note.** One syntax, not two: the existing static
+`artefact` fence generalises into the single artifact fence below, and the
+bare legacy form keeps working as its HTML member. Plain
+```mermaid stays exactly as today — it is not rewritten into this form.
+
+### Info-string grammar
+
+```text
+```artifact <type> [attributes]
+```
+
+- `<type>` is a required token from the type table: `html`, `svg`,
+  `vega-lite`, `geojson`, `math`, `slides`. (Mermaid stays the plain
+  ```mermaid fence; `artifact mermaid` is not a form. `artifact` with no
+  type is the legacy spelling and means `html`.)
+- Attributes follow the type as `key=value` pairs, values bare or
+  double-quoted. Recognised in v1: `title="…"` (card heading, default per
+  type), `height=NNN` (pixels, clamped; default per type — the static
+  profile already fixes height because a no-script frame cannot report
+  its own).
+- Unknown attributes and unknown types degrade gracefully: an unknown
+  attribute is ignored; an unknown type renders as its plain source block.
+  Nothing is rejected at parse time, so a note written by a newer client
+  still opens in an older one.
+- The fence body is the artifact source, byte-for-byte, exactly like a
+  Mermaid fence body is today.
+
+Example:
+
+````markdown
+```artifact html title="Budget" height=320
+<figure>…</figure>
+```
+````
+
+### Editor behaviour
+
+- By default the block shows its rendered view (the same card and frame a
+  file artifact gets). A per-block toggle — and a view setting for the
+  default — switches it to source.
+- Source is edited **in place** with normal note editing. The lossless
+  syntax tree treats the block as one fence node with a language
+  (`docs/syntax-tree.md`: "`artefact` … To the tree it is a fence with a
+  language, like Mermaid"), so edits stay byte patches against the fence
+  body, other blocks keep their exact bytes, and three-way merge treats
+  the block conservatively: a sync conflict inside the block conflicts
+  per block, never smearing bytes across neighbouring prose. This is
+  exactly the property that makes ```mermaid safe to edit today, and the
+  artifact fence inherits it unchanged.
+- Attributes (`title`, `height`) are ordinary text on the fence line and
+  edit the same way.
+
+### Obsidian fallback
+
+A note containing an `artifact` fence is a plain Markdown note. In
+Obsidian without Frostflake the block shows as a code block with its
+source visible — the same degradation a ```mermaid fence gets in an app
+without a Mermaid renderer, and better than a broken embed: the content
+is readable, copyable, and diffable. `!`[[file]]` embeds remain the form
+that renders in Obsidian unmodified (below).
+
+### Security parity
+
+An inline artifact is held to **exactly** the file-artifact rules: same
+opaque-origin sandboxed frame, same host-injected CSP, same click-to-run
+gate. In particular:
+
+- A block arriving via sync from another device, or written by an agent
+  through MCP, does **not** auto-run on first view — it renders as the
+  "Run" placeholder like a file artifact.
+- Nothing may upgrade a block's privileges from inside the note: the
+  fence line is data, and attributes cannot grant sandbox tokens, network
+  access, or bridge permission. Privileges come only from the host's
+  profiles, never from the artifact source.
+
+### Inline vs file: the size threshold and Move to file
+
+Inline is the default up to a size threshold (proposed: **8 KB of fence
+body** — confirm with the caps question below). Above it the note view
+offers **Move to file**: one reviewed batch that writes
+`name.artifact.html` (etc.) and replaces the fence with
+`![[name.artifact.html]]`, through the normal preview→apply path. The
+reverse, **Inline it**, turns a file embed back into a fence in one
+reviewed batch. A note never silently flips storage form on its own —
+both directions are explicit user (or tool-confirmed) actions.
+
+### How the MCP tools choose inline vs file
+
+- `create_artifact` with a note target and body ≤ threshold inserts the
+  fence inline by default; above the threshold it creates the file and
+  leaves `![[name]]` at the insertion point, and says so in its preview.
+  An explicit `placement: "file" | "inline"` overrides the default.
+- `embed_artifact` into a note under a heading writes the fence for small
+  artifacts and the `![[file]]` embed for large ones, per the same rule.
+- `update_artifact` edits whichever form exists; if an update pushes an
+  inline block over the threshold, the preview proposes Move to file as
+  part of the same batch rather than refusing the edit.
+
+### Chat "Insert into note"
+
+The in-app chat's Insert into note uses the inline form by default: the
+fence lands under the chosen heading and renders in place where it was
+inserted. **Save** remains the file path, for artifacts the user keeps
+separately or reuses across notes.
+
 ## Storage and Obsidian compatibility
 
 Artifacts are ordinary vault files or fenced blocks in a note — never a
@@ -82,12 +193,12 @@ file; there is no artifact registry to migrate.
 
 | Type | Stored form | Embed syntax in a note | In Obsidian without Frostflake |
 | --- | --- | --- | --- |
-| HTML app | `name.artifact.html`, or fenced ` ```artefact ` block in a note | `![[name.artifact.html]]`, or the fence itself | File shows as a file; the fence shows as raw HTML text unless an HTML-embed plugin is installed (e.g. the sandboxed-iframe approach in https://community.obsidian.md/plugins/html-widget-embed). Content is never lost — it degrades to source. |
+| HTML app | ` ```artifact html ` fence (default, ≤ threshold), or `name.artifact.html` file | The fence itself, or `![[name.artifact.html]]` | File shows as a file; the fence shows as a code block with source visible in Obsidian (raw HTML text unless an HTML-embed plugin is installed, e.g. the sandboxed-iframe approach in https://community.obsidian.md/plugins/html-widget-embed). Content is never lost — it degrades to source. |
 | Mermaid | ` ```mermaid ` fence, or `name.mmd` | The fence itself; `![[name.mmd]]` for the file form | Fence renders natively. `.mmd` file shows as text. |
-| SVG | `name.svg` | `![[name.svg]]` | Renders natively, including in reading view. |
-| Vega-Lite | ` ```vega-lite ` fence holding JSON, or `name.vl.json` | The fence itself; `![[name.vl.json]]` for the file form | Fence shows as JSON text; file shows as a file. No silent breakage. |
+| SVG | ` ```artifact svg ` fence (default), or `name.svg` | The fence itself, or `![[name.svg]]` | Renders natively, including in reading view (file form). |
+| Vega-Lite | ` ```artifact vega-lite ` fence holding JSON (default), or `name.vl.json` | The fence itself; `![[name.vl.json]]` for the file form | Fence shows as a code block with JSON source; file shows as a file. No silent breakage. |
 | KaTeX math | `$$…$$` or ` ```math ` fence | Inline/display math | Renders natively (`$$…$$`); the fence form shows as text. |
-| GeoJSON | `name.geojson`, or fenced ` ```geojson ` | The fence itself | Shows as JSON text/file. Data survives; the map is a Frostflake rendering. |
+| GeoJSON | ` ```artifact geojson ` fence (default), or `name.geojson` | The fence itself | Shows as a code block with JSON source. Data survives; the map is a Frostflake rendering. |
 | Slides | A note (headings are slides) | The note itself | An ordinary note. |
 
 Rules:
@@ -273,9 +384,9 @@ revisions, exactly like `delete_note`'s dry run today
 | Tool | Behavior |
 | --- | --- |
 | `list_artifact_types` | Read-only. Returns the type table above (name, stored form, embed syntax, limits) so an agent never guesses a fence name or extension. |
-| `create_artifact` | Preview-first creation: `type`, `title`, content, optional target (new file path, or inline in chat with no write). Returns the `preview_batch` plan (would_apply with exact bytes / planned revision); applying is `apply_batch`, so confirm-before-apply holds for remote agents too. In read-only mode it returns the plan and writes nothing. |
-| `update_artifact` | Byte-patch update of a fence body or file, through the same revision-checked patch machinery (`edit_note_patches`); for Mermaid fences it uses `crates/pkm-mermaid` operations, so untouched lines stay byte-identical. |
-| `embed_artifact` | Inserts the embed (`![[file]]` or the fence) into a note under a given heading, as an `insert_after`-style byte patch, previewed first. Heading is required (no silent appends at EOF), matching how link planning already anchors edits. |
+| `create_artifact` | Preview-first creation: `type`, `title`, content, optional target (a note + heading = inline fence ≤ threshold; a file path = file form; none = chat card only). Returns the `preview_batch` plan (would_apply with exact bytes / planned revision); applying is `apply_batch`, so confirm-before-apply holds for remote agents too. In read-only mode it returns the plan and writes nothing. |
+| `update_artifact` | Byte-patch update of a fence body or file, through the same revision-checked patch machinery (`edit_note_patches`); for Mermaid fences it uses `crates/pkm-mermaid` operations, so untouched lines stay byte-identical. An update crossing the inline threshold proposes Move to file in the same preview. |
+| `embed_artifact` | Inserts the artifact into a note under a given heading, as an `insert_after`-style byte patch, previewed first: the ` ```artifact … ` fence for small artifacts, `![[file]]` for large ones (see "Inline artifact code block"). Heading is required (no silent appends at EOF), matching how link planning already anchors edits. |
 
 ### Telling agents the capability exists
 
@@ -299,11 +410,11 @@ revisions, exactly like `delete_note`'s dry run today
 - **In-app chat** (`agent-dock.tsx`): an artifact in a chat message
   renders inline (gated frames still honor the click-to-run rule for
   anything not produced in this session; in-session artifacts run in the
-  dock). Actions on every artifact card: **Save** (to a vault file, via
-  the normal create path), **Insert into note** (picker + heading choice,
-  via `embed_artifact` semantics), **Open full screen** (the existing
-  `FullScreen` view), **Copy source**. Save/Insert are writes and follow
-  the dock's existing confirm flow.
+  dock). Actions on every artifact card: **Insert into note** (picker +
+  heading choice; writes the inline fence by default per "Inline artifact
+  code block"), **Save** (to a vault file, via the normal create path),
+  **Open full screen** (the existing `FullScreen` view), **Copy source**.
+  Insert/Save are writes and follow the dock's existing confirm flow.
 
 ## Platforms
 
@@ -317,17 +428,19 @@ revisions, exactly like `delete_note`'s dry run today
 
 **Phase 0 — render what exists (no new security surface).** Mermaid fence
 rendering over the lossless core; SVG as `<img>`; KaTeX for `$$…$$` if not
-already styled; static `artefact` fence as-is. Agents can already *write*
-`.svg`/`.mmd`/fence content through existing note/file writes. Value:
-diagrams and formulas in notes today, zero new execution risk.
+already styled; static `artefact` fence as-is, re-pointed at the unified
+artifact fence grammar. Agents can already *write* `.svg`/`.mmd`/fence
+content through existing note/file writes. Value: diagrams and formulas in
+notes today, zero new execution risk.
 
 **Phase 1 — HTML artifacts, gated.** Script-enabled artifact profile
-(opaque origin, injected CSP) behind click-to-run; `list_artifact_types`,
-`create_artifact`, `update_artifact`, `embed_artifact` MCP tools on the
-batch preview path; server instructions paragraph; `SKILL.md`; in-app
-chat cards with Save / Insert into note / Open full screen. SVG
-sanitization (DOMPurify or equivalent) lands with this phase's inline-SVG
-rendering.
+(opaque origin, injected CSP) behind click-to-run, for both the inline
+fence and file forms; `list_artifact_types`, `create_artifact`,
+`update_artifact`, `embed_artifact` MCP tools on the batch preview path
+(inline ≤ threshold by default, file above it); server instructions
+paragraph; `SKILL.md`; in-app chat cards with Insert into note / Save /
+Open full screen. SVG sanitization (DOMPurify or equivalent) lands with
+this phase's inline-SVG rendering.
 
 **Phase 2 — data-shaped artifacts.** Vega-Lite fences fed inline or from a
 named Bases view via the read-only bridge (per-artifact grant, hash-keyed);
@@ -342,7 +455,8 @@ it; nothing in Phase 3 is promised.
 
 ## Open questions for the user
 
-1. **Caps:** 2 MB inline HTML and ~5 s CPU watchdog proposed — confirm or
+1. **Caps:** 2 MB inline HTML, ~5 s CPU watchdog, and an 8 KB fence-body
+   threshold above which artifacts move to files — confirm or
    tighten/loosen? (Affects `create_artifact` validation errors agents see.)
 2. **Trust granularity:** per-artifact click-to-run forever, or a
    per-folder/per-file "always run" grant after first approval (hash-keyed,
