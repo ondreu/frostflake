@@ -135,6 +135,10 @@ export function isTombstoned(draft: NoteDraft, clearedAt: number | null | undefi
  */
 export function isStaleDraft(draft: NoteDraft, currentSource: string): boolean {
   if (draft.text === currentSource) return true;
+  // Trailing-newline-only difference: the autosave saved this very text
+  // (held text ends with the note's final newline; the saved source may
+  // not round-trip it identically in every editor path).
+  if (draft.text.replace(/\n+$/, "") === currentSource.replace(/\n+$/, "")) return true;
   if (draft.text !== draft.baseText && currentSource.startsWith(draft.text)) return true;
   if (currentSource === draft.baseText && draft.text !== draft.baseText) {
     // The file sits at the draft's base: the draft is either genuine
