@@ -17,7 +17,7 @@ import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
-import { isDrawingPath } from "./drawing-model";
+import { createDrawing, isDrawingPath } from "./drawing-model";
 import { Icon, type IconName } from "./icons";
 import { InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
@@ -329,12 +329,29 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
     { id: "ai", label: AI.label, icon: "chat", run: () => selectView(AI) },
   );
+  if (canWrite && host.createDrawing) switcherCommands.push(
+    { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn("") },
+  );
   if (canWrite) switcherCommands.push(
     { id: "new-canvas", label: t("canvas.newPrepared", "New canvas · Prepared"), icon: "canvas",
       run: () => setStatus(t("canvas.notConnected", "Canvas creation is prepared; the host method is not connected yet.")) },
     { id: "new-base", label: t("bases.newPrepared", "New base · Prepared"), icon: "table",
       run: () => setStatus(t("bases.notConnected", "Base creation is prepared; define an object type in Settings → Objects for now.")) },
   );
+
+  /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
+  async function newDrawingIn(folder: string) {
+    setBusy(true);
+    try {
+      const created = await createDrawing(host, folder);
+      setFilesVersion((version) => version + 1);
+      await objectCreated(created.path, "Drawing created.");
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   /** Creates an object with a placeholder title; the person fills it in later. */
   async function createUntitled(typeName: string) {
