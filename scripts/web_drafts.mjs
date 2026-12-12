@@ -109,6 +109,13 @@ async function pollDraft(page, query, timeout = 10_000) {
   }
 }
 
+function traceErrors(label, ...pages) {
+  for (const page of pages) console.log(label, "errors:", JSON.stringify(page.errors.map((e) => ({
+    name: e?.name, message: e?.message, asString: String(e),
+    ctor: Object.getPrototypeOf(e ?? {})?.constructor?.name,
+  }))));
+}
+
 async function putExternal(page, path, bytes) {
   await page.evaluate(async ([path, bytes]) => {
     await window.pkmSpike.store.put(path, new Uint8Array(bytes));
@@ -349,9 +356,13 @@ try {
   const page = await openPage(context, url);
   const other = await openPage(context, url);
   await reloadWithoutEscape(page);
+  traceErrors("after-case1", page, other);
   await twoTabsMerge(page, other);
+  traceErrors("after-case2", page, other);
   await twoTabsConflict(page, other);
+  traceErrors("after-case3", page, other);
   await bytePreservation(page);
+  traceErrors("after-case4", page, other);
   const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);
   assert.deepEqual(other.errors, [], `page two errors: ${describe(other.errors)}`);
