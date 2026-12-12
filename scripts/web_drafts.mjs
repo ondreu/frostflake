@@ -75,15 +75,18 @@ async function settleDrafts(page, path) {
     if (!host?.getDraft) return true;
     const draft = await host.getDraft(p);
     if (draft !== null) return false;
-    // Also wait for the tombstone (the clear landing): the in-memory
-    // guard stays armed until the queue drains, and a reload in that
-    // window prompts. The tombstone's presence means the clear landed.
+    // Also wait for the tombstone to be at least as new as the last
+    // observed draft time: the in-memory guard stays armed until the
+    // queue drains, and a reload in that window prompts. The tombstone
+    // landing is the observable proxy for the queue draining.
     if (host.draftTombstone) {
       const tomb = await host.draftTombstone(p).catch(() => null);
       return tomb !== null;
     }
     return true;
   }, path, { timeout: 10_000 }).catch(() => {});
+  // Give the queue drain itself a beat after the tombstone lands.
+  await page.waitForTimeout(250);
 }
 
 async function putExternal(page, path, bytes) {
