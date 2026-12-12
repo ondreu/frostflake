@@ -693,10 +693,10 @@ try {
     capabilities: { alwaysMatch: { "tauri:options": { application: moveWrapper } } },
   })).sessionId;
   const mover = new Window(session);
-  await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
-
+  await mover.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await mover.goTo(SOURCES);
   await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
   await sourceView(mover);
   await mover.type(await mover.find("xpath", "//form[contains(@class, 'move-note')]//input"), RENAMED);
   await mover.click(await mover.button("Preview move"));
@@ -739,7 +739,7 @@ try {
   await mover.click(await mover.css("button[aria-label='Settings']"));
   await mover.until("return document.querySelector('.settings-workspace') !== null");
   await mover.click(await mover.find("xpath",
-    "//dialog[contains(@class,'settings')]//button[normalize-space()='Sync']"));
+    "//section[contains(@class,'settings-workspace')]//button[normalize-space()='Sync']"));
   const trashToggle = await mover.find("xpath", "//button[@role='switch' and @aria-label='Sync trash']");
   assert.equal(await mover.run("return arguments[0].getAttribute('aria-checked')", { [ELEMENT]: trashToggle }), "true");
   await mover.click(trashToggle);
@@ -787,7 +787,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     capabilities: { alwaysMatch: { "tauri:options": { application: emptyWrapper } } },
   })).sessionId;
   const emptyWindow = new Window(session);
-  await emptyWindow.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  await emptyWindow.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await emptyWindow.until("return document.querySelector('button.switch-open') !== null");
   await emptyWindow.until("return [...document.querySelectorAll(\"nav[aria-label='Files'] button\")].some((button) => button.title === 'Data')");
   // Open exactly like the other notes in this file: goTo (switcher click

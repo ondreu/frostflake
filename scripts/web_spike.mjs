@@ -3341,7 +3341,7 @@ async function objects(kind, url) {
       version: 1, types: [{ name: "Book", icon: "file", template: "Templates/Book.md", properties: [] }],
     }, null, 2) + "\n");
     await bareSettings.getByRole("button", { name: "Close settings" }).click();
-    await bare.getByRole("button", { name: "New object", exact: true }).waitFor();
+    await bare.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).waitFor();
     assert.deepEqual(bare.errors, []);
     await fresh.close();
     report.objects.push({ requested: kind, store: page.store.kind });
