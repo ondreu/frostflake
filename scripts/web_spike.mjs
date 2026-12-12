@@ -3690,6 +3690,46 @@ async function tagExplorer(kind, url) {
   }
 }
 
+// V9R-01: a Source-view draft must not survive a save from another view.
+// The stored selection indexes the old bytes; after a Preview autosave it
+// can point into different text. Save change must be disarmed until the
+// user selects the range in the new Source text again.
+async function sourceStaleSelection(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const page = await openPage(await browser.newContext({ viewport: { width: 1280, height: 800 } }), url, kind);
+    const path = "Source stale selection.md";
+    const original = "Alpha\n\nSecond paragraph\n";
+    await putExternal(page, path, encode(original));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, path, "source");
+    await selectText(page, "Second");
+    await replacementField(page).fill("Third");
+    const switchView = async (name) => {
+      await page.getByLabel("View options", { exact: true }).click();
+      await page.getByRole("group", { name: "View" }).getByRole("button", { name }).click();
+    };
+    await switchView("Preview");
+    await previewEdit(page, "Alpha", "X");
+    await waitForBytes(page, path, encode("AlphaX\n\nSecond paragraph\n"));
+    await switchView("Source");
+    // The draft text is kept, but the old byte offsets are not: the user
+    // must reselect before anything is written to the note.
+    assert.equal(await replacementField(page).inputValue(), "Third");
+    assert.equal(await page.getByRole("button", { name: "Save change" }).isEnabled(), false,
+      "a selection from the previous revision must not remain armed");
+    assert.deepEqual((await exportStore(page))[path], encode("AlphaX\n\nSecond paragraph\n"),
+      "switching views must not write the stale range");
+    await selectText(page, "Second");
+    assert.equal(await save(page), "Change saved.");
+    await waitForBytes(page, path, encode("AlphaX\n\nThird paragraph\n"));
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 async function blockControls(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -4052,6 +4092,7 @@ try {
     if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
     if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
     if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
+    if (only === "source-stale") { await sourceStaleSelection(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
@@ -4069,6 +4110,7 @@ try {
     await graphWorkspace(kind, url);
     await tasksWorkspace(kind, url);
     await commentWorkspace(kind, url);
+    await sourceStaleSelection(kind, url);
     await renameDelete(kind, url);
   }
   const browser = await browserType.launch();
