@@ -171,6 +171,13 @@ pub struct FileState {
     /// The head's content reference, kept for [`Engine::materialize`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<LazyContent>,
+    /// A local file survived an incoming tombstone (an edit or an
+    /// unpushed rename beat the delete, SSS-02/SSS-10): the next scan
+    /// re-asserts it under the tombstone head even when its revision
+    /// already matches the recorded one. Cleared when the re-assert
+    /// push lands.
+    #[serde(default)]
+    pub revive: bool,
 }
 
 fn default_true() -> bool {
@@ -503,6 +510,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             } else {
                                 previous.and_then(|f| f.content)
                             },
+                            revive: false,
                         },
                     );
                 }
@@ -649,6 +657,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 materialized: file.materialized,
                 size: metadata.size,
                 content: file.content.clone(),
+                revive: false,
             };
         }
         // Files the server lost. Another device may have sent the same note
@@ -998,6 +1007,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         materialized: false,
                         size: metadata.size,
                         content: Some(content),
+                        revive: false,
                     },
                 );
                 return Ok(());
@@ -1473,6 +1483,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 materialized: true,
                 size: metadata.size,
                 content: None,
+                revive: survived_delete,
             },
         );
         Ok(())
@@ -2135,7 +2146,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             match local.get(&file.path) {
                 Some(revision) => {
                     claimed.insert(&file.path);
-                    if *revision != file.revision {
+                    // A file that survived an incoming tombstone is
+                    // re-asserted even when its bytes already match the
+                    // recorded revision (SSS-10): the server head is the
+                    // tombstone, so silence would leave this device
+                    // holding a file every other device deleted.
+                    if *revision != file.revision || file.revive {
                         changes.push(Change::Edit {
                             file: *id,
                             parent: file.version,
@@ -2648,6 +2664,7 @@ mod tests {
                 materialized: true,
                 size: shown.len() as u64,
                 content: None,
+                revive: false,
             },
         );
         state.conflicts.insert(
@@ -2725,6 +2742,7 @@ mod tests {
                 materialized: true,
                 size: shown.len() as u64,
                 content: None,
+                revive: false,
             },
         );
         state.conflicts.insert(
@@ -2866,6 +2884,7 @@ mod tests {
                 materialized: true,
                 size: shown.len() as u64,
                 content: None,
+                revive: false,
             },
         );
         state.conflicts.insert(
@@ -3004,6 +3023,7 @@ mod tests {
                 materialized: true,
                 size: second.len() as u64,
                 content: None,
+                revive: false,
             },
         );
         futures_executor::block_on(store.save(&state)).unwrap();

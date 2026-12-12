@@ -633,3 +633,42 @@ fn a_remote_rename_onto_an_untracked_file_does_not_wedge() {
     assert!(texts.iter().any(|t| t == "plan\n"), "{texts:?}");
     assert!(texts.iter().any(|t| t == "beta untracked\n"), "{texts:?}");
 }
+
+/// SSS-10: a file whose bytes match the deleter's base still survives a
+/// concurrent delete as a live file everywhere. Setup: both devices
+/// hold v0; Alpha edits to v1 but does not sync; Beta deletes against
+/// v0 and syncs; Alpha's pull must keep v1 (edit wins) and re-assert
+/// it so Beta ends with the file too — including when the surviving
+/// bytes are exactly the tombstone's recorded revision.
+#[test]
+fn an_edit_surviving_a_delete_with_identical_bytes_reasserts() {
+    let world = World::new();
+    let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+    alpha.replica.put("B.md", "v0\n");
+    settle(&[&alpha, &beta]);
+
+    // Alpha edits (unsynced); Beta deletes against v0 and syncs.
+    alpha.replica.put("B.md", "v1\n");
+    beta.replica.remove("B.md");
+    beta.sync();
+    alpha.sync();
+    settle(&[&alpha, &beta]);
+    for device in [&alpha, &beta] {
+        assert_eq!(
+            device.replica.text("B.md").as_deref(),
+            Some("v1\n"),
+            "{}",
+            device.name
+        );
+    }
+    // Second round: deleter and survivor now hold identical bytes;
+    // delete again from Beta — Alpha's file must re-assert (not wedge
+    // silent) or stay deleted consistently everywhere.
+    beta.replica.remove("B.md");
+    beta.sync();
+    alpha.sync();
+    settle(&[&alpha, &beta]);
+    let a = alpha.replica.snapshot();
+    let b = beta.replica.snapshot();
+    assert_eq!(a, b, "devices differ after second delete");
+}
