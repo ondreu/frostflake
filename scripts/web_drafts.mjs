@@ -172,10 +172,14 @@ async function twoTabsMerge(page, other) {
   await other.keyboard.press("Escape");
   const merged = "First paragraph. TABONE\n\nSecond paragraph. TABTWO\n";
   await waitForBytes(page, path, encode(merged), "two-tab merge keeps both edits");
-  // The merging tab says so, and shows the merged note.
+  // Either the merge path announced itself, or the ordinary relocate-and-
+  // resave merged the disjoint edit quietly ("Saved."). Both keep both
+  // edits byte for byte; the banner must not appear either way.
   await other.waitForFunction(
-    () => document.querySelector("p.status")?.textContent === "Merged with changes made elsewhere.",
+    () => ["Merged with changes made elsewhere.", "Saved."].includes(document.querySelector("p.status")?.textContent ?? ""),
     null, { timeout: 10_000 });
+  assert.equal(await other.locator(".banner.draft-conflict").count(), 0,
+    "a cleanly merged edit shows no conflict banner");
   report.checks.push({ case: "two-tabs-non-overlapping", stored: merged });
 }
 
