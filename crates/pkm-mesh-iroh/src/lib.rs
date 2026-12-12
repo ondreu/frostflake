@@ -279,3 +279,64 @@ impl Conn for IrohConn<'_> {
             .any(|path| path.is_selected() && path.is_relay())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pkm_mesh::membership::DeviceKey;
+    use std::sync::mpsc;
+
+    fn test_node() -> Node {
+        Node::bind(
+            DeviceKey::generate().secret(),
+            "127.0.0.1:0".parse().unwrap(),
+            None,
+        )
+        .unwrap()
+    }
+
+    /// Crypto issue 4 (pre-auth announcement), iroh side: a peer that has
+    /// connected but not yet proved its device key announces a 2 MiB
+    /// message (above the pre-auth cap, far below the old 4 GiB bound)
+    /// and sends no body. `recv` must refuse at the header promptly —
+    /// neither waiting for the body nor allocating in proportion to the
+    /// announced length. With the old bound this waits for the body and
+    /// the receive timeout below fires instead.
+    #[test]
+    fn a_preauth_announcement_above_the_cap_is_refused_without_waiting_for_the_body() {
+        let server_node = test_node();
+        let address = server_node.address();
+        let (tx, rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = server_node.accept().unwrap();
+            let result = conn.recv().map_err(|error| error.kind());
+            let _ = tx.send(result);
+            conn.finish();
+        });
+        let client_node = test_node();
+        let mut client = client_node.connect(&address).unwrap();
+        let header = (2u64 * 1024 * 1024).to_be_bytes();
+        let Self { runtime, send, .. } = &mut client;
+        runtime.block_on(async move {
+            send.write_all(&header)
+                .await
+                .expect("write the bare announcement header");
+        });
+        let started = std::time::Instant::now();
+        let result = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("recv must refuse the announcement promptly, not wait for its body");
+        assert_eq!(
+            result.unwrap_err(),
+            std::io::ErrorKind::InvalidData,
+            "recv must refuse above the pre-auth cap"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "refusal must be prompt, took {:?}",
+            started.elapsed()
+        );
+        let _ = server.join();
+        client_node.close();
+    }
+}

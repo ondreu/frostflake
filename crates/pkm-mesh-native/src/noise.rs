@@ -220,4 +220,38 @@ mod tests {
         server.send(b"one").unwrap();
         assert_eq!(client.recv().unwrap(), b"one");
     }
+
+    /// Crypto issue 4 (pre-auth announcement): the peer has completed only
+    /// the unauthenticated Noise handshake — no device proof yet. A
+    /// message announcing more than the small pre-auth cap must be refused
+    /// at the header, before the body is buffered, instead of waiting for
+    /// chunks up to the old 4 GiB bound. The announcement here (2 MiB) is
+    /// above the pre-auth cap but far below the old bound, and only the
+    /// header is sent: with the old bound `recv` waits for the body (the
+    /// short read timeout turns that wait into a fast failure).
+    #[test]
+    fn a_message_above_the_preauth_cap_is_refused_before_buffering() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server_thread = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut server = NoiseConn::handshake(stream, false).unwrap();
+            server
+                .stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            server.recv()
+        });
+        let mut client = NoiseConn::handshake(TcpStream::connect(address).unwrap(), true).unwrap();
+        let header = (2u64 * 1024 * 1024).to_be_bytes();
+        client.send_chunk(&header).unwrap();
+        let started = std::time::Instant::now();
+        let error = server_thread.join().unwrap().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "recv must refuse promptly, took {:?}",
+            started.elapsed()
+        );
+    }
 }
