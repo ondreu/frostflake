@@ -2449,7 +2449,7 @@ async function scenario(kind, url, workspace) {
   await graphView.getByText("13 notes").waitFor();
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
   const beside = page.getByRole("region", { name: "Open beside" });
-  await beside.getByRole("heading", { name: "2026-12-05" }).waitFor();
+  await beside.getByRole("heading", { name: "2026-12-05", level: 3 }).waitFor();
   assert.equal(await graphView.count(), 1, "opening a graph node preserves the graph beside the note");
   await beside.getByRole("button", { name: "Open in workspace" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
@@ -3851,11 +3851,11 @@ async function graphWorkspace(kind, url) {
     assert.equal(await map.locator(".graph-similar line").count(), 0);
     await map.getByRole("button", { name: "Open Ice", exact: true }).click();
     const beside = page.getByRole("region", { name: "Open beside" });
-    await beside.getByRole("heading", { name: "Ice" }).waitFor();
+    await beside.getByRole("heading", { name: "Ice", level: 3 }).waitFor();
     await beside.getByRole("button", { name: "Close second editor", exact: true }).click();
     await graph.getByText("Graph relationships", { exact: true }).press("Enter");
     await graph.locator(".graph-relationships").getByRole("button", { name: "Ice", exact: true }).press("Enter");
-    await page.getByRole("region", { name: "Open beside" }).getByRole("heading", { name: "Ice" }).waitFor();
+    await page.getByRole("region", { name: "Open beside" }).getByRole("heading", { name: "Ice", level: 3 }).waitFor();
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
