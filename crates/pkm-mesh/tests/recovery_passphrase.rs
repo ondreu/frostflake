@@ -1,6 +1,6 @@
 //! CMR-04: the optional recovery-kit passphrase (all keys are synthetic).
 
-use pkm_mesh::{Argon2Params, RecoveryKit};
+use pkm_mesh::{Argon2Params, RecoveryKit, Signer};
 
 const PASS: &str = "synthetic-passphrase-not-a-real-secret";
 
