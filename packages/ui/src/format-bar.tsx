@@ -30,12 +30,13 @@ function keepSelection(event: MouseEvent<HTMLButtonElement>) {
   if (event.button === 0) event.preventDefault();
 }
 
-export function FormatBar({ mark, transform, insertBlock, applyLink, attach }: {
+export function FormatBar({ mark, transform, insertBlock, applyLink, attach, comment }: {
   mark: (name: FormatMark) => void;
   transform: (target: BlockKindTarget) => void;
   insertBlock: (source: string) => void;
   applyLink: (url: string, embed: boolean) => void;
   attach?: (files: File[]) => void;
+  comment?: () => void;
 }) {
   const [dialog, setDialog] = useState<"link" | "embed" | null>(null);
   const [address, setAddress] = useState("");
@@ -79,6 +80,8 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach }: {
       </>}
       <button type="button" className="icobtn" aria-label={t("format.embed", "Insert embed")} title={t("format.embed", "Insert embed")}
         onMouseDown={keepSelection} onClick={(event) => showLink("embed", event.currentTarget)}><Icon name="panel" /></button>
+      {comment && <button type="button" className="icobtn" aria-label={t("comments.onSelection", "Comment on selection")}
+        title={t("comments.onSelection", "Comment on selection")} onMouseDown={keepSelection} onClick={comment}><Icon name="comment" /></button>}
     </div>
     {dialog && <form className="format-link" aria-labelledby={labelId}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeLink(); } }}

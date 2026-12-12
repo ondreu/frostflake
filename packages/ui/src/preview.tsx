@@ -19,6 +19,8 @@ export type PreviewProps = {
   taskRefresh?: number;
   /** Side panel destination on wide workspaces, or undefined for the inline phone layout. */
   propertiesTarget?: HTMLElement | null;
+  commentsTarget?: HTMLElement | null;
+  openComments?: () => void;
   onAbandonedBlockDraft?: (path: string, text: string) => void;
 };
 

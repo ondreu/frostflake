@@ -8,7 +8,8 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
-import { errorMessage, type BlockId, type BlockKindTarget, type BlockPlan, type NoteHost, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import { errorMessage, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type NoteHost, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { BlockControls } from "./block-controls";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
@@ -103,6 +104,7 @@ const CONFLICT_CELL = "The note changed elsewhere. The latest version is shown; 
 const CONFLICT_STRUCTURE = "The note changed elsewhere. The latest version is shown; try the table change again if it still applies.";
 const CONFLICT_SAVE = "This part of the note changed elsewhere, so your edit was not saved. The latest version is shown; your text is below.";
 const highlightKey = new PluginKey<DecorationSet>("frostflakeHighlight");
+const commentsKey = new PluginKey<DecorationSet>("frostflakeComments");
 const CHANGED_ELSEWHERE = "This part of the note changed elsewhere. The latest version is shown; your text is below.";
 const RECOVERY = "Review the saved recovery versions before editing again.";
 
@@ -703,7 +705,20 @@ class NoteController {
         })];
       },
     });
-    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight];
+    const comments = Extension.create({
+      name: "frostflakeComments",
+      addProseMirrorPlugins() {
+        return [new Plugin<DecorationSet>({
+          key: commentsKey,
+          state: {
+            init: () => DecorationSet.empty,
+            apply: (tr, set) => (tr.getMeta(commentsKey) as DecorationSet | undefined) ?? set.map(tr.mapping, tr.doc),
+          },
+          props: { decorations: (state) => commentsKey.getState(state) ?? DecorationSet.empty },
+        })];
+      },
+    });
+    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments];
   }
 
   /** Rejects every user change that is not a plain inline edit inside one text or code unit. */
@@ -1052,6 +1067,60 @@ class NoteController {
     view.dispatch(tr);
     view.focus();
     if (!selection.empty) void this.flush();
+  }
+
+  commentSelection(): CommentSelection | null {
+    const base = this.base;
+    const selection = this.editor.state.selection;
+    if (!base || selection.empty || !this.inOneBlock(selection)) return null;
+    const map = this.entries[selection.$from.index(0)]?.map;
+    const start = map?.right[selection.$from.parentOffset];
+    const end = map?.left[selection.$to.parentOffset];
+    if (start === undefined || end === undefined || !Number.isInteger(start) || !Number.isInteger(end) || start >= end) return null;
+    return { start, end, revision: base.revision };
+  }
+
+  paintComments(items: Comment[], revision: string) {
+    if (!this.base || this.base.revision !== revision || this.editor.isDestroyed) return;
+    const { state, view } = this.editor;
+    const decorations = items.flatMap((item) => {
+      if (item.anchor_start_byte === null || item.anchor_end_byte === null) return [];
+      const start = positionAt(state.doc, this.entries, item.anchor_start_byte, this.base!.bytes);
+      const end = positionAt(state.doc, this.entries, item.anchor_end_byte, this.base!.bytes);
+      return start !== null && end !== null && start < end ? [Decoration.inline(start, end, { class: "comment-range" })] : [];
+    });
+    const next = DecorationSet.create(state.doc, decorations);
+    if (!commentsKey.getState(state)?.eq(next)) view.dispatch(state.tr.setMeta(commentsKey, next).setMeta("frostflake", "local"));
+  }
+
+  changeComment(change: CommentChange): Promise<boolean> {
+    if (!this.env.canWrite) return Promise.resolve(false);
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      const revision = change.kind === "add" ? change.range.revision : change.revision;
+      if (!base || !this.env.canWrite || revision !== base.revision) {
+        this.env.onStatus(t("comments.changed", "The note changed. Select the current text before editing its comment."));
+        return false;
+      }
+      const { host } = this.env;
+      try {
+        const patch = change.kind === "add" ? await host.planCommentAdd?.(base.source, change.range.start, change.range.end, change.text)
+          : change.kind === "edit" ? await host.planCommentEdit?.(base.source, change.comment, change.text)
+            : await host.planCommentRemove?.(base.source, change.comment);
+        if (!patch) return false;
+        const saved = await host.editNote({ path: base.path, revision: base.revision, patches: [patch] });
+        this.history.record(base.source, saved.source, Date.now(), false);
+        try { await this.adopt(saved); } catch { this.env.onNote(saved); }
+        this.env.onStatus(t("editor.saved", "Saved."));
+        return true;
+      } catch (problem) {
+        const recoveryId = (problem as { recovery_id?: string })?.recovery_id;
+        if (recoveryId) this.env.onRecovery(recoveryId);
+        this.env.onStatus(errorMessage(problem));
+        return false;
+      }
+    }).then((result) => result ?? false);
   }
 
   formatBlock(kind: BlockKindTarget) {
@@ -2533,6 +2602,9 @@ export default function RichEditor(props: PreviewProps) {
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   const [lost, setLost] = useState<string | null>(null);
   const [properties, setProperties] = useState<Properties | null>(null);
+  const [comments, setComments] = useState<{ items: Comment[]; revision: string } | null>(null);
+  const [commentError, setCommentError] = useState("");
+  const [commentSelection, setCommentSelection] = useState<CommentSelection | null>(null);
   const [blockDraft, setBlockDraft] = useState<{ unit: Unit; raw: string; value: string } | null>(null);
   const pendingBlockSource = useRef(blockDraft);
   pendingBlockSource.current = blockDraft;
@@ -2630,6 +2702,20 @@ export default function RichEditor(props: PreviewProps) {
     return () => { live = false; };
   }, [host, note.source, onStatus]);
 
+  useEffect(() => {
+    if (!host.listComments) return;
+    let active = true;
+    setCommentError("");
+    void host.listComments(note.source).then((items) => {
+      if (active) setComments({ items, revision: note.revision });
+    }, (error) => { if (active) setCommentError(errorMessage(error)); });
+    return () => { active = false; };
+  }, [host, note.source, note.revision]);
+
+  useEffect(() => {
+    if (comments) controller.paintComments(comments.items, comments.revision);
+  }, [controller, comments, version]);
+
   // Saves on close, reload, or switching away; the editor is dropped after its last save.
   useEffect(() => {
     const save = () => { void controller.flush(); };
@@ -2718,6 +2804,19 @@ export default function RichEditor(props: PreviewProps) {
         onEdit={(edit) => controller.editProperties(edit)} />}
     </div>
   );
+  const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
+  const commentPanel = host.listComments && <Comments items={comments?.revision === note.revision ? comments.items : null}
+    selection={commentSelection} revision={note.revision} error={commentError} canWrite={canComment}
+    closeSelection={() => setCommentSelection(null)} change={(command) => controller.changeComment(command)}
+    jump={(comment) => {
+      const position = comment.anchor_start_byte ?? comment.block_start_byte;
+      const element = controller.domAt(controller.indexAtByte(position));
+      element?.scrollIntoView({ block: "center" });
+      if (element) {
+        element.classList.add("anchored");
+        window.setTimeout(() => element.classList.remove("anchored"), 1600);
+      }
+    }} />;
   const empty = base !== null && base.units.every((unit) => unit.kind === "bom" || unit.kind === "blank")
     && !controller.hasPending();
 
@@ -2753,7 +2852,16 @@ export default function RichEditor(props: PreviewProps) {
   </form>;
   const formatting = canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
     insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
-    attach={host.importAttachment ? (files) => controller.attach(files) : undefined} />;
+    attach={host.importAttachment ? (files) => controller.attach(files) : undefined}
+    comment={canComment ? () => {
+      const selection = controller.commentSelection();
+      if (!selection) {
+        onStatus(t("comments.selectText", "Select text within a block to add a comment."));
+        return;
+      }
+      setCommentSelection(selection);
+      props.openComments?.();
+    } : undefined} />;
 
   return (
     <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}
@@ -2821,6 +2929,8 @@ export default function RichEditor(props: PreviewProps) {
         </div>, element, `${unit.start}:${unit.hash}`);
       })}
       {blockDraft && (!draftBlock || !canWrite) && sourceInput}
+      {commentPanel && (props.commentsTarget ? createPortal(commentPanel, props.commentsTarget)
+        : commentSelection || (!props.openComments && !!comments?.items.length) ? commentPanel : null)}
       {phone && formatting}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}

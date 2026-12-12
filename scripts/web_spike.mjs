@@ -3950,6 +3950,54 @@ async function tasksWorkspace(kind, url) {
   }
 }
 
+async function commentWorkspace(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const path = "Comment workspace.md";
+    const source = "\uFEFF# A comment\r\n\r\nSecond and third word of this sentence.\r\n";
+    await putExternal(page, path, encode(source));
+    await page.reload();
+    await openNote(page, path, "preview");
+    const paragraph = page.locator(".doc .preview .unit[data-unit=paragraph] p").first();
+    await paragraph.click();
+    await paragraph.evaluate((paragraph) => {
+      const text = paragraph.firstChild;
+      const start = text.textContent.indexOf("third word");
+      const range = document.createRange();
+      range.setStart(text, start);
+      range.setEnd(text, start + "third word".length);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await page.waitForFunction(() => getSelection()?.toString() === "third word");
+    await page.getByRole("button", { name: "Comment on selection", exact: true }).click();
+    const comments = page.getByRole("region", { name: "Comments", exact: true });
+    await comments.getByRole("textbox", { name: "New comment", exact: true }).fill("Check this");
+    await comments.getByRole("button", { name: "Add comment", exact: true }).click();
+    const added = source.replace("third word", "%%>%%third word%%Check this%%");
+    await waitForBytes(page, path, encode(added));
+    await comments.getByRole("button", { name: "Check this", exact: true }).waitFor();
+    await page.locator(".comment-range", { hasText: "third word" }).waitFor();
+    assert.equal(await paragraph.textContent(), "Second and third word of this sentence.");
+    await comments.getByLabel("Comment options").press("Enter");
+    await comments.getByRole("button", { name: "Edit comment", exact: true }).click();
+    await comments.getByRole("textbox", { name: "Edit comment", exact: true }).fill("Verified");
+    await comments.getByRole("button", { name: "Save", exact: true }).click();
+    await waitForBytes(page, path, encode(added.replace("Check this", "Verified")));
+    await comments.getByRole("button", { name: "Verified", exact: true }).waitFor();
+    await comments.getByLabel("Comment options").press("Enter");
+    await comments.getByRole("button", { name: "Delete comment", exact: true }).click();
+    await waitForBytes(page, path, encode(source));
+    await comments.getByText("No comments yet.", { exact: true }).waitFor();
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-spike-"));
 const { server, url } = await serve();
 try {
@@ -3980,6 +4028,7 @@ try {
     if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
     if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
     if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
+    if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
@@ -3996,6 +4045,7 @@ try {
     await embeddedBases(kind, url);
     await graphWorkspace(kind, url);
     await tasksWorkspace(kind, url);
+    await commentWorkspace(kind, url);
     await renameDelete(kind, url);
   }
   const browser = await browserType.launch();

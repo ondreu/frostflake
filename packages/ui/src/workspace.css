@@ -246,6 +246,17 @@
 .settings-task-filter .task-completed-setting { display: flex; align-items: center; min-height: var(--control-height); }
 .settings-task-filter .task-completed-setting input { width: auto; }
 .phone-shell .tasks-view .tfilter { min-height: 44px; }
+.comment-range { text-decoration: underline dotted var(--color-accent-ink) 2px; text-underline-offset: .22em; }
+.comment-panel { padding-block: var(--space-3); border-block-start: 1px solid var(--color-border); }
+.comment-panel h3 { margin: 0 0 var(--space-2); font-size: var(--type-ui); }
+.comment-panel ul { display: grid; gap: var(--space-2); list-style: none; padding: 0; margin: 0; }
+.comment-panel li { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+.comment-jump { white-space: normal; overflow-wrap: anywhere; min-width: 0; flex: 1; text-align: start; }
+.comment-panel summary { cursor: pointer; list-style: none; }
+.comment-panel summary::-webkit-details-marker { display: none; }
+.comment-form { display: grid; gap: var(--space-2); flex: 1; min-width: 0; }
+.comment-form label { display: grid; gap: var(--space-2); }
+.comment-form textarea { width: 100%; min-width: 0; min-height: 5em; resize: vertical; }
 .base-view .base-head { padding: var(--space-2); }
 .base-status-tag { display: inline-block; padding: 1px var(--space-2); border-radius: var(--radius-pill); color: var(--color-accent-ink); background: var(--color-accent-soft); }
 .base-options { position: relative; }

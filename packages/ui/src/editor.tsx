@@ -168,6 +168,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [contextRequest, setContextRequest] = useState(0);
   const [graphSummary, setGraphSummary] = useState<{ notes: number; links: number; similar: number } | null>(null);
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
+  const [commentsTarget, setCommentsTarget] = useState<HTMLDivElement | null>(null);
   const [blockDrafts, setBlockDrafts] = useState<Record<string, string[]>>({});
   const keepBlockDraft = useCallback((path: string, text: string) => {
     setBlockDrafts((existing) => {
@@ -795,6 +796,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           </section>}
           {note && noteShown && !beside && <NoteCard note={note} />}
           {note && noteShown && !beside && <div ref={setPropertiesTarget} className="properties-target" />}
+          {note && noteShown && !beside && <div ref={setCommentsTarget} className="comments-target" />}
           {note && noteShown && !beside && (
             <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => void openPath(next)} />
@@ -953,6 +955,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               propertiesTarget={mobile || beside ? undefined : propertiesTarget} taskRefresh={filesVersion}
+              commentsTarget={mobile || beside ? undefined : commentsTarget}
+              openComments={mobile || beside ? undefined : () => setContextRequest((request) => request + 1)}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />
           )}
