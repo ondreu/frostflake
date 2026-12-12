@@ -791,8 +791,8 @@ views also use) is bound.
 
 ## Home page
 
-**Status: shape decided (December 12, user decision); details below are
-the proposal for the open items.** The home page is a **grid of artifact
+**Status: decided (December 12, user decisions; see the end).** The home
+page, **Hearth**, is a **grid of artifact
 cards**, stored in `.frostflake/home/`. The user chose a grid of several
 cards over one large artifact holding everything, because one big artifact
 loses modularity: a card can be added, removed, replaced, moved or
@@ -990,27 +990,28 @@ Decided December 12 (user answers, `plan.md`):
 7. **Maps: decided, not planned.** Left out for now; research kept in the
    appendix "Possible later: maps".
 
-Open, about the home page:
+Decided December 12, about the home page (user answers, `plan.md`):
 
-1. **Action bridge confirmation.** Should an action from a card (for
-   example ticking a task or appending to the daily note) apply at once
-   from the user's click, with undo, or ask to confirm every time? This
-   design proposes apply on the gesture with undo, because the user named
-   the exact action when granting the permission and a confirm per tick
-   makes cards unusable; it is a user-facing default worth deciding.
-2. **Home on a read-only external vault.** May cards run session-only
-   (layout and card state held in memory, nothing written) so a user can
-   try the home page on an external vault before confirming editing, or
-   should the home page stay empty until then?
-3. **Where the home page shows.** Is it the landing view on app start
-   (replacing the last-open note), a tab the user opens, or a setting with
-   a default? (Phone and desktop may differ.)
-4. **Card templates in the seed.** Which cards a new vault starts with
-   (three proposed: Today's tasks, Recent notes, Quick capture), or an
-   empty home with the template picker open.
-5. **Sharing cards.** Is Export card / Copy to note enough, or should a
-   card be shareable as a file between vaults (with its permissions
-   re-asked on the receiving side)?
+1. **Name and look: decided.** The home page is called **Hearth**. Its
+   default look is fireplace-like: calm and subtle like today's Quick
+   access view, but warm and cozy instead of snowy and cold. It uses the
+   shared semantic tokens in both themes; the warmth is a background and
+   accent treatment, not a new palette for the rest of the app.
+2. **Action bridge: decided.** An action from a card applies at once from
+   the user's click, with undo. A **display a note** card (renders a chosen
+   note read-only) is part of the template set.
+3. **Read-only external vault: decided.** Cards may run session-only
+   (layout and card state in memory, nothing written) until the user
+   confirms editing.
+4. **Where it shows: decided.** A setting; Hearth is the default start
+   screen.
+5. **Seed cards: decided.** A new vault starts with Today's tasks, Recent
+   notes and Quick capture, plus a quick access bar (the same as today's).
+6. **Sync and sharing: decided.** Cards sync with the vault. Sharing a
+   card to another vault, and publicly, should be possible; permissions
+   are asked again on the receiving side and a shared card carries no
+   grants.
+
 ## Appendix: Possible later: maps
 
 Status: **not planned** (December 12, user decision: maps are left out for
