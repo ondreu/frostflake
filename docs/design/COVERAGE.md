@@ -80,6 +80,7 @@ See [QA](QA.md): 12 standalone rendering checks passed; Snowbox manifest, wikili
 ## Chunk I evidence (December 12, 2026)
 
 Both hosts typechecked. Chromium passed the selected-range add, edit and delete on OPFS and IndexedDB with exact-byte assertions. `web_shell.mjs --comment-screenshots` wrote 32 images to `test-results/ui-i-comments`. The V9 fixture shows the empty Comments context on desktop and has no populated phone counterpart.
+
 ## Chunk D evidence (December 12, 2026)
 
-The Snowbox Knowledge note exercises inline code, a nested callout and existing note embeds. The rendering harness also edits a folded callout and checks that every surrounding byte survives. The Mermaid harness checks the unboxed figure and the Planned visual editor entry. The existing attachment and embed suites cover their real permissions and host behavior.
+The Snowbox Knowledge note exercises inline code, a nested callout and existing note embeds. The rendering harness also edits a folded callout and checks that every surrounding byte survives. The Mermaid harness checks the unboxed figure and the Planned visual editor entry. Chromium passed the focused rendering and embed scenarios on OPFS and IndexedDB, plus the standalone attachment and web embed suites. `web_shell.mjs --rendering-screenshots` wrote 32 paired images to `test-results/ui-d-rendering`. The reference note and the disposable Snowbox note have different sample content. Native rendering and physical touch remain in the branch gate and device checks.
