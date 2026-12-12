@@ -155,7 +155,20 @@ async function exportBytes(page) {
     // OPFS writes stage a `.crswap` swap file beside its target and rename
     // it away on close: list() can catch one mid-write. It is not a vault
     // file (and it vanished under the read in run 48910783002): skip it.
-    for (const path of (await store.list()).filter((p) => !p.endsWith(".crswap"))) {
+    // The listing itself is taken as a snapshot: a directory walk can miss
+    // a file whose rename lands mid-walk (run 48917558507: the drop loop's
+    // own landing check saw the PDF, this export did not). Re-list up to
+    // three times, unioning paths, so a straggler rename is caught; a path
+    // that is still unreadable after its retries is an error, never a
+    // silently missing key.
+    const paths = new Set();
+    for (let round = 0; round < 3; round += 1) {
+      for (const path of await store.list()) {
+        if (!path.endsWith(".crswap")) paths.add(path);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    for (const path of paths) {
       let bytes = null;
       let lastError = null;
       for (let attempt = 0; attempt < 200; attempt += 1) {
