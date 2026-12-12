@@ -294,7 +294,10 @@ impl MeshState {
     pub fn flush(&mut self) -> io::Result<()> {
         self.log.write(&mut self.device)?;
         if self.device.bytes().len() > LOG_BUDGET {
-            self.compact()?;
+            self.compact().map_err(|error| match error {
+                StateError::Io(inner) => inner,
+                other => io::Error::other(format!("{other:?}")),
+            })?;
         }
         Ok(())
     }
