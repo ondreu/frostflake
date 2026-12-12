@@ -7,7 +7,7 @@
 //
 //   node scripts/desktop_create_vault.mjs PKM_DESKTOP [EXTRA=1]
 import assert from "node:assert/strict";
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
@@ -147,8 +147,9 @@ async function verify(window, { target, name, starter, nesting = 1, structure = 
   } else {
     assert.deepEqual(seeded, {}, "starter content off leaves the new vault empty");
   }
+  const canonical = await realpath(target);
   const current = await window.invoke("current_vault");
-  assert.equal(current.ok?.path, target, JSON.stringify(current));
+  assert.equal(current.ok?.path && await realpath(current.ok.path), canonical, JSON.stringify(current));
   assert.equal(current.ok?.writable, true);
   const profiles = [];
   for (const file of await readdir(join(workspace, "config", "profiles"))) {
@@ -158,8 +159,11 @@ async function verify(window, { target, name, starter, nesting = 1, structure = 
     && profile.nesting === nesting && profile.structure === structure),
     `profile para/${nesting}/${structure} was saved: ${JSON.stringify(profiles)}`);
   const known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
-  assert.ok(known.some((vault) => vault.name === name && vault.location === target && vault.writable),
-    `vault list has the new vault: ${JSON.stringify(known)}`);
+  const listed = await Promise.all(known.map(async (vault) => ({
+    ...vault, real: await realpath(vault.location).catch(() => vault.location),
+  })));
+  assert.ok(listed.some((vault) => vault.name === name && vault.real === canonical && vault.writable),
+    `vault list has the new vault: ${JSON.stringify(listed)}`);
 }
 
 try {
@@ -211,8 +215,8 @@ try {
     const realHome = join(workspace, "realhome");
     const videos = join(realHome, "Videos");
     await mkdir(videos, { recursive: true });
-    await symlink(realHome, join(workspace, "home"), "dir");
-    const viaHome = join(workspace, "home", "Videos");
+    await symlink(realHome, join(workspace, "xdg-home"), "dir");
+    const viaHome = join(workspace, "xdg-home", "Videos");
     window = await launch({ pick: viaHome, vault: third, extraEnv: [["XDG_VIDEOS_DIR", videos]] });
     await create(window, { name: "Videos via home", starter: true });
     await verify(window, { target: join(viaHome, "Videos via home"), name: "Videos via home", starter: true });
