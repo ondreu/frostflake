@@ -193,6 +193,8 @@ Done earlier: Finish retrieval in the product. Done: Rust BM25 and the z-score h
 
 ## Status
 
+- December 12, 2026, artifact runtime first chunk (`claude/artifacts-runtime-state`): shared Rust core parses the host-managed HTML state section, returns the source used for both rendering and trust, and plans capped append and revision-checked replacement byte patches. The targeted suite went from five failures to five passes, and the full core tests and Clippy passed. The full local gate was refused at the disk-space check. Next runtime work: connect the patch planner to host writes, add record-union sync, and wire up the sandbox and permissions. Hearth design is held for the user check-in.
+
 - December 12, combined merge of six Iris branches (`e83206b`, one combined CI gate green on all six jobs; Iris's own branch runs were green too).
   - Empty-note first keystroke (`ddfa658`). The pending paragraph is built inside sync with the caret set in the same transaction. Typing straight into an empty or new note no longer drops characters, tested 20 times per store. Dropped attachments retry names and build the embed from the path that actually landed; the harness skips OPFS `.crswap` files.
   - Sync B4 (`3ff36b6`). The initial push goes in groups of up to 64 versions, persisted once per batch and replay-safe after a crash. For 200 notes, state saves fell from 501 to 13. Guard and crash-resume tests are in `pkm-sync-server/tests/engine.rs`.
