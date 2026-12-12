@@ -8,15 +8,16 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
-import { errorMessage, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type NoteHost, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import { PropertiesCard } from "./properties";
+import { decideDraftAsync, DraftQueue, draftForOpen } from "./draft-store";
+import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { useIsMobile } from "./mobile";
-import { PropertiesCard } from "./properties";
-import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, type Inline, type Patch, type Unit } from "./units";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
@@ -82,13 +83,21 @@ type Env = {
   onRecovery: (id: string) => void;
   /** Adds text to the "Your text was not saved" banner. */
   lost: (text: string) => void;
+  /**
+   * Shows the persistent conflict banner (WEX-01): both versions of a note
+   * whose save overlapped a change made elsewhere, kept in the draft
+   * store until Keep mine or Keep theirs answers it.
+   */
+  conflict: (mine: string, theirs: string) => void;
+  /** Clears the persistent conflict banner. */
+  clearConflict: () => void;
   /** Files were imported into the vault: refresh the explorer. */
   onFilesImported?: () => void;
   /** The document or the entries changed: redraw. */
   changed: () => void;
 };
 
-const SAVE_AFTER_MS = 700;
+const SAVE_AFTER_MS = 1000;
 const TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "list_item", "quote"]);
 const BLOCK_KINDS = new Set([
   "fence", "indented_code", "html", "reference", "rule", "footnote_definition", "math_block",
@@ -104,6 +113,7 @@ const CONFLICT_TASK = "The note changed elsewhere. The latest version is shown; 
 const CONFLICT_CELL = "The note changed elsewhere. The latest version is shown; change the cell again if it still applies.";
 const CONFLICT_STRUCTURE = "The note changed elsewhere. The latest version is shown; try the table change again if it still applies.";
 const CONFLICT_SAVE = "This part of the note changed elsewhere, so your edit was not saved. The latest version is shown; your text is below.";
+const MERGED_ELSEWHERE = "Merged with changes made elsewhere.";
 const highlightKey = new PluginKey<DecorationSet>("frostflakeHighlight");
 const commentsKey = new PluginKey<DecorationSet>("frostflakeComments");
 const CHANGED_ELSEWHERE = "This part of the note changed elsewhere. The latest version is shown; your text is below.";
@@ -538,6 +548,21 @@ class NoteController {
   readonly history = new UndoStack();
   /** True while an IME composition is open; no save runs until it ends. */
   composing = false;
+  /**
+   * The persistent draft of the open note (WEX-01/WEX-02), what the last
+   * draft write held and what openDraft found when the note opened. While
+   * a draft is unsaved, `beforeunload` asks before the tab goes.
+   */
+  private draft: NoteDraft | null = null;
+  /**
+   * Serialises draft writes behind a save generation (gate c8): a clear
+   * (every successful save) bumps the generation and tombstones the
+   * store, so a mid-typing snapshot queued before the save can never
+   * land after it - that was the "$$" resurrection.
+   */
+  private draftQueue = new DraftQueue();
+  /** Whether the held draft has landed in the persistent store. */
+  private draftStored = false;
   /** Bumped by every sync(); a deferred focus may only act for the latest. */
   private syncGeneration = 0;
 
@@ -579,6 +604,7 @@ class NoteController {
       onUpdate: ({ transaction }) => {
         if (!transaction.getMeta("frostflake")) {
           this.scheduleSave();
+          this.writeDraftSoon();
           if (!this.editor.view.composing) this.paintHighlight();
         }
         this.updateMenu();
@@ -1569,6 +1595,10 @@ class NoteController {
       this.env.lost(lost.join("\n\n"));
       this.env.onStatus(CHANGED_ELSEWHERE);
     }
+    // No stored-draft decision here: follow() must settle (and its sync
+    // render land) before the anchor effect can jump. The draft check
+    // runs in its own effect in RichEditor, after the jump has had its
+    // chance (WEX-01/WEX-02 vs the main anchor ordering).
   }
 
   /** Applies a note this editor just wrote (or re-read) and tells the parent. */
@@ -1650,6 +1680,309 @@ class NoteController {
       }
       void this.flush({ group: true });
     }, SAVE_AFTER_MS);
+  }
+
+  // ---- Drafts (WEX-01/WEX-02) ----------------------------------------------
+  // Every editor change also writes the whole note the editor holds to the
+  // host's persistent draft store (outside the vault), with its base
+  // revision and text. A reload, a crash, or a refused save in a stale
+  // tab finds it on the next open; a saved draft is deleted.
+
+  /**
+   * The note text the editor now holds, built as patches over the base:
+   * a text/code edit replaces its unit's visible range, a pending append
+   * inserts exactly what `appendEdit` would write, at the byte its
+   * anchor ends. The draft is only a safety net, but a wrong
+   * reconstruction would restore text the editor never held, so nothing
+   * here is guessed. `appendEdit` returns a step for the in-unit form:
+   * `stepAt` inserts `text` at the anchor byte (`at..at`), which the
+   * step carries - reuse it verbatim instead of recomputing the lead/tail.
+   */
+  private heldText(): string | null {
+    const base = this.base;
+    if (!base) return null;
+    const captured = this.capture();
+    if (captured.length === 0) return base.source;
+    const patches: Patch[] = [];
+    for (const c of captured) {
+      if (c.entry.kind === "pending") {
+        const edit = appendEdit(base.bytes, base.units, c.entry.after ?? null, c.text);
+        if ("patch" in edit) {
+          patches.push(edit.patch);
+          continue;
+        }
+        const at = c.entry.after ? c.entry.after.end : base.bytes.length;
+        patches.push({ startByte: at, endByte: at, replacement: edit.step.text });
+        continue;
+      }
+      const unit = c.entry.unit!;
+      patches.push({ startByte: unit.content_start, endByte: unit.content_end, replacement: c.text });
+    }
+    if (patches.length === 0) return base.source;
+    const bytes = encoder.encode(base.source);
+    // Byte offsets are the base source's own; a patch that overlaps
+    // another means the reconstruction cannot be trusted: keep no draft.
+    const sorted = [...patches].sort((a, b) => a.startByte - b.startByte);
+    let out = "";
+    let at = 0;
+    for (const patch of sorted) {
+      if (patch.startByte < at) return null;
+      out += decoder.decode(bytes.subarray(at, patch.startByte));
+      out += patch.replacement;
+      at = patch.endByte;
+    }
+    out += decoder.decode(bytes.subarray(at));
+    return out;
+  }
+
+  /** Writes the current held text to the draft store, unless it equals the saved base. */
+  private writeDraftSoon(): void {
+    try {
+      this.writeDraftSoonInner();
+    } catch {
+      // A draft write must never break a keystroke (the created-empty
+      // first-keystroke race: any throw inside onUpdate can drop input).
+      // The autosave remains the safety net for this change.
+    }
+  }
+
+  private writeDraftSoonInner(): void {
+    const base = this.base;
+    const host = this.env.host;
+    if (!base || !host.putDraft || !this.env.canWrite) return;
+    const text = this.heldText();
+    if (text === null) return;
+    if (text === base.source) {
+      this.clearDraft();
+      return;
+    }
+    const draft: NoteDraft = {
+      path: base.path, baseRevision: base.revision, baseText: base.source, text, time: Date.now(),
+    };
+    this.draft = draft;
+    this.draftStored = false;
+    // Generation-gated: a save's clear bumps the generation, so this put
+    // is dropped if it runs after the save (gate c8). Identity alone was
+    // not enough - the put carries its queue generation with it.
+    const generation = this.draftQueue.generationOf(draft);
+    this.draftQueue.enqueuePutAt(generation, draft, async (d) => {
+      await host.putDraft!(d);
+      // The store now holds a draft for this note (this put landed at the
+      // current generation): beforeunload stays silent. A newer
+      // keystroke's write replaces it in the store in turn; identity of
+      // the in-memory draft is not required (that was the reload hang).
+      if (this.draft && this.draft.path === d.path) this.draftStored = true;
+    });
+  }
+
+  /**
+   * Deletes the stored draft once the note is saved or the conflict
+   * answered. The queue bump is the tombstone: every put queued before
+   * this clear is dropped, and a post-save keystroke starts a new
+   * generation against the new base - it can never resurrect the
+   * pre-save snapshot (gate c8).
+   */
+  private clearDraft(): void {
+    this.draft = null;
+    this.draftStored = false;
+    const base = this.base;
+    const host = this.env.host;
+    if (!base || !host.clearDraft) return;
+    this.draftQueue.enqueueClear(async (clearedAt) => {
+      await host.clearDraft!(base.path, clearedAt);
+    });
+  }
+
+  /** Whether an unsaved draft is held right now (for the `beforeunload` guard). */
+  hasUnsavedDraft(): boolean {
+    return this.draft !== null;
+  }
+
+  /**
+   * Whether the held draft is safely in the persistent store: once it
+   * has landed, leaving the tab loses nothing (the next open restores
+   * it), so `beforeunload` stays silent. A host without a draft store
+   * never lands it, and the guard asks. The put callback flips
+   * draftStored only when the write actually ran (a generation-dropped
+   * put never lands, and the guard keeps asking - correct: nothing was
+   * stored for this text).
+   */
+  hasStoredDraft(): boolean {
+    return this.draftStored;
+  }
+
+  /**
+   * Finds the stored draft for the note being opened and decides it
+   * (WEX-01/WEX-02): restore it when the base still matches, merge it
+   * when the note moved cleanly, or show the persistent conflict banner
+   * when the edits overlap. Called each time `follow` applies a note.
+   */
+  async openDraft(snapshot: Snapshot): Promise<void> {
+    const host = this.env.host;
+    if (!host.getDraft || !this.env.canWrite) return;
+    const base = this.base;
+    // A stale second tab's live edits: this editor already holds unsaved
+    // text for the note (typed in this session, or relocated by follow()).
+    // That text IS the draft - its own save path (reload/mergeHeld)
+    // decides merge-vs-banner with the correct held text, and an
+    // openDraft banner/restore over it would duplicate or clobber it.
+    // A fresh load captures nothing (capture() counts only changed
+    // text/code nodes and non-empty pendings; the trailing pending
+    // paragraph sync() builds is empty), so reopening after a crash or
+    // reload still restores/banners.
+    const live = base !== null && base.path === snapshot.path && this.capture().length > 0;
+    if (live) return;
+    // A draft already held in memory (the save path's conflict banner, or
+    // a just-restored draft) owns the decision: re-deciding from the
+    // stored snapshot here would overwrite its banner with a possibly
+    // partial mid-typing snapshot.
+    if (this.draft) return;
+    let stored: NoteDraft | null;
+    try {
+      stored = await host.getDraft(snapshot.path);
+    } catch {
+      return;
+    }
+    const draft = draftForOpen(stored, snapshot.path);
+    if (!draft) return;
+    // Tombstone gate (gate c8): a draft written before the last clear was
+    // already saved then; restoring or merging it resurrects old text.
+    // Discard it (clearDraft re-tombstones) and keep the note as-is.
+    if (host.draftTombstone) {
+      const tombstone = await host.draftTombstone(snapshot.path).catch(() => null);
+      if (tombstone && draft.time < tombstone.clearedAt) {
+        this.clearDraft();
+        this.env.clearConflict();
+        return;
+      }
+    }
+    const merge = async (baseText: string, ours: string, theirs: string) => {
+      if (!host.mergeNotes) return { clean: false } as const;
+      try {
+        return await host.mergeNotes(baseText, ours, theirs);
+      } catch {
+        return { clean: false } as const;
+      }
+    };
+    const outcome = await decideDraftAsync(draft, { revision: snapshot.revision, source: snapshot.source }, merge);
+    if (outcome.action === "saved") {
+      this.draft = null;
+      this.clearDraft();
+      this.env.clearConflict();
+      return;
+    }
+    if (outcome.action === "restore") {
+      this.draft = draft;
+      if (draft.text !== snapshot.source) {
+        await this.restoreDraftText(draft.text, snapshot);
+      }
+      return;
+    }
+    if (outcome.action === "merged") {
+      this.draft = { ...draft, text: outcome.text };
+      await this.restoreDraftText(outcome.text, snapshot, MERGED_ELSEWHERE);
+      return;
+    }
+    // Overlap: the draft stays in the store and the banner shows both
+    // versions until Keep mine or Keep theirs answers it. The draft came
+    // FROM the store, so it is stored by definition: the beforeunload
+    // guard must stay silent on reloads while the banner is up.
+    this.draft = draft;
+    this.draftStored = true;
+    this.env.conflict(draft.text, snapshot.source);
+  }
+
+  /** Puts a restored draft's text into the editor and saves it over `snapshot`. */
+  private async restoreDraftText(text: string, snapshot: Snapshot, notice?: string): Promise<void> {
+    const base = this.base;
+    if (!base || base.path !== snapshot.path) return;
+    const patches = wholeNotePatches(snapshot.source, text);
+    if (patches.length === 0) {
+      this.clearDraft();
+      return;
+    }
+    try {
+      const saved = await this.env.host.editNote({ path: snapshot.path, revision: snapshot.revision, patches });
+      await this.adopt(saved);
+      this.clearDraft();
+      this.env.clearConflict();
+      if (notice) this.env.onStatus(notice);
+    } catch (error) {
+      const result = error as { kind?: string } | null;
+      if (result?.kind === "conflict") {
+        // The note moved again while restoring: keep the draft and show
+        // the conflict banner against the newest version.
+        try {
+          const latest = await this.env.host.readNote(snapshot.path);
+          this.draft = { path: snapshot.path, baseRevision: this.draft?.baseRevision ?? snapshot.revision,
+            baseText: this.draft?.baseText ?? snapshot.source, text, time: Date.now() };
+          this.env.conflict(text, latest.source);
+          await this.syncDraftStore();
+        } catch {
+          // The in-memory draft and banner still hold the text.
+        }
+        return;
+      }
+      this.env.onStatus(errorMessage(error));
+    }
+  }
+
+  /** Persists the in-memory draft again (after a restore raced a newer edit). */
+  private async syncDraftStore(): Promise<void> {
+    const draft = this.draft;
+    const host = this.env.host;
+    if (!draft || !host.putDraft) return;
+    // Generation-gated like every other put: a clear since (an answer, a
+    // save) makes this write stale and it is dropped.
+    const generation = this.draftQueue.generationOf(draft);
+    await new Promise<void>((resolve) => {
+      this.draftQueue.enqueuePutAt(generation, draft, async (d) => {
+        await host.putDraft!(d);
+        resolve();
+      });
+      void this.draftQueue.drain().then(() => resolve());
+    });
+  }
+
+  /**
+   * Answers the persistent conflict banner (WEX-01): Keep mine writes the
+   * held draft over the latest file as one revision-checked edit; Keep
+   * theirs discards the draft. Both clear the banner and the store.
+   */
+  async answerConflict(choice: "mine" | "theirs"): Promise<void> {
+    const draft = this.draft;
+    const base = this.base;
+    if (!draft || !base || draft.path !== base.path) return;
+    if (choice === "theirs") {
+      this.clearDraft();
+      this.env.clearConflict();
+      this.env.onStatus("Kept the latest version; your draft was discarded.");
+      return;
+    }
+    try {
+      const latest = await this.env.host.readNote(base.path);
+      const patches = wholeNotePatches(latest.source, draft.text);
+      if (patches.length > 0) {
+        const saved = await this.env.host.editNote({ path: base.path, revision: latest.revision, patches });
+        await this.adopt(saved);
+      }
+      this.clearDraft();
+      this.env.clearConflict();
+      this.env.onStatus("Saved your version.");
+    } catch (error) {
+      const result = error as { kind?: string } | null;
+      if (result?.kind === "conflict") {
+        // The note moved again: keep the draft, re-banner against it.
+        try {
+          const latest = await this.env.host.readNote(base.path);
+          this.env.conflict(draft.text, latest.source);
+        } catch {
+          // The in-memory draft still holds the text.
+        }
+        return;
+      }
+      this.env.onStatus(errorMessage(error));
+    }
   }
 
   /** Saves the open edits as one write of byte patches; see the save contract in plan.md. */
@@ -1804,6 +2137,9 @@ class NoteController {
       this.env.onNote(snapshot);
       if (snapshot.recovery_id) this.env.onRecovery(snapshot.recovery_id);
       this.env.onStatus("Saved.");
+      // The saved text is the vault's now: the persistent draft goes.
+      this.clearDraft();
+      this.env.clearConflict();
     }
     if (lost.length > 0) {
       this.env.lost(lost.join("\n\n"));
@@ -1811,10 +2147,15 @@ class NoteController {
     }
   }
 
-  /** Re-reads the note after a conflict, relocates the open edits, and saves once more when they all followed. */
+  /**
+   * Re-reads the note after a conflict, relocates the open edits, and saves once more when they all followed.
+   * The held edits are captured before the relocate, because after it the
+   * discarded nodes no longer hold their text (WEX-01).
+   */
   private async reload(options: SaveOptions, attempt: number, discard: Set<Entry>): Promise<void> {
     const base = this.base;
     if (!base) return;
+    const heldBefore = this.heldText();
     let latest: Snapshot;
     let next: Unit[];
     try {
@@ -1828,11 +2169,68 @@ class NoteController {
     this.sync(latest, next, { discard });
     this.env.onNote(latest);
     if (lost.length > 0) {
-      this.env.lost(lost.join("\n\n"));
+      // WEX-01: the open edits overlapped a change made elsewhere. Try
+      // the core three-way merge first (base = the text the edits were
+      // typed against, mine = the held text, theirs = the latest file);
+      // a clean merge saves both, an overlap keeps the whole held draft
+      // in the persistent store behind the banner. The banner holds the
+      // whole held text, so the fragment `lost` banner would only
+      // duplicate it: show it only when no held draft could be kept.
+      if (heldBefore !== null && await this.mergeHeldText(base, latest, heldBefore)) return;
       this.env.onStatus(CONFLICT_SAVE);
+      const kept = this.keepHeldDraftText(base, latest, heldBefore);
+      if (!kept) this.env.lost(lost.join("\n\n"));
       return;
     }
     if (attempt === 0) await this.save(options, attempt + 1);
+  }
+
+  /**
+   * Tries the core three-way merge for held edits a refused save could
+   * not place (WEX-01): base is the text the edits were typed against,
+   * mine the held text, theirs the latest file. A clean merge is saved
+   * as one revision-checked whole-note edit and announced; an overlap
+   * (or a host without the merge) returns false and the caller banners.
+   */
+  private async mergeHeldText(base: Base, latest: Snapshot, held: string): Promise<boolean> {
+    const host = this.env.host;
+    if (!host.mergeNotes || held === base.source) return false;
+    let merged: { clean: true; text: string } | { clean: false };
+    try {
+      merged = await host.mergeNotes(base.source, held, latest.source);
+    } catch {
+      return false;
+    }
+    if (!merged.clean) return false;
+    const patches = wholeNotePatches(latest.source, merged.text);
+    if (patches.length === 0) {
+      this.clearDraft();
+      return true;
+    }
+    try {
+      const saved = await host.editNote({ path: latest.path, revision: latest.revision, patches });
+      await this.adopt(saved);
+      this.clearDraft();
+      this.env.clearConflict();
+      this.env.onStatus(MERGED_ELSEWHERE);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Keeps the held text as the note's persistent draft behind the conflict banner. */
+  private keepHeldDraftText(base: Base, latest: Snapshot, held: string | null): boolean {
+    if (held === null || held === base.source) return false;
+    this.draft = {
+      path: base.path, baseRevision: base.revision, baseText: base.source, text: held, time: Date.now(),
+    };
+    this.draftStored = false;
+    this.env.conflict(held, latest.source);
+    void this.syncDraftStore().then(() => {
+      if (this.draft?.text === held) this.draftStored = true;
+    });
+    return true;
   }
 
   /** Rebuilds the discarded nodes from the base without a write. */
@@ -2650,6 +3048,8 @@ export default function RichEditor(props: PreviewProps) {
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   const [lost, setLost] = useState<string | null>(null);
+  /** Both versions of a persistent conflict (WEX-01): mine held here, theirs on disk. */
+  const [conflict, setConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [properties, setProperties] = useState<Properties | null>(null);
   const [comments, setComments] = useState<{ items: Comment[]; revision: string } | null>(null);
   const [commentError, setCommentError] = useState("");
@@ -2679,6 +3079,8 @@ export default function RichEditor(props: PreviewProps) {
       const joined = [...kept, text].join("\n\n");
       return joined === previous ? previous : joined;
     }),
+    conflict: (mine, theirs) => setConflict({ mine, theirs }),
+    clearConflict: () => setConflict(null),
     changed: () => setVersion((value) => value + 1),
   };
   const [controller] = useState(() => new NoteController(env));
@@ -2739,11 +3141,26 @@ export default function RichEditor(props: PreviewProps) {
   // The follow's sync bumps the version through env.changed(), but a sync
   // that changes nothing (a fresh load whose document is already the built
   // one) may not: force one render after it settles so the anchor effect
-  // below sees the drawn units.
+  // below sees the drawn units. follow() settles BEFORE any stored-draft
+  // decision (see follow()): the anchor jump keeps main's ordering.
   useEffect(() => {
     if (controller.base?.revision === note.revision) return;
     void controller.follow(note).then(() => setVersion((value) => value + 1));
   }, [controller, note]);
+
+  // A stored draft for the open note (crash, reload, stale tab) is
+  // restored, merged, or bannered AFTER the follow and its anchor jump
+  // settle: keyed on the note path and revision, so a fresh open (or an
+  // outside change) re-checks without disturbing the jump ordering. The
+  // controller.base dep re-runs it once the follow lands the base (the
+  // first run on a fresh load has no base yet and must not spend the
+  // check). NOT keyed on version: that changes per keystroke, and
+  // re-deciding mid-typing is both wasteful and racy.
+  useEffect(() => {
+    if (!controller.base || controller.base.path !== note.path) return;
+    void controller.openDraft(note);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controller, note.path, note.revision, controller.base]);
 
   useEffect(() => {
     let live = true;
@@ -2769,10 +3186,22 @@ export default function RichEditor(props: PreviewProps) {
   useEffect(() => {
     const save = () => { void controller.flush(); };
     const hidden = () => { if (document.visibilityState === "hidden") save(); };
+    // WEX-02: while a draft is unsaved the tab asks before it goes -
+    // unless the draft is already safely in the persistent store, in
+    // which case the reload restores it and no prompt would help. A
+    // draft whose store write failed (or a host without one) still asks.
+    const guard = (event: BeforeUnloadEvent) => {
+      if (controller.hasUnsavedDraft() && !controller.hasStoredDraft()) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    };
     window.addEventListener("beforeunload", save);
+    window.addEventListener("beforeunload", guard);
     document.addEventListener("visibilitychange", hidden);
     return () => {
       window.removeEventListener("beforeunload", save);
+      window.removeEventListener("beforeunload", guard);
       document.removeEventListener("visibilitychange", hidden);
       const draft = pendingBlockSource.current;
       if (draft && draft.value !== visible(draft.raw)) {
@@ -2934,6 +3363,23 @@ export default function RichEditor(props: PreviewProps) {
         const before = event.clientY < rect.top + rect.height / 2 ? target.unit : blocks[index + 1]?.unit ?? null;
         if (before !== unit) controller.editBlockStructure({ op: "move", units: [unit], before });
       }}>
+      {conflict && (
+        <div className="banner draft-conflict" role="alert">
+          <p>This part of the note changed elsewhere, so your edit was not saved. Your text is kept below until you choose.</p>
+          <p>Your version:</p>
+          <pre>{conflict.mine}</pre>
+          <p>Latest version:</p>
+          <pre>{conflict.theirs}</pre>
+          <div className="actions">
+            <button type="button" onClick={() => void controller.answerConflict("mine")}>Keep mine</button>
+            <button type="button" className="secondary" onClick={() => void controller.answerConflict("theirs")}>Keep theirs</button>
+            <button type="button" className="secondary"
+              onClick={() => void navigator.clipboard?.writeText(conflict.mine).then(() => onStatus("Copied."))}>
+              Copy my text
+            </button>
+          </div>
+        </div>
+      )}
       {lost !== null && (
         <div className="banner" role="alert">
           <p>Your text was not saved:</p>

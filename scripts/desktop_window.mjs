@@ -176,6 +176,16 @@ async function sourceView(window) {
   await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
 }
 
+/** Shows the live preview (the mirror of sourceView above). */
+async function previewView(window) {
+  await window.run(`
+    const toggle = [...document.querySelectorAll('[aria-label="View"] button')]
+      .find((button) => button.textContent.trim() === 'Preview');
+    if (toggle && toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
+    return true`);
+  await window.until("return document.querySelector('.preview .ProseMirror') !== null");
+}
+
 async function select(window, text) {
   const field = await window.css(".editor textarea[readonly]");
   await window.run(`
@@ -667,6 +677,67 @@ try {
 
   const finalFiles = await files(vault);
   assert.deepEqual(Object.keys(finalFiles).sort(), Object.keys(original).sort());
+
+  // WEX-02 (desktop): type in the live preview without Escape, kill the
+  // app, relaunch on the same vault, and the draft is restored and saved.
+  // The draft store lives in the app data folder, so it survives the
+  // process; the vault bytes gain exactly the typed text. The note joins
+  // the vault after the file-set snapshot above, so it is removed again
+  // before the unchanged-files accounting at the end.
+  {
+    const draftPath = "Data/Draft restart.md";
+    await mkdir(join(vault, "Data"), { recursive: true });
+    await writeFile(join(vault, draftPath), encode("Restart draft base.\n\nSecond paragraph stays.\n"));
+    await window.goTo(draftPath);
+    await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+    // The shell may still show Source from an earlier step; the other
+    // steps' live-preview typing goes through previewView + a unit-count
+    // wait after the loaded status (>=, not ===: the fresh-load trailing
+    // pending paragraph is also a rendered unit now).
+    await previewView(window);
+    await window.until("return document.querySelectorAll('.preview [data-unit]').length >= 2");
+    await window.click(await window.find("xpath", "//div[@data-unit='paragraph']"));
+    await window.run(`
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(".preview .unit[data-unit='paragraph'] p"));
+      range.collapse(false);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return true`);
+    const field = await window.css(".preview .ProseMirror");
+    await window.type(field, " RESTART_DRAFT");
+    // The draft store writes are queued one at a time through Tauri IPC.
+    // Wait until the FULL text has actually landed before killing the
+    // session: a kill mid-queue can only keep what was written, and the
+    // test must not race an in-flight put (that was the truncation).
+    const wantedDraft = "Restart draft base. RESTART_DRAFT\n\nSecond paragraph stays.\n";
+    let landed = null;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const result = await window.invoke("get_draft", { path: draftPath });
+      if (result.ok?.text === wantedDraft) { landed = result.ok; break; }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.equal(landed?.text, wantedDraft, "the full draft landed before the app was killed");
+    await webdriver("DELETE", `/session/${session}`);
+    session = undefined;
+    session = (await webdriver("POST", "/session", {
+      capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
+    })).sessionId;
+    const restarted = new Window(session);
+    // Same readiness check as the first launch (V9 renders the vault
+    // kind in the brand subtitle, not the old "Test writes enabled").
+    await restarted.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
+    await restarted.goTo(draftPath);
+    await restarted.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+    await previewView(restarted);
+    await restarted.until("return document.querySelectorAll('.preview [data-unit]').length >= 2");
+    const stored = await readFile(join(vault, draftPath), "utf8");
+    assert.equal(stored, "Restart draft base. RESTART_DRAFT\n\nSecond paragraph stays.\n",
+      "the draft survived the app restart and was saved");
+    await restarted.until(`return document.querySelector('.preview')?.textContent.includes('RESTART_DRAFT')`);
+    console.log("wex02 desktop restart: draft restored and saved");
+    await rm(join(vault, draftPath));
+  }
 
   // Moves need batch state (test-recovery mode refuses them): a second
   // session on a fresh copy previews a rename, lists the link update, and

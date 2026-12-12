@@ -93,6 +93,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -108,6 +110,24 @@ jobs:
           cargo install tauri-driver --locked
       - name: Run the desktop window checks
         run: scripts/desktop_checks.sh
+      - name: Check the desktop crate builds for Android
+        # The nightly APK build used to be the only place that compiled the
+        # mobile cfg, so a desktop-only method could break Android unnoticed.
+        # Run after the desktop checks, which build the frontendDist the
+        # tauri context macro needs. No SDK, Gradle or signing key is needed:
+        # the runner's preinstalled NDK tools are enough for a cargo check.
+        working-directory: apps/desktop/src-tauri
+        run: |
+          set -euo pipefail
+          ndk_bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          clang=$(ls "$ndk_bin"/aarch64-linux-android*-clang | sort -V | tail -n 1)
+          echo "Android NDK clang: $clang"
+          export CC_aarch64_linux_android="$clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
+          export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$ndk_bin/llvm-ar"
+          export RANLIB_aarch64_linux_android="$ndk_bin/llvm-ranlib"
+          cargo check --locked --lib --target aarch64-linux-android
 
   web:
     # The web app in Chromium: storage and sync (scripts/web_checks.sh).

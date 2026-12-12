@@ -30,7 +30,22 @@ explorer, Source view) and verified byte-for-byte in the store.
 - Quota failure (simulated `QuotaExceededError` on save): status reads "The browser could not save the note. The draft is kept. QuotaExceededError: …", the draft stays visible, stored bytes unchanged. No silent loss.
 - Source view replace: select-all + Replacement + Save change saves the replacement (see WEX-04 for a selection nuance found while probing).
 
-## WEX-01 — Two tabs on one vault: second tab's edit refused, text only in a dismissible banner [data loss risk, medium]
+## WEX-01 — Two tabs on one vault: second tab's edit refused, text only in a dismissible banner [data loss risk, medium] — FIXED
+
+Fix (branch `iris/editor-never-lose-text`): a refused save now tries the
+core three-way merge (`pkm_core::merge::merge3`, the sync auto-merge rules;
+base = the text the edits were typed against, ours = the held draft,
+theirs = the current file) through the host's `mergeNotes` (WASM
+`pkm_merge_notes` on web, the `merge_notes` Tauri command on desktop).
+A clean merge is saved as one revision-checked whole-note edit and
+announced ("Merged with changes made elsewhere."). An overlap keeps the
+whole held draft in the persistent draft store (web: a side IndexedDB
+database beside the vault store; desktop: `drafts/<vault-id>/` under the
+app data folder) behind a banner showing both versions with Keep mine /
+Keep theirs / Copy; the banner reappears after a reload until one is
+chosen. Tests: `scripts/web_drafts.mjs` cases 2–3 (both tabs, merge and
+banner-survives-reload with byte-exact Keep mine/Keep theirs),
+`packages/ui/tests/draft-store.test.ts` (merge decision).
 
 Repro:
 1. Open the same vault/note in two tabs (same browser context, `?store=opfs`).
@@ -56,7 +71,21 @@ copies), or keep the banner until explicitly copied/dismissed across
 reloads (localStorage draft). Not fixed here: the fix touches the
 save/conflict design (WEB-02 area) and exceeds a small patch.
 
-## WEX-02 — Unsaved draft lost on page reload [data loss risk, medium]
+## WEX-02 — Unsaved draft lost on page reload [data loss risk, medium] — FIXED
+
+Fix (branch `iris/editor-never-lose-text`): the note editor autosaves
+through the normal revision-checked byte-patch path after ~1 s without
+typing (debounced) and on blur/Escape/tab switch/`visibilitychange`
+hidden — not only on Escape. Every editor change also writes
+`{path, base revision, base text, draft text, time}` to the persistent
+draft store (web: side IndexedDB; desktop: app data folder, never the
+vault). On opening a note with a draft whose base revision still
+matches, it is restored into the editor and saved; a moved base goes
+through the WEX-01 merge/banner path. Drafts are deleted once saved.
+`beforeunload` asks only while a draft is unsaved. Tests:
+`scripts/web_drafts.mjs` cases 1 and 4 (type, reload without Escape;
+BOM/CRLF byte preservation), the desktop restart step in
+`scripts/desktop_window.mjs`.
 
 Repro: open a note, type ` UNSAVED_MARKER_XYZ` in the live preview, reload
 the page without pressing Escape (or closing the tab).

@@ -60,6 +60,23 @@ export type EditRequest = {
   patches: Patch[];
 };
 
+/**
+ * One unsaved editor draft, kept outside the vault by the host
+ * (WEX-01/WEX-02): the full note text plus the base it was typed against,
+ * so a reopened note can restore it or merge it after a crash or reload.
+ */
+export type NoteDraft = {
+  path: string;
+  /** The revision the draft was typed against. */
+  baseRevision: string;
+  /** The base note's full text, for a three-way merge after the note moved. */
+  baseText: string;
+  /** The full note text held by the editor when the draft was written. */
+  text: string;
+  /** When the draft was written, ms since the epoch. */
+  time: number;
+};
+
 export type Capabilities = { write: boolean; batch: boolean; recover: boolean; search: boolean };
 
 /** One full-text search result: the note, its title, and the matching line. */
@@ -359,6 +376,31 @@ export interface NoteHost {
   detectConventions(): Promise<Conventions>;
   /** Applies every patch of the request or none; a conflict or an invalid patch changes nothing. */
   editNote(request: EditRequest): Promise<Snapshot>;
+  /**
+   * Stores one unsaved editor draft outside the vault (never inside it):
+   * the web keeps it in a side IndexedDB area, the desktop in the app data
+   * folder. One draft per note path; a newer write replaces the older.
+   * Optional: a host without a draft store leaves it out, and the editor
+   * keeps only its autosave.
+   */
+  putDraft?(draft: NoteDraft): Promise<void>;
+  /** The stored draft for `path`, or null when none is held. Optional like `putDraft`. */
+  getDraft?(path: string): Promise<NoteDraft | null>;
+  /** Drops the stored draft for `path` once it is saved or answered. Optional like `putDraft`. */
+  clearDraft?(path: string, clearedAt?: number): Promise<void>;
+  /**
+   * The tombstone for `path`: when the last successful save/answer cleared
+   * its draft, or null. A draft older than the tombstone is stale history
+   * and must never restore (gate c8 resurrection). Optional like `putDraft`.
+   */
+  draftTombstone?(path: string): Promise<{ clearedAt: number } | null>;
+  /**
+   * Three-way merges `ours` and `theirs`, two edits of `base`, with the
+   * core merge (pkm_core::merge3, the sync auto-merge rules): a clean
+   * merge combines both, an overlap refuses. Optional: a host without the
+   * merge leaves it out, and a refused save keeps only the banner text.
+   */
+  mergeNotes?(base: string, ours: string, theirs: string): Promise<{ clean: true; text: string } | { clean: false }>;
   /**
    * Moves the note at `path` (still at `revision`) to `newPath` and returns
    * the note there. Optional: a host without moves leaves it out.
