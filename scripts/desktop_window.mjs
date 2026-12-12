@@ -761,6 +761,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   })).sessionId;
   const emptyWindow = new Window(session);
   await emptyWindow.until("return document.querySelector('header p')?.textContent.length > 0");
+  // The switch button renders only once the shell has loaded its notes:
+  // wait for it instead of assuming the header text implies readiness.
+  await emptyWindow.until("return document.querySelector('button.switch-open') !== null");
   await emptyWindow.goTo(EMPTY_DESKTOP);
   await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   const emptyField = await emptyWindow.css(".preview .ProseMirror");
