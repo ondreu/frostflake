@@ -69,19 +69,16 @@ pub fn session(
     via: Via,
     log: Log,
 ) -> Vec<Report> {
-    // At most two snapshot sessions on this device (see
-    // `MeshState::session_gate`): if one is already running, fail fast and
-    // let the round retry — queueing here with the connection open would
-    // deadlock mutual dials (each side's outgoing session holding its
-    // gate while the incoming one waits behind it).
+    // Snapshot-session admission is per peer, checked inside the session
+    // (the peer's key is proven by its hello): at most a few sessions at
+    // once on this device, and never two with the same peer. Admission is
+    // try-only (see `MeshState::session_gate`).
     let gate = {
         let state = lock_blocking(state);
         std::sync::Arc::clone(&state.session_gate)
     };
-    if !gate.try_acquire() {
-        log("session failed: busy with another session; try again");
-        return Vec::new();
-    }
+    let admitted: std::cell::Cell<Option<bool>> = std::cell::Cell::new(None);
+    let admitted_peer: std::cell::Cell<Option<String>> = std::cell::Cell::new(None);
     let mut reports = Vec::new();
     let result = (|| {
         // Brief lock: reconcile (edits made since the last pass go out in
@@ -95,12 +92,23 @@ pub fn session(
         // nothing the clone sends was not already durable on the live
         // device at snapshot time, and what it receives becomes durable
         // at merge-back below, before it can leave again.
-        let gate = |peer: &pkm_mesh::MemberKey| match state.try_lock() {
-            Ok(guard) => guard.device.roster.is_member(peer),
-            Err(TryLockError::Poisoned(poisoned)) => {
-                poisoned.into_inner().device.roster.is_member(peer)
+        let gate = |peer: &pkm_mesh::MemberKey| {
+            // Admission on the first history round (peer key proven by
+            // now); the membership recheck follows on every round.
+            if admitted.get().is_none() {
+                let key = peer.hex();
+                let ok = gate.try_acquire(&key);
+                admitted_peer.set(Some(key));
+                admitted.set(Some(ok));
             }
-            Err(TryLockError::WouldBlock) => true,
+            admitted.get().unwrap_or(false)
+                && (match state.try_lock() {
+                    Ok(guard) => guard.device.roster.is_member(peer),
+                    Err(TryLockError::Poisoned(poisoned)) => {
+                        poisoned.into_inner().device.roster.is_member(peer)
+                    }
+                    Err(TryLockError::WouldBlock) => true,
+                })
         };
         let outcome = pkm_mesh::session::run_gated(
             &mut snapshot,
@@ -156,7 +164,9 @@ pub fn session(
         )),
         Err(message) => log(&format!("session failed: {message}")),
     }
-    gate.release();
+    if let Some(peer) = admitted_peer.take() {
+        gate.release(&peer);
+    }
     reports
 }
 
