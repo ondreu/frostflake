@@ -49,6 +49,10 @@ step "desktop sync"
 node scripts/desktop_sync.mjs "$desktop" target/debug
 step "desktop welcome"
 node scripts/desktop_welcome.mjs "$desktop"
+step "desktop panic log"
+node scripts/desktop_panic_log.mjs "$desktop"
+step "desktop create vault"
+node scripts/desktop_create_vault.mjs "$desktop" EXTRA=1
 step "desktop mesh"
 node scripts/desktop_mesh.mjs "$desktop" target/debug
 step "desktop mesh setup"

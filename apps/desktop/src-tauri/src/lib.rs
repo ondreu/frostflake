@@ -14,6 +14,7 @@ macro_rules! log_line {
 mod attachments;
 mod drafts;
 mod durable_file;
+pub mod panic_log;
 mod secret_store;
 mod sync_setup;
 mod vaults;
@@ -247,9 +248,23 @@ impl Snapshot {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum CommandError {
-    Conflict { current_revision: String },
-    RecoveryRequired { recovery_id: String },
-    Failed { code: &'static str, message: String },
+    Conflict {
+        current_revision: String,
+    },
+    RecoveryRequired {
+        recovery_id: String,
+    },
+    Failed {
+        code: &'static str,
+        message: String,
+    },
+    /// A panicked blocking worker: same error code, plus the step that
+    /// failed so the UI can name it and point at the written log.
+    WorkerFailed {
+        code: &'static str,
+        step: String,
+        message: String,
+    },
 }
 
 impl From<VaultError> for CommandError {
@@ -1043,13 +1058,34 @@ fn failed(code: &'static str, message: impl Into<String>) -> CommandError {
     }
 }
 
-/// The worker thread itself failed to run; the inner error is a runtime
-/// detail, not the user's problem to read.
-fn worker_failed() -> CommandError {
-    failed(
-        "worker_failed",
-        "The app could not finish that step. Try again.",
-    )
+/// The worker thread itself failed to run. The JoinError is a runtime
+/// detail: it goes to stderr and the private panic log with the step that
+/// failed; the user gets one generic, step-aware sentence.
+fn worker_failed(step: &str, error: &impl std::fmt::Display) -> CommandError {
+    panic_log::record_worker_failure(step, error);
+    CommandError::WorkerFailed {
+        code: "worker_failed",
+        step: step.to_string(),
+        message: format!("The app could not finish that step ({step}). A log was written."),
+    }
+}
+
+/// Debug-only probe: panics inside a blocking worker so a harness can verify
+/// that the panic log and the step-aware error survive a lost stderr.
+#[tauri::command]
+async fn panic_worker(step: String) -> Result<(), CommandError> {
+    if !cfg!(debug_assertions) {
+        return Err(failed(
+            "worker_failed",
+            "The app could not finish that step. Try again.",
+        ));
+    }
+    let worker_step = step.clone();
+    let joined = tauri::async_runtime::spawn_blocking(move || {
+        panic!("synthetic worker panic for {worker_step}");
+    });
+    joined.await.map_err(|error| worker_failed(&step, &error))?;
+    Ok(())
 }
 
 /// The read-only refusal every write command answers with while the user
@@ -1125,7 +1161,7 @@ async fn switch_to(
     if let Some(previous) = session.get() {
         tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
             .await
-            .map_err(|error| worker_failed())?;
+            .map_err(|error| worker_failed("switch_stop_sync", &error))?;
     }
     let known = config
         .registry
@@ -1145,7 +1181,7 @@ async fn switch_to(
         Ok::<_, AnyError>((finish_vault(vault, &opened), audit))
     })
     .await
-    .map_err(|error| worker_failed())?
+    .map_err(|error| worker_failed("switch_open", &error))?
     .map_err(|error| {
         failed(
             "open_failed",
@@ -1168,7 +1204,7 @@ async fn switch_to(
         open
     })
     .await
-    .map_err(|error| worker_failed())?;
+    .map_err(|error| worker_failed("switch_autostart", &error))?;
     *session
         .open
         .write()
@@ -1259,7 +1295,7 @@ async fn create_vault(
                 .map_err(|error| failed(error.code(), error.to_string()))
         })
         .await
-        .map_err(|error| worker_failed())??;
+        .map_err(|error| worker_failed("create_seed", &error))??;
     }
     switch_to(&session, &config, path, name, VaultKind::App).await
 }
@@ -1346,7 +1382,7 @@ async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandEr
     if let Some(previous) = previous {
         tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
             .await
-            .map_err(|error| worker_failed())?;
+            .map_err(|error| worker_failed("close_stop_sync", &error))?;
     }
     Ok(())
 }
@@ -2407,10 +2443,7 @@ async fn recalculate_table(
         recalculate_in_vault(&vault, path, revision, start..end)
     })
     .await
-    .map_err(|error| CommandError::Failed {
-        code: "worker_failed",
-        message: "The app could not finish that step. Try again.".into(),
-    })?;
+    .map_err(|error| worker_failed("recalculate", &error))?;
     session.wrote();
     result
 }
@@ -2708,10 +2741,7 @@ async fn vault_task<T: Send + 'static>(
 ) -> Result<T, CommandError> {
     tauri::async_runtime::spawn_blocking(task)
         .await
-        .map_err(|error| CommandError::Failed {
-            code: "worker_failed",
-            message: "The app could not finish that step. Try again.".into(),
-        })?
+        .map_err(|error| worker_failed("vault_task", &error))?
         .map_err(CommandError::from)
 }
 
@@ -2722,10 +2752,7 @@ async fn command_task<T: Send + 'static>(
 ) -> Result<T, CommandError> {
     tauri::async_runtime::spawn_blocking(task)
         .await
-        .map_err(|error| CommandError::Failed {
-            code: "worker_failed",
-            message: "The app could not finish that step. Try again.".into(),
-        })?
+        .map_err(|error| worker_failed("command_task", &error))?
 }
 
 #[tauri::command]
@@ -3167,6 +3194,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         pick_folder,
         profile_presets,
         create_vault,
+        panic_worker,
         open_vault,
         set_vault_writable,
         forget_vault,
@@ -3451,6 +3479,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
                 None => app.path().app_config_dir()?,
             };
             let data = app.path().app_data_dir()?;
+            panic_log::install(&data);
             app.manage(AppConfig {
                 registry: Registry::new(dir.clone()),
                 dir,
@@ -3541,6 +3570,7 @@ pub fn run_mobile() {
             // command or vault opens.
             let dir = app.path().app_config_dir()?;
             let data = app.path().app_data_dir()?;
+            panic_log::install(&data);
             // SAFETY: this runs in setup, before any command or vault opens;
             // the value is process-wide and only read by this app.
             unsafe { std::env::set_var("PKM_CONFIG_DIR", &dir) };
@@ -3642,6 +3672,7 @@ mod closed_stderr_tests {
         let sources = [
             ("lib.rs", include_str!("lib.rs")),
             ("main.rs", include_str!("main.rs")),
+            ("panic_log.rs", include_str!("panic_log.rs")),
             ("attachments.rs", include_str!("attachments.rs")),
             ("drafts.rs", include_str!("drafts.rs")),
             ("durable_file.rs", include_str!("durable_file.rs")),

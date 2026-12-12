@@ -1973,3 +1973,35 @@ the six job names and the existing rust-cache workspaces are unchanged.
   CMR-05: `wrapping_key_wipes_its_secret_on_drop` (unit test in
   `wrapping.rs`). No heavy local jobs: the checkout's cargo shim refuses
   builds (exit 77), so `check.yml` is the gate for all six jobs.
+
+## Persistent desktop panic log and step-aware worker errors (December 12, 2026, branch `iris/desktop-panic-log`)
+
+A `worker_failed` reply used to mean only that a `spawn_blocking` worker
+panicked: the launcher discarded stderr, no step was named, and no record
+survived. The app now keeps the default panic hook and appends panic payload,
+location, thread name and a UTC timestamp to `<app data>/logs/panic.log`
+(0600, rotated at ~1 MB). `worker_failed(step, JoinError)` writes the step
+and the join error to the same log and returns the stable `worker_failed`
+code whose UI message names the step and says a log was written.
+
+| Evidence | Result |
+| --- | --- |
+| `packages/ui/tests/error-message.test.ts` | RED on `origin/main`: `ERR_MODULE_NOT_FOUND …/src/worker-failed.ts`; GREEN after implementation: 3/3 under Node 24.22.2 (`--experimental-strip-types`). |
+| `apps/desktop/src-tauri/tests/panic_log_hook.rs` | RED in CI run 49013593190 (`desktop`, head `e62d003928`): `error[E0599] no method named \`thread\` found for \`&PanicHookInfo\`; fixed by reading `std::thread::current().name()` in the hook. |
+| `scripts/check.sh` formatting step | RED in CI run 49013593190 (`check`, head `e62d003928`): `cargo fmt --check` diffs in the new Rust files; formatted with rustfmt 1.11.0-stable, then verified stable on the Bazzite toolchain. |
+| First Bazzite desktop gate (head `7e53b9614a`) | 31 desktop lib tests passed; the new integration test failed on its own rotation assertion because it appended to the temp root instead of `logs/`; fixed to append into the same directory as the log. |
+| Shared UI suite | 287/287 pass locally on this tree (Node 24.22.2, `--experimental-strip-types --test packages/ui/tests/*.test.ts apps/web/tests/*.test.ts`). |
+
+The user's create path was reproduced exactly by the coding session on
+nightly `680828f` under Xvfb with `TZ=Europe/Prague`: create a kepano/0/2
+vault, Settings → Vault → "Switch vault…", then create para/1/2 with starter
+content ticked — both vaults seeded, no panic. The trigger is therefore
+environment-specific; the persistent log is the diagnosis path, and
+`scripts/desktop_create_vault.mjs` keeps the close → create flow as a
+regression test with starter content on and off, plus the welcome-screen
+flow, symlinked and non-ASCII parents, an XDG Videos parent reached through
+a symlinked home prefix, and an optional FUSE AppImage variant when `/dev/fuse`
+and an AppImage are available.
+
+Final gate and CI results (run ids, head SHA and job conclusions) are in the
+task report.
