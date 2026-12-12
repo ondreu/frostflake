@@ -490,3 +490,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .phone-shell .object-picker-floating { position: absolute; z-index: 45; right: 20px; bottom: calc(86px + env(safe-area-inset-bottom)); }
 .phone-shell .object-picker-floating .fab { position: static; }
 .phone-shell .object-picker-floating .new-object-menu { inset: auto 0 calc(100% + var(--space-3)) auto; width: min(240px, 85vw); }
+.pending-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--panel-gap); }
+.pending-comparison section { min-width: 0; padding: var(--space-3); background: var(--color-surface-2); border-radius: var(--radius-card); }
+.pending-comparison h4 { margin: 0 0 var(--space-2); }
+.pending-comparison pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .pending-comparison { grid-template-columns: 1fr; } }

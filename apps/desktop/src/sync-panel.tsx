@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts } from "../../../packages/ui/src/conflict-review";
+import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts";
 import { DeviceMapView, meshSummary, type DeviceMap } from "../../../packages/ui/src/device-map";
 import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
@@ -131,6 +132,8 @@ export function useSyncChanges(): number | undefined {
 export function SyncStatusPill({ note, open }: { note: Snapshot | undefined; open: (path: string) => Promise<void> }) {
   const { status, mesh, error } = useSync();
   const copies = useConflicts(conflicts);
+  const pending = usePendingConflicts(tauriHost, status?.rounds ?? mesh?.last_round_at).records;
+  const reviewCount = copies.length + pending.length;
   const pulled = useRef<number | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
@@ -151,15 +154,15 @@ export function SyncStatusPill({ note, open }: { note: Snapshot | undefined; ope
 
   if (mesh) {
     const summary = meshSummary(mesh);
-    const tone = error || (copies.length && summary.tone !== "trouble") ? "trouble" : summary.tone;
-    const label = copies.length && summary.tone !== "trouble" ? reviewLabel(copies.length) : summary.label;
+    const tone = error || (reviewCount && summary.tone !== "trouble") ? "trouble" : summary.tone;
+    const label = reviewCount && summary.tone !== "trouble" ? reviewLabel(reviewCount) : summary.label;
     return <SyncPill tone={tone} label={label} detail={error || undefined} state={mesh.state} />;
   }
   if (!status) return null;
   const trouble = status.state === "retrying" || status.state === "stopped";
-  const tone = copies.length || trouble || error ? "trouble" : status.state === "idle" && !status.pending ? "ok" : "busy";
+  const tone = reviewCount || trouble || error ? "trouble" : status.state === "idle" && !status.pending ? "ok" : "busy";
   const detail = error || status.last_error || undefined;
-  const label = copies.length && !trouble ? reviewLabel(copies.length) : syncSummary(status);
+  const label = reviewCount && !trouble ? reviewLabel(reviewCount) : syncSummary(status);
   return <SyncPill tone={tone} label={label} detail={detail} state={status.state} />;
 }
 
@@ -198,6 +201,8 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
             onDone={() => void store.refresh()} onBack={() => undefined} />
         </details>
         <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
+          open={(path) => void open(path)} onChanged={refreshFiles} />
+        <PendingConflictReview host={tauriHost} refresh={mesh.last_round_at} canWrite={canWrite && !busy}
           open={(path) => void open(path)} onChanged={refreshFiles} />
       </div>
     );
@@ -255,6 +260,8 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
       {server && <ServerDevices host={tauriSyncSetup} refreshKey={serverRefresh} />}
       {server && <ServerAddDevice host={tauriSyncSetup} onAdded={refreshServer} />}
       <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
+        open={(path) => void open(path)} onChanged={refreshFiles} />
+      <PendingConflictReview host={tauriHost} refresh={status.rounds} canWrite={canWrite && !busy}
         open={(path) => void open(path)} onChanged={refreshFiles} />
     </div>
   );

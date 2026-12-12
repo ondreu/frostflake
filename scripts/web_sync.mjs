@@ -404,11 +404,17 @@ try {
 
   // Resolve in the browser, keep the other (archiving) side: it wins at the
   // path on both devices, the shown side stays as its parent in history.
-  const resolvedOther = await tab.evaluate(async () => {
-    const { host } = window.pkmSpike;
-    return host.resolvePendingConflict("Projects/Atlas.md", "keep_other");
-  });
-  assert.equal(resolvedOther, true);
+  await openSyncSettings(tab);
+  const pendingReview = tab.getByRole("region", { name: "Changes to review", exact: true });
+  await pendingReview.getByRole("button", { name: "Compare Projects/Atlas.md", exact: true }).click();
+  await pendingReview.getByRole("region", { name: "Incoming version", exact: true }).getByText(/archiving the river survey/).waitFor();
+  await pendingReview.getByRole("button", { name: "Open both versions", exact: true }).click();
+  const both = tab.getByRole("dialog", { name: "Compare versions" });
+  await both.getByRole("region", { name: "Current version", exact: true }).getByText(/publishing the river survey/).waitFor();
+  await both.getByRole("button", { name: "Close", exact: true }).click();
+  await pendingReview.getByRole("button", { name: "Restore incoming version", exact: true }).click();
+  await pendingReview.getByText("Conflict resolved.", { exact: true }).waitFor();
+  await tab.getByRole("button", { name: "Close settings" }).click();
   laptopSync();
   await until("the resolution on the laptop", async () => {
     laptopSync();

@@ -316,7 +316,13 @@ try {
   assert.deepEqual(await readFile(join(desktop, DAILY)), encode(daily));
   assert.ok(!Object.keys(await files(desktop)).some((name) => name.includes("(conflict")), "no copy file on the desktop");
   assert.ok(!Object.keys(await files(laptop)).some((name) => name.includes("(conflict")), "no copy file on the laptop");
-  assert.equal(await window.resolvePending(DAILY, "keep_other"), true);
+  await window.until("return document.querySelector('.sync-state')?.textContent === '1 change to review'");
+  await window.click(await window.css(".sync-state"));
+  await window.click(await window.css(`[aria-label="Compare ${DAILY}"]`));
+  await window.until("return document.querySelector('.pending-comparison')?.textContent.includes('tomorrow')");
+  await window.click(await window.button("Restore incoming version"));
+  await window.until("return [...document.querySelectorAll('.pending-conflicts [role=status]')].some((item) => item.textContent === 'Conflict resolved.')");
+  await window.click(await window.css(".settings-workspace button[aria-label='Close settings']"));
   assert.deepEqual(await readFile(join(desktop, DAILY)), desktopVersion);
   assert.deepEqual(await window.pendingConflicts(), []);
   // The resolution reaches the laptop; both devices converge byte for byte.
