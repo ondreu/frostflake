@@ -120,13 +120,15 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-            "similar_pairs", "edit_table", "list_pinned", "query_tasks"}, tools
+            "similar_pairs", "edit_table", "list_pinned", "query_tasks", "set_frontmatter",
+            "append_to_note"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
-        # so they are the exceptions. pin_note/unpin_note are removed read-only.
+        # so they are the exceptions. pin_note/unpin_note are removed read-only, and
+        # set_frontmatter/append_to_note default to a dry run (confirm before apply).
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note")), tools
+                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note", "set_frontmatter", "append_to_note")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -312,10 +314,13 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs",
-                    "list_pinned", "pin_note", "unpin_note", "query_tasks"}
+                    "list_pinned", "pin_note", "unpin_note", "query_tasks", "set_frontmatter",
+                    "append_to_note"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
                              "create_drawing", "edit_drawing", "add_task"})
+        # set_frontmatter/append_to_note stay listed without a batch journal too:
+        # their dry run previews, and a write is refused inside the tool.
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
                              "prune_recovery"})
@@ -326,6 +331,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert ("create_object" in listed) == batches, listed
         assert ("create_drawing" in listed) == batches, listed
         assert ("edit_drawing" in listed) == batches, listed
+        assert "set_frontmatter" in listed and "append_to_note" in listed, listed
         assert "read_drawing" in listed, listed
         # Pinned notes through the writable client: pin, list, duplicate
         # refused, unpin, and the file bytes; a stale revision conflicts.
@@ -1097,6 +1103,73 @@ async def typed_smoke(command, root, state):
         "Kept.md", "Meetings", "Meetings/2026", path]
 
 
+async def frontmatter_append_smoke(command, root):
+    """set_frontmatter and append_to_note: dry-run default (confirm before
+    apply), then the write; BOM/CRLF bytes outside the patch stay exact."""
+    note = root / "Scratch.md"
+    source = ("\ufeff---\r\n# keep this comment\r\ntitle: Old\r\ntags: [a]\r\n---\r\n"
+              "## Plan\r\n\r\nFirst.\r\n\r\n## Later\r\n\r\nRest.\r\n")
+    note.write_bytes(source.encode())
+    # A read-only client previews both tools (dry_run is the default) and
+    # refuses writes; nothing is written either way.
+    async with connect(command, root) as client:
+        read = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
+        revision = read["revision"]
+        preview = (await client.tool("set_frontmatter", {
+            "path": note.name, "expected_revision": revision,
+            "set": {"title": "New"}, "remove": ["tags"]}))["structuredContent"]
+        assert preview["dry_run"] is True and preview["status"] == "would_apply", preview
+        assert (await client.tool("append_to_note", {
+            "path": note.name, "expected_revision": revision, "text": "Nope.",
+            "dry_run": False}))["structuredContent"]["error"] == "read_only"
+        refused = await client.tool("set_frontmatter", {
+            "path": note.name, "expected_revision": revision,
+            "set": {"title": "New"}, "dry_run": False})
+        assert refused["structuredContent"]["error"] == "read_only", refused
+        assert note.read_bytes() == source.encode(), "read-only client wrote the note"
+    async with connect(command, root, writable=True) as client:
+        read = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
+        revision = read["revision"]
+        preview = (await client.tool("set_frontmatter", {
+            "path": note.name, "expected_revision": revision,
+            "set": {"title": "New", "reviewed": True}, "remove": ["tags"],
+            "batch_id": "smoke-frontmatter"}))["structuredContent"]
+        assert preview["dry_run"] is True and preview["status"] == "would_apply", preview
+        assert note.read_bytes() == source.encode(), "frontmatter dry run wrote the note"
+        applied = (await client.tool("set_frontmatter", {
+            "path": note.name, "expected_revision": revision,
+            "set": {"title": "New", "reviewed": True}, "remove": ["tags"],
+            "batch_id": "smoke-frontmatter", "dry_run": False}))["structuredContent"]
+        assert applied["status"] == "applied" and applied["dry_run"] is False, applied
+        assert applied["revision"] == preview["planned_revision"], (applied, preview)
+        start, end = preview["start_byte"], preview["end_byte"]
+        # start_byte/end_byte are byte offsets; slice the encoded bytes (a
+        # BOM is three bytes but one character) of the original note.
+        raw = source.encode()
+        expected = raw[:start] + preview["inserted"].encode() + raw[end:]
+        assert note.read_bytes() == expected, note.read_bytes()
+        assert expected.startswith("\ufeff".encode()) and expected.endswith(
+            "Rest.\r\n".encode()), expected
+        # Append under a heading, then at the end; both keep every other byte.
+        after_fm = expected.decode()
+        read = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
+        appended = (await client.tool("append_to_note", {
+            "path": note.name, "expected_revision": read["revision"],
+            "text": "Second thing.", "position": "heading", "heading": " plan ",
+            "batch_id": "smoke-append-heading", "dry_run": False}))["structuredContent"]
+        assert appended["status"] == "applied", appended
+        expected = after_fm.replace(
+            "First.\r\n\r\n## Later", "First.\r\n\r\nSecond thing.\r\n\r\n\r\n## Later").encode()
+        assert note.read_bytes() == expected, note.read_bytes()
+        read = (await client.tool("read_note", {"path": note.name}))["structuredContent"]
+        ended = (await client.tool("append_to_note", {
+            "path": note.name, "expected_revision": read["revision"],
+            "text": "Last line.", "batch_id": "smoke-append-end",
+            "dry_run": False}))["structuredContent"]
+        assert ended["status"] == "applied", ended
+        assert note.read_bytes() == expected + b"Last line.\r\n", note.read_bytes()
+
+
 async def move_smoke(command, root):
     """A previewed move with link updates, a stale preview, moves of a sheet
     (with a link and a canvas card) and a base, and byte checks."""
@@ -1298,6 +1371,9 @@ if __name__ == "__main__":
                 with TemporaryDirectory(prefix="pkm-mcp-typed-") as directory:
                     asyncio.run(typed_smoke(command, Path(directory), state))
                 print("MCP typed note smoke passed: note types, dry run, dated folder, idempotent resend, duplicate name, undeclared property")
+                with TemporaryDirectory(prefix="pkm-mcp-frontmatter-append-") as directory:
+                    asyncio.run(frontmatter_append_smoke(command, Path(directory)))
+                print("MCP frontmatter/append smoke passed: confirm-before-apply dry runs, BOM/CRLF byte preservation, heading append")
         if recovery:
             with TemporaryDirectory(prefix="pkm-mcp-recovery-") as directory:
                 asyncio.run(recovery_smoke(command, Path(directory)))

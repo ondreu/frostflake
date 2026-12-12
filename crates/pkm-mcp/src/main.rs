@@ -230,6 +230,70 @@ struct EditNote {
     reason: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct SetFrontmatter {
+    /// Path to an existing Markdown file relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the note being edited. A stale
+    /// revision returns conflict with the current revision.
+    expected_revision: String,
+    /// Properties to set, by key, as JSON values (text, numbers, true or
+    /// false, or lists of those). A key the note's declared object type
+    /// declares at a different kind is refused with
+    /// property_kind_mismatch. A key both set and removed is set.
+    #[serde(default)]
+    set: serde_json::Map<String, serde_json::Value>,
+    /// Top-level keys to remove.
+    #[serde(default)]
+    remove: Vec<String>,
+    /// Plan only (default true, confirm before apply): report the exact
+    /// byte change without writing anything; works without --allow-write.
+    /// Pass false only after the preview was shown to the user.
+    dry_run: Option<bool>,
+    /// Your ID for this write (letters, digits, `-`, `_`). Resending the
+    /// same request with the same batch_id after an interrupted reply
+    /// reports the first outcome and writes nothing twice; a different
+    /// request needs a new ID. One is generated when omitted.
+    batch_id: Option<String>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AppendToNote {
+    /// Path to an existing Markdown file relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for the note being edited. A stale
+    /// revision returns conflict with the current revision.
+    expected_revision: String,
+    /// The Markdown to insert, as given; line endings are added around it
+    /// so it stands as its own block where it lands (the note's LF or
+    /// CRLF style). An empty text is refused.
+    text: String,
+    /// Where the text lands: "end" (default: the end of the note),
+    /// "start" (after any BOM and frontmatter), or "heading" (at the end
+    /// of the section under the heading named by `heading`, after its
+    /// last block, before the next heading of the same or higher level).
+    position: Option<String>,
+    /// The heading's text, for position "heading": matched trimmed and
+    /// case-insensitively, first match wins; an ATX heading's trailing
+    /// `#`s are ignored.
+    heading: Option<String>,
+    /// Plan only (default true, confirm before apply): report the exact
+    /// byte change without writing anything; works without --allow-write.
+    /// Pass false only after the preview was shown to the user.
+    dry_run: Option<bool>,
+    /// Your ID for this write (letters, digits, `-`, `_`). Resending the
+    /// same request with the same batch_id after an interrupted reply
+    /// reports the first outcome and writes nothing twice; a different
+    /// request needs a new ID. One is generated when omitted.
+    batch_id: Option<String>,
+    /// Why you make this change, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
 /// One comment as the core reports it: the input subset edit_comment and
 /// remove_comment take back, and what list_comments returns.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -1193,6 +1257,10 @@ impl Server {
             tool_router.remove_route("create_drawing");
             tool_router.remove_route("edit_drawing");
         }
+        // set_frontmatter and append_to_note stay listed like delete_note and
+        // rename_tag: their dry run (the default) previews without writes, and
+        // a write is refused inside the tool without --allow-write or a batch
+        // journal.
         if !allow_write || !vault.can_recover() {
             for name in [
                 "list_recoveries",
@@ -2371,6 +2439,192 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Vault edit task failed", None))?;
         self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Set or remove top-level properties of one Markdown note's frontmatter, as one byte patch: every other byte, including comments and the formatting of untouched keys, stays. A note without frontmatter gets a new block at its start (after a byte order mark); on a CRLF note the new lines are CRLF. Values are JSON (text, numbers, true or false, lists, nested mappings); a key the note's declared object type (its `type` property) declares at a different kind is refused with property_kind_mismatch, as create_object refuses it. Confirm before apply: the default is dry_run true, which returns the exact change (start_byte, end_byte, removed, inserted, planned_revision) without writing and works without --allow-write; pass dry_run false only after the preview was shown to the user. A stale expected_revision returns conflict with the current_revision. Resending with the same batch_id after an interrupted reply reports the first outcome. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn set_frontmatter(
+        &self,
+        Parameters(input): Parameters<SetFrontmatter>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(true);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })));
+        }
+        if !dry_run && !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Frontmatter edits are written through the batch journal; start the server with batch state.",
+            })));
+        }
+        if pkm_vault_fs::is_not_markdown_path(&input.path) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_note",
+                "message": "Only Markdown notes have frontmatter.",
+            })));
+        }
+        let SetFrontmatter {
+            path,
+            expected_revision,
+            set,
+            remove,
+            batch_id,
+            reason,
+            ..
+        } = input;
+        let batch_id = batch_id.unwrap_or_else(|| fresh_batch_id("set-frontmatter"));
+        let request = BatchRequest {
+            batch_id,
+            items: vec![BatchItem {
+                item_id: "set_frontmatter".into(),
+                path: path.clone(),
+                operation: BatchOperation::SetFrontmatter {
+                    expected_revision,
+                    set,
+                    remove,
+                },
+            }],
+            reason,
+            now: None,
+            time_zone: None,
+        };
+        let vault = Arc::clone(&self.vault);
+        let index_paths = vec![path];
+        let result =
+            tokio::task::spawn_blocking(move || -> Result<serde_json::Value, VaultError> {
+                if dry_run {
+                    let preview = vault.preview_batch(&request)?;
+                    let mut value =
+                        serde_json::to_value(&preview.items[0]).map_err(io::Error::other)?;
+                    value["dry_run"] = json!(true);
+                    return Ok(value);
+                }
+                let result = vault.apply_batch(request)?;
+                let mut value = serde_json::to_value(&result.items[0]).map_err(io::Error::other)?;
+                value["dry_run"] = json!(false);
+                if value["status"] == "applied"
+                    && let Some(status) = index_after_write(&vault, index_paths)
+                {
+                    value["search_index"] =
+                        serde_json::to_value(status).map_err(io::Error::other)?;
+                }
+                Ok(value)
+            })
+            .await
+            .map_err(|_| ErrorData::internal_error("Frontmatter edit task failed", None))?;
+        let applied = result
+            .as_ref()
+            .is_ok_and(|value| value["status"] == "applied");
+        let result = rejected_as_error(vault_result(result));
+        if applied && !dry_run {
+            self.written(result)
+        } else {
+            result
+        }
+    }
+
+    #[tool(
+        description = "Append or prepend Markdown text to one Markdown note at a named place, as one byte patch: every other byte stays, including a byte order mark and LF or CRLF endings. position \"end\" (default) appends at the end of the note; \"start\" inserts after any BOM and frontmatter, before the body; \"heading\" inserts at the end of the section under the heading named by heading (trimmed, case-insensitive, first match wins): after that section's last block, before the next heading of the same or higher level. The text is inserted as given; line endings are added around it so it stands as its own block where it lands. Confirm before apply: the default is dry_run true, which returns the exact change (start_byte, end_byte, removed, inserted, planned_revision) without writing and works without --allow-write; pass dry_run false only after the preview was shown to the user. A stale expected_revision returns conflict with the current_revision; an unknown heading returns heading_not_found. Resending with the same batch_id after an interrupted reply reports the first outcome and inserts nothing twice. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn append_to_note(
+        &self,
+        Parameters(input): Parameters<AppendToNote>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(true);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })));
+        }
+        if !dry_run && !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Appends are written through the batch journal; start the server with batch state.",
+            })));
+        }
+        if pkm_vault_fs::is_not_markdown_path(&input.path) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_note",
+                "message": "This is not a Markdown note.",
+            })));
+        }
+        let AppendToNote {
+            path,
+            expected_revision,
+            text,
+            position,
+            heading,
+            batch_id,
+            reason,
+            ..
+        } = input;
+        let position = position.unwrap_or_else(|| "end".to_owned());
+        if !matches!(position.as_str(), "end" | "start" | "heading") {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "position must be \"end\", \"start\", or \"heading\".",
+            })));
+        }
+        if position == "heading" && heading.as_deref().unwrap_or("").trim().is_empty() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "position \"heading\" needs heading.",
+            })));
+        }
+        if text.is_empty() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "text must not be empty.",
+            })));
+        }
+        let batch_id = batch_id.unwrap_or_else(|| fresh_batch_id("append-to-note"));
+        let vault = Arc::clone(&self.vault);
+        let index_paths = vec![path.clone()];
+        let result =
+            tokio::task::spawn_blocking(move || -> Result<serde_json::Value, VaultError> {
+                append_value(
+                    &vault,
+                    AppendWrite {
+                        path: &path,
+                        expected_revision: &expected_revision,
+                        text: &text,
+                        position: &position,
+                        heading: heading.as_deref(),
+                        batch_id: &batch_id,
+                        reason: reason.as_deref(),
+                    },
+                    dry_run,
+                    &index_paths,
+                )
+            })
+            .await
+            .map_err(|_| ErrorData::internal_error("Note append task failed", None))?;
+        let applied = result
+            .as_ref()
+            .is_ok_and(|value| value["status"] == "applied");
+        let result = rejected_as_error(vault_result(result));
+        if applied && !dry_run {
+            self.written(result)
+        } else {
+            result
+        }
     }
 
     #[tool(
@@ -3939,6 +4193,263 @@ fn edit_drawing_value(vault: &Arc<Vault>, edit: DrawingEdit, dry_run: bool) -> D
             Ok(value)
         }
         _ => to_json(item),
+    }
+}
+
+/// One append_to_note write: the caller's inputs, planned as one batch edit.
+struct AppendWrite<'a> {
+    path: &'a str,
+    expected_revision: &'a str,
+    text: &'a str,
+    position: &'a str,
+    heading: Option<&'a str>,
+    batch_id: &'a str,
+    reason: Option<&'a str>,
+}
+
+/// The note's line ending, by its first newline; LF when it has none.
+fn note_newline(source: &str) -> &'static str {
+    source
+        .find('\n')
+        .filter(|offset| source[..*offset].ends_with('\r'))
+        .map_or("\n", |_| "\r\n")
+}
+
+/// The byte offset where an append_to_note insertion lands: the end of the
+/// note, after a leading BOM and frontmatter (start), or at the end of the
+/// section under `heading` (after its last block, before the next heading
+/// of the same or higher level; blank lines stay after the insertion).
+fn append_offset(
+    source: &str,
+    position: &str,
+    heading: Option<&str>,
+) -> Result<Option<usize>, &'static str> {
+    use pkm_core::blocks::{Block, BlockKind};
+    let blocks: Vec<Block> = pkm_core::blocks::blocks(source);
+    let offset = match position {
+        "end" => source.len(),
+        "start" => blocks
+            .iter()
+            .find(|block| !matches!(block.kind, BlockKind::Bom | BlockKind::Frontmatter))
+            .map_or(source.len(), |block| block.start),
+        "heading" => {
+            let wanted = heading.unwrap_or_default().trim().to_lowercase();
+            let Some(found) = blocks.iter().enumerate().find(|(_, block)| {
+                block.kind == BlockKind::Heading
+                    && normalize_heading_text(heading_text(source, block))
+                        .eq_ignore_ascii_case(heading_text_normalized(&wanted))
+            }) else {
+                return Err("heading_not_found");
+            };
+            let (index, heading_block) = found;
+            let mut end = heading_block.end;
+            for block in &blocks[index + 1..] {
+                if block.kind == BlockKind::Heading && block.level <= heading_block.level {
+                    break;
+                }
+                if block.kind != BlockKind::Blank {
+                    end = block.end;
+                }
+            }
+            end
+        }
+        _ => return Err("invalid_request"),
+    };
+    Ok(Some(offset))
+}
+
+fn heading_text<'a>(source: &'a str, block: &pkm_core::blocks::Block) -> &'a str {
+    &source[block.content_start..block.content_end]
+}
+
+/// Trimmed heading text: surrounding whitespace dropped, plus any trailing
+/// ATX closing hashes (which need whitespace before them to close).
+fn normalize_heading_text(text: &str) -> &str {
+    let text = text.trim();
+    // A closing run of `#`s must be separated by whitespace; a name like
+    // `C#` keeps its final hash.
+    if let Some(stripped) = text.strip_suffix('#') {
+        let kept = stripped.trim_end_matches('#');
+        return if kept.ends_with([' ', '\t']) {
+            kept.trim_end()
+        } else {
+            text
+        };
+    }
+    text
+}
+
+fn heading_text_normalized(text: &str) -> &str {
+    normalize_heading_text(text)
+}
+
+/// The batch edit one append_to_note call plans, or the reason it cannot:
+/// `heading_not_found`, `invalid_request`.
+fn append_patch(
+    source: &str,
+    text: &str,
+    position: &str,
+    heading: Option<&str>,
+) -> Result<(usize, usize, String), &'static str> {
+    if text.is_empty() || text.trim().is_empty() {
+        return Err("invalid_request");
+    }
+    let offset = append_offset(source, position, heading)?.expect("a resolved offset");
+    let newline = note_newline(source);
+    let mut inserted = String::new();
+    let before = &source[..offset];
+    if !before.is_empty() && !before.ends_with('\n') {
+        inserted.push_str(newline);
+    } else if offset > 0
+        && !before.ends_with("\n\n")
+        && !before.ends_with("\r\n\r\n")
+        && offset < source.len()
+    {
+        // Mid-document: separate the new block from the previous one.
+        inserted.push_str(newline);
+    }
+    inserted.push_str(text);
+    if !text.ends_with('\n') {
+        inserted.push_str(newline);
+    }
+    let after = &source[offset..];
+    if !after.is_empty()
+        && !after.starts_with('\n')
+        && !inserted.ends_with("\n\n")
+        && !inserted.ends_with("\r\n\r\n")
+    {
+        inserted.push_str(newline);
+    }
+    Ok((offset, offset, inserted))
+}
+
+/// Appends through the batch journal like the other single-item tools: the
+/// patch is planned from the note at `expected_revision` and applied as one
+/// revision-checked edit, so a resend with the same batch_id and inputs
+/// replays the journaled outcome instead of inserting twice.
+fn append_value(
+    vault: &Arc<Vault>,
+    write: AppendWrite<'_>,
+    dry_run: bool,
+    index_paths: &[String],
+) -> Result<serde_json::Value, VaultError> {
+    let AppendWrite {
+        path,
+        expected_revision,
+        text,
+        position,
+        heading,
+        batch_id,
+        reason,
+    } = write;
+    let Ok(expected) = expected_revision.parse::<Revision>() else {
+        return Ok(json!({
+            "path": path,
+            "status": "rejected",
+            "item_id": "append_to_note",
+            "reason": "invalid_revision",
+            "dry_run": dry_run,
+        }));
+    };
+    let fingerprint =
+        pkm_vault_fs::batch_fingerprint(&(path, expected_revision, text, position, heading))?;
+    // A resend after an interrupted reply: the note already moved on by
+    // this very batch, so report its outcome instead of a conflict.
+    if !dry_run
+        && let Some(outcomes) = vault.journaled_outcomes(batch_id, &fingerprint)?
+        && let Some(Some(BatchOutcome::Applied { revision, .. })) = outcomes.first()
+    {
+        return Ok(json!({
+            "path": path,
+            "status": "applied",
+            "item_id": "append_to_note",
+            "revision": revision,
+            "dry_run": false,
+            "replayed": true,
+        }));
+    }
+    // A write outside the write scope is refused here; a dry run still
+    // previews, and the batch preview refuses the write scope the same way.
+    if !dry_run && !vault.can_write_path(path) {
+        return Ok(json!({
+            "path": path,
+            "status": "rejected",
+            "item_id": "append_to_note",
+            "reason": "out_of_scope",
+            "dry_run": dry_run,
+        }));
+    }
+    let note = vault.read_note(path)?;
+    let current = note.revision();
+    if current != expected {
+        return Err(VaultError::Edit(EditError::StaleRevision {
+            actual: current,
+        }));
+    }
+    let (start, end, replacement) = match append_patch(note.source(), text, position, heading) {
+        Ok(patch) => patch,
+        Err("heading_not_found") => {
+            return Ok(json!({
+                "path": path,
+                "status": "rejected",
+                "item_id": "append_to_note",
+                "reason": "heading_not_found",
+                "dry_run": dry_run,
+            }));
+        }
+        Err(_) => {
+            return Ok(json!({
+                "path": path,
+                "status": "rejected",
+                "item_id": "append_to_note",
+                "reason": "invalid_request",
+                "dry_run": dry_run,
+            }));
+        }
+    };
+    let request = BatchRequest {
+        batch_id: batch_id.to_owned(),
+        items: vec![BatchItem {
+            item_id: "append_to_note".into(),
+            path: path.to_owned(),
+            operation: BatchOperation::Edit {
+                expected_revision: current.to_string(),
+                start_byte: start,
+                end_byte: end,
+                replacement: replacement.clone(),
+            },
+        }],
+        reason: reason.map(str::to_owned),
+        now: None,
+        time_zone: None,
+    };
+    if dry_run {
+        let preview = vault.preview_batch(&request)?;
+        let mut value = serde_json::to_value(&preview.items[0]).map_err(io::Error::other)?;
+        value["dry_run"] = json!(true);
+        return Ok(value);
+    }
+    let result = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
+    let item = &result.items[0];
+    match &item.outcome {
+        BatchOutcome::Applied { revision, .. } => {
+            let mut value = json!({
+                "path": path,
+                "status": "applied",
+                "item_id": "append_to_note",
+                "revision": revision,
+                "dry_run": false,
+            });
+            if let Some(status) = index_after_write(vault, index_paths.to_vec()) {
+                value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
+            }
+            Ok(value)
+        }
+        _ => {
+            let mut value = serde_json::to_value(item).map_err(io::Error::other)?;
+            value["dry_run"] = json!(false);
+            Ok(value)
+        }
     }
 }
 
@@ -7444,5 +7955,564 @@ mod tests {
             1
         );
         assert_eq!(convention_files(root.path()), before);
+    }
+
+    fn frontmatter_req(value: serde_json::Value) -> Parameters<SetFrontmatter> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    fn append_req(value: serde_json::Value) -> Parameters<AppendToNote> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    /// Splices `inserted` at `start..end`: bytes outside stay byte-identical.
+    fn patched(source: &str, start: usize, end: usize, inserted: &str) -> String {
+        let mut out = source[..start].to_owned();
+        out.push_str(inserted);
+        out.push_str(&source[end..]);
+        out
+    }
+
+    #[tokio::test]
+    async fn set_frontmatter_preserves_bytes_outside_the_frontmatter_bom_and_crlf() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let source = "\u{feff}---\r\n# keep this comment\r\ntitle: Old\r\ntags: [a]\r\n---\r\nBody #keep\r\nSecond line.\r\n";
+        fs_write(&root.path().join("Note.md"), source);
+        let revision = Revision::of(source.as_bytes()).to_string();
+        let writable = capture_server(root.path(), state.path(), true);
+        assert!(writable.tool_router.has_route("set_frontmatter"));
+
+        // Confirm before apply: no dry_run given previews and writes nothing.
+        let preview = writable
+            .set_frontmatter(frontmatter_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "set": {"title": "New", "reviewed": true},
+                "remove": ["tags"],
+                "batch_id": "fm-append-1",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(preview.is_error, Some(true), "{preview:?}");
+        let preview = preview.structured_content.unwrap();
+        assert_eq!(preview["dry_run"], true, "{preview:?}");
+        assert_eq!(preview["status"], "would_apply", "{preview:?}");
+        let start = preview["start_byte"].as_u64().unwrap() as usize;
+        let end = preview["end_byte"].as_u64().unwrap() as usize;
+        let inserted = preview["inserted"].as_str().unwrap();
+        assert_eq!(
+            std::fs::read(root.path().join("Note.md")).unwrap(),
+            source.as_bytes(),
+            "the dry run wrote the note"
+        );
+
+        let applied = writable
+            .set_frontmatter(frontmatter_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "set": {"title": "New", "reviewed": true},
+                "remove": ["tags"],
+                "batch_id": "fm-append-1",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(applied.is_error, Some(true), "{applied:?}");
+        let applied = applied.structured_content.unwrap();
+        assert_eq!(applied["status"], "applied", "{applied:?}");
+        assert_eq!(applied["dry_run"], false, "{applied:?}");
+        assert_eq!(
+            applied["revision"], preview["planned_revision"],
+            "{applied:?}"
+        );
+        let expected = patched(source, start, end, inserted);
+        let after = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+        assert_eq!(after, expected);
+        // BOM and the body outside the frontmatter patch are byte-identical.
+        assert!(after.starts_with('\u{feff}'));
+        assert!(after.ends_with("Body #keep\r\nSecond line.\r\n"), "{after}");
+        assert!(after.contains("# keep this comment\r\n"), "{after}");
+        assert!(after.contains("title: New\r\n"), "{after}");
+        assert!(after.contains("reviewed: true\r\n"), "{after}");
+        assert!(!after.contains("tags:"), "{after}");
+
+        // A resend with the same batch_id replays the outcome, writing nothing.
+        let replayed = writable
+            .set_frontmatter(frontmatter_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "set": {"title": "New", "reviewed": true},
+                "remove": ["tags"],
+                "batch_id": "fm-append-1",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(replayed.is_error, Some(true), "{replayed:?}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            expected
+        );
+
+        // A new request at the stale revision conflicts and writes nothing.
+        let stale = writable
+            .set_frontmatter(frontmatter_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "set": {"title": "Other"},
+                "batch_id": "fm-append-2",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(stale.is_error, Some(true), "{stale:?}");
+        assert_eq!(stale.structured_content.unwrap()["error"], "conflict");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            expected
+        );
+    }
+
+    #[tokio::test]
+    async fn set_frontmatter_creates_the_block_on_a_note_without_one() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let source = "\u{feff}# Title\r\n\r\nBody.\r\n";
+        fs_write(&root.path().join("Plain.md"), source);
+        let revision = Revision::of(source.as_bytes()).to_string();
+        let writable = capture_server(root.path(), state.path(), true);
+
+        let applied = writable
+            .set_frontmatter(frontmatter_req(json!({
+                "path": "Plain.md",
+                "expected_revision": revision,
+                "set": {"title": "Plain"},
+                "batch_id": "fm-append-plain",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(applied.is_error, Some(true), "{applied:?}");
+        let applied = applied.structured_content.unwrap();
+        assert_eq!(applied["status"], "applied", "{applied:?}");
+        let after = std::fs::read_to_string(root.path().join("Plain.md")).unwrap();
+        assert_eq!(
+            after,
+            "\u{feff}---\r\ntitle: Plain\r\n---\r\n# Title\r\n\r\nBody.\r\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn set_frontmatter_refuses_a_wrong_kind_without_writing() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        typed_person_types(root.path());
+        std::fs::create_dir_all(root.path().join("People")).unwrap();
+        let source = "---\ntype: Person\nage: 42\n---\n# Ada\n";
+        fs_write(&root.path().join("People/Ada.md"), source);
+        let revision = Revision::of(source.as_bytes()).to_string();
+        let writable = capture_server(root.path(), state.path(), true);
+        let before = vault_bytes(root.path());
+
+        // The dry-run default already refuses it: kinds check before any patch.
+        let preview = writable
+            .set_frontmatter(frontmatter_req(json!({
+                "path": "People/Ada.md",
+                "expected_revision": revision,
+                "set": {"age": "soon"},
+                "batch_id": "fm-append-kind",
+            })))
+            .await
+            .unwrap();
+        assert_eq!(preview.is_error, Some(true), "{preview:?}");
+        let error = &preview.structured_content.unwrap();
+        assert_eq!(error["error"], "property_kind_mismatch");
+        assert_eq!(error["property"], "age");
+        assert_eq!(error["expected_kind"], "number");
+        assert_eq!(error["given"], "soon");
+        assert_eq!(error["message"], "Age must be a number.");
+        assert_eq!(vault_bytes(root.path()), before);
+
+        let refused = writable
+            .set_frontmatter(frontmatter_req(json!({
+                "path": "People/Ada.md",
+                "expected_revision": revision,
+                "set": {"age": "soon"},
+                "batch_id": "fm-append-kind",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true), "{refused:?}");
+        assert_eq!(
+            refused.structured_content.unwrap()["error"],
+            "property_kind_mismatch"
+        );
+        assert_eq!(vault_bytes(root.path()), before);
+    }
+
+    #[tokio::test]
+    async fn append_to_note_appends_and_prepends_byte_exactly_bom_crlf() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let source = "\u{feff}---\r\ntitle: Note\r\n---\r\n# Head\r\n\r\nFirst.\r\n";
+        fs_write(&root.path().join("Note.md"), source);
+        let revision = Revision::of(source.as_bytes()).to_string();
+        let writable = capture_server(root.path(), state.path(), true);
+        assert!(writable.tool_router.has_route("append_to_note"));
+
+        // Confirm before apply: the default previews and writes nothing.
+        let preview = writable
+            .append_to_note(append_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "text": "Appended line.",
+                "batch_id": "app-append-1",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(preview.is_error, Some(true), "{preview:?}");
+        let preview = preview.structured_content.unwrap();
+        assert_eq!(preview["dry_run"], true, "{preview:?}");
+        assert_eq!(preview["status"], "would_apply", "{preview:?}");
+        let start = preview["start_byte"].as_u64().unwrap() as usize;
+        let inserted = preview["inserted"].as_str().unwrap();
+        assert_eq!(
+            std::fs::read(root.path().join("Note.md")).unwrap(),
+            source.as_bytes(),
+            "the dry run wrote the note"
+        );
+
+        let applied = writable
+            .append_to_note(append_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "text": "Appended line.",
+                "batch_id": "app-append-1",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(applied.is_error, Some(true), "{applied:?}");
+        let applied = applied.structured_content.unwrap();
+        assert_eq!(applied["status"], "applied", "{applied:?}");
+        assert_eq!(
+            applied["revision"], preview["planned_revision"],
+            "{applied:?}"
+        );
+        let expected = format!("{source}Appended line.\r\n");
+        assert_eq!(patched(source, start, start, inserted), expected);
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            expected
+        );
+
+        // A resend inserts nothing twice.
+        let replayed = writable
+            .append_to_note(append_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "text": "Appended line.",
+                "batch_id": "app-append-1",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(replayed.is_error, Some(true), "{replayed:?}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            expected
+        );
+
+        // Prepending (start) lands after BOM and frontmatter, bytes elsewhere kept.
+        let revision = Revision::of(expected.as_bytes()).to_string();
+        let head = writable
+            .append_to_note(append_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "text": "Lead-in.",
+                "position": "start",
+                "batch_id": "app-append-2",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(head.is_error, Some(true), "{head:?}");
+        let after_head = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+        let head_at = "\u{feff}---\r\ntitle: Note\r\n---\r\n".len();
+        assert_eq!(
+            &after_head[..head_at],
+            &expected[..head_at],
+            "BOM and frontmatter changed"
+        );
+        assert!(
+            after_head[head_at..].starts_with("\r\nLead-in.\r\n\r\n# Head"),
+            "{after_head:?}"
+        );
+        assert!(
+            after_head.ends_with("First.\r\nAppended line.\r\n"),
+            "{after_head}"
+        );
+    }
+
+    #[tokio::test]
+    async fn append_to_note_lands_at_the_end_of_a_heading_section() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let source = "# Top\n\n## Plan\n\nDo the first thing.\n\n## Later\n\nOther.\n";
+        fs_write(&root.path().join("Plan.md"), source);
+        let revision = Revision::of(source.as_bytes()).to_string();
+        let writable = capture_server(root.path(), state.path(), true);
+
+        let applied = writable
+            .append_to_note(append_req(json!({
+                "path": "Plan.md",
+                "expected_revision": revision,
+                "text": "And the second thing.",
+                "position": "heading",
+                "heading": " plan ",
+                "batch_id": "app-heading-1",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(applied.is_error, Some(true), "{applied:?}");
+        let after = std::fs::read_to_string(root.path().join("Plan.md")).unwrap();
+        assert_eq!(
+            after,
+            "# Top\n\n## Plan\n\nDo the first thing.\n\nAnd the second thing.\n\n## Later\n\nOther.\n"
+        );
+
+        // An unknown heading is refused and writes nothing.
+        let current = Revision::of(after.as_bytes()).to_string();
+        let refused = writable
+            .append_to_note(append_req(json!({
+                "path": "Plan.md",
+                "expected_revision": current,
+                "text": "Nope.",
+                "position": "heading",
+                "heading": "Missing",
+                "batch_id": "app-heading-2",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true), "{refused:?}");
+        assert_eq!(
+            refused.structured_content.unwrap()["error"],
+            "heading_not_found"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Plan.md")).unwrap(),
+            after
+        );
+    }
+
+    #[tokio::test]
+    async fn set_frontmatter_and_append_preview_read_only_and_refuse_writes_without_a_journal() {
+        let root = tempfile::tempdir().unwrap();
+        let read_only = server(root.path(), false);
+        assert!(read_only.tool_router.has_route("set_frontmatter"));
+        assert!(read_only.tool_router.has_route("append_to_note"));
+        let no_journal = server(root.path(), true);
+        assert!(no_journal.tool_router.has_route("set_frontmatter"));
+        assert!(no_journal.tool_router.has_route("append_to_note"));
+
+        // The dry-run default still previews without --allow-write.
+        let source = "---\ntitle: Old\n---\nBody.\n";
+        fs_write(&root.path().join("Note.md"), source);
+        let revision = Revision::of(source.as_bytes()).to_string();
+        let preview = read_only
+            .set_frontmatter(frontmatter_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "set": {"title": "New"},
+            })))
+            .await
+            .unwrap();
+        assert_ne!(preview.is_error, Some(true), "{preview:?}");
+        assert_eq!(preview.structured_content.unwrap()["dry_run"], true);
+
+        // A write without --allow-write is refused before anything is planned.
+        let refused = read_only
+            .append_to_note(append_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "text": "Nope.",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true), "{refused:?}");
+        assert_eq!(refused.structured_content.unwrap()["error"], "read_only");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            source
+        );
+
+        // With writes but no batch journal, a write is refused the same way
+        // while its dry run still previews.
+        let refused = no_journal
+            .append_to_note(append_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "text": "Nope.",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true), "{refused:?}");
+        assert_eq!(
+            refused.structured_content.unwrap()["error"],
+            "batch_unavailable"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            source
+        );
+    }
+
+    #[tokio::test]
+    async fn append_to_note_invalid_revision_and_heading_hash_edges() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let writable = capture_server(root.path(), state.path(), true);
+
+        // A malformed revision is a structured error, not a vault_io_error.
+        let source = "## C#\n\nBody.\n\n## Plan ##\n\nFirst.\n";
+        fs_write(&root.path().join("Note.md"), source);
+        let bad = writable
+            .append_to_note(append_req(json!({
+                "path": "Note.md",
+                "expected_revision": "not-a-revision",
+                "text": "Nope.",
+                "batch_id": "app-bad-1",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(bad.is_error, Some(true), "{bad:?}");
+        assert_eq!(bad.structured_content.unwrap()["error"], "invalid_revision");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Note.md")).unwrap(),
+            source
+        );
+
+        // `## C#` matches heading "C#" (its final hash is the name, not a
+        // closing sequence); `## Plan ##` matches "Plan" (closing hashes).
+        let revision = Revision::of(source.as_bytes()).to_string();
+        let sharp = writable
+            .append_to_note(append_req(json!({
+                "path": "Note.md",
+                "expected_revision": revision,
+                "text": "Sharp note.",
+                "position": "heading",
+                "heading": "C#",
+                "batch_id": "app-sharp-1",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(sharp.is_error, Some(true), "{sharp:?}");
+        let after_sharp = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+        assert!(
+            after_sharp.contains("Body.\n\nSharp note.\n\n## Plan"),
+            "{after_sharp}"
+        );
+
+        let current = Revision::of(after_sharp.as_bytes()).to_string();
+        let plan = writable
+            .append_to_note(append_req(json!({
+                "path": "Note.md",
+                "expected_revision": current,
+                "text": "Plan note.",
+                "position": "heading",
+                "heading": "Plan",
+                "batch_id": "app-sharp-2",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(plan.is_error, Some(true), "{plan:?}");
+        let after_plan = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+        assert!(after_plan.ends_with("First.\nPlan note.\n"), "{after_plan}");
+    }
+
+    #[tokio::test]
+    async fn append_to_note_and_set_frontmatter_respect_the_write_scope() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Projects/Alpha")).unwrap();
+        std::fs::create_dir_all(root.path().join("Projects/Beta")).unwrap();
+        let alpha_source = "---\ntitle: Alpha\n---\n# Alpha\n";
+        let beta_source = "---\ntitle: Beta\n---\n# Beta\n";
+        fs_write(&root.path().join("Projects/Alpha/Plan.md"), alpha_source);
+        fs_write(&root.path().join("Projects/Beta/Plan.md"), beta_source);
+        let beta_revision = Revision::of(beta_source.as_bytes()).to_string();
+
+        let mut vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        vault
+            .set_scopes(
+                Some(pkm_vault_fs::FolderScope::new(&["Projects"]).unwrap()),
+                Some(pkm_vault_fs::FolderScope::new(&["Projects/Alpha"]).unwrap()),
+            )
+            .unwrap();
+        let scoped = Server::new(vault, true, None);
+
+        // append_to_note outside the write scope: refused before planning.
+        let refused = scoped
+            .append_to_note(append_req(json!({
+                "path": "Projects/Beta/Plan.md",
+                "expected_revision": beta_revision,
+                "text": "Nope.",
+                "batch_id": "app-scope-1",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true), "{refused:?}");
+        assert_eq!(refused.structured_content.unwrap()["error"], "out_of_scope");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Projects/Beta/Plan.md")).unwrap(),
+            beta_source
+        );
+
+        // set_frontmatter outside the write scope goes through the batch
+        // preview/apply path, which refuses it with out_of_scope too.
+        let refused = scoped
+            .set_frontmatter(frontmatter_req(json!({
+                "path": "Projects/Beta/Plan.md",
+                "expected_revision": beta_revision,
+                "set": {"title": "Nope"},
+                "batch_id": "fm-scope-1",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_eq!(refused.is_error, Some(true), "{refused:?}");
+        assert_eq!(refused.structured_content.unwrap()["error"], "out_of_scope");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Projects/Beta/Plan.md")).unwrap(),
+            beta_source
+        );
+
+        // Inside the write scope both still work (append shown here).
+        let alpha = scoped
+            .append_to_note(append_req(json!({
+                "path": "Projects/Alpha/Plan.md",
+                "expected_revision": Revision::of(alpha_source.as_bytes()).to_string(),
+                "text": "Kept.",
+                "batch_id": "app-scope-2",
+                "dry_run": false,
+            })))
+            .await
+            .unwrap();
+        assert_ne!(alpha.is_error, Some(true), "{alpha:?}");
+        assert!(
+            std::fs::read_to_string(root.path().join("Projects/Alpha/Plan.md"))
+                .unwrap()
+                .ends_with("Kept.\n")
+        );
     }
 }
