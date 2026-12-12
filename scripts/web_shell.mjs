@@ -166,6 +166,7 @@ async function checkDesktop() {
   assert.equal(await sidebarResize.getAttribute("aria-valuenow"), "300");
   const ctx = page.getByRole("separator", { name: "Resize context panel" });
   await ctx.press("ArrowLeft");
+  await page.waitForFunction(() => document.querySelector('[aria-label="Resize context panel"]')?.getAttribute("aria-valuenow") === "310");
   assert.equal(await ctx.getAttribute("aria-valuenow"), "310");
   await page.getByRole("separator", { name: "Resize AI panel" }).press("ArrowUp");
   assert.equal(await page.getByRole("separator", { name: "Resize AI panel" }).getAttribute("aria-valuenow"), "52");

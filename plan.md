@@ -139,6 +139,8 @@ Chunk E local verification (December 12): both app TypeScript checks, Vite, Snow
 
 **UI chunk G (December 12, in verification):** Standalone Bases use the available width regardless of writing width. Direct Markdown Base embeds have no surrounding card and use the same permission-checked cell editing and view switching as the standalone views. Transcluded notes retain read-only views. The visual definition editor is marked Planned until a validated save workflow exists (T11).
 
+Chunk G local verification (December 12): both app TypeScript checks, Vite, Snowbox integrity, Chromium's embedded Base checks on both stores, and the 64 standalone and embedded Base captures passed. Native and integrated verification are in the branch gate.
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).
