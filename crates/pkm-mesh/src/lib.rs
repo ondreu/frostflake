@@ -1168,6 +1168,13 @@ impl Replica {
             };
             seen.insert(key)
         });
+        // Deterministic head order (mesh stress hunt): `heads` is in
+        // by_path arrival order, which a compaction reopen reorders.
+        // The shown side (`first`), the spelling tie-break and the
+        // merge fold must not depend on it, or identical logs show
+        // different files after a restart.
+        live.sort_unstable();
+        live.dedup();
         let first = *live.first()?;
         let shown = self.spelling(&live);
         let content = |id: &VersionId| -> Option<Vec<u8>> {
@@ -1263,9 +1270,19 @@ impl Replica {
             }
         };
         let base = std::str::from_utf8(&base_bytes).ok()?;
-        let first_bytes = self.versions[&live[0]].content_bytes()?;
+        // Fold in version-id order, never arrival order (mesh stress
+        // hunt): `live` comes from `heads`, whose order is the by_path
+        // arrival order — after a compaction reopen that order differs
+        // from the pre-compaction one, and merge3 is order-sensitive
+        // (ours wins overlapping regions). Sorting makes the fold a
+        // pure function of the log, so a reopened device shows the
+        // same merged view as the live one.
+        let mut ordered: Vec<VersionId> = live.to_vec();
+        ordered.sort();
+        ordered.dedup();
+        let first_bytes = self.versions[&ordered[0]].content_bytes()?;
         let mut merged = std::str::from_utf8(&first_bytes).ok()?.to_owned();
-        for head in &live[1..] {
+        for head in &ordered[1..] {
             let theirs_bytes = self.versions[head].content_bytes()?;
             let theirs = std::str::from_utf8(&theirs_bytes).ok()?;
             match pkm_core::merge::merge3(base, &merged, theirs) {
@@ -1695,6 +1712,11 @@ impl Replica {
             };
             seen.insert(key)
         });
+        // Same deterministic order as `resolve` (mesh stress hunt):
+        // the pending record's shown/other sides must not depend on
+        // by_path arrival order after a compaction reopen.
+        live.sort_unstable();
+        live.dedup();
         if live.len() < 2 {
             return None;
         }
