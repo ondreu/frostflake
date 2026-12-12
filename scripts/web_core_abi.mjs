@@ -9,7 +9,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_pinned_plan", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs", "pkm_plan_block", "pkm_tasks", "pkm_tasks_query"]) {
+for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_pinned_plan", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs", "pkm_plan_block", "pkm_tasks", "pkm_tasks_query", "pkm_merge_notes"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -458,3 +458,17 @@ assert.equal(badQueryStatus, 5);
 assert.equal(badQuery.code, "invalid_task_query");
 assert.ok(badQuery.message.includes("frobnicate everything"), JSON.stringify(badQuery));
 console.log("Web core tasks query passed: filter, sort, limit and a typed invalid_task_query.");
+
+// Three-way merge (WEX-01): disjoint edits combine, an overlap refuses.
+{
+  const base = "First line.\n\nSecond line.\n";
+  const [cleanStatus, clean] = callRaw("pkm_merge_notes", base,
+    "First line, mine.\n\nSecond line.\n", "First line.\n\nSecond line, theirs.\n");
+  assert.equal(cleanStatus, 0, JSON.stringify(clean));
+  assert.deepEqual(clean, { clean: true, text: "First line, mine.\n\nSecond line, theirs.\n" });
+  const [overlapStatus, overlap] = callRaw("pkm_merge_notes", base,
+    "First line, mine.\n\nSecond line.\n", "First line, theirs.\n\nSecond line.\n");
+  assert.equal(overlapStatus, 0, JSON.stringify(overlap));
+  assert.deepEqual(overlap, { clean: false });
+  console.log("Web core merge passed: disjoint edits merge, overlapping edits refuse.");
+}

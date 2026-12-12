@@ -89,6 +89,34 @@ function rawIndex(raw: string, visibleIndex: number): number {
 
 export type Patch = { startByte: number; endByte: number; replacement: string };
 
+/**
+ * The patches that turn `before` into `after`, keeping every byte outside
+ * the changed middle: the common prefix and suffix stay, so a whole-note
+ * replacement the editor saves after a merge or a draft restore preserves
+ * the note's bytes everywhere the two texts agree (WEX-01/WEX-02).
+ * Byte offsets count UTF-8 bytes of `before` as stored (with its BOM and
+ * CRLF); `after` is the wanted source text.
+ */
+export function wholeNotePatches(before: string, after: string): Patch[] {
+  if (before === after) return [];
+  const encoder = new TextEncoder();
+  let start = 0;
+  const min = Math.min(before.length, after.length);
+  while (start < min && before[start] === after[start]) start += 1;
+  let end = before.length;
+  let afterEnd = after.length;
+  while (end > start && afterEnd > start && before[end - 1] === after[afterEnd - 1]) {
+    end -= 1;
+    afterEnd -= 1;
+  }
+  const byteAt = (text: string, units: number) => encoder.encode(text.slice(0, units)).length;
+  return [{
+    startByte: byteAt(before, start),
+    endByte: byteAt(before, end),
+    replacement: after.slice(start, afterEnd),
+  }];
+}
+
 /** One editor step: replace `startUtf16..endUtf16` of the visible text inside the unit `unitHash`. */
 export type Step = { unitHash: string; startUtf16: number; endUtf16: number; text: string };
 
