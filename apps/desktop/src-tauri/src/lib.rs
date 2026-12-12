@@ -1,6 +1,20 @@
+/// Writes a status line to stderr and ignores a failed write. Started from
+/// a desktop launcher, stderr can be a pipe nobody reads any more; then
+/// `eprintln!` panics on the broken pipe, and every vault open and create
+/// failed with "The app could not finish that step" until the app was
+/// started another way (December 12, nightly 680828f from Gear Lever).
+/// `clippy.toml` disallows `eprintln!` and `println!` in this crate.
+macro_rules! log_line {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 mod attachments;
 mod drafts;
 mod durable_file;
+pub mod panic_log;
 mod secret_store;
 mod sync_setup;
 mod vaults;
@@ -234,9 +248,23 @@ impl Snapshot {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum CommandError {
-    Conflict { current_revision: String },
-    RecoveryRequired { recovery_id: String },
-    Failed { code: &'static str, message: String },
+    Conflict {
+        current_revision: String,
+    },
+    RecoveryRequired {
+        recovery_id: String,
+    },
+    Failed {
+        code: &'static str,
+        message: String,
+    },
+    /// A panicked blocking worker: same error code, plus the step that
+    /// failed so the UI can name it and point at the written log.
+    WorkerFailed {
+        code: &'static str,
+        step: String,
+        message: String,
+    },
 }
 
 impl From<VaultError> for CommandError {
@@ -1030,13 +1058,34 @@ fn failed(code: &'static str, message: impl Into<String>) -> CommandError {
     }
 }
 
-/// The worker thread itself failed to run; the inner error is a runtime
-/// detail, not the user's problem to read.
-fn worker_failed() -> CommandError {
-    failed(
-        "worker_failed",
-        "The app could not finish that step. Try again.",
-    )
+/// The worker thread itself failed to run. The JoinError is a runtime
+/// detail: it goes to stderr and the private panic log with the step that
+/// failed; the user gets one generic, step-aware sentence.
+fn worker_failed(step: &str, error: &impl std::fmt::Display) -> CommandError {
+    panic_log::record_worker_failure(step, error);
+    CommandError::WorkerFailed {
+        code: "worker_failed",
+        step: step.to_string(),
+        message: format!("The app could not finish that step ({step}). A log was written."),
+    }
+}
+
+/// Debug-only probe: panics inside a blocking worker so a harness can verify
+/// that the panic log and the step-aware error survive a lost stderr.
+#[tauri::command]
+async fn panic_worker(step: String) -> Result<(), CommandError> {
+    if !cfg!(debug_assertions) {
+        return Err(failed(
+            "worker_failed",
+            "The app could not finish that step. Try again.",
+        ));
+    }
+    let worker_step = step.clone();
+    let joined = tauri::async_runtime::spawn_blocking(move || {
+        panic!("synthetic worker panic for {worker_step}");
+    });
+    joined.await.map_err(|error| worker_failed(&step, &error))?;
+    Ok(())
 }
 
 /// The read-only refusal every write command answers with while the user
@@ -1112,7 +1161,7 @@ async fn switch_to(
     if let Some(previous) = session.get() {
         tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
             .await
-            .map_err(|error| worker_failed())?;
+            .map_err(|error| worker_failed("switch_stop_sync", &error))?;
     }
     let known = config
         .registry
@@ -1132,7 +1181,7 @@ async fn switch_to(
         Ok::<_, AnyError>((finish_vault(vault, &opened), audit))
     })
     .await
-    .map_err(|error| worker_failed())?
+    .map_err(|error| worker_failed("switch_open", &error))?
     .map_err(|error| {
         failed(
             "open_failed",
@@ -1155,7 +1204,7 @@ async fn switch_to(
         open
     })
     .await
-    .map_err(|error| worker_failed())?;
+    .map_err(|error| worker_failed("switch_autostart", &error))?;
     *session
         .open
         .write()
@@ -1246,7 +1295,7 @@ async fn create_vault(
                 .map_err(|error| failed(error.code(), error.to_string()))
         })
         .await
-        .map_err(|error| worker_failed())??;
+        .map_err(|error| worker_failed("create_seed", &error))??;
     }
     switch_to(&session, &config, path, name, VaultKind::App).await
 }
@@ -1333,7 +1382,7 @@ async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandEr
     if let Some(previous) = previous {
         tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
             .await
-            .map_err(|error| worker_failed())?;
+            .map_err(|error| worker_failed("close_stop_sync", &error))?;
     }
     Ok(())
 }
@@ -2394,10 +2443,7 @@ async fn recalculate_table(
         recalculate_in_vault(&vault, path, revision, start..end)
     })
     .await
-    .map_err(|error| CommandError::Failed {
-        code: "worker_failed",
-        message: "The app could not finish that step. Try again.".into(),
-    })?;
+    .map_err(|error| worker_failed("recalculate", &error))?;
     session.wrote();
     result
 }
@@ -2695,10 +2741,7 @@ async fn vault_task<T: Send + 'static>(
 ) -> Result<T, CommandError> {
     tauri::async_runtime::spawn_blocking(task)
         .await
-        .map_err(|error| CommandError::Failed {
-            code: "worker_failed",
-            message: "The app could not finish that step. Try again.".into(),
-        })?
+        .map_err(|error| worker_failed("vault_task", &error))?
         .map_err(CommandError::from)
 }
 
@@ -2709,10 +2752,7 @@ async fn command_task<T: Send + 'static>(
 ) -> Result<T, CommandError> {
     tauri::async_runtime::spawn_blocking(task)
         .await
-        .map_err(|error| CommandError::Failed {
-            code: "worker_failed",
-            message: "The app could not finish that step. Try again.".into(),
-        })?
+        .map_err(|error| worker_failed("command_task", &error))?
 }
 
 #[tauri::command]
@@ -3154,6 +3194,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         pick_folder,
         profile_presets,
         create_vault,
+        panic_worker,
         open_vault,
         set_vault_writable,
         forget_vault,
@@ -3283,15 +3324,15 @@ fn with_search_model(mut vault: Vault, index_dir: Option<PathBuf>) -> Vault {
             vault.set_embedder(Arc::new(embedder));
             if let Some(dir) = index_dir {
                 match vault.persist_vectors(&dir) {
-                    Ok(loaded) => eprintln!("pkm-desktop: loaded {loaded} cached passage vectors"),
-                    Err(error) => eprintln!("pkm-desktop: vectors stay in memory: {error}"),
+                    Ok(loaded) => log_line!("pkm-desktop: loaded {loaded} cached passage vectors"),
+                    Err(error) => log_line!("pkm-desktop: vectors stay in memory: {error}"),
                 }
             }
         }
         Ok(None) => {}
-        Err(error) => eprintln!("pkm-desktop: no embedding model, search uses BM25: {error}"),
+        Err(error) => log_line!("pkm-desktop: no embedding model, search uses BM25: {error}"),
     }
-    eprintln!("pkm-desktop: search ranking {}", vault.ranking());
+    log_line!("pkm-desktop: search ranking {}", vault.ranking());
     vault
 }
 
@@ -3299,12 +3340,13 @@ fn with_search_model(mut vault: Vault, index_dir: Option<PathBuf>) -> Vault {
 fn warm_search_index(vault: &Arc<Vault>) {
     let vault = Arc::clone(vault);
     std::thread::spawn(move || match vault.warm_index() {
-        Ok(warmed) if warmed.passages > 0 => eprintln!(
+        Ok(warmed) if warmed.passages > 0 => log_line!(
             "pkm-desktop: search index ready: {} passages, {} newly embedded",
-            warmed.passages, warmed.embedded
+            warmed.passages,
+            warmed.embedded
         ),
         Ok(_) => {}
-        Err(error) => eprintln!("pkm-desktop: embedding failed, search uses BM25: {error}"),
+        Err(error) => log_line!("pkm-desktop: embedding failed, search uses BM25: {error}"),
     });
 }
 
@@ -3351,9 +3393,10 @@ fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, A
             if let Some(log) = &audit_log {
                 replica.set_audit(log.clone(), "sync", &pkm_vault_fs::vault_id(&path));
             }
-            eprintln!(
+            log_line!(
                 "pkm-desktop: syncing the vault as device {} with {}",
-                config.device, config.server
+                config.device,
+                config.server
             );
             Some(Arc::new(SyncService::start(replica, config, store)))
         }
@@ -3436,6 +3479,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
                 None => app.path().app_config_dir()?,
             };
             let data = app.path().app_data_dir()?;
+            panic_log::install(&data);
             app.manage(AppConfig {
                 registry: Registry::new(dir.clone()),
                 dir,
@@ -3475,7 +3519,7 @@ fn open_vault_at(
     };
     // The vault profile lives in app config, outside the vault, shared with MCP.
     if let Some(profile) = pkm_vault_fs::find_profile(path, profile)? {
-        eprintln!(
+        log_line!(
             "pkm-desktop: vault profile {}",
             pkm_vault_fs::profile_hash(&profile)
         );
@@ -3485,7 +3529,7 @@ fn open_vault_at(
     if let Some(log) = session_state("PKM_AUDIT_LOG") {
         let log = Arc::new(pkm_vault_fs::FileAuditLog::open(log, path)?);
         let client = env::var("PKM_CLIENT_ID").unwrap_or_else(|_| "desktop".into());
-        eprintln!("pkm-desktop: recording writes in {}", log.path().display());
+        log_line!("pkm-desktop: recording writes in {}", log.path().display());
         vault.set_audit(log.clone(), &client, &pkm_vault_fs::vault_id(path));
         audit_log = Some(log);
     }
@@ -3526,6 +3570,7 @@ pub fn run_mobile() {
             // command or vault opens.
             let dir = app.path().app_config_dir()?;
             let data = app.path().app_data_dir()?;
+            panic_log::install(&data);
             // SAFETY: this runs in setup, before any command or vault opens;
             // the value is process-wide and only read by this app.
             unsafe { std::env::set_var("PKM_CONFIG_DIR", &dir) };
@@ -3554,6 +3599,98 @@ mod plugin_tests {
                 start.contains("with_plugins(tauri::Builder::default())"),
                 "{entry} must register plugins through with_plugins"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod closed_stderr_tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    const VAULT: &str = "PKM_CLOSED_STDERR_VAULT";
+
+    /// Child side of the test below: opens a vault the way `switch_to`
+    /// does, with stderr a pipe that has no reader.
+    #[test]
+    #[ignore = "run as a child by opening_a_vault_survives_a_closed_stderr"]
+    fn open_with_closed_stderr_child() {
+        let Some(path) = env::var_os(VAULT).map(PathBuf::from) else {
+            return;
+        };
+        let (vault, _audit) =
+            open_vault_at(&path, false, None, None, "closed-stderr").expect("the vault opens");
+        let vault = finish_vault(vault, &path);
+        assert!(vault.read_note("Hello.md").is_ok());
+    }
+
+    /// Started from a desktop launcher whose reader went away, every status
+    /// line used to panic the open (`eprintln!` on a broken pipe), so no
+    /// vault could be opened or created (December 12, nightly 680828f).
+    #[test]
+    fn opening_a_vault_survives_a_closed_stderr() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::write(vault.path().join("Hello.md"), "# Hello\n").unwrap();
+        let profiles = tempfile::tempdir().unwrap();
+        // A saved profile (the user's was para, 1, 2) logs one more line.
+        let profile = pkm_profile::Profile {
+            preset: pkm_profile::Preset::Para,
+            nesting: 1,
+            structure: 2,
+            custom_types: Vec::new(),
+        };
+        std::fs::write(
+            profiles
+                .path()
+                .join(format!("{}.json", pkm_vault_fs::vault_id(vault.path()))),
+            serde_json::to_vec(&profile).unwrap(),
+        )
+        .unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let status = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "closed_stderr_tests::open_with_closed_stderr_child",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(VAULT, vault.path())
+            .env("PKM_PROFILE_DIR", profiles.path())
+            .stdout(Stdio::null())
+            .stderr(writer)
+            .status()
+            .unwrap();
+        assert!(status.success(), "the open panicked: {status}");
+    }
+
+    /// Status lines go through `log_line!`, never the printing macros that
+    /// panic on a closed pipe.
+    #[test]
+    fn the_desktop_crate_never_uses_the_panicking_print_macros() {
+        let sources = [
+            ("lib.rs", include_str!("lib.rs")),
+            ("main.rs", include_str!("main.rs")),
+            ("panic_log.rs", include_str!("panic_log.rs")),
+            ("attachments.rs", include_str!("attachments.rs")),
+            ("drafts.rs", include_str!("drafts.rs")),
+            ("durable_file.rs", include_str!("durable_file.rs")),
+            ("secret_store.rs", include_str!("secret_store.rs")),
+            ("sync_setup.rs", include_str!("sync_setup.rs")),
+            ("vaults.rs", include_str!("vaults.rs")),
+        ];
+        let banned = [["epr", "intln!("].concat(), ["pr", "intln!("].concat()];
+        for (name, source) in sources {
+            for (number, line) in source.lines().enumerate() {
+                for macro_call in &banned {
+                    assert!(
+                        !line.contains(macro_call.as_str()),
+                        "{name}:{}: use log_line! instead of {macro_call}",
+                        number + 1
+                    );
+                }
+            }
         }
     }
 }

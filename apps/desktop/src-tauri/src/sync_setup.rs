@@ -240,6 +240,9 @@ fn save_server_key(vault: &str, key: [u8; 32]) -> Result<(), CommandError> {
 fn command_text(error: CommandError) -> String {
     match error {
         CommandError::Failed { message, .. } => message,
+        CommandError::WorkerFailed { step, .. } => {
+            format!("The app could not finish that step ({step}). A log was written.")
+        }
         CommandError::Conflict { .. } => "The file changed while it was saved.".into(),
         CommandError::RecoveryRequired { .. } => "A recovery review is needed.".into(),
     }
@@ -497,7 +500,7 @@ pub async fn server_setup(
         start_server(&open, files, &meta)
     })
     .await
-    .map_err(|error| worker_failed())?
+    .map_err(|error| worker_failed("sync_start_server", &error))?
 }
 
 /// Runs blocking work (secret store, sockets, HTTP) off Tauri's main thread.
@@ -509,7 +512,7 @@ where
 {
     tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|error| worker_failed())?
+        .map_err(|error| worker_failed("sync_worker", &error))?
 }
 
 /// Creates the recovery kit for a first server setup, including a legacy
@@ -595,7 +598,7 @@ pub async fn server_join(
         start_server(&open, files, &meta)
     })
     .await
-    .map_err(|error| worker_failed())?
+    .map_err(|error| worker_failed("sync_start_server", &error))?
 }
 
 fn server_configured(open: &Open) -> bool {
@@ -698,7 +701,7 @@ pub async fn server_pairing_cancel(session: tauri::State<'_, Session>) -> Result
     if let Some(host) = host {
         tauri::async_runtime::spawn_blocking(move || host.cancel())
             .await
-            .map_err(|error| worker_failed())?;
+            .map_err(|error| worker_failed("server_cancel_pairing", &error))?;
     }
     Ok(())
 }
@@ -819,9 +822,9 @@ pub fn start_mesh(
         state,
         replica,
         config.settings(),
-        Box::new(|message| eprintln!("pkm-desktop: mesh: {message}")),
+        Box::new(|message| log_line!("pkm-desktop: mesh: {message}")),
     )?;
-    eprintln!(
+    log_line!(
         "pkm-desktop: serverless sync, listening on {}",
         service.listening()
     );
@@ -856,7 +859,7 @@ pub fn autostart(open: &Open) {
         })();
         if let Err(error) = started {
             let detail = command_text(error);
-            eprintln!("pkm-desktop: server sync did not start: {detail}");
+            log_line!("pkm-desktop: server sync did not start: {detail}");
             lock(&open.setup).problem =
                 Some("Sync could not start. Check the settings, then try again.".into());
         }
@@ -883,7 +886,7 @@ pub fn autostart(open: &Open) {
     match started {
         Ok(run) => open.set_mesh(run),
         Err(message) => {
-            eprintln!("pkm-desktop: mesh did not start: {message}");
+            log_line!("pkm-desktop: mesh did not start: {message}");
             lock(&open.setup).problem = Some(message);
         }
     }
@@ -1022,7 +1025,7 @@ pub async fn mesh_save_kit(
                 });
             tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
                 .await
-                .map_err(|error| worker_failed())?
+                .map_err(|error| worker_failed("server_pick_kit", &error))?
         }
     };
     let Some(picked) = picked else {
@@ -1141,7 +1144,7 @@ pub async fn mesh_create_group(
         start_now(&open, &config, state)
     })
     .await
-    .map_err(|error| worker_failed())?
+    .map_err(|error| worker_failed("mesh_start", &error))?
 }
 
 /// Starts the mesh for a group just created or joined; a failure is kept
@@ -1261,7 +1264,7 @@ pub async fn mesh_pairing_cancel(session: tauri::State<'_, Session>) -> Result<(
     if let Some(host) = host {
         tauri::async_runtime::spawn_blocking(move || host.cancel())
             .await
-            .map_err(|error| worker_failed())?;
+            .map_err(|error| worker_failed("mesh_cancel_pairing", &error))?;
     }
     Ok(())
 }
@@ -1278,7 +1281,7 @@ pub async fn mesh_find_devices(
     };
     let found = tauri::async_runtime::spawn_blocking(move || setup::find_pairing(port, FIND_WAIT))
         .await
-        .map_err(|error| worker_failed())?
+        .map_err(|error| worker_failed("mesh_find_devices", &error))?
         .map_err(|error| {
             failed(
                 "find_failed",
@@ -1351,7 +1354,7 @@ pub async fn mesh_join(
         start_now(&open, &config, state)
     })
     .await
-    .map_err(|error| worker_failed())?
+    .map_err(|error| worker_failed("mesh_start", &error))?
 }
 
 #[cfg(test)]
