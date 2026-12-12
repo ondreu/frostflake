@@ -90,7 +90,8 @@ fn session_proof_message_layout_is_pinned() {
     );
     // 7: pending-conflict view (no copy files); peers must match.
     // 9: B2 compaction (lazy content) + step 3 rename collapse combined.
-    assert_eq!(MERGE_ALGORITHM, 9);
+    // 10: criss-cross virtual merge base (mesh stress hunt, seed 7).
+    assert_eq!(MERGE_ALGORITHM, 10);
 }
 
 #[test]

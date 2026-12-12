@@ -49,7 +49,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 9;
+pub const MERGE_ALGORITHM: u16 = 10;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1081,24 +1081,13 @@ impl Replica {
         seen
     }
 
-    /// The nearest common ancestor of all `heads`. Criss-cross histories
-    /// have *two* nearest common ancestors (neither is an ancestor of
-    /// the other — each branch merged the other); returning `None`
-    /// there made `resolve` show one head while a peer that had already
-    /// settled the diamond showed the merged text: identical logs,
-    /// diverged trees (mesh stress hunt, seed 7 Notes/N3.md).
-    ///
-    /// Multiple nearest bases: pick deterministically. A virtual base
-    /// that merges the candidates pairwise is order-dependent, so
-    /// instead choose the candidate whose content digest is smallest
-    /// (ties: smallest version id — the iteration order of the
-    /// nearest set). Every device holding the same log reaches the
-    /// same choice without any communication, and the three-way merge
-    /// against either criss-cross base is clean for disjoint edits:
-    /// both bases differ from the heads only by changes the other head
-    /// already contains. If the chosen base conflicts, the conflict
-    /// pends identically everywhere instead of diverging.
-    fn merge_base(&self, heads: &[VersionId]) -> Option<VersionId> {
+    /// The nearest common ancestors of all `heads`, in version-id order.
+    /// Criss-cross histories have *two* (neither is an ancestor of the
+    /// other — each branch merged the other). [`Replica::merge`] builds
+    /// a virtual base from them (see there); the other callers
+    /// (spelling, keep set, wants, pending record) use the candidates
+    /// directly. Empty when the heads share no ancestor.
+    fn merge_bases(&self, heads: &[VersionId]) -> Vec<VersionId> {
         let mut common: Option<BTreeSet<VersionId>> = None;
         for head in heads {
             let ancestors = self.ancestors(*head);
@@ -1107,9 +1096,11 @@ impl Replica {
                 Some(set) => set.intersection(&ancestors).copied().collect(),
             });
         }
-        let common = common?;
+        let Some(common) = common else {
+            return Vec::new();
+        };
         // Nearest: common ancestors that are not an ancestor of another one.
-        let nearest: Vec<VersionId> = common
+        common
             .iter()
             .copied()
             .filter(|candidate| {
@@ -1117,27 +1108,20 @@ impl Replica {
                     .iter()
                     .any(|other| other != candidate && self.ancestors(*other).contains(candidate))
             })
-            .collect();
+            .collect()
+    }
+
+    /// The single nearest common ancestor of all `heads`, if there is
+    /// one. With several (criss-cross), the smallest-digest candidate —
+    /// a pure function of the log, used only where a single id is
+    /// needed (spelling, keep set, the pending record's base). The
+    /// merge itself uses [`Replica::merge_bases`] and a virtual base.
+    fn merge_base(&self, heads: &[VersionId]) -> Option<VersionId> {
+        let nearest = self.merge_bases(heads);
         match nearest.as_slice() {
             [] => None,
             [one] => Some(*one),
             many => {
-                // Criss-cross: deterministic pick (see above). Prefer
-                // candidates whose bytes are loaded here (a dropped
-                // base cannot merge at all — `merge` needs its bytes);
-                // among those, smallest content digest, then smallest
-                // id. Loaded-ness is local retention, which must never
-                // decide the view: if one device holds base A loaded
-                // and the peer only B loaded, they would pick different
-                // bases. Fetch-on-demand refills dropped merge bases
-                // (`missing_content_wants` wants the base of every
-                // multi-head set — computed from this same function),
-                // so after a session both hold every candidate loaded
-                // and the digest order decides identically. The pick
-                // therefore ignores loaded-ness entirely: smallest
-                // digest wins, and `merge` returns `None` until the
-                // base is refetched — the same side shown everywhere
-                // in the meantime (the fallback), never a split view.
                 let mut best: Option<(Vec<u8>, VersionId)> = None;
                 for candidate in many {
                     let key = self.versions[candidate]
@@ -1228,8 +1212,56 @@ impl Replica {
         if !path_key(path).ends_with(".md") {
             return None;
         }
-        let base = self.merge_base(live)?;
-        let base_bytes = self.versions[&base].content_bytes()?;
+        let bases = self.merge_bases(live);
+        // Virtual base (criss-cross, mesh stress hunt seed 7): with
+        // several nearest bases, merge them pairwise first — each
+        // against their own nearest common ancestor — in version-id
+        // order, so every device holding the same log builds the same
+        // virtual base without communication. A candidate whose bytes
+        // are dropped makes the whole merge `None` (the fallback side
+        // shows identically everywhere until fetch-on-demand refills
+        // it); a candidate that conflicts against its own base keeps
+        // the first candidate (deterministic, identical everywhere).
+        let base_bytes: Vec<u8> = match bases.as_slice() {
+            [] => return None,
+            [one] => self.versions[one].content_bytes()?.to_vec(),
+            many => {
+                let mut text: Option<String> = None;
+                for (index, candidate) in many.iter().enumerate() {
+                    let candidate_bytes = self.versions[candidate].content_bytes()?;
+                    let candidate_text = std::str::from_utf8(&candidate_bytes).ok()?.to_owned();
+                    text = Some(match text {
+                        None => candidate_text,
+                        Some(current) => {
+                            if index == 1 {
+                                // Fold the first two candidates against
+                                // their shared base (the criss-cross
+                                // diamond's root).
+                                let pair_bases = self.merge_bases(&[many[0], *candidate]);
+                                let pair_base = pair_bases
+                                    .first()
+                                    .and_then(|id| self.versions[id].content_bytes())
+                                    .and_then(|b| std::str::from_utf8(&b).ok().map(str::to_owned));
+                                match pair_base {
+                                    Some(base) => match pkm_core::merge::merge3(
+                                        &base,
+                                        &current,
+                                        &candidate_text,
+                                    ) {
+                                        pkm_core::merge::Merge::Clean(merged) => merged,
+                                        pkm_core::merge::Merge::Conflict => current,
+                                    },
+                                    None => current,
+                                }
+                            } else {
+                                current
+                            }
+                        }
+                    });
+                }
+                text?.into_bytes()
+            }
+        };
         let base = std::str::from_utf8(&base_bytes).ok()?;
         let first_bytes = self.versions[&live[0]].content_bytes()?;
         let mut merged = std::str::from_utf8(&first_bytes).ok()?.to_owned();
@@ -1840,6 +1872,15 @@ impl Replica {
                 for head in &live {
                     keep.insert(*head);
                 }
+                // Every nearest base, not just the single pick: a
+                // criss-cross virtual base needs all candidates (and
+                // their shared pair base) resident.
+                for base in self.merge_bases(&live) {
+                    keep.insert(base);
+                    for pair_base in self.merge_bases(&[base, base]) {
+                        keep.insert(pair_base);
+                    }
+                }
                 if let Some(base) = self.merge_base(&live) {
                     keep.insert(base);
                 }
@@ -1994,12 +2035,22 @@ impl Replica {
                 .copied()
                 .filter(|id| self.versions[id].has_content())
                 .collect();
-            if live.len() >= 2
-                && let Some(base) = self.merge_base(&live)
-                && self.versions[&base].has_content()
-                && !self.versions[&base].content_loaded()
-            {
-                wants.insert(base);
+            if live.len() >= 2 {
+                // Every nearest base (criss-cross: both candidates) —
+                // the virtual base needs all of them loaded, and the
+                // pair fold needs their shared base too.
+                for base in self.merge_bases(&live) {
+                    if self.versions[&base].has_content() && !self.versions[&base].content_loaded()
+                    {
+                        wants.insert(base);
+                    }
+                }
+                if let Some(base) = self.merge_base(&live)
+                    && self.versions[&base].has_content()
+                    && !self.versions[&base].content_loaded()
+                {
+                    wants.insert(base);
+                }
             }
             // Rename bases (step 3 + B2): a tombstone head beside a
             // content head collapses by merging over the deleted
