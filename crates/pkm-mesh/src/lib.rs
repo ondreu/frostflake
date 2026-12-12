@@ -173,6 +173,13 @@ impl ContentCell {
             *slot = Some(content);
         }
     }
+    /// The content digest, computed from loaded bytes when not recorded.
+    pub fn content_digest(&self) -> Option<[u8; 32]> {
+        if let Some(digest) = self.digest {
+            return Some(digest);
+        }
+        self.get().map(|bytes| Sha256::digest(bytes.as_ref()).into())
+    }
     /// Drops the bytes (compaction). Deletions are already empty.
     pub fn drop_bytes(&self) {
         *self.inner.lock().expect("content cell") = None;
@@ -263,12 +270,9 @@ impl Version {
         }
         if self.content.is_present() {
             hasher.update([1]);
-            match self.content.digest() {
+            match self.content.content_digest() {
                 Some(digest) => hasher.update(digest),
-                None => match self.content.get() {
-                    Some(content) => hasher.update(Sha256::digest(content.as_ref())),
-                    None => hasher.update([0u8; 32]),
-                },
+                None => hasher.update([0u8; 32]),
             }
         } else {
             hasher.update([0]);
@@ -553,14 +557,14 @@ impl Replica {
                     // Already a dropped cell: keep its digest.
                     version.content = ContentCell::dropped_with_digest(
                         true,
-                        entry.version.content.digest(),
+                        entry.version.content.content_digest(),
                     );
                 } else if entry.version.content_bytes().is_some() {
                     // Not yet compacted locally: drop for the transfer
                     // (the receiver only needs the metadata here).
                     version.content = ContentCell::dropped_with_digest(
                         true,
-                        entry.version.content.digest(),
+                        entry.version.content.content_digest(),
                     );
                 }
                 out.push(Entry {
@@ -936,7 +940,7 @@ impl Replica {
         // with different histories) are one file, not a conflict.
         let mut seen = BTreeSet::new();
         live.retain(|id| {
-            let key = match self.versions[id].content.digest() {
+            let key = match self.versions[id].content.content_digest() {
                 Some(digest) => digest.to_vec(),
                 None => self.versions[id]
                     .content_bytes()
@@ -1099,7 +1103,7 @@ impl Replica {
             .collect();
         let mut seen = BTreeSet::new();
         live.retain(|id| {
-            let key = match self.versions[id].content.digest() {
+            let key = match self.versions[id].content.content_digest() {
                 Some(digest) => digest.to_vec(),
                 None => self.versions[id]
                     .content_bytes()
@@ -1227,15 +1231,12 @@ impl Replica {
                 }
             }
         }
-        // Own unflushed tail: versions carried by my newest log beyond
-        // the floor in the durable framing are appended by sync();
-        // their content must survive until durable (compact() drops
-        // only what sync() has framed — see Device::compact).
-        for seed in seeds {
-            for ancestor in self.ancestors(seed) {
-                keep.insert(ancestor);
-            }
-        }
+        // Ancestor *content* is not kept: parent walks, spelling and
+        // merge-base search need only ids/paths (kept as metadata for
+        // every version), and a merge base's own bytes are kept above
+        // when it belongs to a live-head set. Keeping every ancestor's
+        // bytes would make compaction a no-op on linear histories.
+        let _ = &seeds;
         keep
     }
 

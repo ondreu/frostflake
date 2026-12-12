@@ -167,7 +167,7 @@ pub(crate) fn put_entry(out: &mut Vec<u8>, entry: &Entry) {
         // Dropped by compaction: kind 2 carries only the content digest,
         // so the version id survives a reopen without the bytes (B2).
         out.push(2);
-        out.extend(entry.version.content.digest().unwrap_or([0u8; 32]));
+        out.extend(entry.version.content.content_digest().unwrap_or([0u8; 32]));
     }
     out.extend(entry.signature);
 }
