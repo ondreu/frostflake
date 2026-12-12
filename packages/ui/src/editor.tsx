@@ -175,6 +175,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
   const [note, setNote] = useState<Snapshot>();
+  const [noteActivation, setNoteActivation] = useState(0);
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
   const [selection, setSelection] = useState<Selection>();
@@ -293,6 +294,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   async function loadNote(notePath: string, options?: { request: number; anchor?: Anchor }) {
     const id = options?.request ?? ++request.current;
     setBusy(true);
+    if (options) setStatus(t("editor.openingNote", "Opening note…"));
     try {
       const current = await host.readNote(notePath);
       if (id !== request.current) return;
@@ -304,6 +306,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setConflict(false);
       setStatus("Note loaded.");
       if (options) {
+        setNoteActivation(id);
         selectTab(fileTab(current.path, isSheet(current.path) ? "table" : isCanvas(current.path) ? "canvas" :
           isDrawingPath(current.path) ? "drawing" : "file"));
         setAnchor(options.anchor ? { ...options.anchor, nonce: Date.now() } : undefined);
@@ -859,7 +862,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
-              onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor}
+              onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />
           )}
           {view === "source" && <div className={canWriteSource ? "editor with-replacement" : "editor"}>

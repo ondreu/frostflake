@@ -12,6 +12,8 @@ export type PreviewProps = {
   openPath: (path: string, anchor?: Anchor) => void;
   /** A heading or block to show once the note is drawn; `nonce` repeats a jump. */
   anchor?: Anchor & { nonce: number };
+  /** Changes when the user explicitly opens the note, including an already active tab. */
+  activation?: number;
   /** Files were imported into the vault (paste/drop): refresh the explorer. */
   onFilesImported?: () => void;
 };

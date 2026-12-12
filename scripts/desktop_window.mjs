@@ -102,6 +102,7 @@ class Window {
   /** Opens a file through the quick switcher (the exact path ranks first). */
   async goTo(path) {
     await this.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
+    await this.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
     await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   }
   async until(script, ...args) {
@@ -788,14 +789,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   })).sessionId;
   const emptyWindow = new Window(session);
   await emptyWindow.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
-  await emptyWindow.until("return document.querySelector('button.switch-open') !== null");
+  await emptyWindow.until("return document.querySelector('button.quick-open') !== null");
   await emptyWindow.until("return [...document.querySelectorAll(\"nav[aria-label='Files'] button\")].some((button) => button.title === 'Data')");
-  // Open exactly like the other notes in this file: goTo (switcher click
-  // via WebDriver, exact path + Enter), wait for the loaded status, then
-  // wait for the editor element itself before find()ing it. Earlier
-  // variants (scripted .click(), a synthetic Ctrl+K dispatch) failed to
-  // open the dialog in this freshly started window (runs 48920483077,
-  // 48923043456, 48923686064) -- the dialog field find raced the render.
+  // Open through the keyboard switcher, then type immediately once the
+  // loaded editor is available.
   await emptyWindow.goTo(EMPTY_DESKTOP);
   await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null");

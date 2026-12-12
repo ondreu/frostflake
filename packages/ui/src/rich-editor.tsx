@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
@@ -1867,6 +1867,10 @@ class NoteController {
     this.editor.commands.focus(pos);
   }
 
+  focusReopenedNote(revision: string): void {
+    if (this.base?.revision === revision && isEmptyDocumentUnits(this.base.units)) this.ensureEmptyCaret();
+  }
+
   /**
    * An empty document is one empty paragraph with the caret in it. sync()
    * builds that pending node into the document itself on every load (see the
@@ -2349,7 +2353,7 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
 /** The note editor: the Tiptap document, its writes, and the parts shared with the read-only views. */
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
-  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, onFilesImported } = props;
+  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported } = props;
   const [version, setVersion] = useState(0);
   const [lost, setLost] = useState<string | null>(null);
   const [properties, setProperties] = useState<Properties | null>(null);
@@ -2373,6 +2377,13 @@ export default function RichEditor(props: PreviewProps) {
   };
   const [controller] = useState(() => new NoteController(env));
   controller.env = env;
+  const lastActivation = useRef(activation);
+  useLayoutEffect(() => {
+    if (activation !== lastActivation.current) {
+      lastActivation.current = activation;
+      controller.focusReopenedNote(note.revision);
+    }
+  }, [activation, controller, note.revision]);
 
   /** Follows a wikilink as the core resolves it: by name, path, heading, or block. */
   async function follow(target: string) {

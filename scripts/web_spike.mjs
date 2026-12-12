@@ -3608,6 +3608,16 @@ try {
   // WEB_SPIKE_ONLY=objects runs just that scenario (a development shortcut; CI runs all).
   const only = process.env.WEB_SPIKE_ONLY;
   for (const kind of ["opfs", "indexeddb"]) {
+    if (only === "pending") {
+      const browser = await browserType.launch();
+      try {
+        const page = await openPage(await browser.newContext(), url, kind);
+        await pendingStructureLoss(page);
+      } finally {
+        await browser.close();
+      }
+      continue;
+    }
     if (only === "objects") { await objects(kind, url); continue; }
     if (only === "seeded") { await seeded(kind, url); continue; }
     if (only === "createimport") { await createImport(kind, url); continue; }
