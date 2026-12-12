@@ -2000,8 +2000,11 @@ async function scenario(kind, url, workspace) {
   await page.keyboard.press("Backspace");
   slice = slice.replace("First \r\n\r\nNew para here.", "First New para here.");
   await waitForBytes(page, SLICE, encode(slice));
-  // A table row is a structural edit of the whole table unit.
-  await page.getByRole("button", { name: "Add row" }).click();
+  // A table row is a structural edit of the whole table unit, from its row handle.
+  const tableRows = page.locator(".preview .u-table tbody tr");
+  await tableRows.last().hover();
+  await tableRows.last().locator(".table-row-handle .table-handle-trigger").click();
+  await page.locator(".table-handle-menu[role=menu]").getByRole("menuitem", { name: "Insert row below", exact: true }).click();
   slice = slice.replace("| Valve | 5 |\r\n", "| Valve | 5 |\r\n|   |   |\r\n");
   await waitForBytes(page, SLICE, encode(slice));
   assert.equal(await page.locator(".preview textarea").count(), 0, "no Markdown text field");
