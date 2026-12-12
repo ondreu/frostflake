@@ -1814,11 +1814,13 @@ class NoteController {
       // the core three-way merge first (base = the text the edits were
       // typed against, mine = the held text, theirs = the latest file);
       // a clean merge saves both, an overlap keeps the whole held draft
-      // in the persistent store behind the banner.
+      // in the persistent store behind the banner. The banner holds the
+      // whole held text, so the fragment `lost` banner would only
+      // duplicate it: show it only when no held draft could be kept.
       if (heldBefore !== null && await this.mergeHeldText(base, latest, heldBefore)) return;
-      this.env.lost(lost.join("\n\n"));
       this.env.onStatus(CONFLICT_SAVE);
-      this.keepHeldDraftText(base, latest, heldBefore);
+      const kept = this.keepHeldDraftText(base, latest, heldBefore);
+      if (!kept) this.env.lost(lost.join("\n\n"));
       return;
     }
     if (attempt === 0) await this.save(options, attempt + 1);
@@ -1859,13 +1861,15 @@ class NoteController {
   }
 
   /** Keeps the held text as the note's persistent draft behind the conflict banner. */
-  private keepHeldDraftText(base: Base, latest: Snapshot, held: string | null): void {
-    if (held === null || held === base.source) return;
+  private keepHeldDraftText(base: Base, latest: Snapshot, held: string | null): boolean {
+    if (held === null || held === base.source) return false;
     this.draft = {
       path: base.path, baseRevision: base.revision, baseText: base.source, text: held, time: Date.now(),
     };
+    this.draftStored = false;
     this.env.conflict(held, latest.source);
     void this.syncDraftStore();
+    return true;
   }
 
   /** Rebuilds the discarded nodes from the base without a write. */

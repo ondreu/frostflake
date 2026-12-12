@@ -205,7 +205,7 @@ async function twoTabsConflict(page, other) {
   await typeAtEndOf(other, "Shared sentence here.", " TABTWO");
   await other.keyboard.press("Escape");
   await other.getByRole("button", { name: "Keep mine" }).waitFor({ timeout: 10_000 });
-  const banner = other.locator(".banner");
+  const banner = other.locator(".banner.draft-conflict").first();
   assert.ok((await banner.textContent())?.includes("TABTWO"), "the banner shows my version");
   assert.ok((await banner.textContent())?.includes("TABONE"), "the banner shows their version");
   // Reload: the banner and both versions are still there.
@@ -213,7 +213,7 @@ async function twoTabsConflict(page, other) {
   await other.waitForFunction(() => window.pkmSpike);
   await openNote(other, path);
   await other.getByRole("button", { name: "Keep mine" }).waitFor({ timeout: 10_000 });
-  assert.ok((await other.locator(".banner").textContent())?.includes("TABTWO"),
+  assert.ok((await other.locator(".banner.draft-conflict").first().textContent())?.includes("TABTWO"),
     "the conflict banner survives a reload");
   await other.getByRole("button", { name: "Keep mine" }).click();
   await waitForBytes(page, path, encode("Shared sentence here. TABTWO\n"), "Keep mine writes my version");
