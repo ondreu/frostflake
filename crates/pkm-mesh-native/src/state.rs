@@ -92,6 +92,11 @@ pub struct MeshState {
 struct Log {
     file: File,
     persisted: usize,
+    /// Framed size after the last compaction rewrite (0 = never). The
+    /// auto-trigger fires only once the log has at least doubled past
+    /// it (bug B2 churn rerun): rewriting the whole log on every flush
+    /// over budget made merge-back take minutes and starved sessions.
+    compacted_at: usize,
 }
 
 /// Compaction budget for `mesh.log` (bug B2): at most ~32 MiB of
@@ -246,7 +251,11 @@ impl MeshState {
         let mut state = Self {
             dir: dir.to_owned(),
             _owner: owner,
-            log: Log { file, persisted: 0 },
+            log: Log {
+                file,
+                persisted: 0,
+                compacted_at: 0,
+            },
             device,
             applied: Applied::default(),
         };
@@ -283,6 +292,7 @@ impl MeshState {
             log: Log {
                 file,
                 persisted: kept,
+                compacted_at: 0,
             },
             device,
             applied,
@@ -293,7 +303,9 @@ impl MeshState {
     /// device.
     pub fn flush(&mut self) -> io::Result<()> {
         self.log.write(&mut self.device)?;
-        if self.device.bytes().len() > LOG_BUDGET {
+        if self.device.bytes().len() > LOG_BUDGET
+            && self.device.bytes().len() >= self.log.compacted_at.saturating_mul(2).max(1)
+        {
             self.compact().map_err(|error| match error {
                 StateError::Io(inner) => inner,
                 other => io::Error::other(format!("{other:?}")),
@@ -312,6 +324,7 @@ impl MeshState {
             .map_err(|error| StateError::Io(io::Error::other(format!("{error:?}"))))?;
         let bytes = self.device.bytes().to_vec();
         self.log.rewrite(&self.dir, &bytes)?;
+        self.log.compacted_at = size;
         Ok(size)
     }
 
