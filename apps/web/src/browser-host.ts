@@ -587,6 +587,23 @@ export function browserHost(
       }
       return core.search(notes, query, criteria ?? null, cursor ?? null, 20);
     },
+    async tagTree() {
+      const notes = [];
+      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+      for (const path of await this.listPaths()) {
+        if (!/\.md$/i.test(path)) continue;
+        try {
+          notes.push({ path, source: decoder.decode((await store.read(path)).bytes) });
+        } catch {
+          // A note was removed between listing and reading, or is not UTF-8.
+        }
+      }
+      try {
+        return core.tagTree(notes);
+      } catch (error) {
+        throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
+      }
+    },
     async listFolder(folder) {
       return folderPage(await store.list(), folder);
     },

@@ -66,6 +66,9 @@ export type Capabilities = { write: boolean; batch: boolean; recover: boolean; s
 export type SearchHit = { path: string; title: string; excerpt: string };
 export type SearchPage = { hits: SearchHit[]; next_cursor?: string | null };
 
+export type VaultTag = { name: string; segment: string; direct_notes: number; total_notes: number; children: VaultTag[] };
+export type VaultTags = { tags: VaultTag[]; tagged_notes: number };
+
 /** Full search criteria, the same on desktop, web, server and MCP. */
 export type SearchCriteria = {
   folder?: string | null;
@@ -456,6 +459,8 @@ export interface NoteHost {
   listFolder(folder: string, cursor?: string | null): Promise<FolderPage>;
   /** Every note, base, and sheet this app may read, outside hidden folders, for the quick switcher. */
   listPaths(): Promise<string[]>;
+  /** Tags and distinct note counts in the readable part of the vault. */
+  tagTree?(): Promise<VaultTags>;
   /** Full-text search, by note title and body, like the desktop's search panel. */
   search(query: string, criteria?: SearchCriteria | null, cursor?: string | null): Promise<SearchPage>;
   /**

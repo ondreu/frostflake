@@ -3217,13 +3217,11 @@ async function objects(kind, url) {
     await settings.getByRole("button", { name: "Close settings" }).click();
     await settings.waitFor({ state: "detached" });
 
-    // The explorer's switch: Tags is a disabled placeholder; Objects lists Person, but its base does not exist yet.
+    // The explorer's switch includes the real tag tree. Objects lists Person,
+    // but its base does not exist yet.
     const explorer = page.getByRole("group", { name: "Explorer mode" });
     assert.deepEqual(await explorer.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
-    assert.equal(await explorer.getByRole("button", { name: "Tags" }).isDisabled(), true);
-    const plannedTags = page.getByText("Tag explorer · Planned", { exact: true });
-    await plannedTags.waitFor();
-    assert.equal(await explorer.getByRole("button", { name: "Tags" }).getAttribute("aria-describedby"), await plannedTags.getAttribute("id"));
+    assert.equal(await explorer.getByRole("button", { name: "Tags" }).isEnabled(), true);
     await explorer.getByRole("button", { name: "Objects" }).click();
     const objectsNav = page.getByRole("navigation", { name: "Objects" });
     await objectsNav.getByRole("button", { name: "Person" }).click();
@@ -3602,6 +3600,41 @@ async function rendering(kind, url) {
   }
 }
 
+async function tagExplorer(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const page = await openPage(await browser.newContext(), url, kind);
+    const fixture = {
+      "Direct.md": "---\ntags: [field, field/ice]\n---\n\n# Direct\n",
+      "Descendant.md": "Measurements #field/ice\n",
+      "Unrelated.md": "Private research #office\n",
+      ".frostflake/Private.md": "Hidden #field/hidden\n",
+    };
+    for (const [path, source] of Object.entries(fixture)) await putExternal(page, path, encode(source));
+    await page.reload();
+    const modes = page.getByRole("group", { name: "Explorer mode" });
+    await modes.getByRole("button", { name: "Tags", exact: true }).press("Enter");
+    const tags = page.getByRole("navigation", { name: "Tags", exact: true });
+    const field = tags.locator('[data-tag="field"] > details > summary');
+    await field.waitFor();
+    assert.equal(await field.locator("small").textContent(), "2");
+    const ice = tags.locator('[data-tag="field/ice"]');
+    assert.equal(await ice.isVisible(), false);
+    await field.press("Enter");
+    await ice.waitFor();
+    assert.equal(await ice.locator("small").textContent(), "2");
+    assert.equal(await tags.locator('[data-tag="field/hidden"]').count(), 0);
+    await page.reload();
+    await tags.waitFor();
+    assert.equal(await modes.getByRole("button", { name: "Tags", exact: true }).getAttribute("aria-pressed"), "true");
+    await modes.getByRole("button", { name: "Files", exact: true }).click();
+    await page.getByRole("navigation", { name: "Files", exact: true }).waitFor();
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-spike-"));
 const { server, url } = await serve();
 try {
@@ -3619,6 +3652,7 @@ try {
       continue;
     }
     if (only === "objects") { await objects(kind, url); continue; }
+    if (only === "tag-explorer") { await tagExplorer(kind, url); continue; }
     if (only === "seeded") { await seeded(kind, url); continue; }
     if (only === "createimport") { await createImport(kind, url); continue; }
     if (only === "tasksquery") { await tasksQuery(kind, url); continue; }
@@ -3633,6 +3667,7 @@ try {
     await taskSettings(kind, url);
     await commentsHost(kind, url);
     await objects(kind, url);
+    await tagExplorer(kind, url);
     await createImport(kind, url);
     await tasksQuery(kind, url);
     await rendering(kind, url);

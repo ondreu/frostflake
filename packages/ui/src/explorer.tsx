@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
-import { errorMessage, type FolderEntry, type NoteHost, type ObjectType } from "./host";
+import { errorMessage, type FolderEntry, type NoteHost, type ObjectType, type VaultTag, type VaultTags } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
@@ -172,12 +172,15 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   );
 }
 
-export type ExplorerMode = "files" | "objects";
+export type ExplorerMode = "files" | "objects" | "tags";
 
 const MODE_KEY = "pkm-explorer-mode";
 
 function loadMode(): ExplorerMode {
-  try { return localStorage.getItem(MODE_KEY) === "objects" ? "objects" : "files"; } catch { return "files"; }
+  try {
+    const mode = localStorage.getItem(MODE_KEY);
+    return mode === "objects" || mode === "tags" ? mode : "files";
+  } catch { return "files"; }
 }
 
 /** The object types, each opening its base (or saying there is none yet). */
@@ -214,11 +217,39 @@ function ObjectsList({ host, types, current, open, refresh }: {
   );
 }
 
-/**
- * The sidebar's explorer: a switch between Files (the tree), Tags (not built
- * yet: shown as a disabled placeholder), and Objects (the types, when the
- * host has them). The chosen segment is kept on this device.
- */
+function TagRows({ tags }: { tags: VaultTag[] }) {
+  return <ul className="tag-tree">{tags.map((tag) => {
+    const label = <><span title={tag.name}>#{tag.segment}</span><small aria-label={t("explorer.tagCount", "{count} notes", {
+      count: tag.total_notes,
+    })}>{tag.total_notes}</small></>;
+    return <li key={tag.name} data-tag={tag.name}>
+      {tag.children.length ? <details><summary className="row tag-row"><Icon name="chevron" />{label}</summary>
+        <TagRows tags={tag.children} /></details> : <div className="row tag-row">{label}</div>}
+    </li>;
+  })}</ul>;
+}
+
+function TagExplorer({ host, refresh }: { host: NoteHost; refresh: number }) {
+  const [tree, setTree] = useState<VaultTags | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    void host.tagTree?.().then((value) => {
+      if (active) { setTree(value); setError(""); }
+    }, (failure) => {
+      if (active) setError(errorMessage(failure));
+    });
+    return () => { active = false; };
+  }, [host, refresh]);
+  return <nav aria-label={t("explorer.tags", "Tags")} aria-busy={!tree && !error}>
+    {error && <p className="notice" role="alert">{error}</p>}
+    {!tree && !error && <p role="status">{t("explorer.loadingTags", "Loading tags…")}</p>}
+    {tree && (tree.tags.length ? <TagRows tags={tree.tags} /> : <p>{t("explorer.noTags", "No tags yet.")}</p>)}
+    <p className="planned-feature">{t("explorer.tagActionsPlanned", "Tagged note lists and tag renaming · Planned")}</p>
+  </nav>;
+}
+
+/** Explorer modes are kept on this device. */
 export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects, newDrawing, openBeside, tools, onImported }: {
   host: NoteHost;
   current?: string;
@@ -236,7 +267,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
 }) {
   const tagsPlan = useId();
   const [stored, setMode] = useState<ExplorerMode>(loadMode);
-  const mode = stored === "objects" && objects ? "objects" : "files";
+  const mode = stored === "objects" && objects ? "objects" : stored === "tags" && host.tagTree ? "tags" : "files";
   function choose(next: ExplorerMode) {
     setMode(next);
     try { localStorage.setItem(MODE_KEY, next); } catch { /* not kept */ }
@@ -247,15 +278,17 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
         <h2 className="cap">Explorer</h2>
         <div className="seg" role="group" aria-label="Explorer mode">
           <button type="button" aria-pressed={mode === "files"} onClick={() => choose("files")}>Files</button>
-          <button type="button" aria-pressed={false} aria-describedby={tagsPlan} disabled>{t("explorer.tags", "Tags")}</button>
+          <button type="button" aria-pressed={mode === "tags"} aria-describedby={host.tagTree ? undefined : tagsPlan}
+            disabled={!host.tagTree} onClick={() => choose("tags")}>{t("explorer.tags", "Tags")}</button>
           {objects && <button type="button" aria-pressed={mode === "objects"} onClick={() => choose("objects")}>Objects</button>}
         </div>
         {tools}
       </div>
-      <p className="planned-feature" id={tagsPlan}>{t("explorer.tagsPlanned", "Tag explorer · Planned")}</p>
+      {!host.tagTree && <p className="planned-feature" id={tagsPlan}>{t("explorer.tagsPlanned", "Tag explorer · Planned")}</p>}
       {mode === "files"
         ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} openBeside={openBeside} newDrawing={newDrawing} onImported={onImported} />
-        : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
+        : mode === "tags" ? <TagExplorer host={host} refresh={refresh} />
+          : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
     </section>
   );
 }

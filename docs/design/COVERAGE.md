@@ -18,7 +18,7 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 | preview-parts.tsx | Note/heading/block embeds, math/footnotes, code, images, tables | Add missing Markdown states and comment behavior | Knowledge.md, Mathematics.md |
 | agent-dock.tsx | Resizable AI dock and an AI workspace with collapsible history. Both report Not connected. | Client integration, tools, skills, connections, scope and conversation history are planned. | `web_shell.mjs` and `web_mobile.mjs` assert the disconnected state |
 | graph/canvas/Mermaid/Excalidraw | Modules exist; deeper code inspection pending | Reference interactive mock, not engine verification | Canvas and Mermaid seeds; drawing fixture pending |
-| explorer, search, daily, inbox, object creation | Files and Objects, ordered vault-backed pins, Quick access, Deep search, existing Daily and Inbox, native search with citations | Tag tree and browser semantic search are marked Planned. Template selection continues in chunk B. | `web_shell.mjs` exercises pin persistence, reordering and removal, results, empty and invalid filters. `web_spike.mjs` retains host-filter and citation tests. |
+| explorer, search, daily, inbox, object creation | Files and Objects, ordered vault-backed pins, Quick access, Deep search, existing Daily and Inbox, native search with citations | Nested tags show distinct note counts. Tagged note lists, tag renaming and browser semantic search are marked Planned. Template selection continues in chunk B. | `web_shell.mjs` exercises pin persistence, reordering and removal, results, empty and invalid filters. `web_spike.mjs` retains host-filter and citation tests. |
 
 ## Design-first interpretation
 

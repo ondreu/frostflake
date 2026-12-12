@@ -142,6 +142,7 @@ export const tauriHost: NoteHost = {
     }
   },
   listPaths: () => invoke<string[]>("list_paths"),
+  tagTree: () => invoke("tag_tree", { prefix: null }),
   async search(query, criteria, cursor) {
     const page = await invoke<{ hits: { citation: { path: string }; title: string; excerpt: string }[]; next_cursor?: string | null }>(
       "search", { query, criteria: criteria ?? null, cursor: cursor ?? null });
