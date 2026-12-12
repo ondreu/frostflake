@@ -41,6 +41,7 @@ sleep 2
 
 step "desktop window"
 node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
+node scripts/desktop_tags_search.mjs "$desktop"
 step "desktop attachments"
 node scripts/desktop_attachments.mjs "$desktop"
 step "desktop embeds"

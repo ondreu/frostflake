@@ -8,7 +8,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use pkm_retrieval::tags::TagTree;
+use pkm_retrieval::{
+    metadata::{TagMatch, tag_matches},
+    tags::TagTree,
+};
 
 use crate::{Vault, VaultError, load_note, search::visit_notes, sync_replica::Stamp};
 
@@ -21,6 +24,63 @@ pub(crate) struct TagCache(Mutex<HashMap<String, CachedTags>>);
 type CachedTags = (Stamp, Arc<[String]>);
 
 impl Vault {
+    /// The paths of notes carrying `tag` or a descendant, from the same
+    /// cached tags the tree counts. Read-only and scoped to readable notes.
+    pub fn tag_notes(&self, tag: &str) -> Result<Vec<String>, VaultError> {
+        let wanted = pkm_retrieval::metadata::normalize_tag(tag);
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut cache = self
+            .tag_cache
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("tag cache is poisoned"))?;
+        let mut paths = Vec::new();
+        visit_notes(
+            &self.root,
+            "",
+            &self.access,
+            &mut |directory, name, path| {
+                let stamp = Stamp::read(directory, name)?;
+                let tags = if let Some((known, tags)) = cache.get(path)
+                    && *known == stamp
+                {
+                    Arc::clone(tags)
+                } else {
+                    let (note, file) = match load_note(directory, name.as_ref()) {
+                        Ok(loaded) => loaded,
+                        Err(VaultError::NotRegularFile) => return Ok(()),
+                        Err(VaultError::Io(error))
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                            ) =>
+                        {
+                            return Ok(());
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    let tags: Arc<[String]> = pkm_retrieval::metadata::tags(note.source()).into();
+                    let after = Stamp::of_file(&file)?;
+                    let kept = if after == stamp { stamp } else { Stamp::NEVER };
+                    cache.insert(path.to_owned(), (kept, Arc::clone(&tags)));
+                    tags
+                };
+                if tags
+                    .iter()
+                    .any(|name| tag_matches(name, &wanted, TagMatch::Descendants))
+                {
+                    paths.push(path.to_owned());
+                }
+                Ok(())
+            },
+        )?;
+        drop(cache);
+        paths.sort();
+        Ok(paths)
+    }
+
     /// The tag hierarchy of every note this client may read: for each name,
     /// the notes that carry it and the notes that carry it or a name below
     /// it (see `docs/tags.md`). With `prefix`, only that name's subtree.

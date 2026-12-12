@@ -6,6 +6,12 @@ import { IndexedDbSyncState, OpfsSyncState, localRunner, syncHost, type SyncLoca
 
 // Sync reads and writes exact bytes; it never edits through the core.
 const noCore: Core = {
+  tagNotes() {
+    throw new Error("the sync worker does not list tagged notes");
+  },
+  tagRenamePlan() {
+    throw new Error("the sync worker does not rename tags");
+  },
   mergeNotes() {
     throw new Error("the sync worker does not merge notes");
   },

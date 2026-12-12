@@ -9,7 +9,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_pinned_plan", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs", "pkm_plan_block", "pkm_tasks", "pkm_tasks_query", "pkm_merge_notes"]) {
+for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_pinned_plan", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs", "pkm_plan_block", "pkm_tasks", "pkm_tasks_query", "pkm_merge_notes", "pkm_tag_notes", "pkm_tag_rename_plan"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -274,6 +274,25 @@ assert.deepEqual(callRaw("pkm_tag_tree", JSON.stringify({ notes: tagGolden.notes
 assert.deepEqual(callRaw("pkm_tag_tree", JSON.stringify({ notes: tagGolden.notes, prefix: "project" })),
   [0, tagGolden.expected_project]);
 assert.equal(callRaw("pkm_tag_tree", "{}")[0], 5);
+// A tag list uses the same descendant rule as the tree counts.
+const [taggedCode, tagged] = callRaw("pkm_tag_notes", JSON.stringify({
+  notes: [
+    { path: "A.md", source: "---\ntags: [research/source]\n---\n" },
+    { path: "B.md", source: "research is a word but not a tag\n" },
+  ], tag: "research",
+}));
+assert.equal(taggedCode, 0, JSON.stringify(tagged));
+assert.deepEqual(tagged.paths, ["A.md"]);
+assert.equal(callRaw("pkm_tag_notes", "{}")[0], 5);
+// A rename plan is byte-exact and carries the plan hash for a safe resend.
+const [renameCode, renamePlan] = callRaw("pkm_tag_rename_plan", JSON.stringify({
+  notes: [{ path: "A.md", source: "---\ntags: [project/alpha]\n---\n#project/design\n", revision: "r1" }],
+  from: "project", to: "work",
+}));
+assert.equal(renameCode, 0, JSON.stringify(renamePlan));
+assert.equal(renamePlan.updates.length, 2, JSON.stringify(renamePlan));
+assert.match(renamePlan.plan, /^[0-9a-f]{32}$/);
+assert.equal(callRaw("pkm_tag_rename_plan", "{}")[0], 5);
 // Bases: the golden requests give the same JSON as the native build.
 const baseRequests = JSON.parse(readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases_requests.json", import.meta.url), "utf8"));
 const baseResults = baseRequests.map((request) => {

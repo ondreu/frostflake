@@ -62,6 +62,8 @@ type Exports = {
   pkm_graph(ptr: number, len: number): number;
   pkm_similar_pairs(ptr: number, len: number): number;
   pkm_tag_tree(ptr: number, len: number): number;
+  pkm_tag_notes(ptr: number, len: number): number;
+  pkm_tag_rename_plan(ptr: number, len: number): number;
   pkm_conflicts(ptr: number, len: number): number;
   pkm_compare(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
   pkm_kinship(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
@@ -275,6 +277,10 @@ export type Core = {
   /** The top similar-note pairs over `notes` (score at least 0.30, bounded); throws `{message}`. */
   similarPairs(notes: { path: string; text: string }[], perNote?: number, maxPairs?: number): SimilarPair[];
   tagTree(notes: { path: string; source: string }[]): import("../../../packages/ui/src/host").VaultTags;
+  /** Paths of notes carrying a tag or one of its descendants, with the shared rules. */
+  tagNotes(notes: { path: string; source: string }[], tag: string): string[];
+  /** Plans a tag subtree rename over these notes with the shared core; writes nothing. Throws `{message}`. */
+  tagRenamePlan(notes: { path: string; source: string; revision: string }[], from: string, to: string): import("../../../packages/ui/src/tag-actions.ts").TagRenamePreview;
   /** The conflict copies among `paths`, by the same naming rule as native devices. */
   conflicts(paths: string[]): ConflictCopy[];
   /**
@@ -779,6 +785,20 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const status = withInputs([request], ([ptr, len]) => wasm.pkm_tag_tree(ptr, len));
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: output?.message ?? "The tag tree could not be loaded." };
+      return output;
+    },
+    tagNotes(notes, tag) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, tag }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_tag_notes(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: output?.message ?? "The tagged notes could not be listed." };
+      return output.paths;
+    },
+    tagRenamePlan(notes, from, to) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, from, to }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_tag_rename_plan(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: output?.message ?? "The tag rename could not be planned." };
       return output;
     },
     planTableCellEdit(source, start, end, row, column, value) {

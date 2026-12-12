@@ -131,6 +131,7 @@ pub fn tag_tree<'a>(
 /// A note the WebAssembly host passes to [`tag_tree_json`].
 #[derive(Deserialize)]
 struct TreeNote {
+    path: String,
     source: String,
 }
 
@@ -154,6 +155,122 @@ pub fn tag_tree_json(request: &str) -> Result<String, String> {
         .collect();
     let tree = tag_tree(tags.iter().map(Vec::as_slice), request.prefix.as_deref());
     serde_json::to_string(&tree).map_err(|error| error.to_string())
+}
+
+#[derive(Deserialize)]
+struct TagNotesRequest {
+    notes: Vec<TreeNote>,
+    tag: String,
+}
+
+/// The vault-relative paths of notes carrying `tag` or one of its
+/// descendants, from the same normalized tags and rule the tree counts.
+pub fn tag_notes_json(request: &str) -> Result<String, String> {
+    let request: TagNotesRequest = serde_json::from_str(request)
+        .map_err(|error| format!("The tagged-notes request is invalid: {error}"))?;
+    let tag = normalize_tag(&request.tag);
+    if tag.is_empty() {
+        return Err("The tag is empty.".to_owned());
+    }
+    let paths: Vec<&str> = request
+        .notes
+        .iter()
+        .filter(|note| {
+            metadata::tags(&note.source)
+                .iter()
+                .any(|name| tag_matches(name, &tag, TagMatch::Descendants))
+        })
+        .map(|note| note.path.as_str())
+        .collect();
+    serde_json::to_string(&serde_json::json!({ "paths": paths })).map_err(|error| error.to_string())
+}
+
+/// One note the browser sends to the shared rename planner.
+#[derive(Deserialize)]
+struct RenameNote {
+    path: String,
+    source: String,
+    revision: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenameRequest {
+    notes: Vec<RenameNote>,
+    from: String,
+    to: String,
+}
+
+#[derive(Serialize)]
+struct RenameUpdate<'a> {
+    path: &'a str,
+    expected_revision: &'a str,
+    start_byte: usize,
+    end_byte: usize,
+    replacement: String,
+}
+
+#[derive(Serialize)]
+struct RenameSkipped<'a> {
+    path: &'a str,
+    reason: &'static str,
+}
+
+#[derive(Serialize)]
+struct RenamePlan<'a> {
+    updates: Vec<RenameUpdate<'a>>,
+    skipped: Vec<RenameSkipped<'a>>,
+    plan: String,
+}
+
+/// Plans `{"notes":[{"path","source","revision"}],"from","to"}` with the same
+/// core rules native uses, returning every byte edit and a hash of the plan.
+/// No note is written here: the caller applies the edits at the revisions
+/// shown, and keeps the hash for a safe replay.
+pub fn tag_rename_plan_json(request: &str) -> Result<String, String> {
+    use std::hash::{Hash, Hasher};
+
+    let request: RenameRequest = serde_json::from_str(request)
+        .map_err(|error| format!("The tag rename request is invalid: {error}"))?;
+    let rename = TagRename::new(&request.from, &request.to)
+        .map_err(|reason| format!("The tag could not be renamed: {reason}"))?;
+    let mut updates = Vec::new();
+    let mut skipped = Vec::new();
+    for note in &request.notes {
+        if !metadata::tags(&note.source)
+            .iter()
+            .any(|tag| rename.renamed(tag).is_some())
+        {
+            continue;
+        }
+        match plan_rename(&note.source, &rename) {
+            Ok(edits) => {
+                for edit in &edits {
+                    updates.push(RenameUpdate {
+                        path: &note.path,
+                        expected_revision: &note.revision,
+                        start_byte: edit.start_byte,
+                        end_byte: edit.end_byte,
+                        replacement: edit.replacement.clone(),
+                    });
+                }
+            }
+            Err(reason) => skipped.push(RenameSkipped {
+                path: &note.path,
+                reason,
+            }),
+        }
+    }
+    let fingerprint = serde_json::to_string(&(&updates, &skipped)).unwrap_or_default();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    fingerprint.hash(&mut hasher);
+    let plan = format!("{:032x}", hasher.finish());
+    serde_json::to_string(&RenamePlan {
+        updates,
+        skipped,
+        plan,
+    })
+    .map_err(|error| error.to_string())
 }
 
 /// A replacement of `start_byte..end_byte` in one note.

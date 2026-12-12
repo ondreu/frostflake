@@ -125,8 +125,10 @@ async function checkDesktop() {
   await search.getByLabel("Search notes").fill("crystal");
   await search.getByRole("button", { name: "Search", exact: true }).click();
   await search.locator(".deep-search-results button").first().waitFor();
-  assert.equal(await search.getByRole("button", { name: "Semantic · Planned" }).isDisabled(), true);
-  assert.equal(await search.getByRole("button", { name: "Text", pressed: true }).count(), 1);
+  assert.equal(await search.getByRole("button", { name: "Semantic", exact: true }).isDisabled(), false);
+  await search.getByRole("button", { name: "Semantic", exact: true }).click();
+  await search.getByText("No local model here. Showing keyword results instead.").waitFor();
+  assert.equal(await search.getByRole("button", { name: "Semantic", pressed: true }).count(), 1);
   await search.getByText("Filters", { exact: true }).click();
   await search.getByLabel("Folder", { exact: true }).fill("Nonexistent folder");
   await search.getByRole("button", { name: "Search", exact: true }).click();
