@@ -542,6 +542,9 @@ pub fn run_gated(
         let wants = device.replica.missing_content_wants();
         conn.send(&wants_message(&wants))?;
         recv_entries(device, save, conn, &mut received)?;
+        let wants = parse_wants(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        let reply = device.replica.entries_for_versions(&wants);
+        send_entries(conn, &reply)?;
     } else {
         let (frontier, _) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
         let frontier = frontier.ok_or(SessionError::Protocol)?;
