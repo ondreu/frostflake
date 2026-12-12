@@ -28,11 +28,21 @@ export function excalidrawFontsDir(appRoot: string): string {
 
 export function excalidrawFonts(appRoot: string): Plugin {
   const fonts = excalidrawFontsDir(appRoot);
+  const runtime = `${dirname(fonts).split(sep).join("/")}/`;
   let outDir = "dist";
   return {
     name: "excalidraw-fonts",
     configResolved(config) {
       outDir = join(config.root, config.build.outDir);
+    },
+    transform(code, id) {
+      if (!id.startsWith(runtime) || !code.includes(".ASSETS_FALLBACK_URL")) return;
+      // The pinned runtime appends a CDN URL even when EXCALIDRAW_ASSET_PATH
+      // is provided. A missing optional font should fall back to system text.
+      const fallback = /return ([\w$]+)\.push\(new URL\([\w$]+,[\w$]+\.ASSETS_FALLBACK_URL\)\),\1(?=[;}])/;
+      const local = code.replace(fallback, "return $1");
+      if (local === code) this.error("The Excalidraw font loader changed. Check its local-only fallback.");
+      return local;
     },
     configureServer(server) {
       server.middlewares.use("/fonts", (request, response, next) => {

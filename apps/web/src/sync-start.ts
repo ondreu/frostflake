@@ -58,7 +58,7 @@ export function createStarter<Settings, Sync>(deps: StarterDeps<Settings, Sync>)
         report(null);
         return sync;
       } catch (error) {
-        failure = `Sync could not start: ${error instanceof Error ? error.message : String(error)}`;
+        failure = "Sync could not start. Check the settings, then try again.";
         if (index + 1 < attempts) await sleep(deps.retryDelayMs ?? 250);
       }
     }

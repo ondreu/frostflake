@@ -143,12 +143,17 @@ function startServer(state, port = 0) {
 
 async function openNote(window, path) {
   // Through the quick switcher: the exact path ranks first.
-  await window.click(await window.css("button.switch-open"));
+  await window.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
+  await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
   await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]"
     + " && document.querySelector('p.status').textContent === 'Note loaded.'", path);
   // The byte-range tools live in the source view.
-  await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
+  if (!await window.run("return !!document.querySelector('.editor textarea[readonly]')")) {
+    const options = await window.run("return !!document.querySelector('.editor-options summary')");
+    if (options) await window.click(await window.css(".editor-options summary"));
+    await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
+  }
   await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
 }
 
@@ -175,15 +180,37 @@ try {
   const serverState = join(workspace, "server");
   await mkdir(serverState, { mode: 0o700 });
   await chmod(serverState, 0o700);
-  const vaultId = run(serverBinary, serverState, "create-vault").trim();
-  for (const name of ["laptop", "desktop"]) {
-    run(serverBinary, serverState, "add-device", vaultId, name, "--token-file",
-      join(workspace, `${name}.token`));
-  }
-  run(clientBinary, "new-key", join(workspace, "vault.key"));
   let port;
   ({ server, port } = await startServer(serverState));
   const url = `http://127.0.0.1:${port}`;
+  const parseLines = (text) => Object.fromEntries(text.trim().split("\n").filter((l) => l.includes("=")).map((l) => l.split(/=(.*)/s).slice(0, 2)));
+  const code = run(serverBinary, serverState, "setup-code").trim();
+  const laptopState = join(workspace, "laptop.sync");
+  const claimed = parseLines(run(clientBinary, "claim", "--state", laptopState,
+    "--server", url, "--code", code, "--name", "laptop"));
+  const vaultId = claimed.vault_id;
+  const keyFile = join(laptopState, "key");
+  const host = spawn(clientBinary,
+    ["add-session", "--state", laptopState, "--server", url, "--vault-id", vaultId,
+     "--token-file", join(laptopState, "token"), "--key-file", keyFile,
+     "--device-id", claimed.device_id],
+    { stdio: ["ignore", "pipe", "pipe"] });
+  const offer = await new Promise((resolveOffer, rejectOffer) => {
+    const found = {};
+    host.stdout.setEncoding("utf8");
+    host.stdout.on("data", (chunk) => {
+      for (const line of String(chunk).split("\n")) {
+        const at = line.indexOf("=");
+        if (at > 0) found[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+      }
+      if (found.join_url && found.code) resolveOffer(found);
+    });
+    host.on("error", rejectOffer);
+    setTimeout(() => rejectOffer(new Error("pairing host produced no offer")), 30_000);
+  });
+  const joined = parseLines(run(clientBinary, "join", offer.join_url, offer.code, "desktop",
+    "--state", join(workspace, "desktop.sync")));
+  await new Promise((done) => host.on("exit", done));
 
   const laptop = join(workspace, "laptop");
   const desktop = join(workspace, "desktop");
@@ -192,9 +219,9 @@ try {
     await mkdir(dirname(join(laptop, path)), { recursive: true });
     await writeFile(join(laptop, path), encode(text));
   }
-  const syncLaptop = () => JSON.parse(run(clientBinary, laptop, "--state", join(workspace, "laptop.sync"),
-    "--server", url, "--vault-id", vaultId, "--token-file", join(workspace, "laptop.token"),
-    "--key-file", join(workspace, "vault.key"), "--device", "laptop").trim().split("\n").at(-1));
+  const syncLaptop = () => JSON.parse(run(clientBinary, laptop, "--state", laptopState,
+    "--server", url, "--vault-id", vaultId, "--token-file", join(laptopState, "token"),
+    "--key-file", keyFile, "--device", "laptop", "--device-id", claimed.device_id).trim().split("\n").at(-1));
   // Hidden folders such as .obsidian and .frostflake sync too (December 10);
   // the fixture has none of the files the shared exclude rule keeps local.
   const visible = Object.keys(fixture);
@@ -211,8 +238,8 @@ try {
 
   const settings = join(workspace, "desktop-sync.json");
   await writeFile(settings, JSON.stringify({
-    server: url, vault_id: vaultId, device: "desktop", token_file: "desktop.token",
-    key_file: "vault.key", state: "desktop.sync", max_file_mb: 1,
+    server: url, vault_id: vaultId, device: "desktop", device_id: joined.device_id,
+    token_file: "desktop.sync/token", key_file: "laptop.sync/key", state: "desktop.sync", max_file_mb: 1,
   }));
   await chmod(settings, 0o600);
   const wrapper = join(workspace, "pkm-desktop-test");
@@ -238,9 +265,9 @@ try {
   await window.until("return document.querySelector('nav[aria-label=\"Files\"] button.tree-row[title=\"Tasks fixture.md\"]') !== null");
   // The device name and other details live in Settings → Sync, opened from the pill.
   await window.click(await window.css(".sync-state"));
-  await window.until("return document.querySelector('dialog.settings[open] .sync-details')?.textContent.includes('desktop')");
-  await window.click(await window.css("dialog.settings[open] button[aria-label='Close settings']"));
-  await window.until("return document.querySelector('dialog.settings[open]') === null");
+  await window.until("return document.querySelector('.settings-tabpanel .sync-details')?.textContent.includes('desktop')");
+  await window.click(await window.css(".settings-tabpanel button[aria-label='Close settings']"));
+  await window.until("return document.querySelector('.settings-tabpanel') === null");
 
   // 2. A window edit reaches the other device.
   await openNote(window, DAILY);
@@ -311,7 +338,13 @@ try {
   assert.deepEqual(await readFile(join(desktop, DAILY)), encode(daily));
   assert.ok(!Object.keys(await files(desktop)).some((name) => name.includes("(conflict")), "no copy file on the desktop");
   assert.ok(!Object.keys(await files(laptop)).some((name) => name.includes("(conflict")), "no copy file on the laptop");
-  assert.equal(await window.resolvePending(DAILY, "keep_other"), true);
+  await window.until("return document.querySelector('.sync-state')?.textContent === '1 change to review'");
+  await window.click(await window.css(".sync-state"));
+  await window.click(await window.css(`[aria-label="Compare ${DAILY}"]`));
+  await window.until("return document.querySelector('.pending-comparison')?.textContent.includes('tomorrow')");
+  await window.click(await window.button("Restore incoming version"));
+  await window.until("return [...document.querySelectorAll('.pending-conflicts [role=status]')].some((item) => item.textContent === 'Conflict resolved.')");
+  await window.click(await window.css(".settings-workspace button[aria-label='Close settings']"));
   assert.deepEqual(await readFile(join(desktop, DAILY)), desktopVersion);
   assert.deepEqual(await window.pendingConflicts(), []);
   // The resolution reaches the laptop; both devices converge byte for byte.

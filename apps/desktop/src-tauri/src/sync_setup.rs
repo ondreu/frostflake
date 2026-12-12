@@ -35,7 +35,7 @@ use pkm_sync_native::{
 use pkm_vault_fs::{FileAuditLog, Vault};
 use serde::{Deserialize, Serialize};
 
-use crate::{CommandError, Open, Session, failed, secret_store};
+use crate::{CommandError, Open, Session, failed, secret_store, worker_failed};
 
 /// How long a pairing window stays open.
 const PAIRING_LIFETIME: Duration = Duration::from_secs(10 * 60);
@@ -152,31 +152,18 @@ impl SyncFiles {
 
     fn read_server(&self) -> Result<ServerMeta, String> {
         let text = std::fs::read_to_string(self.server_settings())
-            .map_err(|error| format!("server settings: {error}"))?;
-        serde_json::from_str(&text).map_err(|error| format!("server settings: {error}"))
+            .map_err(|_| "The server settings could not be read.".to_string())?;
+        serde_json::from_str(&text).map_err(|_| "The server settings are not valid.".to_string())
     }
 
     fn save_server(&self, meta: &ServerMeta) -> Result<(), String> {
         let bytes = serde_json::to_vec(meta).map_err(|error| error.to_string())?;
-        let file = self.server_settings();
-        let parent = file.parent().unwrap_or(Path::new("."));
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        let temporary = file.with_extension("json.tmp");
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
         #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut handle = options
-            .open(&temporary)
-            .map_err(|error| error.to_string())?;
-        use std::io::Write as _;
-        handle
-            .write_all(&bytes)
-            .map_err(|error| error.to_string())?;
-        handle.sync_all().map_err(|error| error.to_string())?;
-        drop(handle);
-        std::fs::rename(&temporary, &file).map_err(|error| error.to_string())?;
-        Ok(())
+        let mode = Some(0o600);
+        #[cfg(not(unix))]
+        let mode = None;
+        crate::durable_file::write_file_durably(&self.server_settings(), &bytes, mode)
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -274,6 +261,11 @@ fn server_config(files: &SyncFiles, meta: &ServerMeta) -> Result<SyncConfig, Com
         state,
         ca_pem: None,
         max_file_bytes: Some(pkm_sync_native::DEFAULT_MAX_FILE_BYTES),
+        device_id: meta
+            .device_id
+            .as_deref()
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| failed("config_failed", "The saved device id is missing."))?,
     })
 }
 
@@ -282,7 +274,7 @@ fn start_server(open: &Open, files: &SyncFiles, meta: &ServerMeta) -> Result<(),
     let store = FileStateStore::open_owned(&config.state).map_err(|error| {
         failed(
             "sync_state",
-            format!("The sync state could not be opened: {error}"),
+            "The sync state could not be opened. Check that the app's storage is writable, then try again.".to_string(),
         )
     })?;
     let mut replica = open.vault.view().map_err(CommandError::from)?;
@@ -333,6 +325,44 @@ fn store_server_secrets(credentials: &ServerCredentials) -> Result<(), CommandEr
     Ok(())
 }
 
+fn store_signing_key(
+    files: &SyncFiles,
+    meta: &ServerMeta,
+    key: &pkm_sync_native::DeviceSigningKey,
+) -> Result<(), CommandError> {
+    let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The sync state could not be opened: {error}"),
+        )
+    })?;
+    store.save_signing_key(key).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The signing key could not be saved: {error}"),
+        )
+    })
+}
+
+fn store_trust(
+    files: &SyncFiles,
+    meta: &ServerMeta,
+    trust: &pkm_sync_native::PinnedTrust,
+) -> Result<(), CommandError> {
+    let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The sync state could not be opened: {error}"),
+        )
+    })?;
+    store.save_trust(trust).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The trust could not be saved: {error}"),
+        )
+    })
+}
+
 fn store_wrapping_key(
     files: &SyncFiles,
     meta: &ServerMeta,
@@ -341,13 +371,13 @@ fn store_wrapping_key(
     let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
         failed(
             "sync_state",
-            format!("The sync state could not be opened: {error}"),
+            "The sync state could not be opened. Check that the app's storage is writable, then try again.".to_string(),
         )
     })?;
     store.save_wrapping_key(key).map_err(|error| {
         failed(
             "sync_state",
-            format!("The wrapping key could not be saved: {error}"),
+            "The wrapping key could not be saved. Check that the app's storage is writable, then try again.".to_string(),
         )
     })
 }
@@ -379,45 +409,84 @@ pub async fn server_setup(
                 "This vault already has a server setup.",
             ));
         }
-        let (key, recovery_public) = match stored_server_key(&files.id)? {
-            Some(key) => (key, None),
-            None => {
-                let setup = lock(&open.setup);
-                let kit = setup.kit.as_ref().ok_or_else(|| {
-                    failed(
-                        "kit_required",
-                        "Create a recovery kit to use a sync server.",
-                    )
-                })?;
-                let confirmed = setup.saved
-                    || answers
-                        .as_ref()
-                        .is_some_and(|answers| kit.confirms(answers));
-                if !confirmed {
-                    return Err(failed(
-                        "kit_not_confirmed",
-                        "Those words do not match the recovery kit. Check them and try again.",
-                    ));
-                }
-                let key = kit.server_content_key();
-                let recovery_public = kit.recovery_public();
-                drop(setup);
-                save_server_key(&files.id, key)?;
-                (key, Some(recovery_public))
+        // The recovery kit derives both the content key and the owner
+        // signing key for the chained claim (docs 4.9), so claiming
+        // always needs the kit.
+        let (key, recovery_public, owner_secret) = {
+            let setup = lock(&open.setup);
+            let kit = setup.kit.as_ref().ok_or_else(|| {
+                failed(
+                    "kit_required",
+                    "Create a recovery kit to use a sync server.",
+                )
+            })?;
+            let confirmed = setup.saved
+                || answers
+                    .as_ref()
+                    .is_some_and(|answers| kit.confirms(answers));
+            if !confirmed {
+                return Err(failed(
+                    "kit_not_confirmed",
+                    "Those words do not match the recovery kit. Check them and try again.",
+                ));
             }
+            let key = kit.server_content_key();
+            let recovery_public = kit.recovery_public();
+            let owner_secret = kit.owner_signing_key();
+            drop(setup);
+            save_server_key(&files.id, key)?;
+            (key, Some(recovery_public), owner_secret)
         };
-        let credentials =
-            server_setup::first_device_with_key(&server, &setup_code, &name, key, recovery_public)
+        let credentials = {
+            let recovery = recovery_public.expect("kit recovery public");
+            let owner = pkm_sync_native::DeviceSigningKey::from_bytes(owner_secret);
+            let signing = pkm_sync_native::DeviceSigningKey::generate()
                 .map_err(|error| failed("server_setup_failed", error.to_string()))?;
+            let wrapping = pkm_sync_native::WrappingKey::generate()
+                .map_err(|error| failed("server_setup_failed", error.to_string()))?;
+            let device_id = pkm_sync::DeviceId::from_bytes({
+                let mut bytes = [0u8; 16];
+                getrandom::fill(&mut bytes)
+                    .map_err(|error| failed("server_setup_failed", format!("{error}")))?;
+                bytes
+            });
+            let genesis = owner.sign_create(
+                &owner.public_hex(),
+                device_id,
+                &signing.public_hex(),
+                &wrapping.public_hex(),
+            );
+            server_setup::first_device_genesis(
+                server_setup::ClaimParams {
+                    server,
+                    setup_code,
+                    device_name: name.clone(),
+                    key,
+                    recovery_public: Some(recovery),
+                },
+                genesis,
+                server_setup::ClaimKeys {
+                    wrapping,
+                    signing,
+                    device_id,
+                },
+                None,
+            )
+            .map_err(|error| failed("server_setup_failed", error.to_string()))?
+        };
         // `credentials.server` is the normalized URL (a typed bare address
         // gains its http:// scheme there); keep that form in the config.
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
         store_server_secrets(&credentials)?;
         store_wrapping_key(files, &meta, &credentials.wrapping_key)?;
+        store_signing_key(files, &meta, &credentials.signing_key)?;
+        if let Some(trust) = &credentials.trust {
+            store_trust(files, &meta, trust)?;
+        }
         files.save_server(&meta).map_err(|error| {
             failed(
                 "config_failed",
-                format!("The server settings could not be saved: {error}"),
+                "The server settings could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
         {
@@ -428,7 +497,7 @@ pub async fn server_setup(
         start_server(&open, files, &meta)
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))?
+    .map_err(|error| worker_failed())?
 }
 
 /// Runs blocking work (secret store, sockets, HTTP) off Tauri's main thread.
@@ -440,7 +509,7 @@ where
 {
     tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|error| failed("worker_failed", error.to_string()))?
+        .map_err(|error| worker_failed())?
 }
 
 /// Creates the recovery kit for a first server setup, including a legacy
@@ -513,16 +582,20 @@ pub async fn server_join(
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
         store_server_secrets(&credentials)?;
         store_wrapping_key(files, &meta, &credentials.wrapping_key)?;
+        store_signing_key(files, &meta, &credentials.signing_key)?;
+        if let Some(trust) = &credentials.trust {
+            store_trust(files, &meta, trust)?;
+        }
         files.save_server(&meta).map_err(|error| {
             failed(
                 "config_failed",
-                format!("The server settings could not be saved: {error}"),
+                "The server settings could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
         start_server(&open, files, &meta)
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))?
+    .map_err(|error| worker_failed())?
 }
 
 fn server_configured(open: &Open) -> bool {
@@ -563,11 +636,30 @@ pub async fn server_add_device(
         }
         // The wrapping key lets this device wrap every epoch key for the new
         // device, so it can read a vault that has been rotated.
-        let wrapping = FileStateStore::open(files.dir.join(&meta.state))
-            .ok()
-            .and_then(|store| store.wrapping_key().ok());
-        let (host, _) = server_setup::open_pairing(&meta.server, vault, &token, &key, wrapping)
-            .map_err(|error| failed("pairing_failed", error.to_string()))?;
+        let state_dir = files.dir.join(&meta.state);
+        let store = FileStateStore::open(&state_dir).ok();
+        let wrapping = store.as_ref().and_then(|s| s.wrapping_key().ok());
+        let signing = store.as_ref().and_then(|s| s.signing_key().ok());
+        let trust = store.as_ref().and_then(|s| s.load_trust().ok().flatten());
+        let (Some(signing), Some(trust)) = (signing, trust) else {
+            return Err(failed(
+                "pairing_failed",
+                "This device has no pinned key chain; claim or pair it first.",
+            ));
+        };
+        let (host, _) = server_setup::open_pairing(
+            &meta.server,
+            vault,
+            &token,
+            &key,
+            server_setup::HostKeys {
+                wrapping,
+                signing,
+                trust,
+            },
+            None,
+        )
+        .map_err(|error| failed("pairing_failed", error.to_string()))?;
         let status = host.status();
         lock(&open.setup).server_pairing = Some(host);
         Ok(status)
@@ -606,7 +698,7 @@ pub async fn server_pairing_cancel(session: tauri::State<'_, Session>) -> Result
     if let Some(host) = host {
         tauri::async_runtime::spawn_blocking(move || host.cancel())
             .await
-            .map_err(|error| failed("worker_failed", error.to_string()))?;
+            .map_err(|error| worker_failed())?;
     }
     Ok(())
 }
@@ -763,9 +855,10 @@ pub fn autostart(open: &Open) {
             start_server(open, files, &meta)
         })();
         if let Err(error) = started {
-            let message = format!("Sync could not start: {}", command_text(error));
-            eprintln!("pkm-desktop: server sync did not start: {message}");
-            lock(&open.setup).problem = Some(message);
+            let detail = command_text(error);
+            eprintln!("pkm-desktop: server sync did not start: {detail}");
+            lock(&open.setup).problem =
+                Some("Sync could not start. Check the settings, then try again.".into());
         }
         return;
     }
@@ -780,7 +873,7 @@ pub fn autostart(open: &Open) {
                 // between the two): write them again.
                 app_settings()
                     .save(&files.settings())
-                    .map_err(|error| format!("The sync settings could not be saved: {error}"))?;
+                    .map_err(|error| "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string())?;
                 MeshConfig::load(&files.settings())?
             }
         };
@@ -929,7 +1022,7 @@ pub async fn mesh_save_kit(
                 });
             tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
                 .await
-                .map_err(|error| failed("worker_failed", error.to_string()))?
+                .map_err(|error| worker_failed())?
         }
     };
     let Some(picked) = picked else {
@@ -946,7 +1039,8 @@ pub async fn mesh_save_kit(
             if error.kind() == std::io::ErrorKind::AlreadyExists {
                 "That file already exists. Save the kit as a new file.".to_owned()
             } else {
-                format!("The recovery kit could not be saved: {error}")
+                "The recovery kit could not be saved. Choose another folder, then try again."
+                    .to_string()
             },
         )
     })?;
@@ -1025,7 +1119,7 @@ pub async fn mesh_create_group(
         config.save(&files.settings()).map_err(|error| {
             failed(
                 "config_failed",
-                format!("The sync settings could not be saved: {error}"),
+                "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
         let config =
@@ -1033,7 +1127,7 @@ pub async fn mesh_create_group(
         let state = kit.create_group(&config.state, &name).map_err(|error| {
             failed(
                 "group_failed",
-                format!("The device group could not be created: {error}"),
+                "The device group could not be created. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
         if let Some(id) = &open.info().id {
@@ -1047,7 +1141,7 @@ pub async fn mesh_create_group(
         start_now(&open, &config, state)
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))?
+    .map_err(|error| worker_failed())?
 }
 
 /// Starts the mesh for a group just created or joined; a failure is kept
@@ -1126,7 +1220,8 @@ pub async fn mesh_add_device(
         .map_err(|error| {
             failed(
                 "pairing_failed",
-                format!("This device could not wait for the new one: {error}"),
+                "This device is not waiting for a new device. Open pairing again, then try again."
+                    .to_string(),
             )
         })?;
         let status = host.status();
@@ -1166,7 +1261,7 @@ pub async fn mesh_pairing_cancel(session: tauri::State<'_, Session>) -> Result<(
     if let Some(host) = host {
         tauri::async_runtime::spawn_blocking(move || host.cancel())
             .await
-            .map_err(|error| failed("worker_failed", error.to_string()))?;
+            .map_err(|error| worker_failed())?;
     }
     Ok(())
 }
@@ -1183,11 +1278,11 @@ pub async fn mesh_find_devices(
     };
     let found = tauri::async_runtime::spawn_blocking(move || setup::find_pairing(port, FIND_WAIT))
         .await
-        .map_err(|error| failed("worker_failed", error.to_string()))?
+        .map_err(|error| worker_failed())?
         .map_err(|error| {
             failed(
                 "find_failed",
-                format!("This device could not listen on the local network: {error}"),
+                "This device could not listen on the local network. Check the connection, then try again.".to_string(),
             )
         })?;
     Ok(found.iter().map(ToString::to_string).collect())
@@ -1247,7 +1342,7 @@ pub async fn mesh_join(
         config.save(&files.settings()).map_err(|error| {
             failed(
                 "config_failed",
-                format!("The sync settings could not be saved: {error}"),
+                "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
         let config =
@@ -1256,7 +1351,7 @@ pub async fn mesh_join(
         start_now(&open, &config, state)
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))?
+    .map_err(|error| worker_failed())?
 }
 
 #[cfg(test)]

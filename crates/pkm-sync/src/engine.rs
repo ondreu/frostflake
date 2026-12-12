@@ -114,6 +114,9 @@ pub enum SyncError {
     Envelope(String),
     /// The server refused a push as malformed.
     Invalid(String),
+    /// The server's epochs, wraps, or chain failed device-side
+    /// verification (docs/crypto.md 4.9). The code is stable.
+    Untrusted(String),
 }
 
 impl std::fmt::Display for SyncError {
@@ -124,6 +127,7 @@ impl std::fmt::Display for SyncError {
             Self::State(message) => write!(formatter, "sync state: {message}"),
             Self::Envelope(message) => write!(formatter, "encryption: {message}"),
             Self::Invalid(message) => write!(formatter, "refused push: {message}"),
+            Self::Untrusted(code) => write!(formatter, "untrusted server data: {code}"),
         }
     }
 }
@@ -1884,15 +1888,25 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         Ok(out)
     }
 
-    /// One retained version's bytes by its listing revision (T17),
-    /// fetched through the ordinary sealed-blob path and checked
-    /// against the revision, exactly like a pulled version. A tombstone
-    /// version reads back as empty bytes.
+    /// One retained version's bytes by revision (T17). A pending side
+    /// can still be in the local bases store before it reaches server
+    /// history. Both sources are checked against the requested revision.
     pub async fn read_note_version(
         &self,
         path: &str,
         revision: &str,
     ) -> Result<Vec<u8>, SyncError> {
+        let state = self.store.load().await?.unwrap_or_default();
+        let pending = state.conflicts.values().any(|record| {
+            record.path == path
+                && (record.other_revision == revision || record.shown_revision == revision)
+        });
+        if pending
+            && let Some(bytes) = self.store.load_base(revision).await?
+            && revision_of(&bytes) == revision
+        {
+            return Ok(bytes);
+        }
         let sequenced = self.file_history(path).await?;
         let mut found = None;
         for item in &sequenced {
@@ -2498,6 +2512,13 @@ mod tests {
         // Restart = a fresh store view over the same persisted state.
         let again = futures_executor::block_on(store.load()).unwrap().unwrap();
         assert!(again.conflicts.contains_key(&file));
+        // The server has never received this device's conflicting edit.
+        // Compare can still read its verified local bytes for this path.
+        let other_revision = revision_of(&other);
+        let read =
+            |path| futures_executor::block_on(engine.read_note_version(path, &other_revision));
+        assert_eq!(read("Plan.md").unwrap(), other);
+        assert!(read("Unrelated.md").is_err());
         // keep_other writes the other side checked against the shown side.
         assert!(
             futures_executor::block_on(
@@ -2508,6 +2529,10 @@ mod tests {
         assert_eq!(replica.files.borrow()["Plan.md"], b"budget: 12\n".to_vec());
         let after = futures_executor::block_on(store.load()).unwrap().unwrap();
         assert!(after.conflicts.is_empty());
+        assert!(
+            read("Plan.md").is_err(),
+            "a cleared conflict no longer selects a local base"
+        );
         assert_eq!(replica.files.borrow().len(), 1, "no extra (copy) file");
     }
 

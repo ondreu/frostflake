@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type NoteHost, type SearchHit } from "./host";
+import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { mergeBodyHits, rankPaths, type BodyHit } from "./switch";
 
@@ -23,13 +24,17 @@ export function matchCommands(commands: SwitcherCommand[], query: string): Switc
   return commands.filter((command) => words.every((word) => command.label.toLowerCase().includes(word)));
 }
 
-export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose }: {
+export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, actions, refresh = 0 }: {
   host: NoteHost;
   recent: string[];
   commands?: SwitcherCommand[];
   onOpen: (path: string) => void;
-  onClose: () => void;
+  onClose?: () => void;
+  actions?: ReactNode;
+  refresh?: number;
 }) {
+  const id = useId();
+  const mark = new URL("../../../assets/brand/frostflake.svg", import.meta.url).href;
   const dialog = useRef<HTMLDialogElement>(null);
   const [paths, setPaths] = useState<string[] | null>(null);
   const [error, setError] = useState("");
@@ -50,7 +55,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose }: 
       (problem) => { if (live) setError(errorMessage(problem)); },
     );
     return () => { live = false; };
-  }, [host]);
+  }, [host, refresh]);
 
   useEffect(() => {
     const term = query.trim();
@@ -62,43 +67,55 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose }: 
     return () => { live = false; window.clearTimeout(timer); };
   }, [host, query]);
 
-  const merged = paths ? mergeBodyHits(rankPaths(paths, query, recent), bodyHits as BodyHit[]) : [];
+  const names = !onClose && !query.trim() ? recent.filter((path) => paths?.includes(path)) : paths;
+  const merged = names ? mergeBodyHits(rankPaths(names, query, recent), bodyHits as BodyHit[]) : [];
   const files: Item[] = merged.map((entry) => ({ kind: "file", path: entry.path, excerpt: entry.excerpt }));
-  const found: Item[] = matchCommands(commands, query).map((command) => ({ kind: "command", command }));
+  const commandMode = query.startsWith("/");
+  const found: Item[] = (!onClose && !query ? [] : matchCommands(commands, commandMode ? query.slice(1) : query)).map((command) => ({ kind: "command", command }));
   // Typing "new ..." asks for a command; otherwise files come first.
-  const items = /^new\b/i.test(query.trim()) ? [...found, ...files] : [...files, ...found];
-  const index = Math.min(active, items.length - 1);
+  const items = commandMode ? found : /^new\b/i.test(query.trim()) ? [...found, ...files] : [...files, ...found];
+  const index = Math.min(Math.max(0, active), items.length - 1);
   const chosen = items[index];
+
+  function step(delta: number) {
+    const next = Math.max(0, Math.min(index + delta, items.length - 1));
+    setActive(next);
+    document.getElementById(`${id}-${next}`)?.scrollIntoView({ block: "nearest" });
+  }
 
   function run(item: Item | undefined) {
     if (!item) return;
-    onClose();
+    onClose?.();
+    if (!onClose) { setQuery(""); setActive(0); }
     if (item.kind === "file") onOpen(item.path);
     else item.command.run();
   }
 
-  return (
-    <dialog ref={dialog} className="switcher" aria-label="Go to file" onClose={onClose}
-      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+  const content = (
       <div className="switcher-box">
+        {!onClose && <><img className="quick-mark" src={mark} alt="" /><h1>{t("workspace.quick", "Quick access")}</h1></>}
         <label className="switcher-field">
           <Icon name="search" />
-          <input autoFocus role="combobox" aria-label="File name" aria-expanded="true"
-            aria-controls="switcher-list" aria-activedescendant={chosen ? `switch-${index}` : undefined}
-            placeholder="Type a file name" value={query}
+          <input autoFocus={!!onClose} role="combobox" aria-label={onClose ? "File name" : t("quick.field", "Find a note or command")} aria-expanded="true"
+            aria-controls={id} aria-activedescendant={chosen ? `${id}-${index}` : undefined}
+            placeholder={onClose ? "Type a file name" : t("quick.placeholder", "Find a note or type / for commands…")} value={query}
             onChange={(event) => { setQuery(event.currentTarget.value); setActive(0); }}
             onKeyDown={(event) => {
-              if (event.key === "ArrowDown") { event.preventDefault(); setActive((at) => Math.min(at + 1, items.length - 1)); }
-              if (event.key === "ArrowUp") { event.preventDefault(); setActive((at) => Math.max(at - 1, 0)); }
+              if (event.key === "ArrowDown") { event.preventDefault(); step(1); }
+              if (event.key === "ArrowUp") { event.preventDefault(); step(-1); }
               if (event.key === "Enter") { event.preventDefault(); run(chosen); }
             }} />
+          {!onClose && <kbd>Ctrl K</kbd>}
         </label>
+        {actions}
+        {!onClose && <h2>{query ? t("quick.results", "Results") : t("quick.recent", "Recent")}</h2>}
+        <div className="switcher-results">
         {error && <p className="notice" role="alert">{error}</p>}
-        <ul id="switcher-list" role="listbox" aria-label="Files" className="switcher-list">
+        <ul id={id} role="listbox" aria-label="Files" className="switcher-list">
           {items.map((item, at) => {
             if (item.kind === "command") {
               return (
-                <li key={`command:${item.command.id}`} id={`switch-${at}`} role="option" aria-selected={item === chosen}
+                <li key={`command:${item.command.id}`} id={`${id}-${at}`} role="option" aria-selected={item === chosen}
                   data-command={item.command.id} onMouseMove={() => setActive(at)} onClick={() => run(item)}>
                   <Icon name={item.command.icon} />
                   <span className="switcher-name">{item.command.label}</span>
@@ -109,7 +126,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose }: 
             const path = item.path;
             const slash = path.lastIndexOf("/");
             return (
-              <li key={path} id={`switch-${at}`} role="option" aria-selected={item === chosen} title={path}
+              <li key={path} id={`${id}-${at}`} role="option" aria-selected={item === chosen} title={path}
                 onMouseMove={() => setActive(at)} onClick={() => run(item)}>
                 <Icon name={kindIcon(path)} />
                 <span className="switcher-name">{path.slice(slash + 1).replace(/\.excalidraw\.md$|\.(md|csv|base|canvas|excalidraw)$/i, "")}</span>
@@ -119,9 +136,14 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose }: 
             );
           })}
         </ul>
-        {paths && !items.length && <p className="instruction">No file matches “{query.trim()}”.</p>}
-        {!paths && !error && <p className="instruction">Loading…</p>}
+        {paths && !items.length && <p className="instruction">{!onClose && !query
+          ? t("quick.noRecent", "No recent notes")
+          : t("quick.noMatch", "No file matches “{query}”.", { query: query.trim() })}</p>}
+        {!paths && !error && <p className="instruction" role="status">{t("quick.loading", "Loading…")}</p>}
+        </div>
       </div>
-    </dialog>
   );
+  return onClose ? <dialog ref={dialog} className="switcher" aria-label="Go to file" onClose={onClose}
+    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>{content}</dialog>
+    : <section className="quick-access" aria-label={t("workspace.quick", "Quick access")}>{content}</section>;
 }

@@ -254,25 +254,53 @@ class SyncWorld:
         self.work = work
         self.state = server_state
         self.state.mkdir(mode=0o700)
-        self.vault_id = run(self.server_binary, str(self.state), "create-vault").stdout.strip()
-        self.key = work / "vault.key"
-        run(self.client_binary, "new-key", str(self.key))
+        self.vault_id = None
+        self.key = None
         self.server = None
         self.current = {}
+        self.claimed = None
 
     def start(self):
         self.server = SyncServer(self.server_binary, self.state)
 
     def device(self, name, vault, sync_state):
-        out = run(self.server_binary, str(self.state), "add-device", self.vault_id, name).stdout
-        token = self.work / f"{name}.token"
-        token.write_text(re.search(r"^token (\w+)$", out, re.M).group(1))
-        token.chmod(0o600)
+        def parse_lines(text):
+            return dict(line.split("=", 1) for line in text.strip().splitlines() if "=" in line)
+
+        if self.claimed is None:
+            code = run(self.server_binary, str(self.state), "setup-code").stdout.strip()
+            claimed = parse_lines(run(self.client_binary, "claim", "--state", str(sync_state),
+                                      "--server", self.server.url, "--code", code,
+                                      "--name", name).stdout)
+            self.vault_id = claimed["vault_id"]
+            self.key = Path(sync_state) / "key"
+            self.claimed = (claimed, sync_state)
+            info = claimed
+        else:
+            claimed, host_state = self.claimed
+            host = subprocess.Popen(
+                [self.client_binary, "add-session", "--state", str(host_state),
+                 "--server", self.server.url, "--vault-id", self.vault_id,
+                 "--token-file", str(Path(host_state) / "token"),
+                 "--key-file", str(Path(host_state) / "key"),
+                 "--device-id", claimed["device_id"]],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            offer = {}
+            for line in host.stdout:
+                if "=" in line:
+                    k, v = line.strip().split("=", 1)
+                    offer[k] = v
+                if "join_url" in offer and "code" in offer:
+                    break
+            info = parse_lines(run(self.client_binary, "join", offer["join_url"], offer["code"],
+                                   name, "--state", str(sync_state)).stdout)
+            host.wait(timeout=60)
+        token = Path(sync_state) / "token"
         vault.mkdir(parents=True, exist_ok=True)
         return lambda: [self.client_binary, str(vault), "--state", str(sync_state),
                         "--server", self.server.url, "--vault-id", self.vault_id,
                         "--token-file", str(token), "--key-file", str(self.key),
-                        "--device", name]
+                        "--device", name, "--device-id", info["device_id"]]
 
     def sync(self, name, command):
         """One client run; returns its report, or None if it failed."""

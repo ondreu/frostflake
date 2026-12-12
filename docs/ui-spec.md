@@ -2,7 +2,7 @@
 
 Design-first rule (author, December 11): define the intended interaction before adapting existing functionality. Approved design changes may reshape behavior; update this document when they do. Preserve format compatibility, local-first operation, data integrity, permissions and recovery. See [UI workflow](design/WORKFLOW.md).
 
-The author-approved revision 3 design kit in `docs/design/README.md` governs visual and interaction design; the December 10 UI review records approved behavior. Use shared semantic Glacier tokens, 8px gaps, both density modes, and inspect actual desktop and phone screens in both themes before merging. Use stable i18n keys with English defaults; translate other locales before release, preferably through a low-cost subagent.
+The author-approved V9 design kit in `docs/design/README.md` governs visual and interaction design; the December 10 UI review records approved behavior. Use shared semantic Glacier tokens, 8px gaps, both density modes, and inspect actual desktop and phone screens in both themes before merging. Use stable i18n keys with English defaults; translate other locales before release, preferably through a low-cost subagent.
 
 What every view and control of the UI does. The [approved design kit](design/README.md) governs visuals; this specification and the December 10 review govern behavior.
 
@@ -57,7 +57,8 @@ tabs), context, and the agent dock under the context panel.
 | Vault switcher (mark, name, kind) | Switch or add vaults; the second line says local, synced, or read-only. |
 | Collapse | Sidebar becomes a rail of icons. |
 | **New object** | Create a note from a template. In a vault without object types it creates a plain note. The arrow beside it lists the object types (Settings → Objects). |
-| Search (magnifier) | Command palette (Ctrl/⌘ K): go to a file, run a command, create. Deep search of note content is a separate view, opened from the palette ("Search notes for ...") and from its own shortcut. |
+| Quick access | A workspace tab with recent notes and a searchable file and command list. Ctrl/⌘ K also opens the command palette from any workspace. |
+| Search (magnifier) | Opens Deep search with vault filters. The native local model supplies semantic ranking when available. Browser semantic search is planned. |
 | Inbox | The inbox base (below), with the unprocessed count. Hidden when the inbox is off. |
 | Tasks | The tasks view, with the open count. |
 | Daily | Today's daily note, with today's date. |
@@ -128,8 +129,10 @@ for longer work. Two kinds of agent:
    example through the same host as the sync server.
 2. **A built-in assistant**, later. Same chat, same write path.
 
-The chat shows scopes (which notes or folders it may see), the conversation,
-and quick actions; it picks its own tools.
+The connected chat will show scopes (which notes or folders it may see), the
+conversation and quick actions. Until the MCP client is available, both AI
+surfaces show **Not connected**. Tools, Skills, Connections and Context are
+labeled **Planned** in the AI workspace.
 
 ## Views
 

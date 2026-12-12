@@ -47,7 +47,7 @@ export async function sha256(bytes: Uint8Array): Promise<string> {
 function segments(path: string): string[] {
   const parts = path.split("/");
   if (parts.some((part) => part === "" || part === "." || part === "..")) {
-    throw new Error(`Invalid note path: ${path}`);
+    throw new Error("That path is not a vault-relative note path.");
   }
   return parts;
 }
@@ -152,7 +152,7 @@ export class OpfsStore implements NoteStore {
     const current = await this.bytesUnlocked(path);
     const revision = current === null ? null : await sha256(current);
     if (revision !== expected) {
-      throw new Error(`${path} changed since sync read it (expected ${expected ?? "no file"})`);
+      throw new Error("The note changed since it was read; nothing was written.");
     }
   }
 
@@ -276,7 +276,7 @@ export class IndexedDbStore implements NoteStore {
     return this.transaction<StoredNote>("readonly", (store, done, fail) => {
       const request = store.get(path);
       request.onsuccess = () => {
-        if (!(request.result instanceof ArrayBuffer)) return fail(new Error(`Note not found: ${path}`));
+        if (!(request.result instanceof ArrayBuffer)) return fail(new Error("The note was not found in this vault."));
         const bytes = new Uint8Array(request.result);
         done({ path, bytes, revision: this.core.revision(bytes) });
       };
@@ -307,7 +307,7 @@ export class IndexedDbStore implements NoteStore {
     return this.locked(path, async () => {
       const current = await this.readBytes(path);
       const revision = current === null ? null : await sha256(current);
-      if (revision !== expected) throw new Error(`${path} changed`);
+      if (revision !== expected) throw new Error("The note changed since it was read; nothing was written.");
       await this.put(path, bytes);
     });
   }
@@ -315,7 +315,7 @@ export class IndexedDbStore implements NoteStore {
   async removeIf(path: string, expected: string) {
     return this.locked(path, async () => {
       const current = await this.readBytes(path);
-      if (current === null || (await sha256(current)) !== expected) throw new Error(`${path} changed`);
+      if (current === null || (await sha256(current)) !== expected) throw new Error("The note changed since it was read; nothing was written.");
       await this.remove(path);
     });
   }
@@ -324,8 +324,8 @@ export class IndexedDbStore implements NoteStore {
     const [first, second] = [from, to].sort();
     return this.locked(first, () => this.locked(second, async () => {
       const current = await this.readBytes(from);
-      if (current === null || (await sha256(current)) !== expected) throw new Error(`${from} changed`);
-      if ((await this.readBytes(to)) !== null) throw new Error(`${to} exists`);
+      if (current === null || (await sha256(current)) !== expected) throw new Error("The note changed since it was read; nothing was written.");
+      if ((await this.readBytes(to)) !== null) throw new Error("A note with that name already exists.");
       await this.put(to, current);
       await this.remove(from);
     }));
@@ -336,7 +336,7 @@ export class IndexedDbStore implements NoteStore {
     return this.transaction<EditResult>("readwrite", (store, done, fail) => {
       const get = store.get(request.path);
       get.onsuccess = () => {
-        if (!(get.result instanceof ArrayBuffer)) return fail(new Error(`Note not found: ${request.path}`));
+        if (!(get.result instanceof ArrayBuffer)) return fail(new Error("The note was not found in this vault."));
         const result = this.core.applyPatches(
           new Uint8Array(get.result as ArrayBuffer),
           request.expectedRevision, request.patches,
@@ -371,7 +371,7 @@ export async function openStore(core: Core, requested: string | null, name?: str
     try {
       return { store: await OpfsStore.open(core, name), fallbackReason: null };
     } catch (error) {
-      reason = `OPFS failed to open: ${error instanceof Error ? error.message : String(error)}`;
+      reason = "OPFS could not be opened; using browser storage instead";
     }
   }
   return { store: await IndexedDbStore.open(core, name), fallbackReason: reason };

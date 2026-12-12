@@ -18,6 +18,12 @@ export type SyncSettings = {
   key: string;
   /** The persistent device X25519 wrapping secret, when setup created one. */
   wrapping?: string;
+  /** The device Ed25519 signing secret (docs 4.9), when setup created one. */
+  signing?: string;
+  /** This device's server device id, when known. */
+  device_id?: string;
+  /** The pinned key-chain trust as JSON, when chained. */
+  trust?: string;
 };
 
 /** Mirrors `pkm_sync_native::SyncStatus`, so the sync panels can share one shape. */
@@ -205,7 +211,7 @@ export class IndexedDbSyncState implements SyncState {
 }
 
 function checkName(name: string) {
-  if (!/^[0-9a-f]{64}$/.test(name)) throw new Error("invalid revision or blob id");
+  if (!/^[0-9a-f]{64}$/.test(name)) throw new Error("That revision or blob name is not valid.");
   return name;
 }
 
@@ -262,7 +268,7 @@ export function syncHost(
     },
     async read(path) {
       const bytes = await vault.readBytes(path);
-      if (bytes === null) throw new Error(`${path} does not exist`);
+      if (bytes === null) throw new Error("The note was not found in this vault.");
       return bytes;
     },
     write: (path, bytes, expected) => vault.writeIf(path, bytes, expected),
@@ -770,7 +776,7 @@ export class WebSync {
   /** The device's token, vault key, and wrapping key never appear in a message. */
   private redact(message: string): string {
     let text = message;
-    for (const secret of [this.settings.token, this.settings.key, this.settings.wrapping]) {
+    for (const secret of [this.settings.token, this.settings.key, this.settings.wrapping, this.settings.signing]) {
       if (secret) text = text.split(secret).join("[redacted]");
     }
     return text;

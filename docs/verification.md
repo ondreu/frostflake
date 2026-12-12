@@ -1,5 +1,13 @@
 # Verification
 
+## V9 shell gate (December 12, 2026)
+
+GitHub Actions run 48906593678 passed check, web, desktop, docker, windows and supply-chain on `d5611f8be32db007eaccb2776345f4be9d0d9009`. The native run exercised citation search, batch and recovery access, and dropping a file into a second editor while preserving the original note. The latest shell rebase includes the mesh removal fix and requires a fresh exact-commit gate.
+
+## V9 Welcome and creation (December 12, 2026)
+
+The final local build passed `apps/web/node_modules/.bin/tsc -p apps/web`, `apps/desktop/node_modules/.bin/tsc -p apps/desktop`, `apps/web/node_modules/.bin/vite build --config apps/web/vite.config.ts --logLevel error apps/web`, `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` and `node scripts/check_snowbox.mjs` (all exit 0). Chromium passed `node scripts/web_welcome.mjs --screenshots`, `node scripts/web_mobile.mjs`, `node scripts/web_shell.mjs` and `WEB_SPIKE_ONLY=objects node scripts/web_spike.mjs` (all exit 0). Native and full integration checks run in the six-job branch gate.
+
 What is checked, how to run it, and the latest result of each check. The
 dated history, with the bugs each run found, is in `plan.md` under
 **Status**. Update the table below whenever a check is run on a new
@@ -22,7 +30,7 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Sync failures | `scripts/sync_fault_mcp.py` | fsync failures at 8 points |
 | Sync server | `scripts/smoke_sync_server.py` | Auth, blobs, compare-and-swap, replay, groups, paging, rewound history, long poll, SSE, prompt shutdown with open long polls and SSE, restart, CORS origin allowlist (preflight, allowed and refused origins). The unauthenticated source offer `GET /v1/about` (`tests/about_http.rs`, unclaimed server: 200, the four fields, no auth header) is checked by `cargo test` |
 | Two vaults | `scripts/sync_two_vaults.py` | Two client processes through a real server: notes and attachments (image, non-UTF-8 note, 5 MiB PDF) byte for byte, hidden files untouched, merge, pending-conflict records for a note and an attachment, a file over the size limit kept on its device and reported, rename, delete, latency |
-| MCP with sync | `scripts/sync_mcp.py` | `pkm-mcp --sync` with a server behind HTTPS with a private CA (a client without the CA refuses it) and a second device; tokens written by `add-device --token-file`, never printed; one owner per replica, background pull, edits both ways within seconds (long poll), server outage with warnings and retries, pending-conflict record in `sync_status` and `list_sync_conflicts`, scopes, no secrets in output, `sync` audit entries |
+| MCP with sync | `scripts/sync_mcp.py` | `pkm-mcp --sync` with a server behind HTTPS with a private CA (a client without the CA refuses it) and a second device; devices provisioned by claim/pairing (`pkm-sync-client claim`, `join`), never printing tokens; one owner per replica, background pull, edits both ways within seconds (long poll), server outage with warnings and retries, pending-conflict record in `sync_status` and `list_sync_conflicts`, scopes, no secrets in output, `sync` audit entries |
 | Power cut (kills) | `scripts/power_cut.py --cut kill` | The power-cut harness itself, with process kills |
 | Self-hosting image | `scripts/docker_sync_server.py` (CI job `docker`, not in `check.sh`) | The image: non-root private `/data`, admin through `docker exec`, no tokens in logs, allowed hosts, sync, prompt `docker stop`, restart; the Compose file with Caddy internal TLS for an IP address (no SNI), ports from `.env`, CA required, long poll through Caddy, the guide's backup and restore commands (private archive; devices send back what a restored server lost) |
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
@@ -53,6 +61,17 @@ Branch `iris/crypto-preauth-cap`, December 12, 2026. Both mesh transports (Noise
 | Red first | 2026-12-12, `174762ef`/`19143113`: `a_message_above_the_preauth_cap_is_refused_before_buffering` (Noise lib) FAILED with `WouldBlock` vs `InvalidData` (old code waited for the body); `a_preauth_announcement_above_the_cap_is_refused_without_waiting_for_the_body` (iroh lib) FAILED with a 5 s timeout waiting for the body. Both exit 101 on the Bazzite desktop through `scripts/run_heavy.sh --wait`. |
 | Green after the fix | 2026-12-12: `pkm-mesh-native --lib` ok (incl. both new pre-auth tests and `an_oversized_announcement_is_refused_before_buffering` now announcing `AUTH_CAP + 1`); `pkm-mesh-iroh --lib` ok (pre-auth refusal + post-auth acceptance); `pkm-mesh --test session` 6 passed; `pkm-mesh --test churn` 3 passed; `pkm-mesh-iroh --test iroh` 4 passed. Desktop through `scripts/run_heavy.sh --wait` on `ee2e67b3` (pre-merge); the merged+formatted SHA re-gates below. |
 | `scripts/check.sh` / `scripts/web_checks.sh` | Final SHA: see the gate row. |
+| Branch CI | Final SHA: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`, `supply-chain`) on the exact commit; run link in the task report. |
+
+## Crypto/mesh security review (2026-12-12)
+
+Branch `iris/crypto-mesh-review`, December 12, 2026. Findings CMR-01..06 in `docs/security/2026-12-12-crypto-mesh-review.md`. Fixes: CMR-02 (epoch wrap refused a low-order X25519 ephemeral point) and CMR-01 (entry signature verified before a held-position resolve; defense in depth — the position-hash check already refused forged content on current wire shapes).
+
+| Check | Latest result |
+| --- | --- |
+| Red first (CMR-02) | 2026-12-12, Bazzite desktop through `scripts/run_heavy.sh --wait`: `an_order_one_ephemeral_point_is_refused_at_unwrap` FAILED without the all-zero-shared-secret check (exit 101, "unwrap must refuse a low-order ephemeral point…"); passes with it (exit 0). |
+| CMR-01 | Test `a_forged_replay_does_not_resolve_a_digestless_dropped_cell` passes with the fix; without it also passes (position-hash check refuses first) — kept as an invariant pin, rated low. |
+| `scripts/check.sh` / `scripts/web_checks.sh` | Final SHA: see the gate row in the task report; CI on the exact commit. |
 | Branch CI | Final SHA: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`, `supply-chain`) on the exact commit; run link in the task report. |
 
 ## Write-path properties and patch fuzzing
@@ -86,6 +105,10 @@ Latest: December 12, `3434b7d`, CI gate green on all six jobs. Tests:
 ## Large-vault speed
 
 Latest: December 12, `0ebc638`, CI gate green on all six jobs. `crates/pkm-vault-fs/tests/large_vault_search.rs` (2,000-note temp vault) passes: a repeat search takes at most a quarter of the cold search, and an external edit or a delete is seen. Iris checked that the test fails with the cache disabled. Measurements on a 10,000-note vault are in `docs/perf/2026-12-12-large-vault.md`.
+
+## Device-signed key chain (crypto issue 1)
+
+Latest: December 12, branch `iris/crypto-keychain`. A malicious sync server can no longer substitute epoch or wrap keys: membership is a signed op log pinned at claim/pairing/restore, wrapping registrations and epoch publications are member-signed and verified by clients (`docs/crypto.md` 4.9, 7.1). Covered by `crates/pkm-sync-keys/tests/keychain_attacks.rs` (fake wrapping key for a fake device, server-chosen epoch key, replayed epoch, dropped signature, signing by a removed device — each refused with a typed `Untrusted` code; honest setup/pair/rotate/remove/restore flows end to end), the sync server/native/setup suites, and the smoke scripts above, which now provision by claim/pairing. Residual limits are listed in `docs/crypto.md` 7.1 (issue 18 stays open).
 
 Follow-up (same day, `iris/large-vault-scans`): backlinks, the tasks query and Bases views read through a shared stamp-keyed parse cache (`note_cache.rs`). `crates/pkm-vault-fs/tests/large_vault_scans.rs` passes: repeat backlinks/tasks at most a quarter of a fresh-vault cold call (Bases a half — evaluator floor), external edit/delete/rename seen, cached results equal a fresh vault's; mutation-checked on the bench desktop. At 10,000 notes repeat backlinks/tasks fell from ~390/~430 ms to ~50/~46 ms; Bases ~520 → ~440 ms (evaluator-bound). Local `check.sh`/`web_checks.sh` did not run (Bazzite Data disk at its 30 GB floor); the accepted gate is GitHub CI on the exact branch SHA.
 
@@ -1787,3 +1810,62 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | Green after the fixes | 2026-12-12: `cargo test -p pkm-vault-fs -p pkm-mcp -p pkm-sync-server` exit 0 (429 tests) on the Bazzite desktop through `scripts/run_heavy.sh --wait`, including the three new tests. |
 | Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
 | GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
+
+## Glacier V9 shell (December 11, 2026)
+
+| Check | Latest result |
+| --- | --- |
+| Web build | `npm --prefix apps/web run build` exited 0 on `b7251d2`. This builds the Rust WASM modules, runs TypeScript and creates the production bundle. |
+| Snowbox workspace | `node scripts/web_shell.mjs --screenshots` exited 0 on `b7251d2`. The 64 app and V9 PNGs are indexed in `docs/design/COVERAGE.md`. |
+| Existing browser harnesses | `node scripts/web_mobile.mjs`, `node scripts/web_welcome.mjs`, and `node scripts/web_embeds.mjs` each exited 0 on `b7251d2`. |
+| UI and browser unit tests | `node --experimental-strip-types --test packages/ui/tests/*.test.ts apps/web/tests/*.test.ts` exited 0 with 261 tests on `b7251d2`. |
+| Static checks | `node scripts/check_snowbox.mjs` and `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` exited 0 on `b7251d2`. |
+| Full local checks | `scripts/check.sh` stopped during Clippy with exit 130 when Cloud storage dropped below the 5 GB floor. The `scripts/desktop_checks.sh` invocation was refused by `run_heavy.sh` with exit 75 for the same floor. Native WebKitGTK and WebDriver are also unavailable in this Cloud checkout. The aggregate web and native suites are covered by the GitHub branch gate. |
+
+The first exact-commit branch gate (`9f7838b`, run `48874404302`) found two issues. The desktop harness looked for citation search before opening Deep search. The web harness caught Excalidraw's remote font fallback when the app restored a drawing tab. The follow-up exercises citation search through its new entry, uses bundled fonts with system fallback, and asserts that restoring a drawing requests no remote fonts. The production frontend bundle, `web_shell.mjs` and `web_mobile.mjs` exited 0 after the fixes.
+
+## Glacier V9 follow-up (December 12, 2026)
+
+| Check | Latest focused result |
+| --- | --- |
+| Browser and desktop types | `apps/web/node_modules/.bin/tsc -p apps/web` and `apps/desktop/node_modules/.bin/tsc -p apps/desktop` exited 0 in the focused checkouts. |
+| Editor and conflicts | `WEB_SPIKE_ONLY=pending node scripts/web_spike.mjs` and `WEB_SPIKE_ONLY=block-controls node scripts/web_spike.mjs` exited 0 on both browser stores. `cargo test --locked --offline -p pkm-sync a_pended_conflict_survives_a_restart_and_resolves_each_way` passed. `node scripts/web_sync.mjs /dev/shm/frostflake-sync-test/debug` and the same command with `--store indexeddb` exited 0, including vault rename, pending versions, and history restore. |
+| Tasks and comments | `WEB_SPIKE_ONLY=tasks-workspace`, `WEB_SPIKE_ONLY=tasksquery`, and `WEB_SPIKE_ONLY=comment-workspace` with `node scripts/web_spike.mjs` exited 0 in focused Chromium runs. The tests verify exact stored bytes and the phone List restriction. |
+| Rendering | `WEB_SPIKE_ONLY=rendering` and `WEB_SPIKE_ONLY=render` with `node scripts/web_spike.mjs` exited 0 on both stores. `node scripts/web_attachments.mjs` and `node scripts/web_embeds.mjs` exited 0. |
+| Visual evidence | Paired production web and V9 captures use a disposable Snowbox copy. See `docs/design/COVERAGE.md` for the capture commands and coverage. Native screenshots and physical phone interaction need separate checks. |
+## Nightly fuzzing: parsers and write-path planners (branch `iris/nightly-fuzz`, 2026-12-12)
+
+`fuzz/` (cargo-fuzz/libFuzzer, outside the main workspace) gained seven
+targets alongside the seven pre-existing ones (sync_envelope,
+sync_responses, recovery_kit, mesh_frames, mesh_roster, noise_framing,
+patch_apply): `markdown_roundtrip` (leaf tokens tile the source,
+node ranges valid/ordered/parent-contained, JSON export bounded),
+`frontmatter_edit` (byte-range split tiles the body; planned edits
+re-parse), `canvas_patch` (file references span exact JSON strings;
+planned edits are idempotent), `move_planner` (deterministic plans;
+removed text equals the source slice), `tasks_query` (parse/evaluate
+total and deterministic), `bases_formula` (base parse/evaluate and
+formula recalculation bounded), `sync_wire` (serde round-trips,
+`Push::validate` deterministic, mesh disk records refuse damage).
+Seed corpora live under `fuzz/corpus/<target>/` (168 KiB total),
+including the three crash inputs below. `.github/workflows/fuzz.yml`
+runs nightly (03:37 UTC) plus `workflow_dispatch`, 300 s per target,
+SHA-pinned actions, crash artifacts uploaded on failure; `check.yml`
+and `scripts/check.sh` are unaffected (the fuzz crate stays outside
+the workspace).
+
+Two crashes found and fixed, each with a failing-first test in the
+owning crate:
+
+| Crash | Crate | Fix | Test |
+| --- | --- | --- | --- |
+| `crash-982d378a…` and `crash-f1ea9ec8…`: panic `finalize(...).unwrap()` on `None` (and double-finalize assert) in the vendored comrak block parser | `third_party/comrak` (via `pkm-syntax`) | `close_blocks_down_to`/`add_child` stop at the root; `finalize_borrowed` is idempotent for already-finalized nodes | `markdown_roundtrip_crash_input_parses`, `move_planner_crash_input_parses` (`crates/pkm-syntax/tests/fuzz_regressions.rs`); RED: both panicked at `parser/mod.rs:2478`, GREEN: 2/2 plus the full `pkm-syntax` suite (47 tests) |
+| `crash-27c6bce0…`: stack overflow from 1616 nested `(` in the tasks query parser | `pkm-core` | `Parser.depth` bounded at 128 groups; deeper nesting refuses with a `QueryError` | `deeply_nested_groups_refuse_instead_of_overflowing_the_stack` (`crates/pkm-core/tests/fuzz_regressions.rs`); RED: stack overflow abort, GREEN: 3/3 plus the `pkm-core` suite |
+
+Local runs (Bazzite desktop, `scripts/run_heavy.sh`, 600 s per
+target): `markdown_roundtrip`, `frontmatter_edit`, `canvas_patch`,
+`move_planner` clean; `tasks_query` found the crash above. Remaining
+targets ran on GitHub runners through `fuzz.yml` (see the task
+report for run ids). CI's first fuzz run also caught the comrak
+panic, which is how the fix's first iteration was verified before
+the local regression tests went green.

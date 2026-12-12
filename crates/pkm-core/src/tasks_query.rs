@@ -321,6 +321,7 @@ pub fn parse(source: &str) -> Result<Query, QueryError> {
             pos: 0,
             source: source.to_owned(),
             line: joined.clone(),
+            depth: 0,
         };
         let expr = parser.parse_expression(source, &joined)?;
         if parser.pos != parser.tokens.len() {
@@ -417,7 +418,13 @@ struct Parser {
     pos: usize,
     source: String,
     line: String,
+    /// Open-group depth; bounded so adversarial nesting refuses
+    /// instead of overflowing the stack (fuzz-found, 2026-12-12).
+    depth: usize,
 }
+
+/// Maximum group nesting the query parser accepts.
+const MAX_DEPTH: usize = 128;
 
 impl Parser {
     fn peek(&self) -> Option<&str> {
@@ -504,7 +511,13 @@ impl Parser {
         if self.next().as_deref() != Some("(") {
             return Err(self.fail("expected ("));
         }
-        let inner = self.parse_expression(source, line)?;
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(self.fail("the filter groups nest too deeply"));
+        }
+        let inner = self.parse_expression(source, line);
+        self.depth -= 1;
+        let inner = inner?;
         if self.next().as_deref() != Some(")") {
             return Err(self.fail(format!("expected ) to close the group in `{}`", self.line)));
         }

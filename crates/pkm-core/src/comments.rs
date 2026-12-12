@@ -338,21 +338,49 @@ pub fn add_comment(
 /// Plans removing `comment`: its marker (for a range comment) and the
 /// comment itself go; the annotated text stays byte for byte.
 pub fn remove_comment(source: &str, comment: &Comment) -> Result<CommentEdit, CommentError> {
-    if source.get(comment.range.clone()).is_none() {
-        return Err(CommentError::InvalidRange);
-    }
-    let start = comment
+    // V9R-03: re-derive the comment from the source by its range. The
+    // caller's marker/anchor/text are never trusted: a stale or forged
+    // anchor must not copy bytes from outside the comment into the gap.
+    let found = resolve_comment(source, comment)?;
+    let start = found
         .marker
         .as_ref()
-        .map_or(comment.range.start, |marker| marker.start);
-    let kept = match (&comment.marker, &comment.anchor) {
+        .map_or(found.range.start, |marker| marker.start);
+    let kept = match (&found.marker, &found.anchor) {
         (Some(_), Some(anchor)) => source[anchor.clone()].to_owned(),
         _ => String::new(),
     };
     Ok(CommentEdit {
-        range: start..comment.range.end,
+        range: start..found.range.end,
         replacement: kept,
     })
+}
+
+/// The comment `source` holds at `comment.range`, re-parsed from the bytes.
+/// Refuses when the range is not a real comment there (out of bounds, not
+/// `%%…%%`, empty, or a range marker on its own).
+fn resolve_comment(source: &str, comment: &Comment) -> Result<Comment, CommentError> {
+    if source.get(comment.range.clone()).is_none() || comment.range.is_empty() {
+        return Err(CommentError::InvalidRange);
+    }
+    // Host JSON can carry any offsets. Refuse markers/anchors that are out
+    // of bounds, inverted, or split a character (the existing bounds guard),
+    // but never use those caller-supplied fields to choose edit bytes: only
+    // the comment actually parsed at `range` is authoritative.
+    if let Some(marker) = &comment.marker
+        && (source.get(marker.clone()).is_none() || marker.start > comment.range.end)
+    {
+        return Err(CommentError::InvalidRange);
+    }
+    if let Some(anchor) = &comment.anchor
+        && source.get(anchor.clone()).is_none()
+    {
+        return Err(CommentError::InvalidRange);
+    }
+    comments(source)
+        .into_iter()
+        .find(|c| c.range == comment.range)
+        .ok_or(CommentError::InvalidRange)
 }
 
 /// Plans replacing `comment`'s text with `text`; the marker, the anchor,
@@ -363,15 +391,15 @@ pub fn edit_comment_text(
     text: &str,
 ) -> Result<CommentEdit, CommentError> {
     check_text(text)?;
-    if source.get(comment.range.clone()).is_none() {
-        return Err(CommentError::InvalidRange);
-    }
+    // V9R-03: same re-derivation as remove: the named bytes must really be
+    // this comment in this source before they are replaced.
+    let found = resolve_comment(source, comment)?;
     let mut replacement = String::with_capacity(text.len() + 4);
     replacement.push_str("%%");
     replacement.push_str(text);
     replacement.push_str("%%");
     Ok(CommentEdit {
-        range: comment.range.clone(),
+        range: found.range.clone(),
         replacement,
     })
 }
@@ -451,6 +479,99 @@ mod tests {
             &source[items[1]["anchor_start_byte"].as_u64().unwrap() as usize
                 ..items[1]["anchor_end_byte"].as_u64().unwrap() as usize],
             "two words"
+        );
+    }
+
+    #[test]
+    fn remove_ignores_a_forged_anchor_from_unrelated_bytes() {
+        let source = "keep %%note%% tail\n";
+        // The range is a real comment; the caller's marker/anchor claim it
+        // annotates "keep" (bytes outside the comment). The re-derived
+        // comment must win: no unrelated bytes are copied into the note.
+        let forged = Comment {
+            text: "note".to_owned(),
+            range: 5..13,
+            marker: Some(5..10),
+            anchor: Some(0..4),
+            kind: CommentKind::Range,
+            block: 0..source.len(),
+        };
+        let edit = remove_comment(source, &forged).unwrap();
+        assert_eq!(edit.range, 5..13);
+        assert_eq!(edit.replacement, "");
+        let after = format!(
+            "{}{}{}",
+            &source[..edit.range.start],
+            edit.replacement,
+            &source[edit.range.end..]
+        );
+        assert_eq!(after, "keep  tail\n");
+    }
+
+    #[test]
+    fn remove_ignores_an_anchor_past_the_source_end() {
+        let source = "keep %%note%% tail\n";
+        let forged = Comment {
+            text: "note".to_owned(),
+            range: 5..13,
+            marker: Some(5..10),
+            anchor: Some(0..999),
+            kind: CommentKind::Range,
+            block: 0..source.len(),
+        };
+        // Either rejection or re-derivation is safe; no panic, no copying of
+        // the out-of-range bytes. Both hosts' current guards reject; this
+        // branch re-derives and returns the honest comment's bytes.
+        match remove_comment(source, &forged) {
+            Ok(edit) => assert_eq!(edit.replacement, ""),
+            Err(CommentError::InvalidRange) => {}
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn remove_refuses_bytes_that_are_not_a_comment() {
+        let source = "keep plain words here\n";
+        let forged = Comment {
+            text: "plain".to_owned(),
+            range: 5..10,
+            marker: None,
+            anchor: None,
+            kind: CommentKind::Word,
+            block: 0..source.len(),
+        };
+        assert_eq!(
+            remove_comment(source, &forged),
+            Err(CommentError::InvalidRange)
+        );
+        assert_eq!(
+            edit_comment_text(source, &forged, "new"),
+            Err(CommentError::InvalidRange)
+        );
+    }
+
+    #[test]
+    fn remove_and_edit_still_work_for_the_comment_the_source_holds() {
+        let source = "Second and %%>%%third word%%this is comment%% of this sentence.\n";
+        let found = comments(source).into_iter().next().unwrap();
+        let removed = remove_comment(source, &found).unwrap();
+        let after = format!(
+            "{}{}{}",
+            &source[..removed.range.start],
+            removed.replacement,
+            &source[removed.range.end..]
+        );
+        assert_eq!(after, "Second and third word of this sentence.\n");
+        let edited = edit_comment_text(source, &found, "reworded").unwrap();
+        let after = format!(
+            "{}{}{}",
+            &source[..edited.range.start],
+            edited.replacement,
+            &source[edited.range.end..]
+        );
+        assert_eq!(
+            after,
+            "Second and %%>%%third word%%reworded%% of this sentence.\n"
         );
     }
 }

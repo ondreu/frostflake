@@ -17,10 +17,12 @@ node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
 node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
 node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_web.wasm
 node scripts/web_spike.mjs target/debug/pkm-mcp "$@"
+node scripts/web_fresh_note.mjs "$@"
 node scripts/web_sync.mjs target/debug "$@"
 node scripts/web_sync.mjs target/debug --store indexeddb "$@"
 node scripts/web_welcome.mjs "$@"
 node scripts/web_mobile.mjs "$@"
+node scripts/web_shell.mjs "$@"
 node scripts/web_attachments.mjs "$@"
 node scripts/web_embeds.mjs "$@"
 node scripts/web_headers.mjs

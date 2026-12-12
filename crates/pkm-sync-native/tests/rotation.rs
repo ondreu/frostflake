@@ -16,7 +16,7 @@ use pkm_sync::{
 };
 use pkm_sync_keys::rotation::{self as shared, CheckpointStore, MemoryCheckpoint};
 use pkm_sync_native::{
-    FileStateStore, WrappingKey,
+    DeviceSigningKey, FileStateStore, PinnedTrust, WrappingKey,
     rotation::{RotationReport, rotate, rotate_fresh},
     wrapping::{keyring_from_epochs, keyring_from_recovery},
 };
@@ -30,6 +30,7 @@ struct Device {
     id: pkm_sync::DeviceId,
     token: String,
     wrapping: WrappingKey,
+    signing: DeviceSigningKey,
 }
 
 struct Fixture {
@@ -51,17 +52,49 @@ impl Fixture {
         let store = Store::open(root.path()).unwrap();
         let vault = store.create_vault().unwrap();
         let key = VaultKey::generate().unwrap();
-        let mut devices = Vec::new();
-        for name in ["A", "B", "C"] {
-            let (id, token) = store.add_device(vault, name).unwrap();
-            let wrapping = WrappingKey::generate().unwrap();
-            store
-                .set_wrapping_public(vault, id, &wrapping.public_hex())
+        // Chained provisioning (docs 4.9): owner-signed genesis for A,
+        // member-signed Adds for B and C, all stored before use.
+        let owner = DeviceSigningKey::from_bytes([0x21; 32]);
+        store
+            .set_owner_signing_public(vault, &owner.public_hex())
+            .unwrap();
+        let mut devices: Vec<Device> = Vec::new();
+        let mut parents: Vec<String> = Vec::new();
+        for (index, name) in ["A", "B", "C"].iter().enumerate() {
+            let id = pkm_sync::DeviceId::from_bytes([0xA1 + index as u8; 16]);
+            let signing = DeviceSigningKey::from_bytes([0x31 + index as u8; 32]);
+            let wrapping = WrappingKey::from_bytes([0x41 + index as u8; 32]);
+            let (_, token) = store
+                .add_device(
+                    vault,
+                    name,
+                    id,
+                    &signing.public_hex(),
+                    &wrapping.public_hex(),
+                )
                 .unwrap();
+            let op = if index == 0 {
+                owner.sign_create(
+                    &owner.public_hex(),
+                    id,
+                    &signing.public_hex(),
+                    &wrapping.public_hex(),
+                )
+            } else {
+                devices[0].signing.sign_add(
+                    parents.clone(),
+                    id,
+                    &signing.public_hex(),
+                    &wrapping.public_hex(),
+                )
+            };
+            parents = vec![op.id()];
+            store.append_chain_op(vault, &op).unwrap();
             devices.push(Device {
                 id,
                 token,
                 wrapping,
+                signing,
             });
         }
         let a = devices.remove(0);
@@ -128,14 +161,48 @@ impl Fixture {
         }
     }
 
+    /// Removes a member the production way: A signs a Remove op, the
+    /// server appends it, then the token is revoked.
+    fn remove_member(&self, target: &Device) {
+        let trust = self.trust(&self.a);
+        let tips: Vec<String> = trust.op_ids.clone();
+        let op = self.a.signing.sign_remove(tips, target.id);
+        self.server
+            .store()
+            .append_chain_op(self.vault, &op)
+            .unwrap();
+        self.server
+            .store()
+            .revoke_device_in_vault(self.vault, target.id)
+            .unwrap();
+    }
+
     fn transport(&self, device: &Device) -> pkm_sync_native::HttpTransport {
         pkm_sync_native::http_transport(&self.base, self.vault, &device.token, None).unwrap()
+    }
+
+    fn trust(&self, device: &Device) -> PinnedTrust {
+        let transport = self.transport(device);
+        let chain = futures_executor::block_on(transport.chain()).unwrap();
+        let mut trust =
+            PinnedTrust::new_from_root(chain.owner_signing_public.clone().unwrap_or_default());
+        trust.verify_chain(&chain.ops, self.vault).unwrap();
+        trust
     }
 
     fn keyring(&self, device: &Device) -> KeyRing {
         let transport = self.transport(device);
         let epochs = futures_executor::block_on(transport.epochs()).unwrap();
-        keyring_from_epochs(&device.wrapping, self.key.clone(), &epochs).unwrap()
+        let trust = self.trust(device);
+        keyring_from_epochs(
+            &device.wrapping,
+            self.key.clone(),
+            &epochs,
+            &trust,
+            self.vault,
+            device.id,
+        )
+        .unwrap()
     }
 
     fn rotate(
@@ -145,10 +212,14 @@ impl Fixture {
         max_heads: Option<usize>,
     ) -> RotationReport {
         let transport = self.transport(device);
+        let trust = self.trust(device);
         futures_executor::block_on(rotate(
             &transport,
             self.vault,
+            device.id,
             &device.wrapping,
+            &device.signing,
+            &trust,
             self.key.clone(),
             state,
             max_heads,
@@ -158,10 +229,14 @@ impl Fixture {
 
     fn rotate_fresh(&self, device: &Device, state: &FileStateStore) -> RotationReport {
         let transport = self.transport(device);
+        let trust = self.trust(device);
         futures_executor::block_on(rotate_fresh(
             &transport,
             self.vault,
+            device.id,
             &device.wrapping,
+            &device.signing,
+            &trust,
             self.key.clone(),
             state,
             None,
@@ -182,11 +257,7 @@ async fn a_removed_device_cannot_read_new_blobs_but_both_remaining_devices_can()
     let fixture = Fixture::new(2).await;
     let state_root = tempfile::tempdir().unwrap();
     let state = FileStateStore::open(state_root.path()).unwrap();
-    fixture
-        .server
-        .store()
-        .revoke_device_in_vault(fixture.vault, fixture.c.id)
-        .unwrap();
+    fixture.remove_member(&fixture.c);
     let report = fixture.rotate(&fixture.a, &state, None);
     assert!(report.done);
     let epoch = report.epoch;
@@ -262,11 +333,38 @@ async fn two_devices_rotating_at_once_settle_on_one_epoch() {
     let b = fixture.transport(&fixture.b);
     let wrapping_a = fixture.a.wrapping.clone();
     let wrapping_b = fixture.b.wrapping.clone();
+    let signing_a = fixture.a.signing.clone();
+    let signing_b = fixture.b.signing.clone();
+    let trust = fixture.trust(&fixture.a);
+    let trust_a = trust.clone();
+    let trust_b = trust;
+    let id_a = fixture.a.id;
+    let id_b = fixture.b.id;
     let ta = std::thread::spawn(move || {
-        futures_executor::block_on(rotate(&a, vault, &wrapping_a, key_a, &state_a, None))
+        futures_executor::block_on(rotate(
+            &a,
+            vault,
+            id_a,
+            &wrapping_a,
+            &signing_a,
+            &trust_a,
+            key_a,
+            &state_a,
+            None,
+        ))
     });
     let tb = std::thread::spawn(move || {
-        futures_executor::block_on(rotate(&b, vault, &wrapping_b, key_b, &state_b, None))
+        futures_executor::block_on(rotate(
+            &b,
+            vault,
+            id_b,
+            &wrapping_b,
+            &signing_b,
+            &trust_b,
+            key_b,
+            &state_b,
+            None,
+        ))
     });
     let ra = ta.join().unwrap();
     let rb = tb.join().unwrap();
@@ -372,10 +470,14 @@ async fn a_write_during_rotation_is_rotated_too() {
         vault,
         &fixture.a.token,
     );
+    let trust = fixture.trust(&fixture.a);
     let report = futures_executor::block_on(rotate(
         &transport,
         vault,
+        fixture.a.id,
         &fixture.a.wrapping,
+        &fixture.a.signing,
+        &trust,
         fixture.key.clone(),
         &state,
         None,
@@ -409,7 +511,7 @@ async fn a_recovery_kit_reads_every_note_after_two_rotations() {
         .unwrap();
     let state_root = tempfile::tempdir().unwrap();
     let state = FileStateStore::open(state_root.path()).unwrap();
-    state.save_wrapping_key(&fixture.a.wrapping).unwrap();
+    save_device_keys(&state, &fixture.a);
     let first = fixture.rotate(&fixture.a, &state, None);
     assert!(first.done);
     let second = fixture.rotate_fresh(&fixture.a, &state);
@@ -418,10 +520,17 @@ async fn a_recovery_kit_reads_every_note_after_two_rotations() {
 
     // A fresh device has a token but no device wrap at all. The kit alone
     // must recover every canonical epoch and every note.
+    let recovered_signer = DeviceSigningKey::from_bytes([0x39; 32]);
     let (_, token) = fixture
         .server
         .store()
-        .add_device(fixture.vault, "Recovered")
+        .add_device(
+            fixture.vault,
+            "Recovered",
+            pkm_sync::DeviceId::from_bytes([0xB1; 16]),
+            &recovered_signer.public_hex(),
+            &"cc".repeat(32),
+        )
         .unwrap();
     let transport =
         pkm_sync_native::http_transport(&fixture.base, fixture.vault, &token, None).unwrap();
@@ -431,7 +540,20 @@ async fn a_recovery_kit_reads_every_note_after_two_rotations() {
         epochs.recovery_public.as_deref(),
         Some(kit.recovery_public("").as_str())
     );
-    let ring = keyring_from_recovery(&kit, fixture.key.clone(), &epochs).unwrap();
+    let mut recovery_trust =
+        PinnedTrust::new_from_root(epochs.owner_signing_public.clone().unwrap_or_default());
+    let chain = futures_executor::block_on(transport.chain()).unwrap();
+    recovery_trust
+        .verify_chain(&chain.ops, fixture.vault)
+        .unwrap();
+    let ring = keyring_from_recovery(
+        &kit,
+        fixture.key.clone(),
+        &epochs,
+        &recovery_trust,
+        fixture.vault,
+    )
+    .unwrap();
     let heads = fixture.server.store().heads(fixture.vault).unwrap();
     let mut recovered = Vec::new();
     for head in &heads.heads {
@@ -511,7 +633,7 @@ async fn a_rotation_that_loses_the_epoch_race_adopts_the_winner() {
     let low = KeyEpoch::from_bytes(low);
     assert!(low < first.epoch);
     let key = VaultKey::generate().unwrap();
-    let wraps = [&fixture.a, &fixture.b, &fixture.c]
+    let wraps: Vec<pkm_sync::WrappedKey> = [&fixture.a, &fixture.b, &fixture.c]
         .iter()
         .map(|device| pkm_sync::WrappedKey {
             device: device.id,
@@ -522,6 +644,7 @@ async fn a_rotation_that_loses_the_epoch_race_adopts_the_winner() {
                 .unwrap(),
         })
         .collect();
+    let digest = pkm_sync::chain::wraps_digest_of(&wraps, None);
     let published = fixture
         .server
         .store()
@@ -533,6 +656,16 @@ async fn a_rotation_that_loses_the_epoch_race_adopts_the_winner() {
                 parent: None,
                 wraps,
                 recovery: None,
+                vault: fixture.vault,
+                wraps_digest: digest.clone(),
+                signature: fixture.b.signing.sign_epoch_publication(
+                    fixture.vault,
+                    low,
+                    None,
+                    &digest,
+                    &fixture.b.signing.public_hex(),
+                ),
+                publisher: fixture.b.signing.public_hex(),
             },
         )
         .unwrap();
@@ -584,7 +717,18 @@ fn test_sync_config(fixture: &Fixture, state: &std::path::Path) -> pkm_sync_nati
         state: state.to_path_buf(),
         ca_pem: None,
         max_file_bytes: None,
+        device_id: fixture.a.id,
     }
+}
+
+fn save_device_keys(store: &FileStateStore, device: &Device) {
+    store.save_wrapping_key(&device.wrapping).unwrap();
+    store.save_signing_key(&device.signing).unwrap();
+}
+
+fn save_keys_and_trust(fixture: &Fixture, store: &FileStateStore) {
+    save_device_keys(store, &fixture.a);
+    store.save_trust(&fixture.trust(&fixture.a)).unwrap();
 }
 
 fn wait_for_rotation(service: &pkm_sync_native::SyncService) -> pkm_sync_native::SyncStatus {
@@ -614,15 +758,11 @@ async fn removing_a_device_starts_the_rotation() {
     let vault = pkm_vault_fs::Vault::open(vault_root.path()).unwrap();
     let config = test_sync_config(&fixture, state_root.path());
     let store = FileStateStore::open_owned(state_root.path()).unwrap();
-    store.save_wrapping_key(&fixture.a.wrapping).unwrap();
+    save_keys_and_trust(&fixture, &store);
     let service =
         pkm_sync_native::SyncService::start_with(vault, config, store, fast_sync_timing());
 
-    fixture
-        .server
-        .store()
-        .revoke_device_in_vault(fixture.vault, fixture.c.id)
-        .unwrap();
+    fixture.remove_member(&fixture.c);
     service.request_rotation();
 
     let status = wait_for_rotation(&service);
@@ -644,9 +784,7 @@ async fn a_restart_resumes_a_pending_rotation() {
     let fixture = Fixture::new(2).await;
     let state_root = tempfile::tempdir().unwrap();
     let partial_store = FileStateStore::open(state_root.path()).unwrap();
-    partial_store
-        .save_wrapping_key(&fixture.a.wrapping)
-        .unwrap();
+    save_keys_and_trust(&fixture, &partial_store);
     let partial = fixture.rotate(&fixture.a, &partial_store, Some(1));
     assert!(!partial.done);
     drop(partial_store);
@@ -717,14 +855,10 @@ async fn an_ended_device_reported_as_rotation_due_starts_one_spaced_rotation() {
     let vault = pkm_vault_fs::Vault::open(vault_root.path()).unwrap();
     let config = test_sync_config(&fixture, state_root.path());
     let store = FileStateStore::open_owned(state_root.path()).unwrap();
-    store.save_wrapping_key(&fixture.a.wrapping).unwrap();
+    save_keys_and_trust(&fixture, &store);
     // C ends without anyone calling request_rotation, as a web session that
     // logs out or expires does.
-    fixture
-        .server
-        .store()
-        .revoke_device_in_vault(fixture.vault, fixture.c.id)
-        .unwrap();
+    fixture.remove_member(&fixture.c);
     let timing = pkm_sync_native::service::Timing {
         rotation_spacing: Duration::from_secs(3600),
         ..fast_sync_timing()
@@ -943,6 +1077,9 @@ fn approve_session(
                 lease_seconds: Some(lease_seconds),
                 read_only: false,
                 wraps: vec![(epoch, sealed)],
+                chain_add: None,
+                signing_public: None,
+                approver: None,
             },
         )
         .unwrap();
@@ -950,6 +1087,7 @@ fn approve_session(
         id,
         token,
         wrapping,
+        signing: DeviceSigningKey::generate().unwrap(),
     }
 }
 
@@ -982,10 +1120,14 @@ fn read_all_notes(fixture: &Fixture, device: &Device) -> Vec<Vec<u8>> {
 async fn an_ended_web_session_is_rotated_out_by_the_shared_job() {
     let fixture = Fixture::new(2).await;
     let transport_a = fixture.transport(&fixture.a);
+    let trust = fixture.trust(&fixture.a);
     let first = futures_executor::block_on(shared::rotate(
         &transport_a,
         fixture.vault,
+        fixture.a.id,
         &fixture.a.wrapping,
+        &fixture.a.signing,
+        &trust,
         fixture.key.clone(),
         &MemoryCheckpoint::default(),
         None,
@@ -997,7 +1139,16 @@ async fn an_ended_web_session_is_rotated_out_by_the_shared_job() {
     let session = approve_session(&fixture, &fixture.a, first.epoch, &key_one, 3600);
     let transport_s = fixture.transport(&session);
     let epochs = futures_executor::block_on(transport_s.epochs()).unwrap();
-    let ring = keyring_from_epochs(&session.wrapping, fixture.key.clone(), &epochs).unwrap();
+    let session_trust = fixture.trust(&session);
+    let ring = keyring_from_epochs(
+        &session.wrapping,
+        fixture.key.clone(),
+        &epochs,
+        &session_trust,
+        fixture.vault,
+        session.id,
+    )
+    .unwrap();
     assert_eq!(ring.current_epoch(), first.epoch);
 
     fixture
@@ -1015,7 +1166,10 @@ async fn an_ended_web_session_is_rotated_out_by_the_shared_job() {
     let second = futures_executor::block_on(shared::rotate(
         &transport_a,
         fixture.vault,
+        fixture.a.id,
         &fixture.a.wrapping,
+        &fixture.a.signing,
+        &trust,
         fixture.key.clone(),
         &MemoryCheckpoint::default(),
         None,
@@ -1078,10 +1232,14 @@ async fn an_ended_web_session_is_rotated_out_by_the_shared_job() {
 async fn a_web_session_cannot_start_a_rotation() {
     let fixture = Fixture::new(1).await;
     let transport_a = fixture.transport(&fixture.a);
+    let trust = fixture.trust(&fixture.a);
     let first = futures_executor::block_on(shared::rotate(
         &transport_a,
         fixture.vault,
+        fixture.a.id,
         &fixture.a.wrapping,
+        &fixture.a.signing,
+        &trust,
         fixture.key.clone(),
         &MemoryCheckpoint::default(),
         None,
@@ -1090,10 +1248,14 @@ async fn a_web_session_cannot_start_a_rotation() {
     let key_one = epoch_key(&fixture, &fixture.a, first.epoch);
     let session = approve_session(&fixture, &fixture.a, first.epoch, &key_one, 3600);
     let transport_s = fixture.transport(&session);
+    let session_trust = fixture.trust(&session);
     let error = futures_executor::block_on(shared::rotate_fresh(
         &transport_s,
         fixture.vault,
+        session.id,
         &session.wrapping,
+        &session.signing,
+        &session_trust,
         fixture.key.clone(),
         &MemoryCheckpoint::default(),
         None,
@@ -1119,10 +1281,14 @@ async fn a_rate_limited_fresh_rotation_leaves_a_checkpoint_that_resumes() {
     let fixture = Fixture::new(2).await;
     let transport_a = fixture.transport(&fixture.a);
     let checkpoint = MemoryCheckpoint::default();
+    let trust = fixture.trust(&fixture.a);
     let first = futures_executor::block_on(shared::rotate_fresh(
         &transport_a,
         fixture.vault,
+        fixture.a.id,
         &fixture.a.wrapping,
+        &fixture.a.signing,
+        &trust,
         fixture.key.clone(),
         &checkpoint,
         None,
@@ -1136,7 +1302,10 @@ async fn a_rate_limited_fresh_rotation_leaves_a_checkpoint_that_resumes() {
     let error = futures_executor::block_on(shared::rotate_fresh(
         &transport_a,
         fixture.vault,
+        fixture.a.id,
         &fixture.a.wrapping,
+        &fixture.a.signing,
+        &trust,
         fixture.key.clone(),
         &checkpoint,
         None,
@@ -1159,7 +1328,10 @@ async fn a_rate_limited_fresh_rotation_leaves_a_checkpoint_that_resumes() {
     let resumed = futures_executor::block_on(shared::rotate(
         &transport_a,
         fixture.vault,
+        fixture.a.id,
         &fixture.a.wrapping,
+        &fixture.a.signing,
+        &trust,
         fixture.key.clone(),
         &checkpoint,
         None,

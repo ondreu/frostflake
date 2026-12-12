@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "./host";
+import { t } from "./i18n";
 
 // Settings → Sync when sync is off: set up sync between the user's own
 // devices without settings files. The first device creates the group and
@@ -590,9 +591,13 @@ export function ServerDevices({ host, refreshKey = 0 }: {
 }
 
 /** Settings → Sync when sync is off; `onStarted` runs once sync runs. */
-export function SyncSetup({ host, onStarted }: { host: SyncSetupHost; onStarted: () => void }) {
+export function SyncSetup({ host, onStarted, joining = false, peerAvailable = true }: {
+  host: SyncSetupHost; onStarted: () => void; joining?: boolean; peerAvailable?: boolean;
+}) {
   const [state, setState] = useState<SetupState | null>(null);
-  const [step, setStep] = useState<"choose" | "create" | "join" | "server-create" | "server-join">("choose");
+  const [step, setStep] = useState<"choose" | "choose-join" | "create" | "join" | "server-create" | "server-join">(
+    joining ? (peerAvailable ? "choose-join" : "server-join") : "choose",
+  );
   const [message, setMessage] = useState("");
   useEffect(() => {
     void host.state().then(setState, (error) => setMessage(errorMessage(error)));
@@ -606,6 +611,16 @@ export function SyncSetup({ host, onStarted }: { host: SyncSetupHost; onStarted:
   if (!state.can_set_up) {
     return <>{problem}<p className="instruction">{state.reason}</p></>;
   }
+  if (step === "choose-join") return (
+    <section className="sync-setup" aria-label={t("welcome.join", "Join a synced vault")}>
+      <h3>{t("welcome.join", "Join a synced vault")}</h3>
+      <div className="sync-setup-actions">
+        <button type="button" className="secondary" onClick={() => setStep("join")}>{t("sync.joinOtherDevice", "Join my other device")}</button>
+        <button type="button" className="secondary" onClick={() => setStep("server-join")}>{t("sync.joinServerVault", "Join a server vault")}</button>
+        <button type="button" className="ghost" onClick={() => setStep("choose")}>{t("common.back", "Back")}</button>
+      </div>
+    </section>
+  );
   if (step === "create") {
     return <CreateGroup host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose")} />;
   }
@@ -626,8 +641,12 @@ export function SyncSetup({ host, onStarted }: { host: SyncSetupHost; onStarted:
         Sync directly with your devices on the local network, or through your own sync server.
       </p>
       <div className="sync-setup-actions">
-        <button type="button" onClick={() => setStep("create")}>This is my first device</button>
-        <button type="button" className="secondary" onClick={() => setStep("join")}>Join my other device</button>
+        <button type="button" disabled={!peerAvailable} onClick={() => setStep("create")}>
+          {peerAvailable ? "This is my first device" : t("sync.localFirstPlanned", "Set up local network sync · Planned")}
+        </button>
+        <button type="button" className="secondary" disabled={!peerAvailable} onClick={() => setStep("join")}>
+          {peerAvailable ? "Join my other device" : t("sync.localJoinPlanned", "Join over the local network · Planned")}
+        </button>
       </div>
       <div className="sync-setup-actions">
         <button type="button" className="secondary" onClick={() => setStep("server-create")}>Set up this server</button>

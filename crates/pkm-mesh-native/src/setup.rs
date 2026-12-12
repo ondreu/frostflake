@@ -93,6 +93,13 @@ impl KitDraft {
         self.kit.recovery_public("")
     }
 
+    /// The vault owner signing secret derived from this kit (docs 4.9).
+    /// Used only to sign the key-chain genesis at claim or root changes
+    /// on restore; never printed or stored long-term.
+    pub fn owner_signing_key(&self) -> [u8; 32] {
+        self.kit.owner_signing_secret("")
+    }
+
     /// Whether `answers` (in challenge order) match, ignoring case and
     /// surrounding spaces.
     pub fn confirms(&self, answers: &[String]) -> bool {

@@ -6,7 +6,9 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use getrandom::Error;
-use pkm_sync::{Epochs, KeyEpoch, KeyRing, VaultKey, engine::SyncError};
+use pkm_sync::{DeviceId, Epochs, KeyEpoch, KeyRing, VaultId, VaultKey, engine::SyncError};
+
+use crate::chain_trust::PinnedTrust;
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -151,12 +153,22 @@ impl WrappingKey {
         let ephemeral_bytes: [u8; 32] = bytes[..32]
             .try_into()
             .map_err(|_| "invalid wrap".to_string())?;
-        let nonce: [u8; 24] = bytes[32..56]
-            .try_into()
-            .map_err(|_| "invalid wrap".to_string())?;
+        // CMR-02: refuse a low-order ephemeral point before the KDF. With
+        // such a point the shared secret is the all-zero value for every
+        // recipient secret, so the sealing key would depend only on
+        // attacker-known values (the ephemeral point and the recipient's
+        // public key are both public) and anyone could forge a wrap that
+        // opens under this device's key. x25519-dalek's `diffie_hellman`
+        // does not reject low-order points, so check the result here.
         let ephemeral = PublicKey::from(ephemeral_bytes);
         let secret = StaticSecret::from(self.secret);
         let shared = secret.diffie_hellman(&ephemeral);
+        if shared.as_bytes() == &[0u8; 32] {
+            return Err("invalid wrap".into());
+        }
+        let nonce: [u8; 24] = bytes[32..56]
+            .try_into()
+            .map_err(|_| "invalid wrap".to_string())?;
         let own_public = PublicKey::from(&secret);
         let key = derive_key(
             shared.as_bytes(),
@@ -203,22 +215,47 @@ pub fn wraps_for_new_device(
     Ok(wraps)
 }
 
-/// Builds a keyring from the epochs the server returned. Epochs without a
-/// wrap for this device are skipped; a wrapped key that does not open is an
-/// envelope error, never silently ignored.
+/// Builds a keyring from the epochs the server returned, verifying
+/// every publication against the pinned member set first (docs 4.9).
+/// The canonical chain is walked from the initial epoch following
+/// parent links; forks resolve to the lowest child id, as the server
+/// does. Epochs without a wrap for this device are skipped; a wrapped
+/// key that does not open is an envelope error, never ignored.
+#[allow(clippy::too_many_arguments)]
 pub fn keyring_from_epochs(
     wrapping: &WrappingKey,
     initial: VaultKey,
     epochs: &Epochs,
+    trust: &PinnedTrust,
+    vault: VaultId,
+    _device: DeviceId,
 ) -> Result<KeyRing, SyncError> {
+    trust.check_epoch_rollback(&epochs.epochs)?;
     let mut ring = KeyRing::single(initial);
     let mut current = None;
-    for info in &epochs.epochs {
-        let Some(sealed) = &info.wrapped else {
-            continue;
-        };
+    let mut parent: Option<KeyEpoch> = None;
+    let mut seen: std::collections::BTreeSet<KeyEpoch> = std::collections::BTreeSet::new();
+    loop {
+        // Next canonical epoch: lowest child of `parent` (None = the
+        // initial epoch's first rotation, parented to None).
+        let next = epochs
+            .epochs
+            .iter()
+            .filter(|info| info.parent == parent && !seen.contains(&info.epoch))
+            .min_by_key(|info| info.epoch);
+        let Some(info) = next else { break };
+        trust.verify_epoch_info(vault, info)?;
+        seen.insert(info.epoch);
+        parent = Some(info.epoch);
+        let sealed = info.wrapped.clone().or_else(|| {
+            info.wraps
+                .iter()
+                .find(|wrap| wrap.device == _device)
+                .map(|wrap| wrap.sealed.clone())
+        });
+        let Some(sealed) = sealed else { continue };
         let key = wrapping
-            .unwrap(sealed, info.epoch)
+            .unwrap(&sealed, info.epoch)
             .map_err(|error| SyncError::Envelope(error.to_string()))?;
         ring.insert(info.epoch, key);
         current = Some(info.epoch);
@@ -230,14 +267,22 @@ pub fn keyring_from_epochs(
     Ok(ring)
 }
 
-/// Builds a keyring from the recovery-kit wraps. A kit holder can read every
-/// canonical epoch; a missing recovery wrap stops with a clear error rather
-/// than silently serving only the initial epoch.
+/// Builds a keyring from the recovery-kit wraps. A kit holder can read
+/// every canonical epoch listed; a missing recovery wrap stops with a
+/// clear error rather than silently serving only the initial epoch.
+/// The caller verifies publications against a root-seeded pin before
+/// trusting the list (see `keyring_from_epochs`).
+#[allow(clippy::too_many_arguments)]
 pub fn keyring_from_recovery(
     kit: &pkm_mesh::RecoveryKit,
     initial: VaultKey,
     epochs: &Epochs,
+    trust: &PinnedTrust,
+    vault: VaultId,
 ) -> Result<KeyRing, SyncError> {
+    for info in &epochs.epochs {
+        trust.verify_epoch_info(vault, info)?;
+    }
     let wrapping = WrappingKey::from_bytes(kit.recovery_wrapping_secret(""));
     let mut ring = KeyRing::single(initial);
     let mut current = None;
@@ -289,4 +334,80 @@ fn derive_key(
     hash.update(recipient_public);
     hash.update(epoch.as_bytes());
     hash.finalize().into()
+}
+
+#[cfg(test)]
+mod cmr_tests {
+    //! CMR-02 (2026-12-12 crypto/mesh review): a wrap whose ephemeral public
+    //! key is a low-order X25519 point must be refused at `unwrap`, never
+    //! opened. The attacker chooses the ephemeral point, so with the point
+    //! of order 1 the shared secret is the identity (all zero) for every
+    //! recipient key; the sealing key then depends only on attacker-known
+    //! values, and a wrap sealed under it decrypts under any recipient key
+    //! that also derives the same (all-zero) shared secret. `unwrap` must
+    //! reject such a point outright instead of feeding it into the KDF.
+    use super::*;
+    use base64::engine::general_purpose::STANDARD;
+    use chacha20poly1305::{
+        KeyInit, XChaCha20Poly1305, XNonce,
+        aead::{Aead, Payload},
+    };
+
+    /// Forges a wrap for `epoch_key` addressed to `recipient_public` with an
+    /// attacker-chosen ephemeral public point, exactly as a malicious server
+    /// or peer would craft one for storage: the KDF and AAD are the public
+    /// `derive_key`/`aad` construction, and for a low-order point the shared
+    /// secret is the all-zero value every recipient derives. The recipient's
+    /// public key is public (stored with the vault), so the attacker can
+    /// seal a wrap that opens under the victim's key.
+    fn forged_wrap(
+        ephemeral_public: [u8; 32],
+        recipient_public: [u8; 32],
+        epoch: KeyEpoch,
+        epoch_key: &[u8; 32],
+    ) -> String {
+        let shared = [0u8; 32];
+        let key = derive_key(&shared, &ephemeral_public, &recipient_public, epoch);
+        let cipher = XChaCha20Poly1305::new_from_slice(&key).unwrap();
+        let nonce = [7u8; 24];
+        let sealed = cipher
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: epoch_key,
+                    aad: &aad(epoch),
+                },
+            )
+            .unwrap();
+        let mut out = Vec::new();
+        out.extend_from_slice(&ephemeral_public);
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&sealed);
+        STANDARD.encode(out)
+    }
+
+    fn public_bytes(key: &WrappingKey) -> [u8; 32] {
+        PublicKey::from(&StaticSecret::from(key.secret))
+            .as_bytes()
+            .to_owned()
+    }
+
+    #[test]
+    fn an_order_one_ephemeral_point_is_refused_at_unwrap() {
+        // The X25519 all-zero point gives an all-zero shared secret for
+        // every (clamped) recipient secret, so the sealing key above
+        // depends only on attacker-known values.
+        let order_one = [[0u8; 32]];
+        let epoch = KeyEpoch::INITIAL;
+        let epoch_key = [0x42u8; 32];
+        let recipient = WrappingKey::generate().unwrap();
+        for point in order_one {
+            let sealed = forged_wrap(point, public_bytes(&recipient), epoch, &epoch_key);
+            assert!(
+                recipient.unwrap(&sealed, epoch).is_err(),
+                "unwrap must refuse a low-order ephemeral point instead of \
+                 opening a wrap sealed under an attacker-known key"
+            );
+        }
+    }
 }

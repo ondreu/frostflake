@@ -39,6 +39,9 @@ mod listing;
 mod mermaids;
 mod moves;
 mod note_cache;
+#[cfg(feature = "fill-counters")]
+#[doc(hidden)]
+pub use note_cache::fill_counts as fill_counts_for_tests;
 mod note_info;
 mod objects;
 mod pinned;
@@ -389,7 +392,38 @@ impl fmt::Display for VaultError {
                 formatter,
                 "expected a single-line reason of at most {MAX_REASON_CHARS} characters"
             ),
-            Self::Io(error) => fmt::Display::fmt(error, formatter),
+            Self::Io(error) => {
+                // An operating-system message carries the absolute vault
+                // path; hosts show this text to users and agents, so name
+                // the failure by kind instead (the stable code is unchanged).
+                // A message authored in this crate carries no path and is
+                // shown as written.
+                if sealed::is_damaged(error) {
+                    formatter.write_str(
+                        "a saved recovery or batch file is damaged and was not used",
+                    )
+                } else if durable::is_sync_failed(error) {
+                    formatter.write_str("the change was saved but could not be confirmed on disk")
+                } else if error.raw_os_error().is_some() {
+                    formatter.write_str(match error.kind() {
+                        io::ErrorKind::NotFound => "the file was not found in the vault",
+                        io::ErrorKind::PermissionDenied => {
+                            "permission was denied by the file system"
+                        }
+                        io::ErrorKind::AlreadyExists => "a file with this name already exists",
+                        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
+                            "there is no room left on the disk"
+                        }
+                        io::ErrorKind::InvalidData => "the file could not be read as text",
+                        io::ErrorKind::WouldBlock | io::ErrorKind::ResourceBusy => {
+                            "the vault is busy; try again"
+                        }
+                        _ => "the vault could not be read or written",
+                    })
+                } else {
+                    fmt::Display::fmt(error, formatter)
+                }
+            }
             Self::Edit(error) => fmt::Display::fmt(error, formatter),
         }
     }
