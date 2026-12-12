@@ -4017,9 +4017,10 @@ async function markdownGrid(kind, url) {
     assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 %% =A2*3 %% |\r\n");
     await dialog.getByRole("button", { name: "Exit grid", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
-    await page.locator('.preview [data-cell="1:0"]').click({ button: "right" });
-    const cellActions = page.getByRole("group", { name: "Cell actions" });
-    await cellActions.getByRole("button", { name: "Insert row below", exact: true }).click();
+    const firstBodyRow = page.locator('.preview .u-table tbody tr').first();
+    await firstBodyRow.hover();
+    await firstBodyRow.locator('.table-row-handle .table-handle-trigger').click();
+    await page.locator('.table-handle-menu[role=menu]').getByRole("menuitem", { name: "Insert row below", exact: true }).click();
     await page.locator('.preview [data-cell="2:0"]').waitFor();
     const after = (await exportStore(page))[path].toString("utf8");
     assert.ok(after.startsWith("\uFEFF# Grid fixture\r\n\r\n| Qty | Total |\r\n|--:|--:|"));
