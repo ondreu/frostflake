@@ -878,3 +878,17 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
 - Nightly dispatched on 0f74e77 (run 49022372715).
 - New user report, data loss: typing quickly (a few letters, Enter, repeated) rolls back recent lines. Iris is on it as frostflake-typing-rollback, top priority.
 - The session container disk filled up; target-agents was pruned.
+
+### Status 2026-12-12 evening: old UI drafts removed (user)
+
+Removed at the user's request (they remain in git history):
+- `sketches/` (57 MB of pre-V9 sketches, reviews and screenshots)
+- `docs/ui-brief.md` (the pre-V9 drafting brief)
+- `docs/briefs/codex-artifact-runtime.md` (done and merged)
+
+Kept:
+- The current V9 kit, `docs/design/` and `docs/design/examples/`.
+- `docs/ui-spec.md` and the December 10 review, which govern behavior.
+- The Hearth brief.
+
+UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md`): an audit first, then fixes, then refinement one item at a time on the live setup.
