@@ -171,6 +171,14 @@ impl RecoveryKit {
         pkm_pairing::keys::derive_recovery_wrapping_secret(&seed)
     }
 
+    /// The vault owner (root) signing secret for the server key chain
+    /// (docs/crypto.md 4.9), domain-separated from the mesh root key.
+    /// Derived only when a restore or root change needs it.
+    pub fn owner_signing_secret(&self, passphrase: &str) -> [u8; 32] {
+        let seed = self.0.to_seed(passphrase);
+        pkm_pairing::derive_owner_signing_secret(&seed)
+    }
+
     /// The public half of the recovery wrapping key, 64 lowercase hex digits.
     pub fn recovery_public(&self, passphrase: &str) -> String {
         let secret = x25519_dalek::StaticSecret::from(self.recovery_wrapping_secret(passphrase));

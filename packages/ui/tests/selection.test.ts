@@ -27,3 +27,22 @@ test("maps a selected newline to the entire CRLF and rejects split surrogate pai
   });
   assert.throws(() => byteRange("a\r\n🧪", { start: 2, end: 3 }), /character boundaries/);
 });
+
+test("V9R-01: a selection past the visible end throws instead of writing outside the note", () => {
+  // Source view: the textarea shows visibleSource(). After an external
+  // change or a reload the stored selection can point past the new text.
+  // byteRange must refuse (throws) rather than return an in-bounds range
+  // that replaces different bytes than the user selected.
+  const source = "a\r\nbé\r\nX";
+  assert.throws(() => byteRange(source, { start: 2, end: 99 }), /character boundaries/);
+  assert.throws(() => byteRange(source, { start: 99, end: 99 }), /character boundaries/);
+});
+
+test("V9R-02: a selection ending mid-CRLF maps to the whole line ending, never inside it", () => {
+  const source = "a\r\nbé\r\nX";
+  const bytes = Buffer.from(source);
+  // Visible "a\nbé\nX": offsets a=0 \n=1 b=2 é=3 \n=4 X=5.
+  // Selecting "bé\n" (2..5) must yield exactly the bytes "bé\r\n".
+  const { startByte, endByte } = byteRange(source, { start: 2, end: 5 });
+  assert.equal(bytes.subarray(startByte, endByte).toString(), "bé\r\n");
+});

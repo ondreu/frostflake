@@ -69,26 +69,46 @@ def main(directory):
         state.mkdir(mode=0o700)
         run = lambda *args: subprocess.run(args, capture_output=True, text=True,
                                            timeout=60, check=True).stdout
-        vault_id = run(server_binary, str(state), "create-vault").strip()
-        key = root / "vault.key"
-        run(client_binary, "new-key", str(key))
         server = subprocess.Popen([server_binary, str(state), "serve", "127.0.0.1:0"],
                                   stderr=subprocess.PIPE, text=True)
         port = re.search(r":(\d+)$", server.stderr.readline().strip()).group(1)
         url = f"http://127.0.0.1:{port}"
+        code = run(server_binary, str(state), "setup-code").strip()
+
+        def parse_lines(text):
+            return dict(line.split("=", 1) for line in text.strip().splitlines() if "=" in line)
+
+        laptop_state = root / "Laptop.sync"
+        claimed = parse_lines(run(client_binary, "claim", "--state", str(laptop_state),
+                                  "--server", url, "--code", code, "--name", "Laptop"))
+        vault_id = claimed["vault_id"]
+        key = laptop_state / "key"
+        host = subprocess.Popen(
+            [client_binary, "add-session", "--state", str(laptop_state), "--server", url,
+             "--vault-id", vault_id, "--token-file", str(laptop_state / "token"),
+             "--key-file", str(key), "--device-id", claimed["device_id"]],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        offer = {}
+        for line in host.stdout:
+            if "=" in line:
+                k, v = line.strip().split("=", 1)
+                offer[k] = v
+            if "join_url" in offer and "code" in offer:
+                break
+        joined = parse_lines(run(client_binary, "join", offer["join_url"], offer["code"],
+                                 "Desktop", "--state", str(root / "Desktop.sync")))
+        host.wait(timeout=60)
 
         devices = {}
-        for name in ("Laptop", "Desktop"):
-            out = run(server_binary, str(state), "add-device", vault_id, name)
-            token = root / f"{name}.token"
-            token.write_text(re.search(r"^token (\w+)$", out, re.M).group(1))
-            token.chmod(0o600)
+        for name, info, state_dir in (("Laptop", claimed, laptop_state),
+                                      ("Desktop", joined, root / "Desktop.sync")):
             vault = root / name
             vault.mkdir()
-            devices[name] = (vault, [client_binary, str(vault), "--state", str(root / f"{name}.sync"),
+            devices[name] = (vault, [client_binary, str(vault), "--state", str(state_dir),
                                      "--server", url, "--vault-id", vault_id,
-                                     "--token-file", str(token), "--key-file", str(key),
-                                     "--device", name])
+                                     "--token-file", str(state_dir / "token"),
+                                     "--key-file", str(state_dir / "key"),
+                                     "--device", name, "--device-id", info["device_id"]])
 
         def sync(name):
             result = subprocess.run(devices[name][1], capture_output=True, text=True, timeout=60)

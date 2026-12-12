@@ -24,7 +24,16 @@ impl Harness {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
         let vault = store.create_vault().unwrap();
-        let (_device, token) = store.add_device(vault, "Member").unwrap();
+        let signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+        let (_device, token) = store
+            .add_device(
+                vault,
+                "Member",
+                pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+                &signer.public_hex(),
+                &"aa".repeat(32),
+            )
+            .unwrap();
         let vault = vault.to_string();
         let server =
             Server::with_pairing_config(store, Vec::new(), Vec::new(), PairingConfig::default());
