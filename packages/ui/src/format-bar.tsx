@@ -47,7 +47,7 @@ function blockLabel(current: BlockKindTarget | null | undefined): string {
 type Menu = "block" | "heading" | "more" | null;
 
 export function FormatBar({ mark, transform, insertBlock, applyLink, attach, comment, clearMarks,
-  undo, redo, canUndo, canRedo, openBlockMenu, current, active }: {
+  undo, redo, canUndo, canRedo, openBlockMenu, current, active, suggest }: {
   mark: (name: FormatMark) => void;
   transform: (target: BlockKindTarget) => void;
   insertBlock: (source: string) => void;
@@ -62,10 +62,13 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
   openBlockMenu?: () => void;
   current?: BlockKindTarget | null;
   active?: FormatMark[];
+  /** Vault paths for the embed picker; absent hides the suggestions. */
+  suggest?: () => Promise<string[]>;
 }) {
   const [dialog, setDialog] = useState<"link" | "embed" | null>(null);
   const [menu, setMenu] = useState<Menu>(null);
   const [address, setAddress] = useState("");
+  const [paths, setPaths] = useState<string[] | null>(null);
   const labelId = useId();
   const file = useRef<HTMLInputElement>(null);
   const linkTrigger = useRef<HTMLButtonElement | null>(null);
@@ -79,6 +82,13 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, [menu]);
+
+  useEffect(() => {
+    if (dialog !== "embed" || !suggest) return;
+    let live = true;
+    void suggest().then((next) => { if (live) setPaths(next); }, () => { if (live) setPaths([]); });
+    return () => { live = false; };
+  }, [dialog, suggest]);
 
   const showLink = (mode: "link" | "embed", trigger: HTMLButtonElement) => {
     linkTrigger.current = trigger;
@@ -193,6 +203,12 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
       <label id={labelId}>{dialog === "embed" ? t("format.embedPath", "Vault path") : t("format.linkUrl", "Link address")}
         <input autoFocus value={address} onChange={(event) => setAddress(event.currentTarget.value)} />
       </label>
+      {dialog === "embed" && paths && paths.length > 0 && <div className="format-link-paths" role="listbox" aria-label={t("format.embedSuggestions", "Notes to embed")}>
+        {paths.filter((path) => /\.(md|canvas|excalidraw|base|png|jpe?g|gif|webp|svg|pdf)$/i.test(path))
+          .filter((path) => path.toLowerCase().includes(address.trim().toLowerCase())).slice(0, 8)
+          .map((path) => <button key={path} type="button" role="option" aria-selected={path === address}
+            onMouseDown={keepSelection} onClick={() => setAddress(path)}>{path}</button>)}
+      </div>}
       <div className="actions">
         <button type="submit">{t("format.insert", "Insert")}</button>
         <button type="button" className="secondary" onClick={closeLink}>{t("common.cancel", "Cancel")}</button>

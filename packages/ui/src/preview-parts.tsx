@@ -299,6 +299,15 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
       if (!live) return;
       if (link && /\.html$/i.test(link.path)) return setFound({ path: link.path, kind: "artifact" });
       if (link && isDrawingPath(link.path)) return setFound({ path: link.path, mime: DRAWING });
+      if (link && /\.md$/i.test(link.path) && !/\.md$/i.test(target)) {
+        // `![[Name]]` can point at a drawing stored as Name.excalidraw.md.
+        try {
+          const note = await host.readNote(link.path);
+          await host.readDrawing(link.path, note.source);
+          if (live) setFound({ path: link.path, mime: DRAWING });
+          return;
+        } catch { /* a normal note embed */ }
+      }
       if (!link && /\.excalidraw$/i.test(target)) {
         // Obsidian links `![[Name.excalidraw]]` to `Name.excalidraw.md`.
         const drawing = await host.resolveLink(from, `${target}.md`).catch(() => null);
