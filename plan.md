@@ -123,6 +123,8 @@ Chunk A gate (December 12): all six GitHub jobs passed on `d5611f8be32db007eaccb
 
 Chunk B local verification (December 12): both app TypeScript checks, Vite production build using the freshly built shared WASM, desktop Rust formatting, Snowbox integrity, Chromium Welcome (nine scenarios), Mobile, Shell and the OPFS/IndexedDB object-creation spike all exited 0. Captured 64 comparison images under `test-results/ui-b-welcome`. Native window execution goes through GitHub CI.
 
+Chunk B gate (December 12): all six GitHub jobs passed on `f032fad0012592a95b00de1bf11b46a59c67161a` (run 48907013465), including the native welcome, editing-permission and sync setup harnesses. The shell's mesh rebase is included in the next exact-commit gate.
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).
