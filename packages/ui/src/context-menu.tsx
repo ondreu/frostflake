@@ -50,6 +50,15 @@ export function AppContextMenu() {
           selection.removeAllRanges();
           selection.addRange(range);
         }
+      } else if (command === "paste") {
+        void navigator.clipboard?.readText().then((text) => {
+          const field = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
+          if (field && typeof field.setRangeText === "function") {
+            field.setRangeText(text, field.selectionStart ?? field.value.length, field.selectionEnd ?? field.value.length, "end");
+          } else {
+            document.execCommand("insertText", false, text);
+          }
+        }, () => { /* Clipboard permission refused. */ });
       } else {
         document.execCommand(command);
       }
