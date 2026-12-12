@@ -299,7 +299,9 @@ fn an_edit_made_while_writing_is_never_overwritten() {
         nodes[1].folder.text("Plan.md").as_deref(),
         Some("edited in an editor\n")
     );
-    // The next pass takes the edit in: a conflict with the mesh's v2.
+    // The next pass takes the edit in: it pends against the mesh's v2 (no
+    // copy file), and both texts survive — one shown, one in the record,
+    // with the other side reachable through history after a resolve.
     settle(&mut nodes);
     assert_in_step(&nodes);
     let texts: Vec<String> = nodes[0]
@@ -308,13 +310,22 @@ fn an_edit_made_while_writing_is_never_overwritten() {
         .values()
         .map(|bytes| String::from_utf8(bytes.clone()).unwrap())
         .collect();
-    assert!(
-        texts.contains(&"edited in an editor\n".to_owned()),
-        "{texts:?}"
-    );
-    assert!(
-        texts.contains(&"v2 from the mesh\n".to_owned()),
-        "{texts:?}"
+    assert_eq!(texts.len(), 1, "no copy file: {texts:?}");
+    let record = nodes[0]
+        .device
+        .replica
+        .pending_conflict("Plan.md")
+        .expect("the raced edit pends");
+    let mut sides = vec![record.shown.clone(), record.other.clone()];
+    sides.sort();
+    assert_eq!(sides, ["edited in an editor\n", "v2 from the mesh\n"]);
+    assert_eq!(
+        record,
+        nodes[1]
+            .device
+            .replica
+            .pending_conflict("Plan.md")
+            .expect("pending on both")
     );
 }
 
@@ -512,4 +523,22 @@ fn a_device_that_crashes_after_reconciling_finds_its_folder_in_step() {
     let paths: Vec<String> = nodes[1].folder.contents().into_keys().collect();
     assert_eq!(paths, vec!["New.md", "Plan.md"]);
     assert_eq!(nodes[1].folder.text("Plan.md").as_deref(), Some("v2\n"));
+}
+
+/// T17: two synced edits list as two mesh versions (newest first) on a
+/// peer that received them, and the first version's bytes read back.
+#[test]
+fn two_synced_edits_list_as_two_mesh_versions() {
+    let mut nodes = nodes(&[false, false]);
+    nodes[0].folder.put("Plan.md", "first\n");
+    settle(&mut nodes);
+    nodes[0].folder.put("Plan.md", "second\n");
+    settle(&mut nodes);
+    let replica = &nodes[1].device.replica;
+    let listed = replica.note_versions("Plan.md");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].size, 7);
+    assert_eq!(listed[1].size, 6);
+    let first = replica.read_note_version("Plan.md", &listed[1].revision);
+    assert_eq!(first.as_deref(), Some(b"first\n".as_slice()));
 }

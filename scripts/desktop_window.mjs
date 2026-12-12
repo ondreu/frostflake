@@ -297,6 +297,18 @@ try {
     await window.click(await window.css("button.tasks-open"));
     await window.until("return document.querySelector('button.tasks-open')?.getAttribute('aria-current') === 'true'");
     await window.until(`return document.querySelector('.tasks-view')?.textContent?.includes('Call Ada')`);
+    const queried = await window.invoke("query_tasks", {
+      source: "not done\nsort by due", today: "2026-12-11",
+    });
+    assert.equal(queried.error, undefined, JSON.stringify(queried.error));
+    const queryTexts = queried.ok.tasks.map((task) => task.text);
+    assert.ok(queryTexts.includes("Call Ada"), `query_tasks over the vault: ${JSON.stringify(queryTexts)}`);
+    assert.ok(!queryTexts.includes("Import the fixture"), `query_tasks excludes done tasks by filter: ${JSON.stringify(queryTexts)}`);
+    const badQuery = await window.invoke("query_tasks", {
+      source: "frobnicate everything", today: "2026-12-11",
+    });
+    assert.equal(badQuery.ok, undefined, JSON.stringify(badQuery));
+    assert.ok(JSON.stringify(badQuery.error).includes("frobnicate everything"), JSON.stringify(badQuery.error));
     await rm(join(vault, "Tasks fixture.md"));
   }
   // Comments through the Tauri command layer, the way the host calls it:
@@ -484,6 +496,11 @@ try {
           document.execCommand("insertText", false, "x");
           out.push(performance.now() - t0);
         }
+        // Remove the 30 x's in the same synchronous script, at the caret
+        // the loop left: no focus change or editor re-render can move the
+        // caret in between (a separate cleanup call left the x's in place
+        // on CI, December 11-12).
+        for (let i = 0; i < 30; i += 1) document.execCommand("delete", false, null);
         out.sort((a, b) => a - b);
         return out[Math.floor(out.length * 0.5)].toFixed(2) + "," + out[Math.floor(out.length * 0.95)].toFixed(2) + "," + out.length;
       })()`);
@@ -496,37 +513,7 @@ try {
       `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
-    // The latency loop inserted 30 x's at the caret; remove exactly those
-    // characters so the editor state stays as the typed edit left it and
-    // the save below writes only that edit. The run is found in the
-    // paragraph's own text nodes and deleted from the DOM text itself:
-    // every selection-based variant raced ProseMirror -- a same-call
-    // execCommand delete ran before its selectionchange landed (the older
-    // anchor-node range), 30 backspaces at a refocused caret deleted the
-    // wrong characters or none (main 39278253), and a two-call
-    // selection+delete still left the x's when the walked range pointed at
-    // a node outside the paragraph (run 48902960267). Editing the text
-    // node directly is what the editor's mutation observer is built to
-    // read, and the loop repeats until the run is gone.
-    await window.run(`
-      const editor = document.querySelector(".preview .unit[data-unit='paragraph'] p");
-      if (editor) {
-        for (let pass = 0; pass < 10; pass += 1) {
-          const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-          let removed = false;
-          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-            let at = node.data.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
-            while (at >= 0) {
-              node.deleteData(at, 30);
-              removed = true;
-              at = node.data.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
-            }
-          }
-          if (!removed) break;
-        }
-      }
-      return true;
-    `);
+
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
@@ -760,22 +747,18 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     capabilities: { alwaysMatch: { "tauri:options": { application: emptyWrapper } } },
   })).sessionId;
   const emptyWindow = new Window(session);
-  await emptyWindow.until("return document.querySelector('header p')?.textContent.length > 0");
-  // The switch button renders only once the shell has loaded its notes:
-  // wait for it instead of assuming the header text implies readiness.
+  await emptyWindow.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
   await emptyWindow.until("return document.querySelector('button.switch-open') !== null");
-  // goTo clicks the button then types into the dialog's field; wait the
-  // dialog open in between (a render right at session start races the
-  // click, and the field find then fails "no such element").
-  // Open the switcher with the app's own shortcut (Ctrl+K, editor.tsx): in
-  // this freshly started window both a scripted .click() and a WebDriver
-  // click on the button failed to open the dialog (runs 48920483077 /
-  // 48923043456, "no such element" on the dialog's field). The keydown
-  // listener is mounted with the shell, so it cannot race the button.
-  await emptyWindow.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })); return true;");
-  await emptyWindow.until("return document.querySelector('dialog.switcher input') !== null");
-  await emptyWindow.type(await emptyWindow.css("dialog.switcher input[aria-label='File name']"), `${EMPTY_DESKTOP}`);
+  await emptyWindow.until("return [...document.querySelectorAll(\"nav[aria-label='Files'] button\")].some((button) => button.title === 'Data')");
+  // Open exactly like the other notes in this file: goTo (switcher click
+  // via WebDriver, exact path + Enter), wait for the loaded status, then
+  // wait for the editor element itself before find()ing it. Earlier
+  // variants (scripted .click(), a synthetic Ctrl+K dispatch) failed to
+  // open the dialog in this freshly started window (runs 48920483077,
+  // 48923043456, 48923686064) -- the dialog field find raced the render.
+  await emptyWindow.goTo(EMPTY_DESKTOP);
   await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null");
   const emptyField = await emptyWindow.css(".preview .ProseMirror");
   await emptyWindow.type(emptyField, "desktop first line");
   await emptyWindow.type(emptyField, ESCAPE);

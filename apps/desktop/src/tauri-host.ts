@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -228,6 +228,16 @@ export const tauriHost: NoteHost = {
   },
   resolveLink: (source, target) => invoke<LinkTarget | null>("resolve_link", { source, target }),
   listConflicts: () => invoke<ConflictCopy[]>("sync_conflicts"),
+  listPendingConflicts: () => invoke<PendingConflict[]>("pending_conflicts"),
+  resolvePendingConflict: (path, choice) =>
+    invoke<boolean>("resolve_pending", { path, choice }),
+  listNoteVersions: (path) => invoke<NoteVersion[]>("note_versions", { path }),
+  async readNoteVersion(path, revision) {
+    const source = await invoke<string>("read_note_version", { path, revision });
+    return { path, source, revision };
+  },
+  restoreNoteVersion: (path, revision) =>
+    invoke<Snapshot>("restore_note_version", { path, revision }),
   async compareConflict(copy) {
     const result = await invoke<{ copy_revision: string; note_revision: string | null; comparison: string | null }>(
       "compare_conflict", { copy });
@@ -346,6 +356,39 @@ export const tauriHost: NoteHost = {
     });
   },
   taskFilter: () => invoke<string>("task_filter"),
+  async queryTasks(source, today) {
+    type RawQueryTask = Omit<VaultTask, "due" | "scheduled" | "start" | "created" | "completion" | "priority" | "repeat" | "heading"> & {
+      due: string | null; scheduled: string | null; start: string | null; created: string | null;
+      completion: string | null; priority: string | null; repeat: string | null; heading: string | null;
+    };
+    type RawQueryResult = {
+      tasks: RawQueryTask[];
+      groups?: { key: string; tasks: RawQueryTask[] }[];
+      hide?: string[];
+      show?: string[];
+    };
+    const fix = (task: RawQueryTask): VaultTask => {
+      const { due, scheduled, start, created, completion, priority, repeat, heading, ...rest } = task;
+      void heading;
+      return {
+        ...rest,
+        ...(due ? { due } : {}),
+        ...(scheduled ? { scheduled } : {}),
+        ...(start ? { start } : {}),
+        ...(created ? { created } : {}),
+        ...(completion ? { completion } : {}),
+        ...(priority ? { priority: priority as VaultTask["priority"] } : {}),
+        ...(repeat ? { repeat } : {}),
+      };
+    };
+    const raw = await invoke<RawQueryResult>("query_tasks", { source, today: today ?? null });
+    return {
+      tasks: raw.tasks.map(fix),
+      groups: (raw.groups ?? []).map((group) => ({ key: group.key, tasks: group.tasks.map(fix) })),
+      hide: raw.hide ?? [],
+      show: raw.show ?? [],
+    } satisfies TasksQueryResult;
+  },
   addTask: (text, target) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
     "add_task", { request: { text, target: target ?? null } }),
   async listComments(source) {

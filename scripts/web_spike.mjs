@@ -143,11 +143,13 @@ async function exportStore(page) {
 
 // Exports every stored file as exact bytes, without asking the store to
 // decode a binary attachment as UTF-8. A path that vanishes between list()
-// and readBytes() (a save in flight on the same store) is retried until it
-// reads back: a file caught mid-write must never be exported as MISSING,
-// which read as "the attachment is gone" (the dropped-PDF race, CI run
-// 48900185510) when it was only unwritten by this snapshot. The retry is
-// bounded; on expiry the error names the path instead of a missing key.
+// and readBytes() (a save in flight on the same store, or a rename landing
+// mid-walk) is retried until it reads back: a file caught mid-write must
+// never be exported as MISSING, which read as "the attachment is gone"
+// (the dropped-PDF race, CI run 48900185510) when it was only unwritten by
+// this snapshot. The retry is bounded; on expiry the error names the path
+// instead of a missing key. Callers that need one just-imported file can
+// also use exportBytesUntil below.
 async function exportBytes(page) {
   const entries = await page.evaluate(async () => {
     const { store } = window.pkmSpike;
@@ -189,6 +191,16 @@ async function exportBytes(page) {
     return result;
   });
   return Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)]));
+}
+
+async function exportBytesUntil(page, path, what) {
+  const end = Date.now() + 20_000;
+  for (;;) {
+    const all = await exportBytes(page);
+    if (all[path]) return all;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 async function putExternal(page, path, bytes) {
@@ -2877,6 +2889,42 @@ async function renameDelete(kind, url) {
 // host.importAttachment, then the real editor paths: paste an image file
 // into the note, drop a non-image file into the note and onto an explorer
 // folder. Every file is checked byte for byte in the store.
+async function tasksQuery(kind, url) {
+  // The live tasks query block's core path on the real browser host: a
+  // synthetic note with a heading, mixed field forms, and a query run
+  // through host.queryTasks with a fixed today.
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await openPage(context, url, kind);
+    const source =
+      "## Maintenance\n- [ ] Repair pump ⏫ [due:: 2026-12-12] #ops #task\n- [ ] Soon 📅 2026-12-11 #task\n- [x] Done ✅ 2026-12-05 #task\n";
+    await putExternal(page, "Query.md", encode(source));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    const result = await page.evaluate(async () =>
+      window.pkmSpike.host.queryTasks("not done\nsort by due", "2026-12-11"));
+    assert.deepEqual(result.tasks.map((task) => task.text), ["Soon", "Repair pump #ops"], JSON.stringify(result));
+    assert.equal(result.tasks[1].priority, "high");
+    assert.equal(result.tasks[1].path, "Query.md");
+    const bad = await page.evaluate(async () => {
+      try {
+        await window.pkmSpike.host.queryTasks("frobnicate everything", "2026-12-11");
+        return null;
+      } catch (error) {
+        return error;
+      }
+    });
+    assert.equal(bad.code, "invalid_task_query", JSON.stringify(bad));
+    assert.ok(bad.message.includes("frobnicate everything"), JSON.stringify(bad));
+    report.tasksQuery = report.tasksQuery ?? [];
+    report.tasksQuery.push({ requested: kind, store: page.store.kind });
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 async function createImport(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -2962,7 +3010,7 @@ async function createImport(kind, url) {
         || new TextDecoder().decode(bytes).includes("[[Attachments/dropped.pdf]]");
     }, null, { timeout: 20000 }).then(() => true).catch(() => false);
     assert.equal(dropped, true, "dropped pdf imported and linked");
-    assert.equal((await exportBytes(page))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
+    assert.equal((await exportBytesUntil(page, "Attachments/dropped.pdf", "the dropped pdf export"))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
     // The same drop, looped: an imported attachment must never vanish
     // between the link landing and the next read (CI run 48900185510 lost
     // it exactly here, once). Each pass uses a fresh name and checks the
@@ -3002,6 +3050,7 @@ async function createImport(kind, url) {
       }, path, { timeout: 20000 }).then(() => true).catch(() => false);
       assert.equal(linked, true, `drop loop ${attempt}: note links ${path}`);
     }
+
 
     // Drop a file onto an explorer folder: imported into that folder.
     // (Synthetic DragEvents lose `dataTransfer.files` in Chromium, so the
@@ -3548,6 +3597,7 @@ try {
     if (only === "objects") { await objects(kind, url); continue; }
     if (only === "seeded") { await seeded(kind, url); continue; }
     if (only === "createimport") { await createImport(kind, url); continue; }
+    if (only === "tasksquery") { await tasksQuery(kind, url); continue; }
     if (only === "rendering") { await rendering(kind, url); continue; }
     if (only === "render") { await renderOnly(kind, url, workspace); continue; }
     if (only === "comments") { await commentsHost(kind, url); continue; }
@@ -3560,6 +3610,7 @@ try {
     await commentsHost(kind, url);
     await objects(kind, url);
     await createImport(kind, url);
+    await tasksQuery(kind, url);
     await rendering(kind, url);
     await renameDelete(kind, url);
   }

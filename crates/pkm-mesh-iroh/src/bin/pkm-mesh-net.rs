@@ -139,8 +139,13 @@ fn run() -> Result<(), String> {
             loop {
                 match node.accept() {
                     Ok((mut conn, _)) => {
-                        running::session(state, vault, &mut conn, false, Via::Internet, &print);
-                        conn.finish();
+                        // One thread per connection, so a long session does
+                        // not block the handshakes queued behind it (the
+                        // same stall as the LAN accept loop; bug B1).
+                        scope.spawn(move || {
+                            running::session(state, vault, &mut conn, false, Via::Internet, &print);
+                            conn.finish();
+                        });
                     }
                     Err(pkm_mesh_iroh::IrohError::Closed) => break,
                     Err(error) => println!("session failed: {error:?}"),

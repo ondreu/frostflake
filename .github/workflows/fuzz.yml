@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [sync_envelope, sync_responses, recovery_kit, mesh_frames, mesh_roster, noise_framing]
+        target: [sync_envelope, sync_responses, recovery_kit, mesh_frames, mesh_roster, noise_framing, patch_apply]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly

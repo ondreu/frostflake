@@ -382,6 +382,78 @@ pub fn tasks(source: &[u8], request: &[u8]) -> (i32, String) {
     )
 }
 
+/// The request [`tasks_query`] reads: the block source, the injected
+/// today (`YYYY-MM-DD`), the vault's global filter, and the vault index
+/// as `[{path, revision, tasks}]` (every note's tasks with path and
+/// revision attached by the host).
+#[derive(serde::Deserialize)]
+struct TasksQueryRequest {
+    source: String,
+    today: String,
+    #[serde(default)]
+    notes: Vec<TasksQueryNote>,
+}
+
+#[derive(serde::Deserialize)]
+struct TasksQueryNote {
+    path: String,
+    #[serde(default)]
+    tasks: Vec<pkm_core::tasks_query::QueryTask>,
+}
+
+/// Runs one `tasks` query block over the host-supplied index with the
+/// pure core (see `pkm_core::tasks_query`): the `tasks` tasks filtered,
+/// sorted, limited, and grouped, with headings taken from each note's
+/// `heading` fields. An unsupported instruction is
+/// `{code: "invalid_task_query", message}` naming the line.
+pub fn tasks_query(request: &[u8]) -> (i32, String) {
+    let Ok(request) = serde_json::from_slice::<TasksQueryRequest>(request) else {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        );
+    };
+    let query = match pkm_core::tasks_query::parse(&request.source) {
+        Ok(query) => query,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({
+                    "code": "invalid_task_query",
+                    "line": error.line,
+                    "message": error.to_string(),
+                })
+                .to_string(),
+            );
+        }
+    };
+    let mut tasks: Vec<pkm_core::tasks_query::QueryTask> = Vec::new();
+    for note in &request.notes {
+        for task in &note.tasks {
+            let mut task = task.clone();
+            if task.path.is_empty() {
+                task.path = note.path.clone();
+            }
+            tasks.push(task);
+        }
+    }
+    let result = pkm_core::tasks_query::evaluate(&query, &tasks, &request.today);
+    if !result.error.is_empty() {
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({
+                "code": "invalid_task_query",
+                "message": format!("invalid_today: {:?} is not a YYYY-MM-DD date", request.today),
+            })
+            .to_string(),
+        );
+    }
+    (
+        status::OK,
+        serde_json::to_string(&result).unwrap_or_default(),
+    )
+}
+
 /// Parses the vault's task-filter setting file into the filter string. An
 /// empty input means the file is missing and the default is used.
 pub fn task_filter(config: &[u8]) -> (i32, String) {
@@ -1716,6 +1788,19 @@ pub unsafe extern "C" fn pkm_comment_remove(
 pub unsafe extern "C" fn pkm_task_filter(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = task_filter(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// [`tasks_query`] over the WebAssembly ABI; the input is the JSON
+/// request of [`tasks_query`].
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_tasks_query(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = tasks_query(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

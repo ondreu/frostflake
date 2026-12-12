@@ -444,6 +444,43 @@ narrowed the first wording, which claimed it unconditionally.
   removes a device and everything it admitted in one call, so the removal
   screen cannot leave an accomplice behind
   (test `remove_stolen_takes_the_devices_it_admitted_too`).
+- Removal: delivery and self-protection (`iris/mesh-b3`, fixing
+  `docs/bugs/2026-12-11-sync.md` B3). The sequential case — alpha
+  removes gamma, gamma (not yet informed) removes alpha back through
+  the stolen cascade — destroyed the mesh because the cascade ran over
+  the caller's stale roster with no self-check and the CLI reported
+  success. Now:
+  - A device can never remove itself through a cascade.
+    `Device::remove` and `Device::remove_stolen` refuse with the typed
+    `MembershipError` (`NotAMember` when the caller is not a member in
+    its current merged view; `WouldRemoveSelf` when the target or its
+    admitted-by cascade would include the caller) before signing
+    anything. `remove_stolen` is atomic — both checks run first, then
+    each removal is signed directly, so no partial cascade can spread.
+    The `pkm-mesh remove` CLI exits non-zero on a refusal and never
+    prints "removed N device(s)" for one. Genuine-theft semantics are
+    unchanged: removing a device still removes the devices it admitted;
+    a cascade that runs through the caller is refused with guidance to
+    remove from another device or use the recovery kit (tests
+    `a_member_cannot_remove_itself_through_a_cascade`,
+    `a_stale_view_cascade_that_would_remove_the_caller_is_refused_without_signing`,
+    `probe_seven_sequential_removal_cannot_destroy_the_mesh`).
+  - Removal ops reach the removed device. Both `connect` and the wire
+    session exchange roster ops — applied through `receive`, which
+    verifies signatures — before the membership verdict, so a refused
+    session delivers the signed removal op and its signer chain before
+    closing (tests
+    `a_refused_session_delivers_the_removal_op`,
+    `a_removed_device_learns_of_its_removal_and_receives_nothing`).
+    A device that learns of its removal stops acting as a member: its
+    `remove`/`remove_stolen`/`approve` refuse, and it shows itself as
+    removed (`DeviceStatus::RemovedSelf`; "removed (this device)" in
+    the CLI, `removed` + `removed_self` in MCP `sync_status`). A
+    joining device the roster has not named yet still reads as this
+    device, not as removed (test
+    `a_removed_device_shows_itself_as_removed_after_a_refused_session`).
+    The B3 probes' stale view is covered by the self-check even before
+    any session completes.
 - Transport requirements (Iris's review), because the in-process
   `connect` gets ordering for free and a network does not:
   - Membership and notes travel on one ordered QUIC stream, or notes wait
@@ -723,4 +760,56 @@ waiting state, never a key. Errors say whether the code was wrong, the member
 declined, the address could not be reached, or the folder already has a
 device. Full member keys are public identities and may appear in the
 service's session log, but never in pairing status or errors.
+
+### Convergence after aborted sessions (December 11, bug B1)
+
+A session's history phase originally moved each direction's missing entries
+as one message. Framing is atomic, so a connection that dropped part way
+through a long transfer (a busy peer refusing, a kill, a reset) lost the
+whole transfer; under churn the drops repeat at the same point, the pair
+starves, and the vaults stay permanently different after the edits stop
+(`docs/bugs/2026-12-11-sync.md` B1: reproduced with three loopback devices,
+1-20 MiB attachments and kill-9 restarts; gamma completed 6 sessions against
+44 failures and finished 76 paths behind).
+
+History now moves in rounds of at most 4 MiB of entry content (one entry
+always moves, so a single large attachment is one round). Each side applies
+and saves what a round landed before sending the next, and the rounds repeat
+until one moves nothing either way. The `HISTORY` wire shape is unchanged, so
+a peer running the old single-message code still interoperates: it applies
+the first round it receives and drops the connection after its one reply,
+which the new side reports as a failed session with the landed entries kept;
+repeated sessions converge. A drop now costs at most one round anywhere, and
+progress is monotone, so aborted sessions cannot wedge a pair.
+
+The accept loops (LAN and iroh) also run one thread per connection instead
+of serving incoming sessions inline: a long transfer no longer blocks the
+handshakes queued behind it for the session's whole duration.
+
+The bigger term was lock convoy: a running device held its state lock across
+reconcile, transfer, and reconcile, so with histories taking minutes to move
+every other session on that device failed busy/EOF/reset while one transfer
+ran, and the third device of a trio could starve indefinitely (in the repro
+above the fix for chunking alone still left gamma at 6 completed sessions
+against 110 failures, 90 paths diverged after a quiet settle). Sessions now
+run on a snapshot clone of the device without holding the lock; the lock is
+taken only briefly to reconcile before, to merge back whatever the session
+exchanged (append-only logs and the membership DAG both merge by prefix),
+and to reconcile after. A gate rechecked each history round aborts the sends
+if the live device has since learned the peer was removed, preserving the
+no-leak-to-removed-peers rule the lock used to give for free.
+
+Regression tests: `dropped_long_transfers_still_converge`
+(`crates/pkm-mesh/tests/session.rs`, byte-budgeted drops), the disk-level
+churn schedules in `crates/pkm-mesh/tests/churn.rs`, and the loopback
+process harness rerun (converges in the quiet settle).
+
+Snapshot clones share entry contents with the live device (`Arc`), so a
+snapshot is index-sized; before that sharing, unbounded concurrent
+clones OOM-killed a 400 MB-history device at ~9 GB RSS in testing.
+Admission gates were tried and removed: with contents shared, gating
+only starved mutual dials (each side's outgoing session held the slot
+its incoming responder needed), while duplicate simultaneous sessions
+with one peer are wasteful but correct — entries dedupe on receive and
+merge back by prefix.
 

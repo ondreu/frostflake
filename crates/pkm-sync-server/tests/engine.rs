@@ -88,6 +88,16 @@ impl Transport for Direct<'_> {
         }
         Ok(result)
     }
+    async fn file_versions(
+        &self,
+        file: pkm_sync::FileId,
+    ) -> Result<Vec<pkm_sync::Sequenced>, SyncError> {
+        let versions = self
+            .store()
+            .file_versions(self.vault, file)
+            .map_err(server)?;
+        Ok(versions)
+    }
 }
 
 #[derive(Default)]
@@ -273,6 +283,34 @@ impl Device<'_> {
             self.name
         );
         report
+    }
+
+    fn pending(&self) -> Vec<pkm_sync::engine::PendingRecord> {
+        let engine = Engine {
+            vault: self.transport.vault,
+            keys: self.key,
+            device: self.name.clone(),
+            now_ms: 1_796_556_180_000,
+            transport: &self.transport,
+            replica: &self.replica,
+            store: &self.state,
+            lazy: self.lazy.then_some(is_lazy_test),
+        };
+        block_on(engine.list_pending_conflicts()).unwrap()
+    }
+
+    fn resolve_pending(&self, path: &str, choice: pkm_sync::engine::ConflictChoice) -> bool {
+        let engine = Engine {
+            vault: self.transport.vault,
+            keys: self.key,
+            device: self.name.clone(),
+            now_ms: 1_796_556_180_000,
+            transport: &self.transport,
+            replica: &self.replica,
+            store: &self.state,
+            lazy: self.lazy.then_some(is_lazy_test),
+        };
+        block_on(engine.resolve_pending_conflict(path, choice)).unwrap()
     }
 }
 
@@ -592,7 +630,7 @@ fn edits_to_different_parts_merge_on_both_devices() {
 }
 
 #[test]
-fn overlapping_edits_keep_a_conflict_copy() {
+fn overlapping_edits_pend_instead_of_a_conflict_copy() {
     let world = World::new();
     let (laptop, phone) = (world.device("X13"), world.device("Phone"));
     laptop.replica.put(DAILY, TEXT);
@@ -602,17 +640,32 @@ fn overlapping_edits_keep_a_conflict_copy() {
     phone.replica.put(DAILY, &TEXT.replace("pump", "filter"));
     laptop.sync();
     let report = phone.sync();
-    let copy = "Daily/2026-12-06 (conflict, Phone, 2026-12-06 11.23).md";
-    assert_eq!(report.conflicts, [(copy.to_owned(), DAILY.to_owned())]);
-    settle(&[&laptop, &phone]);
+    // The incoming (laptop) version is shown; the phone's edit pends.
+    assert_eq!(
+        report.conflicts,
+        [(DAILY.to_owned(), "same_words".to_owned())]
+    );
     assert_eq!(
         phone.replica.text(DAILY).unwrap(),
         TEXT.replace("pump", "valve")
     );
+    let pending = phone.pending();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].path, DAILY);
+    assert_eq!(pending[0].kind, "same_words");
+    assert!(!pending[0].binary);
+    settle(&[&laptop, &phone]);
+    // No copy file anywhere while the conflict pends.
+    assert_eq!(phone.replica.snapshot().len(), 1);
+    assert_eq!(laptop.replica.snapshot().len(), 1);
+    // Resolving keep_other puts the phone's side at the path everywhere.
+    assert!(phone.resolve_pending(DAILY, pkm_sync::engine::ConflictChoice::KeepOther));
+    settle(&[&laptop, &phone]);
     assert_eq!(
-        phone.replica.text(copy).unwrap(),
+        phone.replica.text(DAILY).unwrap(),
         TEXT.replace("pump", "filter")
     );
+    assert!(phone.pending().is_empty());
 }
 
 #[test]
@@ -643,16 +696,16 @@ fn renames_and_deletes_follow_the_file() {
     );
     assert!(phone.replica.text("Inbox/Spills.md").is_none());
 
-    // A delete that races an edit: the edit survives as a conflict copy.
+    // A delete that races an edit: the edit wins cleanly (the file stays,
+    // the delete stays in history) and nothing pends.
     laptop.replica.files.borrow_mut().remove(DAILY);
     phone.replica.put(DAILY, &format!("{TEXT}Late note.\r\n"));
     laptop.sync();
     let report = phone.sync();
-    assert_eq!(report.conflicts.len(), 1, "{report:?}");
+    assert!(report.conflicts.is_empty(), "{report:?}");
     settle(&[&laptop, &phone]);
-    assert!(laptop.replica.text(DAILY).is_none());
     assert_eq!(
-        laptop.replica.text(&report.conflicts[0].0).unwrap(),
+        laptop.replica.text(DAILY).unwrap(),
         format!("{TEXT}Late note.\r\n")
     );
 
@@ -937,7 +990,7 @@ fn attachments_sync_as_bytes_and_conflict_without_merging() {
     assert_eq!(phone.replica.files.borrow()["Research/pump.jpg"], edited);
 
     // Edits on both sides are never merged: one keeps the path, the other
-    // becomes a conflict copy, on both devices.
+    // pends as a binary record, on both devices, with no copy file.
     let mut ours = edited.clone();
     ours[0] = 1;
     let mut theirs = edited.clone();
@@ -956,11 +1009,26 @@ fn attachments_sync_as_bytes_and_conflict_without_merging() {
     let report = phone.sync();
     assert_eq!(report.conflicts.len(), 1, "{report:?}");
     assert!(report.merged.is_empty(), "{report:?}");
+    let pending = phone.pending();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].path, "Research/pump.jpg");
+    assert!(pending[0].binary, "{pending:?}");
+    assert_eq!(pending[0].kind, "binary_or_kind");
     settle(&[&laptop, &phone]);
     let files = laptop.replica.snapshot();
     assert_eq!(files["Research/pump.jpg"], ours);
-    assert_eq!(files[&report.conflicts[0].0], theirs);
-    assert!(report.conflicts[0].0.ends_with(".jpg"), "{report:?}");
+    assert!(
+        !files.keys().any(|name| name.contains("(conflict")),
+        "{files:?}"
+    );
+    // Resolving keep_other puts the phone's bytes at the path everywhere.
+    assert!(phone.resolve_pending(
+        "Research/pump.jpg",
+        pkm_sync::engine::ConflictChoice::KeepOther
+    ));
+    settle(&[&laptop, &phone]);
+    assert_eq!(laptop.replica.files.borrow()["Research/pump.jpg"], theirs);
+    assert!(phone.pending().is_empty());
 }
 
 #[test]
