@@ -1570,6 +1570,18 @@ class NoteController {
   async openDraft(snapshot: Snapshot): Promise<void> {
     const host = this.env.host;
     if (!host.getDraft || !this.env.canWrite) return;
+    const base = this.base;
+    // A stale second tab's live edits: this editor already holds unsaved
+    // text for the note (typed in this session, or relocated by follow()).
+    // That text IS the draft - its own save path (reload/mergeHeld)
+    // decides merge-vs-banner with the correct held text, and an
+    // openDraft banner/restore over it would duplicate or clobber it.
+    // A fresh load captures nothing (capture() counts only changed
+    // text/code nodes and non-empty pendings; the trailing pending
+    // paragraph sync() builds is empty), so reopening after a crash or
+    // reload still restores/banners.
+    const live = base !== null && base.path === snapshot.path && this.capture().length > 0;
+    if (live) return;
     let stored: NoteDraft | null;
     try {
       stored = await host.getDraft(snapshot.path);
@@ -1594,11 +1606,6 @@ class NoteController {
       return;
     }
     if (outcome.action === "restore") {
-      // A restore over a note this editor is already showing with unsaved
-      // edits would banner over the user's live text: the live edits are
-      // the draft (writeDraftSoon keeps them stored), so only restore
-      // onto a clean editor.
-      if (this.capture().length > 0) return;
       this.draft = draft;
       if (draft.text !== snapshot.source) {
         await this.restoreDraftText(draft.text, snapshot);
@@ -1606,16 +1613,12 @@ class NoteController {
       return;
     }
     if (outcome.action === "merged") {
-      if (this.capture().length > 0) return;
       this.draft = { ...draft, text: outcome.text };
       await this.restoreDraftText(outcome.text, snapshot, MERGED_ELSEWHERE);
       return;
     }
     // Overlap: the draft stays in the store and the banner shows both
-    // versions until Keep mine or Keep theirs answers it. Never banner
-    // over live unsaved edits: they are the draft, and their own save
-    // path (reload/mergeHeld) banners with the correct held text.
-    if (this.capture().length > 0) return;
+    // versions until Keep mine or Keep theirs answers it.
     this.draft = draft;
     this.env.conflict(draft.text, snapshot.source);
   }
