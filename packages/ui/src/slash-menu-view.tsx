@@ -3,11 +3,13 @@ import { SLASH_GROUPS, filterItems, filterLanguages, type SlashItem } from "./sl
 
 /** What the editor tells the card to draw. Positions are viewport pixels. */
 export type SlashMenuState = {
-  kind: "items" | "languages";
+  kind: "items" | "languages" | "mentions";
   query: string;
   selected: number;
   x: number;
   y: number;
+  /** Vault paths when kind is "mentions". */
+  paths?: string[];
 };
 
 type Props = {
@@ -15,6 +17,12 @@ type Props = {
   onHover: (index: number) => void;
   onPick: (index: number) => void;
 };
+
+/** Notes whose name or folder contains every word typed after `@`. */
+export function filterMentions(paths: string[], query: string): string[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return paths.filter((path) => /\.md$/i.test(path) && words.every((word) => path.toLowerCase().includes(word))).slice(0, 30);
+}
 
 const WIDTH = 292;
 const HEIGHT = 340;
@@ -31,6 +39,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
   const { left, top } = place(state.x, state.y);
   const items = state.kind === "items" ? filterItems(state.query) : [];
   const languages = state.kind === "languages" ? filterLanguages(state.query) : [];
+  const mentions = state.kind === "mentions" ? filterMentions(state.paths ?? [], state.query) : [];
   const row = (index: number, icon: string, label: string, description: string, id: string) => (
     <button key={id} type="button" role="option" aria-selected={index === state.selected}
       className={`slash-item${index === state.selected ? " selected" : ""}`} data-slash-id={id}
@@ -51,11 +60,15 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
     </button>
   );
   const picker = state.kind === "languages";
+  const mentionPicker = state.kind === "mentions";
   return (
-    <div className="slash-menu" role="listbox" aria-label={picker ? "Code language" : "Insert block"}
+    <div className="slash-menu" role="listbox" aria-label={picker ? "Code language" : mentionPicker ? "Link note" : "Insert block"}
       data-slash-kind={state.kind} style={{ left, top }}>
       {picker
         ? languages.map((language, index) => row(index, "file", language, "Code fence language", language))
+        : mentionPicker
+          ? mentions.map((path, index) => row(index, "file", path.split("/").pop()?.replace(/\.md$/i, "") ?? path,
+            path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "Vault", path))
         : SLASH_GROUPS.flatMap((group) => {
           const inGroup = items.filter((item: SlashItem) => item.group === group);
           if (inGroup.length === 0) return [];
@@ -65,7 +78,8 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
           ];
         })}
       {picker && languages.length === 0 && <p className="slash-empty">No matching language.</p>}
-      {!picker && items.length === 0 && <p className="slash-empty">No matching block.</p>}
+      {mentionPicker && mentions.length === 0 && <p className="slash-empty">No matching note.</p>}
+      {!picker && !mentionPicker && items.length === 0 && <p className="slash-empty">No matching block.</p>}
     </div>
   );
 }

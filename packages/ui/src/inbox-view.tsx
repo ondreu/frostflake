@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { writeProperty } from "./bases";
 import { errorMessage, type NoteHost } from "./host";
 import { Icon } from "./icons";
+import { t } from "./i18n";
 import {
   inboxGroups, planProcess, type InboxCandidate, type InboxGroup, type InboxNote,
   type ProcessingMode,
@@ -168,6 +169,9 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
   const [version, setVersion] = useState(0);
   const [pending, setPending] = useState<string | null>(null);
   const [status, setStatus] = useState("");
+  const [capturing, setCapturing] = useState(false);
+  const [capture, setCapture] = useState("");
+  const [savingCapture, setSavingCapture] = useState(false);
   const inbox = useInboxNotes(host, refresh + version, settings.inboxEnabled);
   const groups = inbox.groups;
 
@@ -194,6 +198,28 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
     }
   }
 
+  async function saveCapture() {
+    const text = capture.trim();
+    if (!text || savingCapture || !host.createNote) return;
+    setSavingCapture(true);
+    setStatus("");
+    try {
+      const first = text.split(/\r?\n/)[0].replace(/^#+\s*/, "").trim().slice(0, 80);
+      const title = first || "Untitled capture";
+      const today = new Date().toLocaleDateString("en-CA");
+      await host.createNote({ title, body: `---\ninbox: app\ncreated: ${today}\n---\n\n${text}\n` });
+      setCapture("");
+      setCapturing(false);
+      setStatus("Saved to the inbox.");
+      setVersion((value) => value + 1);
+      onProcessed();
+    } catch (problem) {
+      setStatus(errorMessage(problem));
+    } finally {
+      setSavingCapture(false);
+    }
+  }
+
   if (!settings.inboxEnabled) {
     return (
       <section className="inbox-view" aria-label="Inbox">
@@ -212,7 +238,21 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
         </div>
         <span className="grow" />
         <p className="status" role="status">{status || inbox.error}</p>
+        {canWrite && <button type="button" className="secondary" disabled={savingCapture}
+          onClick={() => setCapturing(!capturing)}>{capturing ? "Cancel" : "Capture"}</button>}
       </header>
+      {capturing && <form className="inbox-capture" onSubmit={(event) => { event.preventDefault(); void saveCapture(); }}>
+        <label>{t("inbox.capture", "Capture something")}
+          <textarea autoFocus value={capture} disabled={savingCapture}
+            placeholder={t("inbox.captureHint", "A thought, a link, a quote…")}
+            onChange={(event) => setCapture(event.currentTarget.value)} />
+        </label>
+        <div className="actions">
+          <button type="submit" disabled={!capture.trim() || savingCapture}>{savingCapture ? "Saving…" : "Save to inbox"}</button>
+          <button type="button" className="secondary" disabled={savingCapture} onClick={() => setCapturing(false)}>Cancel</button>
+        </div>
+        {!host.createNote && <p className="instruction">Capture needs a host that can create notes.</p>}
+      </form>}
       {groups && groups.length === 0 && (
         <p className="instruction">No unprocessed captures. Notes with an <code>inbox</code> property and no <code>processed: true</code> appear here.</p>
       )}

@@ -134,6 +134,11 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
             <button type="button" className="row tree-row" aria-current={entry.path === current} title={entry.path}
               data-open-path={entry.path} aria-keyshortcuts={openBeside ? "Control+Enter" : undefined}
               data-drop-folder={entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")))}
+              draggable onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "copy";
+                event.dataTransfer.setData("application/x-frostflake-path", entry.path);
+                event.dataTransfer.setData("text/plain", entry.path);
+              }}
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => void dropFiles(event, event.currentTarget.dataset.dropFolder ?? "")}
               disabled={disabled} style={{ paddingLeft: depth * 14 + 22 }}

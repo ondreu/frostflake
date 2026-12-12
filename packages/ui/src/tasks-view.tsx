@@ -335,12 +335,14 @@ function Row({ task, today, canWrite, selected, busy, onSelect, onToggle, onOpen
   );
 }
 
-function Card({ task, today, selected, onSelect, onOpen }: {
+function Card({ task, today, selected, onSelect, onOpen, onDragStart, onDragEnd }: {
   task: VaultTask; today: string; selected: boolean; onSelect: () => void; onOpen: () => void;
+  onDragStart?: (event: React.DragEvent<HTMLButtonElement>) => void; onDragEnd?: () => void;
 }) {
   const closed = isDone(task) || isCancelled(task);
   return (
     <button type="button" className="tcard" data-selected={selected} onClick={onSelect} onDoubleClick={onOpen}
+      draggable={!!onDragStart} onDragStart={onDragStart} onDragEnd={onDragEnd}
       title={`${task.path}, line ${task.line}. Double-click to open.`}>
       <b className={closed ? "done" : undefined}>{task.text}</b>
       <span className="tc-meta">
@@ -369,6 +371,8 @@ type BoardProps = {
   onToggle: (task: VaultTask) => void;
   /** Opens the note at the task's line. */
   onOpen: (task: VaultTask) => void;
+  /** Moves a task to a board column (Todo, In progress, Done, Cancelled). */
+  onMoveTask?: (task: VaultTask, column: string) => void;
   filter?: string;
   actions?: React.ReactNode;
   toolPanel?: React.ReactNode;
@@ -376,7 +380,7 @@ type BoardProps = {
 
 /** The view itself: head, filters, and List, Board, or Matrix. Presentational: it holds only which of them is shown. */
 export function TasksBoard({
-  tasks, today, canWrite, selected, pending, onSelect, onToggle, onOpen,
+  tasks, today, canWrite, selected, pending, onSelect, onToggle, onOpen, onMoveTask,
   filter = GLOBAL_FILTER, actions, toolPanel,
 }: BoardProps) {
   const phone = useIsMobile();
@@ -463,9 +467,22 @@ export function TasksBoard({
         <div className="tasks-body">
           <div className="tboard" data-columns={showCancelled ? 4 : 3}>
             {boardColumns(tasks, showCancelled).map((column) => (
-              <section key={column.key} className="tcol" aria-label={column.title}>
+              <section key={column.key} className="tcol" aria-label={column.title}
+                onDragOver={(event) => { if (onMoveTask && event.dataTransfer.types.includes("application/x-frostflake-task")) event.preventDefault(); }}
+                onDrop={(event) => {
+                  const key = event.dataTransfer.getData("application/x-frostflake-task");
+                  const task = tasks.find((candidate) => taskKey(candidate) === key);
+                  if (!task || !onMoveTask) return;
+                  event.preventDefault();
+                  onMoveTask(task, column.key);
+                }}>
                 <h3 className="tcol-head"><i className={column.key} />{column.title}<span className="n">{column.tasks.length}</span></h3>
-                {column.tasks.map(card)}
+                {column.tasks.map((task) => <Card key={taskKey(task)} task={task} today={today}
+                  selected={taskKey(task) === selectedKey} onSelect={() => onSelect(task)} onOpen={() => onOpen(task)}
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData("application/x-frostflake-task", taskKey(task));
+                  }} />)}
                 {column.tasks.length === 0 && <p className="tcol-empty">Nothing here.</p>}
               </section>
             ))}
@@ -581,7 +598,8 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
           actions={canWrite && host.addTask ? <button ref={trigger} type="button" className="secondary" aria-expanded={creating}
             onClick={() => { setCreating(!creating); setCreationStatus(""); }}><Icon name="plus" />{t("tasks.new", "Add task")}</button> : undefined}
           onSelect={state.select} onOpen={onOpen}
-          onToggle={(task) => void state.setStatus(task, toggledStatus(task))} />
+          onToggle={(task) => void state.setStatus(task, toggledStatus(task))}
+          onMoveTask={(task, column) => void state.setStatus(task, column === "todo" ? "open" : column)} />
       )}
       {phone && state.selected && <TaskDetails task={state.selected} today={state.today} canWrite={canWrite}
         busy={state.pending !== null} onStatus={(status) => void state.setStatus(state.selected!, status)}
