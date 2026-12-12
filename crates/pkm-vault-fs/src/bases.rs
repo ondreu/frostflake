@@ -49,6 +49,7 @@ impl Vault {
         let offset_ms = i64::from(utc_offset_minutes) * 60_000;
         let source = base_path.map(|path| self.read_base(path)).transpose()?;
         let mut notes = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
         visit_files(
             &self.root,
             "",
@@ -72,30 +73,25 @@ impl Vault {
                     });
                     return Ok(());
                 }
-                let (note, file) = match load_note(directory, OsStr::new(name)) {
-                    Ok(loaded) => loaded,
-                    Err(VaultError::NotRegularFile) => return Ok(()),
-                    Err(VaultError::Io(error))
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                        ) =>
-                    {
-                        return Ok(());
-                    }
-                    Err(error) => return Err(error),
+                // Notes come through the parse cache (source and stamp);
+                // file facts still come from the live file, so a same-size
+                // edit shows fresh times.
+                let Some(parsed) = self.cached_note(directory, OsStr::new(name), path)? else {
+                    return Ok(());
                 };
-                let metadata = file.metadata()?;
+                visited.push(path.to_owned());
+                let metadata = directory.symlink_metadata(name)?;
                 notes.push(NoteInput {
                     path: path.to_owned(),
                     size: metadata.len(),
                     mtime_ms: millis(metadata.modified().map(|t| t.into_std()), offset_ms),
                     ctime_ms: millis(metadata.created().map(|t| t.into_std()), offset_ms),
-                    text: note.source().to_owned(),
+                    text: parsed.source.to_string(),
                 });
                 Ok(())
             },
         )?;
+        self.evict_note_cache(&visited)?;
         // `source` is read only for a path, so both are set together; the
         // path is what `this` refers to.
         let base = match (base_path, source) {

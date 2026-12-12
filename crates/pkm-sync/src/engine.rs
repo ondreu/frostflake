@@ -18,16 +18,23 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    BlobId, Changes, Content, EnvelopeError, FileId, Heads, KeyEpoch, KeyRing, Metadata, Push,
-    PushResult, Sequenced, Source, VaultId, Version, VersionId,
+    BlobId, Changes, Content, EnvelopeError, FileId, GroupId, Heads, KeyEpoch, KeyRing, Metadata,
+    Push, PushResult, Sequenced, Source, VaultId, Version, VersionId,
     excludes::{SETTINGS_PATH, SyncRules, SyncSettings, syncable},
     naming::{Placed, free_numbered, path_key, resolve_collisions},
-    protocol::{open_content, open_metadata, seal_content, seal_metadata},
+    protocol::{MAX_GROUP, open_content, open_metadata, seal_content, seal_metadata},
 };
 
 /// Rounds of push, pull, and merge before [`Engine::sync`] gives up on
 /// converging for now.
 pub const MAX_ROUNDS: usize = 4;
+
+/// Changes prepared and pushed per batch. A batch of independent changes
+/// goes out as one server-grouped push (the server applies a group in a
+/// single transaction and answers a replay with the earlier result), so
+/// an initial sync of n files costs n/64 pushes and a constant number of
+/// full-state saves instead of one durable save per file (B4).
+pub(crate) const PUSH_BATCH: usize = MAX_GROUP;
 
 /// The sync server's API.
 #[allow(async_fn_in_trait)]
@@ -50,8 +57,6 @@ pub trait Transport {
     async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError>;
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError>;
     /// One file's whole retained history, oldest first by sequence (T17).
-    /// A server or transport from before this endpoint answers with a
-    /// transport error; callers fall back to the changes feed.
     async fn file_versions(&self, file: crate::FileId) -> Result<Vec<Sequenced>, SyncError>;
 }
 
@@ -393,8 +398,30 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 report.converged = true;
                 return Ok(report);
             }
+            // The server rejects two versions of one file in a push, so a
+            // file the scan produced twice goes out one change at a time;
+            // everything else batches (B4). A create names a fresh file id
+            // in `prepare_one`, so creates can never collide.
+            let mut by_file: BTreeMap<FileId, Vec<Change>> = BTreeMap::new();
+            let mut creates: Vec<Change> = Vec::new();
             for change in changes {
-                let pending = self.prepare(change).await?;
+                match change.file_id() {
+                    Some(id) => by_file.entry(id).or_default().push(change),
+                    None => creates.push(change),
+                }
+            }
+            let mut batches: Vec<Vec<Change>> = Vec::new();
+            let mut pool: Vec<Change> = creates;
+            for mine in by_file.into_values() {
+                if mine.len() > 1 {
+                    batches.extend(mine.into_iter().map(|change| vec![change]));
+                } else {
+                    pool.extend(mine);
+                }
+            }
+            batches.extend(pool.chunks(PUSH_BATCH).map(|chunk| chunk.to_vec()));
+            for batch in batches {
+                let pending = self.prepare_batch(batch).await?;
                 state.pending = Some(pending.clone());
                 self.store.save(&state).await?;
                 if !self.send(&mut state, pending, &mut report).await? {
@@ -813,12 +840,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             return Ok(false);
         }
         let pending = self
-            .prepare(Change::Delete {
+            .prepare_batch(vec![Change::Delete {
                 file: id,
                 parent: file.version,
                 path: file.path.clone(),
                 revision: file.revision.clone(),
-            })
+            }])
             .await?;
         state.pending = Some(pending);
         if let Some(file) = state.files.get_mut(&id) {
@@ -845,12 +872,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             return Ok(false);
         }
         let pending = self
-            .prepare(Change::Rename {
+            .prepare_batch(vec![Change::Rename {
                 file: id,
                 parent: file.version,
                 to: to.to_owned(),
                 revision: file.revision.clone(),
-            })
+            }])
             .await?;
         state.pending = Some(pending);
         self.store.save(&state).await?;
@@ -1781,10 +1808,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         self.content(&item, &metadata).await
     }
 
-    /// The file's full server history, oldest first. The dedicated
-    /// endpoint when the server offers it; otherwise the changes feed
-    /// from sequence 0, keeping this file's versions. Either way the
-    /// metadata is opened here only for listing sizes elsewhere.
+    /// The file's full server history, oldest first, from the dedicated
+    /// versions endpoint. A server error is an error.
     async fn file_history(&self, path: &str) -> Result<Vec<Sequenced>, SyncError> {
         let state = self.store.load().await?.unwrap_or_default();
         let Some((file_id, _)) = state
@@ -1797,38 +1822,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 "{path} is not synced on this device"
             )));
         };
-        match self.transport.file_versions(file_id).await {
-            Ok(mut versions) => {
-                versions.retain(|item| item.version.file_id == file_id);
-                versions.sort_by_key(|item| item.seq);
-                Ok(versions)
-            }
-            Err(_) => {
-                // An older server has no history endpoint; the changes
-                // feed from the beginning holds the same versions.
-                let mut out = Vec::new();
-                let mut after = 0u64;
-                loop {
-                    let page = self.transport.changes(after, None).await?;
-                    if page.rewound {
-                        return Err(SyncError::State(
-                            "the server history is no longer available".into(),
-                        ));
-                    }
-                    let last = page.versions.last().map(|item| item.seq);
-                    out.extend(
-                        page.versions
-                            .into_iter()
-                            .filter(|item| item.version.file_id == file_id),
-                    );
-                    match last {
-                        Some(seq) if page.more => after = seq,
-                        _ => break,
-                    }
-                }
-                Ok(out)
-            }
-        }
+        let mut versions = self.transport.file_versions(file_id).await?;
+        versions.retain(|item| item.version.file_id == file_id);
+        versions.sort_by_key(|item| item.seq);
+        Ok(versions)
     }
 
     /// Local changes against the synced state, one version each.
@@ -1924,8 +1921,35 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         Ok(changes)
     }
 
-    /// Seals a change into a pending push; its blobs go to the outbox.
-    async fn prepare(&self, change: Change) -> Result<Pending, SyncError> {
+    /// Seals a batch of independent changes into one pending push. A batch
+    /// of more than one version carries a shared group id, which the
+    /// server requires for multi-version pushes and applies atomically;
+    /// a single version needs none. The caller rejects a batch where two
+    /// changes touch one file (the server requires a file once per push).
+    async fn prepare_batch(&self, changes: Vec<Change>) -> Result<Pending, SyncError> {
+        debug_assert!(!changes.is_empty() && changes.len() <= PUSH_BATCH);
+        let group = (changes.len() > 1)
+            .then_some(())
+            .map(|()| GroupId::random())
+            .transpose()
+            .map_err(|error| SyncError::State(error.to_string()))?;
+        let mut versions = Vec::with_capacity(changes.len());
+        let mut records = Vec::with_capacity(changes.len());
+        for change in changes {
+            let (mut version, record) = self.prepare_one(change).await?;
+            version.group = group;
+            versions.push(version);
+            records.push(record);
+        }
+        Ok(Pending {
+            push: Push::new(versions),
+            records,
+        })
+    }
+
+    /// Seals one change (without a group) into a version and its record;
+    /// its blobs go to the outbox. [`Self::prepare_batch`] groups them.
+    async fn prepare_one(&self, change: Change) -> Result<(Version, (String, String)), SyncError> {
         let version_id =
             VersionId::random().map_err(|error| SyncError::State(error.to_string()))?;
         let (file, parent, path, bytes, content) = match change {
@@ -2000,13 +2024,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             display_time_ms: self.now_ms,
         };
         version.metadata = seal_metadata(self.keys, self.vault, &version, &metadata)?;
-        Ok(Pending {
-            push: Push::new(vec![version]),
-            records: vec![(path, revision)],
-        })
+        Ok((version, (path, revision)))
     }
 }
 
+#[derive(Clone)]
 enum Change {
     Create {
         path: String,
@@ -2031,6 +2053,20 @@ enum Change {
 }
 
 /// `2026-12-06 14.03` in UTC, for display in version listings.
+impl Change {
+    /// The file this change edits, renames, or deletes; a create brings a
+    /// fresh id of its own, so it has none here.
+    fn file_id(&self) -> Option<FileId> {
+        match self {
+            Self::Create { .. } => None,
+            Self::Edit { file, .. } | Self::Rename { file, .. } | Self::Delete { file, .. } => {
+                Some(*file)
+            }
+        }
+    }
+}
+
+
 pub fn display_time(ms: u64) -> String {
     let minutes = ms / 60_000;
     let (days, minute_of_day) = (minutes / 1440, minutes % 1440);

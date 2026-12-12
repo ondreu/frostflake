@@ -141,7 +141,12 @@ pub fn relative_to(from: &str, to: &str) -> String {
 }
 
 /// Candidate target texts for a link to `destination`, shortest style first,
-/// keeping the original style where possible.
+/// keeping the original style where possible. A path-styled wikilink stays
+/// path-styled with its full path, never shortened (A2, December 12): only
+/// a bare wikilink that no longer resolves uniquely gains a path, and then
+/// the shortest suffix of the destination path that resolves to it — the
+/// full path is the last resort. The caller checks each candidate by
+/// re-parsing and resolving it.
 fn candidates(link: &Link, raw: &str, angle: bool, source: &str, destination: &str) -> Vec<String> {
     let keep_md = has_md_extension(&link.target);
     let without_md = destination
@@ -155,11 +160,18 @@ fn candidates(link: &Link, raw: &str, angle: bool, source: &str, destination: &s
             } else {
                 without_md.clone()
             };
-            let name = full.rsplit('/').next().unwrap_or(&full).to_owned();
             if link.target.contains('/') {
                 vec![full]
             } else {
-                vec![name, full]
+                // Suffixes of the destination, shortest first: the bare
+                // name, then `Folder/Name`, …, and the full path last.
+                let parts: Vec<&str> = full.split('/').collect();
+                let mut out: Vec<String> = Vec::with_capacity(parts.len());
+                for start in (0..parts.len()).rev() {
+                    out.push(parts[start..].join("/"));
+                }
+                out.dedup();
+                out
             }
         }
         LinkKind::Markdown => {
@@ -308,17 +320,19 @@ pub fn plan_attachment_updates(
 }
 
 /// The inbound links that would stop resolving to `deleted` when it is
-/// removed: links in other notes (and canvas file cards are not rewritten
-/// by a delete, so they are not listed) that resolve to `deleted` before
-/// the removal. Links inside the deleted file die with it and are not
-/// broken inbound links. `notes` are the vault's notes (path, source)
-/// before the deletion; `files` are the paths of its sheets, canvases,
-/// and bases, which links name with their extension.
+/// removed: links in other notes, and canvas file cards that showed it,
+/// that resolve to `deleted` before the removal. Links inside the
+/// deleted file die with it and are not broken inbound links. `notes`
+/// are the vault's notes (path, source) before the deletion; `files` are
+/// the paths of its sheets, canvases, and bases, which links name with
+/// their extension; `canvases` are the vault's canvases (path, source),
+/// and `all_paths` every file's path, for which file a card shows — the
+/// same exact-then-case-insensitive rule as a move's canvas planning.
 pub fn plan_broken_links(
     notes: &[(String, String)],
     files: &[String],
-    _canvases: &[(String, String)],
-    _all_paths: &[String],
+    canvases: &[(String, String)],
+    all_paths: &[String],
     deleted: &str,
 ) -> Vec<BrokenLink> {
     let paths = || notes.iter().map(|(path, _)| path).chain(files);
@@ -336,6 +350,52 @@ pub fn plan_broken_links(
                     target: link.target.clone(),
                     start_byte: link.start_byte,
                     end_byte: link.end_byte,
+                });
+            }
+        }
+    }
+    // Canvas file cards (A3): a card shows the file at exactly its path,
+    // or else the one differing only in case — the first in sort order
+    // when several do, as `plan_canvas_updates` resolves them. A canvas
+    // that is not valid JSON Canvas has no cards to break.
+    let query: Vec<String> = if all_paths.is_empty() {
+        paths().cloned().collect()
+    } else {
+        all_paths.to_vec()
+    };
+    let mut exact: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut by_lower: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+    for path in &query {
+        exact.insert(path.as_str());
+        let lower = path.to_lowercase();
+        match by_lower.get(&lower) {
+            Some(kept) if *kept <= path.as_str() => {}
+            _ => {
+                by_lower.insert(lower, path.as_str());
+            }
+        }
+    }
+    let card_shows = |file: &str| -> Option<&str> {
+        exact
+            .get(file)
+            .copied()
+            .or_else(|| by_lower.get(&file.to_lowercase()).copied())
+    };
+    for (path, source) in canvases {
+        if path == deleted {
+            continue;
+        }
+        let Ok(references) = pkm_core::canvas::file_references(source) else {
+            continue;
+        };
+        for reference in references {
+            if card_shows(&reference.file) == Some(deleted) {
+                broken.push(BrokenLink {
+                    path: path.clone(),
+                    link: source[reference.start..reference.end].to_owned(),
+                    target: reference.file.clone(),
+                    start_byte: reference.start,
+                    end_byte: reference.end,
                 });
             }
         }

@@ -101,6 +101,53 @@ Mutation-checked: with the cache lookup disabled, the test fails
 ("repeat search over 2000 unchanged notes took 52 ms against a 122 ms
 cold search"); restored, it passes in release (0.3 s) and debug (1.1 s).
 
+## Follow-up (same day): shared parse cache for backlinks, tasks and Bases
+
+The three remaining whole-vault scans from follow-up 2 above now read
+through a stamp-keyed per-note parse cache (`NoteParseCache` in
+`crates/pkm-vault-fs/src/note_cache.rs`), following the same pattern as
+the search candidate cache: each note's source, revision, tags, links and
+task lines are cached by path under the file `Stamp` (size, mtime, inode,
+ctime). A note changed while being read is stored under `Stamp::NEVER`;
+deleted and renamed notes are evicted (a rename is a new path). Backlinks
+(`note_info.rs`), the tasks query (`tasks.rs`) and Bases views
+(`bases.rs`; notes only — other files still contribute file facts, read
+live) read through it. One cache is shared between views of a vault, so
+whichever scan runs first warms the others.
+
+Re-measured on the same generated 10,000-note vault (release, bench
+desktop; the bench now calls each scan twice — the first call above is
+the pre-fix shape, the repeat is the cached shape):
+
+| Operation | Before (every call) | After, first call | After, repeat |
+|---|---|---|---|
+| Backlinks of hub (503) | 387 ms | 608 ms | **49 ms** |
+| Tasks query (open, whole vault) | 434 ms | 47 ms | **46 ms** |
+| Bases view (whole vault) | 520 ms | 447 ms | 437 ms |
+
+The first-call backlinks number is higher than the old every-call number
+because it also parses links and tasks for the cache; every later call
+in the same client is ~50 ms (the remaining cost is walking the tree,
+validating stamps, and resolving links). Tasks measured right after
+backlinks is already warm (47 ms) — the caches are shared. Bases barely
+improves: the view still clones every note's full text into `NoteInput`
+and runs the evaluator, and that evaluator cost (~440 ms at 10,000 notes)
+is now the floor; cutting it needs the evaluator to read from cached
+arcs instead of owned strings. Peak RSS for the bench process rose from
+250 MiB to 281 MiB (the parse cache holds sources that the candidate
+cache also holds).
+
+Guard: `crates/pkm-vault-fs/tests/large_vault_scans.rs` builds a
+deterministic 2,000-note vault in a tempdir and checks, per scan, that
+the best of two repeats takes at most a quarter of a fresh-vault cold
+call (Bases: a half — its repeat floor is the evaluator, measured on the
+windows runner at ~0.47 s against a ~1.08 s cold), an external edit, a
+delete and a rename between calls are seen, and cached results equal a
+fresh vault's. Each scan's cold call uses a fresh `Vault`, so an earlier
+scan cannot warm it. Mutation-checked: forcing the cache lookup to miss
+fails the guard ("repeat backlinks 36 ms > cold/4 82 ms"); restored, it
+passes in release on the bench desktop (0.54 s).
+
 ## Other slow paths (follow-ups, not fixed here)
 
 These met no stated target on a 10,000-note vault and are listed for
@@ -110,11 +157,11 @@ later work, smallest first:
    every note. A persistent on-disk candidate index (or parallel
    parsing) would cut it; the in-memory cache now makes it a one-time
    cost per client.
-2. **Backlinks ~370–410 ms, tasks ~410–490 ms, Bases view ~500–610 ms.**
-   Each re-reads (and partly re-parses) the whole vault per call. The
-   candidate cache's pattern (stamp-validated per-note cache) can be
-   extended to tasks and backlinks; Bases additionally needs file facts
-   for non-notes.
+2. **Backlinks, tasks, Bases view.** Fixed by the shared parse cache
+   (see the follow-up section above): repeat backlinks/tasks at 10,000
+   notes fell from ~390/~430 ms to ~50/~46 ms. Bases still pays its
+   evaluator (~440 ms); the remaining work there is feeding the
+   evaluator from cached arcs instead of cloning every note's text.
 3. **Rename ~2.0–2.3 s end to end** (503 linked notes). Preview plans by
    scanning the whole vault (~450–610 ms); apply re-plans (~450 ms) and
    then writes 503 notes one fsynced staged write at a time (~1.5 s).
@@ -135,5 +182,7 @@ later work, smallest first:
 - `scripts/gen_large_vault.py` — seeded synthetic-vault generator.
 - `crates/pkm-vault-fs/examples/large_vault_bench.rs` — benchmark harness.
 - `crates/pkm-vault-fs/src/search.rs` — the candidate-cache fix.
-- `crates/pkm-vault-fs/tests/large_vault_search.rs` — CI guard.
+- `crates/pkm-vault-fs/src/note_cache.rs` — the shared parse cache.
+- `crates/pkm-vault-fs/tests/large_vault_search.rs` — CI guard (search).
+- `crates/pkm-vault-fs/tests/large_vault_scans.rs` — CI guard (scans).
 - `docs/perf/2026-12-12-large-vault.md` — this document.

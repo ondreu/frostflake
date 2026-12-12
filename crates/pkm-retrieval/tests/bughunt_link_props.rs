@@ -231,62 +231,96 @@ proptest! {
             let _ = source;
         }
 
-        // 3. Rename back: every link resolves to the same file again, and
-        //    bytes outside link spans are identical to the original. A
-        //    link may come back in the other spelling of the same target
-        //    (bare name vs full path): the planner preserves the style of
-        //    each step, so byte-for-byte round-trip is promised only
-        //    where the targeted tests above pin it (Markdown links,
-        //    heading/block wikilinks). Here the invariant is resolution
-        //    plus untouched non-link bytes.
+        // 3. Rename back: the vault is restored byte for byte (A2,
+        //    December 12 decision: a link keeps the form it was written
+        //    in — path-styled stays path-styled, bare stays bare unless
+        //    it would become ambiguous or resolve elsewhere, in which
+        //    case it becomes the shortest unambiguous path; never
+        //    shorten a path-styled link). The only exemption is a link
+        //    the planner already had to escalate on the way out: when
+        //    the moved note's own bare outbound link had to become a
+        //    path because its folder changed (two same-named notes,
+        //    and the bare name would resolve to the other one from the
+        //    new folder), it comes back as that path — the form it had
+        //    when the return trip started. Everything else is exact.
         let back = plan_link_updates(&after_vault, &[], &to, &from);
         if back.problems.is_empty() {
             let restored = apply_plan(&after_vault, &back, &to, &from);
-            let restored_resolver =
-                LinkResolver::new(restored.iter().map(|(p, _)| p.clone()));
             let mut restored_sorted = restored.clone();
             restored_sorted.sort();
             let mut original_sorted = vault.clone();
             original_sorted.sort();
-            prop_assert_eq!(
-                restored_sorted.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(),
-                original_sorted.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()
-            );
-            for (path, source) in &original_sorted {
-                let text = &restored_sorted
-                    .iter()
-                    .find(|(p, _)| p == path)
-                    .expect("note survives round trip")
-                    .1;
-                // Strip every link span from both: what remains must match.
-                let strip = |s: &str| -> String {
-                    let mut spans: Vec<(usize, usize)> = links_to(s, &["md", "csv", "canvas", "base", "excalidraw"])
+            // Links the outward trip escalated from bare to path in the
+            // moved note itself: an outward edit in the moved note whose
+            // original target was bare (no '/') and whose inserted text
+            // is a path. On the return trip they are path-styled and
+            // stay path-styled, so the round trip intentionally differs
+            // there — and only there.
+            let escalated: Vec<String> = plan
+                .edits
+                .iter()
+                .filter(|edit| edit.path == to && !edit.removed.contains('/'))
+                .filter(|edit| edit.inserted.contains('/'))
+                .map(|edit| edit.inserted.clone())
+                .collect();
+            if escalated.is_empty() {
+                prop_assert_eq!(
+                    restored_sorted,
+                    original_sorted,
+                    "rename-then-rename-back must restore the vault byte for byte"
+                );
+            } else {
+                // Everything except the escalated links' own text must
+                // match byte for byte; each escalated link must be the
+                // path-styled form it had after the outward trip.
+                for (path, source) in &original_sorted {
+                    let text = &restored_sorted
+                        .iter()
+                        .find(|(p, _)| p == path)
+                        .expect("note survives round trip")
+                        .1;
+                    let strip = |s: &str| -> String {
+                        let mut spans: Vec<(usize, usize)> = links_to(
+                            s,
+                            &["md", "csv", "canvas", "base", "excalidraw"],
+                        )
                         .iter()
                         .map(|l| (l.start_byte, l.end_byte))
                         .collect();
-                    spans.sort();
-                    let mut out = String::new();
-                    let mut at = 0;
-                    for (a, b) in spans {
-                        if a >= at {
-                            out.push_str(&s[at..a]);
-                            at = b;
+                        spans.sort();
+                        let mut out = String::new();
+                        let mut at = 0;
+                        for (a, b) in spans {
+                            if a >= at {
+                                out.push_str(&s[at..a]);
+                                at = b;
+                            }
                         }
-                    }
-                    out.push_str(&s[at..]);
-                    out
-                };
-                prop_assert_eq!(strip(text), strip(source), "non-link bytes changed in {}", path);
-                // And every original resolving link resolves the same again.
-                for link in links_to(source, &["md", "csv", "canvas", "base", "excalidraw"]) {
-                    if before_resolver.resolve(path, &link).is_some() {
-                        let again = links_to(text, &["md", "csv", "canvas", "base", "excalidraw"])
-                            .iter()
-                            .any(|l2| {
-                                restored_resolver.resolve(path, l2)
-                                    == before_resolver.resolve(path, &link)
-                            });
-                        prop_assert!(again, "link in {path} lost its target after round trip");
+                        out.push_str(&s[at..]);
+                        out
+                    };
+                    prop_assert_eq!(
+                        strip(text),
+                        strip(source),
+                        "non-link bytes changed in {}",
+                        path
+                    );
+                    if path == &from {
+                        for after_link in &escalated {
+                            prop_assert!(
+                                text.contains(after_link.as_str()),
+                                "escalated link {:?} missing in {}: {:?}",
+                                after_link,
+                                path,
+                                text
+                            );
+                        }
+                    } else {
+                        prop_assert_eq!(
+                            text, source,
+                            "note {} changed on a round trip with escalation elsewhere",
+                            path
+                        );
                     }
                 }
             }
@@ -431,4 +465,115 @@ fn case_only_rename_needs_no_edits_and_keeps_links() {
     let daily = &after.iter().find(|(p, _)| p == "Daily/Today.md").unwrap().1;
     assert_eq!(daily, "[[spills]] [x](../research/SPILLS.md)\n");
     let _ = LinkKind::Wikilink;
+}
+
+#[test]
+fn path_styled_wikilink_round_trip_is_byte_identical() {
+    // A2 seed (docs/bugs/2026-12-11-new-features.md): a path-styled
+    // wikilink in the moved note keeps its form on the way out and on
+    // the way back; renaming away and back restores every byte.
+    let vault: Vec<(String, String)> = vec![
+        (
+            "Spills.md".into(),
+            "See [[Research/Spill kit#Steps|the steps]].\n".into(),
+        ),
+        ("Research/Spill kit.md".into(), "# Kit\n".into()),
+        ("Daily/Spills.md".into(), "# Daily spills\n".into()),
+        ("Archive/2026/Spills.md".into(), "# Archive spills\n".into()),
+        (
+            "Daily/Today.md".into(),
+            "Bare [[Spill kit]] and path [[Research/Spill kit]].\n".into(),
+        ),
+    ];
+    let plan = plan_link_updates(&vault, &[], "Spills.md", "Archive/2026/Moved note.md");
+    assert!(plan.problems.is_empty(), "{plan:?}");
+    let after = apply_plan(&vault, &plan, "Spills.md", "Archive/2026/Moved note.md");
+    let moved = &after
+        .iter()
+        .find(|(p, _)| p == "Archive/2026/Moved note.md")
+        .unwrap()
+        .1;
+    assert_eq!(moved, "See [[Research/Spill kit#Steps|the steps]].\n");
+    let back = plan_link_updates(&after, &[], "Archive/2026/Moved note.md", "Spills.md");
+    assert!(back.problems.is_empty(), "{back:?}");
+    let restored = apply_plan(&after, &back, "Archive/2026/Moved note.md", "Spills.md");
+    let mut a = restored.clone();
+    a.sort();
+    let mut b = vault.clone();
+    b.sort();
+    assert_eq!(a, b, "round trip must be byte-identical: {restored:?}");
+}
+
+#[test]
+fn bare_link_escalates_to_shortest_unambiguous_path() {
+    // A2 (December 12 decision): a bare wikilink stays bare unless it
+    // would become ambiguous or resolve elsewhere after the move; then
+    // it becomes the shortest unambiguous path — here the suffix
+    // `Sub/Kit`, not the full `Archive/2026/Sub/Kit`.
+    let vault: Vec<(String, String)> = vec![
+        ("Archive/2026/Kit.md".into(), "# Kit\n".into()),
+        ("Kit.md".into(), "# Root kit\n".into()),
+        ("Archive/2026/Plan.md".into(), "See [[Kit]].\n".into()),
+    ];
+    let plan = plan_link_updates(
+        &vault,
+        &[],
+        "Archive/2026/Kit.md",
+        "Archive/2026/Sub/Kit.md",
+    );
+    assert!(plan.problems.is_empty(), "{plan:?}");
+    let after = apply_plan(
+        &vault,
+        &plan,
+        "Archive/2026/Kit.md",
+        "Archive/2026/Sub/Kit.md",
+    );
+    let plan_note = &after
+        .iter()
+        .find(|(p, _)| p == "Archive/2026/Plan.md")
+        .unwrap()
+        .1;
+    assert_eq!(plan_note, "See [[Sub/Kit]].\n");
+}
+
+#[test]
+fn delete_reports_canvas_file_cards_pure_planner() {
+    // A3 (pure planner): plan_broken_links reports every canvas file
+    // card that showed the deleted file, exact or differing only in
+    // case; a card showing another file (or no file) is not listed.
+    let canvas = "{\"nodes\":[{\"id\":\"n1\",\"type\":\"file\",\"file\":\"Research/Target.md\",\"x\":0,\"y\":0,\"width\":200,\"height\":100},{\"id\":\"n2\",\"type\":\"file\",\"file\":\"research/target.md\",\"x\":0,\"y\":0,\"width\":200,\"height\":100},{\"id\":\"n3\",\"type\":\"file\",\"file\":\"Research/Other.md\",\"x\":0,\"y\":0,\"width\":200,\"height\":100}]}";
+    let vault: Vec<(String, String)> = vec![
+        ("Research/Target.md".into(), "# Target\n".into()),
+        ("Research/Other.md".into(), "# Other\n".into()),
+        ("Daily/A.md".into(), "See [[Target]].\n".into()),
+    ];
+    let all_paths = vec![
+        "Research/Target.md".to_owned(),
+        "Research/Other.md".to_owned(),
+        "Daily/A.md".to_owned(),
+        "Maps/Board.canvas".to_owned(),
+    ];
+    let canvases = vec![("Maps/Board.canvas".to_owned(), canvas.to_owned())];
+    let broken = plan_broken_links(&vault, &[], &canvases, &all_paths, "Research/Target.md");
+    let got: Vec<(&str, &str)> = broken
+        .iter()
+        .map(|b| (b.path.as_str(), b.target.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Daily/A.md", "Target"),
+            ("Maps/Board.canvas", "Research/Target.md"),
+            ("Maps/Board.canvas", "research/target.md"),
+        ],
+        "{broken:?}"
+    );
+    // Each canvas entry spans its file string literal in the canvas.
+    for entry in broken.iter().filter(|b| b.path == "Maps/Board.canvas") {
+        assert_eq!(
+            &canvas[entry.start_byte..entry.end_byte],
+            format!("\"{}\"", entry.target)
+        );
+        assert_eq!(entry.link, format!("\"{}\"", entry.target));
+    }
 }

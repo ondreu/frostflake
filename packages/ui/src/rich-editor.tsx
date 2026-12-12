@@ -15,7 +15,7 @@ import { renderMathHtml } from "./math";
 import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
-  joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
+  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
 import { UndoStack } from "./history";
@@ -59,7 +59,7 @@ type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[
 /** The note the entries describe: the editor's base. */
 type Base = { path: string; source: string; revision: string; bytes: Uint8Array; units: Unit[] };
 
-type SaveOptions = { restore?: { entry: Entry; position: number }; group?: boolean };
+type SaveOptions = { restore?: { entry: Entry; position: number }; group?: boolean; caret?: { entry: Entry; offset: number } | null };
 type SyncOptions = { restoreByte?: number; discard?: Set<Entry> };
 
 /** The open slash card: `from`/`to` are document positions around "/query". */
@@ -506,6 +506,8 @@ class NoteController {
   readonly history = new UndoStack();
   /** True while an IME composition is open; no save runs until it ends. */
   composing = false;
+  /** Bumped by every sync(); a deferred focus may only act for the latest. */
+  private syncGeneration = 0;
 
   constructor(env: Env) {
     this.env = env;
@@ -1134,6 +1136,7 @@ class NoteController {
    */
   private sync(snapshot: Snapshot, units: Unit[], options: SyncOptions = {}): void {
     this.generation += 1;
+    this.syncGeneration += 1;
     const { editor } = this;
     const bytes = encoder.encode(snapshot.source);
     // #12: numbering is display-only. Compute it over the whole note; the
@@ -1215,7 +1218,37 @@ class NoteController {
       newEntries.push(p.entry);
     }
 
+    // Where the cursor was, in bytes, before the nodes change. Captured
+    // before the pending node below joins newNodes: on a note switch the
+    // old document's sizes must never be read against the new one.
+    const { state } = editor;
+    const sel = state.selection;
+    const oldIndex = sel.$from.depth >= 1 ? sel.$from.index(0) : -1;
+
+    // The trailing pending paragraph is part of THIS document, not a later
+    // insert. An empty (blank/BOM-only) note has no shown nodes, so it
+    // follows nothing; a note whose last shown unit is real content (a
+    // freshly created "# Title\n") follows that unit. Building it here
+    // means the first keystroke after opening already lands in a node that
+    // exists with the caret in it: there is no insert-then-focus window --
+    // and for the created note, no caret stranded in the heading -- to lose
+    // it in. Only a fresh load (a note switch) gets one: a sync that follows
+    // an outside change must not yank the caret to the end of the note.
+    const isFreshLoad = oldEntries.length === 0;
+    const oldChildCount = oldNodes.length;
+    const isEmptyDoc = isEmptyDocumentUnits(units);
+    if (this.env.canWrite && isFreshLoad && !newEntries.some((entry) => entry.kind === "pending")
+      && (isEmptyDoc || newNodes.length > 0)) {
+      const after = isEmptyDoc ? null : (newEntries[newEntries.length - 1]?.unit ?? null);
+      newNodes.push(editor.schema.nodes.textUnit.create(PENDING_ATTRS));
+      newEntries.push({ kind: "pending", unit: null, map: null, baseText: "", baseMarks: [], after });
+    }
+    this.entries = newEntries;
+
     // Replace only the changed middle, so later nodes keep their DOM.
+    // Computed here, against the final newNodes (pending included): the
+    // common prefix/suffix lengths must describe this document, or the
+    // replacement range walks off the end of it.
     const limit = Math.min(oldNodes.length, newNodes.length);
     let prefix = 0;
     while (prefix < limit && oldNodes[prefix].eq(newNodes[prefix])) prefix += 1;
@@ -1233,16 +1266,10 @@ class NoteController {
     const from = startOf(prefix);
     const to = startOf(oldNodes.length - suffix);
     const middle = newNodes.slice(prefix, newNodes.length - suffix);
-
-    // Where the cursor was, in bytes, before the nodes change.
-    const { state } = editor;
-    const sel = state.selection;
-    const oldIndex = sel.$from.depth >= 1 ? sel.$from.index(0) : -1;
     const replaced = oldIndex >= prefix && oldIndex < oldNodes.length - suffix;
     let byte = options.restoreByte;
     if (byte === undefined && replaced) byte = this.cursorByte(oldEntries[oldIndex], sel.$from.parentOffset, units);
 
-    this.entries = newEntries;
     let tr = state.tr;
     if (from !== to || middle.length > 0) tr = tr.replaceWith(from, to, middle);
     const at = byte !== undefined ? positionAt(tr.doc, newEntries, byte, bytes) : null;
@@ -1254,6 +1281,23 @@ class NoteController {
     }
     if (tr.selection.$from.depth === 0) {
       tr = tr.setSelection(Selection.near(tr.doc.resolve(Math.min(tr.selection.from, tr.doc.content.size))));
+    }
+    // The pending node built above takes the caret in this same transaction:
+    // no selection anywhere else (the heading of a created note included)
+    // can steal the first keystroke's target. A restoreByte (an undo or a
+    // save rebase) still wins: it names where the caret belongs.
+    const pendingIndex = newEntries.findIndex((entry) => entry.kind === "pending");
+    if (pendingIndex >= 0 && pendingIndex === newEntries.length - 1 && middle.length > 0
+      && options.restoreByte === undefined && at === null && !this.editor.view.hasFocus()) {
+      const lastPos = tr.doc.content.size - 1;
+      // The caret sits at the END of the last paragraph (its content end),
+      // never past it -- and never for a note switch, where the old
+      // document's sizes do not describe this one.
+      const lastNode = tr.doc.lastChild;
+      const lastSize = lastNode ? lastNode.nodeSize : 0;
+      if (lastPos >= 0 && lastSize >= 2 && tr.doc.childCount === newEntries.length) {
+        tr = tr.setSelection(TextSelection.create(tr.doc, lastPos));
+      }
     }
     if (tr.docChanged || tr.selectionSet) {
       editor.view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
@@ -1321,12 +1365,29 @@ class NoteController {
     return run;
   }
 
+  /** Where the caret is, as an entry plus offset, or null outside a text node. */
+  private caretSnapshot(): { entry: Entry; offset: number } | null {
+    const sel = this.editor.state.selection;
+    if (!(sel instanceof TextSelection) || !sel.empty) return null;
+    const { $from } = sel;
+    if ($from.depth !== 1) return null;
+    const entry = this.entries[$from.index(0)];
+    if (!entry || entry.kind === "atom") return null;
+    return { entry, offset: $from.parentOffset };
+  }
+
   /**
    * Saves the open edits now. During an IME composition nothing is saved
    * (slice 5): the flush is deferred until the composition ends, so no
    * intermediate composition text is ever planned or written.
    */
   flush(options: SaveOptions = {}): Promise<unknown> {
+    // Snapshot where the caret is NOW. The save's sync() rebuilds nodes and
+    // ProseMirror restores its own selection afterwards; without the
+    // snapshot the caret lands in whichever node the rebuild kept, and the
+    // next keystroke REPLACES the text typed so far (run 48921454478: the
+    // created note kept only the last character).
+    const caret = this.caretSnapshot();
     if (this.composing || this.editor.view.composing) {
       this.scheduleSave();
       return Promise.resolve(undefined);
@@ -1337,6 +1398,7 @@ class NoteController {
     // base and then discards them as lost (WEB-02, the Escape+blur race).
     if (this.saveInFlight) return this.saveInFlight;
     const run = this.enqueue(async () => {
+      options.caret ??= caret;
       try {
         await this.save(options);
       } finally {
@@ -1489,6 +1551,21 @@ class NoteController {
     const lost = this.relocate(next, discard, rebased);
     lost.push(...unmatched);
     this.sync(snapshot, next, { restoreByte, discard });
+    // The save rebuilt nodes; put the caret back where typing left it (the
+    // same entry object, rebased onto its new unit), clamped to its text,
+    // unless an explicit restore already placed it.
+    if (!restore && options.caret && !discard.has(options.caret.entry)) {
+      const caretEntry = options.caret.entry;
+      const caretIndex = this.entries.indexOf(caretEntry);
+      const caretNode = caretIndex >= 0 ? this.editor.state.doc.child(caretIndex) : null;
+      if (caretNode && caretNode.type.name === "textUnit") {
+        const at = offsetOf(this.editor.state.doc, caretIndex) + 1
+          + Math.min(options.caret.offset, caretNode.content.size);
+        this.editor.view.dispatch(this.editor.view.state.tr
+          .setSelection(TextSelection.create(this.editor.view.state.doc, at))
+          .setMeta("frostflake", "local"));
+      }
+    }
     if (wrote) {
       // One undo step per save (typing saves group in the stack; slice 5).
       this.history.record(base.source, snapshot.source, Date.now(), options.group === true);
@@ -1776,21 +1853,56 @@ class NoteController {
     this.editor.commands.focus(pos);
   }
 
-  /** An empty document is one empty paragraph with the caret in it. */
+  /**
+   * An empty document is one empty paragraph with the caret in it. sync()
+   * builds that pending node into the document itself on every load (see the
+   * empty-note case there), so by the time this runs the caret node already
+   * exists and this only re-asserts it: it must never insert a second node
+   * or defer the focus, or a keystroke typed in between is dropped (CI run
+   * 48896262800 lost the first character of an empty note this way).
+   */
   private ensureEmptyCaret(): void {
-    if (!this.env.canWrite || this.hasPending()) return;
-    const onlyBlank = this.entries.every((entry) => entry.unit?.kind === "blank" || entry.unit?.kind === "bom");
+    if (!this.env.canWrite) return;
+    if (this.hasPending()) {
+      // The trailing pending sync() built for this load: focus is re-asserted
+      // here, synchronously, so an immediate keystroke lands in it. A pending
+      // paragraph the user was already editing (a non-trailing one, or one
+      // with text) is left alone. The single-node document (an empty note)
+      // focuses the VIEW directly and puts the caret at position 1: going
+      // through commands.focus() there raced a just-mounted editor -- its
+      // view was not yet in the layout, so the focus silently no-opped and
+      // the WHOLE typed line was lost (run 48910028232: "" expected
+      // "first line\n"). A deferred retry (generation-guarded, so a note
+      // switch cannot resurrect it) covers the mount that lands a frame
+      // later.
+      const last = this.entries[this.entries.length - 1];
+      if (last?.kind === "pending" && this.editor.state.doc.lastChild
+        && this.editor.state.doc.child(this.entries.length - 1).content.size === 0) {
+        if (this.entries.length === 1 && this.editor.state.doc.childCount === 1) {
+          const view = this.editor.view;
+          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
+            .setMeta("frostflake", "local"));
+          view.focus();
+          const generation = this.syncGeneration;
+          requestAnimationFrame(() => {
+            if (generation !== this.syncGeneration || this.editor.isDestroyed) return;
+            if (!view.hasFocus()) {
+              view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
+                .setMeta("frostflake", "local"));
+              view.focus();
+            }
+          });
+        } else if (!this.editor.view.hasFocus()) {
+          this.focusPendingCaret();
+        }
+      }
+      return;
+    }
+    const onlyBlank = isEmptyDocumentUnits(this.entries.map((entry) => entry.unit).filter((unit) => unit !== null));
     if (this.entries.length > 0 && !onlyBlank) return;
-    // entries holds only hidden units here (an empty note parses to blanks);
-    // clear them so the pending node is the document's only child. Focus is
-    // deferred: this runs inside sync(), and focusing mid-sync races the
-    // selection sync() itself is applying.
     this.entries = [];
     this.insertPendingAt(0, null);
-    queueMicrotask(() => this.focusPendingCaret());
-    requestAnimationFrame(() => {
-      if (!this.editor.view.hasFocus()) this.focusPendingCaret();
-    });
+    this.focusPendingCaret();
   }
 
   /** Kept for tests that drive the pending path directly. */
@@ -2279,9 +2391,13 @@ export default function RichEditor(props: PreviewProps) {
   }, [controller, controller.menu]);
 
   // The note changed (on load, or from outside): the editor follows it.
+  // The follow's sync bumps the version through env.changed(), but a sync
+  // that changes nothing (a fresh load whose document is already the built
+  // one) may not: force one render after it settles so the anchor effect
+  // below sees the drawn units.
   useEffect(() => {
     if (controller.base?.revision === note.revision) return;
-    void controller.follow(note);
+    void controller.follow(note).then(() => setVersion((value) => value + 1));
   }, [controller, note]);
 
   useEffect(() => {
@@ -2306,14 +2422,22 @@ export default function RichEditor(props: PreviewProps) {
   // Shows the heading, block, or unit a link pointed at, once the note is drawn.
   useEffect(() => {
     if (!anchor || !controller.base || !root.current || jumped.current === anchor.nonce) return;
-    jumped.current = anchor.nonce;
     const target = anchorTarget(root.current, controller, anchor);
     if (!target) {
+      // Not drawn yet (the note's units are still syncing into the DOM):
+      // retry on the next render instead of spending the jump. Only a
+      // settled miss -- the note drawn and no such heading/block -- is
+      // reported, once. (With a trailing pending paragraph the editor now
+      // renders a unit before the note's own units land, so an early miss
+      // here would never retry.)
+      if (root.current.querySelectorAll(".unit").length === 0) return;
+      jumped.current = anchor.nonce;
       if (anchor.heading || anchor.block) {
         onStatus(anchor.heading ? `The heading “${anchor.heading}” is not in this note.` : "That block is not in this note.");
       }
       return;
     }
+    jumped.current = anchor.nonce;
     target.scrollIntoView({ block: "start" });
     target.classList.add("anchored");
     const timer = window.setTimeout(() => target.classList.remove("anchored"), 1600);
@@ -2322,7 +2446,7 @@ export default function RichEditor(props: PreviewProps) {
       target.classList.remove("anchored");
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anchor?.nonce, version]);
+  }, [anchor?.nonce, version, controller.base]);
 
   const base = controller.base;
   const view = useMemo<ViewState>(() => ({
