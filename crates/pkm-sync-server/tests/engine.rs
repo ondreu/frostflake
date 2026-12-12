@@ -1254,6 +1254,12 @@ impl Transport for Counting<'_> {
         }
         Ok(result)
     }
+    async fn file_versions(
+        &self,
+        file: pkm_sync::FileId,
+    ) -> Result<Vec<pkm_sync::Sequenced>, SyncError> {
+        self.inner.file_versions(file).await
+    }
 }
 
 struct BenchDevice<'a> {
