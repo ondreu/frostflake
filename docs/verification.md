@@ -2077,3 +2077,14 @@ a reload / window restart.
   and the task report; no commit follows that run.
 - All heavy execution was on GitHub runners; no builds or desktop jobs ran on
   the NAS, and no local Bazzite launch was needed.
+
+## Visual Mermaid editor (iris/ui-connect-mermaid)
+
+- Six unit tests pin the editor's pure helpers (`mermaidFenceIndex` byte offsets,
+  `mermaidSourcePatch` minimal CRLF-safe patches, model mapping and both
+  reference layouts). RED: missing `mermaid-editor-model.ts`; GREEN after it.
+- Web scenario `WEB_SPIKE_ONLY=mermaid-editor`: add/rename/delete node,
+  add/delete edge, direction, undo, outside write + Reload, unsupported kind,
+  and screenshots for light/dark, both densities and a 390 px phone viewport.
+- Desktop scenario in `desktop_window.mjs`: add node, undo and outside write +
+  Reload, each checked against the note bytes on disk.

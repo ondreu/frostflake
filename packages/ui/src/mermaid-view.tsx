@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { renderAsync } from "pele/lazy";
+import { FullScreen } from "./fullscreen";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { MermaidEditor, type MermaidEditorApi } from "./mermaid-editor";
 
 // A Mermaid diagram drawn by Pele (https://pele.run, the Obsidian team's
 // renderer: every Mermaid 12.1 diagram type, no runtime dependencies), each
@@ -50,9 +52,12 @@ export function svgNode(markup: string): SVGSVGElement | null {
 
 type Drawn = { svg: SVGSVGElement } | { error: string } | null;
 
-export function MermaidDiagram({ code, id }: { code: string; id: string }) {
+export function MermaidDiagram({ code, id, editor }: {
+  code: string; id: string; editor?: MermaidEditorApi;
+}) {
   const frame = useRef<HTMLDivElement>(null);
   const [drawn, setDrawn] = useState<Drawn>(null);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -85,8 +90,27 @@ export function MermaidDiagram({ code, id }: { code: string; id: string }) {
       {error && <pre><code>{code}</code></pre>}
       <details className="diagram-options">
         <summary className="icobtn" aria-label={t("mermaid.options", "Diagram options")}><Icon name="dots" /></summary>
-        <p className="planned-feature">{t("mermaid.visualEditorPlanned", "Visual diagram editor · Planned")}</p>
+        {editor && <button type="button" className="menu-action" data-mermaid-visual
+          onClick={() => {
+            const summary = document.activeElement?.closest("details");
+            if (summary && "open" in summary) (summary as HTMLDetailsElement).open = false;
+            void (async () => {
+              const result = await editor.host.mermaidModel?.(editor.source, editor.index);
+              const fence = result?.fences.find((item) => item.index === editor.index);
+              if (fence?.kind === "flowchart") setOpen(true);
+              else {
+                editor.openSource();
+                editor.status(t("mermaid.visualUnsupported",
+                  "The visual editor supports flowcharts. The source of this diagram is open and unchanged."));
+              }
+            })();
+          }}><Icon name="drawing" /> {t("mermaid.visualEditor", "Visual editor")}</button>}
+        <button type="button" className="menu-action" data-mermaid-source-edit onClick={() => editor?.openSource()}>
+          <Icon name="file" /> {t("mermaid.editSource", "Edit source")}</button>
       </details>
+      {open && editor && <FullScreen title={t("mermaid.visualEditor", "Visual diagram editor")} onClose={() => setOpen(false)}>
+        <MermaidEditor api={editor} onClose={() => setOpen(false)} />
+      </FullScreen>}
     </figure>
   );
 }

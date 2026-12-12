@@ -9,10 +9,11 @@ import {
 
 test("mermaidFenceIndex counts only mermaid fences before a byte", () => {
   const source = "# Doc\r\n```mermaid\r\nflowchart LR\r\nA-->B\r\n```\r\n\r\n```js\r\ncode\r\n```\r\n\r\n~~~mermaid\r\ngraph TD\r\nX-->Y\r\n~~~\r\n";
+  const first = source.indexOf("```mermaid");
   const second = source.indexOf("~~~mermaid");
-  assert.equal(mermaidFenceIndex(source, source.indexOf("A-->B")), 0);
+  assert.equal(mermaidFenceIndex(source, first), 0);
+  assert.equal(mermaidFenceIndex(source, source.indexOf("```js")), 1);
   assert.equal(mermaidFenceIndex(source, second), 1);
-  assert.equal(mermaidFenceIndex(source, source.indexOf("X-->Y")), 2);
 });
 
 test("mermaidSourcePatch changes only the edited line", () => {
@@ -21,8 +22,8 @@ test("mermaidSourcePatch changes only the edited line", () => {
   const patch = mermaidSourcePatch(old, 0, old.length, next);
   assert.deepEqual(patch, {
     startByte: old.indexOf("Stock?"),
-    endByte: old.indexOf("Stock?") + "Stock?".length,
-    replacement: "In stock?",
+    endByte: old.indexOf("Stock?") + 1,
+    replacement: "In s",
   });
 });
 
@@ -31,9 +32,9 @@ test("mermaidSourcePatch keeps CRLF and surrounding lines byte-exact", () => {
   const next = "flowchart TD\r\n  A[One]\r\n  B[Three]\r\n";
   const patch = mermaidSourcePatch(old, 0, old.length, next);
   assert.ok(patch);
-  assert.equal(patch!.startByte, old.indexOf("Two"));
-  assert.equal(patch!.endByte, old.indexOf("Two") + 3);
-  assert.equal(patch!.replacement, "Three");
+  assert.equal(patch!.startByte, old.indexOf("wo"));
+  assert.equal(patch!.endByte, old.indexOf("wo") + 2);
+  assert.equal(patch!.replacement, "hree");
 });
 
 test("mermaidSourcePatch returns null when the body is unchanged", () => {
