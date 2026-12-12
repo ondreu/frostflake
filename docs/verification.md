@@ -1786,3 +1786,18 @@ wire formats are unchanged, and a crash mid-push replays the same version ids.
 | Bench guard | 2026-12-12: `initial_push_batches_versions_and_state_saves` (`crates/pkm-sync-server/tests/engine.rs`, 200 synthetic notes): before 200 pushes / 501 saves / 60,000 billed file-records / 683 ms; after 4 pushes (max 64 versions) / 13 saves / 1,768 billed / 408–441 ms. Red without the fix (exit 101, per-file saves), green with it. |
 | Crash resume | 2026-12-12: `crash_mid_initial_push_resumes_without_loss_or_duplicates`: kill after the server accepts the first batch, restart replays idempotently, peer byte-identical, server sequence exactly one per note. Passes before (correctness unchanged) and after the fix. |
 | Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native -p pkm-sync-web` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait`; workspace `cargo clippy -- -D warnings` and `cargo fmt --check` exit 0. |
+## T3/T4 host parity (table recalculation + full search filters)
+
+Host contract only (no UI): `NoteHost.recalculateTable` and
+`NoteHost.search(query, criteria?, cursor?)` with the full `SearchCriteria`
+(folder, tags, tagMatch, noteType, properties, updated/created ranges,
+mode) on desktop, web, server and MCP. The implementations landed earlier
+(T3 with the table planners, T4 in `e5cfa4a`); this slice closes the
+remaining parity hole — `browserHost.search` dropped the cursor — and adds
+cross-host parity tests that prove the same fixture gives the same patches
+(T3) and the same path sets (T4) on every host, with cursor stability
+under filters.
+
+| Check | Latest result |
+| --- | --- |
+| Parity tests | `t3_desktop_core_and_wasm_recalculate_identically_on_the_golden_fixture`, `t3_sum_cells_recalculate_identically_across_hosts` (`crates/pkm-web/tests/table_recalc_parity.rs`); `t4_filters_give_the_same_path_set_on_vault_web_and_index`, `t4_cursor_stays_stable_under_filters_and_expires_on_criteria_change` (`crates/pkm-web/tests/search_parity.rs`). Desktop command and MCP call the same core planners the WASM boundary wraps. |
