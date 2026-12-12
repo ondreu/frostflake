@@ -174,6 +174,16 @@ async function sourceView(window) {
   await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
 }
 
+/** Shows the live preview (the mirror of sourceView above). */
+async function previewView(window) {
+  await window.run(`
+    const toggle = [...document.querySelectorAll('[aria-label="View"] button')]
+      .find((button) => button.textContent.trim() === 'Preview');
+    if (toggle && toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
+    return true`);
+  await window.until("return document.querySelector('.preview .ProseMirror') !== null");
+}
+
 async function select(window, text) {
   const field = await window.css(".editor textarea[readonly]");
   await window.run(`
@@ -636,14 +646,12 @@ try {
     await writeFile(join(vault, draftPath), encode("Restart draft base.\n\nSecond paragraph stays.\n"));
     await window.goTo(draftPath);
     await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
-    // The shell resets to Preview on open (loadNote), but an earlier step
-    // may have switched to Source: click Preview when it is not pressed.
-    await window.run(`
-      const toggle = [...document.querySelectorAll('[aria-label="View"] button')]
-        .find((button) => button.textContent.trim() === 'Preview');
-      if (toggle && toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
-      return true`);
-    await window.until("return document.querySelector('.preview .unit[data-unit=\"paragraph\"]') !== null");
+    // The shell may still show Source from an earlier step; the other
+    // steps' live-preview typing goes through previewView + a unit-count
+    // wait after the loaded status (>=, not ===: the fresh-load trailing
+    // pending paragraph is also a rendered unit now).
+    await previewView(window);
+    await window.until("return document.querySelectorAll('.preview [data-unit]').length >= 2");
     await window.click(await window.find("xpath", "//div[@data-unit='paragraph']"));
     await window.run(`
       const range = document.createRange();
@@ -666,6 +674,8 @@ try {
     await restarted.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
     await restarted.goTo(draftPath);
     await restarted.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+    await previewView(restarted);
+    await restarted.until("return document.querySelectorAll('.preview [data-unit]').length >= 2");
     const stored = await readFile(join(vault, draftPath), "utf8");
     assert.equal(stored, "Restart draft base. RESTART_DRAFT\n\nSecond paragraph stays.\n",
       "the draft survived the app restart and was saved");

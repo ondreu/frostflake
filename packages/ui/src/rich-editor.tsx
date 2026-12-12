@@ -1358,9 +1358,10 @@ class NoteController {
       this.env.lost(lost.join("\n\n"));
       this.env.onStatus(CHANGED_ELSEWHERE);
     }
-    // A stored draft from an earlier session (crash, reload, stale tab)
-    // is restored, merged, or bannered against what is now on disk.
-    await this.openDraft(snapshot);
+    // No stored-draft decision here: follow() must settle (and its sync
+    // render land) before the anchor effect can jump. The draft check
+    // runs in its own effect in RichEditor, after the jump has had its
+    // chance (WEX-01/WEX-02 vs the main anchor ordering).
   }
 
   /** Applies a note this editor just wrote (or re-read) and tells the parent. */
@@ -2741,13 +2742,22 @@ export default function RichEditor(props: PreviewProps) {
   // The follow's sync bumps the version through env.changed(), but a sync
   // that changes nothing (a fresh load whose document is already the built
   // one) may not: force one render after it settles so the anchor effect
-  // below sees the drawn units. follow() now also awaits openDraft (a
-  // stored draft's restore/merge/banner), so this bump lands after the
-  // draft settles too - the anchor effect retries on it.
+  // below sees the drawn units. follow() settles BEFORE any stored-draft
+  // decision (see follow()): the anchor jump keeps main's ordering.
   useEffect(() => {
     if (controller.base?.revision === note.revision) return;
     void controller.follow(note).then(() => setVersion((value) => value + 1));
   }, [controller, note]);
+
+  // A stored draft for the open note (crash, reload, stale tab) is
+  // restored, merged, or bannered AFTER the follow and its anchor jump
+  // settle: keyed on the note path and revision, so a fresh open (or an
+  // outside change) re-checks without disturbing the jump ordering.
+  useEffect(() => {
+    if (!controller.base || controller.base.path !== note.path) return;
+    void controller.openDraft(note);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controller, note.path, note.revision]);
 
   useEffect(() => {
     let live = true;
