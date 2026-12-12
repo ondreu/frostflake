@@ -179,7 +179,11 @@ struct Shared {
     /// The clock the rotation schedule counts from: milliseconds since this.
     started: Instant,
     /// Kept so list/resolve can run an engine call on demand; the rounds
-    /// mutex gates them against a round in progress.
+    /// mutex gates them against a round in progress. The round thread
+    /// holds it for the whole `engine.sync()` call, so an on-demand
+    /// resolve cannot interleave with a round's load-modify-save of the
+    /// same state file (which would lose the resolve entirely).
+    rounds_gate: Mutex<()>,
     vault: Arc<Vault>,
     config: SyncConfig,
     store: FileStateStore,
@@ -272,6 +276,7 @@ impl SyncService {
             token: config.token.clone(),
             timing,
             started: Instant::now(),
+            rounds_gate: Mutex::new(()),
             vault: Arc::new(vault.view().expect("the vault has views")),
             config: config.clone(),
             store: store.clone_for_service(),
@@ -341,7 +346,8 @@ impl SyncService {
     /// The pending-conflict records in the sync state (paths sorted).
     pub fn pending_conflicts(&self) -> Vec<pkm_sync::engine::PendingRecord> {
         let _hold = self
-            .rounds
+            .shared
+            .rounds_gate
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let (transport, keys, replica) = self.pending_parts();
@@ -357,7 +363,8 @@ impl SyncService {
         choice: pkm_core::merge::ConflictChoice,
     ) -> Result<bool, pkm_sync::engine::SyncError> {
         let _hold = self
-            .rounds
+            .shared
+            .rounds_gate
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let (transport, keys, replica) = self.pending_parts();
@@ -597,7 +604,15 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             store,
             lazy: None,
         };
+        // Hold the rounds gate for the whole round: list/resolve take the
+        // same gate, so their load-modify-save cannot interleave with
+        // this round's and lose either update.
+        let _round = shared
+            .rounds_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let result = block_on(engine.sync());
+        drop(_round);
         let state = block_on(store.load()).ok().flatten();
         last_round = Some(Instant::now());
         let mut inner = shared.lock();
