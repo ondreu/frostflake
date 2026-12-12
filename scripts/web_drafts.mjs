@@ -81,13 +81,13 @@ async function settleDrafts(page, path) {
     }
     return true;
   }, path);
-  if (!settled) await pollDraft(page, async (p) => {
+  if (!settled) await pollDraft(page, () => page.evaluate(async (p) => {
     const host = window.pkmSpike?.host;
     const draft = host?.getDraft ? await host.getDraft(p) : null;
     if (draft !== null) return false;
     const tomb = host?.draftTombstone ? await host.draftTombstone(p).catch(() => null) : null;
     return !!tomb;
-  }, path);
+  }, path));
   // Give the queue drain itself a beat after the tombstone lands.
   await page.waitForTimeout(250);
 }
@@ -98,10 +98,12 @@ async function settleDrafts(page, path) {
  * pageerror in WebKit); evaluating from Node and awaiting the promise
  * here keeps the page clean while waiting for IndexedDB writes.
  */
-async function pollDraft(page, predicate, timeout = 10_000) {
+async function pollDraft(page, query, timeout = 10_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
-    if (await page.evaluate(predicate)) return true;
+    // `query` is a Node-side function so page arguments are bound at the
+    // call site (an unbound path used to reach IDB.get(undefined)).
+    if (await query()) return true;
     if (Date.now() >= deadline) return false;
     await page.waitForTimeout(100);
   }
@@ -183,21 +185,21 @@ async function reloadWithoutEscape(page) {
   // No Escape, no blur: wait only for the draft write to land (the
   // persistent store is the point - a crash before it would lose the
   // keystrokes, exactly as any debounce does), then reload.
-  assert.equal(await pollDraft(page, async () => {
+  assert.equal(await pollDraft(page, () => page.evaluate(async () => {
     const host = window.pkmSpike?.host;
     const draft = host?.getDraft ? await host.getDraft("Data/Drafts reload.md") : null;
     return draft?.text?.includes("UNSAVED_MARKER_XYZ") === true;
-  }), true, "the draft with the typed marker landed");
+  })), true, "the draft with the typed marker landed");
   // The put for the final keystroke must land too: wait until the stored
   // draft holds the complete marker, stable across a beat (the queue
   // drains in order; a reload mid-drain would keep an earlier snapshot -
   // the draft-store contract is "landed writes survive", and this wait
   // is what "landed" means here).
-  assert.equal(await pollDraft(page, async () => {
+  assert.equal(await pollDraft(page, () => page.evaluate(async () => {
     const host = window.pkmSpike?.host;
     const draft = host?.getDraft ? await host.getDraft("Data/Drafts reload.md") : null;
     return draft?.text === "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n";
-  }), true, "the complete draft landed");
+  })), true, "the complete draft landed");
   await page.waitForTimeout(400);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
@@ -275,11 +277,11 @@ async function twoTabsConflict(page, other) {
   assert.ok((await banner.textContent())?.includes("TABONE"), "the banner shows their version");
   // Wait for the conflict draft to land in the store: the reload below
   // relies on it (and on no beforeunload prompt while it is stored).
-  assert.equal(await pollDraft(other, async () => {
+  assert.equal(await pollDraft(other, () => other.evaluate(async () => {
     const host = window.pkmSpike?.host;
     const draft = host?.getDraft ? await host.getDraft("Data/Drafts conflict.md") : null;
     return draft?.text?.includes("TABTWO") === true;
-  }), true, "the conflict draft landed");
+  })), true, "the conflict draft landed");
   // Reload: the banner and both versions are still there.
   await other.reload();
   await other.waitForFunction(() => window.pkmSpike);
