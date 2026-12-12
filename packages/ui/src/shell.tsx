@@ -46,13 +46,14 @@ export type ShellProps = {
   mobileFab?: ReactNode;
   settingsSections?: SettingsSection[];
   initialSettings?: string;
+  vaultKey?: string;
   probe?: ReactNode;
 };
 
 export function Shell(props: ShellProps) {
   const mobile = useIsMobile();
   return (
-    <SettingsProvider sections={props.settingsSections} workspace={!mobile} initialSection={props.initialSettings}>
+    <SettingsProvider sections={props.settingsSections} workspace={!mobile} initialSection={props.initialSettings} vaultKey={props.vaultKey}>
       {props.titleBar}
       {mobile ? (
         <MobileShell title={props.mobileTitle ?? t("app.name", "Frostflake")} docPath={props.mobileDocPath}

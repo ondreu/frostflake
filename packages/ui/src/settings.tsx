@@ -27,6 +27,7 @@ export type Settings = {
   relativeDates: boolean;
   bodySize: 14 | 16 | 18;
   lineWidth: number;
+  propertyPlacement: "side" | "below" | "hidden";
   /** Load images and web embeds from the internet when a note or canvas is shown. */
   loadRemote: boolean;
   /** Show the Inbox view and its sidebar row. */
@@ -51,7 +52,7 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
-  density: "comfortable", uiSize: 13, welcomeSnow: true,
+  density: "comfortable", uiSize: 13, welcomeSnow: true, propertyPlacement: "side",
   loadRemote: true,
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
@@ -82,6 +83,8 @@ export type SettingsSection = { id: string; name: string; icon: IconName; render
 type SettingsContext = {
   settings: Settings;
   update: (change: Partial<Settings>) => void;
+  lineMode: "readable" | "full";
+  setLineMode: (mode: "readable" | "full") => void;
   /** Opens settings, at a section when given. */
   open: (section?: string) => void;
   close: () => void;
@@ -89,7 +92,7 @@ type SettingsContext = {
 };
 
 const Context = createContext<SettingsContext>({
-  settings: DEFAULT_SETTINGS, shown: null, update: () => {}, open: () => {}, close: () => {},
+  settings: DEFAULT_SETTINGS, shown: null, update: () => {}, lineMode: "readable", setLineMode: () => {}, open: () => {}, close: () => {},
 });
 
 export function useSettings() {
@@ -116,11 +119,16 @@ function useSystemDark() {
 }
 
 /** Holds the settings, applies the theme, and hosts the settings dialog. */
-export function SettingsProvider({ children, sections = [], defaults = {}, workspace = false, initialSection }: {
-  children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>; workspace?: boolean; initialSection?: string;
+export function SettingsProvider({ children, sections = [], defaults = {}, workspace = false, initialSection, vaultKey }: {
+  children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>; workspace?: boolean; initialSection?: string; vaultKey?: string;
 }) {
   const [settings, setSettings] = useState<Settings>(() => load(defaults));
   const [shown, setShown] = useState<string | null>(initialSection ?? null);
+  const lineKey = vaultKey && `pkm-line-mode:${vaultKey}`;
+  const [lineMode, setLineMode] = useState<"readable" | "full">(() => {
+    try { if (lineKey && localStorage.getItem(lineKey) === "full") return "full"; } catch { /* device storage unavailable */ }
+    return "readable";
+  });
   const systemDark = useSystemDark();
   const dark = settings.mode === "dark" || (settings.mode === "system" && systemDark);
   const applied = useRef<string[]>([]);
@@ -129,24 +137,30 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
     root.dataset.density = settings.density === "compact" ? "compact" : "comfortable";
+    root.dataset.lineMode = lineMode;
     for (const name of applied.current) root.style.removeProperty(name);
     const vars = themeVariables(settings, dark);
     for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
     root.style.setProperty("--type-ui", `${settings.uiSize}px`);
     applied.current = Object.keys(vars);
-  }, [settings, dark]);
+  }, [settings, dark, lineMode]);
 
   useEffect(() => {
     try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* private mode: not kept */ }
   }, [settings]);
+  useEffect(() => {
+    try { if (lineKey) localStorage.setItem(lineKey, lineMode); } catch { /* device storage unavailable */ }
+  }, [lineKey, lineMode]);
 
   const value = useMemo<SettingsContext>(() => ({
     settings,
+    lineMode,
+    setLineMode,
     update: (change) => setSettings((current) => ({ ...current, ...change })),
     shown,
     open: (section) => setShown(section ?? "categories"),
     close: () => setShown(null),
-  }), [settings, shown]);
+  }), [settings, shown, lineMode]);
 
   return (
     <Context.Provider value={value}>
@@ -240,7 +254,7 @@ export function SettingsWorkspace({ initial, extra }: SettingsViewProps) {
 }
 
 function SettingsContent({ initial, extra, onClose, phone = false }: SettingsViewProps & { onClose: () => void; phone?: boolean }) {
-  const { settings, update } = useSettings();
+  const { settings, update, lineMode, setLineMode } = useSettings();
   const dark = useDarkMode();
   const [section, setSection] = useState(initial);
   const categoryButton = useRef<HTMLButtonElement>(null);
@@ -341,8 +355,21 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
                     options={[14, 16, 18].map((size) => ({ value: size as 14 | 16 | 18, label: String(size) }))} />
                 </Row>
                 <Row title="Line width" hint="How wide the writing column may grow.">
+                  <Choice label={t("editor.column", "Writing column")} value={lineMode} onChange={setLineMode} options={[
+                    { value: "readable", label: t("editor.readable", "Readable") },
+                    { value: "full", label: t("editor.fullWidth", "Full width") },
+                  ]} />
                   <input type="range" aria-label="Line width" min={560} max={960} step={20} value={settings.lineWidth}
+                    disabled={lineMode === "full"}
                     onChange={(event) => update({ lineWidth: Number(event.currentTarget.value) })} />
+                </Row>
+                <Row title={t("properties.placement", "Properties placement")} hint={t("properties.placementHint", "Choose where to show the note’s properties.")}>
+                  <Choice label={t("properties.placement", "Properties placement")} value={settings.propertyPlacement}
+                    onChange={(propertyPlacement) => update({ propertyPlacement })} options={[
+                      { value: "side", label: t("properties.side", "Side panel") },
+                      { value: "below", label: t("properties.below", "Below title") },
+                      { value: "hidden", label: t("properties.hidden", "Hidden") },
+                    ]} />
                 </Row>
                 <Row title="Relative dates" hint="Show date links such as [[2026-12-05]] as Today, Yesterday, or 3 days ago. The note keeps the date.">
                   <Toggle label="Relative dates" on={settings.relativeDates}

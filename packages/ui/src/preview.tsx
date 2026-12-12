@@ -16,6 +16,8 @@ export type PreviewProps = {
   activation?: number;
   /** Files were imported into the vault (paste/drop): refresh the explorer. */
   onFilesImported?: () => void;
+  /** Side panel destination on wide workspaces, or undefined for the inline phone layout. */
+  propertiesTarget?: HTMLElement | null;
 };
 
 /** Where to go in a note: a heading, a block id, or the unit that holds a byte offset (a task's start). */

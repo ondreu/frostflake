@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
@@ -7,9 +8,10 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
-import { errorMessage, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
+import { errorMessage, type BlockPlan, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
+import { BlockControls } from "./block-controls";
 import { PropertiesCard } from "./properties";
-import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, visible, webHref, type Inline, type Patch, type Unit } from "./units";
+import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, type Inline, type Patch, type Unit } from "./units";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
@@ -988,6 +990,60 @@ class NoteController {
     return this.entries[index]?.unit ?? null;
   }
 
+  /** Plans structure from the current revision after queued text edits settle. */
+  editBlockStructure(plan: BlockPlan): void {
+    if (!this.env.canWrite) return;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return;
+      const steps = await this.env.host.planBlock(base.source, plan);
+      if (steps.length && await this.commit(steps, t("block.conflict", "This block changed elsewhere. Review the latest version and try again."))) {
+        this.env.onStatus(t("editor.saved", "Saved."));
+      }
+    });
+  }
+
+  /** Writes only the edited source within the original unit. A stale unit keeps the open draft. */
+  editBlockSource(unit: Unit, raw: string, value: string): Promise<boolean> {
+    if (!this.env.canWrite) return Promise.resolve(false);
+    if (value === visible(raw)) return Promise.resolve(true);
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return false;
+      const current = base.units.find(({ start, end, hash }) => start === unit.start && end === unit.end && hash === unit.hash);
+      if (!current || visibleRaw(base.bytes, current.start, current.end) !== raw) {
+        this.env.onStatus(t("block.sourceConflict", "This block changed elsewhere. Your source draft is still open."));
+        return false;
+      }
+      const patch = sessionPatch(current.start, raw, value, lineEnding(raw, lineEnding(base.source)));
+      if (!patch) return true;
+      let saved: Snapshot;
+      try {
+        saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: [patch] });
+      } catch (error) {
+        const result = error as { kind?: string; recovery_id?: string } | null;
+        if (result?.kind === "conflict") {
+          this.env.onStatus(t("block.sourceConflict", "This block changed elsewhere. Your source draft is still open."));
+        } else {
+          if (result?.recovery_id) this.env.onRecovery(result.recovery_id);
+          this.env.onStatus(errorMessage(error));
+        }
+        return false;
+      }
+      this.history.record(base.source, saved.source, Date.now(), false);
+      try {
+        await this.adopt(saved);
+        this.env.onStatus(t("editor.saved", "Saved."));
+      } catch (error) {
+        this.env.onNote(saved);
+        this.env.onStatus(errorMessage(error));
+      }
+      return true;
+    }).then((result) => result ?? false);
+  }
+
   private highlightGeneration = 0;
 
   /** #18: colours code tokens as decorations; the editable text and bytes stay as they are. */
@@ -1842,7 +1898,7 @@ class NoteController {
   clickBelow(event: { clientY: number; target: EventTarget | null }): void {
     const target = event.target;
     if (!(target instanceof Element)) return;
-    if (target.closest("button, a[href], input, [role=button], .banner")) return;
+    if (target.closest("button, a[href], input, [role=button], .banner, .block-controls, .block-source")) return;
     const last = this.editor.view.dom.lastElementChild;
     if (!last) return;
     if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
@@ -2357,6 +2413,13 @@ export default function RichEditor(props: PreviewProps) {
   const [version, setVersion] = useState(0);
   const [lost, setLost] = useState<string | null>(null);
   const [properties, setProperties] = useState<Properties | null>(null);
+  const [blockDraft, setBlockDraft] = useState<{ unit: Unit; raw: string; value: string } | null>(null);
+  const [blockSaving, setBlockSaving] = useState(false);
+  const [blockProblem, setBlockProblem] = useState(false);
+  const blockWrite = useRef<Promise<boolean> | null>(null);
+  const sourceTrigger = useRef<HTMLElement | null>(null);
+  const draggedBlock = useRef<Unit | null>(null);
+  const [blockDropAt, setBlockDropAt] = useState<Unit | null>(null);
   const root = useRef<HTMLDivElement>(null);
   /** The last jump shown, so later redraws (after edits) do not jump again. */
   const jumped = useRef<number | null>(null);
@@ -2384,6 +2447,20 @@ export default function RichEditor(props: PreviewProps) {
       controller.focusReopenedNote(note.revision);
     }
   }, [activation, controller, note.revision]);
+
+  function finishBlockSource() {
+    if (!blockDraft || blockWrite.current || !canWrite) return;
+    setBlockSaving(true);
+    setBlockProblem(false);
+    const write = controller.editBlockSource(blockDraft.unit, blockDraft.raw, blockDraft.value);
+    blockWrite.current = write;
+    void write.then((ok) => {
+      blockWrite.current = null;
+      setBlockSaving(false);
+      if (ok) setBlockDraft(null);
+      else setBlockProblem(true);
+    });
+  }
 
   /** Follows a wikilink as the core resolves it: by name, path, heading, or block. */
   async function follow(target: string) {
@@ -2494,11 +2571,67 @@ export default function RichEditor(props: PreviewProps) {
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
   // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.
   const showCard = base !== null && (hasFrontmatter || (properties !== null && !properties.present && canWrite));
+  const propertiesInSide = settings.propertyPlacement === "side" && props.propertiesTarget !== undefined;
+  const propertyCard = showCard && settings.propertyPlacement !== "hidden" && (
+    <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined}>
+      {properties && <PropertiesCard properties={properties} canWrite={canWrite} relativeDates={settings.relativeDates}
+        onEdit={(edit) => controller.editProperties(edit)} />}
+    </div>
+  );
   const empty = base !== null && base.units.every((unit) => unit.kind === "bom" || unit.kind === "blank")
     && !controller.hasPending();
 
+  const blocks = controller.entries.flatMap((entry, index) => {
+    const element = controller.domAt(index);
+    if (!entry.unit || !element) return [];
+    return [{ unit: entry.unit, element, source: entry.kind === "atom" || entry.unit.kind === "quote" }];
+  });
+  const draftBlock = blockDraft && blocks.find(({ unit }) => unit.start === blockDraft.unit.start);
+  const sourceInput = blockDraft && <form className="block-source" contentEditable={false} aria-label={t("block.source", "Block source")}
+    onSubmit={(event) => { event.preventDefault(); finishBlockSource(); }}
+    onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget) && !blockProblem) finishBlockSource(); }}
+    onKeyDown={(event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      finishBlockSource();
+    }}>
+    <textarea aria-label={t("block.sourceMarkdown", "Block Markdown")} autoFocus value={blockDraft.value}
+      readOnly={!canWrite || blockSaving} spellCheck={false} rows={Math.min(14, Math.max(3, blockDraft.value.split("\n").length))}
+      onChange={(event) => setBlockDraft({ ...blockDraft, value: event.currentTarget.value })} />
+    {blockProblem && <p role="alert">{t("block.keepSource", "The source could not be saved. You can copy or keep editing your draft.")}</p>}
+    <div className="actions">
+      <button type="submit" disabled={!canWrite || blockSaving}>{blockSaving ? t("block.saving", "Saving…") : t("block.done", "Done")}</button>
+      <button type="button" className="secondary" disabled={blockSaving} onClick={() => {
+        setBlockDraft(null);
+        setBlockProblem(false);
+        requestAnimationFrame(() => { if (sourceTrigger.current?.isConnected) sourceTrigger.current.focus(); });
+      }}>{t("common.cancel", "Cancel")}</button>
+    </div>
+  </form>;
+
   return (
-    <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}>
+    <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}
+      onDragOver={(event) => {
+        if (!draggedBlock.current || !(event.target instanceof globalThis.Node)) return;
+        const target = blocks.find(({ element }) => element.contains(event.target as globalThis.Node));
+        if (!target || target.unit === draggedBlock.current) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setBlockDropAt(target.unit);
+      }} onDrop={(event) => {
+        const unit = draggedBlock.current;
+        draggedBlock.current = null;
+        setBlockDropAt(null);
+        if (!unit || !(event.target instanceof globalThis.Node)) return;
+        const target = blocks.find(({ element }) => element.contains(event.target as globalThis.Node));
+        if (!target || target.unit === unit) return;
+        event.preventDefault();
+        const rect = target.element.getBoundingClientRect();
+        const index = blocks.indexOf(target);
+        const before = event.clientY < rect.top + rect.height / 2 ? target.unit : blocks[index + 1]?.unit ?? null;
+        if (before !== unit) controller.editBlockStructure({ op: "move", units: [unit], before });
+      }}>
       {lost !== null && (
         <div className="banner" role="alert">
           <p>Your text was not saved:</p>
@@ -2513,17 +2646,35 @@ export default function RichEditor(props: PreviewProps) {
         </div>
       )}
       {base === null && <p className="instruction">Reading the note…</p>}
-      {showCard && (
-        <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined}>
-          {properties && (
-            <PropertiesCard properties={properties} canWrite={canWrite} relativeDates={settings.relativeDates}
-              onEdit={(edit) => controller.editProperties(edit)} />
-          )}
-        </div>
-      )}
+      {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null) : propertyCard}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
       </ViewContext.Provider>
+      {canWrite && blocks.map(({ element, unit, source }, index) => {
+        const active = draftBlock?.element === element;
+        return createPortal(<div className="block-controls" contentEditable={false}>
+          {unit === blockDropAt && <span className="block-drop-indicator" aria-hidden="true" />}
+          {active ? sourceInput : <BlockControls unit={unit} up={blocks[index - 1]?.unit}
+            down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
+            canTransform={TEXT_KINDS.has(unit.kind) || unit.kind === "fence"}
+            onStep={(plan) => controller.editBlockStructure(plan)}
+            onSource={source && !blockDraft && base ? () => {
+              const raw = visibleRaw(base.bytes, unit.start, unit.end);
+              sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+              setBlockProblem(false);
+              setBlockDraft({ unit, raw, value: visible(raw) });
+            } : undefined}
+            onDrag={(event) => {
+              draggedBlock.current = unit;
+              event.dataTransfer.effectAllowed = "move";
+              event.dataTransfer.setData("application/x-frostflake-block", unit.hash);
+            }} onDragEnd={() => {
+              draggedBlock.current = null;
+              setBlockDropAt(null);
+            }} />}
+        </div>, element, `${unit.start}:${unit.hash}`);
+      })}
+      {blockDraft && (!draftBlock || !canWrite) && sourceInput}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
           onPick={(index) => controller.pickMenu(index)} />

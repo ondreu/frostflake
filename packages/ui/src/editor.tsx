@@ -27,6 +27,7 @@ import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
 import { activateTab, AI, closeTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab } from "./workspace-tabs";
 import { t } from "./i18n";
+import { useSettings } from "./settings";
 import type { VaultHost } from "./welcome";
 import { useSyncFileRefresh } from "./sync-refresh-hook";
 import { SheetView } from "./sheet";
@@ -138,6 +139,13 @@ function NoteCard({ note }: { note: Snapshot }) {
   );
 }
 
+function LineWidthControl() {
+  const { lineMode, setLineMode } = useSettings();
+  const label = t("editor.fullWidth", "Full width");
+  return <button type="button" className="icobtn" title={label} aria-label={label} aria-pressed={lineMode === "full"}
+    onClick={() => setLineMode(lineMode === "full" ? "readable" : "full")}><Icon name="square" /></button>;
+}
+
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onShare, onFileDrop, syncChanges }: EditorProps) {
   const mobile = useIsMobile();
@@ -157,6 +165,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const aiOn = activeTab.id === AI.id;
   const [beside, setBeside] = useState<{ path: string; note?: Snapshot; error?: string } | null>(null);
   const [contextRequest, setContextRequest] = useState(0);
+  const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
   const besideRequest = useRef(0);
   const [recent, setRecent] = useState<string[]>(() => workspace.tabs.flatMap((tab) => tab.path ? [tab.path] : []).slice(-RECENT).reverse());
   const [capabilities, setCapabilities] = useState<Capabilities>({
@@ -589,6 +598,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobilePanels={phonePanels}
       titleBar={titleBar}
       initialSettings={initialSettings}
+      vaultKey={vaultKey}
       activeTab={activeTab.id}
       tabPanelId={panelId}
       tabLabel={activeTab.label}
@@ -710,6 +720,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!base && <p className="status" role="status">{status}</p>}
           {note && noteShown && (
             <>
+              <LineWidthControl />
               {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
                 aria-label={pinLabel} title={pinLabel} disabled={pinBusy} onClick={() => togglePin(note.path)}><Icon name="pin" /></button>}
               <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
@@ -745,6 +756,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
           {note && noteShown && !beside && <NoteCard note={note} />}
+          {note && noteShown && !beside && <div ref={setPropertiesTarget} className="properties-target" />}
           {note && noteShown && !beside && (
             <ContextPanel host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => void openPath(next)} />
@@ -872,6 +884,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
+              propertiesTarget={mobile || beside ? undefined : propertiesTarget}
               onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />
           )}
           {view === "source" && <div className={canWriteSource ? "editor with-replacement" : "editor"}>

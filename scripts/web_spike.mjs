@@ -1102,7 +1102,7 @@ async function scenario(kind, url, workspace) {
   // Every note renders in the live preview without writing anything.
   for (const path of Object.keys(fixture).filter((path) => path.endsWith(".md"))) await openNote(page, path, "preview");
   await openNote(page, "Research/Café sources.md", "preview");
-  assert.equal(await page.locator('.preview [data-unit="frontmatter"]').count(), 1, "the survey's properties card");
+  assert.equal(await page.locator('.properties-target [data-unit="frontmatter"]').count(), 1, "the survey's properties card");
   const stored = await exportStore(page);
   assert.deepEqual(Object.keys(stored), Object.keys(fixture).sort());
   for (const [path, text] of Object.entries(fixture)) assert.equal(sha256(stored[path]), sha256(encode(text)), path);
@@ -3638,6 +3638,51 @@ async function tagExplorer(kind, url) {
   }
 }
 
+async function blockControls(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const path = "Block source fixture.md";
+    const original = "\uFEFF# Block source fixture\r\n\r\n<div><strong>Original</strong></div>\r\n\r\nA nearby note.\n\n$$\r\nx + 1\r\n$$\r\n";
+    await putExternal(page, path, encode(original));
+    await page.reload();
+    await page.getByRole("navigation", { name: "Files", exact: true })
+      .getByRole("button", { name: "Block source fixture", exact: true }).click();
+    const html = page.locator(".preview [data-unit=html]");
+    await html.getByRole("button", { name: "Edit source" }).focus();
+    await html.getByRole("button", { name: "Edit source" }).press("Enter");
+    const source = html.getByRole("textbox", { name: "Block Markdown" });
+    assert.match(await source.inputValue(), /^<div><strong>Original<\/strong><\/div>/);
+    await source.fill((await source.inputValue()).replace("Original", "Revised"));
+    await page.getByRole("tab", { name: "Block source fixture", selected: true }).focus();
+    await html.getByText("Revised", { exact: true }).waitFor();
+    const expected = original.replace("Original", "Revised");
+    assert.deepEqual((await exportStore(page))[path], encode(expected), "leaving the block edits only its source bytes");
+
+    const math = page.locator(".preview [data-unit=math_block]");
+    await math.getByRole("button", { name: "Edit source" }).focus();
+    await math.getByRole("button", { name: "Edit source" }).press("Enter");
+    const formula = math.getByRole("textbox", { name: "Block Markdown" });
+    assert.match(await formula.inputValue(), /x \+ 1/);
+    await formula.fill((await formula.inputValue()).replace("1", "3"));
+    await math.getByRole("button", { name: "Cancel" }).click();
+    await formula.waitFor({ state: "detached" });
+    assert.deepEqual((await exportStore(page))[path], encode(expected), "cancelling source leaves its bytes intact");
+
+    const paragraph = page.locator(".preview [data-unit=paragraph]").filter({ hasText: "A nearby note." });
+    await paragraph.getByLabel("Block options").press("Enter");
+    await paragraph.getByRole("button", { name: "Duplicate" }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll(".preview [data-unit=paragraph]")]
+      .filter((block) => block.textContent === "A nearby note.").length === 2);
+    const duplicated = (await exportStore(page))[path].toString("utf8");
+    assert.equal(duplicated.replace(/(A nearby note\.\s+)A nearby note\.\s+/, "$1"), expected);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-spike-"));
 const { server, url } = await serve();
 try {
@@ -3663,6 +3708,7 @@ try {
     if (only === "render") { await renderOnly(kind, url, workspace); continue; }
     if (only === "comments") { await commentsHost(kind, url); continue; }
     if (only === "rename-delete") { await renameDelete(kind, url); continue; }
+    if (only === "block-controls") { await blockControls(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
@@ -3674,6 +3720,7 @@ try {
     await createImport(kind, url);
     await tasksQuery(kind, url);
     await rendering(kind, url);
+    await blockControls(kind, url);
     await renameDelete(kind, url);
   }
   const browser = await browserType.launch();
