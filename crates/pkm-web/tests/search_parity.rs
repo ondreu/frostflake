@@ -43,7 +43,11 @@ fn revision(source: &str) -> String {
         .to_string()
 }
 
-fn web_search_paths(criteria: &SearchCriteria, cursor: Option<&str>, limit: usize) -> (Vec<String>, Option<String>) {
+fn web_search_paths(
+    criteria: &SearchCriteria,
+    cursor: Option<&str>,
+    limit: usize,
+) -> (Vec<String>, Option<String>) {
     let request = json!({
         "notes": NOTES.iter().map(|(path, source)| json!({
             "path": path, "source": source, "revision": revision(source),
@@ -205,7 +209,10 @@ fn t4_cursor_stays_stable_under_filters_and_expires_on_criteria_change() {
     let (first, cursor) = web_search_paths(&criteria, None, 1);
     let cursor = cursor.expect("two Project notes must page");
     let (second, _) = web_search_paths(&criteria, Some(&cursor), 1);
-    assert_eq!(sorted([first, second].concat()), ["Projects/Alpha.md", "Projects/Gamma.md"]);
+    assert_eq!(
+        sorted([first, second].concat()),
+        ["Projects/Alpha.md", "Projects/Gamma.md"]
+    );
 
     // The same cursor under different criteria is refused, not silently
     // reused for a different result set.
