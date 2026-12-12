@@ -197,6 +197,38 @@
 .glacier-shell .doc-inner:has(> .base-view) { max-width: 100%; }
 .base-title { margin: var(--space-3) var(--space-2) 0; font-size: var(--type-page); }
 .phone-shell .base-title { display: none; }
+.glacier-shell .doc-scroll:has(.doc-inner > div:not([hidden]) > .glacier-graph, .doc-inner > section > .canvas-view) { padding: var(--panel-gap); }
+.glacier-shell .doc-inner:has(> div:not([hidden]) > .glacier-graph, > section > .canvas-view) { max-width: 100%; }
+.glacier-graph { gap: var(--panel-gap); min-height: min(660px, calc(100dvh - 106px)); }
+.glacier-graph svg.graph {
+  min-height: min(420px, 54dvh);
+  max-height: none;
+  background: var(--color-canvas);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  touch-action: none;
+  cursor: grab;
+}
+.glacier-graph svg.graph:active { cursor: grabbing; }
+.graph-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2); }
+.graph-tools .base-count { margin-inline-start: auto; }
+.graph-options { position: relative; }
+.graph-options summary { cursor: pointer; list-style: none; }
+.graph-options summary::-webkit-details-marker { display: none; }
+.graph-option-list { position: absolute; inset: calc(100% + var(--space-2)) 0 auto auto; z-index: 4; width: max-content;
+  max-width: min(260px, 85vw); display: grid; gap: var(--space-2); padding: var(--space-3); background: var(--color-surface);
+  border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+.graph-option-list label { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-height); }
+.graph-option-list input { width: 18px; height: 18px; min-height: 0; padding: 0; }
+.graph-similar line { stroke: var(--color-accent-ink); stroke-width: 2; stroke-dasharray: 4 5; }
+.graph-relationships { padding-inline: var(--space-2); }
+.graph-relationships summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
+.graph-relationships ul { list-style: none; padding: 0; }
+.graph-relationships li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.graph-relationships li span { color: var(--color-text-secondary); }
+.canvas-view > .base-head { padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+.canvas-view > .base-head .seg { flex-wrap: wrap; }
+.canvas-view .canvas-frame { border-color: var(--color-border); background-color: var(--color-canvas); }
 .base-view .base-head { padding: var(--space-2); }
 .base-status-tag { display: inline-block; padding: 1px var(--space-2); border-radius: var(--radius-pill); color: var(--color-accent-ink); background: var(--color-accent-soft); }
 .base-options { position: relative; }

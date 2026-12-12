@@ -3818,6 +3818,46 @@ async function embeddedBases(kind, url) {
   }
 }
 
+async function graphWorkspace(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const prose = "Glacier studies crystal formation through repeated temperature and pressure measurements.";
+    await putExternal(page, "Glacier.md", encode(`# Glacier\n\n${prose}\n\n[[Ice]] and [[Unmade note]].\n`));
+    await putExternal(page, "Ice.md", encode(`# Ice\n\n${prose}\n`));
+    await page.reload();
+    await openNote(page, "Glacier.md", "preview");
+    const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
+    await navigation.getByRole("button", { name: "Graph", exact: true }).click();
+    const graph = page.getByRole("region", { name: "Graph", exact: true });
+    const map = graph.locator("svg.graph");
+    await graph.getByRole("button", { name: "This note", pressed: true }).waitFor();
+    await map.locator(".graph-node.ghost").waitFor();
+    await map.locator(".graph-similar line").first().waitFor({ state: "attached" });
+    const opacity = Number(await map.locator(".graph-similar line").first().getAttribute("opacity"));
+    assert.ok(opacity > 0 && opacity <= 0.7);
+    assert.equal(await map.locator(".graph-edges line").count(), 2);
+    const initial = await map.getAttribute("viewBox");
+    await graph.getByRole("button", { name: "Zoom in" }).click();
+    assert.notEqual(await map.getAttribute("viewBox"), initial);
+    await graph.getByRole("button", { name: "Fit graph" }).click();
+    assert.equal(await map.getAttribute("viewBox"), initial);
+    await graph.getByLabel("Graph options", { exact: true }).press("Enter");
+    await graph.getByRole("checkbox", { name: "Show ghost nodes" }).uncheck();
+    await map.locator(".graph-node.ghost").waitFor({ state: "detached" });
+    assert.equal(await map.locator(".graph-edges line").count(), 1);
+    await graph.getByRole("checkbox", { name: "Show similar notes" }).uncheck();
+    assert.equal(await map.locator(".graph-similar line").count(), 0);
+    await graph.getByText("Graph relationships", { exact: true }).press("Enter");
+    await graph.locator(".graph-relationships").getByRole("button", { name: "Ice", exact: true }).press("Enter");
+    await page.getByRole("region", { name: "Open beside" }).getByRole("heading", { name: "Ice" }).waitFor();
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-spike-"));
 const { server, url } = await serve();
 try {
@@ -3846,6 +3886,7 @@ try {
     if (only === "block-controls") { await blockControls(kind, url); continue; }
     if (only === "markdown-grid") { await markdownGrid(kind, url); continue; }
     if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
+    if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
@@ -3860,6 +3901,7 @@ try {
     await blockControls(kind, url);
     await markdownGrid(kind, url);
     await embeddedBases(kind, url);
+    await graphWorkspace(kind, url);
     await renameDelete(kind, url);
   }
   const browser = await browserType.launch();

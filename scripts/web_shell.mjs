@@ -17,15 +17,16 @@ const { values } = parseArgs({ options: {
   "editor-screenshots": { type: "boolean" },
   "grid-screenshots": { type: "boolean" },
   "base-screenshots": { type: "boolean" },
+  "graph-screenshots": { type: "boolean" },
 } });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "apps/web/dist");
-const evidence = join(root, "test-results", values["base-screenshots"] ? "ui-g-bases"
+const evidence = join(root, "test-results", values["graph-screenshots"] ? "ui-f-graph" : values["base-screenshots"] ? "ui-g-bases"
   : values["grid-screenshots"] ? "ui-e-grid" : values["editor-screenshots"] ? "ui-c-editor" : "ui-a-shell");
 const temp = await mkdtemp(join(tmpdir(), "snowbox-shell-"));
 const browser = await playwright[values.browser].launch();
-const screenshots = values.screenshots || values["editor-screenshots"] || values["grid-screenshots"] || values["base-screenshots"];
+const screenshots = values.screenshots || values["editor-screenshots"] || values["grid-screenshots"] || values["base-screenshots"] || values["graph-screenshots"];
 const files = [];
 
 async function collect(folder, prefix = "") {
@@ -223,6 +224,19 @@ async function captureMatrix() {
           if (!localStorage.getItem("pkm-settings")) localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
         }, { theme, density });
         await open(app);
+        if (values["graph-screenshots"]) {
+          await app.locator(mobile ? ".phone-graph" : ".graph-open").click();
+          await app.locator(".glacier-graph .graph-node").first().waitFor();
+          const name = `${width}x${height}-${theme}-${density}-graph`;
+          const v9 = await context.newPage();
+          await v9.goto(`${url}v9.html?page=${mobile ? "mobile" : "desktop"}&surface=app&view=Graph&theme=${theme}&density=${density}`);
+          await v9.evaluate(({ theme, density }) => Object.assign(document.documentElement.dataset, { theme, density }), { theme, density });
+          await noOverflow(app, "vault graph");
+          await app.screenshot({ path: join(evidence, `${name}-app.png`), animations: "disabled" });
+          await v9.screenshot({ path: join(evidence, `${name}-v9.png`), animations: "disabled" });
+          await context.close();
+          continue;
+        }
         if (values["base-screenshots"]) {
           await app.locator('nav[aria-label="Files"] button[title="Projects"]').click();
           await app.locator('[data-open-path="Projects/Projects overview.md"]').click();

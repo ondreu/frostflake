@@ -141,6 +141,8 @@ Chunk E local verification (December 12): both app TypeScript checks, Vite, Snow
 
 Chunk G local verification (December 12): both app TypeScript checks, Vite, Snowbox integrity, Chromium's embedded Base checks on both stores, and the 64 standalone and embedded Base captures passed. Native and integrated verification are in the branch gate.
 
+**UI chunk F (December 12, in verification):** The full-panel graph uses the host's link and similar-pair data. Ghosts, scope and depth can be adjusted. Pan, zoom, fit and the relationship list work over the same graph. Activating a note opens the second editor when the layout allows it and opens the full-screen note on phones. Canvas retains its edit, selection and keyboard actions with the Glacier work area.
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).
