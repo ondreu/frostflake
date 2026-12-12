@@ -7,6 +7,8 @@ export type VaultInfo = { id: string | null; name: string; path: string; kind: "
 /** What the running build can do; mobile hides the folder picker. */
 export type PlatformInfo = { mobile: boolean; folder_picker: boolean };
 
+export const setVaultWritable = (writable: boolean) => invoke<VaultInfo>("set_vault_writable", { writable });
+
 export const currentVault = () => invoke<VaultInfo | null>("current_vault");
 
 export const appPlatform = () => invoke<PlatformInfo>("platform_info");

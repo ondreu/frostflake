@@ -164,8 +164,8 @@ export function SyncStatusPill({ note, open }: { note: Snapshot | undefined; ope
 }
 
 /** Settings → Sync: the details, files that stay here, and conflict copies. */
-export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
-  open: (path: string) => Promise<void>; busy: boolean; canWrite: boolean; refreshFiles: () => void;
+export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joining }: {
+  open: (path: string) => Promise<void>; busy: boolean; canWrite: boolean; refreshFiles: () => void; joining: boolean;
 }) {
   const { status, mesh, error } = useSync();
   const { close } = useSettings();
@@ -215,7 +215,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
   if (!status) {
     return (
       <div className="sync-settings-view">
-        <SyncSetup host={tauriSyncSetup} onStarted={() => void store.refresh()} />
+        <SyncSetup host={tauriSyncSetup} joining={joining} onStarted={() => void store.refresh()} />
         <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
       </div>
     );

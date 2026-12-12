@@ -7,7 +7,7 @@ import { ContextPanel } from "./context-panel";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
-import { NewObjectButton, NewObjectDialog } from "./new-object";
+import { NewNoteDialog, NewObjectButton, NewObjectDialog } from "./new-object";
 import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
 import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
 import { isSheet } from "./grid";
@@ -61,6 +61,8 @@ export type EditorProps = {
   titleBar?: ReactNode;
   nativeDesktop?: boolean;
   syncedVault?: boolean;
+  initialSettings?: string;
+  externalVault?: boolean;
   /** More of the sidebar, under "Open a note" (for example the notes list). */
   sidebar?: (context: PanelContext) => ReactNode;
   /** The context panel's sections: search, batch, recovery, ... */
@@ -136,7 +138,7 @@ function NoteCard({ note }: { note: Snapshot }) {
   );
 }
 
-export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault,
+export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onShare, onFileDrop, syncChanges }: EditorProps) {
   const mobile = useIsMobile();
   const panelId = useId();
@@ -201,6 +203,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
   const objects = useObjectTypes(host, filesVersion);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
+  const [creatingNote, setCreatingNote] = useState(false);
   const [creating, setCreating] = useState<{ type: string | null } | null>(null);
 
   useEffect(() => {
@@ -251,6 +254,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (write) void changePins(() => write.call(host, path));
   }
   const canBatch = capabilities.batch;
+  const canCreateNote = typeof host.createNote === "function";
   const canCreateObject = typeof host.createObject === "function" && !objects.error && objects.types.length > 0;
   const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite ? [
     { id: "new-object", label: "New object…", icon: "plus", run: () => setCreating({ type: null }) },
@@ -258,6 +262,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => setCreating({ type: type.name }),
     })),
   ] : [];
+  if (canCreateNote && canWrite) switcherCommands.push({
+    id: "new-note", label: t("note.newCommand", "New note…"), icon: "plus", run: () => setCreatingNote(true),
+  });
   switcherCommands.push(
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
     { id: "ai", label: AI.label, icon: "chat", run: () => selectView(AI) },
@@ -266,6 +273,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Opens the created object and says what happened to its base. */
   async function objectCreated(path: string, message: string) {
     setCreating(null);
+    setCreatingNote(false);
     setFilesVersion((version) => version + 1);
     await openPath(path);
     setStatus(message);
@@ -564,6 +572,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     },
     ...(mobileDock ?? []),
   ];
+  const creationAvailable = canCreateNote || canCreateObject;
+  function newButton(floating = false) {
+    return creationAvailable && <NewObjectButton types={canCreateObject ? objects.types : []} plain={canCreateNote}
+      disabled={busy || !canWrite} floating={floating} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} />;
+  }
   return (
     <Shell
       mobileDock={phoneDock}
@@ -575,6 +588,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : null)}
       mobilePanels={phonePanels}
       titleBar={titleBar}
+      initialSettings={initialSettings}
       activeTab={activeTab.id}
       tabPanelId={panelId}
       tabLabel={activeTab.label}
@@ -601,7 +615,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         })} />}
       top={<VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
         kind={!canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
-        current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} />}
+        current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />}
       railActions={<>
         <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label} onClick={() => selectView(QUICK)}><Icon name="spark" /></button>
         <button type="button" className="icobtn" aria-label={SEARCH.label} title={SEARCH.label} onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
@@ -609,8 +623,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       </>}
       sidebarTop={<>
         <div className="create-row">
-          {canCreateObject && <NewObjectButton types={objects.types} disabled={busy || !canWrite} onPick={(type) => setCreating({ type })} />}
-          {canCreateObject && <span className="grow" />}
+          {newButton()}
+          {creationAvailable && <span className="grow" />}
           <button type="button" className="icobtn quick-open" title={QUICK.label} aria-label={QUICK.label}
             aria-keyshortcuts="Control+K Meta+K" onClick={() => selectView(QUICK)}><Icon name="spark" /></button>
           <button type="button" className="icobtn deep-open" title={SEARCH.label} aria-label={SEARCH.label}
@@ -765,17 +779,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }] : []),
         ...(settings?.(context) ?? []),
       ]}
-      mobileFab={canCreateObject ? (
-        <button type="button" className="fab" aria-label="New object" disabled={busy || !canWrite}
-          onClick={() => setCreating({ type: null })}>
-          <Icon name="plus" />
-        </button>
-      ) : undefined}
+      mobileFab={newButton(true)}
       probe={(
         <>
           {switching && <QuickSwitcher host={host} recent={recent} commands={switcherCommands}
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
+          {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
+            onCreated={(path) => void objectCreated(path, t("note.created", "Note created."))} />}
           {creating && canCreateObject && (
             <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
               onClose={() => setCreating(null)}
@@ -816,9 +827,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {aiOn && <AgentWorkspace />}
       {quickOn && !mobile && <QuickSwitcher key={activeTab.id} host={host} recent={recent} commands={switcherCommands}
         refresh={filesVersion} onOpen={(next) => void openPath(next)} actions={<div className="quick-actions">
-          {canCreateObject && <button type="button" disabled={!canWrite || busy} onClick={() => setCreating({ type: null })}>
-            <Icon name="plus" />{t("workspace.newObject", "New object")}
-          </button>}
+          {newButton()}
           <button type="button" className="secondary" onClick={() => selectView(SEARCH)}><Icon name="search" />{SEARCH.label}</button>
         </div>} />}
 

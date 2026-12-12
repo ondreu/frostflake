@@ -54,7 +54,10 @@ try {
     await page.getByLabel("Name").fill(name);
     // No folder picker on the web: the vault lives in the browser's storage.
     assert.equal(await page.getByRole("button", { name: /Choose a folder/ }).count(), 0);
-    if (preset) await page.getByLabel("Start from").selectOption({ label: preset });
+    if (preset) {
+      await page.getByText("Customize organization", { exact: true }).click();
+      await page.getByLabel("Start from").selectOption({ label: preset });
+    }
     await page.getByRole("button", { name: "Create vault" }).click();
   }
 
@@ -71,6 +74,13 @@ try {
   await page.getByRole("button", { name: "Create a vault" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Open a folder…" }).count(), 0);
   assert.deepEqual(await vaultList(), []);
+  assert.equal(await page.getByRole("button", { name: "Open a folder · Planned" }).isDisabled(), true);
+  const snow = page.getByRole("button", { name: "Snowfall" });
+  await snow.click();
+  assert.equal(await snow.getAttribute("aria-pressed"), "false");
+  await page.reload();
+  await snow.waitFor();
+  assert.equal(await snow.getAttribute("aria-pressed"), "false", "snowfall preference survives a restart");
 
   // 2. Creating a vault opens it in a store of its own; a note written there
   // survives a reload.
@@ -163,8 +173,38 @@ try {
   assert.equal(await page.evaluate(() => window.pkmSpike.store.name), "rust-pkm-spike");
   assert.equal(await page.locator("header .subtitle").textContent(), "Browser vault");
 
+  // 8. New note uses the host in an empty vault and can open a chosen Markdown template.
+  await page.goto(`${url}?vault=${second}`);
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  const sidebar = page.getByRole("navigation", { name: "Vault", exact: true });
+  await sidebar.getByRole("button", { name: "New note", exact: true }).click();
+  const note = page.getByRole("dialog", { name: "New note" });
+  await note.getByLabel("Title", { exact: true }).fill("Field entry");
+  await note.getByRole("button", { name: "Create note" }).click();
+  await page.locator('.note-header[data-path="Field entry.md"]').waitFor();
+  const fieldEntry = await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Field entry.md")).bytes));
+  assert.match(fieldEntry, /^# Field entry\n/);
+  await sidebar.getByRole("button", { name: "New note", exact: true }).click();
+  await note.getByLabel("Title", { exact: true }).fill("Field entry");
+  await note.getByRole("button", { name: "Create note" }).click();
+  await note.getByRole("alert").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), ["Field entry.md"]);
+  await note.getByRole("button", { name: "Cancel" }).click();
+  await note.waitFor({ state: "detached" });
+
+  // 9. Join makes a local copy only after confirmation and enters the real pairing form.
+  await page.goto(url);
+  await page.getByRole("button", { name: "Join a synced vault", exact: true }).click();
+  assert.deepEqual((await vaultList()).map(({ name }) => name), ["Garden"]);
+  await page.getByLabel("Name", { exact: true }).fill("Paired notes");
+  await page.getByRole("button", { name: "Create local copy" }).click();
+  await page.getByRole("form", { name: "Join a server vault" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
+  assert.notEqual(openedId(), second);
+  assert.equal(new URL(page.url()).searchParams.has("setup"), false, "the one-time join entry is consumed");
+
   assert.deepEqual(errors, []);
-  console.log(`web welcome: 7 scenarios passed (${options.browser})`);
+  console.log(`web welcome: 9 scenarios passed (${options.browser})`);
 } finally {
   await browser.close();
   server.close();

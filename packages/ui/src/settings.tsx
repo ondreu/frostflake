@@ -21,6 +21,7 @@ export type Settings = {
   canvas: string;
   shadows: boolean;
   density: "comfortable" | "compact";
+  welcomeSnow: boolean;
   uiSize: 13 | 15 | 17;
   /** Show date links such as [[2026-12-05]] as Today, Yesterday, ... */
   relativeDates: boolean;
@@ -50,7 +51,7 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
-  density: "comfortable", uiSize: 13,
+  density: "comfortable", uiSize: 13, welcomeSnow: true,
   loadRemote: true,
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
@@ -115,11 +116,11 @@ function useSystemDark() {
 }
 
 /** Holds the settings, applies the theme, and hosts the settings dialog. */
-export function SettingsProvider({ children, sections = [], defaults = {}, workspace = false }: {
-  children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>; workspace?: boolean;
+export function SettingsProvider({ children, sections = [], defaults = {}, workspace = false, initialSection }: {
+  children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>; workspace?: boolean; initialSection?: string;
 }) {
   const [settings, setSettings] = useState<Settings>(() => load(defaults));
-  const [shown, setShown] = useState<string | null>(null);
+  const [shown, setShown] = useState<string | null>(initialSection ?? null);
   const systemDark = useSystemDark();
   const dark = settings.mode === "dark" || (settings.mode === "system" && systemDark);
   const applied = useRef<string[]>([]);
@@ -318,6 +319,9 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
                 <Row title={t("settings.uiTextSize", "Interface text size")} hint={t("settings.uiTextSizeHint", "Text in navigation and controls.")}>
                   <Choice label={t("settings.uiTextSize", "Interface text size")} value={settings.uiSize} onChange={(uiSize) => update({ uiSize })}
                     options={([13, 15, 17] as const).map((value) => ({ value, label: String(value) }))} />
+                </Row>
+                <Row title={t("welcome.snowfall", "Snowfall")} hint={t("settings.snowfallHint", "Show snowfall on the welcome screen.")}>
+                  <Toggle label={t("welcome.snowfall", "Snowfall")} on={settings.welcomeSnow} onChange={(welcomeSnow) => update({ welcomeSnow })} />
                 </Row>
                 <Row title="Panel shadows" hint="Lift the panels off the canvas.">
                   <Toggle label="Panel shadows" on={settings.shadows} onChange={(shadows) => update({ shadows })} />

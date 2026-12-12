@@ -1,54 +1,149 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { NoteHost, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
+import { errorMessage, type NoteHost, type ObjectProperty, type ObjectReceipt, type ObjectType } from "./host";
+import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { createdSentence, objectErrorMessage, precheckObject, propertyValues, startingInputs, startingTypeName } from "./objects-model";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
 
-/** The sidebar's "New object" button; the arrow beside it lists the types. */
-export function NewObjectButton({ types, disabled, onPick }: {
-  types: ObjectType[]; disabled?: boolean; onPick: (type: string | null) => void;
+/** The V9 type picker, anchored to the New object button on every surface. */
+export function NewObjectButton({ types, plain, disabled, floating = false, onPick, onNote }: {
+  types: ObjectType[]; plain: boolean; disabled?: boolean; floating?: boolean;
+  onPick: (type: string) => void; onNote: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const id = useId();
+  const hasTypes = types.length > 0;
+  const label = hasTypes ? t("workspace.newObject", "New object") : t("note.new", "New note");
 
+  function close(restore = false) {
+    setOpen(false);
+    if (restore) trigger.current?.focus();
+  }
   useEffect(() => {
     if (!open) return;
+    menu.current?.querySelector<HTMLButtonElement>("button")?.focus();
     const outside = (event: globalThis.PointerEvent) => {
       if (!box.current?.contains(event.target as Node)) setOpen(false);
     };
-    const escape = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
     document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
+    return () => document.removeEventListener("pointerdown", outside);
   }, [open]);
 
   return (
-    <div className="new-object-row" ref={box}>
+    <div className={`new-object-row${floating ? " object-picker-floating" : ""}`} ref={box}>
       <div className="new-object-split">
-        <button type="button" className="new-obj" disabled={disabled} onClick={() => { setOpen(false); onPick(null); }}>
-          <Icon name="plus" /><span>New object</span>
+        <button type="button" className={floating ? "fab" : "new-obj"} disabled={disabled} aria-label={label}
+          aria-haspopup={hasTypes ? "menu" : undefined} aria-expanded={hasTypes ? open : undefined}
+          aria-controls={open ? id : undefined} onClick={(event) => {
+            trigger.current = event.currentTarget;
+            if (hasTypes) setOpen(!open);
+            else onNote();
+          }}>
+          <Icon name="plus" />{!floating && <span>{label}</span>}
         </button>
-        <button type="button" className="new-obj-arrow" disabled={disabled} aria-label="Choose an object type"
-          aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+        {hasTypes && !floating && <button type="button" className="new-obj-arrow" disabled={disabled}
+          aria-label={t("objects.chooseType", "Choose an object type")} aria-haspopup="menu" aria-expanded={open}
+          aria-controls={open ? id : undefined} onClick={(event) => { trigger.current = event.currentTarget; setOpen(!open); }}>
           <Icon name="chevron" className="down-icon" />
-        </button>
+        </button>}
       </div>
       {open && (
-        <div className="new-object-menu" role="menu" id={id} aria-label="Object types">
+        <div className="new-object-menu" role="menu" id={id} ref={menu} aria-label={t("objects.types", "Object types")}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { event.preventDefault(); close(true); return; }
+            if (event.key === "Tab") { close(true); return; }
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const items = Array.from(event.currentTarget.querySelectorAll("button"));
+            const index = items.indexOf(document.activeElement as HTMLButtonElement);
+            const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+              : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+            items[next]?.focus();
+          }}>
           {types.map((type) => (
-            <button key={type.name} type="button" role="menuitem" onClick={() => { setOpen(false); onPick(type.name); }}>
+            <button key={type.name} type="button" role="menuitem" tabIndex={-1} onClick={() => { close(true); onPick(type.name); }}>
               <Icon name={iconFor(type.icon)} /><span>{type.name}</span>
             </button>
           ))}
+          {plain && <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(true); onNote(); }}>
+            <Icon name="file" />{t("note.new", "New note")}
+          </button>}
         </div>
       )}
     </div>
+  );
+}
+
+export function NewNoteDialog({ host, onClose, onCreated }: {
+  host: NoteHost; onClose: () => void; onCreated: (path: string) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [title, setTitle] = useState("");
+  const [folder, setFolder] = useState("");
+  const [template, setTemplate] = useState("");
+  const [paths, setPaths] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    const trigger = document.activeElement;
+    dialog.current?.showModal();
+    let live = true;
+    host.listPaths().then((items) => { if (live) setPaths(items); }, () => {});
+    return () => { live = false; if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus(); };
+  }, [host]);
+  const directories = paths.flatMap((path) => {
+    const parts = path.split("/");
+    return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join("/"));
+  });
+  const folders = [...new Set(directories)].sort();
+  const label = t("note.new", "New note");
+  return (
+    <dialog ref={dialog} className="new-object" aria-label={label} onClose={onClose}
+      onCancel={(event) => { if (saving) event.preventDefault(); }}>
+      <form className="new-object-box" onSubmit={async (event) => {
+        event.preventDefault();
+        if (saving || !title.trim() || !host.createNote) return;
+        setSaving(true);
+        setError("");
+        try {
+          const { path } = await host.createNote({ title: title.trim(), folder, templatePath: template || undefined });
+          onCreated(path);
+        } catch (problem) {
+          setError(errorMessage(problem));
+          setSaving(false);
+        }
+      }}>
+        <h2>{label}</h2>
+        <label>{t("note.title", "Title")}
+          <input value={title} autoFocus required disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} />
+        </label>
+        <details>
+          <summary>{t("note.creationOptions", "Folder and template")}</summary>
+          <label>{t("note.folder", "Folder")}
+            <select value={folder} disabled={saving} onChange={(event) => setFolder(event.currentTarget.value)}>
+              <option value="">{t("note.vaultRoot", "Vault root")}</option>
+              {folders.map((path) => <option key={path}>{path}</option>)}
+            </select>
+          </label>
+          <label>{t("note.template", "Template")}
+            <select value={template} disabled={saving} onChange={(event) => setTemplate(event.currentTarget.value)}>
+              <option value="">{t("note.noTemplate", "None")}</option>
+              {paths.filter((path) => path.toLowerCase().endsWith(".md")).map((path) => <option key={path}>{path}</option>)}
+            </select>
+          </label>
+        </details>
+        {error && <p role="alert" className="notice">{error}</p>}
+        <div className="actions">
+          <button type="submit" disabled={saving || !title.trim()}>{t("note.create", "Create note")}</button>
+          <button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>{t("common.cancel", "Cancel")}</button>
+        </div>
+      </form>
+    </dialog>
   );
 }
 

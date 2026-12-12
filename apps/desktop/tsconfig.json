@@ -11,6 +11,7 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
+    "types": ["vite/client"],
     "paths": {
       "react": [
         "./node_modules/@types/react"

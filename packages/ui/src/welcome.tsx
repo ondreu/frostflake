@@ -1,5 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { errorMessage } from "./host";
+import { Icon, type IconName } from "./icons";
+import { t } from "./i18n";
+import { useSettings } from "./settings";
+import hexafold from "../../../assets/brand/frostflake.svg?raw";
 
 // The first screen when no vault is open: recent vaults, create a vault
 // (where, its name, and how notes are organized), or open a folder from
@@ -22,6 +26,7 @@ export type KnownVault = {
 
 export type Preset = "kepano" | "folders" | "para" | "johnny_decimal";
 export type PresetChoice = { preset: Preset; label: string; nesting: number; structure: number };
+export type VaultIntent = "create" | "join";
 export type ProfileChoice = { preset: Preset; nesting: number; structure: number };
 
 export interface VaultHost {
@@ -34,7 +39,7 @@ export interface VaultHost {
    */
   pickFolder?(title: string): Promise<string | null>;
   /** Creates a vault in `folder` (missing or empty; the name without a picker) and opens it. */
-  createVault(folder: string, name: string, profile: ProfileChoice): Promise<void>;
+  createVault(folder: string, name: string, profile: ProfileChoice, intent?: VaultIntent): Promise<void>;
   /** Opens a known vault, or any other folder read-only. */
   openFolder(location: string): Promise<void>;
   /** Removes a vault from the list; see `forgetDeletes`. */
@@ -63,9 +68,13 @@ function Slider({ label, value, max, names, onChange }: {
   );
 }
 
-function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: () => void; onDone: () => void }) {
+const createLabel = t("welcome.create", "Create a vault");
+const joinLabel = t("welcome.join", "Join a synced vault");
+
+function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; intent: VaultIntent; onCancel: () => void; onDone: () => void }) {
+  const joining = intent === "join";
   const [parent, setParent] = useState<string | null>(null);
-  const [name, setName] = useState("Notes");
+  const [name, setName] = useState(t("welcome.defaultName", "Notes"));
   const [choices, setChoices] = useState<{ presets: PresetChoice[]; max: number } | null>(null);
   const [profile, setProfile] = useState<ProfileChoice | null>(null);
   const [message, setMessage] = useState("");
@@ -74,8 +83,8 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
   useEffect(() => {
     void host.presets().then((loaded) => {
       setChoices(loaded);
-      const first = loaded.presets[0];
-      if (first) setProfile({ preset: first.preset, nesting: first.nesting, structure: first.structure });
+      const preset = loaded.presets.find((choice) => choice.preset === "folders") ?? loaded.presets[0];
+      if (preset) setProfile({ preset: preset.preset, nesting: Math.min(1, loaded.max), structure: Math.min(2, loaded.max) });
     }, (error) => setMessage(errorMessage(error)));
   }, [host]);
 
@@ -83,8 +92,12 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
   const folder = !picker ? (name.trim() || null) : parent && name.trim() ? host.join(parent, name.trim()) : null;
 
   async function choose() {
-    const picked = await picker?.("Where should the new vault go?");
-    if (picked) setParent(picked);
+    try {
+      const picked = await picker?.(t("welcome.chooseVaultLocation", "Where should the new vault go?"));
+      if (picked) setParent(picked);
+    } catch (error) {
+      setMessage(errorMessage(error));
+    }
   }
 
   async function submit(event: FormEvent) {
@@ -93,7 +106,7 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
     setWorking(true);
     setMessage("");
     try {
-      await host.createVault(folder, name.trim(), profile);
+      await host.createVault(folder, name.trim(), profile, intent);
       onDone();
     } catch (error) {
       setMessage(errorMessage(error));
@@ -103,10 +116,11 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
 
   return (
     <form className="welcome-card" onSubmit={(event) => void submit(event)} aria-labelledby="create-heading">
-      <h2 id="create-heading">Create a vault</h2>
+      <h2 id="create-heading">{joining ? joinLabel : createLabel}</h2>
+      {joining && <p className="instruction">{t("welcome.joinLocal", "Create a local copy for your notes, then pair it in Sync.")}</p>}
       <label>
         Name
-        <input value={name} onChange={(event) => setName(event.target.value)} required />
+        <input value={name} autoFocus onChange={(event) => setName(event.target.value)} required />
       </label>
       {picker ? (
         <div className="welcome-where">
@@ -119,8 +133,10 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
       ) : (
         <p className="instruction">The vault is kept in this app's private storage, on this device only until you set up sync.</p>
       )}
-      {choices && profile && (
-        <fieldset className="welcome-profile">
+      {choices && profile && !joining && (
+        <details className="welcome-options">
+          <summary>{t("welcome.customize", "Customize organization")}</summary>
+          <fieldset className="welcome-profile">
           <legend>How do you organize notes?</legend>
           <label>
             Start from
@@ -136,26 +152,49 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
           <Slider label="Structure" value={profile.structure} max={choices.max} names={STRUCTURE}
             onChange={(structure) => setProfile({ ...profile, structure })} />
           <p className="instruction">You can change this later in Settings. Changing it never moves your notes.</p>
-        </fieldset>
+          </fieldset>
+        </details>
       )}
+      {!joining && <p className="planned-feature">{t("welcome.starterNotesPlanned", "Starter notes and built-in templates · Planned")}</p>}
+      {!choices && !message && <p role="status">{t("welcome.loadingProfiles", "Loading vault profiles…")}</p>}
       {message && <p role="alert">{message}</p>}
       <div className="welcome-actions">
-        <button type="submit" disabled={!folder || !profile || working}>Create vault</button>
+        <button type="submit" disabled={!folder || !profile || working}>
+          {joining ? t("welcome.createLocalCopy", "Create local copy") : t("welcome.createSubmit", "Create vault")}
+        </button>
         <button type="button" className="ghost" onClick={onCancel} disabled={working}>Back</button>
       </div>
     </form>
   );
 }
 
-/** The welcome screen; `onOpened` runs once a vault is open. */
-export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => void }) {
+function WelcomeChoice({ icon, label, description, onClick, disabled }: {
+  icon: IconName; label: string; description: string; onClick?: () => void; disabled?: boolean;
+}) {
+  return <button type="button" className="welcome-choice" aria-label={label} disabled={disabled} onClick={onClick}>
+    <Icon name={icon} /><span><b>{label}</b><small>{description}</small></span><Icon name="chevron" />
+  </button>;
+}
+
+const snow = Array.from({ length: 48 }, (_, index) => ({
+  left: `${(index * 37 + 13) % 100}%`, top: `${(index * 61 + 17) % 100}%`,
+  animationDelay: `${-(index * 17 % 36)}s`, animationDuration: `${21 + index * 13 % 18}s`,
+  opacity: 0.045 + (index * 7 % 10) / 100,
+} satisfies CSSProperties));
+
+export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent?: VaultIntent) => void }) {
+  const { settings, update } = useSettings();
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [intent, setIntent] = useState<VaultIntent | null>(null);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
+  const [deleting, setDeleting] = useState<KnownVault | null>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const safeDelete = useRef<HTMLButtonElement>(null);
 
   const refresh = () => host.listVaults().then(setVaults, (error) => setMessage(errorMessage(error)));
   useEffect(() => { void refresh(); }, [host]);
+  useEffect(() => { if (deleting) safeDelete.current?.focus(); }, [deleting]);
 
   async function open(location: string) {
     setWorking(true);
@@ -169,12 +208,13 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
     }
   }
 
-  const picker = host.pickFolder?.bind(host);
-  const [deleting, setDeleting] = useState<KnownVault | null>(null);
-
   async function openOther() {
-    const picked = await picker?.("Open a folder of notes");
-    if (picked) await open(picked);
+    try {
+      const picked = await host.pickFolder?.(t("welcome.pickExisting", "Open a folder of notes"));
+      if (picked) await open(picked);
+    } catch (error) {
+      setMessage(errorMessage(error));
+    }
   }
 
   async function forget(vault: KnownVault) {
@@ -184,6 +224,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
       await host.forgetVault(vault.location);
       setDeleting(null);
       await refresh();
+      requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-vault, .welcome-choice")?.focus());
     } catch (error) {
       setMessage(errorMessage(error));
     } finally {
@@ -191,74 +232,68 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
     }
   }
 
+  function cancelDelete() {
+    setDeleting(null);
+    requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(`[data-forget="${deleting?.id}"]`)?.focus());
+  }
+
   return (
-    <main className="welcome">
-      <header className="welcome-head">
-        <h1>Frostflake</h1>
-        <p>Your notes, in plain files you own.</p>
-      </header>
-      {creating ? (
-        <CreateVault host={host} onCancel={() => setCreating(false)} onDone={onOpened} />
-      ) : (
-        <section className="welcome-card" aria-label="Vaults">
-          {vaults && vaults.length > 0 && (
-            <>
-              <h2>Recent vaults</h2>
+    <main className="welcome quiet-welcome" data-snow={settings.welcomeSnow}>
+      <div className="welcome-snow" aria-hidden="true">{snow.map((style, index) => <i key={index} style={style} />)}</div>
+      <div className="quiet-welcome-content" ref={content}>
+        <header className="welcome-head">
+          <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
+          <h1>{t("app.name", "Frostflake")}</h1>
+          <p>{t("welcome.slogan.first", "Preserve your thoughts.")}<br />{t("welcome.slogan.second", "Crystallize your knowledge.")}</p>
+        </header>
+        {intent ? <CreateVault host={host} intent={intent} onCancel={() => {
+          setIntent(null);
+          requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
+        }} onDone={() => onOpened(intent)} /> : <>
+          <div className="welcome-choices">
+            <WelcomeChoice icon="plus" label={createLabel} description={t("welcome.createDescription", "Start with a new Frostflake vault")}
+              disabled={working} onClick={() => setIntent("create")} />
+            <WelcomeChoice icon="folder" label={host.pickFolder ? t("welcome.openFolder", "Open a folder…") : t("welcome.externalPlanned", "Open a folder · Planned")}
+              description={host.pickFolder ? t("welcome.openDescription", "Open existing Markdown notes read-only")
+                : t("welcome.folderUnavailable", "Local folders are unavailable in this app")}
+              disabled={working || !host.pickFolder} onClick={() => void openOther()} />
+            <WelcomeChoice icon="sync" label={joinLabel} description={t("welcome.joinDescription", "Connect a copy of your synced vault")}
+              disabled={working} onClick={() => setIntent("join")} />
+          </div>
+          <section aria-label={t("welcome.vaults", "Vaults")} className="quiet-recent">
+            {!vaults && !message && <p role="status">{t("vault.loading", "Loading vaults…")}</p>}
+            {vaults && vaults.length > 0 && <>
+              <h2>{t("welcome.recentVaults", "Recent vaults")}</h2>
               <ul className="welcome-vaults">
                 {vaults.map((vault) => deleting?.id === vault.id ? (
-                  <li key={vault.id} className="welcome-confirm" role="group" aria-label={`Delete ${vault.name}`}>
-                    <span>Delete {vault.name} and all its notes from this app? This cannot be undone.</span>
-                    <button type="button" className="danger" disabled={working} onClick={() => void forget(vault)}>
-                      Delete
-                    </button>
-                    <button type="button" className="ghost" disabled={working} onClick={() => setDeleting(null)}>
-                      Keep
-                    </button>
+                  <li key={vault.id} className="welcome-confirm" role="group"
+                    aria-label={t("welcome.deleteNamed", "Delete {vault}", { vault: vault.name })}>
+                    <span>{t("welcome.deleteConsequence", "Delete {vault} and all its notes from this app? This cannot be undone.", { vault: vault.name })}</span>
+                    <button type="button" className="danger" disabled={working} onClick={() => void forget(vault)}>{t("welcome.delete", "Delete")}</button>
+                    <button type="button" className="ghost" disabled={working} ref={safeDelete} onClick={cancelDelete}>{t("welcome.keep", "Keep")}</button>
                   </li>
                 ) : (
                   <li key={vault.id}>
-                    <button type="button" className="welcome-vault" disabled={working}
-                      onClick={() => void open(vault.location)}>
-                      <span className="welcome-vault-name">
-                        {vault.name}
-                        {!vault.writable && <span className="welcome-badge">Read-only</span>}
-                      </span>
-                      {picker && <small>{vault.location}</small>}
+                    <button type="button" className="welcome-vault" disabled={working} onClick={() => void open(vault.location)}>
+                      <span className="welcome-vault-name">{vault.name}{!vault.writable && <span className="welcome-badge">{t("vault.readOnly", "Read-only")}</span>}</span>
+                      {host.pickFolder && <small>{vault.location}</small>}
                     </button>
-                    {host.forgetDeletes ? (
-                      <button type="button" className="ghost" aria-label={`Delete ${vault.name}`}
-                        title="Delete this vault and its notes from this browser" disabled={working}
-                        onClick={() => setDeleting(vault)}>
-                        Delete
-                      </button>
-                    ) : (
-                      <button type="button" className="ghost" aria-label={`Remove ${vault.name} from this list`}
-                        title="Remove from this list (the folder stays)" disabled={working}
-                        onClick={() => void forget(vault)}>
-                        Remove
-                      </button>
-                    )}
+                    {host.forgetDeletes ? <button type="button" className="ghost" data-forget={vault.id}
+                      aria-label={t("welcome.deleteNamed", "Delete {vault}", { vault: vault.name })} disabled={working}
+                      onClick={() => setDeleting(vault)}>{t("welcome.delete", "Delete")}</button>
+                      : <button type="button" className="ghost" aria-label={t("welcome.removeNamed", "Remove {vault} from this list", { vault: vault.name })}
+                        disabled={working} onClick={() => void forget(vault)}>{t("welcome.remove", "Remove")}</button>}
                   </li>
                 ))}
               </ul>
-            </>
-          )}
-          <div className="welcome-actions">
-            <button type="button" onClick={() => setCreating(true)} disabled={working}>Create a vault</button>
-            {picker && (
-              <button type="button" className="secondary" onClick={() => void openOther()} disabled={working}>
-                Open a folder…
-              </button>
-            )}
-          </div>
-          {picker && (
-            <p className="instruction">
-              A folder from another app, such as Obsidian, opens read-only, so the two apps never write the same notes.
-            </p>
-          )}
-          {message && <p role="alert">{message}</p>}
-        </section>
-      )}
+            </>}
+            {message && <p role="alert" className="notice">{message}</p>}
+          </section>
+          <footer>{t("welcome.footer", "Markdown · Private · Open source")}</footer>
+        </>}
+      </div>
+      <button type="button" className="secondary welcome-motion" aria-pressed={settings.welcomeSnow}
+        onClick={() => update({ welcomeSnow: !settings.welcomeSnow })}>{t("welcome.snowfall", "Snowfall")}</button>
     </main>
   );
 }

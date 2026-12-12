@@ -120,13 +120,14 @@ try {
   // 1. Create a vault: its name, where, and how notes are organized.
   let window = await launch(places);
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.button("Create a vault"));
+  await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
   const name = await window.css("form.welcome-card input:not([type])");
   await window.clear(name);
   await window.type(name, "Field notes");
   await window.click(await window.button("Choose a folder…"));
   const target = join(places, "Field notes");
   await window.until("return document.querySelector('.welcome-where code')?.textContent === arguments[0]", target);
+  await window.click(await window.css(".welcome-options summary"));
   await window.run(`const select = document.querySelector('.welcome-profile select');
     select.value = 'para'; select.dispatchEvent(new Event('change', { bubbles: true }));`);
   await window.until("return document.querySelector('.welcome-slider strong')?.textContent === 'A few folders'");
@@ -182,7 +183,7 @@ try {
   window = await launch(join(workspace));
   await window.until("return document.querySelector('.welcome-vaults')?.textContent.includes('Field notes')");
   await snap(window, "desktop-welcome");
-  await window.click(await window.button("Create a vault"));
+  await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
   const again = await window.css("form.welcome-card input:not([type])");
   await window.clear(again);
   await window.type(again, "Obsidian vault");
@@ -200,7 +201,7 @@ try {
   // 4. A folder from another app opens read-only and stays as it was.
   window = await launch(obsidian);
   await window.until("return document.querySelector('.welcome h1') !== null");
-  await window.click(await window.button("Open a folder…"));
+  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder…"]'));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Read-only'");
   await window.until("return document.querySelector('.brand small')?.textContent === 'Read-only'");
   assert.deepEqual(await files(obsidian), before);
@@ -244,15 +245,23 @@ try {
   assert.deepEqual(await files(obsidian), before, "read-only refusals must write nothing anywhere");
   assert.equal((await invoke("can_batch")).ok, false);
 
-  // Confirm editing through the command the UI will call.
-  const confirmed = await invoke("set_vault_writable", { writable: true });
-  assert.ok(confirmed.ok, `set_vault_writable must confirm: ${JSON.stringify(confirmed)}`);
+  // The confirmation is explicit. Cancelling leaves the vault read-only and byte-identical.
+  await window.click(await window.css(".side-foot button[aria-label='Settings']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.button("Allow editing"));
+  await window.until("return document.querySelector('dialog.vault-permission[open]') !== null");
+  await window.click(await window.find("xpath", "//dialog[contains(@class,'vault-permission')]//button[normalize-space()='Cancel']"));
+  await window.until("return document.querySelector('dialog.vault-permission') === null");
+  assert.equal((await invoke("can_write")).ok, false);
+  assert.deepEqual(await files(obsidian), before);
+  await window.click(await window.button("Allow editing"));
+  await window.click(await window.find("xpath", "//dialog[contains(@class,'vault-permission')]//button[normalize-space()='Allow editing']"));
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Local vault'");
+  const confirmed = await invoke("current_vault");
+  assert.ok(confirmed.ok, JSON.stringify(confirmed));
   assert.equal(confirmed.ok.writable, true);
   assert.equal(confirmed.ok.kind, "external");
-  // The page still shows the vault it loaded with; a reload picks up the
-  // confirmation, exactly as the UI will do after its button calls this.
-  await window.run("window.location.reload()");
-  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
+  assert.deepEqual(await files(obsidian), before, "allowing edits must not change existing files");
   assert.equal((await invoke("can_write")).ok, true);
   assert.equal((await invoke("can_batch")).ok, true);
   // The edit now works in place, in the vault's own structure.
@@ -279,7 +288,7 @@ try {
   // confirmation. Revoking makes it read-only again, byte for byte.
   window = await launch(obsidian);
   await window.until("return document.querySelector('.welcome h1') !== null");
-  await window.click(await window.button("Open a folder…"));
+  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder…"]'));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
   assert.equal((await invoke("can_write")).ok, true, "the confirmation must survive a restart");
   const revoked = await invoke("set_vault_writable", { writable: false });

@@ -353,3 +353,97 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .tag-row > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .tag-row > small { color: var(--color-text-secondary); }
 .tag-tree details[open] > summary > .icon { transform: rotate(90deg); }
+
+/* Quiet Crystal welcome. The official mark is embedded from the brand asset. */
+.quiet-welcome {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: clamp(24px, 5dvh, 60px) var(--space-4);
+  min-height: 100dvh;
+  overflow: clip;
+  background: var(--color-canvas);
+}
+.quiet-welcome-content { z-index: 1; width: min(100%, 410px); display: grid; gap: var(--space-4); }
+.quiet-welcome .welcome-head { display: grid; justify-items: center; gap: var(--space-3); }
+.quiet-welcome .welcome-head h1 { font-size: clamp(32px, 6vw, 46px); }
+.quiet-welcome .welcome-head p { margin: 0; font-size: var(--type-subheading); color: var(--color-text-secondary); }
+.welcome-mark svg { display: block; width: clamp(72px, 15dvh, 124px); height: auto; }
+.welcome-mark svg > g path { animation: welcome-facet 350ms backwards; animation-delay: calc(var(--facet, 0ms) + var(--blade, 0ms)); }
+.welcome-mark svg > g:nth-of-type(2) { --blade: 85ms; }
+.welcome-mark svg > g:nth-of-type(3) { --blade: 170ms; }
+.welcome-mark svg > g:nth-of-type(4) { --blade: 255ms; }
+.welcome-mark svg > g:nth-of-type(5) { --blade: 340ms; }
+.welcome-mark svg > g:nth-of-type(6) { --blade: 425ms; }
+.welcome-mark svg > g path:nth-of-type(2) { --facet: 100ms; }
+.welcome-mark svg > g path:nth-of-type(3) { --facet: 200ms; }
+@keyframes welcome-facet { from { opacity: 0; } }
+.welcome-snow { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.welcome-snow i {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--color-snow);
+  animation: welcome-drift linear infinite;
+}
+.welcome-snow i:nth-child(3n) { width: 5px; height: 5px; }
+.quiet-welcome[data-snow="false"] .welcome-snow { display: none; }
+@keyframes welcome-drift {
+  from { transform: translate(-12px, -100dvh); }
+  to { transform: translate(20px, 100dvh); }
+}
+.quiet-welcome .welcome-motion { position: relative; z-index: 1; font-size: var(--type-meta); }
+.quiet-welcome .welcome-motion[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.welcome-choices { display: grid; gap: var(--space-3); }
+.welcome-choices .welcome-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+  height: auto;
+  min-height: 58px;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--type-ui);
+  text-align: start;
+}
+.welcome-choice:hover:not(:disabled) { background: var(--color-surface-2); filter: none; }
+.welcome-choice span { display: grid; gap: var(--space-1); }
+.welcome-choice small, .quiet-welcome footer { color: var(--color-text-muted); font-weight: 400; }
+.welcome-choice > .icon:first-child { color: var(--color-accent-ink); width: var(--icon-action); height: var(--icon-action); }
+.welcome-choice > .icon:last-child { color: var(--color-text-muted); }
+.quiet-recent:empty { display: none; }
+.quiet-recent h2 { font-size: var(--type-ui); margin: 0 0 var(--space-3); }
+.quiet-recent .welcome-vault { min-width: 0; min-height: 44px; }
+.quiet-recent .welcome-vault-name { min-width: 0; overflow-wrap: anywhere; }
+.quiet-welcome footer { text-align: center; padding-bottom: var(--space-3); }
+.quiet-welcome .welcome-card { width: 100%; box-shadow: var(--elevation-panel); }
+.quiet-welcome .welcome-options summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
+.quiet-welcome .welcome-profile { min-width: 0; }
+@media (prefers-reduced-motion: reduce) { .welcome-snow { display: none; } }
+.vault-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.vault-conventions { margin-block-start: var(--space-4); }
+.vault-conventions dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); }
+.vault-conventions dd { margin: 0; overflow-wrap: anywhere; }
+.vault-permission {
+  width: min(420px, calc(100vw - 32px));
+  padding: var(--space-6);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--elevation-dialog);
+}
+.vault-permission h3 { margin: 0; }
+.new-object-split .new-obj:only-child { border-radius: var(--radius-pill); }
+.quick-actions .new-obj, .quick-actions .new-obj-arrow { background: var(--color-accent); color: var(--color-on-accent); }
+.new-object-menu { max-height: min(320px, 55dvh); overflow: auto; }
+.new-object-menu button:focus-visible { outline-offset: -2px; }
+.phone-shell .object-picker-floating { position: absolute; z-index: 45; right: 20px; bottom: calc(86px + env(safe-area-inset-bottom)); }
+.phone-shell .object-picker-floating .fab { position: static; }
+.phone-shell .object-picker-floating .new-object-menu { inset: auto 0 calc(100% + var(--space-3)) auto; width: min(240px, 85vw); }

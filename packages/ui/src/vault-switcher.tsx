@@ -2,11 +2,13 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "./icons";
 import { errorMessage } from "./host";
 import { t } from "./i18n";
+import { useSettings } from "./settings";
 import type { KnownVault, VaultHost } from "./welcome";
 
-export function VaultSwitcher({ name, kind, current, host, onOpened }: {
-  name: string; kind: string; current?: string; host?: VaultHost; onOpened?: () => void;
+export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEditing }: {
+  name: string; kind: string; current?: string; host?: VaultHost; onOpened?: () => void; canOfferEditing?: boolean;
 }) {
+  const { open: openSettings } = useSettings();
   const [open, setOpen] = useState(false);
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
   const [error, setError] = useState("");
@@ -65,6 +67,9 @@ export function VaultSwitcher({ name, kind, current, host, onOpened }: {
           aria-current={vault.location === current} onClick={() => void choose(vault.location)}><Icon name="folder" /><span>{vault.name}</span></button>)}
         {host.pickFolder && <button type="button" className="row" disabled={busy} onClick={() => void choose()}>
           <Icon name="plus" /><span>{t("vault.openAnother", "Open another vault…")}</span>
+        </button>}
+        {canOfferEditing && <button type="button" className="row" onClick={() => { setOpen(false); openSettings("vault"); }}>
+          <Icon name="gear" /><span>{t("vault.editingPermission", "Editing permission")}</span>
         </button>}
         {error && <p role="alert" className="notice">{error}</p>}
       </div>}

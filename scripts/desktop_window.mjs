@@ -968,6 +968,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // New object: from the sidebar button, with the type's properties.
   await objectsWindow.until("return document.querySelector('button.new-obj') !== null");
   await objectsWindow.click(await objectsWindow.css("button.new-obj"));
+  await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
   await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
   await setValue("dialog.new-object input[type=text]:not([placeholder='Ada Example'])", "Analytical Engines");
   await setValue("dialog.new-object input[type=date]", "2026-12-01");
@@ -986,6 +987,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.deepEqual(afterObject, objectsOriginal, "types, the object, and its base are the only changes");
   // A second one with the same title is refused in words; the explorer's Objects list opens the base.
   await objectsWindow.click(await objectsWindow.css("button.new-obj"));
+  await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
   await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
   await objectsWindow.until(`return /^A note with this name already exists/.test(

@@ -135,11 +135,12 @@ function VaultSettings({ vault, detail }: { vault: BrowserVault | null; detail: 
   );
 }
 
-function SyncSettingsView({ host, conflicts, open, busy, refreshFiles, statePrefix, syncStart }: {
+function SyncSettingsView({ host, conflicts, open, busy, refreshFiles, statePrefix, syncStart, joining }: {
   host: NoteHost; conflicts: ConflictStore; open: (path: string) => void; busy: boolean;
   refreshFiles: () => void;
   /** The sync state's name, before the server's vault ID. */
   statePrefix: string;
+  joining?: boolean;
   /** Starts (and reports a failure to start) the one sync session. */
   syncStart: SyncStarter<WebSync>;
 }) {
@@ -224,7 +225,7 @@ function SyncSettingsView({ host, conflicts, open, busy, refreshFiles, statePref
         <p className="sync-summary" role="status">Loading sync settings…</p>
       ) : (
         <>
-        <SyncSetup host={setupHost} onStarted={() => { void startSaved(); }} />
+        <SyncSetup host={setupHost} joining={joining} peerAvailable={false} onStarted={() => { void startSaved(); }} />
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
             <label key={field.name}>
@@ -276,6 +277,11 @@ async function start() {
   const core = await loadCore();
   const params = new URLSearchParams(location.search);
   const vaults = new VaultList(localStorage);
+  const joining = params.get("setup") === "join";
+  if (joining) {
+    params.delete("setup");
+    history.replaceState(history.state, "", `?${params}`);
+  }
   // `?store=` opens the spike's store, for the automated checks.
   const legacy = params.get("store");
   const vault = legacy === null ? vaults.touch(params.get("vault") ?? "") : null;
@@ -319,7 +325,7 @@ async function start() {
   });
   void syncStart.start();
   root.render(
-    <SyncedEditor host={host} subtitle={vaultName} vaultKey={vault?.id ?? `spike-${store.kind}`}
+    <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? `spike-${store.kind}`}
       vaultLocation={vault?.location} vaultSwitcher={vault ? webVaultHost(vaults, () => core.presets()) : undefined}
       sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
       status={(context) => (
@@ -331,7 +337,7 @@ async function start() {
           id: "sync", name: "Sync", icon: "sync",
           render: () => <SyncSettingsView host={host} conflicts={conflicts}
             open={(path) => void context.openPath(path)} busy={context.busy} refreshFiles={context.refreshFiles}
-            statePrefix={statePrefix} syncStart={syncStart} />,
+            statePrefix={statePrefix} syncStart={syncStart} joining={joining} />,
         },
       ]} />,
   );

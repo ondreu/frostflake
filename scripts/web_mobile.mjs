@@ -317,6 +317,7 @@ try {
   await home.locator('nav[aria-label="Files"] button[title="Archive"]').waitFor();
   await home.screenshot({ path: join(process.env.SHOTS ?? outDir, "objects-phone.png") });
   await home.getByRole("button", { name: "New object", exact: true }).click();
+  await home.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person", exact: true }).click();
   const sheet = home.getByRole("dialog", { name: "New object" });
   await sheet.getByLabel("Title", { exact: true }).fill("Grace Example");
   await sheet.getByLabel("company", { exact: true }).fill("Analytical Engines");
