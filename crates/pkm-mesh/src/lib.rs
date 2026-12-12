@@ -40,7 +40,8 @@ pub mod session;
 pub mod store;
 
 pub use membership::{
-    Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey, Roster,
+    Argon2Params, Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey,
+    Roster,
     RosterError, Signer,
 };
 

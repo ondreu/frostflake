@@ -1,5 +1,29 @@
 # Verification
 
+## CMR-04 passphrase and confirmed restore (December 12, 2026)
+
+Branch `iris/cmr04-restore` from `origin/iris/checkpoint-wiring` (`8ffc5e2`),
+because `origin/main` does not contain the checkpoint wiring yet.
+
+- RED: tests committed at `c21ac5eb5358a01207f18b3279ed288bb9865c97`,
+  GitHub Actions run 49029424417. The `check` job is red on that exact SHA:
+  the passphrase and restore tests call APIs that do not exist on the base.
+  The local heavy-job guard refused `cargo test` with exit 77, so GitHub CI
+  is the machine for this change.
+- The passphrase suite is `crates/pkm-mesh/tests/recovery_passphrase.rs`:
+  wrong passphrase refused, missing passphrase refused, correct passphrase
+  restores every derived key, no-passphrase kits unchanged, and documented
+  production Argon2id parameters (64 MiB, t=3, p=1).
+- The restore suite is in `crates/pkm-sync/src/engine.rs` (module `tests`):
+  a restored server is refused as `RestoreRequired` and writes nothing
+  (no pushed version, no decision recorded); after confirmation the pin is
+  re-based and the device's newer note is pushed back with local bytes
+  unchanged.
+- `scripts/docker_sync_server.py` now checks both halves of the Docker
+  backup/restore path: refusal with `checkpoint_replay`, then the explicit
+  `--confirm-restore true` round that sends the newer bytes back.
+- Final six-job gate on the exact final SHA: see the task report.
+
 ## V9 shell gate (December 12, 2026)
 
 GitHub Actions run 48906593678 passed check, web, desktop, docker, windows and supply-chain on `d5611f8be32db007eaccb2776345f4be9d0d9009`. The native run exercised citation search, batch and recovery access, and dropping a file into a second editor while preserving the original note. The latest shell rebase includes the mesh removal fix and requires a fresh exact-commit gate.

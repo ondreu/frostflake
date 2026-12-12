@@ -968,6 +968,19 @@ fn sync_status(session: tauri::State<'_, Session>) -> Option<SyncStatus> {
     session.get()?.sync().map(|sync| sync.status())
 }
 
+/// The user's explicit decision to continue after a restored sync server.
+#[tauri::command]
+fn sync_confirm_restore(
+    session: tauri::State<'_, Session>,
+    notice: pkm_sync::engine::RestoreNotice,
+) -> Result<(), String> {
+    let sync = session
+        .get()
+        .and_then(|open| open.sync())
+        .ok_or_else(|| "Sync is not running".to_owned())?;
+    sync.confirm_restore(&notice).map(|_| ()).map_err(|error| error.to_string())
+}
+
 /// The open vault, or `None` while the welcome screen shows.
 #[tauri::command]
 fn current_vault(session: tauri::State<'_, Session>) -> Option<VaultInfo> {
@@ -3257,6 +3270,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         resolve_link,
         query_base,
         sync_status,
+        sync_confirm_restore,
         mesh_devices,
         sync_conflicts,
         compare_conflict,

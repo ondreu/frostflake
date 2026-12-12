@@ -289,6 +289,12 @@ def compose_checks(client, root):
         assert refused.returncode != 0
         assert "checkpoint_replay" in refused.stdout, (refused.stdout, refused.stderr)
         assert (laptop / NOTE).read_bytes() == latest
+        # The same rollback is recoverable only by an explicit user decision:
+        # the confirmed round writes nothing to the note and sends its newer
+        # bytes back to the restored server.
+        confirmed = devices.sync("Laptop", extra=("--confirm-restore", "true"))
+        assert confirmed["pushed"] >= 1, confirmed
+        assert (laptop / NOTE).read_bytes() == latest
         return latency
     finally:
         docker(*compose, "down", "-v", env=env, check=False)

@@ -3858,9 +3858,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "argon2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c"
+dependencies = [
+ "base64ct",
+ "blake2",
+ "cpufeatures 0.3.1",
+]
+
+[[package]]
 name = "pkm-mesh"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "bip39",
  "ed25519-dalek 2.2.0",
  "getrandom 0.3.4",

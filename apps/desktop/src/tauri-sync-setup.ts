@@ -6,7 +6,7 @@ import type {
 /** Sync setup on the desktop: settings and device state in app config, the system's save dialog. */
 export const tauriSyncSetup: SyncSetupHost = {
   state: () => invoke<SetupState>("sync_setup_state"),
-  newKit: () => invoke<KitView>("mesh_new_kit"),
+  newKit: (passphrase = "") => invoke<KitView>("mesh_new_kit", { passphrase }),
   saveKit: () => invoke<boolean>("mesh_save_kit"),
   discardKit: () => invoke("mesh_discard_kit"),
   createGroup: (name, answers) => invoke("mesh_create_group", { name, answers }),
@@ -17,7 +17,7 @@ export const tauriSyncSetup: SyncSetupHost = {
   findDevices: () => invoke<string[]>("mesh_find_devices"),
   join: (address, code, name) => invoke("mesh_join", { address, code, name }),
   serverNeedsKit: () => invoke<boolean>("server_needs_kit"),
-  serverNewKit: () => invoke<KitView>("server_new_kit"),
+  serverNewKit: (passphrase = "") => invoke<KitView>("server_new_kit", { passphrase }),
   serverSetup: (address, setupCode, name, answers) => invoke("server_setup", { server: address, setupCode, name, answers }),
   serverJoin: (address, code, name) => invoke("server_join", { address, code, name }),
   serverConfigured: () => invoke<boolean>("server_is_configured"),
