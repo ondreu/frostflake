@@ -4,7 +4,6 @@ import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
-import { FullScreen } from "./fullscreen";
 import { MarkdownGrid } from "./markdown-grid";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -533,14 +532,13 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
   const cellOpen = useRef(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const [contextCell, setContextCell] = useState<{ row: number; column: number } | null>(null);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
     setCellState(next);
   };
 
   /** A table cell: shown formatted, edited in place on click, Enter, or F2. */
-  function tableCell(unit: Unit, row: number, column: number, cellData: Cell, width: number, align?: "center" | "right") {
+  function tableCell(unit: Unit, row: number, column: number, cellData: Cell, width: number, align?: "center" | "right", handle?: ReactNode) {
     const raw = text(cellData.start, cellData.end);
     const Tag = row === 0 ? "th" : "td";
     const editing = cell?.start === unit.start && cell.row === row && cell.column === column;
@@ -557,6 +555,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
       };
       return (
         <Tag key={column} style={{ textAlign: align }}>
+          {handle}
           <input className="cell-input" aria-label={name} autoFocus defaultValue={raw}
             onBlur={(event) => { if (cellOpen.current) next(event.currentTarget.value, 0); }}
             onKeyDown={(event) => {
@@ -572,22 +571,18 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
       <Tag key={column} style={{ textAlign: align }} data-cell={`${row}:${column}`}
         tabIndex={editableCell ? 0 : undefined} aria-label={editableCell ? `Edit ${name}` : undefined}
         onClick={editableCell ? (event) => {
-          if ((event.target as HTMLElement).closest("a, button")) return;
+          if ((event.target as HTMLElement).closest("a, button, summary, details")) return;
           event.stopPropagation();
           setCell({ start: unit.start, row, column, draft: raw });
         } : undefined}
         onKeyDown={editableCell ? (event) => {
-          if (onPlanEdit && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
-            event.preventDefault();
-            setContextCell({ row, column });
-            return;
-          }
           if (event.key !== "Enter" && event.key !== "F2") return;
           event.preventDefault();
           event.stopPropagation();
           setCell({ start: unit.start, row, column, draft: raw });
         } : undefined}
-        onContextMenu={editableCell && onPlanEdit ? (event) => { event.preventDefault(); setContextCell({ row, column }); } : undefined}>
+        >
+        {handle}
         <InlineView nodes={cellData.inline} ctx={ctx} />
       </Tag>
     );
@@ -598,71 +593,104 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   const align = unit.aligns.map((value) =>
     value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
   const bodyRows = rows.length - 1;
-  const tools = canWrite && onStructure ? (
-    <>
-      <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "addRow" })}>Add row</button>
-      <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "addColumn" })}>Add column</button>
-      {bodyRows > 0 && (
-        <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "removeRow", row: rows.length - 1 })}>
-          Remove row
+  /** Closes the small structure menu that a handle opened. */
+  function closeHandle(event: { currentTarget: HTMLElement }) {
+    event.currentTarget.closest("details")?.removeAttribute("open");
+  }
+  function structure(label: string, edit: TableEdit, disabled = false) {
+    return <button type="button" role="menuitem" disabled={disabled}
+      onClick={(event) => { onPlanEdit?.(unit, edit); closeHandle(event); }}>{label}</button>;
+  }
+  /** A handle on a column: drag to reorder, click for insert/remove. */
+  function columnHandle(column: number) {
+    return <details className="table-handle table-col-handle">
+      <summary draggable aria-label={t("grid.columnHandle", "Column {number}", { number: column + 1 })}
+        title={t("grid.columnHandle", "Column {number}", { number: column + 1 })}
+        onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("application/x-frostflake-table-column", String(column));
+        }}
+        onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-table-column")) event.preventDefault(); }}
+        onDrop={(event) => {
+          const from = Number(event.dataTransfer.getData("application/x-frostflake-table-column"));
+          if (!Number.isInteger(from)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (from !== column) onPlanEdit?.(unit, { op: "move_column", from, to: column });
+        }}>⋮</summary>
+      <div className="table-handle-menu" role="menu">
+        {structure(t("grid.insertColumnLeft", "Insert left"), { op: "insert_column", column })}
+        {structure(t("grid.insertColumnRight", "Insert right"), { op: "insert_column", column: column + 1 })}
+        {structure(t("grid.removeColumn", "Remove column"), { op: "delete_column", column }, head.length < 2)}
+      </div>
+    </details>;
+  }
+  /** A handle on a body row: drag to reorder, click for insert/remove. */
+  function rowHandle(row: number) {
+    return <details className="table-handle table-row-handle">
+      <summary draggable aria-label={t("grid.rowHandle", "Row {number}", { number: row })}
+        title={t("grid.rowHandle", "Row {number}", { number: row })}
+        onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("application/x-frostflake-table-row", String(row));
+        }}
+        onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-table-row")) event.preventDefault(); }}
+        onDrop={(event) => {
+          const from = Number(event.dataTransfer.getData("application/x-frostflake-table-row"));
+          if (!Number.isInteger(from)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (from !== row) onPlanEdit?.(unit, { op: "move_row", from, to: row });
+        }}>⋮</summary>
+      <div className="table-handle-menu" role="menu">
+        {structure(t("grid.rowAbove", "Insert row above"), { op: "insert_row", row: Math.max(1, row) })}
+        {structure(t("grid.rowBelow", "Insert row below"), { op: "insert_row", row: row + 1 })}
+        {structure(t("grid.removeRow", "Remove row"), { op: "delete_row", row })}
+      </div>
+    </details>;
+  }
+  const withHandles = canWrite && !!onPlanEdit;
+  const grid = <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
+    markdown={text(unit.start, unit.end)} canWrite={canWrite}
+    render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
+    edit={({ row, column }, value) => {
+      if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });
+      else void onCellEdit(unit, row, column, value);
+    }}
+    plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
+    recalculate={onRecalculate && (() => onRecalculate(unit))} undo={onUndo} redo={onRedo}
+    exportXlsx={ctx.host.exportXlsx && ((name, rowsXlsx) => ctx.host.exportXlsx!(name, rowsXlsx))} />;
+  if (fullscreen) {
+    return <section className="inline-grid-view" aria-label={t("grid.table", "Table")}>
+      <header className="inline-grid-head">
+        <h2>{t("grid.table", "Table")}</h2>
+        <button type="button" className="secondary" onClick={() => setFullscreen(false)}>
+          <Icon name="x" />{t("grid.exit", "Exit grid")}
         </button>
-      )}
-      {head.length > 1 && (
-        <button type="button" className="secondary"
-          onClick={() => onStructure(unit, { kind: "removeColumn", column: head.length - 1 })}>
-          Remove column
-        </button>
-      )}
-    </>
-  ) : undefined;
+      </header>
+      {grid}
+    </section>;
+  }
   return (
     <div className="note-table">
-      <div className="table-tools">
-        {tools}
-        <button type="button" className="icobtn" aria-label={t("grid.fullScreen", "Full screen")} title={t("grid.fullScreen", "Full screen")}
-          onClick={() => setFullscreen(true)}><Icon name="table" /></button>
-      </div>
-      {canWrite && onPlanEdit && contextCell && <div className="table-context-actions" role="group" aria-label={t("grid.actions", "Cell actions")}>
-        <button type="button" className="secondary" autoFocus onClick={() => {
-          onPlanEdit(unit, { op: "insert_row", row: Math.max(1, contextCell.row) }); setContextCell(null);
-        }}>{t("grid.rowAbove", "Insert row above")}</button>
-        <button type="button" className="secondary" onClick={() => {
-          onPlanEdit(unit, { op: "insert_row", row: contextCell.row + 1 }); setContextCell(null);
-        }}>{t("grid.rowBelow", "Insert row below")}</button>
-        {([["left", 0], ["right", 1]] as const).map(([side, shift]) => <button key={side} type="button" className="secondary"
-          onClick={() => { onPlanEdit(unit, { op: "insert_column", column: contextCell.column + shift }); setContextCell(null); }}>
-          {side === "left" ? t("grid.columnLeft", "Insert column left") : t("grid.columnRight", "Insert column right")}
-        </button>)}
-        <button type="button" className="secondary" disabled={contextCell.row === 0} onClick={() => {
-          onPlanEdit(unit, { op: "delete_row", row: contextCell.row }); setContextCell(null);
-        }}>{t("grid.removeRow", "Remove row")}</button>
-        <button type="button" className="secondary" disabled={head.length < 2} onClick={() => {
-          onPlanEdit(unit, { op: "delete_column", column: contextCell.column }); setContextCell(null);
-        }}>{t("grid.removeColumn", "Remove column")}</button>
-        <button type="button" className="secondary" onClick={() => setContextCell(null)}>{t("common.cancel", "Cancel")}</button>
-      </div>}
+      {canWrite && <button type="button" className="table-grid-open" aria-label={t("grid.fullScreen", "Full screen")}
+        title={t("grid.fullScreen", "Full screen")} onClick={() => setFullscreen(true)}><Icon name="table" /></button>}
       <div className="u-table">
         <table>
-          <thead><tr>{head.map((cell, i) => tableCell(unit, 0, i, cell, head.length, align[i]))}</tr></thead>
+          <thead><tr>
+            {withHandles && <th className="table-corner" aria-hidden="true" />}
+            {head.map((cell, i) => tableCell(unit, 0, i, cell, head.length, align[i], withHandles ? columnHandle(i) : undefined))}
+          </tr></thead>
           <tbody>
             {rows.slice(1).map((row, r) => (
-              <tr key={r}>{row.map((cell, i) => tableCell(unit, r + 1, i, cell, head.length, align[i]))}</tr>
+              <tr key={r}>
+                {withHandles && <th className="table-row-head">{rowHandle(r + 1)}</th>}
+                {row.map((cell, i) => tableCell(unit, r + 1, i, cell, head.length, align[i]))}
+              </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
-        <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
-          markdown={text(unit.start, unit.end)} canWrite={canWrite}
-          render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
-          edit={({ row, column }, value) => {
-            if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });
-            else void onCellEdit(unit, row, column, value);
-          }}
-          plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
-          recalculate={onRecalculate && (() => onRecalculate(unit))} undo={onUndo} redo={onRedo}
-          exportXlsx={ctx.host.exportXlsx && ((name, rows) => ctx.host.exportXlsx!(name, rows))} />
-      </FullScreen>}
     </div>
   );
 }
