@@ -925,9 +925,7 @@ impl Replica {
             let creates: Vec<VersionId> = self.by_path[group]
                 .iter()
                 .copied()
-                .filter(|id| {
-                    self.versions[id].content.as_deref() == Some(base_bytes.as_slice())
-                })
+                .filter(|id| self.versions[id].content.as_deref() == Some(base_bytes.as_slice()))
                 .collect();
             let pool: Vec<VersionId> = if creates.is_empty() {
                 self.heads(group)
@@ -1051,12 +1049,10 @@ impl Replica {
             let theirs = std::str::from_utf8(side).ok()?;
             merged = Some(match merged {
                 None => theirs.to_owned(),
-                Some(ours) => {
-                    match pkm_core::merge::merge3(base, &ours, theirs) {
-                        pkm_core::merge::Merge::Clean(text) => text,
-                        pkm_core::merge::Merge::Conflict => return None,
-                    }
-                }
+                Some(ours) => match pkm_core::merge::merge3(base, &ours, theirs) {
+                    pkm_core::merge::Merge::Clean(text) => text,
+                    pkm_core::merge::Merge::Conflict => return None,
+                },
             });
         }
         Some(Some(merged?.into_bytes()))

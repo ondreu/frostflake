@@ -1223,13 +1223,9 @@ fn rename_plus_edit_on_the_renaming_device_still_lands_at_the_new_name() {
     alpha.replica.put("Plan.md", "first\nsecond\n");
     settle(&[&alpha, &beta]);
 
-    beta.replica.put("Plan.md", "first, edited on Beta\nsecond\n");
-    let bytes = alpha
-        .replica
-        .files
-        .borrow_mut()
-        .remove("Plan.md")
-        .unwrap();
+    beta.replica
+        .put("Plan.md", "first, edited on Beta\nsecond\n");
+    let bytes = alpha.replica.files.borrow_mut().remove("Plan.md").unwrap();
     alpha.replica.files.borrow_mut().insert(
         "Archive/Plan.md".into(),
         "first\nsecond, edited on Alpha\n".as_bytes().to_vec(),
@@ -1252,7 +1248,12 @@ fn rename_plus_edit_on_the_renaming_device_still_lands_at_the_new_name() {
             "{}",
             device.name
         );
-        assert!(device.pending().is_empty(), "{}: {:?}", device.name, device.pending());
+        assert!(
+            device.pending().is_empty(),
+            "{}: {:?}",
+            device.name,
+            device.pending()
+        );
     }
 }
 
@@ -1265,17 +1266,8 @@ fn rename_vs_rename_with_equal_device_names_still_converges() {
     one.replica.put("Plan.md", "v0\n");
     settle(&[&one, &two]);
     for (device, to) in [(&one, "Bname/Plan.md"), (&two, "Aname/Plan.md")] {
-        let bytes = device
-            .replica
-            .files
-            .borrow_mut()
-            .remove("Plan.md")
-            .unwrap();
-        device
-            .replica
-            .files
-            .borrow_mut()
-            .insert(to.into(), bytes);
+        let bytes = device.replica.files.borrow_mut().remove("Plan.md").unwrap();
+        device.replica.files.borrow_mut().insert(to.into(), bytes);
     }
     two.sync();
     one.sync();

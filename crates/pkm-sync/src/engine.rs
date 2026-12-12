@@ -1090,7 +1090,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         match candidates.as_slice() {
                             [only] => {
                                 let candidate = self.replica.read(only).await.ok();
-                                let base = self.store.load_base(&file.revision).await.ok().flatten();
+                                let base =
+                                    self.store.load_base(&file.revision).await.ok().flatten();
                                 let clean = match (&candidate, &base) {
                                     (Some(bytes), Some(base_bytes)) => {
                                         let binary = pkm_core::is_binary_content(only, bytes)
@@ -1109,11 +1110,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                                     }
                                     _ => false,
                                 };
-                                if clean {
-                                    Some((*only).clone())
-                                } else {
-                                    None
-                                }
+                                if clean { Some((*only).clone()) } else { None }
                             }
                             _ => None,
                         }
