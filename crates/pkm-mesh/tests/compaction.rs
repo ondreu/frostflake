@@ -95,9 +95,6 @@ fn a_device_offline_across_a_compaction_still_converges() {
     // And it keeps converging afterwards.
     write(&mut a, "note.md", "a final\n");
     a.compact(0).expect("compact a again");
-    {
-        let snap = a.replica.snapshot_for(&b.replica.frontier());
-    }
     connect(&mut a, &mut b, None).expect("second converge");
     assert_eq!(a.replica.view(), b.replica.view());
     assert_eq!(
