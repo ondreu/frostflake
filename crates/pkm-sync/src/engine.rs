@@ -524,18 +524,14 @@ pub struct Engine<'a, T, R, S> {
 
 /// A signed-history refusal becomes a typed restore decision once we can
 /// name both sides. Every other trust failure stays as it was.
-fn restore_error(error: SyncError, pin: Option<&Checkpoint>, served: &[Checkpoint]) -> SyncError {
+fn restore_error(error: SyncError, pin: Option<&Checkpoint>, new_sequence: u64) -> SyncError {
     if let SyncError::Untrusted(code) = &error
         && matches!(code.as_str(), "checkpoint_replay" | "history_rollback")
     {
         return SyncError::RestoreRequired(RestoreNotice {
             code: code.clone(),
             old_sequence: pin.map_or(0, |checkpoint| checkpoint.sequence),
-            new_sequence: served
-                .iter()
-                .map(|checkpoint| checkpoint.sequence)
-                .max()
-                .unwrap_or(0),
+            new_sequence,
         });
     }
     error
@@ -771,10 +767,15 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         };
         let pin = state.history_checkpoint.clone();
         if let Err(error) = guard.check_served(self.vault, pin.as_ref(), &served) {
-            return Err(restore_error(error, pin.as_ref(), &served));
+            let offered = served
+                .iter()
+                .map(|checkpoint| checkpoint.sequence)
+                .max()
+                .unwrap_or(0);
+            return Err(restore_error(error, pin.as_ref(), offered));
         }
         if let Err(error) = guard.check_listing(self.vault, &listing, &served, pin.as_ref()) {
-            return Err(restore_error(error, pin.as_ref(), &served));
+            return Err(restore_error(error, pin.as_ref(), listing.sequence));
         }
         for checkpoint in served {
             if state
@@ -846,11 +847,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // rollback even when the heads look current; refuse it
                 // before a single byte is written to the replica.
                 if !fresh && !page.rewound && sequenced.seq <= state.applied {
-                    let served = self.transport.checkpoints().await?;
                     return Err(restore_error(
                         SyncError::Untrusted("history_rollback".into()),
                         state.history_checkpoint.as_ref(),
-                        &served,
+                        page.sequence,
                     ));
                 }
                 self.apply(state, sequenced, report, &mut local, rules)
