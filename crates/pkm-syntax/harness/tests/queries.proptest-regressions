@@ -1,0 +1,4 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+cc e1ac0ccf749128127cc68e66a32110b4b425d43b93719cdd4aac606da941d09b # shrinks to source = "<aA:>"
