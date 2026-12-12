@@ -1,7 +1,9 @@
 # One-click MCP connection for Frostflake
 
-Status: design proposal, docs only — no code in this change.
-Date: 2026-12-12. Branch: `iris/mcp-connect-design`.
+Status: design — decisions of 2026-12-12 incorporated (§11); docs
+only — no code in this change.
+Date: 2026-12-12 (decisions: user + coding session). Branch:
+`iris/mcp-connect-design`.
 Scope: how a user connects Frostflake to Claude and similar AI clients
 in one click, locally and from cloud clients (claude.ai, ChatGPT),
 without giving up the product promise: Frostflake is local-first and
@@ -15,24 +17,28 @@ this repo (`docs/mcp-http.md`, `crates/pkm-mcp/`).
 
 Ship two paths behind one settings screen, "AI access":
 
-1. **Local clients (ship first).** A button in Frostflake settings
+1. **Local clients (ship first).** One click in Frostflake settings
    installs/registers the local `pkm-mcp` server for clients running
    on the same machine: a downloadable `.mcpb` desktop-extension
-   bundle for Claude Desktop (double-click install), and
-   preview-and-confirm writes to the well-known config files of
-   Claude Code, Cursor and generic MCP clients. Read-only by default,
+   bundle for Claude Desktop (double-click install), and one-click
+   writes (with preview and backup) to the well-known config files
+   of Claude Code, Cursor and generic MCP clients; a copyable
+   snippet remains for advanced users. Read-only by default,
    folder-scoped, revocable from Frostflake.
 2. **Cloud clients (after the relay).** claude.ai and ChatGPT cannot
    reach a local process; they need a public HTTPS MCP URL. The MCP
    endpoint — and its OAuth authorization server — run **on the
-   user's device** and are reached through the planned relay
-   (`relay.frostflake.dev`) as **TLS pass-through**: TLS terminates
-   on the device, so the relay forwards encrypted bytes only and
-   never sees tool calls or note content. Consent is shown in
-   Frostflake with plain-language scopes (read by default, folders,
-   write only with preview). When the device is offline the
+   user's device** and are reached **automatically** through the
+   planned relay (`relay.frostflake.dev`, no relay setup for the
+   user) as **TLS pass-through**: TLS terminates on the device under
+   its own certificate, so the relay forwards encrypted bytes only
+   and never sees tool calls or note content. Consent is served by
+   the device AS in the cloud MVP (§7.1) with plain-language scopes
+   (read by default, folders, write with step-up consent and the
+   server-enforced batch preview). When the device is offline the
    connector simply fails to connect; nothing is queued and no
-   plaintext is cached anywhere else.
+   plaintext is cached anywhere else. Connector name:
+   "Frostflake – <device name>".
 
 A hosted "AI gateway" at frostflake.dev that terminates TLS and
 proxies tool calls would see everything the agent fetches. That is
@@ -55,9 +61,12 @@ Non-goals (this design):
 
 - No hosted plaintext MCP server at frostflake.dev.
 - No changes to sync/E2E cryptography; the relay and the later
-  hosted sync server keep storing ciphertext only.
-- No directory/marketplace submission work in phase 1 (noted as an
-  open question).
+  hosted sync server keep storing ciphertext only. (One explicit
+  exception profiled in §6.6: an *opt-in* agent node on a
+  user-controlled sync server — never the default, never silent.)
+- No hosted authorization server in v1 (§11 decision 1): the AS
+  runs on the user's device. Directory/marketplace listings are
+  phase 3 (decision 9).
 
 Anti-goal: a connection flow that silently grants broad access, or
 UI copy that implies "your notes never leave your device" while the
@@ -103,8 +112,8 @@ permissions/configuration [^3]. Desktop Extensions work only inside
 the Claude Desktop app (macOS/Windows) [^4]. Note: directory
 listings for standalone extensions are deprecated — the directory no
 longer accepts `.mcpb` submissions; distribution through the
-directory now means including the server in a plugin [^1]. (Verified
-again as an open question in §11.)
+directory now means including the server in a plugin [^1]. (Directory
+submission is phase 3, decision 9.)
 
 Claude Code registers servers with `claude mcp add`, writing to
 `~/.claude.json` (local scope = this project+user, default; user
@@ -243,10 +252,12 @@ Constraints to respect:
 
 ### 5.2 Claude Code, Cursor, generic clients: config registration
 
-For each known client Frostflake shows a preview diff of the exact
-JSON it will write, then on confirm: backup (`<file>.bak.<timestamp>`,
-in the same config dir), atomic write, and a Disconnect that removes
-only our entry. Targets:
+For each known client Frostflake shows a preview of the exact JSON
+it will write; one click (decision 5 — the point is one click) then:
+backup (`<file>.bak.<timestamp>`, in the same config dir), atomic
+write, and a Disconnect that removes only our entry. A copyable
+snippet of the same entry stays available for advanced users who
+would rather paste it themselves. Targets:
 
 - Claude Code — prefer `claude mcp add --scope user` when the CLI is
   present (it owns `~/.claude.json` semantics [^5][^6]); fall back to
@@ -301,14 +312,17 @@ claude.ai / ChatGPT ──HTTPS──▶ relay.frostflake.dev (SNI route, bytes 
                          (TLS terminates here; plaintext exists here only)
 ```
 
-- The device holds a public hostname under the relay
-  (`<random-or-chosen-handle>.relay.frostflake.dev`) and a TLS
-  certificate for it requested by the device (ACME DNS-01 via a
-  narrowly-scoped relay DNS token, or an operator-issued cert whose
-  key never leaves the device). The relay routes by SNI/Host and
-  forwards the raw TLS stream over the device's always-on tunnel
-  connection. It learns: handle, timing, byte counts, SNI. It does
-  **not** learn: tool names, queries, note content, tokens.
+- The device holds a public hostname under the relay —
+  `https://<random-unguessable-handle>.relay.frostflake.dev/mcp`
+  (decision 2: random per-device handle, never user-chosen) — and a
+  TLS certificate for it whose private key exists only on the
+  device (§6.7). The relay routes by SNI/Host and forwards the raw
+  TLS stream over the device's always-on tunnel connection. It
+  learns: handle, IPs, timing, byte counts, SNI. (**Decision:** the
+  relay is used *automatically* for cloud clients — no relay setup
+  step for the user — as long as load is small; §6.7 shows it is,
+  and §6.7 also lists the abuse limits and when "small load" would
+  stop being true.)
 - `pkm-mcp` HTTP mode (§3) gains the resource-server role: verify
   OAuth access tokens (signature via AS JWKS, `aud` = the device's
   `/mcp` URL per RFC 8707 [^16], `exp`, scopes) *in addition to* the
@@ -325,10 +339,9 @@ claude.ai / ChatGPT ──HTTPS──▶ relay.frostflake.dev (SNI route, bytes 
 
 Feasibility notes / risks (honest):
 
-- Per-device hostname + cert issuance is the main new machinery.
-  It is also what makes the relay a dumb pipe: no `*.relay`
-  wildcard cert on the server (that would force TLS termination at
-  the relay). Wildcard convenience is the enemy here; see §6.4.
+- Per-device hostname + cert issuance is the main new machinery —
+  solved in §6.7, modelled on Home Assistant Cloud [^30] and
+  Tailscale Funnel [^31].
 - Clients fetch CIMD documents from the *client's* HTTPS URL
   [^18] — no relay involvement needed for registration metadata.
 - DCR on a public endpoint invites junk registrations; mitigated
@@ -340,7 +353,7 @@ Feasibility notes / risks (honest):
   of tool calls (that would park plaintext-adjacent requests on a
   server we don't control).
 
-### 6.3 Alternative: authorization server at frostflake.dev
+### 6.3 Alternative considered: authorization server at frostflake.dev — rejected (decision 1)
 
 A central AS (stable issuer `https://frostflake.dev`, hosted consent
 pages, hosted DCR/CIMD allowlists) with the MCP resource still on
@@ -351,11 +364,13 @@ client-compat bugs; but it creates a Frostflake account dependency,
 concentrates metadata (who connected which AI client, when, with
 what scopes — visible to the operator), breaks the self-hosted/
 offline story unless the device can delegate issuance, and puts
-consent phishing surface on our web domain. **Rejected as default.**
-It remains a possible later opt-in ("managed sign-in") once the
-device-AS flow proves itself; nothing in §6.2 precludes it.
+consent phishing surface on our web domain. **Rejected (decision 1:
+the AS runs on the device, default and only for now).** Nothing here
+precludes revisiting it later with real usage data; revocation lists
+and client metadata would then be re-homed deliberately, not by
+drift.
 
-### 6.4 Alternative: hosted "AI gateway" — sees plaintext, say so plainly
+### 6.4 Alternative considered: hosted "AI gateway" — sees plaintext, rejected
 
 A frostflake.dev gateway that terminates TLS, calls the device (or
 a synced copy), and speaks MCP to claude.ai/ChatGPT would read
@@ -363,11 +378,11 @@ every tool call and every result — i.e. note plaintext — in transit
 on our servers. That contradicts the E2E promise ("servers store
 ciphertext only"; here it would *process* plaintext). It is also a
 regulatory/liability magnet disproportionate to the convenience.
-**Not recommended; do not build in v1.** If ever revisited, it must
-be a separate explicit opt-in with copy that says, in so many words:
-"With gateway mode, Frostflake servers can read the notes your AI
-reads." (See §8 for the honest-copy pattern.) We record it here so
-the rejection is a decision, not an oversight.
+**Not built.** If ever revisited, it must be a separate explicit
+opt-in with copy that says, in so many words: "With gateway mode,
+Frostflake servers can read the notes your AI reads." (See §8 for
+the honest-copy pattern.) It is recorded here so the rejection is a
+decision, not an oversight.
 
 ### 6.5 Self-hosted variant (advanced users, same flow)
 
@@ -379,6 +394,125 @@ issuer URL, or the user plugs their own IdP (device validates via
 its JWKS [^14]). Frostflake settings offer "Use my own URL" with the
 same consent/scopes machinery. This is the escape hatch that keeps
 the default simple without locking anyone in.
+
+### 6.6 Agents and chats: dedicated chat tools, optional agent node
+
+**Chats live in `.frostflake/chats/`** (device-local chat store) and
+are exposed to agents through dedicated MCP chat tools —
+`list_chats`, `read_chat`, `append_chat_reply` — never by listing
+the dot-folder. Reason: MCP clients commonly refuse or skip
+dot-folders when browsing a vault path, so a note-style tool over
+`.frostflake/chats/` would be invisible to exactly the clients the
+user connects. Dedicated tools keep chats out of the note tool
+surface while staying inside the same scope/audit model:
+`list/read` ride on `mcp:read`; `append_chat_reply` on `mcp:write`
+with the server's audit entry (appending a reply is a write to a
+chat transcript, not a silent note edit, and is logged as such).
+
+**Optional agent node on the sync server.** The sync-server binary
+can optionally act as an agent node: an opt-in step in its setup
+script, off by default, which states clearly before enabling —
+what it is (a machine that can read decrypted vault content to
+answer agents), why (so cloud clients can reach notes even when
+the user's laptop is asleep; the device-AS design of §6.2/§7 still
+governs *who may ask*, with grants replicated as ciphertext +
+policy), and what it does (holds plaintext in memory/disk on that
+one machine, serves `pkm-mcp` tools to authorized grantees only).
+On that machine the E2E boundary moves: the operator of the node
+can read the vault. This is the self-hosted analogue of §6.4 and
+inherits its warning copy, in the setup script itself, before any
+flag is written. The hosted/default sync server never does this.
+
+### 6.7 The public relay in automatic mode: certificates, cost, abuse limits
+
+**Decision:** the public relay is used **automatically** for cloud
+clients — enabling cloud connection in Frostflake settings needs no
+relay setup, no account (decision 3: anonymous pairing via a
+one-time code) — *as long as load is small*. This section shows the
+load is small, how the device gets its certificate, what the relay
+still sees, and the limits that keep it that way.
+
+**How the device gets its certificate (ACME DNS-01, relay answers
+the challenge).** Frostflake's DNS for `*.relay.frostflake.dev`
+points at the relay. When a device enrolls (anonymous one-time
+pairing code, decision 3), the relay allocates it a random
+unguessable handle (decision 2) and a device keypair on the device.
+The device generates its own key and requests a Let's Encrypt
+certificate for `<handle>.relay.frostflake.dev` via ACME DNS-01:
+the device proves control of the name by a TXT record that the
+frostflake.dev DNS server publishes on the device's behalf
+(authorised by the pairing, scoped to that one name, short-lived).
+The private key never leaves the device. The relay's frontends read
+the SNI hostname from the TLS ClientHello and proxy the encrypted
+TCP stream to the enrolled device over its outbound tunnel; TLS
+terminates on the device. This is exactly the proven shape of two
+shipping systems:
+
+- **Home Assistant Cloud (Nabu Casa):** the local instance connects
+  to Nabu Casa's proxy servers, which "operate at the TCP level,
+  forwarding all encrypted data"; routing is "handled … by the
+  Server Name Indication (SNI) extension during the TLS handshake";
+  the local instance then decrypts with its Let's Encrypt
+  certificate (provided when remote access is enabled) [^30][^32].
+- **Tailscale Funnel:** frontends "look at the SNI name in the TLS
+  ClientHello, and then proxy those encrypted TCP connections to
+  your Tailscale node"; "Tailscale Funnel is not doing any TLS
+  termination"; the certificate and key live on the node, generated
+  and stored locally [^31], provisioned via ACME DNS-01 where
+  Tailscale's control server creates the TXT record for `ts.net`
+  [^33]. Tailscale states it never sees decrypted packets and that
+  the node does TLS termination with automatically provisioned
+  certificates [^31][^34].
+
+No wildcard certificate exists on the relay; that is what keeps it a
+dumb pipe.
+
+**What the relay still sees.** Plainly: the SNI hostname (the random
+handle — not secret, but linkable to the user by the operator and
+by anyone who later learns the URL), source/destination IPs,
+connection timing, and byte counts. It does **not** see: tool
+names, prompts, note content, OAuth tokens, or the consent
+decisions (those flow inside the device's TLS). Cloud clients
+(Anthropic/OpenAI) necessarily see the tool results they request —
+§8 copy covers that; the relay adds no reader.
+
+**Abuse limits (so automatic stays cheap and safe).**
+
+- Only enrolled handles route: unknown SNI → connection refused.
+  No open proxy, no DNS wildcard answer for unregistered names.
+- One handle per pairing; pairing rate-limited per source IP;
+  handles revocable instantly (disable cloud access → relay drops
+  the route).
+- Per-handle bandwidth/concurrency caps shaped for MCP text (§
+  estimates below are ~100× under them); bursts beyond cap get
+  throttled/refused, never billed silently to us.
+- "Automatic as long as load is small" exit criteria: if measured
+  relay egress approaches the sync server's, or abuse forces
+  per-user quotas/accounts, cloud-via-relay stops being silent and
+  becomes an explicit, metered feature (decision revisited, copy in
+  settings updated). No silent downgrade.
+
+**Traffic estimate — MCP text is tiny next to sync.** Assumptions
+(documented, deliberately ungenerous): an MCP session ≈ 20 tool
+calls; request ≈ 1 KB, response ≈ 5 KB (search hits or one note
+read) → ~120 KB/session. An active cloud user ≈ 5 sessions/day →
+~0.6 MB/day ≈ **17 GB/month per 1,000 fully-active users** (and
+~3 GB/month at a realistic 20 % who ever connect a cloud client).
+At typical egress prices (€0.05–0.09/GB class) that is **≈ €1–2 per
+1,000 users per month** — noise next to sync: a 100 MB vault with
+just 1 % daily churn already moves ~1 MB/user/day (≈ 30 GB/month
+per 1,000 users), and the *initial* sync of that vault is 100 MB
+one-off per user (~100 GB per 1,000 new users). MCP relay traffic
+is roughly **two orders of magnitude below** the sync traffic we
+already budget for, and it is pure pass-through (no storage, no
+compute beyond TCP forwarding). Cost is not a reason to gate,
+meter, or add accounts to the relay.
+
+**One-sentence tooltip (settings, next to the relay URL):**
+
+> "Your notes stay encrypted until they reach your device — our
+> relay only forwards the sealed connection, like a sealed envelope
+> through a post office that can't read it."
 
 ## 7. OAuth design (device AS)
 
@@ -404,16 +538,17 @@ Endpoints (issuer = `https://<handle>.relay.frostflake.dev`):
   offered, per the 2025-11-25 revision [^12][^19].
 - `GET /authorize` → consent (§7.1) → code; `POST /token`:
   Authorization Code + PKCE S256 mandatory [^12][^16], `resource`
-  required and echoed as token `aud` [^16][^21]; short-lived access
-  tokens (proposal: 1 h), rotating refresh tokens
+  required and echoed as token `aud` [^16][^21]; access tokens live
+  **1 h** (decision 8), rotating refresh tokens
   (`offline_access` scope [^25]), refresh-family revocation on
   logout/revoke.
 - Scopes (plain-language in consent, machine names in tokens):
   - `mcp:read` — search/read notes in chosen folders. **Default.**
   - `mcp:write` — create/edit via the existing batch-preview flow
     (server-enforced preview; a write token alone never applies a
-    batch silently). Granted only via step-up: if a client asks
-    mid-session, the 2025-11-25 incremental-scope-consent mechanism
+    batch silently). Available from cloud launch (decision 7) but
+    only via step-up: if a client asks mid-session, the 2025-11-25
+    incremental-scope-consent mechanism
     (`WWW-Authenticate` insufficient_scope [^12]) re-prompts in
     Frostflake before any write-scope token exists.
   - Folder restriction is *not* a scope string; it is bound to the
@@ -426,11 +561,30 @@ Endpoints (issuer = `https://<handle>.relay.frostflake.dev`):
 
 ### 7.1 Consent screen
 
-Shown **in Frostflake**, never as a bare web page we don't control
-the framing of:
+**Cloud MVP (decision 6):** consent is a web page **served by the
+device AS itself**, under the device's own TLS name
+(`https://<handle>.relay.frostflake.dev/authorize`), carrying the
+§8 copy and the exact hostname the user is trusting. Native in-app
+consent (below) is a fast-follow, not a launch blocker. The page
+never asks for a vault password — device identity is proven by the
+TLS name and the pending-request code shown in Frostflake settings,
+which the user compares before approving.
+
+Native flow (phase 2+ polish): `/authorize` on the device stores a
+pending request (short TTL, single-use) and redirects the browser to
+`frostflake://oauth/approve?req=<id>`; approval in the app releases
+the code through a local authenticated channel. Cross-device case
+(user approves the browser prompt on their phone while Frostflake
+is on the desktop): the pending request surfaces in Frostflake on
+all the user's devices via the existing E2E mesh (request metadata
+only — client name/scopes, no note content), and any device can
+approve. The web MVP above covers the single-device case; mesh-
+carried approving is the native track's job.
+
+Mock below (identical copy in web and native):
 
 ```
-Connect <Client name from its metadata> to Frostflake?
+Connect <Client name from its metadata> to Frostflake – <device name>?
 [logo]  claude.ai            (verified from client metadata ^18)
 
 This app will be able to:
@@ -443,19 +597,6 @@ Tokens expire; the app can reconnect while this device is online.
 
 [ Allow read-only ]   [ Allow read + write ]   [ Deny ]
 ```
-
-Flow mechanics: `/authorize` on the device stores a pending request
-(short TTL, single-use) and redirects the browser to
-`frostflake://oauth/approve?req=<id>`; approval in the app releases
-the code through a local authenticated channel. Cross-device case
-(user approves the browser prompt on their phone while Frostflake
-is on the desktop): the pending request surfaces in Frostflake on
-all the user's devices via the existing E2E mesh (request metadata
-only — client name/scopes, no note content), and any device can
-approve. MVP fallback if mesh-carried consent slips: a minimal
-consent page served by the device AS itself (still under the
-device's own TLS name, with the §8 copy and the exact handle shown)
-— flagged as a phase-2 spike decision in §11.
 
 ### 7.2 When the device is offline
 
@@ -479,8 +620,9 @@ Threats and where they are handled:
 | Rogue OAuth client self-registers (DCR) | Registration ≠ authorization; consent required; pending queue + rate limit (§6.2) |
 | Open redirector via sloppy redirect policy | Exact-match against CIMD/DCR-registered URIs [^18][^20]; host-pattern allowlist only at registration |
 | DNS rebinding / browser drive-by against loopback/LAN endpoint | Existing Host allowlist 421 + Origin 403 (§3), kept in relay mode |
-| Relay operator / network observer | TLS pass-through (§6.2): sees handle, timing, sizes — not content or tokens |
-| Malicious "Frostflake" consent page | Consent in the app (§7.1); device's own cert name shown; never ask for vault password on a web page |
+| Relay operator / network observer | TLS pass-through (§6.2/§6.7): sees SNI handle, IPs, timing, sizes — not content or tokens |
+| Malicious "Frostflake" consent page | Device AS serves consent under the device's own certificate name (§7.1); never ask for vault password on a web page; verify the handle shown in settings/native consent |
+| Agent node on sync server (§6.6) | Opt-in setup step with explicit what/why/what-it-does copy; that machine holds plaintext by design; hosted default never runs it |
 
 Required copy (consent + settings, verbatim intent):
 
@@ -502,9 +644,11 @@ Frostflake settings → "AI access" contains, in one place:
 
 - Local clients (§5.1/§5.2) with install/disconnect and the exact
   config diff history (backups listed, restorable).
-- Cloud connectors (§6–7): handle/URL with copy button, per-client
-  rows (name, scopes+folders, granted at, last used, token expiry),
-  Revoke / Revoke all, pending-consent queue.
+- Cloud connectors (§6–7): "Frostflake – <device name>"
+  handle/URL with copy button and the one-sentence relay tooltip
+  (§6.7); automatic relay, no account (decisions 3, 10);
+  per-client rows (name, scopes+folders, granted at, last used,
+  token expiry), Revoke / Revoke all, pending-consent queue.
 - Existing token clients from §3 (loopback HTTP) — same rows, same
   revoke.
 - Audit log viewer (from `PKM_AUDIT_LOG`): who called what tool,
@@ -514,56 +658,50 @@ Frostflake settings → "AI access" contains, in one place:
 ## 10. Phasing
 
 - **Phase 1 — local one-click (ships first, no relay needed).**
-  §5 in full: `.mcpb` generation for Claude Desktop; preview/backup
-  config registration for Claude Code/Cursor/generic stdio;
-  settings panel with connected-clients + audit; `frostflake mcp`
-  stdio entrypoint if the binary split requires it. Exit test: fresh
-  machine, read-only connection to Claude Desktop + Claude Code +
-  Cursor from Frostflake alone.
-- **Phase 2 — cloud via relay (after TLS pass-through relay).**
-  §6.2 + §7 device AS; tested against claude.ai custom connector
-  [^24] and ChatGPT custom MCP server [^25] incl. both ChatGPT
-  redirect forms [^23]. Cloud launches **read-only**; `mcp:write`
-  behind step-up consent lands once preview UX is proven remotely.
-- **Phase 3 — polish.** Native consent everywhere (retire web
-  fallback if shipped); per-tool hints; Cursor marketplace / Claude
-  plugin-directory submission if still applicable [^1]; evaluate
-  optional central AS (§6.3) with real usage data; self-host docs
-  (§6.5) promoted to first-class wizard.
+  §5 in full for Claude Desktop (`.mcpb`), Claude Code and Cursor
+  (decision 4): one-click config writes with preview and backup
+  (decision 5), snippet fallback; settings panel with
+  connected-clients + audit; `frostflake mcp` stdio entrypoint if
+  the binary split requires it. Linux uses the config fallback
+  (decision 4). Exit test: fresh machine, read-only connection to
+  all three clients from Frostflake alone.
+- **Phase 2 — cloud via automatic relay.** TLS pass-through relay
+  with per-device handles + ACME DNS-01 certs (§6.7); §6.2 + §7
+  device AS (the only AS, decision 1); web consent on the device AS
+  (decision 6); tested against claude.ai custom connector [^24]
+  and ChatGPT custom MCP server [^25] incl. both ChatGPT redirect
+  forms [^23]. Cloud is **read-only by default**; `mcp:write` is
+  available from the start via step-up consent + server-enforced
+  batch preview (decision 7).
+- **Phase 3 — polish and presence.** Native in-app consent
+  everywhere (retire web consent); per-tool hints; directory/
+  marketplace listings — Cursor marketplace, Claude plugin
+  directory (decision 9; standalone `.mcpb` listings deprecated
+  [^1]); self-host docs (§6.5) promoted to a first-class wizard;
+  agent-node setup step (§6.6) hardened with its warning copy.
 
-## 11. Open questions for the user
+## 11. Decisions (2026-12-12: user + coding session)
 
-1. **AS placement:** confirm device-AS default (§6.2/§6.3) — or do
-   you want frostflake.dev AS from day one despite the metadata/
-   account trade-offs?
-2. **Relay TLS:** acceptable to build per-device hostnames + device
-   certs (ACME DNS-01) for pass-through? Handle style: random
-   unguessable (`ff-8f3k…`) vs user-chosen name (privacy/abuse
-   trade-off)?
-3. **Relay account model:** anonymous pairing (device enrolls with a
-   one-time code) vs Frostflake account? Abuse/rate-limit story
-   differs; anonymous is simpler, accounts are safer to operate.
-4. **Phase-1 clients:** is Claude Desktop (`.mcpb`, mac/win) +
-   Claude Code + Cursor the right first set? Linux has no Desktop
-   extension path [^4] — config fallback acceptable?
-5. **Writing other apps' configs:** OK to write
-   `~/.cursor/mcp.json` etc. with preview+backup (§5.2), or
-   download/snippet only? (Trust/annoyance trade-off.)
-6. **Consent MVP:** web consent page on the device AS for phase 2
-   launch, native-app consent as fast-follow (§7.1) — or hold cloud
-   launch until native-only?
-7. **Write scope at cloud launch:** read-only cloud first
-   (recommended), or ship `mcp:write` with step-up consent in
-   phase 2 from the start?
-8. **Token lifetimes:** 1 h access / rotating refresh assumed
-   (§7); ChatGPT warns re-login without refresh tokens [^25] —
-   any constraint from the relay threat model?
-9. **Directory presence:** pursue Cursor marketplace listing /
-   Claude plugin directory later (§4.1 notes standalone `.mcpb`
-   listings deprecated [^1]) — worth a phase-3 slot?
-10. **Visible client name:** "Frostflake" vs "Frostflake (this
-    device)" in connector pickers — the latter is more honest
-    about where data lives; pick one.
+1. **Authorization server on the device** — default and only for
+   now (§6.3 central AS rejected).
+2. **Random unguessable per-device handle** on the relay; TLS ends
+   on the device under its own certificate (§6.2, §6.7).
+3. **Relay pairing anonymous via one-time code** — no account
+   (§6.7).
+4. **Phase 1 clients:** Claude Desktop (`.mcpb`), Claude Code,
+   Cursor; Linux config fallback accepted (§5, §10).
+5. **One click writes the client's config** with preview and
+   backup — the point is one click; a copyable snippet stays
+   available for advanced users (§5.2).
+6. **Cloud MVP consent: web page served by the device AS**;
+   native in-app consent later (decision 6, §7.1).
+7. **Cloud read-only by default; write available** via step-up
+   consent and the server-enforced batch preview from the start
+   (§7).
+8. **1 h access tokens, rotating refresh** — accepted (§7).
+9. **Directory/marketplace listings: phase 3** (§10).
+10. **Connector name: "Frostflake – <device name>"** (§1, §7.1,
+    §9).
 
 ## 12. References
 
@@ -596,3 +734,8 @@ Frostflake settings → "AI access" contains, in one place:
 [^27]: https://docs.capacities.io/developer/model-context-protocol#setup-your-own-mcp-client — Capacities OAuth 2.1/PKCE/DCR for custom clients (official)
 [^28]: https://support.aha.io/aha-knowledge/integrations/mcp-server/remote-mcp-server-connection~7676636595010624228 — Aha! MCP OAuth/DCR + revoke (official)
 [^29]: https://appfluence.com/help/article/connect-ai-assistant-mcp — per-client callbacks + consent copy (official vendor docs)
+[^30]: https://support.nabucasa.com/hc/en-us/articles/25619268678557-Remote-UI-Deep-dive — Nabu Casa Remote UI: TCP-level proxy, SNI routing, local TLS decryption (official)
+[^31]: https://tailscale.com/docs/features/tailscale-funnel.md — Tailscale Funnel: relay forwards encrypted traffic, node terminates TLS (official)
+[^32]: https://support.nabucasa.com/hc/en-us/articles/26469707849629-About-Home-Assistant-remote-access — Home Assistant remote access overview (official)
+[^33]: https://tailscale.com/docs/features/https-certificates — ACME DNS-01 cert provisioning, key stays on node (official)
+[^34]: https://tailscale.com/blog/tailscale-funnel-beta — Funnel: "we never see decrypted packets", node does TLS termination (official)
