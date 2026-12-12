@@ -643,7 +643,20 @@ try {
     const EMPTY_NOTE = EMPTY_DESKTOP;
     await mkdir(join(vault, "Data"), { recursive: true });
     await writeFile(join(vault, EMPTY_NOTE), encode(""));
-    await window.goTo(EMPTY_NOTE);
+    // Open by path, not through the switcher: the switcher's file list is
+    // loaded once per session, so a file written mid-session never appears
+    // in it (the earlier switcher attempt timed out on "no such element").
+    // read_note + the Preview toggle is the app's own open path.
+    const snap = await window.invoke("read_note", { path: EMPTY_NOTE });
+    assert.equal(snap.error, undefined, JSON.stringify(snap));
+    assert.equal(snap.ok.source, "", "the desktop empty note starts empty");
+    // The explorer reloads its tree on filesVersion; import_attachment via
+    // invoke bumps it the app's own way (and proves the command path). Use
+    // a scratch import, then remove it, so the tree re-lists with our note.
+    await window.invoke("import_attachment", { request: { name: "scratch-refresh.txt", bytesBase64: Buffer.from("x").toString("base64") } });
+    await rm(join(vault, "Attachments", "scratch-refresh.txt"), { force: true });
+    await window.until(`return [...document.querySelectorAll("nav[aria-label='Files'] button")].some((b) => b.title === '${EMPTY_NOTE}')`);
+    await window.click(await window.find("xpath", `//nav[@aria-label='Files']//button[@title='${EMPTY_NOTE}']`));
     await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
     const emptyField = await window.css(".preview .ProseMirror");
     await window.type(emptyField, "desktop first line");
