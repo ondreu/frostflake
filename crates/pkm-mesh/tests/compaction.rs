@@ -350,8 +350,8 @@ fn interleaved_two_author_history_reopens_after_compaction() {
     for device in [&a, &b] {
         let key = std::sync::Arc::clone(&device.key);
         let bytes = device.bytes().to_vec();
-        let (reopened, kept) = Device::open(key, &bytes)
-            .expect("compacted interleaved log must reopen");
+        let (reopened, kept) =
+            Device::open(key, &bytes).expect("compacted interleaved log must reopen");
         assert_eq!(kept, bytes.len());
         assert_eq!(reopened.replica.view(), view_before);
     }

@@ -1448,9 +1448,7 @@ impl Replica {
         let mut out = Vec::new();
         for log in self.logs.values() {
             for (entry, _) in log {
-                if wanted.contains(&entry.version.id())
-                    && entry.version.content_bytes().is_some()
-                {
+                if wanted.contains(&entry.version.id()) && entry.version.content_bytes().is_some() {
                     out.push(entry.clone());
                 }
             }
@@ -2038,11 +2036,12 @@ pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(
                     .replica
                     .receive_snapshot(&entries)
                     .map_err(ConnectError::Sync)?;
-                progressed |= placed > 0 || entries.iter().any(|e| {
-                    e.version
-                        .content_bytes()
-                        .is_some_and(|bytes| a.replica.version_content(&e.version.id()) == Some(bytes))
-                });
+                progressed |= placed > 0
+                    || entries.iter().any(|e| {
+                        e.version.content_bytes().is_some_and(|bytes| {
+                            a.replica.version_content(&e.version.id()) == Some(bytes)
+                        })
+                    });
             }
         }
         let wants_b = b.replica.missing_content_wants();
