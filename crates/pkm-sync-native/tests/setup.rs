@@ -308,6 +308,11 @@ async fn a_revoked_device_sync_stops_with_the_plain_error() {
     replica.set_scopes(None, None).unwrap();
     let state = root.path().join("state");
     let store = FileStateStore::open_owned(&state).unwrap();
+    store.save_wrapping_key(&second.wrapping_key).unwrap();
+    store.save_signing_key(&second.signing_key).unwrap();
+    if let Some(trust) = &second.trust {
+        store.save_trust(trust).unwrap();
+    }
     let config = SyncConfig {
         server: h.base.clone(),
         vault_id: first.vault_id,
@@ -317,7 +322,7 @@ async fn a_revoked_device_sync_stops_with_the_plain_error() {
         state,
         ca_pem: None,
         max_file_bytes: None,
-        device_id: first.device_id.unwrap(),
+        device_id: second.device_id.unwrap(),
     };
     let service = SyncService::start_with(
         replica,
