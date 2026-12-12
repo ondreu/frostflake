@@ -107,8 +107,20 @@ async function oneAttempt(page, attempt) {
   // pending paragraph does not exist yet when the keystrokes arrive.
   await holdBlocks(page, DELAY_MS);
   await openNote(page, created);
+  const probe0 = await page.evaluate(() => ({
+    active: document.activeElement ? (document.activeElement.className || document.activeElement.tagName) : null,
+    pmFocused: !!document.querySelector(".preview .ProseMirror-focused"),
+    pmExists: !!document.querySelector(".preview .ProseMirror"),
+    units: document.querySelectorAll(".preview .unit").length,
+  }));
+  console.log("PROBE-BEFORE-TYPE", JSON.stringify(probe0));
   // Type at once: no click, no focus wait, exactly the spike sequence.
   await page.keyboard.type("fresh first line");
+  const probe1 = await page.evaluate(() => ({
+    active: document.activeElement ? (document.activeElement.className || document.activeElement.tagName) : null,
+    pmText: document.querySelector(".preview .ProseMirror")?.textContent ?? null,
+  }));
+  console.log("PROBE-AFTER-TYPE", JSON.stringify(probe1));
   await page.keyboard.press("Escape");
   const expected = `# ${title}\n\nfresh first line\n`;
   const got = await waitForBytes(page, created, encode(expected));

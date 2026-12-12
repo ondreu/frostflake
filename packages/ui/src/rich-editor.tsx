@@ -508,6 +508,16 @@ class NoteController {
   composing = false;
   /** Bumped by every sync(); a deferred focus may only act for the latest. */
   private syncGeneration = 0;
+  /**
+   * Keystrokes typed before the first sync() lands (base === null): the
+   * editor has no nodes and no focus yet, so the browser drops them. They
+   * are buffered here and replayed into the trailing pending paragraph the
+   * moment sync() builds it -- input before ready is never silently
+   * swallowed (CI run 48959015937 lost the first line of a fresh note this
+   * way). Cleared on a note switch and on dispose.
+   */
+  private preReadyText = "";
+  private preReadyKeys: string[] = [];
 
   constructor(env: Env) {
     this.env = env;
@@ -563,6 +573,84 @@ class NoteController {
         if (!this.blurredByEscape) void this.flush({ group: true });
       },
     });
+    // Pre-ready capture: while base is null the document is empty and the
+    // view unfocused, so typed keys would vanish. Buffer them on the
+    // window (capture phase): before ready the editor view is NOT focused,
+    // so its own DOM never sees the keys -- the window does. The guard in
+    // the handlers keeps this inert once a base exists or another editable
+    // (a search field, the rename input) owns the keys. Replay on sync.
+    window.addEventListener("beforeinput", this.capturePreReadyInput, true);
+    window.addEventListener("keydown", this.capturePreReadyKey, true);
+  }
+
+  /** True when focus sits in some OTHER editable (search, rename, ...). */
+  private otherEditableFocused(): boolean {
+    const active = document.activeElement;
+    if (!active || active === this.editor.view.dom) return false;
+    const tag = active.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || active.getAttribute("contenteditable") === "true";
+  }
+
+  private capturePreReadyInput = (event: Event): void => {
+    if (this.base || this.otherEditableFocused()) return;
+    const input = event as InputEvent;
+    if (input.inputType === "insertText" && input.data) {
+      this.preReadyText += input.data;
+      event.preventDefault();
+    } else if (input.inputType === "insertFromPaste") {
+      const text = (input as InputEvent).dataTransfer?.getData("text/plain") ?? "";
+      if (text) { this.preReadyText += text; event.preventDefault(); }
+    }
+  };
+
+  private capturePreReadyKey = (event: KeyboardEvent): void => {
+    if (this.base || this.otherEditableFocused()) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Backspace") {
+      this.preReadyText = this.preReadyText.slice(0, -1);
+      event.preventDefault();
+    } else if (event.key === "Enter") {
+      this.preReadyText += "\n";
+      event.preventDefault();
+    } else if (event.key === "Escape") {
+      // Flush-after-replay: remember the intent; replay applies it once
+      // sync() has built the pending paragraph and the text is in it.
+      this.preReadyKeys.push("Escape");
+      event.preventDefault();
+    }
+  };
+
+  /**
+   * Replays buffered pre-ready input into the trailing pending paragraph
+   * sync() just built, then honours a buffered Escape (save + blur). Runs
+   * at the end of every sync() while input is buffered; a no-op otherwise.
+   */
+  private replayPreReady(): void {
+    if (this.preReadyText.length === 0 && this.preReadyKeys.length === 0) return;
+    const text = this.preReadyText;
+    const keys = this.preReadyKeys;
+    this.preReadyText = "";
+    this.preReadyKeys = [];
+    const index = this.entries.findIndex((entry) => entry.kind === "pending");
+    if (index < 0) {
+      // No pending paragraph to receive it (read-only, or a note whose sync
+      // built none): never drop silently -- surface it as lost text.
+      if (text) this.env.lost(text);
+      return;
+    }
+    if (text) {
+      const { state } = this.editor;
+      const at = offsetOf(state.doc, index) + 1;
+      const node = state.doc.child(index);
+      const insertAt = at + node.content.size;
+      const tr = state.tr.insertText(text, insertAt)
+        .setMeta("frostflake", "local");
+      tr.setSelection(TextSelection.create(tr.doc, insertAt + text.length));
+      this.editor.view.dispatch(tr);
+      this.env.changed();
+    }
+    this.editor.view.focus();
+    if (keys.includes("Escape")) this.escape();
   }
 
   /** The schema (nodes and marks) and the editing extensions. */
@@ -1303,6 +1391,7 @@ class NoteController {
       editor.view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
     }
     this.ensureEmptyCaret();
+    this.replayPreReady();
     this.env.changed();
     this.paintHighlight();
   }
@@ -1320,7 +1409,11 @@ class NoteController {
 
   /** Applies a newer note from outside: an edit that is open follows its unit, or its text is kept below. */
   async follow(snapshot: Snapshot): Promise<void> {
-    if (this.base && snapshot.path !== this.base.path) this.history.clear();
+    if (this.base && snapshot.path !== this.base.path) {
+      this.history.clear();
+      this.preReadyText = "";
+      this.preReadyKeys = [];
+    }
     const seen = this.generation;
     let next: Unit[];
     try {
@@ -2275,6 +2368,10 @@ class NoteController {
   /** Saves what is open and drops the editor (after the queue is empty). */
   dispose(): void {
     window.removeEventListener("pkm-embed-imported", this.embedImported);
+    window.removeEventListener("beforeinput", this.capturePreReadyInput, true);
+    window.removeEventListener("keydown", this.capturePreReadyKey, true);
+    this.preReadyText = "";
+    this.preReadyKeys = [];
     window.clearTimeout(this.timer);
     void this.flush().then(() => this.editor.destroy());
   }
