@@ -19,15 +19,18 @@ const { values } = parseArgs({ options: {
   "base-screenshots": { type: "boolean" },
   "graph-screenshots": { type: "boolean" },
   "task-screenshots": { type: "boolean" },
+  "comment-screenshots": { type: "boolean" },
 } });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "apps/web/dist");
-const evidence = join(root, "test-results", values["task-screenshots"] ? "ui-h-tasks" : values["graph-screenshots"] ? "ui-f-graph" : values["base-screenshots"] ? "ui-g-bases"
+const evidence = join(root, "test-results", values["comment-screenshots"] ? "ui-i-comments"
+  : values["task-screenshots"] ? "ui-h-tasks" : values["graph-screenshots"] ? "ui-f-graph" : values["base-screenshots"] ? "ui-g-bases"
   : values["grid-screenshots"] ? "ui-e-grid" : values["editor-screenshots"] ? "ui-c-editor" : "ui-a-shell");
 const temp = await mkdtemp(join(tmpdir(), "snowbox-shell-"));
 const browser = await playwright[values.browser].launch();
-const screenshots = values.screenshots || values["editor-screenshots"] || values["grid-screenshots"] || values["base-screenshots"] || values["graph-screenshots"] || values["task-screenshots"];
+const screenshots = values.screenshots || values["editor-screenshots"] || values["grid-screenshots"] || values["base-screenshots"]
+  || values["graph-screenshots"] || values["task-screenshots"] || values["comment-screenshots"];
 const files = [];
 
 async function collect(folder, prefix = "") {
@@ -225,6 +228,22 @@ async function captureMatrix() {
           if (!localStorage.getItem("pkm-settings")) localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
         }, { theme, density });
         await open(app);
+        if (values["comment-screenshots"]) {
+          await file(app, "Knowledge").click();
+          const comment = app.getByRole("region", { name: "Comments", exact: true })
+            .getByRole("button", { name: "example comment", exact: true });
+          await comment.waitFor();
+          await comment.scrollIntoViewIfNeeded();
+          const v9 = await context.newPage();
+          await v9.goto(`${url}v9.html?page=${mobile ? "mobile" : "desktop"}&surface=app&view=${mobile ? "Editor" : "Research"}&theme=${theme}&density=${density}`);
+          await v9.evaluate(({ theme, density }) => Object.assign(document.documentElement.dataset, { theme, density }), { theme, density });
+          const name = `${width}x${height}-${theme}-${density}-comments`;
+          await noOverflow(app, "note comments");
+          await app.screenshot({ path: join(evidence, `${name}-app.png`), animations: "disabled" });
+          await v9.screenshot({ path: join(evidence, `${name}-v9.png`), animations: "disabled" });
+          await context.close();
+          continue;
+        }
         if (values["task-screenshots"]) {
           if (mobile) await app.getByRole("navigation", { name: "Main", exact: true }).getByRole("button", { name: "Tasks" }).click();
           else await app.locator(".tasks-open").click();
