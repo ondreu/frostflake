@@ -99,11 +99,11 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
           <Toggle label="Sync Obsidian plugins" on={config?.form.sync_obsidian_plugins ?? true}
             onChange={() => toggle("sync_obsidian_plugins")} />
         </Row>
-        <Row title="Sync trash" hint="Deleted notes in .trash.">
-          <Toggle label="Sync trash" on={config?.form.sync_trash ?? true}
-            onChange={() => toggle("sync_trash")} />
-        </Row>
       </>}
+      <Row title="Sync trash" hint="Deleted notes in .trash.">
+        <Toggle label="Sync trash" on={config?.form.sync_trash ?? true}
+          onChange={() => toggle("sync_trash")} />
+      </Row>
       <Row title="Extra exclude patterns" hint="One vault path or pattern per line. These files stay on this device.">
         <textarea aria-label="Extra exclude patterns" rows={3} value={exclude} placeholder="Private/*.md"
           disabled={!canWrite || !config}
