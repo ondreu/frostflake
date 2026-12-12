@@ -93,6 +93,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -101,6 +103,23 @@ jobs:
           workspaces: |
             .
             apps/desktop/src-tauri
+      - name: Check the desktop crate builds for Android
+        # The nightly APK build is the only place that used to compile the
+        # mobile cfg, so a desktop-only method could break it unnoticed.
+        # cargo check needs no SDK, Gradle or signing key: the runner's
+        # preinstalled NDK clang is enough for C deps and linker config.
+        working-directory: apps/desktop/src-tauri
+        run: |
+          set -euo pipefail
+          ndk_bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          clang=$(ls "$ndk_bin"/aarch64-linux-android*-clang | sort -V | tail -n 1)
+          echo "Android NDK clang: $clang"
+          export CC_aarch64_linux_android="$clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
+          export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$ndk_bin/llvm-ar"
+          export RANLIB_aarch64_linux_android="$ndk_bin/llvm-ranlib"
+          cargo check --locked --lib --target aarch64-linux-android
       - name: Install WebKitGTK, its WebDriver, Xvfb, and tauri-driver
         run: |
           sudo apt-get update
