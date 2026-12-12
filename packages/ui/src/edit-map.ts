@@ -770,8 +770,139 @@ export function changes(oldText: string, oldMarks: string[], newText: string, ne
 export type Planned = { change: Change; startByte: number; endByte: number; text: string; key: string; patchText?: string };
 
 /**
+ * The mark types a canonical key can carry, in the nesting order written out.
+ */
+const MARK_ORDER = ["strong", "em", "del", "mark"] as const;
+
+/** The marks of a canonical key, or null for an atom key. */
+function marksOf(key: string): MarkSpec[] | null {
+  if (key === ATOM_KEY) return null;
+  if (key === "") return [];
+  return key.split("+").map((part): MarkSpec => part.startsWith("link:")
+    ? { type: "link", href: part.slice(5) }
+    : { type: part as MarkSpec["type"] });
+}
+
+/** Escapes the characters that would otherwise be read as inline Markdown. */
+function escapeInline(text: string): string {
+  return text.replace(/\\/g, "\\\\").replace(/([*_~=`[\]<>])/g, "\\$1");
+}
+
+/** Wraps already-escaped text in the delimiters of its non-link marks. */
+function wrapMarks(text: string, marks: MarkSpec[]): string {
+  if (marks.some((mark) => mark.type === "code")) {
+    // A code span is literal: choose a fence longer than any run in the text.
+    let longest = 0;
+    for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+    const fence = "`".repeat(longest + 1);
+    const pad = /^[ `]|[ `]$/.test(text) ? " " : "";
+    return `${fence}${pad}${text}${pad}${fence}`;
+  }
+  let prefix = "";
+  let suffix = "";
+  for (const type of MARK_ORDER) {
+    if (!marks.some((mark) => mark.type === type)) continue;
+    const delimiter = type === "strong" ? "**" : type === "em" ? "*" : type === "del" ? "~~" : "==";
+    prefix += delimiter;
+    suffix = delimiter + suffix;
+  }
+  return `${prefix}${text}${suffix}`;
+}
+
+/** One run of text with a canonical mark key, written as Markdown. */
+function writeMarkedRun(text: string, key: string): string {
+  const marks = marksOf(key);
+  if (!marks) throw new EditMapError("atom_inserted");
+  const link = marks.find((mark) => mark.type === "link");
+  const styled = wrapMarks(escapeInline(text), marks.filter((mark) => mark.type !== "link"));
+  if (!link) return styled;
+  const href = link.href ?? "";
+  const destination = /[\s()<>]/.test(href) ? `<${href.replace(/>/g, "%3E")}>` : href;
+  return `[${styled}](${destination})`;
+}
+
+/** A contiguous range of visible text whose marks changed, with its new keys. */
+type MarkSpan = { from: number; to: number };
+
+/**
+ * The spans whose marks differ between the editor and the note, widened to
+ * whole existing mark containers. Widening lets a partial format change split
+ * a run (`**b**ol**d**`) instead of leaving the selection inside the old one.
+ */
+function markSpans(map: CharMap, newMarks: string[]): MarkSpan[] {
+  const n = Math.min(map.marks.length, newMarks.length);
+  const spans: MarkSpan[] = [];
+  let start = -1;
+  for (let p = 0; p < n; p += 1) {
+    const differs = map.marks[p] !== newMarks[p];
+    if (differs && start < 0) start = p;
+    if (!differs && start >= 0) { spans.push({ from: start, to: p }); start = -1; }
+  }
+  if (start >= 0) spans.push({ from: start, to: n });
+  if (spans.length === 0) return spans;
+
+  // Include every existing container that overlaps a changed span, so its
+  // delimiters are rewritten rather than left around the new text.
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const span of spans) {
+      for (const c of map.containers) {
+        if (c.to <= span.from || c.from >= span.to) continue;
+        if (span.from <= c.from && c.to <= span.to) continue;
+        span.from = Math.min(span.from, c.from);
+        span.to = Math.max(span.to, c.to);
+        grew = true;
+      }
+    }
+  }
+  spans.sort((a, b) => a.from - b.from);
+  const merged: MarkSpan[] = [];
+  for (const span of spans) {
+    const last = merged[merged.length - 1];
+    if (last && span.from <= last.to) last.to = Math.max(last.to, span.to);
+    else merged.push({ ...span });
+  }
+  return merged;
+}
+
+/**
+ * Rewrites the spans whose marks changed. The text is identical, so only the
+ * delimiters move; bytes outside those spans are untouched.
+ */
+function planMarkFormatting(
+  bytes: Uint8Array,
+  unitHash: string,
+  map: CharMap,
+  newMarks: string[],
+): { steps: Step[]; planned: Planned[] } {
+  const planned: Planned[] = [];
+  const steps: Step[] = [];
+  for (const span of markSpans(map, newMarks)) {
+    const text = map.text.slice(span.from, span.to);
+    if (text.length === 0) continue;
+    let patchText = "";
+    for (let p = span.from; p < span.to;) {
+      let end = p + 1;
+      while (end < span.to && newMarks[end] === newMarks[p]) end += 1;
+      patchText += writeMarkedRun(map.text.slice(p, end), newMarks[p]);
+      p = end;
+    }
+    const [startByte, endByte] = deleteBytes(map, span.from, span.to);
+    planned.push({
+      change: { from: span.from, to: span.to, newFrom: span.from, newTo: span.to },
+      startByte, endByte, text, key: newMarks[span.from] ?? "", patchText,
+    });
+    steps.push(stepAt(bytes, unitHash, startByte, endByte, patchText));
+  }
+  steps.sort((a, b) => a.startUtf16 - b.startUtf16);
+  return { steps, planned };
+}
+
+/**
  * The steps that turn the unit's old text into `newText` (with `newMarks`).
  * Each change deletes its bytes (`deleteBytes`) or inserts at `insertByte`.
+ * A formatting-only change rewrites the affected mark spans with delimiters.
  * Throws `atom_inserted` for an inserted atom and `overlap` for ranges that
  * overlap. Two insertions at one byte become one step.
  */
@@ -782,6 +913,13 @@ export function planUnit(
   newText: string,
   newMarks: string[],
 ): { steps: Step[]; planned: Planned[] } {
+  // A formatting command leaves every character in place and changes only
+  // marks. The generic diff below would write the same text back without
+  // delimiters, so formatting never reached the file.
+  if (newText === map.text && newMarks.length === map.marks.length &&
+    newMarks.some((key, index) => key !== map.marks[index])) {
+    return planMarkFormatting(bytes, unitHash, map, newMarks);
+  }
   const planned: Planned[] = [];
   for (const change of changes(map.text, map.marks, newText, newMarks)) {
     const inserted = newText.slice(change.newFrom, change.newTo);
