@@ -316,15 +316,12 @@ pub fn parse_wants(bytes: &[u8]) -> Option<Vec<VersionId>> {
 /// with an empty round so the peer knows the reply is complete.
 fn send_entries(conn: &mut dyn Conn, entries: &[Entry]) -> Result<(), SessionError> {
     let mut cursor = 0usize;
-    loop {
+    while cursor < entries.len() {
         let (chunk, next) = chunk_from(entries, cursor);
         cursor = next;
         conn.send(&history_message(None, chunk))?;
-        if cursor >= entries.len() {
-            break;
-        }
     }
-    // Always terminate with an empty round: the peer reads until it.
+    // Exactly one empty terminator round: the peer reads until it.
     conn.send(&history_message(None, &[]))?;
     Ok(())
 }
