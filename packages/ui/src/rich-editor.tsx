@@ -1868,7 +1868,9 @@ class NoteController {
     };
     this.draftStored = false;
     this.env.conflict(held, latest.source);
-    void this.syncDraftStore();
+    void this.syncDraftStore().then(() => {
+      if (this.draft?.text === held) this.draftStored = true;
+    });
     return true;
   }
 

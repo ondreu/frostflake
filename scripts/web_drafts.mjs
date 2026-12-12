@@ -208,6 +208,13 @@ async function twoTabsConflict(page, other) {
   const banner = other.locator(".banner.draft-conflict").first();
   assert.ok((await banner.textContent())?.includes("TABTWO"), "the banner shows my version");
   assert.ok((await banner.textContent())?.includes("TABONE"), "the banner shows their version");
+  // Wait for the conflict draft to land in the store: the reload below
+  // relies on it (and on no beforeunload prompt while it is stored).
+  await other.waitForFunction(async () => {
+    const host = window.pkmSpike?.host;
+    const draft = host?.getDraft ? await host.getDraft("Data/Drafts conflict.md") : null;
+    return draft?.text?.includes("TABTWO") === true;
+  }, null, { timeout: 10_000 });
   // Reload: the banner and both versions are still there.
   await other.reload();
   await other.waitForFunction(() => window.pkmSpike);
