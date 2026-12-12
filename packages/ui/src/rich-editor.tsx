@@ -69,7 +69,7 @@ type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[
 type Base = { path: string; source: string; revision: string; bytes: Uint8Array; units: Unit[] };
 
 type SaveOptions = { restore?: { entry: Entry; position: number }; group?: boolean; caret?: { entry: Entry; offset: number } | null };
-type SyncOptions = { restoreByte?: number; discard?: Set<Entry> };
+type SyncOptions = { restoreByte?: number; discard?: Set<Entry>; rebased?: Set<Entry> };
 
 /** The open slash card: `from`/`to` are document positions around "/query". */
 type MenuState = SlashMenuState & { from: number; to: number };
@@ -1423,6 +1423,15 @@ class NoteController {
       if (entry.kind !== "text" && entry.kind !== "code") return;
       const { text, marks } = textAndMarks(node);
       if (text === entry.baseText && sameList(marks, entry.baseMarks)) return;
+      // TYP-01: several Enter-separated pending paragraphs are captured as
+      // ONE append, and the save maps that merged text onto one paragraph
+      // unit. The head node itself still holds only its first line: keeping
+      // it as a dirty node would absorb the saved unit and roll the editor
+      // back to that first line while the file holds every line. Rebuild
+      // that node from the saved bytes. A node with text beyond the saved
+      // prefix is a real edit typed during the save and stays dirty.
+      if (options.rebased?.has(entry) && text.length > 0 && text !== entry.baseText
+        && entry.baseText.startsWith(text)) return;
       const span = entry.map ? trackSpan(units, entry.map) : null;
       if (!span) {
         this.env.lost(text);
@@ -2070,6 +2079,7 @@ class NoteController {
     // The saved text: dirty nodes now follow the new bytes exactly.
     const bytesNow = encoder.encode(snapshot.source);
     const rebased = new Set<Entry>();
+    let mergedCaretEnd: number | undefined;
     const eolOf = (unit: Unit) => lineEnding(visibleRaw(base.bytes, unit.start, unit.end), lineEnding(base.source));
     for (const c of live) {
       const { entry } = c;
@@ -2093,6 +2103,14 @@ class NoteController {
           entry.baseMarks = match.map.marks;
           entry.after = undefined;
           rebased.add(entry);
+          // The caret was in one of the merged pending paragraphs: those
+          // entries are gone now, so put it at the end of the text just
+          // written instead of leaving it stranded in the rebuilt head.
+          if (options.caret && (options.caret.entry === entry
+            || (c.extraEntries ?? []).includes(options.caret.entry))) {
+            const last = "units" in match ? match.units[match.units.length - 1] : match.unit;
+            mergedCaretEnd = Math.min(last.end, bytesNow.length);
+          }
         } else {
           discard.add(entry);
           unmatched.push(c.text);
@@ -2113,9 +2131,10 @@ class NoteController {
       const byte = restore.entry.map?.right[restore.position];
       if (byte !== undefined && !Number.isNaN(byte)) restoreByte = byte;
     }
+    if (mergedCaretEnd !== undefined) restoreByte = mergedCaretEnd;
     const lost = this.relocate(next, discard, rebased);
     lost.push(...unmatched);
-    this.sync(snapshot, next, { restoreByte, discard });
+    this.sync(snapshot, next, { restoreByte, discard, rebased });
     // The save rebuilt nodes; put the caret back where typing left it (the
     // same entry object, rebased onto its new unit), clamped to its text,
     // unless an explicit restore already placed it.
