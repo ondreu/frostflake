@@ -3887,7 +3887,7 @@ async function tasksWorkspace(kind, url) {
     await tasks.getByText("Included task", { exact: true }).waitFor();
     assert.equal(await tasks.getByText("Ordinary checkbox", { exact: true }).count(), 0);
     assert.equal(await tasks.getByText("Default tag task", { exact: true }).count(), 0);
-    await tasks.getByText("Included task", { exact: true }).click();
+    await tasks.getByRole("button", { name: "Details for Included task", exact: true }).click();
     const detail = page.getByRole("group", { name: "Task details" });
     await detail.getByText("Edit task fields", { exact: true }).click();
     const due = detail.getByLabel("Due", { exact: true });
@@ -3910,6 +3910,7 @@ async function tasksWorkspace(kind, url) {
     await tasks.getByRole("button", { name: "Board", exact: true }).click();
     await tasks.locator(".tboard").waitFor();
     await page.setViewportSize({ width: 360, height: 800 });
+    await page.reload();
     await page.getByRole("navigation", { name: "Main", exact: true }).getByRole("button", { name: "Tasks" }).click();
     await tasks.locator(".tlist").first().waitFor();
     assert.equal(await tasks.getByRole("button", { name: /^(Board|Matrix)$/ }).count(), 0);

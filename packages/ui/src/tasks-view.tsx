@@ -203,6 +203,9 @@ function Row({ task, today, canWrite, selected, busy, onSelect, onToggle, onOpen
       <Chips task={task} />
       <DueChip task={task} today={today} />
       <span className="tsrc">{noteName(task.path)}</span>
+      <button type="button" className="icobtn task-row-details"
+        aria-label={t("tasks.detailsFor", "Details for {task}", { task: task.text })}
+        aria-pressed={selected} onClick={(event) => { event.stopPropagation(); onSelect(); }}><Icon name="dots" /></button>
     </li>
   );
 }
