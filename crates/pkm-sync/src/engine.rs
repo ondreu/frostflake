@@ -1221,7 +1221,17 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             })
                             .collect();
                         let moves = resolve_collisions(&placed);
-                        if let Some(sibling) = moves.get(&version.file_id).cloned() {
+                        if let Some(sibling0) = moves.get(&version.file_id).cloned() {
+                            // resolve_collisions only sees state paths. A
+                            // replica may already hold files at the
+                            // deterministic sibling (crash residue or an
+                            // earlier copy), so pick the first name free
+                            // in the replica listing; EEXIST here wedges
+                            // every later round (SSS-11).
+                            let sibling = free_numbered(
+                                if sibling0 == at { &sibling0 } else { &at },
+                                &local.taken(),
+                            );
                             // This file loses the path: land its bytes at
                             // the sibling and record that path. The tail
                             // below still saves the incoming base.
@@ -1257,17 +1267,20 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             }
                             state_path_override = Some(sibling);
                             handled_collision = true;
-                        } else if let Some((occupant_id, _)) =
+                        } else if let Some((_occupant_id, _)) =
                             state.files.iter().find(|(other_id, other)| {
                                 **other_id != version.file_id
                                     && !other.deleted
                                     && path_key(&other.path) == path_key(&metadata.path)
                             })
-                            && let Some(sibling) = moves.get(occupant_id).cloned()
                             && let Some((occupant, occupant_rev)) =
                                 local.occupant(&path_key(&metadata.path))
                             && occupant != at
                         {
+                            // Same disk-aware sibling choice as above:
+                            // settle's state-only name may be occupied
+                            // by an untracked copy (SSS-11).
+                            let sibling = free_numbered(&occupant, &local.taken());
                             // The occupant loses: move its replica file to
                             // its sibling; settle/scan push its rename.
                             self.replica
