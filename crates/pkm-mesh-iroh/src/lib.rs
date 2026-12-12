@@ -25,7 +25,7 @@ use iroh::{
     endpoint::{Connection, RecvStream, SendStream, presets},
     tls::CaTlsConfig,
 };
-use pkm_mesh::session::Conn;
+use pkm_mesh::session::{AUTH_CAP, Conn, PRE_AUTH_CAP};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     runtime::Runtime,
@@ -35,8 +35,6 @@ use tokio::{
 /// iroh application for a device.
 pub const ALPN: &[u8] = b"pkm-mesh/1";
 const BINDING_LABEL: &[u8] = b"pkm-mesh session binding";
-/// The largest message a peer may announce (as with Noise).
-const MAX_MESSAGE: u64 = 1 << 32;
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Debug)]
@@ -205,6 +203,12 @@ pub struct IrohConn<'a> {
     send: SendStream,
     recv: RecvStream,
     binding: [u8; 32],
+    /// The largest message this end will buffer, before the header is
+    /// trusted. Starts at [`PRE_AUTH_CAP`]; the session raises it to
+    /// [`AUTH_CAP`] only after the peer's proof verifies. The buffer
+    /// itself grows only as bytes arrive (see `recv`), never in
+    /// proportion to the announced length.
+    cap: u64,
 }
 
 impl<'a> IrohConn<'a> {
@@ -224,6 +228,7 @@ impl<'a> IrohConn<'a> {
             send,
             recv,
             binding,
+            cap: PRE_AUTH_CAP,
         })
     }
 
@@ -253,19 +258,43 @@ impl Conn for IrohConn<'_> {
     }
 
     fn recv(&mut self) -> std::io::Result<Vec<u8>> {
-        let Self { runtime, recv, .. } = self;
+        let Self {
+            runtime,
+            recv,
+            cap,
+            ..
+        } = self;
+        let cap = *cap;
         runtime.block_on(async {
             let length = recv.read_u64().await?;
-            if length > MAX_MESSAGE {
+            if length > cap {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "message too long",
                 ));
             }
-            let mut message = vec![0u8; length as usize];
-            AsyncReadExt::read_exact(recv, &mut message).await?;
+            // Grow only as bytes arrive: never allocate in proportion
+            // to the announced length, so a bare header costs nothing
+            // beyond the (already capped) promise itself.
+            let mut message = Vec::new();
+            let mut chunk = [0u8; 8 * 1024];
+            let mut remaining = length;
+            while remaining > 0 {
+                let want = usize::try_from(remaining.min(chunk.len() as u64))
+                    .map_err(|_| std::io::ErrorKind::InvalidData)?;
+                let read = AsyncReadExt::read(recv, &mut chunk[..want]).await?;
+                if read == 0 {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
+                }
+                message.extend_from_slice(&chunk[..read]);
+                remaining -= read as u64;
+            }
             Ok(message)
         })
+    }
+
+    fn authenticate(&mut self) {
+        self.cap = AUTH_CAP;
     }
 
     fn binding(&self) -> [u8; 32] {
@@ -337,6 +366,32 @@ mod tests {
             started.elapsed()
         );
         let _ = server.join();
+        client_node.close();
+    }
+
+    /// Crypto issue 4, post-auth half (iroh): the same 2 MiB announcement
+    /// refused before the proof is accepted (and reassembled by the
+    /// grow-as-you-read loop) once `authenticate` raises the cap — the
+    /// single-large-attachment history round still arrives whole.
+    #[test]
+    fn a_message_above_the_preauth_cap_is_accepted_after_authentication() {
+        let server_node = test_node();
+        let address = server_node.address();
+        let message = vec![0xa5u8; 2 * 1024 * 1024];
+        let expected = message.clone();
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = server_node.accept().unwrap();
+            conn.authenticate();
+            let received = conn.recv();
+            conn.finish();
+            received
+        });
+        let client_node = test_node();
+        let mut client = client_node.connect(&address).unwrap();
+        client.send(&message).unwrap();
+        client.finish();
+        let received = server.join().unwrap().unwrap();
+        assert_eq!(received, expected);
         client_node.close();
     }
 }
