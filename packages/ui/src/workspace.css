@@ -1132,3 +1132,7 @@ th:hover > .table-col-handle .table-handle-trigger,
 .sync-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-success); }
 .sync-pill[data-state="syncing"] i, .sync-pill[data-state="starting"] i { background: var(--color-warning); }
 .sync-pill[data-state="error"] i, .sync-pill[data-state="retrying"] i, .sync-pill[data-state="stopped"] i { background: var(--color-danger); }
+
+/* Reload is a recovery action, not permanent chrome: it appears on header hover or focus. */
+.document-actions .reload-action { opacity: 0; }
+.doc-head:hover .reload-action, .doc-head:focus-within .reload-action { opacity: 1; }
