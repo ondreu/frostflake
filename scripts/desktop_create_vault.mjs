@@ -30,11 +30,19 @@ async function webdriver(method, path, body) {
 class Window {
   constructor(id) { this.id = id; }
   call(method, path, body) { return webdriver(method, `/session/${this.id}${path}`, body); }
-  find(using, value) {
-    return this.call("POST", "/element", { using, value }).then((found) => {
-      assert.ok(found?.[ELEMENT], `missing element ${value}: ${JSON.stringify(found)}`);
-      return found[ELEMENT];
-    });
+  async find(using, value) {
+    // React may not have rendered the control yet, and a click can reload the
+    // page while a query is in flight; both mean "not yet", not a failure.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const found = await this.call("POST", "/element", { using, value });
+        if (found?.[ELEMENT]) return found[ELEMENT];
+      } catch (error) {
+        if (!/no such element|no such frame|before the unload event/.test(String(error))) throw error;
+      }
+      if (attempt >= 100) throw new Error(`missing element ${value}`);
+      await new Promise((done) => setTimeout(done, 100));
+    }
   }
   css(selector) { return this.find("css selector", selector); }
   button(text) { return this.find("xpath", `//button[normalize-space()='${text}']`); }
