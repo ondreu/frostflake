@@ -505,14 +505,44 @@ fn a_grown_blob_file_is_refused() {
 #[test]
 fn an_approval_with_too_many_wraps_is_refused() {
     let f = fixture();
-    let device = f.store.add_device(f.vault, "Member").unwrap().0;
+    let member_signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+    let (device, _) = f
+        .store
+        .add_device(
+            f.vault,
+            "Member",
+            DeviceId::from_bytes([0xD1; 16]),
+            &member_signer.public_hex(),
+            &"aa".repeat(32),
+        )
+        .unwrap();
     let slot = f.store.create_pairing(f.vault, device, 300).unwrap();
+    let owner = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x21; 32]);
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        device,
+        &member_signer.public_hex(),
+        &"aa".repeat(32),
+    );
+    f.store
+        .set_owner_signing_public(f.vault, &owner.public_hex())
+        .unwrap();
+    f.store.append_chain_op(f.vault, &genesis).unwrap();
+    let joiner_signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x32; 32]);
     let approval = Approval {
         lease_seconds: None,
         read_only: false,
         wraps: (0..=MAX_WRAPS)
             .map(|_| (KeyEpoch::INITIAL, "AA==".to_owned()))
             .collect(),
+        chain_add: Some(member_signer.sign_add(
+            vec![genesis.id()],
+            DeviceId::from_bytes([0xD2; 16]),
+            &joiner_signer.public_hex(),
+            &"ab".repeat(32),
+        )),
+        signing_public: Some(joiner_signer.public_hex()),
+        approver: Some(device),
     };
     assert!(matches!(
         f.store
