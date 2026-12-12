@@ -242,6 +242,9 @@
 .task-create label, .settings-task-filter label, .task-fields label { display: grid; gap: var(--space-2); min-width: 0; }
 .task-create input, .settings-task-filter input, .task-fields :is(input, select) { width: 100%; min-width: 0; }
 .task-field-editor summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
+.task-workspace-settings { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: var(--space-3); border-color: var(--color-border); }
+.settings-task-filter .task-completed-setting { display: flex; align-items: center; min-height: var(--control-height); }
+.settings-task-filter .task-completed-setting input { width: auto; }
 .phone-shell .tasks-view .tfilter { min-height: 44px; }
 .base-view .base-head { padding: var(--space-2); }
 .base-status-tag { display: inline-block; padding: 1px var(--space-2); border-radius: var(--radius-pill); color: var(--color-accent-ink); background: var(--color-accent-soft); }

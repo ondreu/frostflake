@@ -4,6 +4,7 @@ import { Icon, type IconName } from "./icons";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
+import { URGENT_DAYS } from "./tasks-model";
 
 // App settings: kept on this device (app config), never in the vault.
 
@@ -48,6 +49,9 @@ export type Settings = {
   dailyCarryOver: boolean;
   /** Where new drawings go; the Obsidian Excalidraw plugin's default folder. */
   excalidrawFolder: string;
+  tasksView: "list" | "board" | "matrix";
+  tasksCompletedInList: boolean;
+  tasksUrgencyDays: number;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -59,6 +63,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inboxFolder: DEFAULT_INBOX_SETTINGS.folder,
   ...DEFAULT_DAILY_APP_SETTINGS,
   excalidrawFolder: "Excalidraw",
+  tasksView: "list", tasksCompletedInList: false, tasksUrgencyDays: URGENT_DAYS,
 };
 
 const KEY = "pkm-settings";

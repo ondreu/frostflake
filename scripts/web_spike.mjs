@@ -3888,14 +3888,19 @@ async function tasksWorkspace(kind, url) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await openPage(context, url, kind);
     const path = "Task workspace fixture.md";
-    const source = "\uFEFF# Checklist\r\n\r\n- [ ] Included task #todo\r\n- [ ] Ordinary checkbox\r\n- [ ] Default tag task #task\r\n";
+    const source = "\uFEFF# Checklist\r\n\r\n- [ ] Included task #todo\r\n- [ ] Ordinary checkbox\r\n- [ ] Default tag task #task\r\n- [x] Completed task #todo\r\n";
     await putExternal(page, path, encode(source));
     await page.reload();
     const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
-    async function taskFilter(filter) {
+    async function taskFilter(filter, workspace = false) {
       await navigation.getByRole("button", { name: "Settings", exact: true }).click();
       const settings = page.getByRole("region", { name: "Settings" });
       await settings.getByRole("button", { name: "Tasks", exact: true }).click();
+      if (workspace) {
+        await settings.getByLabel("Default task view", { exact: true }).selectOption("board");
+        await settings.getByLabel("Show completed tasks in List", { exact: true }).check();
+        await settings.getByLabel("Matrix urgency in days", { exact: true }).selectOption("7");
+      }
       await settings.getByRole("textbox", { name: "Task tag", exact: true }).fill(filter);
       await settings.getByRole("button", { name: "Save task filter", exact: true }).click();
       await settings.getByText("Task filter saved.").waitFor();
@@ -3907,6 +3912,7 @@ async function tasksWorkspace(kind, url) {
     await tasks.getByText("Included task", { exact: true }).waitFor();
     assert.equal(await tasks.getByText("Ordinary checkbox", { exact: true }).count(), 0);
     assert.equal(await tasks.getByText("Default tag task", { exact: true }).count(), 0);
+    assert.equal(await tasks.getByText("Completed task", { exact: true }).count(), 0);
     await tasks.getByRole("button", { name: "Details for Included task", exact: true }).click();
     const detail = page.getByRole("group", { name: "Task details" });
     await detail.getByText("Edit task fields", { exact: true }).click();
@@ -3925,14 +3931,18 @@ async function tasksWorkspace(kind, url) {
     assert.ok(daily, "the task was saved to today's daily note");
     assert.equal(stored[daily].toString().match(/- \[ \] Wire the review #todo/g)?.length, 1);
     assert.deepEqual(stored[path], encode(expected));
-    await taskFilter("");
+    await taskFilter("", true);
     await tasks.getByText("Ordinary checkbox", { exact: true }).waitFor();
-    await tasks.getByRole("button", { name: "Board", exact: true }).click();
+    assert.equal(await tasks.getByRole("button", { name: "Board", exact: true }).getAttribute("aria-pressed"), "true");
     await tasks.locator(".tboard").waitFor();
+    await tasks.getByRole("button", { name: "List", exact: true }).click();
+    await tasks.getByRole("region", { name: "Done", exact: true }).getByText("Completed task", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pkm-settings")).tasksUrgencyDays), 7);
     await page.setViewportSize({ width: 360, height: 800 });
     await page.reload();
     await page.getByRole("navigation", { name: "Main", exact: true }).getByRole("button", { name: "Tasks" }).click();
     await tasks.locator(".tlist").first().waitFor();
+    await tasks.getByText("Completed task", { exact: true }).waitFor();
     assert.equal(await tasks.getByRole("button", { name: /^(Board|Matrix)$/ }).count(), 0);
     assert.deepEqual(page.errors, []);
   } finally {

@@ -195,13 +195,13 @@ export function isImportant(task: VaultTask): boolean {
 }
 
 /** Due within `URGENT_DAYS` days of today, or overdue. */
-export function isUrgent(task: VaultTask, today: string): boolean {
+export function isUrgent(task: VaultTask, today: string, urgencyDays = URGENT_DAYS): boolean {
   const days = task.due ? daysFrom(today, task.due) : null;
-  return days !== null && days <= URGENT_DAYS;
+  return days !== null && days <= urgencyDays;
 }
 
 /** The Eisenhower matrix of open tasks: Do first, Schedule, Delegate, Eliminate. */
-export function matrixQuadrants(tasks: VaultTask[], today: string): Quadrant[] {
+export function matrixQuadrants(tasks: VaultTask[], today: string, urgencyDays = URGENT_DAYS): Quadrant[] {
   const quadrants: Quadrant[] = [
     { key: "do", title: "Do first", hint: "important · urgent", tasks: [] },
     { key: "schedule", title: "Schedule", hint: "important · not urgent", tasks: [] },
@@ -210,7 +210,7 @@ export function matrixQuadrants(tasks: VaultTask[], today: string): Quadrant[] {
   ];
   for (const task of sortTasks(tasks.filter(isOpen))) {
     const important = isImportant(task);
-    const urgent = isUrgent(task, today);
+    const urgent = isUrgent(task, today, urgencyDays);
     quadrants[important ? (urgent ? 0 : 1) : (urgent ? 2 : 3)].tasks.push(task);
   }
   return quadrants;

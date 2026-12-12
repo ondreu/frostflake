@@ -3,6 +3,7 @@ import { errorMessage, type NoteHost, type TaskEdit, type TasksQueryResult, type
 import { Icon } from "./icons";
 import { useIsMobile } from "./mobile";
 import { t } from "./i18n";
+import { useSettings } from "./settings";
 import {
   FILTER_CHIPS, GLOBAL_FILTER, boardColumns, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
   editTask, listGroups, localDate, matrixQuadrants, openCount, taskKey, toggledStatus,
@@ -17,9 +18,9 @@ import {
 export type TaskMode = "list" | "board" | "matrix";
 
 const MODES: { id: TaskMode; label: string; icon: "list" | "board" | "matrix" }[] = [
-  { id: "list", label: "List", icon: "list" },
-  { id: "board", label: "Board", icon: "board" },
-  { id: "matrix", label: "Matrix", icon: "matrix" },
+  { id: "list", label: t("tasks.viewList", "List"), icon: "list" },
+  { id: "board", label: t("tasks.viewBoard", "Board"), icon: "board" },
+  { id: "matrix", label: t("tasks.viewMatrix", "Matrix"), icon: "matrix" },
 ];
 
 const STATUSES: { id: string; label: string }[] = [
@@ -123,6 +124,8 @@ export function useTasks(host: NoteHost, refresh: number, onSaved?: (path: strin
 }
 
 export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHost; canWrite: boolean; onSaved: () => void }) {
+  const { settings, update } = useSettings();
+  const phone = useIsMobile();
   const [draft, setDraft] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -151,6 +154,26 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
     {!host.queryTasks && <p className="planned-feature">{t("tasks.queriesPlanned", "Rendered task queries · Planned")}</p>}
     {canWrite && <button type="submit" className="secondary" disabled={draft === null || busy}>{t("tasks.saveFilter", "Save task filter")}</button>}
     {status && <p role="status">{status}</p>}
+    <fieldset className="task-workspace-settings">
+      <legend>{t("tasks.workspacePreferences", "Workspace")}</legend>
+      {!phone && <label>{t("tasks.defaultView", "Default task view")}
+        <select value={settings.tasksView} onChange={(event) => {
+          const mode = MODES.find(({ id }) => id === event.currentTarget.value);
+          if (mode) update({ tasksView: mode.id });
+        }}>
+          {MODES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>}
+      <label className="task-completed-setting"><input type="checkbox" checked={settings.tasksCompletedInList}
+        onChange={(event) => update({ tasksCompletedInList: event.currentTarget.checked })} />
+        {t("tasks.showCompletedInList", "Show completed tasks in List")}
+      </label>
+      {!phone && <label>{t("tasks.urgentWithin", "Matrix urgency in days")}
+        <select value={settings.tasksUrgencyDays} onChange={(event) => update({ tasksUrgencyDays: Number(event.currentTarget.value) })}>
+          {[0, 1, 2, 3, 7, 14, 30].map((days) => <option key={days} value={days}>{days}</option>)}
+        </select>
+      </label>}
+    </fieldset>
   </form>;
 }
 
@@ -304,8 +327,6 @@ type BoardProps = {
   onToggle: (task: VaultTask) => void;
   /** Opens the note at the task's line. */
   onOpen: (task: VaultTask) => void;
-  initialMode?: TaskMode;
-  initialChip?: FilterChip;
   filter?: string;
   actions?: React.ReactNode;
   toolPanel?: React.ReactNode;
@@ -313,13 +334,14 @@ type BoardProps = {
 
 /** The view itself: head, filters, and List, Board, or Matrix. Presentational: it holds only which of them is shown. */
 export function TasksBoard({
-  tasks, today, canWrite, selected, pending, onSelect, onToggle, onOpen, initialMode = "list", initialChip = "open",
+  tasks, today, canWrite, selected, pending, onSelect, onToggle, onOpen,
   filter = GLOBAL_FILTER, actions, toolPanel,
 }: BoardProps) {
   const phone = useIsMobile();
-  const [desktopMode, setMode] = useState<TaskMode>(initialMode);
+  const { settings } = useSettings();
+  const [desktopMode, setMode] = useState<TaskMode>(settings.tasksView);
   const mode = phone ? "list" : desktopMode;
-  const [chip, setChip] = useState<FilterChip>(initialChip);
+  const [chip, setChip] = useState<FilterChip>("open");
   const [showCancelled, setShowCancelled] = useState(false);
   const open = openCount(tasks);
   const doneThisWeek = tasks.filter((task) => isDone(task) && task.completion
@@ -373,6 +395,7 @@ export function TasksBoard({
 
       {tasks.length > 0 && mode === "list" && (() => {
         const groups = listGroups(tasks, chip, today);
+        if (chip === "open" && settings.tasksCompletedInList) groups.push(...listGroups(tasks, "done", today));
         if (!groups.length) return <p className="tasks-empty">{EMPTY[chip]}</p>;
         return (
           <div className="tasks-body">
@@ -411,7 +434,7 @@ export function TasksBoard({
       {tasks.length > 0 && mode === "matrix" && (
         <div className="tasks-body">
           <div className="tmatrix">
-            {matrixQuadrants(tasks, today).map((quadrant) => (
+            {matrixQuadrants(tasks, today, settings.tasksUrgencyDays).map((quadrant) => (
               <section key={quadrant.key} className={`tquad ${quadrant.key}`} aria-label={quadrant.title}>
                 <header><b>{quadrant.title}</b><span>{quadrant.hint}</span><span className="n">{quadrant.tasks.length}</span></header>
                 {quadrant.tasks.map(card)}
@@ -435,6 +458,7 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   onCreated: () => void;
 }) {
   const { tasks, error, notice } = state;
+  const { settings } = useSettings();
   const phone = useIsMobile();
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
@@ -473,7 +497,7 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
       {creationStatus && <p className="banner" role="status">{creationStatus}</p>}
       {!tasks && !error && <p className="instruction">Loading tasks…</p>}
       {tasks && (
-        <TasksBoard tasks={tasks} today={state.today} canWrite={canWrite} selected={state.selected} pending={state.pending} filter={state.filter}
+        <TasksBoard key={settings.tasksView} tasks={tasks} today={state.today} canWrite={canWrite} selected={state.selected} pending={state.pending} filter={state.filter}
           toolPanel={createPanel}
           actions={canWrite && (host.addTask ? <button ref={trigger} type="button" className="secondary" aria-expanded={creating}
             onClick={() => { setCreating(!creating); setCreationStatus(""); }}><Icon name="plus" />{t("tasks.new", "Add task")}</button>
