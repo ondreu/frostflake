@@ -2013,7 +2013,38 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 None => missing.push((*id, file)),
             }
         }
+        // A lone missing file with a lone unclaimed local file is a
+        // rename+edit, not a delete plus a create (SSS-04): the moved
+        // file's bytes changed, so the revision search below cannot
+        // attribute it, and pushing delete+create would split one file
+        // into two ids that never reunite. With several missing or
+        // several unclaimed files the attribution is ambiguous and the
+        // revision search (then delete+create) decides as before.
+        let lone_move = if missing.len() == 1 {
+            let unclaimed: Vec<&String> = local
+                .keys()
+                .filter(|path| !claimed.contains(path.as_str()))
+                .collect();
+            match unclaimed.as_slice() {
+                [only] if **only != missing[0].1.path => Some((*only).clone()),
+                _ => None,
+            }
+        } else {
+            None
+        };
         for (id, file) in missing {
+            if let Some(to) = &lone_move {
+                // The lone unclaimed file is this file, moved and edited:
+                // one edit version at the new path (prepare reads the
+                // bytes there).
+                claimed.insert(local.get_key_value(to).expect("listed").0);
+                changes.push(Change::Edit {
+                    file: id,
+                    parent: file.version,
+                    path: to.clone(),
+                });
+                continue;
+            }
             // Gone from its path: renamed if a new path holds its bytes.
             let renamed = local
                 .iter()
