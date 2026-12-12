@@ -255,7 +255,7 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
   pipes, CRLF, formula comments `%% =… %%` stay attached to their cell and
   references re-evaluate via T3); idempotence with `recalculate_table`.
 
-### T3. Expose table recalculation to the UI hosts (unblocks E formula bar)
+### T3. Expose table recalculation to the UI hosts (unblocks E formula bar) — READY
 
 - Goal: `recalculateTable(source, unit)` reachable from `NoteHost` on D and W.
 - Files: `crates/pkm-web/src/lib.rs` already exports `pkm_table_recalculate`
@@ -265,8 +265,17 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
   method in `packages/ui/src/host.ts`. MCP `recalculate_table` already works.
 - Tests: a table with `%% =SUM(…) %%` cells recalculates identically via
   desktop command, WASM wrapper, and MCP on the same fixture.
+- READY: contract `recalculateTable(source, unit): Promise<Patch[]>` in
+  `packages/ui/src/host.ts`; desktop `plan_table_recalc` command +
+  `tauri-host` call-through; web `Core.recalculateTable` (WASM
+  `pkm_table_recalculate`) + `browserHost`; MCP `recalculate_table` (dry-run
+  planner is the same core call). Parity tests
+  `t3_desktop_core_and_wasm_recalculate_identically_on_the_golden_fixture`
+  and `t3_sum_cells_recalculate_identically_across_hosts`
+  (`crates/pkm-web/tests/table_recalc_parity.rs`) plus the existing MCP
+  dry-run tests prove identical patches on the shared fixture.
 
-### T4. Full search filters in contract and hosts (unblocks A search tab)
+### T4. Full search filters in contract and hosts (unblocks A search tab) — READY
 
 - Goal: folder, tag, type (frontmatter `type`), property (key=value),
   date range (updated/created), and mode (`bm25`|`hybrid` — semantic-only
@@ -283,6 +292,22 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
 - Tests: one fixture vault; each filter alone and combined returns the same
   path set on Vault, MCP, desktop command, and WASM; cursor stability under
   filters (existing fingerprint rules).
+- READY: `SearchCriteria` (folder, tags + `tagMatch`, `noteType`,
+  `properties`, `updatedFrom`/`updatedTo`, `createdFrom`/`createdTo`, `mode`)
+  in `packages/ui/src/host.ts` with
+  `search(query, criteria?, cursor?): Promise<SearchPage>`; core
+  `SearchCriteria` in `pkm-retrieval` shared by `Vault::search_criteria`
+  (`search_filtered` kept as a wrapper), the WASM `pkm_search` /
+  `pkm_index_search` requests, the desktop `search` command and MCP
+  `search` inputs; `browserHost` and `server-session` pass criteria and
+  cursor through. Invalid or inverted date ranges are refused as
+  `invalid_search_criteria` on every host. Parity tests
+  `t4_filters_give_the_same_path_set_on_vault_web_and_index` and
+  `t4_cursor_stays_stable_under_filters_and_expires_on_criteria_change`
+  (`crates/pkm-web/tests/search_parity.rs`) cover each filter alone,
+  combined, hybrid mode, and cursor expiry under changed criteria; the
+  desktop command and MCP both call `Vault::search_criteria`, so their
+  path sets are the Vault's by construction.
 
 ### T5. Plain-note creation on desktop and web hosts (unblocks B, @ menu, quick capture) — READY (core + hosts; UI control in the user's UI pass)
 

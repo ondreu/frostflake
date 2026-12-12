@@ -1633,3 +1633,19 @@ yields them, kept as it was and pinned by test.
 | Green after the fix | 2026-12-10: `pkm-retrieval` backlink/graph tests, `pkm-vault-fs` backlink tests, shared UI tests, MCP smoke and web ABI context assertions pass. |
 | `scripts/check.sh` | 2026-12-10, `ba59219f` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
 | `scripts/web_checks.sh` | 2026-12-10, `ba59219f` through `scripts/run_heavy.sh --wait --exclusive` with `NODE_PATH=/var/home/ondreu/pkm-a2-tools/node_modules`: exit 0 (ABI with the new context fields, stores, preview, properties, server sync, welcome, mobile, rotation, large vault). |
+
+## T3/T4 host parity (table recalculation + full search filters)
+
+Host contract only (no UI): `NoteHost.recalculateTable` and
+`NoteHost.search(query, criteria?, cursor?)` with the full `SearchCriteria`
+(folder, tags, tagMatch, noteType, properties, updated/created ranges,
+mode) on desktop, web, server and MCP. The implementations landed earlier
+(T3 with the table planners, T4 in `e5cfa4a`); this slice closes the
+remaining parity hole — `browserHost.search` dropped the cursor — and adds
+cross-host parity tests that prove the same fixture gives the same patches
+(T3) and the same path sets (T4) on every host, with cursor stability
+under filters.
+
+| Check | Latest result |
+| --- | --- |
+| Parity tests | `t3_desktop_core_and_wasm_recalculate_identically_on_the_golden_fixture`, `t3_sum_cells_recalculate_identically_across_hosts` (`crates/pkm-web/tests/table_recalc_parity.rs`); `t4_filters_give_the_same_path_set_on_vault_web_and_index`, `t4_cursor_stays_stable_under_filters_and_expires_on_criteria_change` (`crates/pkm-web/tests/search_parity.rs`). Desktop command and MCP call the same core planners the WASM boundary wraps. |
