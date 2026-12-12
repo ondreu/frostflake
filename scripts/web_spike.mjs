@@ -2676,9 +2676,9 @@ async function tasksQuery(kind, url) {
     const page = await openPage(context, url, kind);
     const source =
       "## Maintenance\n- [ ] Repair pump ⏫ [due:: 2026-12-12] #ops #task\n- [ ] Soon 📅 2026-12-11 #task\n- [x] Done ✅ 2026-12-05 #task\n";
-    await page.evaluate(async ([path, bytes]) => {
-      await window.pkmSpike.store.put(path, new Uint8Array(bytes));
-    }, ["Query.md", encode(source)]);
+    await putExternal(page, "Query.md", encode(source));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
     const result = await page.evaluate(async () =>
       window.pkmSpike.host.queryTasks("not done\nsort by due", "2026-12-11"));
     assert.deepEqual(result.tasks.map((task) => task.text), ["Soon", "Repair pump"], JSON.stringify(result));

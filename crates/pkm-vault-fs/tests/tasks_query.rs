@@ -30,13 +30,15 @@ fn query_tasks_runs_the_block_over_the_vault() {
         .iter()
         .map(|hit| hit.task.text.as_str())
         .collect();
-    assert_eq!(texts, ["Soon", "Call Ada", "Repair pump"]);
-    assert_eq!(result.tasks[2].task.priority.as_deref(), Some("high"));
+    // `sort by due`: Soon (due 12-11) first, Repair (due 12-12) second,
+    // Call Ada (start only, no due date) last.
+    assert_eq!(texts, ["Soon", "Repair pump #ops", "Call Ada"]);
+    assert_eq!(result.tasks[1].task.priority.as_deref(), Some("high"));
     assert_eq!(
-        result.tasks[2].task.heading.as_deref(),
+        result.tasks[1].task.heading.as_deref(),
         Some("Maintenance/Q4")
     );
-    assert_eq!(result.tasks[1].task.start.as_deref(), Some("2026-12-08"));
+    assert_eq!(result.tasks[2].task.start.as_deref(), Some("2026-12-08"));
     assert!(result.tasks.iter().all(|hit| !hit.revision.is_empty()));
 
     let grouped = vault
