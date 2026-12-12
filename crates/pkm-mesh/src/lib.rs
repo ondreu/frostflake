@@ -1369,19 +1369,29 @@ impl Replica {
     pub fn compact(&mut self) -> Frontier {
         let keep = self.keep_set();
         let frontier = self.frontier();
-        for (id, version) in self.versions.iter() {
-            if !keep.contains(id) {
-                version.content.drop_bytes();
+        // Replace (never mutate) dropped cells: content cells are
+        // shared with in-flight session snapshot clones and with
+        // peers' replicas that adopted our entries, so dropping bytes
+        // in place would silently empty versions those holders still
+        // need to show or forward (churn divergence, bug B2 rerun).
+        // Replacement leaves every other holder's cell untouched; the
+        // durable rewrite below travels digest-only for these ids.
+        let dropped = |version: &Version| {
+            ContentCell::dropped_with_digest(
+                version.has_content(),
+                version.content.content_digest(),
+            )
+        };
+        for (id, version) in self.versions.iter_mut() {
+            if !keep.contains(id) && version.content.is_loaded() {
+                version.content = dropped(version);
             }
         }
-        // Log copies share the index cell (insert guarantees it), so
-        // dropping via the index covers them; drop via the logs too
-        // for any entry inserted before sharing was established.
-        for log in self.logs.values() {
-            for (entry, _) in log {
+        for log in self.logs.values_mut() {
+            for (entry, _) in log.iter_mut() {
                 let id = entry.version.id();
-                if !keep.contains(&id) {
-                    entry.version.content.drop_bytes();
+                if !keep.contains(&id) && entry.version.content.is_loaded() {
+                    entry.version.content = dropped(&entry.version);
                 }
             }
         }
