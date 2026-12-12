@@ -3631,7 +3631,7 @@ async function rendering(kind, url) {
     const calloutSource = "Before the callout.\n\n> [!note]- Reading notes\r\n> A **nested detail**.\r\n\nAfter the callout.\n";
     unchanged = await renderNote(page, calloutSource);
     const callout = page.locator(".preview [data-unit=callout]");
-    const fold = callout.locator("summary");
+    const fold = callout.locator(".glacier-callout > summary");
     const detail = callout.locator("strong", { hasText: "nested detail" });
     await fold.waitFor();
     assert.equal(await detail.isVisible(), false);
