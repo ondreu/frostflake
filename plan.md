@@ -769,3 +769,9 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - Codex V9 UI refactor, all nine chunks A–I. The native screenshot matrices and physical phone interaction remain unverified, and Iris's data-safety review (`frostflake-v9-review`) continues on the merged code.
   - Six opencode results: durability audit, error messages, core and server panics, core tests, self-hosting drift, MCP survey.
   - Rename cold preview: a link-only cold scan with a deterministic fill-counter guard replaces the wall-clock bound. None of the six opencode branches added cost; the ratio moved with the runner's faster walk.
+- December 12, 2026, ~14:30 UTC: Iris's model provider (OpenCode Go, `muse-ember-1.1-free`) rate-limited every request (HTTP 429). The limit resets at about 00:00 UTC (01:00 CET). Almost all Iris runs failed at once:
+  - fresh-note, never-lose-text, V9 review, keychain port, sync-server stress, mesh stress, web explore 2, MCP tools 6–10.
+  - The crypto/mesh review was still listed as running.
+  - The opencode workers share the same quota.
+
+  Until the reset, the coding session works the priority data-loss bugs with its own subagents, starting with the fresh-note first-keystroke loss on `claude/fresh-note-keystrokes`. After the reset: continue each failed Iris topic, one at a time, and check the desktop for leftover run_heavy jobs from the failed runs. The rate limit was flagged to the user.
