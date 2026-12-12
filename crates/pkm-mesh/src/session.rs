@@ -255,8 +255,7 @@ fn chunk_from(entries: &[Entry], from: usize) -> (&[Entry], usize) {
     while next < entries.len() {
         let size = entries[next]
             .version
-            .content
-            .as_ref()
+            .content_bytes()
             .map_or(0, |c| c.len());
         if next > from && bytes + size > MAX_HISTORY_CHUNK {
             break;
