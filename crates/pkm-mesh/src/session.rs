@@ -493,6 +493,10 @@ pub fn run_gated(
             let sent_empty = mine.is_empty();
             conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
             let (_next_frontier, entries) = recv_round(device, save, conn, &mut received)?;
+            received += device
+                .replica
+                .receive(&entries)
+                .map_err(SessionError::Sync)?;
             device.refresh_cutoffs();
             save.save(device).map_err(SessionError::Save)?;
             if sent_empty && entries.is_empty() {
