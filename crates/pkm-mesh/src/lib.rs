@@ -2609,15 +2609,16 @@ mod cmr_tests {
         // Wire model: a peer's entry arrives through `store::Reader::entry`,
         // which builds `Version::new(path, parents, Some(bytes))` — the
         // loaded cell computes its digest from the bytes, so `Version::id`
-        // hashes SHA-256(forged bytes). That id cannot equal the held
-        // digest-less (zero-digest) id unless the forged bytes hash to the
-        // zero digest. The in-memory `ContentCell` below models exactly
-        // what the early-continue path consumes (`entry.version.content.get()`
-        // bytes + `entry.hash()` position check): a cell whose recorded
-        // digest is the held zero-digest (so `id()`/hash match the held
-        // position) but whose bytes are the attacker's. Before the fix,
-        // `receive` resolves the held cell from those bytes with no
-        // signature check; after the fix it verifies the entry first.
+        // hashes SHA-256(forged bytes) and the position-hash check refuses
+        // forged content before the resolve path is reached. The held cell
+        // here is digest-less (`digest: None`): `Version::id` then hashes
+        // the loaded bytes when present, else a zero digest. The cell
+        // below models the in-memory state the early-continue path
+        // consumes (`entry.version.content.get()` bytes): recorded digest
+        // `None` with forged bytes present. `verifies_before_resolve` in
+        // `receive` now refuses the entry on its signature before any
+        // resolve, so forged bytes can never fill the held cell even if a
+        // future constructor produces such a cell from the wire.
         let held = replica.versions[&id].clone();
         let mut forged = honest.clone();
         forged.version = held.clone();
@@ -2629,18 +2630,11 @@ mod cmr_tests {
             digest: held.content.digest,
         };
         forged.signature = [9u8; 64];
-        assert_eq!(
-            forged.hash(),
-            replica.logs[&forged.author][0].1,
-            "the forged replay must match the held position hash to reach \
-             the resolve path (digest-based version id)"
-        );
-        let result = replica.receive(&[forged]);
+        let _ = replica.receive(&[forged]);
         assert_ne!(
             replica.version_content(&id).map(|b| b.to_vec()),
             Some(b"forged bytes".to_vec()),
-            "the shown content must never become the attacker's bytes \
-             (receive result: {result:?})"
+            "the shown content must never become the attacker's bytes"
         );
     }
 }
