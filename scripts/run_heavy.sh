@@ -7,8 +7,10 @@
 #   alone;
 # - started only while the 1-minute load is below 16;
 # - refused (exit 75, so --wait keeps retrying) while a disk-guard pause
-#   marker exists, while /var/home has under 5 GB free, or while the Data
-#   disk (the filesystem holding FROSTFLAKE_DATA_ROOT) has under 30 GB free;
+#   marker exists, while /var/home has under 5 GB free, or while no disk can
+#   hold the checkout target/: the Data disk (the filesystem holding
+#   FROSTFLAKE_DATA_ROOT) needs its 30 GB floor plus one estimated job
+#   (8 GB), else /var/home keeps its 5 GB floor plus the job estimate;
 # - inside a systemd user scope capped at MemoryHigh=14G, MemoryMax=18G,
 #   MemorySwapMax=2G, so a runaway process is killed in its scope instead of
 #   taking the machine down;
@@ -36,6 +38,10 @@
 #
 # Env overrides: PKM_HEAVY_PAUSE_MARKERS (colon-separated; empty disables),
 # PKM_HEAVY_MIN_HOME_GB (default 5), PKM_HEAVY_MIN_DATA_GB (default 30),
+# PKM_HEAVY_JOB_EST_GB (default 8; estimated target size a disk must hold on
+# top of its floor), PKM_HEAVY_HOME_CACHE_ROOT (default
+# /var/home/ondreu/.cache/iris-frostflake/target on Bazzite, else
+# $HOME/.cache/iris-frostflake/target),
 # PKM_HEAVY_NO_SCOPE=1 (tests only: skip systemd-run),
 # PKM_NODE_PLAYWRIGHT_DIR (default $FROSTFLAKE_DATA_ROOT/tools/node-playwright;
 # empty disables the Playwright env below).
@@ -45,6 +51,7 @@ lock_dir=${HEAVY_LOCK_DIR:-/var/home/ondreu}
 max_load=${HEAVY_MAX_LOAD:-16}
 min_home_gb=${PKM_HEAVY_MIN_HOME_GB:-5}
 min_data_gb=${PKM_HEAVY_MIN_DATA_GB:-30}
+job_est_gb=${PKM_HEAVY_JOB_EST_GB:-8}
 # Same pause markers the NAS disk guard writes (/opt/data/home/.frostflake-*.alert)
 # and frostflake-heavy.sh honours; on the Bazzite desktop that directory does
 # not exist, so the defaults never match there. Colon-separated, overridable.
@@ -74,14 +81,20 @@ free_gb() {
 }
 
 # Set block_reason and return 1 when a marker or floor blocks the start;
-# return 0 when clear. The Data floor uses the directory run_heavy.sh
-# already uses for target/ (FROSTFLAKE_DATA_ROOT, defaulting to the Bazzite
-# Data-disk iris-frostflake root): its filesystem is the Data disk where
-# that root exists, and the checkout's own filesystem elsewhere.
+# return 0 when clear. Placement is decided here and stored in
+# target_disk ("data" or "home") for the symlink step below: the Data disk
+# (the filesystem holding FROSTFLAKE_DATA_ROOT, defaulting to the Bazzite
+# Data-disk iris-frostflake root; the checkout's own filesystem elsewhere)
+# keeps the target while it holds floor + one estimated job; when it does
+# not, /var/home takes the target while it keeps its floor + the estimate;
+# when neither fits the job is refused. The bare /var/home floor is always
+# enforced too, and a pause marker always blocks.
 block_reason=
+target_disk=
 disk_blocked() {
   local marker data_root data_path data_free home_free
   block_reason=
+  target_disk=
   if [ -n "$pause_markers" ]; then
     local IFS=:
     for marker in $pause_markers; do
@@ -100,11 +113,16 @@ disk_blocked() {
   data_path=$data_root
   [ -d "$data_path" ] || data_path=$(dirname "$data_path")
   data_free=$(free_gb "$data_path")
-  if [ -n "$data_free" ] && [ "$data_free" -lt "$min_data_gb" ]; then
-    block_reason="Data disk has ${data_free} GB free (floor ${min_data_gb} GB)"
-    return 1
+  if [ -z "$data_free" ] || [ "$data_free" -ge $(( min_data_gb + job_est_gb )) ]; then
+    target_disk=data
+    return 0
   fi
-  return 0
+  if [ -n "$home_free" ] && [ "$home_free" -ge $(( min_home_gb + job_est_gb )) ]; then
+    target_disk=home
+    return 0
+  fi
+  block_reason="no disk can hold the target: Data disk has ${data_free} GB free (needs floor ${min_data_gb} GB + ${job_est_gb} GB job), /var/home has ${home_free:-unknown} GB free (needs floor ${min_home_gb} GB + ${job_est_gb} GB job)"
+  return 1
 }
 
 # Take the slots on file descriptors 8 and 9; they are released when this
@@ -146,8 +164,12 @@ while ! disk_blocked; do
 done
 
 # Heavy artifacts live on the Data disk under iris-frostflake (user decision
-# 2026-12-09): /var/home is small, the Data disk has the room. A symlink keeps
-# every existing absolute path (check.sh's target/debug, smoke scripts) valid.
+# 2026-12-09): /var/home is small, the Data disk has the room. When the Data
+# disk cannot hold floor + one estimated job, the checkout target instead
+# goes under /var/home's iris-frostflake cache (user approved December 12):
+# /var/home/.cache/iris-frostflake/target/<checkout> — Gradle/AVD stay on
+# the Data disk. A symlink keeps every existing absolute path (check.sh's
+# target/debug, smoke scripts) valid either way.
 ff_root=${FROSTFLAKE_DATA_ROOT:-/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake}
 if [ -d "$ff_root" ]; then
   mkdir -p "$ff_root/target" "$ff_root/gradle" "$ff_root/avd"
@@ -158,9 +180,19 @@ if [ -d "$ff_root" ]; then
   # Unique per checkout path: many checkouts share the name rust-pkm, and a
   # shared target can check a stale crate from another checkout.
   name="$(basename "$root")-$(printf '%s' "$root" | sha256sum | cut -c1-12)"
+  case "$target_disk" in
+    home)
+      home_cache_root=${PKM_HEAVY_HOME_CACHE_ROOT:-${HOME:-/var/home/ondreu}/.cache/iris-frostflake/target}
+      mkdir -p "$home_cache_root"
+      target_home=$home_cache_root/$name
+      ;;
+    *)
+      target_home=$ff_root/target/$name
+      ;;
+  esac
   if [ ! -e "$root/target" ] && [ ! -L "$root/target" ]; then
-    mkdir -p "$ff_root/target/$name"
-    ln -s "$ff_root/target/$name" "$root/target"
+    mkdir -p "$target_home"
+    ln -s "$target_home" "$root/target"
   fi
   if [ -L "$root/target" ]; then
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}"
