@@ -53,7 +53,11 @@ async function serve() {
 async function openPage(context, url) {
   const page = await context.newPage();
   page.errors = [];
-  page.on("pageerror", (error) => page.errors.push(error));
+  const record = (error) => page.errors.push({
+    name: error?.name, message: error?.message, asString: String(error),
+    keys: Object.keys(error ?? {}), log: error?.log,
+  });
+  page.on("pageerror", record);
   page.on("dialog", (dialog) => {
     page.errors.push(new Error(`Unexpected dialog: ${dialog.message()}`));
     void dialog.dismiss();
