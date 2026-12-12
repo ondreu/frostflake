@@ -204,6 +204,18 @@ impl Sheet {
     /// the end of its row adds the delimiters before it; a row past the
     /// end adds rows. None when nothing changes.
     pub fn set(&self, source: &str, row: usize, column: usize, value: &str) -> Option<Patch> {
+        // Row and column arrive from host JSON: a value near `usize::MAX`
+        // would overflow the padding arithmetic below and a merely huge
+        // one would allocate megabytes of delimiters from a tiny request.
+        // The vault layer refuses the same bounds; mirror them here so
+        // every host is safe. An existing cell is still found first.
+        let known = self
+            .rows
+            .get(row)
+            .is_some_and(|record| record.cells.get(column).is_some());
+        if !known && (row > 1_000_000 || column > 10_000) {
+            return None;
+        }
         let raw = quote(value, self.delimiter);
         let delimiter = self.delimiter.to_string();
         if let Some(record) = self.rows.get(row) {
@@ -381,6 +393,11 @@ mod tests {
         assert_eq!(edit(4, 1, "new"), format!("{source}\r\n\r\n,new\r\n"));
         assert_eq!(sheet.set(source, 1, 2, "3"), None);
         assert_eq!(sheet.set(source, 9, 9, ""), None);
+        // Absurd indices from host JSON change nothing (and allocate
+        // nothing) instead of overflowing or padding without bound.
+        assert_eq!(sheet.set(source, 0, usize::MAX, "x"), None);
+        assert_eq!(sheet.set(source, usize::MAX, 0, "x"), None);
+        assert_eq!(cell_edit_json(source, 0, usize::MAX, "x"), "null");
         // Every edit reads back as the value it wrote.
         for value in ["a\"b", "line\nbreak", "", "x;y", "end "] {
             let edited = edit(1, 1, value);

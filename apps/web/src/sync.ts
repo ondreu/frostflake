@@ -205,7 +205,7 @@ export class IndexedDbSyncState implements SyncState {
 }
 
 function checkName(name: string) {
-  if (!/^[0-9a-f]{64}$/.test(name)) throw new Error("invalid revision or blob id");
+  if (!/^[0-9a-f]{64}$/.test(name)) throw new Error("That revision or blob name is not valid.");
   return name;
 }
 
@@ -262,7 +262,7 @@ export function syncHost(
     },
     async read(path) {
       const bytes = await vault.readBytes(path);
-      if (bytes === null) throw new Error(`${path} does not exist`);
+      if (bytes === null) throw new Error("The note was not found in this vault.");
       return bytes;
     },
     write: (path, bytes, expected) => vault.writeIf(path, bytes, expected),
