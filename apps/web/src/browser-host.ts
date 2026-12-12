@@ -425,6 +425,28 @@ export function browserHost(
         throw failed("not_found", `The note could not be read: ${describe(error)}`);
       }
     },
+    async readArtifact(path, selection) {
+      if (path.split("/").some((part) => part.startsWith(".")) || (selection.kind === "file" && !/\.html$/i.test(path))) {
+        throw failed("invalid_artifact", "The path does not identify a vault artifact.");
+      }
+      const stored = await store.read(path);
+      const note = snapshot(path, stored.bytes, stored.revision);
+      return { ...core.artifactSnapshot(note.source, selection), fileRevision: note.revision };
+    },
+    async writeArtifactState(path, selection, fileRevision, edit) {
+      if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
+      if (path.split("/").some((part) => part.startsWith(".")) || (selection.kind === "file" && !/\.html$/i.test(path))) {
+        throw failed("invalid_artifact", "The path does not identify a vault artifact.");
+      }
+      const note = await this.readNote(path);
+      if (note.revision !== fileRevision) throw { kind: "conflict", current_revision: note.revision };
+      const patch = core.planArtifactState(note.source, selection, edit);
+      const saved = await this.editNote({ path, revision: fileRevision, patches: [patch] });
+      return { ...core.artifactSnapshot(saved.source, selection), fileRevision: saved.revision };
+    },
+    async planArtifactDailyAppend(source, line) {
+      return core.planArtifactDailyAppend(source, line);
+    },
     async detectConventions(): Promise<Conventions> {
       try {
         return core.detectConventions(await detectionRequest(store));
@@ -1414,7 +1436,7 @@ export function browserHost(
         throw failed("storage_failed", `The browser could not save the note. ${describe(error)}`);
       }
       onWrite();
-      return { path: plan.path };
+      return { path: plan.path, revision: core.revision(bytes) };
     },
     async importAttachment(request) {
       checkImportName(request.name);

@@ -9,7 +9,9 @@ import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog } from "./new-object";
 import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
+import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
+import { ArtifactRuntimeContext, ArtifactView } from "./artifact-view";
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { CanvasView } from "./canvas-view";
@@ -651,6 +653,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       disabled={busy || !canWrite} floating={floating} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} />;
   }
   return (
+    <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
     <Shell
       mobileDock={phoneDock}
       mobileMenu={phoneMenu}
@@ -884,6 +887,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       topRight={statusSlot?.(context)}
       settingsSections={[
+        ...(vaultKey ? [{
+          id: "artifact-permissions", name: t("artifactPermissions.title", "Artifact permissions"), icon: "objects" as const,
+          render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} />,
+        }] : []),
         ...(tasks.enabled ? [{
           id: "tasks", name: t("tasks.title", "Tasks"), icon: "tasks" as const,
           render: () => <TaskSettingsSection host={host} canWrite={canWrite} onSaved={refreshFiles} />,
@@ -973,7 +980,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <ImageView host={host} path={shownAttachment.path} mime={shownAttachment.kind.mime} />
           )}
           {shownAttachment.kind.kind === "text" && (
-            <TextView host={host} path={shownAttachment.path} language={shownAttachment.kind.language} />
+            /\.artifact\.html$/i.test(shownAttachment.path)
+              ? <ArtifactView host={host} path={shownAttachment.path} selection={{ kind: "file" }} />
+              : <TextView host={host} path={shownAttachment.path} language={shownAttachment.kind.language} />
           )}
           {shownAttachment.kind.kind !== "image" && shownAttachment.kind.kind !== "text" && (
             <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
@@ -1080,5 +1089,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
+    </ArtifactRuntimeContext.Provider>
   );
 }

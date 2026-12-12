@@ -209,6 +209,133 @@ impl PendingConflict {
 
 /// Merges `ours` and `theirs`, two edits of `base`.
 pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge {
+    if ours == theirs || ours == base || theirs == base {
+        return merge3_nonstate(base, ours, theirs);
+    }
+    if let Some((base_section, ours_section, theirs_section)) =
+        artifact_state_sections(base, ours, theirs)
+    {
+        if let Some(body) = crate::artifact_state::merge_appended_bodies(
+            base_section.body(),
+            ours_section.body(),
+            theirs_section.body(),
+        ) {
+            let normalized_ours = ours_section.replace_body(base_section.body());
+            let normalized_theirs = theirs_section.replace_body(base_section.body());
+            if let Merge::Clean(text) = merge3_nonstate(base, &normalized_ours, &normalized_theirs)
+                && let Ok(Some(merged_section)) = crate::artifact_state::Section::parse(&text)
+            {
+                return Merge::Clean(merged_section.replace_body(&body));
+            }
+        }
+        let base_body = base_section.body();
+        if ours_section.body() != base_body
+            && theirs_section.body() != base_body
+            && ours_section.body() != theirs_section.body()
+        {
+            return Merge::Conflict;
+        }
+    }
+    if let Some(result) = merge_inline_artifact_states(base, ours, theirs) {
+        return result;
+    }
+    merge3_nonstate(base, ours, theirs)
+}
+
+/// If an entire note has several artifact sections, use parser-verified
+/// fence boundaries. Only pair sections when their surrounding bytes and
+/// ordering are identical in all three versions.
+fn merge_inline_artifact_states(base: &str, ours: &str, theirs: &str) -> Option<Merge> {
+    use crate::{artifact, artifact_state, blocks};
+    use std::ops::Range;
+
+    fn ranges(source: &str) -> Option<Vec<Range<usize>>> {
+        if source
+            .matches("data-frostflake-state=\"ndjson\"")
+            .take(2)
+            .count()
+            < 2
+        {
+            return None;
+        }
+        let mut sections = Vec::new();
+        for block in blocks::blocks(source) {
+            if block.kind != blocks::BlockKind::Fence
+                || !source[block.start..block.end].contains("data-frostflake-state=\"ndjson\"")
+            {
+                continue;
+            }
+            let Ok(fence) = artifact::locate_inline(source, block.start) else {
+                continue;
+            };
+            let html = &source[fence.body_start_byte..fence.body_end_byte];
+            if let Some(section) = artifact_state::Section::parse(html).ok()? {
+                let body = section.body_range();
+                sections.push(fence.body_start_byte + body.start..fence.body_start_byte + body.end);
+            }
+            if sections.len() > 32 {
+                return None;
+            }
+        }
+        (sections.len() >= 2).then_some(sections)
+    }
+
+    fn envelope<'a>(source: &'a str, sections: &[Range<usize>]) -> Vec<&'a str> {
+        let mut position = 0;
+        let mut chunks = Vec::with_capacity(sections.len() + 1);
+        for section in sections {
+            chunks.push(&source[position..section.start]);
+            position = section.end;
+        }
+        chunks.push(&source[position..]);
+        chunks
+    }
+
+    let (bodies, our_bodies, their_bodies) = (ranges(base)?, ranges(ours)?, ranges(theirs)?);
+    let unchanged = envelope(base, &bodies);
+    if unchanged != envelope(ours, &our_bodies) || unchanged != envelope(theirs, &their_bodies) {
+        return None;
+    }
+    let mut result = String::new();
+    for (index, ((b, o), t)) in bodies
+        .into_iter()
+        .zip(our_bodies)
+        .zip(their_bodies)
+        .enumerate()
+    {
+        let (before, left, right) = (&base[b], &ours[o], &theirs[t]);
+        result.push_str(unchanged[index]);
+        if left == right || right == before {
+            result.push_str(left);
+        } else if left == before {
+            result.push_str(right);
+        } else if let Some(merged) = artifact_state::merge_appended_bodies(before, left, right) {
+            result.push_str(&merged);
+        } else {
+            return Some(Merge::Conflict);
+        }
+    }
+    result.push_str(unchanged.last()?);
+    Some(Merge::Clean(result))
+}
+
+fn artifact_state_sections<'a>(
+    base: &'a str,
+    ours: &'a str,
+    theirs: &'a str,
+) -> Option<(
+    crate::artifact_state::Section<'a>,
+    crate::artifact_state::Section<'a>,
+    crate::artifact_state::Section<'a>,
+)> {
+    Some((
+        crate::artifact_state::Section::parse(base).ok()??,
+        crate::artifact_state::Section::parse(ours).ok()??,
+        crate::artifact_state::Section::parse(theirs).ok()??,
+    ))
+}
+
+fn merge3_nonstate(base: &str, ours: &str, theirs: &str) -> Merge {
     if ours == theirs || theirs == base {
         return Merge::Clean(ours.to_owned());
     }

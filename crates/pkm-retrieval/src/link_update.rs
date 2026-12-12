@@ -14,7 +14,7 @@ use crate::metadata::{self, Link, LinkKind};
 /// The kinds of file a move may move, by extension: notes, sheets,
 /// canvases, bases, and plain Excalidraw drawings. Links to each are kept
 /// pointing at it.
-pub const MOVABLE_EXTENSIONS: &[&str] = &["md", "csv", "canvas", "base", "excalidraw"];
+pub const MOVABLE_EXTENSIONS: &[&str] = &["md", "csv", "canvas", "base", "excalidraw", "html"];
 
 /// One planned replacement of a link target inside a note or canvas.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]

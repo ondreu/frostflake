@@ -1,3 +1,4 @@
+import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "../../../packages/ui/src/artifact-types.ts";
 // Loads the pkm-web WebAssembly module and wraps its linear-memory ABI.
 
 type Exports = {
@@ -18,6 +19,9 @@ type Exports = {
     theirsPtr: number, theirsLen: number,
   ): number;
   pkm_plan_transaction(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_artifact_snapshot(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_artifact_state_patch(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_daily_append_line(sourcePtr: number, sourceLen: number, linePtr: number, lineLen: number): number;
   pkm_plan_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_new_note(ptr: number, len: number): number;
   pkm_plan_note(ptr: number, len: number): number;
@@ -143,6 +147,9 @@ export type NoteTask = Omit<VaultTask, "path" | "revision">;
 
 export type Core = {
   revision(bytes: Uint8Array): string;
+  artifactSnapshot(source: string, selection: ArtifactSelection): Omit<ArtifactSnapshot, "fileRevision">;
+  planArtifactState(source: string, selection: ArtifactSelection, edit: ArtifactStateEdit): Patch;
+  planArtifactDailyAppend(source: string, line: string): Patch;
   /** Applies every patch or none, against `expectedRevision`. */
   applyPatches(bytes: Uint8Array, expectedRevision: string, patches: Patch[]): EditResult;
   /**
@@ -456,7 +463,21 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
   }
 
   const ascii = new TextDecoder();
+  function artifactResult<T>(run: (sp: number, sl: number, rp: number, rl: number) => number,
+    source: string, request: string): T {
+    const encoder = new TextEncoder();
+    const status = withInputs([encoder.encode(source), encoder.encode(request)], ([sp, sl, rp, rl]) => run(sp, sl, rp, rl));
+    const output = JSON.parse(ascii.decode(result()));
+    if (status !== 0 || output.error) throw { kind: "failed", code: output.error ?? output.code ?? "invalid_artifact" };
+    return output as T;
+  }
   return {
+    artifactSnapshot: (source, selection) =>
+      artifactResult(wasm.pkm_artifact_snapshot, source, JSON.stringify({ selection })),
+    planArtifactState: (source, selection, edit) =>
+      artifactResult(wasm.pkm_artifact_state_patch, source, JSON.stringify({ selection, edit })),
+    planArtifactDailyAppend: (source, line) =>
+      artifactResult(wasm.pkm_daily_append_line, source, JSON.stringify({ line })),
     revision(bytes) {
       const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_revision(ptr, len));
       if (status !== 0) throw new Error("The note is not valid UTF-8.");

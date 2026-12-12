@@ -2,6 +2,7 @@
 // desktop and mobile, browser storage on the web.
 
 import type { FileKind, FolderPage } from "./tree";
+import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import type { Patch, Step, Unit } from "./units";
 
 export type { FileKind, FolderEntry, FolderPage } from "./tree";
@@ -165,7 +166,7 @@ export type CreateObjectRequest = { type: string; title: string; properties?: Re
 export type CreateNoteRequest = { title: string; folder?: string; body?: string; templatePath?: string };
 
 /** A created plain note: its vault path. */
-export type NoteReceipt = { path: string };
+export type NoteReceipt = { path: string; revision?: string };
 
 /** What `importAttachment` asks for: the file's exact bytes and plain name, an optional explicit vault folder (an explorer drop target), and the note the file goes into when imported inside one. */
 export type ImportAttachmentRequest = { bytes: Uint8Array; name: string; folder?: string; notePath?: string };
@@ -368,6 +369,10 @@ export type DrawingData = { kind: "markdown" | "json"; compressed: boolean; scen
 export interface NoteHost {
   capabilities(): Promise<Capabilities>;
   readNote(path: string): Promise<Snapshot>;
+  planArtifactDailyAppend?(source: string, line: string): Promise<Patch>;
+  readArtifact?(path: string, selection: ArtifactSelection): Promise<ArtifactSnapshot>;
+  writeArtifactState?(path: string, selection: ArtifactSelection, fileRevision: string,
+    edit: ArtifactStateEdit): Promise<ArtifactSnapshot>;
   /**
    * The conventions the open vault already uses, detected by the shared core.
    * Read-only: this never creates, changes, or deletes a vault file, and it

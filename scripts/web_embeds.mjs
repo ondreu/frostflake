@@ -166,6 +166,33 @@ async function put(page, path, bytes) {
 async function populate(page, origin) {
   await put(page, "Embeds.md", Buffer.from(embedsNote(origin)));
   await put(page, "Board.canvas", Buffer.from(boardCanvas(origin)));
+  await put(page, "Artifact runtime.md", Buffer.from([
+    "# Runtime fixture", "",
+    '```artifact html title="Counter fixture"',
+    '<p id="probe">Pending</p><button id="append">Write one record</button>',
+    `<img src="${origin}/artifact-network.png" onerror="globalThis.browserTouched = true">`,
+    '<meta http-equiv="refresh" content="0;url=https://ipc.localhost/">',
+    '<script>',
+    'const inaccessible = [typeof parent, typeof top, typeof location, typeof localStorage,',
+    '  typeof indexedDB, typeof fetch, typeof open, typeof __TAURI_INTERNALS__];',
+    'document.getElementById("probe").textContent = inaccessible.every(value => value === "undefined")',
+    '  ? "Guest globals isolated" : "Guest globals exposed";',
+    'document.getElementById("append").addEventListener("click", async () => {',
+    '  await frostflake.state.append({counter: 1});',
+    '  document.getElementById("probe").textContent = "State saved";',
+    '});',
+    '</script>',
+    '<script type="application/json" data-frostflake-state="ndjson">', '</script>',
+    '```', "",
+    '```artifact html title="Profile fixture" profile=preact-htm',
+    '<div id="mount"></div><script>',
+    'preact.render(html`<p>Offline profile rendered</p>`, document.getElementById("mount"));',
+    '</script>',
+    '```', "",
+    '```artifact html title="Watchdog fixture"',
+    '<script>while (true) {}</script>',
+    '```', "",
+  ].join("\n")));
   await page.reload();
   await page.locator('nav[aria-label="Files"]').waitFor();
 }
@@ -284,6 +311,27 @@ try {
   await waitForRequest(remote.counts, "/page.html");
   assert.equal(await page.locator(".canvas-web").getByRole("button", { name: "Open in browser" }).count(), 1);
 
+  await openFromExplorer(page, "Artifact runtime.md");
+  const runtime = page.getByRole("region", { name: "Counter fixture" });
+  await runtime.getByRole("button", { name: "Run artifact" }).waitFor();
+  assert.equal(await runtime.getByText("Guest globals isolated", { exact: true }).count(), 0, "source waits for Run");
+  await runtime.getByRole("button", { name: "Run artifact" }).click();
+  await runtime.getByText("Guest globals isolated", { exact: true }).waitFor();
+  await runtime.getByRole("button", { name: "Write one record" }).click();
+  await runtime.getByText("State saved", { exact: true }).waitFor();
+  const savedArtifact = await page.evaluate(async () => new TextDecoder().decode(
+    (await window.pkmSpike.store.read("Artifact runtime.md")).bytes,
+  ));
+  assert.match(savedArtifact, /"v":\{"counter":1\}/);
+  assert.equal(remote.counts["/artifact-network.png"] ?? 0, 0, "artifact HTML never loads remote resources");
+  const profile = page.getByRole("region", { name: "Profile fixture" });
+  await profile.getByRole("button", { name: "Run artifact" }).click();
+  await profile.getByText("Offline profile rendered", { exact: true }).waitFor();
+  const watchdog = page.getByRole("region", { name: "Watchdog fixture" });
+  await watchdog.getByRole("button", { name: "Run artifact" }).click();
+  await watchdog.getByText("The artifact stopped.", { exact: false }).waitFor({ timeout: 8_000 });
+  await runtime.getByText("State saved", { exact: true }).waitFor();
+
   // Off: a new context with remote content off. Nothing loads until Load is clicked.
   const offContext = await browser.newContext({ viewport });
   await offContext.addInitScript(([key, value]) => {
@@ -335,7 +383,7 @@ try {
   await context.close();
   console.log(
     `web embeds: raw iframe sandbox and isolation, YouTube and image embeds, javascript: refused, `
-    + `canvas link card, and remote-off placeholders with click-to-load passed`,
+    + `canvas link card, remote-off placeholders, artifact state writes, offline profile and watchdog passed`,
   );
 } finally {
   await browser.close();

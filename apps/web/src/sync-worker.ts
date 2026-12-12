@@ -9,6 +9,15 @@ const noCore: Core = {
   mergeNotes() {
     throw new Error("the sync worker does not merge notes");
   },
+  artifactSnapshot() {
+    throw new Error("the sync worker does not read artifacts");
+  },
+  planArtifactState() {
+    throw new Error("the sync worker does not plan artifact state edits");
+  },
+  planArtifactDailyAppend() {
+    throw new Error("the sync worker does not write daily notes");
+  },
   dailyPath() {
     throw new Error("the sync worker does not create notes");
   },

@@ -18,6 +18,31 @@ difference: in Frostflake an artifact is an ordinary vault file or fenced
 block, not a server-side object. It syncs like any file and opens in
 Obsidian like any file (see "Storage").
 
+## Runtime implementation
+
+Executable HTML runs in a QuickJS guest on a dedicated worker. The guest
+receives a virtual document and a bounded message API. Frostflake constructs
+the visible preview from an allowlist of elements and attributes. The guest
+has no browser Window, native document, storage, fetch, or Tauri IPC.
+A host-side watchdog terminates unresponsive workers and the VM also limits
+execution time, memory, and stack size. This implements the isolation goals
+of the frame proposal below without executing artifact code in a WebView
+frame, where a tight loop could prevent the host from stopping it.
+
+Inline classic scripts and the common virtual DOM operations used by plain
+HTML and the bundled Preact+htm profile are supported. Native browser APIs
+such as Canvas, arbitrary stylesheets, browser navigation, external scripts,
+and DOM APIs outside the virtual document surface require separate support.
+A legacy bare HTML fence still uses the static sandboxed preview.
+The broker supports CORS-enabled HTTPS GET requests to approved exact hosts.
+It omits credentials and referrers, refuses redirects and app origins, and
+size-caps response text.
+
+File artifact grants use their workspace-relative path. Inline artifact
+IDs include the note path, fence byte offset and cleaned content revision.
+Moving or changing an inline fence can require a new grant. State changes
+do not affect the cleaned content revision.
+
 ## What already exists
 
 - **Static HTML embeds (the predecessor).** A fenced block whose info

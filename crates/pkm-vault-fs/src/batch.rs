@@ -1363,7 +1363,15 @@ impl Vault {
         // Other batch items are note operations: a sheet changes cell by
         // cell (`Vault::set_cell`) and a canvas card by card
         // (`Vault::change_canvas`).
-        if crate::sheets::is_not_markdown_path(&item.path) {
+        let is_artifact_html = Path::new(&item.path)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("html"));
+        let artifact_file_operation = is_artifact_html
+            && matches!(
+                &item.operation,
+                BatchOperation::Create { .. } | BatchOperation::Edit { .. }
+            );
+        if crate::sheets::is_not_markdown_path(&item.path) && !artifact_file_operation {
             return Err(item.rejected("not_a_note", None, None));
         }
         // Before the folder is opened: a case-insensitive volume would open

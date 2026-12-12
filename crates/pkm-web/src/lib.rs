@@ -1771,6 +1771,183 @@ pub unsafe extern "C" fn pkm_comments(ptr: *const u8, len: usize) -> i32 {
     code
 }
 
+/// Reads the state-free artifact source and trust/state revisions. Request:
+/// `{"selection":{"kind":"file"}}` or
+/// `{"selection":{"kind":"inline","fenceStartByte":N}`.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_artifact_snapshot(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        selection: pkm_core::artifact::Selection,
+    }
+    // SAFETY: pointers are supplied by the caller.
+    let (source, request) = unsafe {
+        (
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    let result = std::str::from_utf8(source).ok().and_then(|source| {
+        serde_json::from_slice::<Request>(request)
+            .ok()
+            .map(|r| (source, r))
+    });
+    let (code, json) = match result {
+        Some((source, request)) => match pkm_core::artifact::snapshot(source, &request.selection) {
+            Ok(snapshot) => (
+                status::OK,
+                serde_json::to_string(&snapshot).unwrap_or_default(),
+            ),
+            Err(error) => (
+                status::INVALID_REQUEST,
+                serde_json::json!({"code":error.code(),"message":format!("{error:?}")}).to_string(),
+            ),
+        },
+        None => (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code":"invalid_request"}).to_string(),
+        ),
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans an artifact state change. Request has `selection` and an `edit` tagged
+/// with `kind` (`append` or `replace`).
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_artifact_state_patch(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        selection: pkm_core::artifact::Selection,
+        edit: pkm_core::artifact::StateEdit,
+    }
+    // SAFETY: pointers are supplied by the caller.
+    let (source, request) = unsafe {
+        (
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    let result = std::str::from_utf8(source).ok().and_then(|source| {
+        serde_json::from_slice::<Request>(request)
+            .ok()
+            .map(|r| (source, r))
+    });
+    let (code, json) = match result {
+        Some((source, request)) => {
+            let plan = match request.edit {
+                pkm_core::artifact::StateEdit::Append { record } => {
+                    pkm_core::artifact::append_state(source, &request.selection, &record)
+                }
+                pkm_core::artifact::StateEdit::Replace {
+                    expected_state_revision,
+                    records,
+                } => expected_state_revision
+                    .parse::<Revision>()
+                    .map_err(|_| pkm_core::artifact::ArtifactError::InvalidHtml)
+                    .and_then(|revision| {
+                        pkm_core::artifact::replace_state(
+                            source,
+                            &request.selection,
+                            revision,
+                            &records,
+                        )
+                    }),
+            };
+            match plan {
+                Ok(patch) => (
+                    status::OK,
+                    serde_json::to_string(&patch).unwrap_or_default(),
+                ),
+                Err(pkm_core::artifact::ArtifactError::State(
+                    pkm_core::artifact_state::StateError::StateConflict,
+                )) => (
+                    status::CONFLICT,
+                    serde_json::json!({"code":"state_conflict"}).to_string(),
+                ),
+                Err(error) => (
+                    status::INVALID_REQUEST,
+                    serde_json::json!({"code":error.code(),"message":format!("{error:?}")})
+                        .to_string(),
+                ),
+            }
+        }
+        None => (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code":"invalid_request"}).to_string(),
+        ),
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans appending a line to the daily note (UTF-8 source plus
+/// `{"line":"…"}` request), returning one EOF byte patch.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_daily_append_line(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        line: String,
+    }
+    // SAFETY: pointers are supplied by the caller.
+    let (source, request) = unsafe {
+        (
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    let result = std::str::from_utf8(source).ok().and_then(|source| {
+        serde_json::from_slice::<Request>(request)
+            .ok()
+            .map(|r| (source, r))
+    });
+    let (code, json) = match result {
+        Some((source, request)) => {
+            match pkm_core::artifact::plan_daily_append(source, &request.line) {
+                Ok(patch) => (
+                    status::OK,
+                    serde_json::to_string(&patch).unwrap_or_default(),
+                ),
+                Err(error) => (
+                    status::INVALID_REQUEST,
+                    serde_json::json!({"code":"invalid_daily_line","message":format!("{error:?}")})
+                        .to_string(),
+                ),
+            }
+        }
+        None => (
+            status::INVALID_REQUEST,
+            serde_json::json!({"code":"invalid_request"}).to_string(),
+        ),
+    };
+    set_result(json.into_bytes());
+    code
+}
+
 /// Plans adding a comment over the WebAssembly ABI; inputs are the note's
 /// source and the JSON request of [`comment_add`].
 ///
