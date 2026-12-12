@@ -147,14 +147,13 @@ async function captureApp(browser, screen, theme) {
         const settings = page.getByRole("button", { name: "Settings" });
         if (await settings.count()) await settings.click();
       } else if (screen.app === "note") {
-        const note = page.getByText("Knowledge systems", { exact: true }).first();
-        if (await note.count()) {
-          await note.click();
-        } else {
-          await page.evaluate(async () => {
-            const host = window.pkmSpike.host;
-            if (host && typeof host.open === "function") await host.open("Research/Knowledge systems.md");
-          });
+        // The explorer collapses its folders. Expand Research first; the note
+        // row only exists after that, and clicking it opens the document.
+        try {
+          await page.getByText("Research", { exact: true }).first().click();
+          await page.getByText("Knowledge systems", { exact: true }).first().click();
+        } catch (error) {
+          console.log(`note navigation fallback: ${error.message}`);
         }
       }
       await page.waitForTimeout(350);
