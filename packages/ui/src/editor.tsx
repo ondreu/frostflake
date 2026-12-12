@@ -259,7 +259,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The vault's tasks, shared by the sidebar count, the Tasks view, and its details; a saved task edit reloads the open note. */
   const tasks = useTasks(host, filesVersion, (saved) => { if (note?.path === saved) void loadNote(saved); });
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
-  const { close: closeSettingsPanel } = useSettings();
+  const { close: closeSettingsPanel, settings: settingsState } = useSettings();
   const objects = useObjectTypes(host, filesVersion);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
   const [creatingNote, setCreatingNote] = useState(false);
@@ -330,7 +330,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "ai", label: AI.label, icon: "chat", run: () => selectView(AI) },
   );
   if (canWrite && host.createDrawing) switcherCommands.push(
-    { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn("") },
+    { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn(settingsState.excalidrawFolder || "Excalidraw") },
   );
   if (canWrite) switcherCommands.push(
     { id: "new-canvas", label: t("canvas.newPrepared", "New canvas · Prepared"), icon: "canvas",
