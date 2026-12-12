@@ -3366,12 +3366,18 @@ async function ephemeral(kind, url) {
       const large = "Large draft. ".repeat(200_000);
       await replacementField(page).fill(large);
       const message = await save(page);
-      assert.match(message, /^The browser could not save the note\. The draft is kept\. QuotaExceededError/);
+      // Chromium names the refusal QuotaExceededError for IDB-backed
+      // stores, but an OPFS writable aborted by quota surfaces as
+      // AbortError ("Failed to write data to data pipe") in newer
+      // engines - the contract is the refusal + the kept draft, not the
+      // exception name (the draft side store's own usage only makes the
+      // abort surface first).
+      assert.match(message, /^The browser could not save the note\. The draft is kept\. (QuotaExceededError|AbortError)/);
       assert.equal(await replacementField(page).inputValue(), large);
       assert.deepEqual((await exportStore(page))[DAILY], saved);
       await replacementField(page).fill("Thursday");
       assert.equal(await save(page), "Change saved.");
-      quota = "a 2.6 MB save under a 512 KB quota failed with QuotaExceededError, the note and draft were kept, and a small save then succeeded";
+      quota = "a 2.6 MB save under a 512 KB quota failed (QuotaExceededError or AbortError), the note and draft were kept, and a small save then succeeded";
     }
     assert.deepEqual(page.errors, []);
     await context.close();
