@@ -14,7 +14,7 @@ pub mod naming;
 pub mod protocol;
 
 pub use api::ChainResponse;
-pub use chain::{ChainChange, ChainOp};
+pub use chain::{ChainChange, ChainOp, Checkpoint, HistoryListing};
 pub use envelope::{EnvelopeError, KeyRing, VaultKey};
 pub use ids::{BlobId, DeviceId, FileId, GroupId, InvalidId, KeyEpoch, VaultId, VersionId};
 pub use protocol::{
