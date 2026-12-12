@@ -863,3 +863,18 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
     - CMR-05: key zeroize on drop.
     - Remaining work: the sync clients still have to call `sign_checkpoint` on push and `check_history_listing` on pull. Queued.
 - Iris's bazzite alias is only half done: the `~/.ssh/config` write was refused at the consent gate. The guard and NAS build wrapper are moving to an explicit `ssh-bazzite` wrapper (frostflake-bazzite-alias-fix).
+
+### Status 2026-12-12 20:30 UTC: the Gear Lever vault bug fixed; nightly started
+
+- **Root cause of the user's AppImage report.** Launched from Gear Lever, the app's stderr is a pipe. Once that pipe's reader went away, every `eprintln!` panicked with a broken pipe, so `open_vault_at` and `finish_vault` died inside `spawn_blocking`. From then on, every open and create showed "The app could not finish that step", including after a restart launched the same way; from a terminal it worked.
+  - Reproduced with the 680828f AppImage: `./AppRun 2>&1 | (sleep 3; exit 0)`.
+- **Fix (gate-pl2 0f74e77, all six CI jobs green, merged):**
+  - A `log_line!` macro that ignores failed writes. Every desktop `eprintln!` now goes through it.
+  - A child-process regression test with a reader-less stderr pipe: red on the old code (exit status 101), green with the fix.
+  - A source check banning `eprintln!`/`println!` in the desktop crate.
+  - `desktop_checks.sh` now runs the desktop crate's unit tests, which no check ran before (33 pass).
+  - Iris's persistent panic log (`<app data>/logs/panic.log`, 0600, rotated at about 1 MB) and step-named `worker_failed` (`error.workerFailed`), merged in the same gate.
+- Also merged: gate-wex e371595. WEX2V9-01: renaming a note to a dotted title ("Beta v2.0") no longer truncates it to "Beta v2.md" or rewrites links to the wrong name.
+- Nightly dispatched on 0f74e77 (run 49022372715).
+- New user report, data loss: typing quickly (a few letters, Enter, repeated) rolls back recent lines. Iris is on it as frostflake-typing-rollback, top priority.
+- The session container disk filled up; target-agents was pruned.
