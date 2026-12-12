@@ -251,7 +251,12 @@
 .comment-panel h3 { margin: 0 0 var(--space-2); font-size: var(--type-ui); }
 .comment-panel ul { display: grid; gap: var(--space-2); list-style: none; padding: 0; margin: 0; }
 .comment-panel li { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
-.comment-jump { white-space: normal; overflow-wrap: anywhere; min-width: 0; flex: 1; text-align: start; }
+.comment-panel .comment-jump {
+  min-width: 0; min-height: var(--control-height); height: auto; flex: 1; justify-content: flex-start;
+  white-space: normal; overflow-wrap: anywhere; text-align: start; color: var(--color-text-secondary);
+  background: transparent; border: 0;
+}
+.comment-panel .comment-jump:is(:hover, :focus-visible) { color: var(--color-accent-ink); background: var(--color-accent-soft); }
 .comment-panel summary { cursor: pointer; list-style: none; }
 .comment-panel summary::-webkit-details-marker { display: none; }
 .comment-form { display: grid; gap: var(--space-2); flex: 1; min-width: 0; }
