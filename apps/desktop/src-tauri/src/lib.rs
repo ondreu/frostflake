@@ -3294,6 +3294,10 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
         })
         .setup(|app| {
             use tauri::Manager;
+            // The title strip draws its own window controls on desktop.
+            // Mobile windows have no decorations to turn off (and no
+            // `set_decorations`), so this must not compile there.
+            #[cfg(not(mobile))]
             if let Some(window) = app.get_webview_window("main") {
                 window.set_decorations(false)?;
             }

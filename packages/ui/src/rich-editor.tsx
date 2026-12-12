@@ -2465,12 +2465,12 @@ class NoteController {
   /** Caret in a new empty paragraph at the end (pending, saved when typed). */
   private placeCaretAtEnd(): boolean {
     if (this.hasPending()) {
-      queueMicrotask(() => this.focusPendingCaret());
+      this.focusPendingAfterClick();
       return true;
     }
     const last = this.entries[this.entries.length - 1];
     this.insertPendingAt(this.entries.length, last?.unit ?? last?.after ?? null);
-    queueMicrotask(() => this.focusPendingCaret());
+    this.focusPendingAfterClick();
     return true;
   }
 
@@ -2502,23 +2502,59 @@ class NoteController {
     if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
     if (!this.env.canWrite) return;
     if (this.hasPending()) {
-      queueMicrotask(() => this.focusPendingCaret());
+      this.focusPendingAfterClick();
       return;
     }
     const lastEntry = this.entries[this.entries.length - 1];
     this.insertPendingAt(this.entries.length, lastEntry?.unit ?? lastEntry?.after ?? null);
-    queueMicrotask(() => this.focusPendingCaret());
+    this.focusPendingAfterClick();
   }
 
-  /** Puts the caret in the pending node and focuses the editor view. */
+  /**
+   * A click's own default action (mousedown focusing the scroll container)
+   * runs after the pointerdown handler and the microtask, and would take the
+   * focus back from a synchronous focus. So the caret is placed in a
+   * microtask and re-asserted on the next frame if the click stole the focus.
+   */
+  private focusPendingAfterClick(): void {
+    queueMicrotask(() => this.focusPendingCaret());
+    const generation = this.syncGeneration;
+    requestAnimationFrame(() => {
+      if (generation !== this.syncGeneration || this.editor.isDestroyed || this.editor.view.hasFocus()) return;
+      this.focusPendingCaret();
+    });
+  }
+
+  /**
+   * Puts the caret in the pending node and focuses the editor view, both
+   * synchronously. editor.commands.focus() must not be used here: Tiptap
+   * focuses inside requestAnimationFrame, and every keystroke that arrives
+   * before that frame (a note typed into the moment it opens, on a busy
+   * machine) goes to no element and is lost -- CI's "created-empty" case saw
+   * "sh first line", "resh first line" and no text at all. A retry on the
+   * next frame (generation-guarded) covers a view that was not attached to
+   * the page yet.
+   */
   private focusPendingCaret(): void {
     const index = this.entries.findIndex((entry) => entry.kind === "pending");
     if (index < 0) return;
-    const pos = offsetOf(this.editor.state.doc, index) + 1;
-    // editor.commands.focus(pos) focuses and places the caret atomically;
-    // a manual setSelection-then-focus loses the selection when the view
-    // regains focus (ProseMirror restores its own last selection).
-    this.editor.commands.focus(pos);
+    const view = this.editor.view;
+    const place = () => {
+      const doc = view.state.doc;
+      const target = Math.min(offsetOf(doc, index) + 1, doc.content.size);
+      if (view.state.selection.from !== target || !view.state.selection.empty) {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, target))
+          .setMeta("frostflake", "local").scrollIntoView());
+      }
+      view.focus();
+    };
+    place();
+    if (view.hasFocus()) return;
+    const generation = this.syncGeneration;
+    requestAnimationFrame(() => {
+      if (generation !== this.syncGeneration || this.editor.isDestroyed || view.hasFocus()) return;
+      if (this.entries[index]?.kind === "pending") place();
+    });
   }
 
   focusReopenedNote(revision: string): void {

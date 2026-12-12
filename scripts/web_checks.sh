@@ -19,6 +19,7 @@ node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_w
 node scripts/web_spike.mjs target/debug/pkm-mcp "$@"
 node scripts/web_drafts.mjs "$@"
 node scripts/web_drafts.mjs --store indexeddb "$@"
+node scripts/web_fresh_note.mjs "$@"
 node scripts/web_sync.mjs target/debug "$@"
 node scripts/web_sync.mjs target/debug --store indexeddb "$@"
 node scripts/web_welcome.mjs "$@"

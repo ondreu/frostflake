@@ -790,3 +790,23 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - The folder syncs like `.frostflake/chats/`. MCP reaches it through dedicated home tools, because generic tools refuse hidden folders.
   - The rest of the artifacts proposal (state inside the artifact, prebuilt cards, "Add card with AI", read/act bridges under named permissions) is accepted.
 - December 12, 2026, afternoon: the user switched Iris's main model in Hermes and asked to slow down: no opencode subagents (the dispatcher and the workers are retired) and about 5 Iris tasks at a time. AGENTS.md is updated. `docs/design/artifacts.md` was updated with the decisions and the home-page design (`claude/artifacts-design-2`, docs only). Five home-page questions are open: action confirmation, home on a read-only external vault, where home shows, seed cards, sharing cards.
+- December 12, 2026, user decisions on the home page:
+  - **Name:** the home page is called **Hearth**. Its default look is a calm, subtle fireplace-like atmosphere and background.
+  - **Card actions:** they apply on the click, with undo. There is also a card that displays a chosen note.
+  - **External vault before editing is confirmed:** cards run session-only and write nothing.
+  - **Where it shows:** a setting that defaults to the start screen.
+  - **New vault seed:** Today's tasks, Recent notes and Quick capture, plus a quick access bar (it can be the same as today's).
+  - **Sharing:** cards sync with the vault. Sharing a card with another vault and publicly should also be possible (export as a self-contained artifact file; a public share path is to be designed with the relay and the sync server).
+- December 12, 2026: the user asked to wrap up UI work and release a new nightly build to test the V9 UI. The plan is to release once the fresh-note fix (gate `claude/gate-fn` 43cc5a4) fast-forwards main with all 6 jobs green; then dispatch `nightly.yml`.
+- December 12, 2026, ~15:45 UTC: main e3f870e (V9 merged) is green on all 6 jobs. Nightly release `nightly.yml` run 48993153323 was dispatched on it for the user to test the V9 UI. The fresh-note keystroke fix follows in the next nightly.
+  - The fresh-note gate (43cc5a4) failed twice. Web: "click below the last block focuses the editor" broke with the same-tick focus; the subagent is fixing it. Check: proptest `every_query_range_is_a_utf8_slice` found `<aA:>`, an autolink whose range starts with `<`. The property's prefix check was too narrow; this is fixed on `claude/syntax-autolink-prop` 95dbaba with a pinned case and a regression seed.
+  - Iris's ops cleanup stopped the three opencode workers, after checking each PID, and deleted their checkouts. Their uncommitted half-done work was discarded; nothing was unpushed. The six dead android-smoke scopes were reset.
+  - `irisinhib.service`, a sleep inhibitor held since December 11 23:47 CET, is still active. Stopping it needs sudo, and the approval timed out; it waits for the user. Older iris-oc-* build directories, from merged items, remain to be cleaned.
+- December 12, 2026: Codex briefs written for the user to hand over: `docs/briefs/codex-artifact-runtime.md` (runner, permissions, in-artifact state, bridges, MCP, chat card hook) and `docs/briefs/codex-hearth.md` (Hearth grid in `.frostflake/home/`; the look is calm and subtle like Quick access but warm, fireplace-like). The user leaves `irisinhib.service` running.
+- December 12, 2026, ~16:40 UTC:
+  - Merged gate-fn (`d3d9bb2`; acf5113 green on all 6 jobs). It contains:
+    - The fresh-note first-keystroke fix, by a coding-session subagent. Tiptap's focus command focused the view one animation frame late, so early keystrokes in a created note went nowhere. `focusPendingCaret` now selects and focuses in the same tick, and the click-below paths re-assert focus after the browser's mousedown default. Test: `scripts/web_fresh_note.mjs` (frames delayed 150 ms and CPU throttled) was red 0/5 before the fix and green 20/20 on OPFS and IndexedDB after it; it now runs in `web_checks.sh`.
+    - The autolink property fix.
+  - The nightly release on e3f870e (run 48993153323) failed Android: V9's `set_decorations` does not exist on mobile (E0599), so publish was skipped. The fix is `cfg(not(mobile))` on `claude/gate-and2` 680828f. Once that is green, main fast-forwards and the nightly is dispatched again.
+  - Iris is adding an Android compile check to check.yml (`frostflake-ci-android-check`), proven red on the broken commit.
+  - The Android fix merged as a fast-forward to 680828f (green on all 6 jobs). Nightly run 48997746993 was dispatched on it.
