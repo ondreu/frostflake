@@ -1525,7 +1525,11 @@ class NoteController {
     const generation = this.draftQueue.generationOf(draft);
     this.draftQueue.enqueuePutAt(generation, draft, async (d) => {
       await host.putDraft!(d);
-      if (this.draft === d) this.draftStored = true;
+      // The store now holds a draft for this note (this put landed at the
+      // current generation): beforeunload stays silent. A newer
+      // keystroke's write replaces it in the store in turn; identity of
+      // the in-memory draft is not required (that was the reload hang).
+      if (this.draft && this.draft.path === d.path) this.draftStored = true;
     });
   }
 
@@ -1556,7 +1560,10 @@ class NoteController {
    * Whether the held draft is safely in the persistent store: once it
    * has landed, leaving the tab loses nothing (the next open restores
    * it), so `beforeunload` stays silent. A host without a draft store
-   * never lands it, and the guard asks.
+   * never lands it, and the guard asks. The put callback flips
+   * draftStored only when the write actually ran (a generation-dropped
+   * put never lands, and the guard keeps asking - correct: nothing was
+   * stored for this text).
    */
   hasStoredDraft(): boolean {
     return this.draftStored;
