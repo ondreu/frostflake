@@ -293,13 +293,21 @@ const PRIORITY_EMOJI: Record<TaskPriority, string> = {
  * filter is appended. Due and priority use Obsidian Tasks' emoji syntax,
  * which Frostflake's metadata parser reads back into the task fields.
  */
-export function composeTaskText(title: string, due: string, priority: string): string {
+export function composeTaskText(title: string, due: string, priority: string,
+  scheduled = "", recurrence = "", tags = ""): string {
   const words = title.trim().split(/\s+/).filter(Boolean);
   if (due && dayNumber(due) !== null && !words.some((word) => /^(📅|\[due::|\(due::)/.test(word))) {
     words.push(`📅 ${due}`);
   }
+  if (scheduled && dayNumber(scheduled) !== null && !words.some((word) => /^(⏳|\[scheduled::)/.test(word))) {
+    words.push(`⏳ ${scheduled}`);
+  }
   const emoji = priority && PRIORITY_EMOJI[priority as TaskPriority];
   if (emoji) words.push(emoji);
+  if (recurrence.trim()) words.push(`🔁 ${recurrence.trim()}`);
+  for (const tag of tags.split(/[\s,]+/).map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean)) {
+    words.push(`#${tag}`);
+  }
   return words.join(" ");
 }
 

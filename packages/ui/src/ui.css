@@ -4,6 +4,9 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+:root { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+select, option { color: var(--color-text); background-color: var(--color-surface); }
 body {
   margin: 0;
   font: var(--type-ui)/var(--leading-ui) var(--font-ui);
@@ -416,7 +419,8 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .u-field { display: inline-block; padding: 0 7px; border-radius: 6px; background: var(--panel-2); color: var(--muted); font-size: .8em; line-height: 1.7; }
 .u-field b { font-weight: 550; color: var(--faint); }
 .unit.editing .hint { margin: 2px 0 0; font-size: 11px; color: var(--faint); }
-.banner { margin: 0 0 12px; padding: 12px 14px; border-radius: var(--r-card); background: var(--clay-soft); color: var(--ink); font-size: 13px; }
+.banner { margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface-2); color: var(--color-text-secondary); font-size: var(--type-ui); }
+.banner[role="alert"] { background: var(--color-danger-soft); border-color: color-mix(in srgb, var(--color-danger) 24%, transparent); color: var(--color-text); }
 .banner p { margin: 0 0 6px; }
 .banner pre { margin: 0 0 10px; white-space: pre-wrap; font: 12.5px/1.5 var(--mono); }
 

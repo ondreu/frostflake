@@ -505,7 +505,10 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
+  const [scheduled, setScheduled] = useState("");
   const [priority, setPriority] = useState("");
+  const [recurrence, setRecurrence] = useState("");
+  const [tags, setTags] = useState("");
   const [target, setTarget] = useState("");
   const [creationStatus, setCreationStatus] = useState("");
   const [saving, setSaving] = useState(false);
@@ -520,9 +523,17 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   }} onSubmit={(event) => {
     event.preventDefault();
     if (!canWrite || !host.addTask || !title.trim() || saving) return;
+    const extras = [
+      due && `📅 ${due}`,
+      scheduled && `⏳ ${scheduled}`,
+      priority && { highest: "🔺", high: "⏫", medium: "🔼", low: "🔽", lowest: "⏬" }[priority],
+      recurrence.trim() && `🔁 ${recurrence.trim()}`,
+      tags.split(/[\s,]+/).map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean).map((tag) => `#${tag}`).join(" "),
+    ].filter(Boolean).join(" ");
     setSaving(true);
     setCreationStatus("");
-    void host.addTask(composeTaskText(title, due, priority), target.trim() || undefined).then((receipt) => {
+    void host.addTask(composeTaskText(title, due, priority, scheduled, recurrence, tags), target.trim() || undefined).then((receipt) => {
+      setTitle(""); setDue(""); setScheduled(""); setPriority(""); setRecurrence(""); setTags(""); setTarget("");
       closeCreate();
       setCreationStatus(target.trim()
         ? t("tasks.addedTo", "Task added to {path}.", { path: receipt.path })
@@ -532,17 +543,26 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
     }, (problem) => setCreationStatus(errorMessage(problem))).finally(() => setSaving(false));
   }}>
     <label>{t("tasks.newText", "Task text")}<input autoFocus value={title} required disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
-    <div className="task-create-fields">
-      <label>{t("tasks.newDue", "Due date")}<input type="date" value={due} disabled={saving} onChange={(event) => setDue(event.currentTarget.value)} /></label>
-      <label>{t("tasks.newPriority", "Priority")}<select aria-label={t("tasks.newPriority", "Priority")} value={priority} disabled={saving}
-        onChange={(event) => setPriority(event.currentTarget.value)}>
-        <option value="">{t("tasks.noPriority", "No priority")}</option>
-        {Object.entries(PRIORITY_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-      </select></label>
-      <label>{t("tasks.newTarget", "Note")}<input value={target} disabled={saving}
-        placeholder={t("tasks.newTargetHint", "Today's daily note")}
-        onChange={(event) => setTarget(event.currentTarget.value)} /></label>
-    </div>
+    <details className="task-create-more">
+      <summary>{t("tasks.fields", "Dates and details")}</summary>
+      <div className="task-create-grid">
+        <label>{t("tasks.due", "Due")}<input type="date" value={due} disabled={saving} onChange={(event) => setDue(event.currentTarget.value)} /></label>
+        <label>{t("tasks.scheduled", "Scheduled")}<input type="date" value={scheduled} disabled={saving} onChange={(event) => setScheduled(event.currentTarget.value)} /></label>
+        <label>{t("tasks.priority", "Priority")}<select value={priority} disabled={saving} onChange={(event) => setPriority(event.currentTarget.value)}>
+          <option value="">{t("tasks.noPriority", "None")}</option>
+          <option value="highest">{t("tasks.priorityHighest", "Highest")}</option>
+          <option value="high">{t("tasks.priorityHigh", "High")}</option>
+          <option value="medium">{t("tasks.priorityMedium", "Medium")}</option>
+          <option value="low">{t("tasks.priorityLow", "Low")}</option>
+          <option value="lowest">{t("tasks.priorityLowest", "Lowest")}</option>
+        </select></label>
+        <label>{t("tasks.recurrence", "Repeats")}<input value={recurrence} placeholder={t("tasks.recurrenceHint", "every week")} disabled={saving} onChange={(event) => setRecurrence(event.currentTarget.value)} /></label>
+        <label className="task-create-wide">{t("tasks.tags", "Tags")}<input value={tags} placeholder="work, home" disabled={saving} onChange={(event) => setTags(event.currentTarget.value)} /></label>
+        <label className="task-create-wide">{t("tasks.newTarget", "Note")}<input value={target} disabled={saving}
+          placeholder={t("tasks.newTargetHint", "Today's daily note")}
+          onChange={(event) => setTarget(event.currentTarget.value)} /></label>
+      </div>
+    </details>
     <p className="instruction">{t("tasks.newHint", "Leave the note empty for today's daily note. Due dates and priority are written in Obsidian Tasks syntax.")}</p>
     <div className="actions">
       <button type="submit" disabled={!title.trim() || saving}>{t("tasks.new", "Add task")}</button>

@@ -175,10 +175,13 @@ function Value({ name, value, canWrite, relativeDates, set }: {
   return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
 }
 
+type PropKind = "text" | "number" | "date" | "checkbox" | "list";
+
 export function PropertiesCard({ properties, canWrite, relativeDates, onEdit }: Props) {
   const [adding, setAdding] = useState(false);
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
+  const [kind, setKind] = useState<PropKind>("text");
   /** The add is being saved: the form waits for it, so a second property cannot overtake it. */
   const [saving, setSaving] = useState(false);
   const list = properties.properties;
@@ -195,8 +198,11 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit }: 
   async function add() {
     const name = key.trim();
     if (!name || saving) return;
-    const typed: Json = value === "true" ? true : value === "false" ? false
-      : value.trim() !== "" && !Number.isNaN(Number(value)) && !ISO_DATE.test(value) ? Number(value) : value;
+    const text = value.trim();
+    const typed: Json = kind === "checkbox" ? value === "true"
+      : kind === "number" ? (text === "" ? 0 : Number(text))
+      : kind === "list" ? text.split(",").map((item) => item.trim()).filter(Boolean)
+      : value;
     setSaving(true);
     let saved = false;
     try {
@@ -207,6 +213,7 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit }: 
     if (saved) {
       setKey("");
       setValue("");
+      setKind("text");
       setAdding(false);
     }
   }
@@ -239,8 +246,23 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit }: 
         <form className="prop-add" onSubmit={(event) => { event.preventDefault(); void add(); }}>
           <input aria-label="Property name" placeholder="Name" value={key} autoFocus disabled={saving}
             onChange={(event) => setKey(event.currentTarget.value)} />
-          <input aria-label="Property value" placeholder="Value" value={value} disabled={saving}
-            onChange={(event) => setValue(event.currentTarget.value)} />
+          <select aria-label="Property type" value={kind} disabled={saving} onChange={(event) => {
+            const next = event.currentTarget.value as PropKind;
+            setKind(next);
+            setValue(next === "checkbox" ? "true" : "");
+          }}>
+            <option value="text">Text</option>
+            <option value="number">Number</option>
+            <option value="date">Date</option>
+            <option value="checkbox">Checkbox</option>
+            <option value="list">List</option>
+          </select>
+          {kind === "checkbox" ? <label className="prop-check-label">
+            <input type="checkbox" checked={value === "true"} disabled={saving}
+              onChange={(event) => setValue(event.currentTarget.checked ? "true" : "false")} /> Checked
+          </label> : <input aria-label="Property value" placeholder={kind === "list" ? "a, b, c" : "Value"}
+            type={kind === "number" ? "number" : kind === "date" ? "date" : "text"} value={value} disabled={saving}
+            onChange={(event) => setValue(event.currentTarget.value)} />}
           <button type="submit" disabled={saving || !key.trim()}>Add</button>
           <button type="button" className="secondary" disabled={saving} onClick={() => setAdding(false)}>Cancel</button>
         </form>

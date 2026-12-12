@@ -3,6 +3,7 @@ import { errorMessage, type NoteHost, type SearchHit } from "./host";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { mergeBodyHits, rankPaths, type BodyHit } from "./switch";
+import { Snowfall } from "./snow";
 
 // The quick switcher: type part of a file's name or path, pick it with the
 // arrow keys, open it with Enter. Notes, sheets, and bases. The app can add
@@ -145,5 +146,5 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   );
   return onClose ? <dialog ref={dialog} className="switcher" aria-label="Go to file" onClose={onClose}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>{content}</dialog>
-    : <section className="quick-access" aria-label={t("workspace.quick", "Quick access")}>{content}</section>;
+    : <section className="quick-access" aria-label={t("workspace.quick", "Quick access")}><Snowfall />{content}</section>;
 }
