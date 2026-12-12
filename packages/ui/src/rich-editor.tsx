@@ -1494,13 +1494,13 @@ class NoteController {
   }
 
   /**
-   * Whether the held draft must still warn before unload: it is held but
-   * has not landed in the persistent store (no store, or its write
-   * failed), so leaving would lose it. A stored draft restores on the
-   * next open, so the prompt would only annoy.
+   * Whether the held draft is safely in the persistent store: once it
+   * has landed, leaving the tab loses nothing (the next open restores
+   * it), so `beforeunload` stays silent. A host without a draft store
+   * never lands it, and the guard asks.
    */
   hasStoredDraft(): boolean {
-    return this.draft !== null && !this.draftStored && !this.env.host.putDraft;
+    return this.draftStored;
   }
 
   /**
@@ -2645,9 +2645,10 @@ export default function RichEditor(props: PreviewProps) {
     // which case the reload restores it and no prompt would help. A
     // draft whose store write failed (or a host without one) still asks.
     const guard = (event: BeforeUnloadEvent) => {
-      if (!controller.hasStoredDraft()) return;
-      event.preventDefault();
-      event.returnValue = true;
+      if (controller.hasUnsavedDraft() && !controller.hasStoredDraft()) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
     };
     window.addEventListener("beforeunload", save);
     window.addEventListener("beforeunload", guard);
