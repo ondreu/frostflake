@@ -1389,13 +1389,14 @@ class NoteController {
   // tab finds it on the next open; a saved draft is deleted.
 
   /**
-   * The note text the editor now holds, built the way the save path
-   * builds it and then applied to the base source: a text/code edit
-   * replaces its unit's visible range, a pending append inserts the
-   * appendEdit text at its anchor. The draft is only a safety net, but
-   * a wrong reconstruction (a pending capture at a stale anchor) would
-   * restore text the editor never held, so nothing here is guessed:
-   * offsets are the base's own unit ranges, applied in byte order.
+   * The note text the editor now holds, built as patches over the base:
+   * a text/code edit replaces its unit's visible range, a pending append
+   * inserts exactly what `appendEdit` would write, at the byte its
+   * anchor ends. The draft is only a safety net, but a wrong
+   * reconstruction would restore text the editor never held, so nothing
+   * here is guessed. `appendEdit` returns a step for the in-unit form:
+   * `stepAt` inserts `text` at the anchor byte (`at..at`), which the
+   * step carries - reuse it verbatim instead of recomputing the lead/tail.
    */
   private heldText(): string | null {
     const base = this.base;
@@ -1410,14 +1411,8 @@ class NoteController {
           patches.push(edit.patch);
           continue;
         }
-        // The step form appends at the anchor unit's end (stepAt inserts
-        // there): the same insertion as a byte patch at that byte.
         const at = c.entry.after ? c.entry.after.end : base.bytes.length;
-        const before = visibleOf(base.bytes, 0, at);
-        const lead = before === "" || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
-        const rest = visibleOf(base.bytes, at, base.bytes.length);
-        const tail = rest === "" || rest.startsWith("\n") ? "\n" : "\n\n";
-        patches.push({ startByte: at, endByte: at, replacement: lead + c.text + tail });
+        patches.push({ startByte: at, endByte: at, replacement: edit.step.text });
         continue;
       }
       const unit = c.entry.unit!;
