@@ -14,8 +14,8 @@ use std::{
 use base64::Engine as _;
 use pkm_sync::{
     BlobId, ChainChange, ChainOp, Changes, Content, DeviceId, DeviceWrapping, EpochInfo,
-    EpochPublish, EpochPublishResult, Epochs, FileId, GcReport, Heads, KeyEpoch, Push,
-    PushResult, Sequenced, Source, VaultId, Version, VersionId, WrappedKey, WrappingKeys,
+    EpochPublish, EpochPublishResult, Epochs, FileId, GcReport, Heads, KeyEpoch, Push, PushResult,
+    Sequenced, Source, VaultId, Version, VersionId, WrappedKey, WrappingKeys,
     chain::{self, MemberKeys},
     envelope::MAX_BLOB,
 };
@@ -1513,16 +1513,14 @@ impl Store {
                 "SELECT device_id, sealed, published FROM epoch_wraps
                  WHERE vault_id = ?1 AND epoch = ?2 ORDER BY device_id",
             )?;
-            let wrap_rows = wrap_statement.query_map(
-                params![vault.to_string(), epoch.to_string()],
-                |row| {
+            let wrap_rows =
+                wrap_statement.query_map(params![vault.to_string(), epoch.to_string()], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, i64>(2)?,
                     ))
-                },
-            )?;
+                })?;
             let mut wraps = Vec::new();
             let mut wrapped: Option<String> = None;
             for row in wrap_rows {
@@ -1573,15 +1571,13 @@ impl Store {
             )
             .optional()?
             .flatten();
-        let mut statement = database.prepare(
-            "SELECT body FROM chain_ops WHERE vault_id = ?1 ORDER BY inserted, op_id",
-        )?;
+        let mut statement = database
+            .prepare("SELECT body FROM chain_ops WHERE vault_id = ?1 ORDER BY inserted, op_id")?;
         let rows = statement.query_map([vault.to_string()], |row| row.get::<_, String>(0))?;
         let mut ops = Vec::new();
         for row in rows {
             let body = row?;
-            let op: ChainOp =
-                serde_json::from_str(&body).map_err(|_| StoreError::InvalidEpoch)?;
+            let op: ChainOp = serde_json::from_str(&body).map_err(|_| StoreError::InvalidEpoch)?;
             ops.push(op);
         }
         Ok((ops, owner))
@@ -1623,9 +1619,7 @@ impl Store {
         } else {
             let members = self.chain_members_in_tx(&transaction, vault, &root)?;
             // The op must count against the stored members (or be root-signed).
-            if op.signer != root
-                && !members.values().any(|record| record.signing == op.signer)
-            {
+            if op.signer != root && !members.values().any(|record| record.signing == op.signer) {
                 return Err(StoreError::InvalidEpoch);
             }
         }
@@ -1666,15 +1660,13 @@ impl Store {
         vault: VaultId,
         root: &str,
     ) -> Result<std::collections::BTreeMap<DeviceId, MemberKeys>> {
-        let mut statement = transaction.prepare(
-            "SELECT body FROM chain_ops WHERE vault_id = ?1 ORDER BY inserted, op_id",
-        )?;
+        let mut statement = transaction
+            .prepare("SELECT body FROM chain_ops WHERE vault_id = ?1 ORDER BY inserted, op_id")?;
         let rows = statement.query_map([vault.to_string()], |row| row.get::<_, String>(0))?;
         let mut ops = Vec::new();
         for row in rows {
             let body = row?;
-            let op: ChainOp =
-                serde_json::from_str(&body).map_err(|_| StoreError::InvalidEpoch)?;
+            let op: ChainOp = serde_json::from_str(&body).map_err(|_| StoreError::InvalidEpoch)?;
             ops.push(op);
         }
         drop(statement);

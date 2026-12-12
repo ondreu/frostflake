@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pkm_sync_keys::signing::DeviceSigningKey;
 use pkm_sync::{EpochPublish, KeyEpoch, VaultId, WrappedKey};
+use pkm_sync_keys::signing::DeviceSigningKey;
 use pkm_sync_server::{
     api::{Server, router},
     store::Store,
@@ -187,13 +187,8 @@ impl Harness {
             recovery: None,
             vault: self.vault,
             wraps_digest: digest.clone(),
-            signature: signer.sign_epoch_publication(
-                self.vault,
-                epoch,
-                parent,
-                &digest,
-                &publisher,
-            ),
+            signature: signer
+                .sign_epoch_publication(self.vault, epoch, parent, &digest, &publisher),
             publisher,
         };
         call(

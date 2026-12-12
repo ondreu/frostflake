@@ -137,9 +137,9 @@ async fn wraps<H: Http>(
                 Some(record) => record.wrapping.clone(),
                 None => continue,
             },
-            None => device
-                .public
-                .ok_or_else(|| SyncError::Invalid("a remaining device has no wrapping key".into()))?,
+            None => device.public.ok_or_else(|| {
+                SyncError::Invalid("a remaining device has no wrapping key".into())
+            })?,
         };
         wraps.push(WrappedKey {
             device: device.device,
@@ -199,14 +199,7 @@ async fn publish<H: Http, S: CheckpointStore>(
             .map_err(|_| SyncError::Envelope("the rotation epoch is not open".into()))?;
         return Ok(ring);
     }
-    let device_wraps = wraps(
-        transport,
-        wrapping,
-        checkpoint.epoch,
-        &key,
-        Some(trust),
-    )
-    .await?;
+    let device_wraps = wraps(transport, wrapping, checkpoint.epoch, &key, Some(trust)).await?;
     let recovery = match published.recovery_public.as_deref() {
         Some(public) => Some(
             wrapping
@@ -247,8 +240,7 @@ async fn publish<H: Http, S: CheckpointStore>(
     }
     let key = key_from_hex(&checkpoint.key_hex)?;
     let epochs = transport.epochs().await?;
-    let mut ring =
-        keyring_from_epochs(wrapping, initial.clone(), &epochs, trust, vault, device)?;
+    let mut ring = keyring_from_epochs(wrapping, initial.clone(), &epochs, trust, vault, device)?;
     ring.insert(checkpoint.epoch, key);
     ring.set_current(checkpoint.epoch)
         .map_err(|_| SyncError::Envelope("the rotation epoch is not open".into()))?;
@@ -390,9 +382,10 @@ async fn open_ring<H: Http, S: CheckpointStore>(
     signing: &DeviceSigningKey,
     trust: &PinnedTrust,
 ) -> Result<KeyRing, SyncError> {
-    let mut ring =
-        publish(transport, wrapping, initial, store, checkpoint, vault, device, signing, trust)
-            .await?;
+    let mut ring = publish(
+        transport, wrapping, initial, store, checkpoint, vault, device, signing, trust,
+    )
+    .await?;
     save(store, checkpoint).await?;
     // The key belongs in the ring even if `publish` had to recover it.
     let key = key_from_hex(&checkpoint.key_hex)?;
@@ -417,16 +410,7 @@ pub async fn rotate<H: Http, S: CheckpointStore>(
     max_heads: Option<usize>,
 ) -> Result<RotationReport, SyncError> {
     rotate_with(
-        transport,
-        vault,
-        device,
-        wrapping,
-        signing,
-        trust,
-        initial,
-        store,
-        max_heads,
-        false,
+        transport, vault, device, wrapping, signing, trust, initial, store, max_heads, false,
     )
     .await
 }
@@ -445,16 +429,7 @@ pub async fn rotate_fresh<H: Http, S: CheckpointStore>(
     max_heads: Option<usize>,
 ) -> Result<RotationReport, SyncError> {
     rotate_with(
-        transport,
-        vault,
-        device,
-        wrapping,
-        signing,
-        trust,
-        initial,
-        store,
-        max_heads,
-        true,
+        transport, vault, device, wrapping, signing, trust, initial, store, max_heads, true,
     )
     .await
 }

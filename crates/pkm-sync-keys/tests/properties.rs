@@ -33,7 +33,8 @@ fn pin_for(wrapping_public: &str) -> PinnedTrust {
         wrapping_public,
     );
     let mut pin = PinnedTrust::new_from_root(owner().public_hex());
-    pin.verify_chain(&[genesis], VaultId::from_bytes(VAULT)).unwrap();
+    pin.verify_chain(&[genesis], VaultId::from_bytes(VAULT))
+        .unwrap();
     pin
 }
 use proptest::prelude::*;

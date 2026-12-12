@@ -95,7 +95,13 @@ impl Harness {
         assert_eq!(first, device1().to_string());
         let (second_id, _) = server
             .store()
-            .add_device(vault, "Phone", device2(), &signer2().public_hex(), &"bb".repeat(32))
+            .add_device(
+                vault,
+                "Phone",
+                device2(),
+                &signer2().public_hex(),
+                &"bb".repeat(32),
+            )
             .unwrap();
         let add = signer1().sign_add(
             vec![genesis.id()],

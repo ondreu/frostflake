@@ -121,7 +121,8 @@ impl DeviceSigningKey {
         wraps_digest_hex: &str,
         publisher_public: &str,
     ) -> String {
-        let payload = chain::epoch_payload(vault, epoch, parent, wraps_digest_hex, publisher_public);
+        let payload =
+            chain::epoch_payload(vault, epoch, parent, wraps_digest_hex, publisher_public);
         self.sign_b64(&payload)
     }
 
@@ -145,7 +146,12 @@ impl DeviceSigningKey {
         signing_public: String,
         wrapping_public: String,
     ) -> ChainOp {
-        root.sign_create(&root.public_hex(), device, &signing_public, &wrapping_public)
+        root.sign_create(
+            &root.public_hex(),
+            device,
+            &signing_public,
+            &wrapping_public,
+        )
     }
 
     pub fn add(
@@ -163,11 +169,7 @@ impl DeviceSigningKey {
         )
     }
 
-    pub fn remove(
-        signer: &DeviceSigningKey,
-        parents: Vec<[u8; 32]>,
-        device: DeviceId,
-    ) -> ChainOp {
+    pub fn remove(signer: &DeviceSigningKey, parents: Vec<[u8; 32]>, device: DeviceId) -> ChainOp {
         signer.sign_remove(
             parents.iter().map(|bytes| chain::hex(bytes)).collect(),
             device,

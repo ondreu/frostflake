@@ -397,15 +397,23 @@ impl SyncService {
     fn pending_parts(&self) -> (HttpTransport, KeyRing, VaultReplica<'_>) {
         let transport = self.shared.config.transport();
         let keys = match self.shared.store.wrapping_key() {
-            Ok(wrapping) => match block_on(transport.epochs()) {
-                Ok(epochs) => crate::wrapping::keyring_from_epochs(
-                    &wrapping,
-                    self.shared.config.key.clone(),
-                    &epochs,
-                )
-                .unwrap_or_else(|_| KeyRing::single(self.shared.config.key.clone())),
-                Err(_) => KeyRing::single(self.shared.config.key.clone()),
-            },
+            Ok(wrapping) => {
+                match load_trust(&transport, &self.shared.store, self.shared.config.vault_id) {
+                    Some(trust) => match block_on(transport.epochs()) {
+                        Ok(epochs) => crate::wrapping::keyring_from_epochs(
+                            &wrapping,
+                            self.shared.config.key.clone(),
+                            &epochs,
+                            &trust,
+                            self.shared.config.vault_id,
+                            self.shared.config.device_id,
+                        )
+                        .unwrap_or_else(|_| KeyRing::single(self.shared.config.key.clone())),
+                        Err(_) => KeyRing::single(self.shared.config.key.clone()),
+                    },
+                    None => KeyRing::single(self.shared.config.key.clone()),
+                }
+            }
             Err(_) => KeyRing::single(self.shared.config.key.clone()),
         };
         let replica = VaultReplica::new(&self.shared.vault, self.shared.config.max_file_bytes);
@@ -560,7 +568,6 @@ fn rate_limit_retry_after(message: &str, retry_after: Option<u64>) -> Option<u64
         .flatten()
 }
 
-
 /// Loads the pinned trust (if any) and advances it with the served
 /// chain, persisting the result. Returns the trust to verify with.
 fn load_trust(
@@ -592,11 +599,8 @@ fn register_signed(
     vault_id: pkm_sync::VaultId,
     device_id: pkm_sync::DeviceId,
 ) -> Result<(), pkm_sync::engine::SyncError> {
-    let signature =
-        signing.sign_wrapping_registration(vault_id, device_id, &wrapping.public_hex());
-    futures_executor::block_on(
-        transport.register_wrapping(&wrapping.public_hex(), &signature),
-    )
+    let signature = signing.sign_wrapping_registration(vault_id, device_id, &wrapping.public_hex());
+    futures_executor::block_on(transport.register_wrapping(&wrapping.public_hex(), &signature))
 }
 
 fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileStateStore) {

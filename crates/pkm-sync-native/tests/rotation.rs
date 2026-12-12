@@ -81,9 +81,12 @@ impl Fixture {
                     &wrapping.public_hex(),
                 )
             } else {
-                devices[0]
-                    .signing
-                    .sign_add(parents.clone(), id, &signing.public_hex(), &wrapping.public_hex())
+                devices[0].signing.sign_add(
+                    parents.clone(),
+                    id,
+                    &signing.public_hex(),
+                    &wrapping.public_hex(),
+                )
             };
             parents = vec![op.id()];
             store.append_chain_op(vault, &op).unwrap();
@@ -164,7 +167,10 @@ impl Fixture {
         let trust = self.trust(&self.a);
         let tips: Vec<String> = trust.op_ids.clone();
         let op = self.a.signing.sign_remove(tips, target.id);
-        self.server.store().append_chain_op(self.vault, &op).unwrap();
+        self.server
+            .store()
+            .append_chain_op(self.vault, &op)
+            .unwrap();
         self.server
             .store()
             .revoke_device_in_vault(self.vault, target.id)
@@ -178,9 +184,8 @@ impl Fixture {
     fn trust(&self, device: &Device) -> PinnedTrust {
         let transport = self.transport(device);
         let chain = futures_executor::block_on(transport.chain()).unwrap();
-        let mut trust = PinnedTrust::new_from_root(
-            chain.owner_signing_public.clone().unwrap_or_default(),
-        );
+        let mut trust =
+            PinnedTrust::new_from_root(chain.owner_signing_public.clone().unwrap_or_default());
         trust.verify_chain(&chain.ops, self.vault).unwrap();
         trust
     }
@@ -535,14 +540,20 @@ async fn a_recovery_kit_reads_every_note_after_two_rotations() {
         epochs.recovery_public.as_deref(),
         Some(kit.recovery_public("").as_str())
     );
-    let mut recovery_trust = PinnedTrust::new_from_root(
-        epochs.owner_signing_public.clone().unwrap_or_default(),
-    );
+    let mut recovery_trust =
+        PinnedTrust::new_from_root(epochs.owner_signing_public.clone().unwrap_or_default());
     let chain = futures_executor::block_on(transport.chain()).unwrap();
-    recovery_trust.verify_chain(&chain.ops, fixture.vault).unwrap();
-    let ring =
-        keyring_from_recovery(&kit, fixture.key.clone(), &epochs, &recovery_trust, fixture.vault)
-            .unwrap();
+    recovery_trust
+        .verify_chain(&chain.ops, fixture.vault)
+        .unwrap();
+    let ring = keyring_from_recovery(
+        &kit,
+        fixture.key.clone(),
+        &epochs,
+        &recovery_trust,
+        fixture.vault,
+    )
+    .unwrap();
     let heads = fixture.server.store().heads(fixture.vault).unwrap();
     let mut recovered = Vec::new();
     for head in &heads.heads {

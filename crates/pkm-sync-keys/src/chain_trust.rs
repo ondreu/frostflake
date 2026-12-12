@@ -80,9 +80,7 @@ impl PinnedTrust {
     ) -> Result<BTreeMap<DeviceId, MemberRecord>, SyncError> {
         let members = chain::replay_members(&self.root_public, ops)
             .map_err(|code| SyncError::Untrusted(code.to_owned()))?;
-        if !self.op_ids.is_empty()
-            && !ops.iter().any(|op| self.op_ids.contains(&op.id()))
-        {
+        if !self.op_ids.is_empty() && !ops.iter().any(|op| self.op_ids.contains(&op.id())) {
             return Err(SyncError::Untrusted("chain_genesis_mismatch".into()));
         }
         self.ops = ops.to_vec();
@@ -163,7 +161,9 @@ impl PinnedTrust {
             return Ok(());
         }
         if self.epoch_head_parent.is_some()
-            && infos.iter().any(|info| Some(info.epoch) == self.epoch_head_parent)
+            && infos
+                .iter()
+                .any(|info| Some(info.epoch) == self.epoch_head_parent)
         {
             return Err(SyncError::Untrusted("epoch_rollback".into()));
         }
@@ -196,11 +196,7 @@ impl PinnedTrust {
     /// Verifies one served epoch publication against the pinned
     /// members: signature, digest, publisher membership, and that the
     /// publisher's signing key matches its pinned record.
-    pub fn verify_epoch_info(
-        &self,
-        vault: VaultId,
-        info: &EpochInfo,
-    ) -> Result<(), SyncError> {
+    pub fn verify_epoch_info(&self, vault: VaultId, info: &EpochInfo) -> Result<(), SyncError> {
         let (Some(publisher), Some(signature), Some(digest)) =
             (&info.publisher, &info.signature, &info.wraps_digest)
         else {
@@ -212,13 +208,7 @@ impl PinnedTrust {
         if chain::wraps_digest_of(&info.wraps, info.recovery.as_deref()) != *digest {
             return Err(SyncError::Untrusted("wraps_digest_mismatch".into()));
         }
-        let payload = chain::epoch_payload(
-            vault,
-            info.epoch,
-            info.parent,
-            digest,
-            publisher,
-        );
+        let payload = chain::epoch_payload(vault, info.epoch, info.parent, digest, publisher);
         if !chain::verify_ed25519_hex(publisher, &payload, signature) {
             return Err(SyncError::Untrusted("bad_epoch_signature".into()));
         }
@@ -262,6 +252,5 @@ pub fn replay(
     root_public: &str,
     ops: &[ChainOp],
 ) -> Result<BTreeMap<DeviceId, MemberRecord>, SyncError> {
-    chain::replay_members(root_public, ops)
-        .map_err(|code| SyncError::Untrusted(code.to_owned()))
+    chain::replay_members(root_public, ops).map_err(|code| SyncError::Untrusted(code.to_owned()))
 }

@@ -253,13 +253,7 @@ pub fn replay_members(
             ChainChange::Remove { .. } => continue,
         };
         if members.contains(&device) && counts(op, &members) {
-            result.insert(
-                device,
-                MemberKeys {
-                    signing,
-                    wrapping,
-                },
-            );
+            result.insert(device, MemberKeys { signing, wrapping });
         }
     }
     if result.keys().cloned().collect::<BTreeSet<_>>() != members {

@@ -650,10 +650,8 @@ pub async fn server_add_device(
         let wrapping = store.as_ref().and_then(|s| s.wrapping_key().ok());
         let signing = store.as_ref().and_then(|s| s.signing_key().ok());
         let trust = store.as_ref().and_then(|s| s.load_trust().ok().flatten());
-        let device_id: Option<pkm_sync::DeviceId> = meta
-            .device_id
-            .as_deref()
-            .and_then(|text| text.parse().ok());
+        let device_id: Option<pkm_sync::DeviceId> =
+            meta.device_id.as_deref().and_then(|text| text.parse().ok());
         let (Some(signing), Some(trust), Some(device)) = (signing, trust, device_id) else {
             return Err(failed(
                 "pairing_failed",

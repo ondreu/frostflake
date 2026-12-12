@@ -115,7 +115,7 @@ fn the_pake_transcript_and_envelope_key_are_pinned() {
         vault_id: "vault-1".into(),
         server_content_key: [3; 32],
         device_token: "a".repeat(64),
-                root_signing_public: None,
+        root_signing_public: None,
         session: None,
     };
     let sealed = hosted.seal_secrets(&secrets).unwrap();

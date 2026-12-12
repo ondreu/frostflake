@@ -1288,14 +1288,11 @@ fn parse_credentials(
         key: VaultKey::from_bytes(key),
         token,
         session: None,
-        root_signing_public: value["owner_signing_public"]
-            .as_str()
-            .map(str::to_owned),
+        root_signing_public: value["owner_signing_public"].as_str().map(str::to_owned),
         signing_public: None,
         chosen_device_id: None,
     })
 }
-
 
 fn parse_devices(value: &serde_json::Value) -> Result<Vec<DeviceInfo>, SetupError> {
     value["devices"]
@@ -1419,8 +1416,15 @@ mod tests {
         let key = [7u8; 32];
         let vault: VaultId = "11111111111111111111111111111111".parse().unwrap();
 
-        let mut claim =
-            SetupState::claim("https://server", "setup-code", "Desk", key, None, dummy_genesis()).unwrap();
+        let mut claim = SetupState::claim(
+            "https://server",
+            "setup-code",
+            "Desk",
+            key,
+            None,
+            dummy_genesis(),
+        )
+        .unwrap();
         assert_eq!(claim.build_request().unwrap().path, "/v1/setup");
         let claimed = claim.handle_response(200, &[], br#"{"vault_id":"11111111111111111111111111111111","device_id":"22222222222222222222222222222222","token":"claim-token"}"#);
         assert!(
@@ -1452,7 +1456,7 @@ mod tests {
             vault_id: vault.to_string(),
             server_content_key: [9; 32],
             device_token: "joined-token".into(),
-                        root_signing_public: None,
+            root_signing_public: None,
             session: None,
         };
         let sealed = host_pake.seal_secrets(&secrets).unwrap();
@@ -1798,10 +1802,38 @@ mod tests {
         // user, so it is not re-validated here; the constructors above
         // are the gate for typed addresses and links.
         assert!(
-            SetupState::claim("https://sync.example.com", "code", "Desk", [7; 32], None, dummy_genesis()).is_ok()
+            SetupState::claim(
+                "https://sync.example.com",
+                "code",
+                "Desk",
+                [7; 32],
+                None,
+                dummy_genesis()
+            )
+            .is_ok()
         );
-        assert!(SetupState::claim("http://127.0.0.1:9", "code", "Desk", [7; 32], None, dummy_genesis()).is_ok());
-        assert!(SetupState::claim("http://localhost:9", "code", "Desk", [7; 32], None, dummy_genesis()).is_ok());
+        assert!(
+            SetupState::claim(
+                "http://127.0.0.1:9",
+                "code",
+                "Desk",
+                [7; 32],
+                None,
+                dummy_genesis()
+            )
+            .is_ok()
+        );
+        assert!(
+            SetupState::claim(
+                "http://localhost:9",
+                "code",
+                "Desk",
+                [7; 32],
+                None,
+                dummy_genesis()
+            )
+            .is_ok()
+        );
         assert!(SetupState::join("http://[::1]:9", "123456", "Phone").is_ok());
     }
 }

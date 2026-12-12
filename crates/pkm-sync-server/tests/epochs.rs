@@ -71,12 +71,9 @@ impl World {
                 tips.push(op.id());
                 op
             } else {
-                let op = self.first_signing.sign_add(
-                    tips.clone(),
-                    id,
-                    &signing.public_hex(),
-                    &wrapping,
-                );
+                let op =
+                    self.first_signing
+                        .sign_add(tips.clone(), id, &signing.public_hex(), &wrapping);
                 *tips = vec![op.id()];
                 op
             }
@@ -113,13 +110,8 @@ impl World {
             recovery,
             vault: self.vault,
             wraps_digest: digest.clone(),
-            signature: signer.sign_epoch_publication(
-                self.vault,
-                epoch,
-                parent,
-                &digest,
-                &publisher,
-            ),
+            signature: signer
+                .sign_epoch_publication(self.vault, epoch, parent, &digest, &publisher),
             publisher,
         }
     }

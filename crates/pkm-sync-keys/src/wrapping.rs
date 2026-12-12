@@ -7,8 +7,7 @@ use chacha20poly1305::{
 };
 use getrandom::Error;
 use pkm_sync::{
-    DeviceId, EpochInfo, Epochs, KeyEpoch, KeyRing, VaultId, VaultKey,
-    engine::SyncError,
+    DeviceId, EpochInfo, Epochs, KeyEpoch, KeyRing, VaultId, VaultKey, engine::SyncError,
 };
 
 use crate::chain_trust::PinnedTrust;
@@ -239,15 +238,12 @@ pub fn keyring_from_epochs(
         trust.verify_epoch_info(vault, info)?;
         seen.insert(info.epoch);
         parent = Some(info.epoch);
-        let sealed = info
-            .wrapped
-            .clone()
-            .or_else(|| {
-                info.wraps
-                    .iter()
-                    .find(|wrap| wrap.device == _device)
-                    .map(|wrap| wrap.sealed.clone())
-            });
+        let sealed = info.wrapped.clone().or_else(|| {
+            info.wraps
+                .iter()
+                .find(|wrap| wrap.device == _device)
+                .map(|wrap| wrap.sealed.clone())
+        });
         let Some(sealed) = sealed else { continue };
         let key = wrapping
             .unwrap(&sealed, info.epoch)

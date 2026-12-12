@@ -359,18 +359,22 @@ pub fn first_device_genesis(
     ca_pem: Option<&[u8]>,
 ) -> Result<ServerCredentials, SetupError> {
     let client = Client::new_with_ca(server, ca_pem)?;
-    let state = SetupState::claim(server, setup_code, device_name, key, recovery_public, genesis.clone())
-        .map_err(core_error)?;
+    let state = SetupState::claim(
+        server,
+        setup_code,
+        device_name,
+        key,
+        recovery_public,
+        genesis.clone(),
+    )
+    .map_err(core_error)?;
     match drive(state, &client)? {
         SetupResult::Claimed(found) => {
             let mut out = credentials(client.base, found, wrapping_key, signing_key);
             out.device_id = Some(device_id);
             let gid = genesis.id();
             let bytes = pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
-            let mut trust = crate::PinnedTrust::new(
-                genesis.signer.clone(),
-                bytes,
-            );
+            let mut trust = crate::PinnedTrust::new(genesis.signer.clone(), bytes);
             if let Ok(members) = trust.verify_chain(&[genesis], out.vault_id) {
                 trust.members = members;
             }
@@ -678,9 +682,17 @@ fn run_member_with(shared: Arc<HostShared>, state: &mut SetupState, client: &Cli
                     // Chained member: sign the joiner's Add op and seal
                     // the pinned root for it (docs 4.9).
                     if !session {
-                        if let (Some(signing), Some(trust), Some(joiner_signing), Some(joiner_device)) =
-                            (&shared.signing, &shared.trust, &joiner_signing, joiner_device)
-                        {
+                        if let (
+                            Some(signing),
+                            Some(trust),
+                            Some(joiner_signing),
+                            Some(joiner_device),
+                        ) = (
+                            &shared.signing,
+                            &shared.trust,
+                            &joiner_signing,
+                            joiner_device,
+                        ) {
                             let parents: Vec<String> = trust.op_ids.clone();
                             options.chain_add = Some(signing.sign_add(
                                 parents,
@@ -829,7 +841,9 @@ pub fn join_session_with_ca(
     let state = SetupState::join_session(input, code, device_name, wrapping_key.public_hex())
         .map_err(core_error)?;
     match drive(state, &client)? {
-        SetupResult::Joined(found) => Ok(credentials(client.base, found, wrapping_key, signing_key)),
+        SetupResult::Joined(found) => {
+            Ok(credentials(client.base, found, wrapping_key, signing_key))
+        }
         _ => Err(SetupError::Protocol),
     }
 }
@@ -872,8 +886,7 @@ pub fn join_with_ca(
             // first sync completes the member set (docs 4.9).
             let mut out = credentials(client.base, found, wrapping_key, signing_key);
             if let Some(root) = out.root_signing_public.clone() {
-                let mut trust =
-                    crate::PinnedTrust::new_from_root(root);
+                let mut trust = crate::PinnedTrust::new_from_root(root);
                 trust.members.insert(
                     device_id,
                     pkm_sync::chain::MemberKeys {

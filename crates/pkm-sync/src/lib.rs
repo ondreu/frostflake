@@ -13,6 +13,8 @@ pub mod ids;
 pub mod naming;
 pub mod protocol;
 
+pub use api::ChainResponse;
+pub use chain::{ChainChange, ChainOp};
 pub use envelope::{EnvelopeError, KeyRing, VaultKey};
 pub use ids::{BlobId, DeviceId, FileId, GroupId, InvalidId, KeyEpoch, VaultId, VersionId};
 pub use protocol::{
@@ -20,5 +22,3 @@ pub use protocol::{
     GcReport, Heads, Metadata, Push, PushResult, Sequenced, Source, Version, WrappedKey,
     WrappingKeys,
 };
-pub use api::ChainResponse;
-pub use chain::{ChainChange, ChainOp};

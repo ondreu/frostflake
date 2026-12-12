@@ -98,7 +98,9 @@ fn options(arguments: &[String]) -> Result<Options, String> {
         token: read_private(Path::new(&take("--token-file")?))?,
         key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
         device: take("--device")?,
-        device_id: take("--device-id")?.parse().map_err(|_| "invalid --device-id")?,
+        device_id: take("--device-id")?
+            .parse()
+            .map_err(|_| "invalid --device-id")?,
         ca_pem: pkm_sync_native::ca_pem_from_path(
             values.remove("--ca-file").as_deref().map(Path::new),
         )?,
@@ -155,7 +157,9 @@ fn rotate_options(arguments: &[String]) -> Result<RotateOptions, String> {
         ca_pem: pkm_sync_native::ca_pem_from_path(
             values.remove("--ca-file").as_deref().map(Path::new),
         )?,
-        device_id: take("--device-id")?.parse().map_err(|_| "invalid --device-id")?,
+        device_id: take("--device-id")?
+            .parse()
+            .map_err(|_| "invalid --device-id")?,
     };
     if let Some(flag) = values.keys().next() {
         return Err(format!("unknown option {flag}"));
@@ -224,19 +228,17 @@ fn rotate_main(arguments: &[String]) -> ExitCode {
     };
     let trust = load_trust(&transport, &state);
     let result = match &trust {
-        Some(trust) => futures_executor::block_on(
-            pkm_sync_native::rotation::rotate_fresh(
-                &transport,
-                options.vault_id,
-                device,
-                &wrapping,
-                &signing,
-                trust,
-                options.key,
-                &state,
-                None,
-            ),
-        ),
+        Some(trust) => futures_executor::block_on(pkm_sync_native::rotation::rotate_fresh(
+            &transport,
+            options.vault_id,
+            device,
+            &wrapping,
+            &signing,
+            trust,
+            options.key,
+            &state,
+            None,
+        )),
         _ => Err(pkm_sync::engine::SyncError::State(
             "this device has no pinned key chain; claim or pair it first".into(),
         )),
@@ -351,7 +353,8 @@ fn claim_main(arguments: &[String]) -> Result<(), String> {
     let server = take("--server")?;
     let code = take("--code")?;
     let name = take("--name")?;
-    let ca = pkm_sync_native::ca_pem_from_path(values.remove("--ca-file").as_deref().map(Path::new))?;
+    let ca =
+        pkm_sync_native::ca_pem_from_path(values.remove("--ca-file").as_deref().map(Path::new))?;
     if let Some(flag) = values.keys().next() {
         return Err(format!("unknown option {flag}"));
     }
@@ -631,8 +634,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let signature =
-        signing.sign_wrapping_registration(options.vault_id, options.device_id, &wrapping.public_hex());
+    let signature = signing.sign_wrapping_registration(
+        options.vault_id,
+        options.device_id,
+        &wrapping.public_hex(),
+    );
     let reg = block_on(transport.register_wrapping(&wrapping.public_hex(), &signature));
     if let Err(error) = reg {
         eprintln!("pkm-sync-client: wrapping key registration: {error}");

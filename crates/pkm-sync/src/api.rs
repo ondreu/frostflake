@@ -4,8 +4,8 @@
 //! mapping here; each supplies only an [`Http`] that sends one request.
 
 use crate::{
-    BlobId, ChainOp, Changes, EpochPublish, EpochPublishResult, Epochs, GcReport, Heads,
-    KeyEpoch, Push, PushResult, VaultId, VersionId, WrappingKeys,
+    BlobId, ChainOp, Changes, EpochPublish, EpochPublishResult, Epochs, GcReport, Heads, KeyEpoch,
+    Push, PushResult, VaultId, VersionId, WrappingKeys,
     engine::{SyncError, Transport},
 };
 

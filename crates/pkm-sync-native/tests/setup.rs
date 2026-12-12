@@ -76,10 +76,7 @@ fn claim(h: &Harness, kit: &RecoveryKit) -> setup::ServerCredentials {
 }
 
 /// Advances a credentials pin with the served chain (docs 4.9).
-fn trust_for(
-    h: &Harness,
-    credentials: &setup::ServerCredentials,
-) -> pkm_sync_native::PinnedTrust {
+fn trust_for(h: &Harness, credentials: &setup::ServerCredentials) -> pkm_sync_native::PinnedTrust {
     let transport =
         pkm_sync_native::http_transport(&h.base, credentials.vault_id, &credentials.token, None)
             .unwrap();
@@ -198,11 +195,27 @@ async fn first_device_values_and_join_by_link_and_address() {
     assert_eq!(first.token.len(), 64);
     assert_eq!(first.key.as_bytes(), &kit.server_content_key(""));
 
-    let second = add_device_as(&h, first.vault_id, &first.token, &first.key, "Laptop", true, Some(&first));
+    let second = add_device_as(
+        &h,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        "Laptop",
+        true,
+        Some(&first),
+    );
     assert_eq!(second.vault_id, first.vault_id);
     assert_eq!(second.key.as_bytes(), first.key.as_bytes());
 
-    let third = add_device_as(&h, first.vault_id, &first.token, &first.key, "Phone", false, Some(&first));
+    let third = add_device_as(
+        &h,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        "Phone",
+        false,
+        Some(&first),
+    );
     assert_eq!(third.vault_id, first.vault_id);
 
     let devices = setup::devices(&h.base, first.vault_id, &first.token).unwrap();
@@ -291,7 +304,15 @@ async fn a_revoked_device_sync_stops_with_the_plain_error() {
     let h = Harness::new(Duration::from_secs(300)).await;
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
-    let second = add_device_as(&h, first.vault_id, &first.token, &first.key, "Laptop", true, Some(&first));
+    let second = add_device_as(
+        &h,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        "Laptop",
+        true,
+        Some(&first),
+    );
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("Note.md"), "synthetic\n").unwrap();
     let vault = pkm_vault_fs::Vault::open(root.path()).unwrap();
@@ -355,7 +376,15 @@ async fn a_revoked_device_is_gone_from_the_list_and_its_token_fails() {
     let h = Harness::new(Duration::from_secs(300)).await;
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
-    let second = add_device_as(&h, first.vault_id, &first.token, &first.key, "Laptop", true, Some(&first));
+    let second = add_device_as(
+        &h,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        "Laptop",
+        true,
+        Some(&first),
+    );
     let device: DeviceId = setup::devices(&h.base, first.vault_id, &first.token)
         .unwrap()
         .into_iter()
@@ -382,7 +411,15 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
     let h = Harness::new(Duration::from_secs(300)).await;
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
-    let second = add_device_as(&h, first.vault_id, &first.token, &first.key, "Phone", true, Some(&first));
+    let second = add_device_as(
+        &h,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        "Phone",
+        true,
+        Some(&first),
+    );
     let store = h.server.store();
     let registration = first.signing_key.sign_wrapping_registration(
         first.vault_id,
@@ -533,15 +570,17 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
         )
         .unwrap();
     let epochs = futures_executor::block_on(transport.epochs()).unwrap();
-    assert!(keyring_from_epochs(
-        &second.wrapping_key,
-        second.key.clone(),
-        &epochs,
-        &trust,
-        first.vault_id,
-        second.device_id.unwrap(),
-    )
-    .is_err());
+    assert!(
+        keyring_from_epochs(
+            &second.wrapping_key,
+            second.key.clone(),
+            &epochs,
+            &trust,
+            first.vault_id,
+            second.device_id.unwrap(),
+        )
+        .is_err()
+    );
 }
 
 /// Rotates the vault key once from `credentials`, which registers its
