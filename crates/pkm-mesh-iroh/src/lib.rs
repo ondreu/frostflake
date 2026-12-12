@@ -316,7 +316,7 @@ mod tests {
         let client_node = test_node();
         let mut client = client_node.connect(&address).unwrap();
         let header = (2u64 * 1024 * 1024).to_be_bytes();
-        let Self { runtime, send, .. } = &mut client;
+        let IrohConn { runtime, send, .. } = &mut client;
         runtime.block_on(async move {
             send.write_all(&header)
                 .await
