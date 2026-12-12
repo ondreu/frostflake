@@ -324,9 +324,8 @@ fn send_entries(conn: &mut dyn Conn, entries: &[Entry]) -> Result<(), SessionErr
             break;
         }
     }
-    if entries.is_empty() {
-        conn.send(&history_message(None, &[]))?;
-    }
+    // Always terminate with an empty round: the peer reads until it.
+    conn.send(&history_message(None, &[]))?;
     Ok(())
 }
 
