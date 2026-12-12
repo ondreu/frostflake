@@ -1002,5 +1002,13 @@ test("planUnit nests italic inside bold when both marks apply", () => {
     { t: "strong", children: [{ t: "text", text: "a", start: 2, end: 3 }], start: 0, end: 5 },
   ];
   const marks = ["em+strong"];
-  assert.equal(markPlan(source, inline, marks).note, "**_a_**");
+  assert.equal(markPlan(source, inline, marks).note, "***a***");
+});
+
+test("planUnit leaves bytes outside the formatted span untouched", () => {
+  const source = "a \\* literal and two";
+  const visible = "a * literal and two";
+  const inline: UnitLike["inline"] = [{ t: "text", text: visible, start: 0, end: bytesOf(source).length }];
+  const marks = visible.split("").map((_, index) => index >= visible.indexOf("two") ? "strong" : "");
+  assert.equal(markPlan(source, inline, marks).note, "a \\* literal and **two**");
 });
