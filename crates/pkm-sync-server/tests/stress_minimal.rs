@@ -687,3 +687,49 @@ fn an_edit_surviving_a_delete_with_identical_bytes_reasserts() {
     let b = beta.replica.snapshot();
     assert_eq!(a, b, "devices differ after second delete");
 }
+
+/// SSS-11: the deterministic sibling chosen for a collision loser may
+/// already exist locally (crash residue or an earlier round's copy).
+/// The engine must pick a disk-free name; otherwise the rename fails
+/// with note_exists on every round and the device wedges.
+#[test]
+fn a_collision_sibling_held_by_an_untracked_copy_is_skipped() {
+    let world = World::new();
+    let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+    alpha.replica.put("Plan.md", "plan\n");
+    alpha.replica.put("Other.md", "other\n");
+    settle(&[&alpha, &beta]);
+
+    // Beta drops Other.md, then renames Plan.md onto that path and
+    // syncs (two steps, so it is a true rename version).
+    beta.replica.remove("Other.md");
+    beta.sync();
+    let bytes = beta.replica.files.borrow_mut().remove("Plan.md").unwrap();
+    beta.replica.files.borrow_mut().insert("Other.md".into(), bytes);
+    beta.sync();
+
+    // Alpha independently created a fresh Other.md and ALSO holds an
+    // untracked `Other (2).md` -- the name settle would pick for the
+    // loser. LocalView sees it; state does not.
+    alpha.replica.remove("Other.md");
+    alpha.replica.put("Other.md", "alpha fresh other\n");
+    alpha.replica.put("Other (2).md", "alpha untracked copy\n");
+    alpha.sync();
+
+    settle(&[&alpha, &beta]);
+    let a = alpha.replica.snapshot();
+    let b = beta.replica.snapshot();
+    assert_eq!(a, b, "devices differ");
+    assert!(
+        a.values().any(|v| v == b"plan\n"),
+        "plan bytes lost: {a:?}"
+    );
+    assert!(
+        a.values().any(|v| v == b"alpha fresh other\n"),
+        "fresh bytes lost: {a:?}"
+    );
+    assert!(
+        a.values().any(|v| v == b"alpha untracked copy\n"),
+        "untracked copy lost: {a:?}"
+    );
+}
