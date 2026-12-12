@@ -3256,7 +3256,7 @@ mod tests {
         async fn push(&self, push: &crate::Push) -> Result<PushResult, SyncError> {
             self.pushed.borrow_mut().push(push.clone());
             Ok(PushResult::Accepted {
-                seqs: push.versions.iter().map(|_| 2).collect(),
+                seqs: push.versions.iter().map(|_| 1).collect(),
             })
         }
         async fn file_versions(&self, file: FileId) -> Result<Vec<Sequenced>, SyncError> {
