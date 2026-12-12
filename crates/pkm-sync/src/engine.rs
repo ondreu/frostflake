@@ -3298,14 +3298,16 @@ mod tests {
         let old = b"old server bytes\n".to_vec();
         let newer = b"newer device bytes\n".to_vec();
         replica.files.borrow_mut().insert("Plan.md".into(), newer);
-        let mut state = SyncState::default();
-        state.applied = 2;
-        state.checkpoint = Some((2, head.version.version_id));
-        state.history_checkpoint = Some(Checkpoint {
-            sequence: 2,
-            head_digest: "22".repeat(32),
-            ..transport.served[0].clone()
-        });
+        let mut state = SyncState {
+            applied: 2,
+            checkpoint: Some((2, head.version.version_id)),
+            history_checkpoint: Some(Checkpoint {
+                sequence: 2,
+                head_digest: "22".repeat(32),
+                ..transport.served[0].clone()
+            }),
+            ..Default::default()
+        };
         state.files.insert(
             head.version.file_id,
             FileState {
