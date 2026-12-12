@@ -516,7 +516,10 @@ where
 /// mesh group that has no server key yet. The same screen and confirmation
 /// as mesh setup are used.
 #[tauri::command]
-pub async fn server_new_kit(session: tauri::State<'_, Session>, passphrase: Option<String>) -> Result<KitView, CommandError> {
+pub async fn server_new_kit(
+    session: tauri::State<'_, Session>,
+    passphrase: Option<String>,
+) -> Result<KitView, CommandError> {
     let open = session.current()?;
     run_blocking(move || {
         let files = open
@@ -970,7 +973,10 @@ pub struct KitView {
 /// Makes a new recovery kit for a group to be created (replacing one not
 /// yet used).
 #[tauri::command]
-pub async fn mesh_new_kit(session: tauri::State<'_, Session>, passphrase: Option<String>) -> Result<KitView, CommandError> {
+pub async fn mesh_new_kit(
+    session: tauri::State<'_, Session>,
+    passphrase: Option<String>,
+) -> Result<KitView, CommandError> {
     let open = session.current()?;
     run_blocking(move || {
         refuse_setup(&open)?;

@@ -216,7 +216,11 @@ impl RecoveryKit {
         }
     }
 
-    fn parse(words: &str, passphrase: Option<&str>, params: Argon2Params) -> Result<Self, InvalidKit> {
+    fn parse(
+        words: &str,
+        passphrase: Option<&str>,
+        params: Argon2Params,
+    ) -> Result<Self, InvalidKit> {
         let parts: Vec<&str> = words.split_whitespace().collect();
         if parts.len() != 24 {
             return Err(InvalidKit);

@@ -563,8 +563,8 @@ pub async fn confirm_restore_once(
     notice_json: String,
 ) -> Result<String, JsError> {
     let device = settings(&settings_json)?;
-    let notice: pkm_sync::engine::RestoreNotice = serde_json::from_str(&notice_json)
-        .map_err(|error| JsError::new(&error.to_string()))?;
+    let notice: pkm_sync::engine::RestoreNotice =
+        serde_json::from_str(&notice_json).map_err(|error| JsError::new(&error.to_string()))?;
     let transport = ApiTransport::new(
         Fetch::new(&host),
         &device.server,
@@ -576,14 +576,8 @@ pub async fn confirm_restore_once(
     let result = match &trust {
         Some(trust) if !trust.members().is_empty() => {
             let guard = DeviceHistory::new(trust, device.signing.as_ref());
-            pkm_sync::engine::confirm_restore(
-                device.vault,
-                &transport,
-                &store,
-                &notice,
-                &guard,
-            )
-            .await
+            pkm_sync::engine::confirm_restore(device.vault, &transport, &store, &notice, &guard)
+                .await
         }
         _ => {
             pkm_sync::engine::confirm_restore(
@@ -2056,7 +2050,10 @@ impl SetupKit {
         } else {
             RecoveryKit::generate_with_passphrase(passphrase)
         };
-        Ok(Self { kit, challenge: Self::random_challenge()? })
+        Ok(Self {
+            kit,
+            challenge: Self::random_challenge()?,
+        })
     }
 
     fn random_challenge() -> Result<[usize; 3], JsError> {

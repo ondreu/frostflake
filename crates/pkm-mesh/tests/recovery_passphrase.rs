@@ -11,8 +11,14 @@ fn a_passphrase_kit_cannot_be_restored_without_the_passphrase() {
     let without = RecoveryKit::from_words(&words).expect("24 words still parse");
     assert_ne!(kit.server_content_key(""), without.server_content_key(""));
     assert_ne!(kit.recovery_public(""), without.recovery_public(""));
-    assert_ne!(kit.owner_signing_secret(""), without.owner_signing_secret(""));
-    assert_ne!(kit.root_key("").member_key(), without.root_key("").member_key());
+    assert_ne!(
+        kit.owner_signing_secret(""),
+        without.owner_signing_secret("")
+    );
+    assert_ne!(
+        kit.root_key("").member_key(),
+        without.root_key("").member_key()
+    );
 }
 
 #[test]
@@ -44,8 +50,14 @@ fn the_correct_passphrase_restores_every_derived_key() {
         RecoveryKit::from_words_with_params(&words, PASS, Argon2Params::for_test()).unwrap();
     assert_eq!(kit.server_content_key(""), restored.server_content_key(""));
     assert_eq!(kit.recovery_public(""), restored.recovery_public(""));
-    assert_eq!(kit.owner_signing_secret(""), restored.owner_signing_secret(""));
-    assert_eq!(kit.root_key("").member_key(), restored.root_key("").member_key());
+    assert_eq!(
+        kit.owner_signing_secret(""),
+        restored.owner_signing_secret("")
+    );
+    assert_eq!(
+        kit.root_key("").member_key(),
+        restored.root_key("").member_key()
+    );
 }
 
 #[test]

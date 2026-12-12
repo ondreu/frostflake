@@ -41,8 +41,7 @@ pub mod store;
 
 pub use membership::{
     Argon2Params, Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey,
-    Roster,
-    RosterError, Signer,
+    Roster, RosterError, Signer,
 };
 
 use pkm_core::paths::path_key;

@@ -127,7 +127,9 @@ fn options(arguments: &[String]) -> Result<Options, String> {
             )),
             None => None,
         },
-        confirm_restore: values.remove("--confirm-restore").is_some_and(|value| value == "true"),
+        confirm_restore: values
+            .remove("--confirm-restore")
+            .is_some_and(|value| value == "true"),
     };
     if let Some(flag) = values.keys().next() {
         return Err(format!("unknown option {flag}"));
@@ -702,7 +704,11 @@ fn main() -> ExitCode {
                     Some(trust) if !trust.members().is_empty() => {
                         let guard = DeviceHistory::new(trust, Some(&signing));
                         block_on(pkm_sync::engine::confirm_restore(
-                            options.vault_id, &transport, &state, &notice, &guard,
+                            options.vault_id,
+                            &transport,
+                            &state,
+                            &notice,
+                            &guard,
                         ))
                     }
                     _ => block_on(pkm_sync::engine::confirm_restore(
@@ -757,10 +763,12 @@ fn main() -> ExitCode {
                 "rewound": report.rewound,
                 "skipped": report.skipped,
             }),
-            Err(SyncError::RestoreRequired(notice)) => serde_json::json!({
-                "error": error.to_string(),
-                "restore_notice": notice,
-            }),
+            Err(error @ pkm_sync::engine::SyncError::RestoreRequired(notice)) => {
+                serde_json::json!({
+                    "error": error.to_string(),
+                    "restore_notice": notice,
+                })
+            }
             Err(error) => serde_json::json!({ "error": error.to_string() }),
         };
         println!("{line}");

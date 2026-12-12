@@ -1265,7 +1265,7 @@ fn index_after_write(vault: &Arc<Vault>, paths: Vec<String>) -> Option<IndexStat
 }
 
 /// Explicit user confirmation of a restored sync server.
-#[derive(serde::Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct ConfirmSyncRestore {
     /// Must be true; the tool never confirms on the caller's behalf.
     confirm: bool,
@@ -1888,7 +1888,9 @@ impl Server {
             })));
         }
         let Some(Replica::Server(service)) = &self.sync else {
-            return Ok(CallToolResult::structured_error(json!({"error": "no_sync"})));
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "no_sync"}),
+            ));
         };
         let notice = service.status().restore_notice.ok_or_else(|| {
             ErrorData::internal_error("there is no pending restore decision", None)

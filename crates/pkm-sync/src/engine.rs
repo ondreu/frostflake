@@ -193,7 +193,9 @@ pub async fn confirm_restore<T: Transport, S: StateStore>(
                 .as_ref()
                 .map_or(0, |checkpoint| checkpoint.sequence)
     {
-        return Err(SyncError::Invalid("the restore offer changed; check again".into()));
+        return Err(SyncError::Invalid(
+            "the restore offer changed; check again".into(),
+        ));
     }
     // Verify signatures and signer membership, but not the high-water
     // rule we are deliberately re-baselining with the user's consent.
@@ -522,18 +524,18 @@ pub struct Engine<'a, T, R, S> {
 
 /// A signed-history refusal becomes a typed restore decision once we can
 /// name both sides. Every other trust failure stays as it was.
-fn restore_error(
-    error: SyncError,
-    pin: Option<&Checkpoint>,
-    served: &[Checkpoint],
-) -> SyncError {
+fn restore_error(error: SyncError, pin: Option<&Checkpoint>, served: &[Checkpoint]) -> SyncError {
     if let SyncError::Untrusted(code) = &error
         && matches!(code.as_str(), "checkpoint_replay" | "history_rollback")
     {
         return SyncError::RestoreRequired(RestoreNotice {
             code: code.clone(),
             old_sequence: pin.map_or(0, |checkpoint| checkpoint.sequence),
-            new_sequence: served.iter().map(|checkpoint| checkpoint.sequence).max().unwrap_or(0),
+            new_sequence: served
+                .iter()
+                .map(|checkpoint| checkpoint.sequence)
+                .max()
+                .unwrap_or(0),
         });
     }
     error
@@ -3176,7 +3178,11 @@ mod tests {
             pin: Option<&Checkpoint>,
             served: &[Checkpoint],
         ) -> Result<(), SyncError> {
-            let newest = served.iter().map(|checkpoint| checkpoint.sequence).max().unwrap_or(0);
+            let newest = served
+                .iter()
+                .map(|checkpoint| checkpoint.sequence)
+                .max()
+                .unwrap_or(0);
             if pin.is_some_and(|pinned| pinned.sequence > newest) {
                 return Err(SyncError::Untrusted("checkpoint_replay".into()));
             }
@@ -3236,7 +3242,12 @@ mod tests {
         ) -> Result<Vec<(BlobId, KeyEpoch)>, SyncError> {
             self.inner.missing_blobs(blobs).await
         }
-        async fn put_blob(&self, blob: BlobId, epoch: KeyEpoch, bytes: &[u8]) -> Result<(), SyncError> {
+        async fn put_blob(
+            &self,
+            blob: BlobId,
+            epoch: KeyEpoch,
+            bytes: &[u8],
+        ) -> Result<(), SyncError> {
             self.inner.put_blob(blob, epoch, bytes).await
         }
         async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError> {
@@ -3259,7 +3270,14 @@ mod tests {
         }
     }
 
-    fn rollback_fixture() -> (RollbackTransport, KeyRing, VaultId, MemoryState, CountingReplica, FileId) {
+    fn rollback_fixture() -> (
+        RollbackTransport,
+        KeyRing,
+        VaultId,
+        MemoryState,
+        CountingReplica,
+        FileId,
+    ) {
         let (inner, keys, vault) = network(1);
         let head = inner.heads[0].clone();
         let served = vec![Checkpoint {
@@ -3325,7 +3343,10 @@ mod tests {
         };
         assert_eq!(notice.old_sequence, 2);
         assert_eq!(notice.new_sequence, 1);
-        assert_eq!(replica.files.borrow()["Plan.md"], b"newer device bytes\n".to_vec());
+        assert_eq!(
+            replica.files.borrow()["Plan.md"],
+            b"newer device bytes\n".to_vec()
+        );
         assert!(transport.pushed.borrow().is_empty());
         let state = futures_executor::block_on(store.load()).unwrap().unwrap();
         assert!(state.restore_decisions.is_empty());
@@ -3349,15 +3370,23 @@ mod tests {
         else {
             panic!("the restored server must first be refused");
         };
-        let decision = futures_executor::block_on(engine.confirm_restore(&notice, &RollbackGuard))
-            .unwrap();
+        let decision =
+            futures_executor::block_on(engine.confirm_restore(&notice, &RollbackGuard)).unwrap();
         assert_eq!((decision.old_sequence, decision.new_sequence), (2, 1));
         futures_executor::block_on(engine.sync_with(&RollbackGuard)).unwrap();
         let pushed = transport.pushed.borrow();
         assert_eq!(pushed.len(), 1);
-        assert!(pushed[0].versions.iter().any(|version| version.file_id == file));
+        assert!(
+            pushed[0]
+                .versions
+                .iter()
+                .any(|version| version.file_id == file)
+        );
         let state = futures_executor::block_on(store.load()).unwrap().unwrap();
         assert_eq!(state.restore_decisions.len(), 1);
-        assert_eq!(replica.files.borrow()["Plan.md"], b"newer device bytes\n".to_vec());
+        assert_eq!(
+            replica.files.borrow()["Plan.md"],
+            b"newer device bytes\n".to_vec()
+        );
     }
 }

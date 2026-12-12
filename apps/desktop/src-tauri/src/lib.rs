@@ -978,7 +978,9 @@ fn sync_confirm_restore(
         .get()
         .and_then(|open| open.sync())
         .ok_or_else(|| "Sync is not running".to_owned())?;
-    sync.confirm_restore(&notice).map(|_| ()).map_err(|error| error.to_string())
+    sync.confirm_restore(&notice)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 /// The open vault, or `None` while the welcome screen shows.
