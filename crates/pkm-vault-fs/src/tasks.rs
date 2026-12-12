@@ -114,7 +114,7 @@ impl Vault {
                 // rarer and re-derives from the cached source.
                 let cached_tasks;
                 let tasks: &[Task] = match query.global_filter {
-                    None => &parsed.tasks,
+                    None => parsed.tasks(),
                     Some(filter) => {
                         cached_tasks = metadata::tasks_filtered(&parsed.source, Some(filter));
                         &cached_tasks
@@ -137,7 +137,7 @@ impl Vault {
                     let tags_ok = required.iter().all(|filter| {
                         task.tags
                             .iter()
-                            .chain(parsed.tags.iter())
+                            .chain(parsed.tags().iter())
                             .any(|tag| tag_matches(tag, filter, query.tag_match))
                     });
                     if !(state_ok && due_ok && tags_ok) {

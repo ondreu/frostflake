@@ -1,5 +1,13 @@
 # Verification
 
+## V9 shell gate (December 12, 2026)
+
+GitHub Actions run 48906593678 passed check, web, desktop, docker, windows and supply-chain on `d5611f8be32db007eaccb2776345f4be9d0d9009`. The native run exercised citation search, batch and recovery access, and dropping a file into a second editor while preserving the original note. The latest shell rebase includes the mesh removal fix and requires a fresh exact-commit gate.
+
+## V9 Welcome and creation (December 12, 2026)
+
+The final local build passed `apps/web/node_modules/.bin/tsc -p apps/web`, `apps/desktop/node_modules/.bin/tsc -p apps/desktop`, `apps/web/node_modules/.bin/vite build --config apps/web/vite.config.ts --logLevel error apps/web`, `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` and `node scripts/check_snowbox.mjs` (all exit 0). Chromium passed `node scripts/web_welcome.mjs --screenshots`, `node scripts/web_mobile.mjs`, `node scripts/web_shell.mjs` and `WEB_SPIKE_ONLY=objects node scripts/web_spike.mjs` (all exit 0). Native and full integration checks run in the six-job branch gate.
+
 What is checked, how to run it, and the latest result of each check. The
 dated history, with the bugs each run found, is in `plan.md` under
 **Status**. Update the table below whenever a check is run on a new
@@ -1782,3 +1790,62 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | Green after the fixes | 2026-12-12: `cargo test -p pkm-vault-fs -p pkm-mcp -p pkm-sync-server` exit 0 (429 tests) on the Bazzite desktop through `scripts/run_heavy.sh --wait`, including the three new tests. |
 | Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
 | GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
+
+## Glacier V9 shell (December 11, 2026)
+
+| Check | Latest result |
+| --- | --- |
+| Web build | `npm --prefix apps/web run build` exited 0 on `b7251d2`. This builds the Rust WASM modules, runs TypeScript and creates the production bundle. |
+| Snowbox workspace | `node scripts/web_shell.mjs --screenshots` exited 0 on `b7251d2`. The 64 app and V9 PNGs are indexed in `docs/design/COVERAGE.md`. |
+| Existing browser harnesses | `node scripts/web_mobile.mjs`, `node scripts/web_welcome.mjs`, and `node scripts/web_embeds.mjs` each exited 0 on `b7251d2`. |
+| UI and browser unit tests | `node --experimental-strip-types --test packages/ui/tests/*.test.ts apps/web/tests/*.test.ts` exited 0 with 261 tests on `b7251d2`. |
+| Static checks | `node scripts/check_snowbox.mjs` and `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` exited 0 on `b7251d2`. |
+| Full local checks | `scripts/check.sh` stopped during Clippy with exit 130 when Cloud storage dropped below the 5 GB floor. The `scripts/desktop_checks.sh` invocation was refused by `run_heavy.sh` with exit 75 for the same floor. Native WebKitGTK and WebDriver are also unavailable in this Cloud checkout. The aggregate web and native suites are covered by the GitHub branch gate. |
+
+The first exact-commit branch gate (`9f7838b`, run `48874404302`) found two issues. The desktop harness looked for citation search before opening Deep search. The web harness caught Excalidraw's remote font fallback when the app restored a drawing tab. The follow-up exercises citation search through its new entry, uses bundled fonts with system fallback, and asserts that restoring a drawing requests no remote fonts. The production frontend bundle, `web_shell.mjs` and `web_mobile.mjs` exited 0 after the fixes.
+
+## Glacier V9 follow-up (December 12, 2026)
+
+| Check | Latest focused result |
+| --- | --- |
+| Browser and desktop types | `apps/web/node_modules/.bin/tsc -p apps/web` and `apps/desktop/node_modules/.bin/tsc -p apps/desktop` exited 0 in the focused checkouts. |
+| Editor and conflicts | `WEB_SPIKE_ONLY=pending node scripts/web_spike.mjs` and `WEB_SPIKE_ONLY=block-controls node scripts/web_spike.mjs` exited 0 on both browser stores. `cargo test --locked --offline -p pkm-sync a_pended_conflict_survives_a_restart_and_resolves_each_way` passed. `node scripts/web_sync.mjs /dev/shm/frostflake-sync-test/debug` and the same command with `--store indexeddb` exited 0, including vault rename, pending versions, and history restore. |
+| Tasks and comments | `WEB_SPIKE_ONLY=tasks-workspace`, `WEB_SPIKE_ONLY=tasksquery`, and `WEB_SPIKE_ONLY=comment-workspace` with `node scripts/web_spike.mjs` exited 0 in focused Chromium runs. The tests verify exact stored bytes and the phone List restriction. |
+| Rendering | `WEB_SPIKE_ONLY=rendering` and `WEB_SPIKE_ONLY=render` with `node scripts/web_spike.mjs` exited 0 on both stores. `node scripts/web_attachments.mjs` and `node scripts/web_embeds.mjs` exited 0. |
+| Visual evidence | Paired production web and V9 captures use a disposable Snowbox copy. See `docs/design/COVERAGE.md` for the capture commands and coverage. Native screenshots and physical phone interaction need separate checks. |
+## Nightly fuzzing: parsers and write-path planners (branch `iris/nightly-fuzz`, 2026-12-12)
+
+`fuzz/` (cargo-fuzz/libFuzzer, outside the main workspace) gained seven
+targets alongside the seven pre-existing ones (sync_envelope,
+sync_responses, recovery_kit, mesh_frames, mesh_roster, noise_framing,
+patch_apply): `markdown_roundtrip` (leaf tokens tile the source,
+node ranges valid/ordered/parent-contained, JSON export bounded),
+`frontmatter_edit` (byte-range split tiles the body; planned edits
+re-parse), `canvas_patch` (file references span exact JSON strings;
+planned edits are idempotent), `move_planner` (deterministic plans;
+removed text equals the source slice), `tasks_query` (parse/evaluate
+total and deterministic), `bases_formula` (base parse/evaluate and
+formula recalculation bounded), `sync_wire` (serde round-trips,
+`Push::validate` deterministic, mesh disk records refuse damage).
+Seed corpora live under `fuzz/corpus/<target>/` (168 KiB total),
+including the three crash inputs below. `.github/workflows/fuzz.yml`
+runs nightly (03:37 UTC) plus `workflow_dispatch`, 300 s per target,
+SHA-pinned actions, crash artifacts uploaded on failure; `check.yml`
+and `scripts/check.sh` are unaffected (the fuzz crate stays outside
+the workspace).
+
+Two crashes found and fixed, each with a failing-first test in the
+owning crate:
+
+| Crash | Crate | Fix | Test |
+| --- | --- | --- | --- |
+| `crash-982d378a…` and `crash-f1ea9ec8…`: panic `finalize(...).unwrap()` on `None` (and double-finalize assert) in the vendored comrak block parser | `third_party/comrak` (via `pkm-syntax`) | `close_blocks_down_to`/`add_child` stop at the root; `finalize_borrowed` is idempotent for already-finalized nodes | `markdown_roundtrip_crash_input_parses`, `move_planner_crash_input_parses` (`crates/pkm-syntax/tests/fuzz_regressions.rs`); RED: both panicked at `parser/mod.rs:2478`, GREEN: 2/2 plus the full `pkm-syntax` suite (47 tests) |
+| `crash-27c6bce0…`: stack overflow from 1616 nested `(` in the tasks query parser | `pkm-core` | `Parser.depth` bounded at 128 groups; deeper nesting refuses with a `QueryError` | `deeply_nested_groups_refuse_instead_of_overflowing_the_stack` (`crates/pkm-core/tests/fuzz_regressions.rs`); RED: stack overflow abort, GREEN: 3/3 plus the `pkm-core` suite |
+
+Local runs (Bazzite desktop, `scripts/run_heavy.sh`, 600 s per
+target): `markdown_roundtrip`, `frontmatter_edit`, `canvas_patch`,
+`move_planner` clean; `tasks_query` found the crash above. Remaining
+targets ran on GitHub runners through `fuzz.yml` (see the task
+report for run ids). CI's first fuzz run also caught the comrak
+panic, which is how the fix's first iteration was verified before
+the local regression tests went green.

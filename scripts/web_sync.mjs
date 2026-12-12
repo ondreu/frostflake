@@ -404,11 +404,17 @@ try {
 
   // Resolve in the browser, keep the other (archiving) side: it wins at the
   // path on both devices, the shown side stays as its parent in history.
-  const resolvedOther = await tab.evaluate(async () => {
-    const { host } = window.pkmSpike;
-    return host.resolvePendingConflict("Projects/Atlas.md", "keep_other");
-  });
-  assert.equal(resolvedOther, true);
+  await openSyncSettings(tab);
+  const pendingReview = tab.getByRole("region", { name: "Changes to review", exact: true });
+  await pendingReview.getByRole("button", { name: "Compare Projects/Atlas.md", exact: true }).click();
+  await pendingReview.getByRole("region", { name: "Incoming version", exact: true }).getByText(/archiving the river survey/).waitFor();
+  await pendingReview.getByRole("button", { name: "Open both versions", exact: true }).click();
+  const both = tab.getByRole("dialog", { name: "Compare versions" });
+  await both.getByRole("region", { name: "Current version", exact: true }).getByText(/publishing the river survey/).waitFor();
+  await both.getByRole("button", { name: "Close", exact: true }).click();
+  await pendingReview.getByRole("button", { name: "Restore incoming version", exact: true }).click();
+  await pendingReview.getByText("Conflict resolved.", { exact: true }).waitFor();
+  await tab.getByRole("button", { name: "Close settings" }).click();
   laptopSync();
   await until("the resolution on the laptop", async () => {
     laptopSync();
@@ -471,6 +477,29 @@ try {
   }, 90_000);
   assert.ok(await sameFiles(), "both devices agree after rename-vs-edit");
   assert.deepEqual(await pending(), [], "rename-vs-edit pends nothing");
+
+  // Open the retained side of the earlier conflict in the note history. The
+  // editor compares it with the note that is now at the path and restores it
+  // through an ordinary edit, so the restored bytes sync to the other device.
+  const tree = tab.getByRole("navigation", { name: "Files", exact: true });
+  const projects = tree.locator('button[title="Projects"]');
+  if ((await projects.getAttribute("aria-expanded")) !== "true") await projects.click();
+  await tree.locator('button[title="Projects/Atlas-renamed.md"]').click();
+  await tab.locator('.note-header[data-path="Projects/Atlas-renamed.md"]').waitFor();
+  await tab.getByLabel("View options", { exact: true }).click();
+  await tab.getByRole("button", { name: "Version history", exact: true }).click();
+  const history = tab.getByRole("dialog", { name: "Version history", exact: true });
+  await history.locator(`[data-revision="${record.shown_revision}"]`).click();
+  assert.equal(await history.getByRole("region", { name: "Selected version" }).locator("pre").textContent(), shownText);
+  assert.equal(await history.getByRole("region", { name: "Current note" }).locator("pre").textContent(),
+    "# Atlas\n\nStatus: indexing the river survey.\n");
+  await history.getByRole("button", { name: "Restore as new version" }).click();
+  await history.waitFor({ state: "detached" });
+  await until("the history restore on both devices", async () => {
+    laptopSync();
+    return (await browserFiles())["Projects/Atlas-renamed.md"]?.toString() === shownText
+      && (await files(laptop))["Projects/Atlas-renamed.md"]?.toString() === shownText;
+  }, 30_000);
 
   // 5. The built app runs under its Content Security Policy without
   // violations, and the policy blocks what it should.

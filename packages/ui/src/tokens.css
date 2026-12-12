@@ -45,6 +45,9 @@
   --body-size: var(--type-editor); --line-width: var(--readable-width);
 }
 :root[data-density="compact"] { --control-height: 32px; --row-height: 28px; --control-pad: 8px; --row-pad: 6px; }
-@media (pointer: coarse) { :root, :root[data-density="compact"] { --control-height: 44px; --row-height: 48px; --control-pad: 12px; --row-pad: 8px; } }
+@media (pointer: coarse) {
+  :root { --control-height: 44px; --row-height: 48px; }
+  :root[data-density="compact"] { --control-height: 44px; --row-height: 44px; }
+}
 @media (prefers-reduced-motion: reduce) { :root { --motion-fast: 0ms; --motion-normal: 0ms; --motion-slow: 0ms; --motion-page: 0ms; --motion-caret: 0ms; } }
 :root[data-motion="reduce"] { --motion-fast: 0ms; --motion-normal: 0ms; --motion-slow: 0ms; --motion-page: 0ms; --motion-caret: 0ms; }

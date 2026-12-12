@@ -225,22 +225,22 @@ test("color schemes set the base colors and derive the rest", async () => {
   }
   // Catppuccin in dark mode: its canvas, panel, text, and accent exactly.
   const mocha = themeVariables({ ...base, theme: "catppuccin", accent: "theme", canvas: "theme" }, true);
-  assert.equal(mocha["--bg"], "#11111B");
-  assert.equal(mocha["--panel"], "#1E1E2E");
-  assert.equal(mocha["--ink"], "#CDD6F4");
-  assert.equal(mocha["--accent"], "#CBA6F7");
-  assert.equal(mocha["--on-accent"], "#0F1B19");
-  assert.match(mocha["--muted"], /^color-mix\(in oklab, #CDD6F4 66%, #1E1E2E\)$/);
+  assert.equal(mocha["--color-canvas"], "#11111B");
+  assert.equal(mocha["--color-surface"], "#1E1E2E");
+  assert.equal(mocha["--color-text"], "#CDD6F4");
+  assert.equal(mocha["--color-accent"], "#CBA6F7");
+  assert.equal(mocha["--color-on-accent"], "black");
+  assert.match(mocha["--color-text-muted"], /^color-mix\(in oklab, #CDD6F4 66%, #1E1E2E\)$/);
   // A swatch chosen under a scheme replaces only the accent.
   const solarized = themeVariables({ ...base, theme: "solarized", accent: "moss", canvas: "theme" }, false);
-  assert.equal(solarized["--accent"], "#5C7A4A");
-  assert.equal(solarized["--bg"], "#EEE8D5");
-  assert.equal(solarized["--ink"], "#586E75");
+  assert.equal(solarized["--color-accent"], "#5C7A4A");
+  assert.equal(solarized["--color-canvas"], "#EEE8D5");
+  assert.equal(solarized["--color-text"], "#586E75");
   // A custom accent is lifted in dark mode; shadows can be turned off.
   const custom = themeVariables({ ...base, accent: "#123456", shadows: false }, true);
-  assert.equal(custom["--accent"], "color-mix(in oklab, #123456 70%, white)");
-  assert.equal(custom["--shadow"], "none");
-  assert.equal(custom["--ink"], undefined);
+  assert.equal(custom["--color-accent"], "color-mix(in oklab, #123456 40%, white)");
+  assert.equal(custom["--elevation-panel"], "none");
+  assert.equal(custom["--color-text"], undefined);
 });
 
 test("a canvas file is read into nodes and edges, skipping what cannot be drawn", async () => {

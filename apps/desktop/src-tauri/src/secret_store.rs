@@ -104,24 +104,11 @@ fn write_private(path: &Path, value: &str) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
     }
-    let temp = parent.join(format!(
-        ".{}.{}.tmp",
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("secret"),
-        std::process::id()
-    ));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&temp)?;
-    use std::io::Write as _;
-    file.write_all(value.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&temp, path)?;
-    Ok(())
+    let mode = Some(0o600);
+    #[cfg(not(unix))]
+    let mode = None;
+    crate::durable_file::write_file_durably(path, value.as_bytes(), mode)
 }
 
 #[cfg(not(target_os = "android"))]

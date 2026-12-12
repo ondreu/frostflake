@@ -553,7 +553,7 @@ pub fn read_profile(path: &Path) -> Result<Profile, VaultError> {
     let invalid = |message: String| -> VaultError {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("profile {}: {message}", path.display()),
+            format!("the profile file is not valid: {message}"),
         )
         .into()
     };
