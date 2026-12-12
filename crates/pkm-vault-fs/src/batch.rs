@@ -369,6 +369,13 @@ impl BatchStore {
                     Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
                         std::thread::sleep(std::time::Duration::from_millis(25));
                     }
+                    // Past the deadline the holder is simply slow, not gone:
+                    // fall through to the blocking lock instead of failing
+                    // the write (BUG-D2, desktop-explore).
+                    Err(fs::TryLockError::WouldBlock) => {
+                        lock.lock()?;
+                        break;
+                    }
                     Err(error) => return Err(error.into()),
                 }
             }
@@ -2011,6 +2018,42 @@ impl BatchItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-D2 (desktop-explore): in recovery mode the bounded lock wait must
+    /// still acquire the lock once the holder releases it after the 2 s
+    /// deadline — falling through to `lock()` — instead of erroring out.
+    /// RED on the old code: the WouldBlock arm converted the error and the
+    /// lock call failed while the holder still held it.
+    #[test]
+    fn bounded_lock_waits_past_the_deadline_until_the_holder_releases()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let store = BatchStore {
+            directory: Dir::open_ambient_dir(dir.path(), ambient_authority())?,
+            journals: "probe".into(),
+            namespace: "probe".into(),
+            bounded_lock_wait: true,
+        };
+        // Hold the lock from a second handle on a thread, releasing well
+        // past the 2 s deadline.
+        let holder = store.lock()?;
+        let path = dir.path().join("probe.lock");
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(2600));
+            drop(holder);
+        });
+        let started = std::time::Instant::now();
+        let lock = store.lock()?;
+        let waited = started.elapsed();
+        releaser.join().unwrap();
+        assert!(
+            waited >= std::time::Duration::from_millis(2_000),
+            "lock returned after {waited:?} without waiting for the holder"
+        );
+        drop(lock);
+        let _ = path;
+        Ok(())
+    }
 
     #[test]
     fn preview_plans_items_in_order_without_writing() -> Result<(), Box<dyn std::error::Error>> {
