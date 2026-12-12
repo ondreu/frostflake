@@ -1541,6 +1541,7 @@ class NoteController {
    * pre-save snapshot (gate c8).
    */
   private clearDraft(): void {
+    (window as unknown as { __draftLog?: string[] }).__draftLog = [...((window as unknown as { __draftLog?: string[] }).__draftLog ?? []), "clearDraft base=" + (this.base?.path ?? "none")];
     this.draft = null;
     this.draftStored = false;
     const base = this.base;
@@ -1589,6 +1590,7 @@ class NoteController {
     // paragraph sync() builds is empty), so reopening after a crash or
     // reload still restores/banners.
     const live = base !== null && base.path === snapshot.path && this.capture().length > 0;
+    (window as unknown as { __draftLog?: string[] }).__draftLog = [...((window as unknown as { __draftLog?: string[] }).__draftLog ?? []), "openDraft live=" + live + " base=" + (base?.path ?? "none")];
     if (live) return;
     let stored: NoteDraft | null;
     try {
@@ -1617,7 +1619,9 @@ class NoteController {
         return { clean: false } as const;
       }
     };
+    (window as unknown as { __draftLog?: string[] }).__draftLog = [...((window as unknown as { __draftLog?: string[] }).__draftLog ?? []), "deciding rev=" + snapshot.revision.slice(0, 8) + " base=" + draft.baseRevision.slice(0, 8)];
     const outcome = await decideDraftAsync(draft, { revision: snapshot.revision, source: snapshot.source }, merge);
+    (window as unknown as { __draftLog?: string[] }).__draftLog = [...((window as unknown as { __draftLog?: string[] }).__draftLog ?? []), "outcome=" + outcome.action];
     if (outcome.action === "saved") {
       this.draft = null;
       this.clearDraft();
