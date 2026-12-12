@@ -65,15 +65,16 @@ Obsidian like any file (see "Storage").
 | 4 | **Vega-Lite chart** (inline fence, or `.vl.json` file) | Vega-Embed renders the declarative JSON spec; data either inline in the spec or supplied by the data bridge from a named Bases view | Medium | Vega-Lite is "a high-level grammar of interactive graphics" with "a concise, declarative JSON syntax", compiling specs to Vega automatically (https://vega.github.io/vega-lite/). Declarative JSON is safe to validate, diff, and feed from `evaluate_base` rows — no arbitrary code to run. |
 | 5 | **KaTeX math** (fenced ` ```math ` or `$$…$$`) | KaTeX renders synchronously, no page reflow, self-contained with no dependencies (https://katex.org/) | Low | Agents produce formulas constantly; KaTeX is a pure function from TeX string to HTML, trivially sandboxed. Obsidian renders `$$…$$` natively. |
 | 6 | **JSON Canvas / Excalidraw embed** | Existing canvas/excalidraw views | Low (already built) | Already supported in core and MCP. An artifact here means: agent creates the file, and `embed_artifact` links it from a note. Listed so agents know to offer it. |
-| 7 | **GeoJSON map** (fenced ` ```geojson ` or `.geojson` file) | Leaflet (or similar) rendering the GeoJSON layer; base tiles are the open question below | Medium–high | Real value for field notes, routes, coverage areas. GeoJSON the data is plain JSON; the problem is tiles (below). |
+| 7 | **GeoJSON map** (fenced ` ```geojson ` or `.geojson` file) | Leaflet (or MapLibre for vector tiles) rendering the GeoJSON layer; basemap options are researched in "Maps" below (shapes-only default recommended there) | Medium–high | Real value for field notes, routes, coverage areas. GeoJSON the data is plain JSON; the problem is tiles (below). |
 | 8 | **Markdown slides** (fenced ` ```slides ` or a note with `slides: true`) | A minimal deck renderer over the note's headings (in-app only); export to HTML/PDF later | Medium | Claude ships Slides templates that export to PowerPoint/PDF (https://support.claude.com/en/articles/9487310-what-are-artifacts-and-how-do-i-use-them). Low in Frostflake terms if it is "headings become slides, `---` becomes a break". |
 | 9 | **Table / Bases view embed** | Existing Bases rendering | Low | Not a new type: `embed_artifact` can insert `![[view.base]]`-style embeds. Included so the type list an agent sees is complete. |
 
 Explicitly not artifacts in v1: React/JSX components (needs bundling or a
 runtime; Claude ships them, but Frostflake has no build pipeline for user
-content — revisit only if a single-file React CDN-free runtime becomes
-available offline), and anything that needs a server (Live Artifacts with
-MCP connectors are Claude's direction per
+content — see "Framework" below for the full comparison, including the
+vendored Preact+htm middle option, recommended OPEN there), and anything
+that needs a server (Live Artifacts with MCP connectors are Claude's
+direction per
 https://support.claude.com/en/articles/9487310-what-are-artifacts-and-how-do-i-use-them;
 Frostflake's equivalent is the local data bridge below, later phase).
 
@@ -255,8 +256,10 @@ HTML artifacts run in an iframe with:
   https://docs.openwebui.com/features/chat-conversations/chat-features/code-execution/artifacts):
   `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'`.
   No network by default: `connect-src 'none'` kills `fetch`/XHR/WebSocket
-  even if a future sandbox regression lets script run. Fonts and images
-  only as `data:`/`blob:` so a self-contained artifact still renders.
+  even if a future sandbox regression lets script run. Granted network
+  (December 12 decision) widens `connect-src` to the named hosts only, for
+  that artifact only — never as the default profile. Fonts and images only
+  as `data:`/`blob:` by default so a self-contained artifact still renders.
 - `referrerpolicy="no-referrer"`, `loading="lazy"` for note-embedded
   frames.
 - The artifact's own CSP/`<meta>`/headers are ignored: the host document
@@ -346,8 +349,12 @@ An artifact app may request vault data over `postMessage`. Rules:
   `evaluate_base`-equivalent query and return rows". Aggregate-only where
   possible (the artifact asks for a chart's data, not the vault).
 - Permission is per artifact file (a recorded grant keyed by file path +
-  content hash), asked once, revocable in Settings. A hash change re-asks.
-  This mirrors the direction of Claude's connector-backed Live Artifacts
+  content hash), asked once, revocable in Settings. Per the December 12
+  user decision (`plan.md`), grants are Android-style remembered
+  permissions, and an optional setting asks again when the content changes;
+  it is off by default. Network access follows the same model: allowed per
+  approval, naming its hosts, never a vault-wide widening. This mirrors the
+  direction of Claude's connector-backed Live Artifacts
   (https://support.claude.com/en/articles/9487310-what-are-artifacts-and-how-do-i-use-them)
   but stays local: the bridge can only call what MCP already calls
   read-only.
@@ -449,9 +456,503 @@ GeoJSON maps (pending the tiles decision); Markdown slides renderer.
 **Phase 3 — revisit.** Persistent artifact state (Claude added
 per-user/per-artifact storage and MCP-connected Live Artifacts —
 https://support.claude.com/en/articles/9487310-what-are-artifacts-and-how-do-i-use-them):
-in Frostflake terms that means a sidecar data file next to the artifact,
-written only through the confirmed batch path. Nothing in Phase 1 blocks
-it; nothing in Phase 3 is promised.
+the user asked (December 12) to avoid sidecar files if possible. Five
+no-sidecar homes are compared in "Stateful data without sidecar files"
+below (inside the artifact, note frontmatter, fenced data block,
+`.frostflake/` storage, bound Base/CSV), with a recommendation marked OPEN
+there. Nothing in Phase 1 blocks any of them; nothing in Phase 3 is
+promised. This supersedes the earlier "sidecar data file next to the
+artifact" wording.
+
+## Maps: where do the tiles come from?
+
+The GeoJSON type (row 7) renders the agent's own points, lines and polygons.
+The open question is only the background: the basemap underneath. Four
+shapes are on the table. Frostflake's constraints, already decided above and
+in the December 12 user answers (`plan.md`): local-first and offline-tolerant;
+network access is a remembered per-artifact permission naming its hosts
+(Android-style, revocable in Settings), never a vault-wide switch; the
+artifact frame rejects page referrers (`referrerpolicy="no-referrer"`, see
+"Security model"); sync carries files of at most 100 MiB each by default
+(`docs/sync.md`, **Size limit**), and the vault holds every file in memory
+while syncing it (`docs/sync.md`, exclusions section), so a multi-gigabyte
+pack in the vault would stall sync, not just sit on disk.
+
+### (i) Shapes/SVG only — no basemap
+
+The agent's GeoJSON is drawn as vector shapes on a blank, themed canvas
+(SVG or Canvas, no tile requests at all). Pan, zoom and labels are the
+artifact's own; there is no street grid unless the agent draws one.
+
+- **Privacy:** perfect. Nothing leaves the device; the map is as offline and
+  private as the data it shows.
+- **Licence:** nothing to attribute unless the agent's own shape data says
+  so. No tile licence, no attribution line to reserve screen space for.
+- **Size:** the GeoJSON itself. A route or a coverage polygon is kilobytes;
+  a dense city extract of thousands of features is still the "inline vs
+  file" threshold question (8 KB of fence body), not a storage problem.
+- **Network permission:** none — works under the default `connect-src 'none'`
+  profile with no grant at all.
+- **Cost:** a map of *only* your own points looks sparse and unfamiliar:
+  no streets, no place names, no coastline to orient by. Good for a
+  schematic (a catchment area, a hiking route on a blank field), weak as a
+  general map. The user has to supply the context the basemap would have.
+
+### (ii) Self-hostable vector tiles
+
+Vector tiles (MVT/protobuf over HTTP, or a single-file PMTiles archive read
+by range requests) rendered client-side — MapLibre GL JS is the maintained
+OSM-based renderer (https://maplibre.org/maplibre-gl-js/docs/); Leaflet
+(~40 KB JS, https://leafletjs.com/) covers the simpler raster/vector-layer
+case. Self-hosting means the user (or a provider they chose) serves the
+tiles; Frostflake never hard-codes a third party.
+
+- **Privacy:** tile requests go to a host *the user chose*. A self-hosted
+  server on the user's own NAS/local network sees nothing leave the home.
+  A user-configured public vector host still sees `{z}/{x}/{y}` — the same
+  leak as raster, just to a chosen endpoint behind a named permission.
+- **Licence:** OSM data is ODbL; attribution ("© OpenStreetMap contributors")
+  must be shown on the map. The OSM Foundation's *vector* tile policy
+  (https://operations.osmfoundation.org/policies/vector/) requires visible
+  attribution, a contactable User-Agent, honouring cache expiry (minimum
+  7-day local cache), and **prohibits bulk downloading/offline archives from
+  `vector.openstreetmap.org`** — bulk packs must come from a provider whose
+  terms allow it (the policy points to Shortbread tiles). Self-hosting our
+  own PMTiles from a permitted source sidesteps the bulk ban; using the
+  foundation's endpoint for live viewing does not.
+- **Size:** live tiles are per-view requests (a viewport at street zoom is
+  dozens of tiles, each typically a few KB raster or up to ~100 KB vector).
+  A PMTiles pack for one city at z0–14 is on the order of tens of MB; a
+  country is hundreds of MB to low GB; the planet is tens of GB. Vector is
+  roughly an order of magnitude smaller than the equivalent raster pyramid
+  and re-styles crisply at any zoom/DPI — but a pack above the 100 MiB sync
+  file limit cannot live in the vault and sync; it must be a device-local
+  download outside the vault (or the limit raised per-pack by the user).
+- **Network permission:** fits the decided model well *if* the host is a
+  per-artifact (or per-vault default) named host. The subtlety: vector
+  rendering needs a Web Worker (`worker-src`) — the sandbox profile must
+  allow it, which the current injected CSP (`script-src 'unsafe-inline'`,
+  `connect-src 'none'`) does not. That is a deliberate, reviewed widening,
+  not a silent default: `worker-src blob:` plus a named `connect-src` host
+  and glyph/sprite hosts, granted like any network permission.
+- **Fit:** the best *full-map* option for Frostflake. Offline packs and
+  self-hosting match the local-first stance; the ODbL attribution obligation
+  is a permanent on-map line, which the UI must always render.
+
+### (iii) Public raster tiles
+
+The classic Leaflet `<TileLayer>` against a public endpoint such as
+`https://tile.openstreetmap.org/{z}/{x}/{y}.png`.
+
+- **Privacy:** worst of the four. Every pan and zoom sends the tile
+  coordinates — effectively the places of interest being browsed, in order,
+  with timestamps — to a third party, plus the device IP. The OSMF policies
+  record that usage is logged in aggregate, but the live request stream is
+  still the user's browsing history. Frostflake's frame also sets
+  `referrerpolicy="no-referrer"`, while the OSMF raster policy
+  (https://operations.osmfoundation.org/policies/tiles/) **requires a valid
+  HTTP Referer** from web pages and forbids restrictive Referrer-Policy
+  headers — our security profile and their terms point opposite ways, and
+  the tiles can simply be blocked.
+- **Licence:** visible attribution required, never hidden behind a toggle.
+  The raster policy also **prohibits bulk downloading and all forms of
+  offline use** from `tile.openstreetmap.org` (no prefetch, no
+  "download this city", no tile archives), requires a contactable User-Agent,
+  honouring cache headers (≥7-day cache), exact URL form, and reserves
+  blocking without notice. It is a community donation-funded service with a
+  best-effort guarantee and no SLA: fine for a hobby page, fragile as a
+  shipped default inside a notes app.
+- **Size:** zero storage (tiles are cached by the browser only), maximal
+  bandwidth. A raster viewport needs fresh images at every zoom on every
+  visit past the cache TTL.
+- **Network permission:** would need a named-host grant, but the grant
+  leaks exactly what Frostflake exists not to leak, on every view, by
+  design. The user is asked to approve a permission whose *purpose* is
+  disclosure to a third party — the Android-style prompt must say so in
+  plain words, which is a poor default.
+- **Fit:** poor. It contradicts the frame's no-referrer rule, the
+  offline-tolerant stance, and the privacy-first default in one move.
+
+### (iv) Offline tile packs (bundled or downloaded)
+
+A tile pack (PMTiles file or MBTiles) for a region, shipped with the app or
+downloaded once by the user, stored outside the vault (device storage /
+app cache), rendered locally with no per-view requests.
+
+- **Privacy:** perfect after the one-time download; nothing leaks while
+  browsing. The download itself reveals the chosen region to whoever serves
+  it — the same one-time disclosure as any download, and avoidable entirely
+  if the pack is bundled or self-hosted.
+- **Licence:** only lawful from a source whose terms permit redistribution/
+  offline use — i.e. *not* scraped from `tile.openstreetmap.org` or
+  `vector.openstreetmap.org` (both prohibit building tile archives; see
+  above). Providers that publish bulk PMTiles/Shortbread extracts for
+  offline use are the legitimate source. ODbL attribution still applies:
+  the pack's attribution must render on every map that uses it.
+- **Size:** the honest cost. A bundled *world* pack at usable detail is tens
+  of GB of vector data (more as raster) — not shippable in an app binary.
+  Bundling only a low-zoom world outline (z0–8) is a few hundred MB at
+  most and orients without streets; a city pack for offline street-level
+  use is tens to a few hundred MB. A pack must live outside the vault:
+  vault files sync (100 MiB default limit, held in memory), and a pack
+  synced to every device would defeat the point. Device-local packs also
+  mean each device downloads its own — fine, they are cache, not user data.
+- **Network permission:** none at view time. The one-time pack download is a
+  host-permissioned fetch (user-initiated, named host), fitting the model
+  exactly.
+- **Cost:** freshness. A pack is stale the day it is made; roads change.
+  The UI must label pack date/region, and re-downloading is a manual act.
+  Storage management (which packs, auto-delete) is new Settings surface.
+
+### RECOMMENDATION — Maps
+
+**Status: OPEN (awaiting user decision).**
+
+Default to **(i) shapes/SVG only** in the first GeoJSON phase: zero privacy
+cost, zero licence surface, zero network grants, ships offline. Add basemaps
+only behind the already-decided per-artifact network permission, with
+**(ii)/(iv) self-hostable vector tiles / user-downloaded PMTiles packs** as
+the supported full-map path (attribution always on-map; packs device-local,
+never vault-synced; worker-src widening reviewed). Do **not** make **(iii)
+public raster tiles** a default or a bundled endpoint: it leaks browsed
+places on every view, conflicts with the frame's no-referrer rule, and its
+provider terms forbid the offline use Frostflake needs.
+
+## Framework: plain HTML+JS vs React/Preact
+
+The doc already decides vanilla HTML/JS for v1 and defers React (row 3).
+This section records what would be gained and lost by revisiting that, and
+the middle option. The app itself is built with React 19 + Vite
+(`apps/web/package.json`, `packages/ui/tsconfig.json` `"jsx": "react-jsx"`) —
+that is the *host's* toolchain, and it must not leak into artifacts: an
+artifact is a vault file written by an agent, edited by hand, opened in
+Obsidian, and rendered years later on a device that never ran a bundler.
+
+### Plain HTML+JS (+ SVG/Canvas/web components)
+
+What it does well for agent-written artifacts:
+
+- **Zero build, zero runtime.** The artifact is the file. It opens in any
+  browser, in Obsidian as source, and in Frostflake's existing `srcdoc`
+  frame (`artefactDocument` in `packages/ui/src/artefact-view.tsx` already
+  prepends the CSP meta tag and wraps the body) with no transpiler, no
+  `node_modules`, no version pinning. An agent can write it in one pass and
+  the user can read and hand-edit every line.
+- **Fits the sandbox as designed.** Inline `<script>` under
+  `script-src 'unsafe-inline'` is the profile already specified; Canvas/SVG
+  for charts and maps are native and need no library download; web
+  components (`<my-widget>`, custom elements + shadow DOM) give reusable,
+  encapsulated widgets with namespaced styling — the one piece of
+  "component" discipline vanilla lacks, supplied by the platform.
+- **Small and diffable.** No framework bytes in every artifact; sync and
+  three-way merge see plain text lines (and code blocks never merge by
+  words — `docs/sync-auto-merge.md` — so a conflict pends per fence, which
+  is the honest outcome for concurrent code edits).
+- **Offline by construction.** CSP `connect-src 'none'` default, `data:`/
+  `blob:` images and fonts: the artifact renders from its own bytes.
+
+Where it hurts: stateful, list-heavy UIs (a tracker with filters, sorting,
+inline editing) become hand-rolled DOM bookkeeping — the agent must write
+the render/update cycle itself, and larger artifacts get harder to keep
+consistent. That is a real cost, and it is why Phase 3 state (below) matters
+more than the framework choice.
+
+### React / Preact with JSX
+
+What they add: declarative components, hooks for state/effects, an ecosystem
+of ready-made widgets, and — for Claude-class models — a dialect agents are
+deeply trained on, which lowers generation errors in big components.
+
+The costs, specific to Frostflake:
+
+- **JSX needs a transpile step.** Browsers do not parse JSX. A React artifact
+  therefore arrives as already-compiled JS (the agent cannot ship JSX source
+  that runs), which means: the artifact the user opens and edits is minified
+  build output, not readable source — breaking this doc's "content is
+  readable, copyable, diffable" fallback and the lossless byte-patch edit
+  model. Or Frostflake runs a transpiler at render time, which is a
+  bundler-in-the-app: new supply chain, slow cold start, and a second
+  language semantics to sandbox (transformed code is still just script, but
+  the *size* and *provenance* problems remain).
+- **Bundle size, paid per artifact.** React+ReactDOM is ~45 KB gzip for the
+  runtime alone (≈140–190 KB minified JS, version-dependent; Preact is the
+  same-API alternative at ~3 KB gzip core — https://preactjs.com/). Vendored
+  once by the host and injected into every frame, it is shared; inlined per
+  artifact, every artifact pays it and every sync carries it. At the 8 KB
+  inline-fence threshold and 2 MB render cap (user-accepted caps), a runtime
+  in every small artifact dominates the artifact.
+- **Offline and CSP.** A vendored, host-injected runtime is offline-safe and
+  needs no network grant — but the injection must happen *before* artifact
+  bytes, like the CSP meta tag, and must be versioned: an artifact written
+  against React 19 must still run when the host ships React 20. The host
+  then owns a compatibility surface for all future artifacts, forever.
+  Claude's hosted service can pin and evolve its runtime centrally;
+  Frostflake's artifacts are vault files that outlive the app version.
+- **Sandbox implications are neutral-to-negative.** Framework code is still
+  script in the same opaque frame — no new privileges — but it enlarges the
+  trusted-code story (host-injected script that must never be able to reach
+  `postMessage` bridge channels or the parent), and React's dev warnings /
+  `eval`-adjacent tooling are incompatible with a strict CSP. Nothing here
+  breaks the model; everything here widens what must be reviewed.
+
+### The middle option: vendored Preact + htm, no build step
+
+`htm` (Hyperscript Tagged Markup, https://github.com/developit/htm) is
+JSX-like syntax in plain JavaScript via tagged templates — `<div class=foo>`,
+components as `<${Foo}>` — with **no transpiler**: the browser parses the
+tagged templates directly. Bound to Preact's `h()`, an artifact writes
+React-shaped components (hooks via Preact) as ordinary JS in an inline
+`<script type="module">`, and the host injects two small vendored files into
+the frame exactly as it injects the CSP meta tag. htm adds <600 bytes
+(minified, ~500 bytes against Preact per its README, fetched December 2026);
+Preact core is ~3 KB gzip (https://preactjs.com/). Combined overhead is
+roughly 4 KB gzip per frame — versus ~45 KB gzip for React+ReactDOM — and
+zero per artifact if host-injected. The artifact source stays readable,
+hand-editable JS (tagged templates are JS), diffs as text, works offline,
+and needs no artifact-side build. Preact's hooks/signals cover the
+stateful-UI case vanilla struggles with; class and function components both
+work via `htm.bind(h)`.
+
+Caveats: agents know JSX far better than htm template syntax (minor dialect
+differences — spread is `...${props}`, components are `<${Foo}>`), so the
+SKILL.md must teach it with examples; htm caches template results (mutable
+templates are a footgun the README names, with `htm/mini` as the no-cache
+variant); and the host-versioning obligation above applies in miniature —
+mitigated because Preact's API surface is small and stable and the injected
+file is pinned per vault file's birth, inspectable in the frame.
+
+### RECOMMENDATION — Framework
+
+**Status: OPEN (awaiting user decision).**
+
+Target **plain HTML+JS (+SVG/Canvas/web components) as the default** for
+artifacts, as already designed. Offer the **vendored Preact+htm profile as
+an opt-in artifact type** (host-injected, no build step, source stays
+readable) when a stateful/list-heavy artifact genuinely needs components.
+Do not target JSX/React artifacts: they require a build step or a
+bundler-in-the-app, force compiled output into the vault, and make every
+artifact pay a host-version compatibility tax. Revisit only if agent JSX
+quality becomes the limiting factor *and* a no-build JSX path exists.
+
+## Stateful data without sidecar files
+
+Phase 3 of the current design (above) proposes state as "a sidecar data
+file next to the artifact". The December 12 user answer rejects sidecars if
+avoidable: state should live *without* a second file the user must keep
+track of. Five homes are possible without one. The evaluation criteria are
+the ones Frostflake already enforces everywhere: sync merge behaviour
+(`docs/sync-auto-merge.md`: structured three-way merge in `pkm_core::merge`,
+frontmatter per key, blocks per fence, pending-conflict prompt for true
+overlaps, no conflict-copy files, history holds the loser); Obsidian
+readability (the note must stay a valid, human-readable Markdown note);
+byte preservation (BOM/CRLF/final-newline and untouched regions survive
+exactly); and size limits (2 MB artifact render cap, 8 KB inline
+threshold, 100 MiB sync file limit — `docs/sync.md`).
+
+### 1. State inside the artifact file/fence
+
+State is a JSON (or JSON-lines) region inside the artifact itself: a
+`<script type="application/json" id="state">…</script>` block (HTML file
+form) or a marked section of the fence body (inline form), rewritten by the
+host on save through the normal revision-checked batch path. Code and data
+travel in one file, one revision.
+
+- **Sync merge:** the artifact fence is a code block; the merge never merges
+  code by words (`docs/sync-auto-merge.md`: code/math/HTML same-line edits
+  pend as conflicts). Concurrent state edits on two devices therefore do
+  not interleave line-by-line — they pend as a per-fence conflict prompt,
+  which is safe but will fire for exactly the common case (two devices
+  ticking boxes). Mitigation: make state *append-only lines*
+  (one JSON object per line, timestamped entries) so concurrent appends at
+  different lines merge cleanly under the line merge — the structure must
+  be designed for it, not raw pretty-printed JSON.
+- **Obsidian readability:** poor-to-fair. In Obsidian the state region is
+  visible source inside the artifact code block — readable, but noise in a
+  note the user is reading. For a file artifact it is inside the HTML file,
+  invisible unless opened as text. Acceptable for small state.
+- **Byte preservation:** excellent, if the host edits only the state region
+  (a byte-range patch, like a Mermaid fence edit). Untouched code bytes
+  keep their exact form.
+- **Conflicts:** per-fence pending conflict (prompt, no file). When it
+  fires, both versions are in history; "keep both" for append-only state
+  could be offered as a union merge by the host — but that is application
+  logic, not the text merge, and must be designed per state shape.
+- **Size:** bounded by the 8 KB inline threshold (above it, Move to file)
+  and the 2 MB render cap. Journals/trackers outgrow this quickly; the
+  file form carries it further but the note/fence becomes unwieldy.
+
+### 2. State in the host note's frontmatter
+
+A dedicated key (e.g. `artifact_state: {…}`) on the note that hosts the
+artifact, written through the existing `set_frontmatter` batch item
+(`docs/design/mcp-tool-gaps.md`: "frontmatter is changed via an `apply_batch`
+`set_frontmatter` item"; core planner `frontmatter_edit_json_with_types`).
+
+- **Sync merge:** the *best* of the five for concurrency. Frontmatter merges
+  per key (`docs/sync-auto-merge.md`: different keys merge cleanly; same key
+  differently pends; `tags`/`aliases` set-valued keys union). If each
+  artifact state entry is its own key (or one key per artifact), two
+  artifacts — or two devices touching different artifacts — merge without
+  asking. Two devices editing the *same* key still pend, correctly.
+- **Obsidian readability:** good. Frontmatter is properties in Obsidian;
+  a namespaced key (`fs-artifact-<id>`) is visible in the properties pane
+  and in source, hand-editable, and typed-checked by the existing property
+  editor (`property_kind_mismatch` precedes any byte patch — `docs/verification.md`).
+  One caveat: nested arbitrary JSON in YAML frontmatter is legal but
+  awkward to hand-edit and must round-trip through the YAML writer without
+  reformatting the user's other keys (the planner edits by byte patch, so
+  untouched keys keep their bytes).
+- **Byte preservation:** excellent — the frontmatter planner already edits
+  single entries by patch and keeps the rest byte-identical, BOM/CRLF
+  included (merge corpus covers frontmatter on both sides,
+  `docs/verification.md`).
+- **Conflicts:** same-key-different-value pends (`SameWords`); history
+  holds the loser; no file. Distinct keys never conflict.
+- **Size:** frontmatter is read on every parse of the note (metadata,
+  tags, bases) — a 100 KB state blob in every note's frontmatter taxes
+  every scan of a 10,000-note vault (`docs/perf/2026-12-12-large-vault.md`:
+  the parse cache exists precisely because frontmatter is re-read).
+  Practical ceiling: a few KB per note. Wrong home for journals.
+
+### 3. State in a fenced data block in the note
+
+A dedicated fence next to the artifact fence, e.g.
+
+````markdown
+```artifact-data tracker
+{"entries": [...]}
+```
+````
+
+The artifact reads its state from this block; the host rewrites only this
+block's body on save (byte patch against the fence, like a Mermaid edit).
+This is option 1 with the data physically separated from the code.
+
+- **Sync merge:** a fence is one top-level block in the syntax tree; the
+  block merge pairs blocks by exact text, so a state-only change on one
+  device against a code-only change on the other merges cleanly (different
+  blocks). Two devices changing state pend per block — same as option 1 —
+  unless the block is append-only lines, which merge at line level.
+  Crucially, state edits never churn the code fence's bytes, so code/review
+  diffs stay clean.
+- **Obsidian readability:** fair. The fence shows as a code block with JSON
+  source (the documented degradation for `artifact` fences) — the user sees
+  their data, can copy/diff/edit it by hand, and nothing breaks. For a
+  tracker this is arguably a feature: the data is *in the note* where the
+  user reads it. Noise cost in reading view is the default editor behaviour
+  for any fence (collapsible), and the host can hide it in reading view
+  exactly as it renders the artifact fence.
+- **Byte preservation:** excellent (single-fence byte patch; sync merge's
+  block pairing keeps everything else verbatim).
+- **Conflicts:** per-block pending conflict; append-only line format
+  reduces these to near-zero for journal-shaped state. History holds both.
+- **Size:** up to the file-form limits (the note is a normal file; 100 MiB
+  sync limit is the only hard cap, and the 2 MB cap is a *render* cap for
+  frames, not for data fences). A journal of a few hundred KB is fine;
+  beyond that the note itself becomes the problem, and Move-to-file / a
+  bound CSV (option 5) is the honest answer.
+
+### 4. State in `.frostflake/` app storage
+
+One JSON document (or per-artifact file) under `.frostflake/`, e.g.
+`.frostflake/artifact-state/<artifact-id>.json`, written through the
+existing validated, revision-checked, audited config path
+(`Vault::read_config`/`writeConfig`, `pkm_config_path` — the mechanism
+behind `.frostflake/types.json`, `pinned.json`, `sync.json`:
+`docs/objects.md`, `docs/pinned.md`). `.frostflake/` syncs by default
+(`docs/sync.md`, exclusions).
+
+- **Sync merge:** a whole JSON file is one revision-checked document.
+  Concurrent edits produce a pending conflict for the file (binary-style
+  handling for non-UTF8/oversized, text merge for UTF-8 — JSON pretty-
+  printed merges at line level only if both sides touch different lines,
+  which for a single-object document usually means the same lines).
+  In practice: last-writer-at-revision plus prompt, i.e. the most
+  conflict-prone of the five for multi-device state. Per-artifact files
+  (one file per artifact) shrink the blast radius to that artifact.
+  Note `.frostflake/` is also where MCP is refused dot-folders
+  (SECRET-01, `plan.md`): agents cannot reach this state through generic
+  note tools, only through dedicated host calls — a real constraint on
+  agent-written state.
+- **Obsidian readability:** invisible. Obsidian ignores dot-folders
+  (`docs/objects.md` rationale for `types.json`), so the state never shows
+  in the explorer, search, or graph. The user cannot read, back up
+  meaningfully, or hand-fix their own tracker data without Frostflake —
+  it is app-private storage in everything but name, which is exactly what
+  the "Storage" section above forbids ("never app-private storage").
+- **Byte preservation:** the file is Frostflake-written JSON with
+  byte-stable formatting (the `pinned.json` precedent: unknown fields
+  survive, 2-space indent, one trailing newline). External editors are
+  out of scope by design.
+- **Conflicts:** pending-conflict prompt per file; loser in history.
+  One file per artifact keeps prompts artifact-local.
+- **Size:** no practical limit within the 100 MiB sync file limit; this is
+  the only option (with 5) that scales to large state. But it is per-vault
+  app storage, invisible in Obsidian and unreachable by generic MCP tools.
+
+### 5. State bound to a Base / CSV
+
+The artifact's data *is* vault data: rows in a `.base` view over notes'
+frontmatter, or cells in a `.csv` sheet file. The artifact renders
+`evaluate_base` rows / `read_sheet` rows (already the read-only bridge
+shape, "data bridge" above) and writes cells/properties back through
+`set_cell` / `set_frontmatter` batch items (`docs/design/mcp-tool-gaps.md`:
+`set_cell` "Sets one CSV cell (row 0 = header)"; sheet edits are "one patch
+… BOM, CRLF, and every other byte kept" per `docs/verification.md`).
+This is not storage *for* the artifact — it is the artifact as a view over
+data the user already keeps as notes/sheets.
+
+- **Sync merge:** the best-behaved at scale. CSV cell edits merge per cell
+  (different cells clean; same cell pends — `docs/sync-auto-merge.md`
+  table-row rule); frontmatter properties merge per key; a Base is a view,
+  so there is nothing to merge (the underlying notes merge individually).
+  Two devices editing different rows/items never see a conflict. This is
+  the only option where concurrent multi-device state edits are *expected
+  to just work*, because the merge granularity (cell, key) matches the
+  edit granularity (one row's field).
+- **Obsidian readability:** perfect. A CSV opens in editors/spreadsheets; a
+  Base over notes is native Obsidian objects; the data is the user's notes,
+  searchable, linkable, and visible without Frostflake.
+- **Byte preservation:** proven — sheet cell edits keep BOM/CRLF/every
+  other byte (`docs/verification.md`, Sheets row) and frontmatter edits
+  are single-entry patches. A Base view writes nothing.
+- **Conflicts:** per-cell / per-key pending conflicts only on true overlap;
+  history holds the loser; no files.
+- **Size:** bounded by the vault's own scale (notes and sheets already sync
+  within the 100 MiB/file limit and are read by the parse cache). The
+  constraint is *shape*, not size: state must fit "rows with typed fields".
+  Freeform blobs, nested trees, or counters-per-user do not fit a Base
+  without contortion. Writing requires the confirmed batch path (AI write
+  modes) — an artifact can never write silently, which is slower per edit
+  than a local JSON rewrite but is the decided security posture for all
+  artifact writes.
+
+### Summary
+
+| Home | Merge | Obsidian-readable | Byte preservation | Conflicts | Practical size |
+| --- | --- | --- | --- | --- | --- |
+| 1. Inside artifact | Code-fence merge; append-only lines merge | Source noise in Obsidian | Excellent (targeted patch) | Per-fence prompt | ≤ 8 KB inline; 2 MB render cap |
+| 2. Note frontmatter | Per key — best for many small artifacts | Properties pane; hand-editable YAML | Excellent (single-entry patch) | Same key pends | A few KB (parse-cache tax) |
+| 3. Fenced data block | Per block; append-only lines merge | JSON source visible; hideable in reading view | Excellent (fence patch) | Per-block prompt | Up to note/file limits |
+| 4. `.frostflake/` storage | Whole-file revision; most conflicts | Invisible (dot-folder) | Host-written, stable | Per-file prompt | Large (≤100 MiB sync limit) |
+| 5. Bound Base/CSV | Per cell/key — best at scale | Native notes/sheets; searchable | Proven (cell/key patches) | Per-cell/key on overlap | Vault scale; row-shaped data only |
+
+### RECOMMENDATION — Stateful data
+
+**Status: OPEN (awaiting user decision).**
+
+Default to **(5) bound Base/CSV for tabular state** (the artifact is a view
+over the user's own notes/sheets — best merge behaviour, fully
+Obsidian-readable, no new storage concept) and **(3) a fenced data block
+for non-tabular state** (append-only line format so concurrent device
+appends merge; host rewrites one fence by byte patch; data stays visible
+in the note). Use **(2) note frontmatter only for tiny per-note flags**
+(a few KB ceiling). Avoid **(4) `.frostflake/` storage** as a default: it
+is invisible in Obsidian, unreachable by generic MCP tools (dot-folder
+refusal), and the most conflict-prone — reserve it, if ever, for
+host-internal caches, never user data. Option (1) is subsumed by (3) with
+worse readability. This replaces the Phase 3 "sidecar file" proposal above
+with no-sidecar homes; Phase 3 wording should be updated once decided.
 
 ## Open questions for the user
 
@@ -462,20 +963,22 @@ it; nothing in Phase 3 is promised.
    per-folder/per-file "always run" grant after first approval (hash-keyed,
    revocable)? The design's recommendation is hash-keyed per-file, but it
    is a user-facing default worth deciding explicitly.
-3. **GeoJSON tiles:** online tiles break the no-network rule and leak
-   location/viewport to a tile provider; offline tiles mean shipping or
-   downloading a tile pack (size? source? license?). Options: (a) vectors
-   only, no basemap; (b) a user-configured tile URL, off by default;
-   (c) bundled low-zoom pack. Needs a decision before Phase 2.
-4. **Network in artifacts:** v1 says none. Should an artifact ever get
-   `connect-src` to chosen hosts (e.g. a data API), and if so is that a
-   per-artifact grant like the data bridge, or never?
-5. **React:** vanilla HTML/JS only in v1. Is a single-file framework
-   runtime (vendored, offline) wanted later, knowing Claude's artifacts
-   center on React components?
-6. **State:** should Phase 1 artifacts that need memory (a tracker, a
-   journal) draft their data into a visible sidecar file, or is state out
-   of scope until Phase 3?
+3. **GeoJSON tiles:** researched in "Maps" above (shapes-only vs
+   self-hostable vector tiles vs public raster tiles vs offline packs,
+   with privacy, licence, size, and fit against the per-artifact network
+   permission). Recommendation there is OPEN; needs a decision before
+   Phase 2.
+4. **Network in artifacts:** decided December 12 — allowed in v1 per
+   approval, as a remembered per-artifact permission naming its hosts
+   (Android-style, revocable in Settings; see `plan.md`). The frame CSP
+   below already describes the grant shape; implementation must name the
+   hosts at grant time, never widen the default profile silently.
+5. **React:** vanilla HTML/JS only in v1; comparison in "Framework" above
+   (plain JS vs React/Preact vs vendored Preact+htm with no build step).
+   Recommendation there is OPEN.
+6. **State:** user wants state without sidecar files if possible; five
+   homes compared in "Stateful data without sidecar files" above.
+   Recommendation there is OPEN; replaces the Phase 3 sidecar proposal.
 7. **Defaults for remote agents:** when Hermes (or any remote MCP client)
    creates an artifact, should the sink default to "chat card in the
    user's other clients + file on Save", or may it write the file directly
