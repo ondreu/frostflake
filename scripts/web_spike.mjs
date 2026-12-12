@@ -783,7 +783,7 @@ async function slice5CrossUnit(page) {
   // is built with DOM ranges in both units (ProseMirror reads the DOM
   // selection), so no keyboard line movement is involved.
   await page.evaluate(() => {
-    const units = document.querySelectorAll(".preview .unit");
+    const units = document.querySelectorAll(".preview .ProseMirror .unit[data-unit=paragraph]");
     const textHost = (unit) => unit.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote") ?? unit;
     const at = (host, offset) => {
       const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
@@ -795,8 +795,8 @@ async function slice5CrossUnit(page) {
       }
       throw new Error(`offset ${offset} past text`);
     };
-    const from = at(textHost(units[1]), 1);
-    const to = at(textHost(units[2]), 2);
+    const from = at(textHost(units[0]), 1);
+    const to = at(textHost(units[1]), 2);
     const sel = window.getSelection();
     const range = document.createRange();
     range.setStart(from.node, from.offset);
