@@ -123,6 +123,10 @@ impl Harness {
     fn approve_with(&self, token: &str, extra: Value) -> (u16, Value) {
         let slot = self.slot();
         let mut body = json!({"device_name": "Browser", "device_public": "cd".repeat(32)});
+        if extra["kind"] == "web-session" {
+            let signer = DeviceSigningKey::from_bytes([0x41; 32]);
+            body["signing_public"] = json!(signer.public_hex());
+        }
         for (key, value) in extra.as_object().unwrap() {
             body[key] = value.clone();
         }
@@ -311,6 +315,9 @@ async fn leases_and_kinds_are_validated() {
     assert_eq!(status, 200, "{value}");
     assert_eq!(value["expires_at"], START + 28_800);
     let (status, value) = h.approve_with(&h.member_token, json!({}));
+    assert_eq!(status, 400, "{value}");
+    assert_eq!(value["error"], "invalid_wraps");
+    let (status, value) = h.approve_with(&h.member_token, durable_add(&h));
     assert_eq!(status, 200, "{value}");
     assert!(value["expires_at"].is_null());
 }
@@ -348,11 +355,17 @@ async fn a_session_cannot_administer_the_vault_but_can_remove_itself() {
         let (status, _) = call("GET", &h.url(path), Some(&token), None);
         assert_eq!(status, 200, "{path}");
     }
+    let session_signer = DeviceSigningKey::from_bytes([0x41; 32]);
+    let signature = session_signer.sign_wrapping_registration(
+        h.vault,
+        device.parse().unwrap(),
+        &"ef".repeat(32),
+    );
     let (status, _) = call(
         "PUT",
         &h.url("/devices/self/wrapping-key"),
         Some(&token),
-        Some(json!({"public": "ef".repeat(32)})),
+        Some(json!({"public": "ef".repeat(32), "signature": signature})),
     );
     assert_eq!(status, 204);
     // Removing itself by its own id is allowed.
@@ -460,6 +473,26 @@ async fn approval_after_a_rotation_carries_one_wrap_per_epoch() {
     assert_eq!(epochs[0]["wrapped"], "c2Vzc2lvbg==");
 }
 
+/// A durable approval body carrying the member's signed Add op.
+fn durable_add(h: &Harness) -> Value {
+    let owner = DeviceSigningKey::from_bytes([0x21; 32]);
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+        &DeviceSigningKey::from_bytes([0x31; 32]).public_hex(),
+        &"aa".repeat(32),
+    );
+    let member = DeviceSigningKey::from_bytes([0x31; 32]);
+    let joiner = DeviceSigningKey::from_bytes([0x33; 32]);
+    let op = member.sign_add(
+        vec![genesis.id()],
+        pkm_sync::DeviceId::from_bytes([0xD3; 16]),
+        &joiner.public_hex(),
+        &"cd".repeat(32),
+    );
+    json!({"chain_add": op, "signing_public": joiner.public_hex()})
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rotation_is_due_while_an_ended_device_holds_the_current_key() {
     let h = Harness::new().await;
@@ -494,7 +527,7 @@ async fn rotation_is_due_while_an_ended_device_holds_the_current_key() {
     // A device wrapped in the current epoch that is then removed: due again.
     let (status, value) = h.approve_with(
         &h.member_token,
-        json!({"wraps": [{"epoch": first.to_string(), "sealed": "AQID"}]}),
+        json!({"wraps": [{"epoch": first.to_string(), "sealed": "AQID"}], "chain_add": durable_add(&h)["chain_add"], "signing_public": durable_add(&h)["signing_public"]}),
     );
     assert_eq!(status, 200, "{value}");
     let laptop = value["device_id"].as_str().unwrap().to_owned();
