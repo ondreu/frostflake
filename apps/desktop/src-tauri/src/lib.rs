@@ -1572,6 +1572,7 @@ async fn restore_note_version(
     let vault = Arc::clone(&open.vault);
     let sync = open.sync();
     let mesh = open.mesh();
+    let snapshot_path = path.clone();
     let result = vault_task(move || {
         let history = DesktopHistory { sync, mesh };
         vault.restore_note_version(&history, &path, &revision)
@@ -1581,7 +1582,7 @@ async fn restore_note_version(
         open.wrote();
     }
     result.map(|receipt| {
-        let mut snapshot = Snapshot::new(path.clone(), receipt.note);
+        let mut snapshot = Snapshot::new(snapshot_path, receipt.note);
         snapshot.recovery_id = receipt.recovery_id;
         snapshot
     })

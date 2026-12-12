@@ -555,11 +555,11 @@ pub async fn resolve_pending(
     }
 }
 
-/// The keyring and rotation flag for a history read, built like the
-/// pending-conflict reads build theirs.
+/// The keyring for a history read, built like the pending-conflict
+/// reads build theirs.
 async fn history_keys(
     device: &Device,
-    transport: &ApiTransport<Fetch>,
+    transport: &ApiTransport<Fetch<'_>>,
 ) -> Result<KeyRing, JsError> {
     match &device.wrapping {
         Some(wrapping) => match transport.epochs().await {
