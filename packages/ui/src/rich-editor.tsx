@@ -506,6 +506,8 @@ class NoteController {
   readonly history = new UndoStack();
   /** True while an IME composition is open; no save runs until it ends. */
   composing = false;
+  /** Bumped by every sync(); a deferred focus may only act for the latest. */
+  private syncGeneration = 0;
 
   constructor(env: Env) {
     this.env = env;
@@ -1134,6 +1136,7 @@ class NoteController {
    */
   private sync(snapshot: Snapshot, units: Unit[], options: SyncOptions = {}): void {
     this.generation += 1;
+    this.syncGeneration += 1;
     const { editor } = this;
     const bytes = encoder.encode(snapshot.source);
     // #12: numbering is display-only. Compute it over the whole note; the
@@ -1831,12 +1834,34 @@ class NoteController {
       // The trailing pending sync() built for this load: focus is re-asserted
       // here, synchronously, so an immediate keystroke lands in it. A pending
       // paragraph the user was already editing (a non-trailing one, or one
-      // with text) is left alone.
+      // with text) is left alone. The single-node document (an empty note)
+      // focuses the VIEW directly and puts the caret at position 1: going
+      // through commands.focus() there raced a just-mounted editor -- its
+      // view was not yet in the layout, so the focus silently no-opped and
+      // the WHOLE typed line was lost (run 48910028232: "" expected
+      // "first line\n"). A deferred retry (generation-guarded, so a note
+      // switch cannot resurrect it) covers the mount that lands a frame
+      // later.
       const last = this.entries[this.entries.length - 1];
       if (last?.kind === "pending" && this.editor.state.doc.lastChild
-        && this.editor.state.doc.child(this.entries.length - 1).content.size === 0
-        && !this.editor.view.hasFocus()) {
-        this.focusPendingCaret();
+        && this.editor.state.doc.child(this.entries.length - 1).content.size === 0) {
+        if (this.entries.length === 1 && this.editor.state.doc.childCount === 1) {
+          const view = this.editor.view;
+          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
+            .setMeta("frostflake", "local"));
+          view.focus();
+          const generation = this.syncGeneration;
+          requestAnimationFrame(() => {
+            if (generation !== this.syncGeneration || this.editor.isDestroyed) return;
+            if (!view.hasFocus()) {
+              view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
+                .setMeta("frostflake", "local"));
+              view.focus();
+            }
+          });
+        } else if (!this.editor.view.hasFocus()) {
+          this.focusPendingCaret();
+        }
       }
       return;
     }
