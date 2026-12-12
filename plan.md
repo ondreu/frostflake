@@ -893,3 +893,16 @@ Kept:
 - The Hearth brief.
 
 UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md`): an audit first, then fixes, then refinement one item at a time on the live setup.
+
+### Status 2026-12-12 22:10 UTC: checkpoint wiring merged; live UI servers up
+
+- **Merged gate-ck2 d802e24.** All six CI jobs green on run 49031289357. It brings iris/checkpoint-wiring 8ffc5e2: CMR-03 history checkpoints are now enforced end to end.
+  - Every pull checks the listing digest before applying anything, and refuses with a typed `SyncError::Untrusted` without writing vault bytes.
+  - Every accepted push signs a checkpoint; the high-water mark persists in SyncState.
+  - Five end-to-end attack tests, failing first (red run 6eae17a, second red e0b672b).
+  - Residuals: web sessions and unchained devices stay unguarded. Withholding checkpoints entirely is only detectable.
+  - A server restored from a backup is now refused with no way forward. Iris frostflake-cmr04-passphrase adds a user-confirmed re-baseline together with the CMR-04 optional recovery passphrase.
+- **Merged iris/ui-live-setup.**
+  - Adds `npm run dev` in apps/web, `scripts/ui_live.sh` (Vite on :5173 and the draft on :5174), `scripts/ui_compare.mjs` and `docs/design/UI-LIVE.md`.
+  - Hot reload of a CSS edit took 16 ms.
+- **Live UI servers.** Running on the Bazzite desktop as the user unit `frostflake-ui-live` (checkout 379cc6b) for the user's own Iris refinement session; stop it when that session ends. It holds no heavy slot: both slots were held when it started.
