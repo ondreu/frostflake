@@ -1786,8 +1786,12 @@ async function scenario(kind, url, workspace) {
   await waitForBytes(page, PUMP, encode(fixture[PUMP]));
   assert.deepEqual(drawingRefused, [], "no Content Security Policy violation while Excalidraw opens");
 
-  // New drawing (in the Files list header) creates a drawing in the Excalidraw folder and opens it.
-  await page.locator(".explorer-actions").getByRole("button", { name: "New drawing" }).click();
+  // A new drawing comes from the command palette (the explorer no longer
+  // carries a permanent New drawing button).
+  await page.keyboard.press("Control+K");
+  const newSwitcher = page.getByRole("dialog", { name: "Go to file" });
+  await newSwitcher.getByRole("combobox", { name: "File name" }).fill("new drawing");
+  await newSwitcher.getByRole("option", { name: /New drawing/ }).click();
   await page.locator('.drawing-editor[data-path^="Excalidraw/Drawing "]').waitFor();
   await canvas.waitFor();
   const NEW = await editor.getAttribute("data-path");
