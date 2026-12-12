@@ -1,7 +1,7 @@
 //! Bughunt 2026-12-11 (A, integration): Vault move/delete on a synthetic
 //! vault — rename then rename back restores the vault byte for byte, and
 //! a delete reports exactly the links that break (including canvas file
-//! cards, which `plan_broken_links` currently cannot see).
+//! cards, fixed under A3).
 
 use std::{
     collections::BTreeMap,
@@ -186,7 +186,6 @@ fn delete_reports_broken_links_and_deletes_only_at_revision() {
 }
 
 #[test]
-#[ignore = "A3 in docs/bugs/2026-12-11-new-features.md: delete does not yet report canvas cards"]
 fn delete_of_canvas_shown_note_reports_the_canvas_card() {
     // A canvas file card pointing at the deleted note breaks too; the
     // delete report must list it (path of the canvas, link = file value).

@@ -1548,12 +1548,15 @@ impl Vault {
         }
         let mut notes = Vec::new();
         let mut files = Vec::new();
+        let mut canvases = Vec::new();
+        let mut all_paths = Vec::new();
         visit_files(
             &self.root,
             "",
             &self.access,
             false,
             &mut |directory, name, path| {
+                all_paths.push(path.to_owned());
                 let extension = Path::new(name)
                     .extension()
                     .and_then(|extension| extension.to_str())
@@ -1569,6 +1572,12 @@ impl Vault {
                             ) => {}
                         Err(error) => return Err(error),
                     },
+                    Some("canvas") => {
+                        files.push(path.to_owned());
+                        if let Ok((note, _)) = crate::load_note(directory, name.as_ref()) {
+                            canvases.push((path.to_owned(), note.source().to_owned()));
+                        }
+                    }
                     Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
                         files.push(path.to_owned());
                     }
@@ -1578,8 +1587,9 @@ impl Vault {
             },
         )
         .map_err(|error| item.failure(error))?;
-        let broken_links =
-            pkm_retrieval::link_update::plan_broken_links(&notes, &files, &[], &[], &item.path);
+        let broken_links = pkm_retrieval::link_update::plan_broken_links(
+            &notes, &files, &canvases, &all_paths, &item.path,
+        );
         // A deleted note leaves the pin list in the same batch.
         let pinned = match self.pinned_after(&item.path, None) {
             Ok(Some((base, text))) => match base {
@@ -1677,12 +1687,15 @@ impl Vault {
     ) -> Result<Vec<crate::BrokenLink>, BatchOutcome> {
         let mut notes = Vec::new();
         let mut files = Vec::new();
+        let mut canvases = Vec::new();
+        let mut all_paths = Vec::new();
         visit_files(
             &self.root,
             "",
             &self.access,
             false,
             &mut |directory, name, path| {
+                all_paths.push(path.to_owned());
                 let extension = Path::new(name)
                     .extension()
                     .and_then(|extension| extension.to_str())
@@ -1698,6 +1711,12 @@ impl Vault {
                             ) => {}
                         Err(error) => return Err(error),
                     },
+                    Some("canvas") => {
+                        files.push(path.to_owned());
+                        if let Ok((note, _)) = crate::load_note(directory, name.as_ref()) {
+                            canvases.push((path.to_owned(), note.source().to_owned()));
+                        }
+                    }
                     Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
                         files.push(path.to_owned());
                     }
@@ -1711,12 +1730,9 @@ impl Vault {
         // to the resolver's path set: its inbound links still resolve to
         // it in the before picture, which is what "broken" means.
         files.push(deleted.to_owned());
+        all_paths.push(deleted.to_owned());
         Ok(pkm_retrieval::link_update::plan_broken_links(
-            &notes,
-            &files,
-            &[],
-            &[],
-            deleted,
+            &notes, &files, &canvases, &all_paths, deleted,
         ))
     }
 

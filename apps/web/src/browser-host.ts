@@ -293,8 +293,11 @@ export function browserHost(
   const vaultForMove = async () => {
     const notes: { path: string; source: string; revision: string }[] = [];
     const files: string[] = [];
+    const canvases: { path: string; source: string }[] = [];
+    const allPaths: string[] = [];
     for (const path of await store.list()) {
       if (path.split("/").some((part) => part.startsWith("."))) continue;
+      allPaths.push(path);
       if (/\.(md)$/i.test(path)) {
         try {
           const stored = await store.read(path);
@@ -303,11 +306,20 @@ export function browserHost(
         } catch {
           // Gone or not UTF-8 since listed: it has no links to rewrite.
         }
-      } else if (/\.(csv|canvas|base|excalidraw)$/i.test(path)) {
+      } else if (/\.canvas$/i.test(path)) {
+        files.push(path);
+        try {
+          const stored = await store.read(path);
+          const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+          canvases.push({ path, source });
+        } catch {
+          // Gone or not UTF-8 since listed: it has no file cards to report.
+        }
+      } else if (/\.(csv|base|excalidraw)$/i.test(path)) {
         files.push(path);
       }
     }
-    return { notes, files };
+    return { notes, files, canvases, allPaths };
   };
   /**
    * The pin file after `from` becomes `to` (a move) or is removed (a
@@ -500,9 +512,9 @@ export function browserHost(
       return this.moveNote!(request.path, current.revision, `${folder}${title}${extension}`);
     },
     async planDelete(path) {
-      const { notes, files } = await vaultForMove();
+      const { notes, files, canvases, allPaths } = await vaultForMove();
       try {
-        return core.planBrokenLinks(notes.map(({ path: p, source }) => ({ path: p, source })), files, path);
+        return core.planBrokenLinks(notes.map(({ path: p, source }) => ({ path: p, source })), files, path, canvases, allPaths);
       } catch (error) {
         throw failed("plan_failed", `The broken links could not be planned: ${describe(error)}`);
       }
