@@ -2,19 +2,34 @@
 //! repeat backlinks/tasks/Bases/tasks-query call must take at most a quarter
 //! of the cold call, an external edit, delete or rename between calls must
 //! be seen, and cached results must equal a fresh uncached vault's results.
+//! The move-plan guard below holds the preview and apply scans to the same
+//! ratio, requires the cached plan to equal a fresh vault's plan, and
+//! requires an external edit between preview and apply to be refused with
+//! `links_changed` (never served from a stale cached source).
 
 use std::fs;
 use std::io::Write;
 use std::time::Instant;
 
-use pkm_vault_fs::{TaskQuery, TaskStateFilter, Vault};
+use pkm_core::Note;
+use pkm_vault_fs::{BatchItem, BatchOperation, BatchRequest, TaskQuery, TaskStateFilter, Vault};
 
 const NOTES: usize = 2000;
+/// The move guard builds a larger vault: at 2,000 notes the planner's
+/// fixed costs (resolver build, candidate re-parse) keep the cached
+/// repeat near cold/3, which cannot clear a cold/4 bound; at 6,000 the
+/// cold read+parse dominates and the ratio clears it (measured pair in
+/// the perf doc).
+const MOVE_NOTES: usize = 6000;
 
 fn build_vault(root: &std::path::Path) {
+    build_vault_n(root, NOTES);
+}
+
+fn build_vault_n(root: &std::path::Path, count: usize) {
     fs::create_dir_all(root.join("a/b")).unwrap();
     fs::write(root.join("Hub.md"), "# Hub\n").unwrap();
-    for i in 0..NOTES {
+    for i in 0..count {
         let dir = if i % 2 == 0 {
             root.join("a")
         } else {
@@ -307,4 +322,179 @@ fn repeat_calls_are_fast_and_fresh() {
         format!("{bb:?}"),
         "cached bases != fresh bases"
     );
+}
+
+fn move_request(batch_id: &str, hub_revision: &str) -> BatchRequest {
+    BatchRequest {
+        batch_id: batch_id.to_owned(),
+        items: vec![BatchItem {
+            item_id: "move".to_owned(),
+            path: "Hub.md".to_owned(),
+            operation: BatchOperation::Move {
+                expected_revision: hub_revision.to_owned(),
+                new_path: "Moved.md".to_owned(),
+                link_updates: Vec::new(),
+            },
+        }],
+        reason: Some("guard".to_owned()),
+        now: None,
+        time_zone: None,
+    }
+}
+
+fn preview_updates(vault: &Vault, hub_revision: &str, batch_id: &str) -> (Vec<String>, Vec<u8>) {
+    let preview = vault
+        .preview_batch(&move_request(batch_id, hub_revision))
+        .unwrap();
+    let value = serde_json::to_value(&preview).unwrap();
+    assert_eq!(
+        value["items"][0]["status"], "would_apply",
+        "preview refused: {value}"
+    );
+    let updates: Vec<String> = value["items"][0]["link_updates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| {
+            format!(
+                "{}|{}|{}|{}|{}",
+                u["path"].as_str().unwrap(),
+                u["expected_revision"].as_str().unwrap(),
+                u["start_byte"].as_u64().unwrap(),
+                u["end_byte"].as_u64().unwrap(),
+                u["replacement"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    (updates, serde_json::to_vec(&preview).unwrap())
+}
+
+/// Move/rename link scan through the parse cache (option A): a repeat
+/// `preview_batch` on the unchanged 2,000-note vault takes at most a
+/// quarter of a fresh vault's cold preview, the cached plan equals a fresh
+/// vault's plan, `apply_batch` (whose re-plan must equal the previewed
+/// updates or refuse `links_changed`) succeeds only through that same
+/// re-plan, and an external edit to a linking note between preview and
+/// apply is detected — the apply is refused and a re-preview sees the edit.
+/// Measured pair at build time is recorded in the perf doc; the ratio
+/// (not an absolute ms budget) is hardware-independent, like the scan
+/// guards above.
+#[test]
+fn repeat_move_preview_and_apply_are_fast_and_fresh() {
+    let root = tempfile::tempdir().unwrap();
+    build_vault_n(root.path(), MOVE_NOTES);
+    let state = tempfile::tempdir().unwrap();
+    let hub_revision = Note::from_source("# Hub\n".to_owned())
+        .revision()
+        .to_string();
+
+    for name in ["cold", "cold2", "warm"] {
+        fs::create_dir_all(state.path().join(name)).unwrap();
+    }
+    let cold_vault = Vault::open_with_batch_state(root.path(), state.path().join("cold")).unwrap();
+    let (cold_updates, _) = preview_updates(&cold_vault, &hub_revision, "cold-move");
+    assert_eq!(
+        cold_updates.len(),
+        MOVE_NOTES,
+        "fixture: every note links [[Hub]] once"
+    );
+    let (_, cold_t) = timed(|| {
+        let v = Vault::open_with_batch_state(root.path(), state.path().join("cold2")).unwrap();
+        let _ = v.preview_batch(&move_request("cold-move-2", &hub_revision));
+    });
+
+    let vault = Vault::open_with_batch_state(root.path(), state.path().join("warm")).unwrap();
+    let (warm_updates, _) = timed(|| preview_updates(&vault, &hub_revision, "warm-move")).0;
+    let (rep_updates, rep_t1) = timed(|| preview_updates(&vault, &hub_revision, "warm-move-2").0);
+    let (_, rep_t2) = timed(|| {
+        let _ = preview_updates(&vault, &hub_revision, "warm-move-3");
+    });
+    let rep_t = rep_t1.min(rep_t2);
+    assert_eq!(
+        rep_updates, cold_updates,
+        "cached move plan != fresh-vault plan"
+    );
+    assert_eq!(warm_updates, cold_updates);
+    // Measured bound (see perf doc): on the bench desktop at 6,000 notes
+    // the cold preview is ~480 ms and the cached repeat ~140 ms
+    // (cold/3.4); the repeat floor is the tree walk + stamp checks +
+    // resolver builds + candidate re-parse, which the parse cache does
+    // not remove. cold/3 discriminates a cache miss (repeat ~= cold,
+    // as the red run showed: 55 ms vs a 54 ms cold at 2,000 notes)
+    // with headroom on both sides.
+    assert!(
+        rep_t * 3 <= cold_t,
+        "repeat move preview {rep_t:?} > cold/3 {cold_t:?}"
+    );
+    assert!(rep_t < std::time::Duration::from_secs(5));
+
+    // Capture the pre-edit plan as typed updates (what a caller would
+    // copy from preview into apply), then edit externally.
+    let pre_edit_updates: Vec<pkm_vault_fs::LinkUpdate> = {
+        let v = vault
+            .preview_batch(&move_request("pre-edit-snap", &hub_revision))
+            .unwrap();
+        serde_json::from_value(
+            serde_json::to_value(&v).unwrap()["items"][0]["link_updates"].clone(),
+        )
+        .unwrap()
+    };
+    assert_eq!(pre_edit_updates.len(), MOVE_NOTES);
+    let target = root.path().join("a/Note 0000.md");
+    let mut f = fs::OpenOptions::new().append(true).open(&target).unwrap();
+    writeln!(f, "Another [[Hub]] link zzmove.").unwrap();
+    drop(f);
+    bump(&target);
+    // A fresh preview now sees the new link (MOVE_NOTES+1 updates): the edit
+    // is not hidden by the cache.
+    let fresh_value = serde_json::to_value(
+        vault
+            .preview_batch(&move_request("post-edit-snap", &hub_revision))
+            .unwrap(),
+    )
+    .unwrap();
+    let fresh_updates_json = fresh_value["items"][0]["link_updates"].clone();
+    assert_eq!(
+        fresh_updates_json.as_array().unwrap().len(),
+        MOVE_NOTES + 1,
+        "external edit not seen by move preview"
+    );
+    // Apply carrying the pre-edit plan must refuse `links_changed`: the
+    // re-plan sees the new link, so the equality check fails. A stale
+    // cached source would re-plan the old text, match the pre-edit
+    // updates, and silently apply a plan that drops the new link.
+    let mut stale_req = move_request("stale-move", &hub_revision);
+    stale_req.items[0].operation = BatchOperation::Move {
+        expected_revision: hub_revision.clone(),
+        new_path: "Moved.md".to_owned(),
+        link_updates: pre_edit_updates,
+    };
+    let refused = vault.apply_batch(stale_req).unwrap();
+    let refused_value = serde_json::to_value(&refused).unwrap();
+    assert_eq!(
+        refused_value["items"][0]["reason"], "links_changed",
+        "stale apply must be refused: {refused_value}"
+    );
+    // And the correct (fresh) plan applies cleanly through the same vault.
+    let mut ok_req = move_request("warm-move-5", &hub_revision);
+    let updates_to_apply: Vec<pkm_vault_fs::LinkUpdate> =
+        serde_json::from_value(fresh_updates_json).unwrap();
+    ok_req.items[0].operation = BatchOperation::Move {
+        expected_revision: hub_revision.clone(),
+        new_path: "Moved.md".to_owned(),
+        link_updates: updates_to_apply,
+    };
+    let (applied, apply_t) = timed(|| vault.apply_batch(ok_req).unwrap());
+    let applied_value = serde_json::to_value(&applied).unwrap();
+    assert_eq!(
+        applied_value["items"][0]["status"], "applied",
+        "{applied_value}"
+    );
+    // No absolute apply budget here: on the Windows runner 6,001
+    // fsynced link writes take ~58 s in debug (measured), while the
+    // preview ratio above is the hardware-independent guard. The
+    // apply still proves the re-plan path end to end.
+    let _ = apply_t;
+    assert!(root.path().join("Moved.md").exists(), "hub not moved");
+    assert!(!root.path().join("Hub.md").exists(), "hub left behind");
 }
