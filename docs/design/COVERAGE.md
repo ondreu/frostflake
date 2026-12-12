@@ -28,7 +28,7 @@ The tables describe current capabilities and gaps, not a requirement to retain t
 
 | Source | Current capability / design opportunity |
 | --- | --- |
-| editor.tsx, rich-editor.tsx | Preview/Source, reload, save and queued writes, lost-edit dismissal and Add text. Replace visible Add text with natural caret placement, move secondary tools without losing recovery or write semantics. |
+| editor.tsx, rich-editor.tsx | Preview/Source, reload, save and queued writes, lost-edit dismissal and Add text. Replace visible Add text with natural caret placement, move secondary tools without losing recovery or write semantics. Never-lose-text (WEX-01/WEX-02): persistent draft restore/merge on open and a both-versions conflict banner (Keep mine / Keep theirs / Copy) that survives reloads, verified by `scripts/web_drafts.mjs` (reload, two-tab merge, banner across reload, BOM/CRLF) and the desktop restart step in `scripts/desktop_window.mjs`. |
 | graph.tsx | Local/whole vault, depth and ghost nodes; preserve scope/depth and distinguish unresolved links. Force navigation and semantic edges require runtime/core verification. |
 | canvas-view.tsx | Cards/groups, color and label fields, deletion, keyboard movement, fit and zoom; preserve these controls with compact floating tools. |
 | drawing-editor.tsx | Reload latest / keep my drawing conflict recovery; retain both choices. |

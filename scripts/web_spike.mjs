@@ -1291,10 +1291,14 @@ async function scenario(kind, url, workspace) {
   current = current.replace("Then lunch.", "Then dinner.");
   await putExternal(otherTab, DAILY, encode(current));
   await previewEdit(page, "Then lunch", " And tea.");
-  await page.getByText("Your text was not saved:").waitFor();
+  // WEX-01: the overlapping edit cannot merge, so the persistent banner
+  // (both versions, Keep mine / Keep theirs) holds it - and the latest
+  // version on disk is untouched.
+  await page.getByRole("button", { name: "Keep theirs" }).waitFor();
   assert.deepEqual((await exportStore(page))[DAILY], encode(current));
   await page.locator(".preview .unit", { hasText: "Then dinner." }).waitFor();
-  await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByRole("button", { name: "Keep theirs" }).click();
+  await page.waitForFunction(() => document.querySelector(".banner.draft-conflict") === null);
   await clickBelowLastBlock(page);
   await page.keyboard.type("Closing line.");
   await page.keyboard.press("Escape");
@@ -3408,12 +3412,18 @@ async function ephemeral(kind, url) {
       const large = "Large draft. ".repeat(200_000);
       await replacementField(page).fill(large);
       const message = await save(page);
-      assert.match(message, /^The browser could not save the note\. The draft is kept\. QuotaExceededError/);
+      // Chromium names the refusal QuotaExceededError for IDB-backed
+      // stores, but an OPFS writable aborted by quota surfaces as
+      // AbortError ("Failed to write data to data pipe") in newer
+      // engines - the contract is the refusal + the kept draft, not the
+      // exception name (the draft side store's own usage only makes the
+      // abort surface first).
+      assert.match(message, /^The browser could not save the note\. The draft is kept\. (QuotaExceededError|AbortError)/);
       assert.equal(await replacementField(page).inputValue(), large);
       assert.deepEqual((await exportStore(page))[DAILY], saved);
       await replacementField(page).fill("Thursday");
       assert.equal(await save(page), "Change saved.");
-      quota = "a 2.6 MB save under a 512 KB quota failed with QuotaExceededError, the note and draft were kept, and a small save then succeeded";
+      quota = "a 2.6 MB save under a 512 KB quota failed (QuotaExceededError or AbortError), the note and draft were kept, and a small save then succeeded";
     }
     assert.deepEqual(page.errors, []);
     await context.close();
