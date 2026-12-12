@@ -3,7 +3,7 @@
 // and fetch. This file only schedules rounds; the engine decides what to
 // pull, push, merge, and keep as conflict copies, as on native devices.
 
-import init, { RotationPolicy, rotateKeys, syncOnce, waitForChanges, listPending, resolvePending, type SyncHost } from "./generated/pkm_sync_web.js";
+import init, { RotationPolicy, rotateKeys, syncOnce, waitForChanges, listPending, resolvePending, listNoteVersions, readNoteVersion, type SyncHost } from "./generated/pkm_sync_web.js";
 import { IndexedDbStore, type NoteStore, sha256 } from "./storage.ts";
 import { sealSecret, useSecret } from "./server-keys.ts";
 import { nextBackoffMs, parseRetryAfter, planRotation, retryDelayMs } from "./rotation-plan.ts";
@@ -321,6 +321,11 @@ export type PendingConflict = {
   ranges: [number, number, number][]; binary: boolean;
 };
 
+/** One retained version in a history listing (T17), newest first. */
+export type NoteVersion = {
+  revision: string; time: string; device: string; size: number;
+};
+
 export interface SyncRunner {
   /** One round; `reads` counts files read for their revision. */
   round(settingsJson: string, nowMs: number): Promise<{ outcome: string; reads: number }>;
@@ -329,6 +334,10 @@ export interface SyncRunner {
   listPending?(settingsJson: string): Promise<PendingConflict[]>;
   /** Answers one pending conflict: keep_shown | keep_other | keep_both. */
   resolvePending?(settingsJson: string, path: string, choice: string): Promise<boolean>;
+  /** A note's retained versions on the server, newest first (T17). */
+  listVersions?(settingsJson: string, path: string): Promise<NoteVersion[]>;
+  /** One retained version's source text by its revision (T17). */
+  readVersion?(settingsJson: string, path: string, revision: string): Promise<{ path: string; revision: string; source: string }>;
   /**
    * One key rotation attempt (`fresh` starts a new epoch; otherwise the saved
    * checkpoint resumes). Only runners for durable devices have it.
@@ -364,6 +373,20 @@ export function localRunner(host: SyncHost & { takeReads(): number }): SyncRunne
       await loadSyncModule();
       const outcome = JSON.parse(await resolvePending(settingsJson, host, path, choice)) as
         | { ok: boolean } | { error: { message: string } };
+      if ("error" in outcome) throw new Error(outcome.error.message);
+      return outcome.ok;
+    },
+    async listVersions(settingsJson, path) {
+      await loadSyncModule();
+      const outcome = JSON.parse(await listNoteVersions(settingsJson, host, path)) as
+        | { ok: NoteVersion[] } | { error: { message: string } };
+      if ("error" in outcome) throw new Error(outcome.error.message);
+      return outcome.ok;
+    },
+    async readVersion(settingsJson, path, revision) {
+      await loadSyncModule();
+      const outcome = JSON.parse(await readNoteVersion(settingsJson, host, path, revision)) as
+        | { ok: { path: string; revision: string; source: string } } | { error: { message: string } };
       if ("error" in outcome) throw new Error(outcome.error.message);
       return outcome.ok;
     },
@@ -409,6 +432,10 @@ export function workerRunner(location: SyncLocation): SyncRunner {
     listPending: (settingsJson) => call<PendingConflict[]>({ op: "listPending", settingsJson }),
     resolvePending: (settingsJson, path, choice) =>
       call<boolean>({ op: "resolvePending", settingsJson, path, choice }),
+    listVersions: (settingsJson, path) =>
+      call<NoteVersion[]>({ op: "listVersions", settingsJson, path }),
+    readVersion: (settingsJson, path, revision) =>
+      call<{ path: string; revision: string; source: string }>({ op: "readVersion", settingsJson, path, revision }),
   };
 }
 
@@ -544,6 +571,22 @@ export class WebSync {
   async pendingConflicts(): Promise<PendingConflict[]> {
     if (!this.runner.listPending) return [];
     return this.runner.listPending(this.settingsJson);
+  }
+
+  /** A note's retained versions on the server (T17), newest first. */
+  async noteVersions(path: string) {
+    if (!this.runner.listVersions) {
+      throw { kind: "failed", code: "no_history", message: "This vault keeps no version history." };
+    }
+    return this.runner.listVersions(this.settingsJson, path);
+  }
+
+  /** One retained version's source text (T17). */
+  async readNoteVersion(path: string, revision: string) {
+    if (!this.runner.readVersion) {
+      throw { kind: "failed", code: "no_history", message: "This vault keeps no version history." };
+    }
+    return this.runner.readVersion(this.settingsJson, path, revision);
   }
 
   /** Answers a pending conflict and schedules the round that pushes it. */

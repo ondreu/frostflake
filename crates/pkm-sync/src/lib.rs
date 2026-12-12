@@ -19,6 +19,6 @@ pub use envelope::{EnvelopeError, KeyRing, VaultKey};
 pub use ids::{BlobId, DeviceId, FileId, GroupId, InvalidId, KeyEpoch, VaultId, VersionId};
 pub use protocol::{
     Changes, Content, DeviceWrapping, EpochInfo, EpochPublish, EpochPublishResult, Epochs,
-    GcReport, Heads, Metadata, Push, PushResult, Sequenced, Source, Version, WrappedKey,
-    WrappingKeys,
+    FileVersions, GcReport, Heads, Metadata, Push, PushResult, Sequenced, Source, Version,
+    WrappedKey, WrappingKeys,
 };

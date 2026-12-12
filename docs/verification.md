@@ -28,6 +28,38 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Write-path properties and patch fuzzing
+
+Latest: December 12, gate `e425d68` green on all six jobs (run 48926230532). `crates/pkm-vault-fs/tests/write_path_props.rs` holds 7 properties:
+- bytes outside an edit are kept (BOM, CRLF, non-ASCII), both through `apply_batch` and through `Note::apply_edit`;
+- a stale revision conflicts and writes nothing;
+- an external change between read and write is kept;
+- batches are per-item, and a replay is idempotent;
+- a rename there and back restores the vault byte for byte;
+- a recovery record restores the displaced bytes.
+
+The new fuzz target `patch_apply` and the existing six targets each ran for 600 s with no crash. The nightly fuzz workflow now has seed corpora for `sync_responses` and `mesh_roster`.
+
+## Tasks query blocks
+
+Latest: December 12, `9bafcc1`, CI gate green on all six jobs. The checks:
+- the corpus tests in `pkm-core` and `pkm-vault-fs`;
+- the `web_spike` tasks-query step and the `desktop_window` step;
+- the `query_tasks` assertions in `smoke_mcp.py` and the `pkm_tasks_query` assertions in `web_core_abi.mjs`.
+
+`pkm_web.wasm` is 528,852 bytes Brotli against the 570,000 cap.
+
+## Note version history (T17)
+
+Latest: December 12, `3434b7d`, CI gate green on all six jobs. Tests:
+- `pkm-sync` engine: `a_files_versions_list_newest_first_and_read_back`, `pending_conflict_sides_appear_as_versions`;
+- `pkm-mesh` `tests/disk.rs`: `two_synced_edits_list_as_two_mesh_versions`;
+- `pkm-vault-fs` `tests/versions.rs`: `restore_writes_the_old_bytes_as_a_new_version_and_touches_nothing_else`, `an_unsynced_vault_answers_no_history`, `history_outside_the_read_scope_is_refused`.
+
+## Large-vault speed
+
+Latest: December 12, `0ebc638`, CI gate green on all six jobs. `crates/pkm-vault-fs/tests/large_vault_search.rs` (2,000-note temp vault) passes: a repeat search takes at most a quarter of the cold search, and an external edit or a delete is seen. Iris checked that the test fails with the cache disabled. Measurements on a 10,000-note vault are in `docs/perf/2026-12-12-large-vault.md`.
+
 ## Device-signed key chain (crypto issue 1)
 
 Latest: December 12, branch `iris/crypto-keychain`. A malicious sync server can no longer substitute epoch or wrap keys: membership is a signed op log pinned at claim/pairing/restore, wrapping registrations and epoch publications are member-signed and verified by clients (`docs/crypto.md` 4.9, 7.1). Covered by `crates/pkm-sync-keys/tests/keychain_attacks.rs` (fake wrapping key for a fake device, server-chosen epoch key, replayed epoch, dropped signature, signing by a removed device — each refused with a typed `Untrusted` code; honest setup/pair/rotate/remove/restore flows end to end), the sync server/native/setup suites, and the smoke scripts above, which now provision by claim/pairing. Residual limits are listed in `docs/crypto.md` 7.1 (issue 18 stays open).
