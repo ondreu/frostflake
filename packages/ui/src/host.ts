@@ -387,7 +387,7 @@ export interface NoteHost {
   /** The stored draft for `path`, or null when none is held. Optional like `putDraft`. */
   getDraft?(path: string): Promise<NoteDraft | null>;
   /** Drops the stored draft for `path` once it is saved or answered. Optional like `putDraft`. */
-  clearDraft?(path: string): Promise<void>;
+  clearDraft?(path: string, clearedAt?: number): Promise<void>;
   /**
    * The tombstone for `path`: when the last successful save/answer cleared
    * its draft, or null. A draft older than the tombstone is stale history

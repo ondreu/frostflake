@@ -706,9 +706,16 @@ try {
       return true`);
     const field = await window.css(".preview .ProseMirror");
     await window.type(field, " RESTART_DRAFT");
-    // The draft store write is debounced-behind the autosave; give it a
-    // moment, then kill the app session outright (no Escape, no flush).
-    await new Promise((done) => setTimeout(done, 400));
+    // The draft store writes are queued one at a time through Tauri IPC.
+    // Wait until the FULL text has actually landed before killing the
+    // session: a kill mid-queue can only keep what was written, and the
+    // test must not race an in-flight put (that was the truncation).
+    const wantedDraft = "Restart draft base. RESTART_DRAFT\n\nSecond paragraph stays.\n";
+    await window.until("""
+      const done = arguments[arguments.length - 1];
+      window.__TAURI_INTERNALS__.invoke("get_draft", { path: arguments[0] })
+        .then((draft) => done(draft?.text === arguments[1] ? draft.text : null), () => done(null));
+    """, draftPath, wantedDraft);
     await webdriver("DELETE", `/session/${session}`);
     session = undefined;
     session = (await webdriver("POST", "/session", {

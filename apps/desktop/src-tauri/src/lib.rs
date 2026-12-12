@@ -2759,12 +2759,13 @@ async fn clear_draft(
     config: tauri::State<'_, AppConfig>,
     session: tauri::State<'_, Session>,
     path: String,
+    cleared_at: Option<i64>,
 ) -> Result<(), CommandError> {
     let open = session.current()?;
     let data = config.data.clone();
     let vault_path = open.path.clone();
     command_task(move || {
-        drafts::clear(&data, &vault_path, &path);
+        drafts::clear(&data, &vault_path, &path, cleared_at);
         Ok(())
     })
     .await

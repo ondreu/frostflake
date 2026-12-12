@@ -1788,8 +1788,8 @@ class NoteController {
     const base = this.base;
     const host = this.env.host;
     if (!base || !host.clearDraft) return;
-    this.draftQueue.enqueueClear(async () => {
-      await host.clearDraft!(base.path);
+    this.draftQueue.enqueueClear(async (clearedAt) => {
+      await host.clearDraft!(base.path, clearedAt);
     });
   }
 

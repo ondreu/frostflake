@@ -74,6 +74,19 @@ export function mergeDecision(
 export class DraftQueue {
   private chain: Promise<unknown> = Promise.resolve();
   private gen = 0;
+  /**
+   * Logical clock for stamps assigned when an operation EXECUTES (not
+   * when it is enqueued). A post-clear put must always carry a stamp
+   * strictly newer than the tombstone written by that clear, even when
+   * IPC is slow or both happen in the same millisecond; see gate-nlt.
+   */
+  private lastStamp = 0;
+
+  /** The next strict stamp, monotonic even inside one millisecond. */
+  nextStamp(): number {
+    this.lastStamp = Math.max(Date.now(), this.lastStamp + 1);
+    return this.lastStamp;
+  }
 
   /** The generation a new put belongs to right now. */
   generationOf(_draft: NoteDraft): number {
@@ -90,7 +103,10 @@ export class DraftQueue {
     this.chain = this.chain.then(async () => {
       if (generation !== this.gen) return;
       try {
-        await put(draft);
+        // Stamp at execution: the draft lands with a time newer than any
+        // tombstone that already ran, so a post-save edit is never
+        // discarded as stale on the next open (gate-nlt).
+        await put({ ...draft, time: this.nextStamp() });
       } catch {
         // Best-effort safety net (see rich-editor writeDraftSoon).
       }
@@ -98,11 +114,11 @@ export class DraftQueue {
   }
 
   /** Bumps the generation and queues the tombstone clear behind earlier puts. */
-  enqueueClear(clear: () => Promise<void>): void {
+  enqueueClear(clear: (clearedAt: number) => Promise<void>): void {
     this.gen += 1;
     this.chain = this.chain.then(async () => {
       try {
-        await clear();
+        await clear(this.nextStamp());
       } catch {
         // A leftover record is reconciled on the next open.
       }

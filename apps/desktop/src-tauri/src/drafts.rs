@@ -74,17 +74,24 @@ pub fn get(
 /// tombstone first (`<key>.cleared.json` with the clear time): a draft
 /// whose `time` predates it is stale history and must never restore on
 /// reopen (the gate-c8 resurrection).
-pub fn clear(data: &std::path::Path, vault_path: &std::path::Path, note_path: &str) {
+pub fn clear(
+    data: &std::path::Path,
+    vault_path: &std::path::Path,
+    note_path: &str,
+    cleared_at: Option<i64>,
+) {
     let dir = vault_drafts_dir(data, vault_path);
     let _ = std::fs::create_dir_all(&dir);
     let key = pkm_core::Note::from_source(note_path.to_owned())
         .revision()
         .to_string();
     let tombstone_file = dir.join(format!("{key}.cleared.json"));
-    let cleared_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0);
+    let cleared_at = cleared_at.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
+    });
     let marker = format!("{{\"path\":{note_path:?},\"clearedAt\":{cleared_at}}}");
     let _ = std::fs::write(&tombstone_file, marker);
     let file = draft_file(&dir, note_path);

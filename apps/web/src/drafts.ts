@@ -13,7 +13,7 @@ import type { NoteDraft } from "../../../packages/ui/src/host.ts";
 export type DraftStore = {
   put(draft: NoteDraft): Promise<void>;
   get(path: string): Promise<NoteDraft | null>;
-  clear(path: string): Promise<void>;
+  clear(path: string, clearedAt?: number): Promise<void>;
   /**
    * The tombstone marker for `path`: `{ clearedAt }` of the last clear, or
    * null. A draft whose `time` predates the marker is stale history (its
@@ -66,15 +66,17 @@ export function openDraftStore(vaultName: string): Promise<DraftStore> {
           const found = await request(() => tx.objectStore("drafts").get(path));
           return found ?? null;
         },
-        async clear(path) {
+        async clear(path, clearedAt) {
           // Tombstone first, then delete: a reload between the two still
           // reads the marker and discards any pre-clear draft (gate c8).
+          // The stamp comes from the queue's logical clock, so a draft
+          // written after this clear always carries a newer time.
           await new Promise<void>((resolve, reject) => {
             const tx = db.transaction(["drafts", "tombstones"], "readwrite");
             tx.oncomplete = () => resolve();
             tx.onerror = () => reject(tx.error);
             tx.onabort = () => reject(tx.error);
-            tx.objectStore("tombstones").put({ path, clearedAt: Date.now() });
+            tx.objectStore("tombstones").put({ path, clearedAt: clearedAt ?? Date.now() });
             tx.objectStore("drafts").delete(path);
           });
         },

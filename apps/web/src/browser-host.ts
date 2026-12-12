@@ -456,9 +456,9 @@ export function browserHost(
       const side = await drafts();
       return side ? side.get(path) : null;
     },
-    async clearDraft(path: string) {
+    async clearDraft(path: string, clearedAt?: number) {
       const side = await drafts();
-      if (side) await side.clear(path);
+      if (side) await side.clear(path, clearedAt);
     },
     async draftTombstone(path: string) {
       const side = await drafts();
