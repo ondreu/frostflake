@@ -6,7 +6,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
 use pkm_sync::{
     DeviceId, KeyEpoch, VaultId,
-    chain::{self, ChainChange, ChainOp},
+    chain::{self, ChainChange, ChainOp, Checkpoint},
 };
 
 /// A device signing secret. Never printed, never sent anywhere.
@@ -124,6 +124,29 @@ impl DeviceSigningKey {
         let payload =
             chain::epoch_payload(vault, epoch, parent, wraps_digest_hex, publisher_public);
         self.sign_b64(&payload)
+    }
+
+    /// Signs a monotonic history checkpoint (docs/crypto.md 4.10).
+    pub fn sign_checkpoint(
+        &self,
+        vault: VaultId,
+        sequence: u64,
+        head_digest: &str,
+        epoch: KeyEpoch,
+    ) -> Checkpoint {
+        let unsigned = Checkpoint {
+            vault,
+            sequence,
+            head_digest: head_digest.to_owned(),
+            epoch,
+            signer: self.public_hex(),
+            signature: String::new(),
+        };
+        let signature = self.sign_b64(&unsigned.payload());
+        Checkpoint {
+            signature,
+            ..unsigned
+        }
     }
 
     /// Signs a wrapping-key registration for this device.

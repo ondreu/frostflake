@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use pkm_sync::{
-    ChainOp, DeviceId, EpochInfo, EpochPublish, KeyEpoch, VaultId,
+    ChainOp, Checkpoint, DeviceId, EpochInfo, EpochPublish, HistoryListing, KeyEpoch, VaultId,
     chain::{self, MemberKeys},
     engine::SyncError,
 };
@@ -37,6 +37,9 @@ pub struct PinnedTrust {
     /// That head's parent, for rollback detection.
     #[serde(default)]
     pub epoch_head_parent: Option<KeyEpoch>,
+    /// Highest valid member-signed history checkpoint accepted so far.
+    #[serde(default)]
+    pub checkpoint: Option<Checkpoint>,
 }
 
 impl PinnedTrust {
@@ -51,6 +54,7 @@ impl PinnedTrust {
             members: BTreeMap::new(),
             epoch_head: None,
             epoch_head_parent: None,
+            checkpoint: None,
         }
     }
 
@@ -63,6 +67,7 @@ impl PinnedTrust {
             members: BTreeMap::new(),
             epoch_head: None,
             epoch_head_parent: None,
+            checkpoint: None,
         }
     }
 
@@ -124,6 +129,7 @@ impl PinnedTrust {
             members,
             epoch_head: self.epoch_head,
             epoch_head_parent: self.epoch_head_parent,
+            checkpoint: self.checkpoint.clone(),
         })
     }
 
@@ -167,6 +173,33 @@ impl PinnedTrust {
         {
             return Err(SyncError::Untrusted("epoch_rollback".into()));
         }
+        Ok(())
+    }
+
+    // Scaffold: these checks are implemented after the attack tests go red.
+    pub fn verify_checkpoint(
+        &self,
+        _vault: VaultId,
+        _checkpoint: &Checkpoint,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    pub fn accept_checkpoint(
+        &mut self,
+        _vault: VaultId,
+        checkpoint: &Checkpoint,
+    ) -> Result<(), SyncError> {
+        self.checkpoint = Some(checkpoint.clone());
+        Ok(())
+    }
+
+    pub fn check_history_listing(
+        &self,
+        _vault: VaultId,
+        _listing: &HistoryListing,
+        _served: &[Checkpoint],
+    ) -> Result<(), SyncError> {
         Ok(())
     }
 
