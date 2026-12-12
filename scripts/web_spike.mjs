@@ -4030,7 +4030,13 @@ try {
     if (only === "pending") {
       const browser = await browserType.launch();
       try {
-        const page = await openPage(await browser.newContext(), url, kind);
+        const context = await browser.newContext();
+        const page = await openPage(context, url, kind);
+        // WEB_SPIKE_THROTTLE=6 slows the page's CPU so ordering races show up.
+        if (process.env.WEB_SPIKE_THROTTLE) {
+          const cdp = await context.newCDPSession(page);
+          await cdp.send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.WEB_SPIKE_THROTTLE) });
+        }
         await pendingStructureLoss(page);
       } finally {
         await browser.close();
