@@ -752,6 +752,10 @@ export PKM_TEST_RECOVERY_STATE='${emptyState}'
 exec '${desktopBinary}' '${emptyVault}' --allow-write
 `);
   await chmod(emptyWrapper, 0o755);
+  // Free the previous window's slot first: tauri-driver allows one active
+  // session, and the move window above is still open at this point.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
   session = (await webdriver("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: emptyWrapper } } },
   })).sessionId;
