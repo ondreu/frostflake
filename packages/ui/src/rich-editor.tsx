@@ -2764,12 +2764,15 @@ export default function RichEditor(props: PreviewProps) {
   // A stored draft for the open note (crash, reload, stale tab) is
   // restored, merged, or bannered AFTER the follow and its anchor jump
   // settle: keyed on the note path and revision, so a fresh open (or an
-  // outside change) re-checks without disturbing the jump ordering.
+  // outside change) re-checks without disturbing the jump ordering. The
+  // controller.base dep re-runs it once the follow lands the base (the
+  // first run on a fresh load has no base yet and must not spend the
+  // check); version covers the follow-settle bump.
   useEffect(() => {
     if (!controller.base || controller.base.path !== note.path) return;
     void controller.openDraft(note);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller, note.path, note.revision]);
+  }, [controller, note.path, note.revision, controller.base, version]);
 
   useEffect(() => {
     let live = true;
