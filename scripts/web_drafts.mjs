@@ -141,8 +141,10 @@ async function reloadWithoutEscape(page) {
   }, null, { timeout: 10_000 });
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await waitForBytes(page, path, encode("Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n"), "reload keeps the draft");
+  // The draft restores on open (that is the WEX-02 contract: the note is
+  // restored-then-saved when the user opens it again).
   await openNote(page, path);
+  await waitForBytes(page, path, encode("Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n"), "reload keeps the draft");
   const shown = await page.locator(".preview").textContent();
   assert.ok(shown?.includes("UNSAVED_MARKER_XYZ"), "the reloaded editor shows the restored draft");
   report.checks.push({ case: "reload-without-escape", stored: "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n" });
