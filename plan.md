@@ -816,3 +816,4 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - CMR-06: two chacha20poly1305 versions, documented only.
   - **Question for the user (morning, CMR-04):** recovery-kit derivations accept a passphrase, but every caller passes an empty one, so the 24 words are the only secret. Should the recovery kit offer an optional passphrase?
 - Codex started on the artifact runtime (branch `claude/artifacts-runtime-state` seen at 17:05 UTC).
+  - Gate `claude/gate-cmr` c2baa59 passed all 6 jobs and was merged; CMR-01 and CMR-02 are on main.
