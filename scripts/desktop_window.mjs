@@ -1242,10 +1242,13 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // A native drop over the second editor imports once and leaves the main note byte-identical.
   const sideImage = join(dropDir, "side.png");
   await writeFile(sideImage, pngBytes);
+  // The host commands above write outside the workspace's explorer callbacks.
+  await t5.run("window.location.reload()");
+  await t5.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await t5.goTo(DAILY);
   await t5.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
-  await t5.run(`const row = document.querySelector('nav[aria-label="Files"] button[title="T5 plain note.md"]');
-    row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));`);
+  const secondNote = await t5.css('nav[aria-label="Files"] button[data-open-path="T5 plain note.md"]');
+  await t5.run("arguments[0].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));", { [ELEMENT]: secondNote });
   await t5.until("return !!document.querySelector('.beside-editor .preview [data-unit=paragraph]')");
   await t5.run(`const preview = document.querySelector('.beside-editor .preview');
     const paragraph = preview.querySelector('[data-unit=paragraph]');
