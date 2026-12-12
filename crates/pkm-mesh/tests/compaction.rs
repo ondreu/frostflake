@@ -398,7 +398,11 @@ fn rename_lineage_collapses_identically_across_a_compaction() {
     // versions and compacts the base away locally.
     b.replica.write("Notes/Old.md", None);
     write(&mut b, "Notes/New.md", "rename me\nsecond line\n");
-    write(&mut a, "Notes/Old.md", "rename me\nsecond line\nalpha tail\n");
+    write(
+        &mut a,
+        "Notes/Old.md",
+        "rename me\nsecond line\nalpha tail\n",
+    );
     a.compact(0).expect("alpha compacts (drops base bytes)");
     connect(&mut a, &mut b, None).expect("converge across compaction");
     assert_eq!(
