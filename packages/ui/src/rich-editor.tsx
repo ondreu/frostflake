@@ -10,6 +10,7 @@ import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
 import { errorMessage, type BlockId, type BlockKindTarget, type BlockPlan, type NoteHost, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 import { BlockControls } from "./block-controls";
+import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { useIsMobile } from "./mobile";
 import { PropertiesCard } from "./properties";
@@ -2687,6 +2688,13 @@ export default function RichEditor(props: PreviewProps) {
       settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
       follow: (target) => void follow(target),
       openPath: (path) => openPath(path),
+      editBaseProperty: canWrite ? async (path, edit) => {
+        if (path === note.path) {
+          if (!(await controller.editProperties(edit))) throw new Error(t("bases.cellRefused", "The cell could not be saved."));
+        } else {
+          await writeProperty(host, path, edit);
+        }
+      } : undefined,
     },
     unitAt: (pos) => controller.unitAt(pos),
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),

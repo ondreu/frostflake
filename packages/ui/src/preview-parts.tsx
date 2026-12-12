@@ -1,14 +1,14 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
 import { ArtefactFrame } from "./artefact-view";
-import { BaseView } from "./bases";
+import { BaseView, type BaseTarget } from "./bases";
 import { FullScreen } from "./fullscreen";
 import { MarkdownGrid } from "./markdown-grid";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { AttachmentImage } from "./attachments";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
-import type { FileKind, NoteHost, TableEdit, Unit } from "./host";
+import type { FileKind, NoteHost, PropertyEdit, TableEdit, Unit } from "./host";
 import type { TableOp } from "./edit-map";
 import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
 import { fenceKind } from "./fence-info";
@@ -31,6 +31,7 @@ export type PartsContext = {
   /** Follows a wikilink (Preview's `follow`). */
   follow: (target: string) => void;
   openPath: (path: string) => void;
+  editBaseProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
 };
 
 /** Obsidian's `![alt|300](img.png)` and `![alt|300x200](img.png)` size suffix. */
@@ -206,9 +207,10 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
   );
 }
 
-/** A `.base` file embedded in a note: the core's own evaluation, read-only. */
+/** A `.base` file embedded in a note with the same view and permission checks as the workspace. */
 export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; ctx: PartsContext }) {
   const [found, setFound] = useState<boolean | null>(null);
+  const [target, setTarget] = useState<BaseTarget>({ base: path, view: 0 });
   useEffect(() => {
     let live = true;
     setFound(null);
@@ -217,14 +219,16 @@ export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; c
   }, [host, path]);
   return (
     <article className="base-embed" data-base-embed="" data-base-path={path}>
-      <header className="embed-head">
-        <button type="button" className="embed-open" onClick={() => ctx.openPath(path)}>Open {path}</button>
-        <span>{path}</span>
+      <header className="embed-base-head">
+        <span>{path.split("/").pop()?.replace(/\.base$/i, "")}</span>
+        <button type="button" className="icobtn embed-open" title={path}
+          aria-label={t("bases.openNamed", "Open {path}", { path })} onClick={() => ctx.openPath(path)}><Icon name="square" /></button>
       </header>
-      {found === null ? <p className="att-pending">Loading {path}…</p>
-        : found === false ? <p className="att-missing">No file named “{path}” yet.</p>
-          : <BaseView host={host} target={{ base: path, view: 0 }} canWrite={false} refresh={0}
-            onOpen={ctx.openPath} onTarget={() => undefined} />}
+      {found === null ? <p className="att-pending" role="status">{t("bases.loadingNamed", "Loading {path}…", { path })}</p>
+        : found === false ? <p className="att-missing" role="status">{t("bases.missingNamed", "No file named {path} yet.", { path })}</p>
+          : <BaseView host={host} target={target.base === path ? target : { base: path, view: 0 }}
+            canWrite={!!ctx.editBaseProperty} applyProperty={ctx.editBaseProperty} refresh={0}
+            onOpen={ctx.openPath} onTarget={setTarget} />}
     </article>
   );
 }
@@ -235,7 +239,7 @@ type FoundEmbed =
   | "missing" | "other" | null;
 
 /** An embed (`![[target]]`): an image, drawing, note or base inline; anything else stays a link. */
-export function EmbedSpan({ host, from, target, label, width, height, follow, open }: {
+export function EmbedSpan({ host, from, target, label, width, height, follow, open, editBaseProperty }: {
   host: NoteHost;
   from: string;
   target: string;
@@ -244,6 +248,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   height?: number;
   follow: (target: string) => void;
   open: (path: string) => void;
+  editBaseProperty?: PartsContext["editBaseProperty"];
 }) {
   const [found, setFound] = useState<FoundEmbed>(null);
   useEffect(() => {
@@ -313,7 +318,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     };
     return found.kind === "note"
       ? <NoteEmbed host={host} path={found.path} anchor={{ heading: found.heading, block: found.block }} ctx={ctx} />
-      : <BaseEmbed host={host} path={found.path} ctx={ctx} />;
+      : <BaseEmbed host={host} path={found.path} ctx={{ ...ctx, editBaseProperty }} />;
   }
   if (found !== null && typeof found === "object" && "mime" in found && found.mime === DRAWING) {
     return <DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} />;
@@ -405,7 +410,7 @@ export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext 
     case "embed": return (
       <EmbedSpan host={ctx.host} from={ctx.notePath} target={node.target} label={node.label}
         width={node.width} height={node.height} follow={ctx.follow}
-        open={ctx.openPath} />
+        open={ctx.openPath} editBaseProperty={ctx.editBaseProperty} />
     );
     case "image": return (
       <MarkdownImage host={ctx.host} from={ctx.notePath} src={node.src} alt={node.alt}

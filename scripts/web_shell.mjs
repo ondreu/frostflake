@@ -16,14 +16,16 @@ const { values } = parseArgs({ options: {
   screenshots: { type: "boolean" },
   "editor-screenshots": { type: "boolean" },
   "grid-screenshots": { type: "boolean" },
+  "base-screenshots": { type: "boolean" },
 } });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "apps/web/dist");
-const evidence = join(root, "test-results", values["grid-screenshots"] ? "ui-e-grid" : values["editor-screenshots"] ? "ui-c-editor" : "ui-a-shell");
+const evidence = join(root, "test-results", values["base-screenshots"] ? "ui-g-bases"
+  : values["grid-screenshots"] ? "ui-e-grid" : values["editor-screenshots"] ? "ui-c-editor" : "ui-a-shell");
 const temp = await mkdtemp(join(tmpdir(), "snowbox-shell-"));
 const browser = await playwright[values.browser].launch();
-const screenshots = values.screenshots || values["editor-screenshots"] || values["grid-screenshots"];
+const screenshots = values.screenshots || values["editor-screenshots"] || values["grid-screenshots"] || values["base-screenshots"];
 const files = [];
 
 async function collect(folder, prefix = "") {
@@ -220,6 +222,29 @@ async function captureMatrix() {
           if (!localStorage.getItem("pkm-settings")) localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
         }, { theme, density });
         await open(app);
+        if (values["base-screenshots"]) {
+          await app.locator('nav[aria-label="Files"] button[title="Projects"]').click();
+          await app.locator('[data-open-path="Projects/Projects overview.md"]').click();
+          const embed = app.locator("[data-base-embed]");
+          await embed.locator(".base-view").waitFor();
+          const name = `${width}x${height}-${theme}-${density}`;
+          const v9 = await context.newPage();
+          await v9.goto(`${url}v9.html?page=${mobile ? "mobile" : "desktop"}&surface=app&view=${mobile ? "Editor" : "Research"}&theme=${theme}&density=${density}`);
+          await v9.evaluate(({ theme, density }) => Object.assign(document.documentElement.dataset, { theme, density }), { theme, density });
+          const example = v9.locator(".embedded-base").first();
+          if (await example.count()) await example.scrollIntoViewIfNeeded();
+          await app.screenshot({ path: join(evidence, `${name}-embed-app.png`), animations: "disabled" });
+          await v9.screenshot({ path: join(evidence, `${name}-embed-v9.png`), animations: "disabled" });
+          await embed.getByRole("button", { name: "Open Projects/Projects.base", exact: true }).click();
+          await app.locator(".base-view").waitFor();
+          await noOverflow(app, "standalone Base");
+          await v9.goto(`${url}v9.html?page=${mobile ? "mobile" : "desktop"}&surface=app&view=Bases&theme=${theme}&density=${density}`);
+          await v9.evaluate(({ theme, density }) => Object.assign(document.documentElement.dataset, { theme, density }), { theme, density });
+          await app.screenshot({ path: join(evidence, `${name}-base-app.png`), animations: "disabled" });
+          await v9.screenshot({ path: join(evidence, `${name}-base-v9.png`), animations: "disabled" });
+          await context.close();
+          continue;
+        }
         if (values["grid-screenshots"]) {
           await file(app, "Mathematics").click();
           await app.locator(".note-table").first().getByRole("button", { name: "Full screen", exact: true }).click();

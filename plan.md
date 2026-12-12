@@ -137,6 +137,8 @@ Chunk C local verification (December 12): TypeScript on both apps and the Chromi
 
 Chunk E local verification (December 12): both app TypeScript checks, Vite, Snowbox integrity, Chromium grid regression on both stores, shell captures and browser embed tests passed. The 32 comparison captures are under `test-results/ui-e-grid`.
 
+**UI chunk G (December 12, in verification):** Standalone Bases use the available width regardless of writing width. Direct Markdown Base embeds have no surrounding card and use the same permission-checked cell editing and view switching as the standalone views. Transcluded notes retain read-only views. The visual definition editor is marked Planned until a validated save workflow exists (T11).
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).

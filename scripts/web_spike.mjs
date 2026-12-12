@@ -3766,6 +3766,58 @@ async function markdownGrid(kind, url) {
   }
 }
 
+async function embeddedBases(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const index = "Embedded base.md";
+    const row = "Projects/One.md";
+    const base = "Projects/Records.base";
+    const note = "# Embedded base\r\n\r\n![[Projects/Records.base]]\r\n";
+    const original = "\uFEFF---\r\nstatus: active\r\n---\r\n\r\n# One\r\n\r\nDo not change this text.\r\n";
+    const definition = 'filters: \'file.inFolder("Projects") && status != null\'\nviews:\n  - type: table\n    name: Table\n    order: [file.name, status]\n  - type: list\n    name: List\n    order: [file.name, status]\n';
+    await putExternal(page, index, encode(note));
+    await putExternal(page, row, encode(original));
+    await putExternal(page, base, encode(definition));
+    await page.reload();
+    await openNote(page, index, "preview");
+    const embedded = page.locator("[data-base-embed]");
+    await embedded.getByRole("tab", { name: "List", exact: true }).click();
+    await embedded.locator(".base-list").waitFor();
+    await embedded.getByRole("tab", { name: "Table", exact: true }).click();
+    const filter = embedded.getByRole("button", { name: "Filter displayed rows", exact: true });
+    await filter.click();
+    const query = embedded.getByRole("textbox", { name: "Filter displayed rows", exact: true });
+    await query.fill("No matching row");
+    await embedded.getByText("No notes match this view.", { exact: true }).waitFor();
+    await query.press("Escape");
+    assert.equal(await filter.evaluate((button) => button === document.activeElement), true);
+    const cell = embedded.getByLabel("Edit status of Projects/One.md");
+    await cell.press("Enter");
+    const field = embedded.getByRole("textbox").first();
+    await field.fill("finished");
+    await field.press("Enter");
+    await embedded.getByText("finished", { exact: true }).waitFor();
+    const stored = await exportStore(page);
+    assert.deepEqual(stored[row], encode(original.replace("status: active", "status: finished")));
+    assert.deepEqual(stored[index], encode(note));
+    assert.deepEqual(stored[base], encode(definition));
+    assert.equal(await embedded.evaluate((element) => getComputedStyle(element).borderLeftWidth), "0px");
+    await embedded.getByRole("button", { name: "Open Projects/Records.base" }).click();
+    await page.getByRole("tab", { name: "Records", selected: true }).waitFor();
+    await page.locator(".doc-inner > .base-view").waitFor();
+    const [viewport, view] = await page.evaluate(() => [
+      document.querySelector(".doc-scroll").clientWidth,
+      document.querySelector(".doc-inner .base-view").clientWidth,
+    ]);
+    assert.ok(view >= viewport - 20, "the Base stays almost the full width of the document");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-spike-"));
 const { server, url } = await serve();
 try {
@@ -3793,6 +3845,7 @@ try {
     if (only === "rename-delete") { await renameDelete(kind, url); continue; }
     if (only === "block-controls") { await blockControls(kind, url); continue; }
     if (only === "markdown-grid") { await markdownGrid(kind, url); continue; }
+    if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
@@ -3806,6 +3859,7 @@ try {
     await rendering(kind, url);
     await blockControls(kind, url);
     await markdownGrid(kind, url);
+    await embeddedBases(kind, url);
     await renameDelete(kind, url);
   }
   const browser = await browserType.launch();
