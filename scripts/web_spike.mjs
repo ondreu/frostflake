@@ -1828,7 +1828,8 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   assert.deepEqual(drawingRefused, [], "no Content Security Policy violation in the drawing checks");
-  assert.equal(page.errors.length, errorsBefore, "no page error in the drawing checks");
+  assert.equal(page.errors.length, errorsBefore,
+    `no page error in the drawing checks: ${page.errors.slice(errorsBefore).map((e) => String(e?.stack ?? e)).join(" | ")}`);
   page.off("console", watchDrawingCsp);
   // Mermaid diagrams are drawn by Pele as SVG, in the theme's colors and
   // without a CSP violation (its style attributes go through the CSSOM);
