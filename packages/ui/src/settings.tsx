@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
+import { URGENT_DAYS } from "./tasks-model";
 
 // App settings: kept on this device (app config), never in the vault.
 
@@ -19,10 +21,14 @@ export type Settings = {
   /** An id from CANVASES, "theme" for the color scheme's own, or #RRGGBB. */
   canvas: string;
   shadows: boolean;
+  density: "comfortable" | "compact";
+  welcomeSnow: boolean;
+  uiSize: 13 | 15 | 17;
   /** Show date links such as [[2026-12-05]] as Today, Yesterday, ... */
   relativeDates: boolean;
   bodySize: 14 | 16 | 18;
   lineWidth: number;
+  propertyPlacement: "side" | "below" | "hidden";
   /** Load images and web embeds from the internet when a note or canvas is shown. */
   loadRemote: boolean;
   /** Show the Inbox view and its sidebar row. */
@@ -43,16 +49,21 @@ export type Settings = {
   dailyCarryOver: boolean;
   /** Where new drawings go; the Obsidian Excalidraw plugin's default folder. */
   excalidrawFolder: string;
+  tasksView: "list" | "board" | "matrix";
+  tasksCompletedInList: boolean;
+  tasksUrgencyDays: number;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
+  density: "comfortable", uiSize: 13, welcomeSnow: true, propertyPlacement: "side",
   loadRemote: true,
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
   inboxFolder: DEFAULT_INBOX_SETTINGS.folder,
   ...DEFAULT_DAILY_APP_SETTINGS,
   excalidrawFolder: "Excalidraw",
+  tasksView: "list", tasksCompletedInList: false, tasksUrgencyDays: URGENT_DAYS,
 };
 
 const KEY = "pkm-settings";
@@ -77,13 +88,16 @@ export type SettingsSection = { id: string; name: string; icon: IconName; render
 type SettingsContext = {
   settings: Settings;
   update: (change: Partial<Settings>) => void;
+  lineMode: "readable" | "full";
+  setLineMode: (mode: "readable" | "full") => void;
   /** Opens settings, at a section when given. */
   open: (section?: string) => void;
   close: () => void;
+  shown: string | null;
 };
 
 const Context = createContext<SettingsContext>({
-  settings: DEFAULT_SETTINGS, update: () => {}, open: () => {}, close: () => {},
+  settings: DEFAULT_SETTINGS, shown: null, update: () => {}, lineMode: "readable", setLineMode: () => {}, open: () => {}, close: () => {},
 });
 
 export function useSettings() {
@@ -110,11 +124,16 @@ function useSystemDark() {
 }
 
 /** Holds the settings, applies the theme, and hosts the settings dialog. */
-export function SettingsProvider({ children, sections = [], defaults = {} }: {
-  children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>;
+export function SettingsProvider({ children, sections = [], defaults = {}, workspace = false, initialSection, vaultKey }: {
+  children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>; workspace?: boolean; initialSection?: string; vaultKey?: string;
 }) {
   const [settings, setSettings] = useState<Settings>(() => load(defaults));
-  const [shown, setShown] = useState<string | null>(null);
+  const [shown, setShown] = useState<string | null>(initialSection ?? null);
+  const lineKey = vaultKey && `pkm-line-mode:${vaultKey}`;
+  const [lineMode, setLineMode] = useState<"readable" | "full">(() => {
+    try { if (lineKey && localStorage.getItem(lineKey) === "full") return "full"; } catch { /* device storage unavailable */ }
+    return "readable";
+  });
   const systemDark = useSystemDark();
   const dark = settings.mode === "dark" || (settings.mode === "system" && systemDark);
   const applied = useRef<string[]>([]);
@@ -122,27 +141,36 @@ export function SettingsProvider({ children, sections = [], defaults = {} }: {
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
+    root.dataset.density = settings.density === "compact" ? "compact" : "comfortable";
+    root.dataset.lineMode = lineMode;
     for (const name of applied.current) root.style.removeProperty(name);
     const vars = themeVariables(settings, dark);
     for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
+    root.style.setProperty("--type-ui", `${settings.uiSize}px`);
     applied.current = Object.keys(vars);
-  }, [settings, dark]);
+  }, [settings, dark, lineMode]);
 
   useEffect(() => {
     try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* private mode: not kept */ }
   }, [settings]);
+  useEffect(() => {
+    try { if (lineKey) localStorage.setItem(lineKey, lineMode); } catch { /* device storage unavailable */ }
+  }, [lineKey, lineMode]);
 
   const value = useMemo<SettingsContext>(() => ({
     settings,
+    lineMode,
+    setLineMode,
     update: (change) => setSettings((current) => ({ ...current, ...change })),
-    open: (section) => setShown(section ?? "appearance"),
+    shown,
+    open: (section) => setShown(section ?? "categories"),
     close: () => setShown(null),
-  }), [settings]);
+  }), [settings, shown, lineMode]);
 
   return (
     <Context.Provider value={value}>
       {children}
-      {shown && <SettingsDialog initial={shown} extra={sections} onClose={() => setShown(null)} />}
+      {shown && !workspace && <SettingsDialog key={shown} initial={shown} extra={sections} onClose={() => setShown(null)} />}
     </Context.Provider>
   );
 }
@@ -200,19 +228,49 @@ function Swatches({ label, value, options, dark, onChange }: {
   );
 }
 
-function SettingsDialog({ initial, extra, onClose }: {
-  initial: string; extra: SettingsSection[]; onClose: () => void;
-}) {
-  const { settings, update } = useSettings();
-  const [section, setSection] = useState<string>(initial);
-  const dialog = useRef<HTMLDialogElement>(null);
-  const dark = document.documentElement.dataset.theme === "dark";
+const settingsTitle = t("settings.title", "Settings");
+const closeSettings = t("settings.close", "Close settings");
 
+type SettingsViewProps = { initial: string; extra: SettingsSection[] };
+
+function SettingsDialog({ initial, extra, onClose }: SettingsViewProps & { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) element.showModal?.();
-    return () => element?.close?.();
+    const trigger = document.activeElement;
+    if (element && !element.open) element.showModal();
+    return () => {
+      element?.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
   }, []);
+  return (
+    <dialog ref={dialog} className="settings phone-settings" aria-label={settingsTitle} onClose={onClose}>
+      <SettingsContent initial={initial} extra={extra} onClose={onClose} phone />
+    </dialog>
+  );
+}
+
+export function SettingsWorkspace({ initial, extra }: SettingsViewProps) {
+  const { close } = useSettings();
+  return <section className="settings settings-workspace" aria-label={settingsTitle}>
+    <SettingsContent initial={initial === "categories" ? "appearance" : initial} extra={extra} onClose={close} />
+  </section>;
+}
+
+function SettingsContent({ initial, extra, onClose, phone = false }: SettingsViewProps & { onClose: () => void; phone?: boolean }) {
+  const { settings, update, lineMode, setLineMode } = useSettings();
+  const dark = useDarkMode();
+  const [section, setSection] = useState(initial);
+  const categoryButton = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lastCategory = useRef("");
+  const categories = phone && section === "categories";
+  useEffect(() => {
+    if (!phone) return;
+    if (categories) categoryButton.current?.focus();
+    else heading.current?.focus();
+  }, [categories, phone]);
 
   const sections: { id: string; name: string; icon: IconName }[] = [
     { id: "appearance", name: "Appearance", icon: "palette" },
@@ -223,23 +281,23 @@ function SettingsDialog({ initial, extra, onClose }: {
   const title = (sections.find((item) => item.id === section) ?? sections[0]).name;
   const added = extra.find((item) => item.id === section);
   return (
-    <dialog ref={dialog} className="settings" aria-label="Settings" onClose={onClose}
-      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="settings-box">
-        <nav className="set-nav" aria-label="Settings sections">
-          <div className="set-title">Settings</div>
+    <div className="settings-box" data-phone={phone}>
+        <nav className="set-nav" aria-label={t("settings.sections", "Settings sections")} hidden={phone && !categories}>
+          <div className="set-title">{settingsTitle}</div>
           {sections.map((item) => (
-            <button key={item.id} type="button" aria-current={section === item.id} onClick={() => setSection(item.id)}>
+            <button key={item.id} type="button" aria-current={section === item.id} ref={lastCategory.current === item.id ? categoryButton : undefined}
+              onClick={() => { lastCategory.current = item.id; setSection(item.id); }}>
               <Icon name={item.icon} />{item.name}
             </button>
           ))}
-          <span className="grow" />
-          <div className="set-foot"><span>Frostflake</span><span>Settings stay on this device</span></div>
+          {categories && <button type="button" className="set-close" onClick={onClose}>{closeSettings}</button>}
         </nav>
-        <section className="set-body">
+        <section className="set-body" hidden={categories}>
           <div className="set-head">
-            <h2>{title}</h2>
-            <button type="button" className="icobtn" aria-label="Close settings" onClick={onClose}><Icon name="x" /></button>
+            {phone && <button type="button" className="icobtn set-back" aria-label={t("settings.back", "Back to settings sections")}
+              onClick={() => setSection("categories")}><Icon name="chevron" /></button>}
+            <h2 ref={heading} tabIndex={-1}>{title}</h2>
+            <button type="button" className="icobtn" aria-label={closeSettings} onClick={onClose}><Icon name="x" /></button>
           </div>
           <div className="set-scroll">
             {added?.render()}
@@ -260,7 +318,7 @@ function SettingsDialog({ initial, extra, onClose }: {
                       label: <><span className="scheme-dots" aria-hidden="true">
                         <i style={{ background: (dark ? theme.dark : theme.light).canvas }} />
                         <i style={{ background: (dark ? theme.dark : theme.light).accent }} />
-                      </span>{theme.name}</>,
+                      </span>{theme.id === "default" ? t("settings.scheme.glacier", "Glacier") : theme.name}</>,
                     }))} />
                 </Row>
                 <Row title="Accent" hint="Buttons, links, selection, and focus follow this color.">
@@ -270,6 +328,19 @@ function SettingsDialog({ initial, extra, onClose }: {
                 <Row title="Canvas" hint="The color behind the panels; the panels are tinted from it.">
                   <Swatches label="Canvas" value={settings.canvas} options={CANVASES} dark={dark}
                     onChange={(canvas) => update({ canvas })} />
+                </Row>
+                <Row title={t("settings.density", "Density")} hint={t("settings.densityHint", "Spacing between controls and rows.")}>
+                  <Choice label={t("settings.density", "Density")} value={settings.density} onChange={(density) => update({ density })} options={[
+                    { value: "comfortable", label: t("settings.density.comfortable", "Comfortable") },
+                    { value: "compact", label: t("settings.density.compact", "Compact") },
+                  ]} />
+                </Row>
+                <Row title={t("settings.uiTextSize", "Interface text size")} hint={t("settings.uiTextSizeHint", "Text in navigation and controls.")}>
+                  <Choice label={t("settings.uiTextSize", "Interface text size")} value={settings.uiSize} onChange={(uiSize) => update({ uiSize })}
+                    options={([13, 15, 17] as const).map((value) => ({ value, label: String(value) }))} />
+                </Row>
+                <Row title={t("welcome.snowfall", "Snowfall")} hint={t("settings.snowfallHint", "Show snowfall on the welcome screen.")}>
+                  <Toggle label={t("welcome.snowfall", "Snowfall")} on={settings.welcomeSnow} onChange={(welcomeSnow) => update({ welcomeSnow })} />
                 </Row>
                 <Row title="Panel shadows" hint="Lift the panels off the canvas.">
                   <Toggle label="Panel shadows" on={settings.shadows} onChange={(shadows) => update({ shadows })} />
@@ -289,8 +360,21 @@ function SettingsDialog({ initial, extra, onClose }: {
                     options={[14, 16, 18].map((size) => ({ value: size as 14 | 16 | 18, label: String(size) }))} />
                 </Row>
                 <Row title="Line width" hint="How wide the writing column may grow.">
+                  <Choice label={t("editor.column", "Writing column")} value={lineMode} onChange={setLineMode} options={[
+                    { value: "readable", label: t("editor.readable", "Readable") },
+                    { value: "full", label: t("editor.fullWidth", "Full width") },
+                  ]} />
                   <input type="range" aria-label="Line width" min={560} max={960} step={20} value={settings.lineWidth}
+                    disabled={lineMode === "full"}
                     onChange={(event) => update({ lineWidth: Number(event.currentTarget.value) })} />
+                </Row>
+                <Row title={t("properties.placement", "Properties placement")} hint={t("properties.placementHint", "Choose where to show the note’s properties.")}>
+                  <Choice label={t("properties.placement", "Properties placement")} value={settings.propertyPlacement}
+                    onChange={(propertyPlacement) => update({ propertyPlacement })} options={[
+                      { value: "side", label: t("properties.side", "Side panel") },
+                      { value: "below", label: t("properties.below", "Below title") },
+                      { value: "hidden", label: t("properties.hidden", "Hidden") },
+                    ]} />
                 </Row>
                 <Row title="Relative dates" hint="Show date links such as [[2026-12-05]] as Today, Yesterday, or 3 days ago. The note keeps the date.">
                   <Toggle label="Relative dates" on={settings.relativeDates}
@@ -332,7 +416,6 @@ function SettingsDialog({ initial, extra, onClose }: {
             )}
           </div>
         </section>
-      </div>
-    </dialog>
+    </div>
   );
 }

@@ -1,7 +1,7 @@
 # Rename/move apply time on the 10,000-note vault — breakdown and options
 
-December 12, 2026. Report only: no write-path code was changed for this
-document.
+December 12, 2026. Option A implemented the same day (see
+"Implemented" below); no fsync, journal, or write-ordering change.
 
 This note answers follow-up 3 of
 `docs/perf/2026-12-12-large-vault.md` ("Rename ~2.0–2.3 s end to end
@@ -320,6 +320,57 @@ On a host where each fsync costs ~3 ms (the December 12 note's
 regime), A + C would take the write phase from ~3.0 s to ~1.5 s
 and the scan from ~0.45 s to ~0.05 s.
 
+## Implemented: option A (December 12, 2026, `iris/rename-apply-cache`)
+
+`Vault::plan_move_links` (`crates/pkm-vault-fs/src/link_update.rs`) now
+reads notes and canvases through the stamp-keyed `NoteParseCache`
+(`cached_note`), exactly like backlinks/tasks/Bases, and the pure
+planner gained `plan_link_updates_cached`
+(`crates/pkm-retrieval/src/link_update.rs`), which consumes each note's
+movable links (`metadata::links_to(source, MOVABLE_EXTENSIONS)`)
+already extracted once per stamp and stored on `ParsedNote`
+(`movable_links` in `note_cache.rs`). The original
+`plan_link_updates` signature and semantics are unchanged (it now
+delegates to the shared core); the web host's `plan_move_links` ABI is
+untouched. No fsync count, journal entry, write ordering, or the
+`links_changed` re-plan equality check changed: the planner still sees
+every note's current source (a stamp mismatch re-reads), and an
+external edit between preview and apply is still refused with
+`links_changed`. Byte preservation outside edited ranges is unchanged.
+
+Measured on the Bazzite bench desktop (Ryzen 5 5500, 31 GiB), release
+builds through `scripts/run_heavy.sh`, generated 10,000-note vault
+(`--notes 10000 --seed 42`), hub `Alpha/Overview/0/Note 00000.md` with
+503 link updates, isolated probe (fresh vault copy per run):
+
+| Operation | Before (every call) | After, cold | After, repeat |
+|---|---|---|---|
+| Move preview (`preview_batch` scan) | ~454 ms | ~1,026 ms | **~128 ms** |
+| Move apply (`apply_batch`, incl. re-plan) | ~470 ms median | — | **~179 ms** |
+
+The cold "after" number is higher than the old every-call number
+because the first scan also builds the parse cache (source, tags,
+links, movable links, tasks, headings, properties per note); every
+later preview/apply re-plan in the same client is ~128 ms (the
+remaining cost is the tree walk, stamp checks, resolver builds, and
+the candidate re-parse for the 503 edited links). End-to-end rename
+(preview + apply) fell from ~920 ms to ~310 ms in this isolated
+shape. The fsync count is unchanged at 1,012 for the 503-link apply.
+
+Guard: `repeat_move_preview_and_apply_are_fast_and_fresh` in
+`crates/pkm-vault-fs/tests/large_vault_scans.rs` builds a 6,000-note
+temp vault and checks that a repeat preview takes at most cold/3
+(measured pair on the bench desktop: cold ~480 ms, repeat ~140 ms;
+at 2,000 notes the planner's fixed costs keep the ratio near cold/3
+and cannot clear cold/4, hence the larger fixture and the measured
+bound), that the cached plan equals a fresh vault's plan, and that an
+external edit to a linking note between preview and apply is refused
+with `links_changed` while a re-preview sees the new link. Red first:
+before the fix the guard failed with
+"repeat move preview 55 ms > cold/4 54 ms" at 2,000 notes (repeat
+~= cold). Options C (directory-fsync batching) and E (preview-plan
+reuse) remain later, separate decisions and were not built here.
+
 ## Caveats
 
 - The 474 ms headline is the isolated apply on the bench desktop,
@@ -343,6 +394,73 @@ and the scan from ~0.45 s to ~0.05 s.
   (`crate::durable::sync_directory_after` is a no-op besides the
   test injection point), so options C/D change nothing on Windows;
   the per-file count that matters there is the file fsyncs.
+
+## Cold preview repair (December 12, 2026, `iris/rename-cold-preview`)
+
+Option A above made repeat previews fast but regressed the first
+(cold) preview: routing the move scan through the shared parse cache
+meant every cache miss paid the full `ParsedNote` fill — tags,
+properties (frontmatter YAML), tasks, headings and link targets, on
+top of two separate link extractions — even though the move planner
+reads only the movable links and the source. Measured on the bench
+desktop (release, `gen_large_vault.py --notes 10000 --seed 42`, hub
+rename with 503 link updates, three fresh vaults per row):
+
+| Cold preview (first call, fresh Vault) | ms |
+|---|---|
+| Pre-cache scan (`load_note` per file, old numbers) | ~450 |
+| After option A (full parse fill per note) | 992–1,011 |
+| After this repair (link-only fill) | 529–548 |
+
+| Repeat preview / apply (repair) | ms |
+|---|---|
+| Repeat preview (2nd/3rd call) | 130–146 |
+| Apply (re-plan inside is cached) | 177–191 |
+
+Root cause: the cold scan's per-note cost was the full fill, not the
+link extraction the planner needs (one syntax parse serves both link
+sets through the thread-local parse cache in `pkm-syntax`). The repair
+keeps the cache and the repeat win and removes only the eager work the
+move scan never reads:
+
+- `cached_note_links` fills only the link fields on a miss;
+  `tags`/`properties`/`tasks`/`headings`/`link_targets` are derived
+  lazily from the cached source on first use (`OnceLock` fields with
+  accessors), so every scan still sees identical data per stamp.
+- One link extraction instead of two: `movable_links` is extracted
+  once and the md-only `links` set is its exact subset (wikilinks and
+  embeds unchanged; a Markdown link kept exactly when its decoded
+  target ends in `.md`).
+- The pure planner gained `plan_link_updates_borrowed`
+  (`crates/pkm-retrieval/src/link_update.rs`), sharing its core with
+  `plan_link_updates_cached`, so the desktop host no longer clones
+  every source and link slice into owned copies before planning.
+
+No fsync count, journal entry, write ordering, or `links_changed`
+detection changed; the stamp validation is untouched, so a cached
+plan still equals a fresh plan and an external edit between preview
+and apply is still refused (asserted by the guard below). Remaining
+cold cost above the plain read walk (~164 ms at 10,000 notes) is the
+link extraction, stamp validation, cache fill and the two resolver
+builds — the same work the pre-cache scan paid, plus stamp/cache
+bookkeeping.
+
+Guard: `repeat_move_preview_and_apply_are_fast_and_fresh`
+(`crates/pkm-vault-fs/tests/large_vault_scans.rs`, 6,000-note fixture).
+Its cold bound is deterministic (December 12 follow-up): it counts
+full vs link-only cache fills (`note_cache::fill_counts`, behind the
+`fill-counters` feature; per-thread so parallel test binaries do not
+pollute deltas) and asserts the cold preview performs zero full fills
+while filling every note link-only, and that repeat previews perform
+no new fills at all. A wall-clock walk-ratio bound preceded this (red
+at 448 ms vs a 64 ms walk in release; in debug the repaired scan
+measured ~14x the walk and a GitHub runner in gate c10 measured
+~20.5x, failing marginally) — ratios between two code paths are too
+noisy on shared runners, so the guard now asserts the property
+itself. The repeat wall-clock ratio (2/3 of cold, hit ~0.51, miss
+~1.0) stays only as a coarse backstop. Mutation-verified: forcing
+the full fill makes the guard fail with "6001 full ParsedNote
+fills".
 
 ## Files
 

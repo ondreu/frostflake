@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type BaseResult, type Json, type NoteHost, type PropertyEdit } from "./host";
 import { Icon } from "./icons";
 import { useSettings } from "./settings";
+import { t } from "./i18n";
 import { dateLink, relativeDate } from "./units";
 
 // Bases: tables of notes by their properties, evaluated by the shared core
@@ -86,7 +87,7 @@ function EditCell({ value, label, onCommit, onCancel }: {
   );
 }
 
-export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: {
+export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false }: {
   host: NoteHost;
   target: BaseTarget;
   canWrite: boolean;
@@ -94,13 +95,30 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: 
   refresh: number;
   onOpen: (path: string) => void;
   onTarget: (target: BaseTarget) => void;
+  applyProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
+  embedded?: boolean;
 }) {
   const { settings } = useSettings();
-  const [result, setResult] = useState<BaseResult | null>(null);
+  const [loaded, setResult] = useState<BaseResult | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [editing, setEditing] = useState<{ path: string; column: number } | null>(null);
   const [version, setVersion] = useState(0);
+  const [filter, setFilter] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [sortRows, setSortRows] = useState(false);
+  const filterTrigger = useRef<HTMLButtonElement>(null);
+  const result = useMemo(() => {
+    if (!loaded || (!filter.trim() && !sortRows)) return loaded;
+    const query = filter.trim().toLocaleLowerCase();
+    const name = loaded.columns.findIndex(({ id }) => id === "file.name" || id === "file.basename");
+    const groups = loaded.groups.map((group) => {
+      const rows = group.rows.filter((row) => [row.path, ...row.cells].some((value) => String(value ?? "").toLocaleLowerCase().includes(query)));
+      if (sortRows) rows.sort((a, b) => String(a.cells[name] ?? a.path).localeCompare(String(b.cells[name] ?? b.path)));
+      return { ...group, rows };
+    }).filter((group) => group.rows.length > 0);
+    return { ...loaded, groups, total: query ? groups.reduce((count, group) => count + group.rows.length, 0) : loaded.total };
+  }, [loaded, filter, sortRows]);
 
   useEffect(() => {
     let live = true;
@@ -114,10 +132,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: 
   async function commit(path: string, column: string, value: Json) {
     setEditing(null);
     const key = columnProperty(column);
-    if (!key) return;
+    if (!key || !canWrite) return;
     setStatus("Saving…");
     try {
-      await writeProperty(host, path, value === null ? { remove: [key] } : { set: { [key]: value } });
+      const edit = value === null ? { remove: [key] } : { set: { [key]: value } };
+      if (applyProperty) await applyProperty(path, edit);
+      else await writeProperty(host, path, edit);
       setStatus("Saved.");
       setVersion((count) => count + 1);
     } catch (problem) {
@@ -171,17 +191,44 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: 
   }
   return (
     <section className="base-view" aria-label="Base">
+      {!embedded && <h1 className="base-title">{target.base?.split("/").pop()?.replace(/\.base$/i, "")
+        ?? t("bases.allNotes", "All notes")}</h1>}
       <header className="base-head">
-        <div className="seg" role="tablist" aria-label="Views">
+        <div className="seg" role="tablist" aria-label={t("bases.views", "Views")} onKeyDown={(event) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const tabs = Array.from(event.currentTarget.querySelectorAll("button"));
+          const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
+          const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+            : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+          tabs[next]?.focus();
+          onTarget({ ...target, view: next });
+        }}>
           {result.views.map((view, index) => (
             <button key={index} type="button" role="tab" aria-selected={index === result.view}
               onClick={() => onTarget({ ...target, view: index })}>{view.name}</button>
           ))}
         </div>
         <span className="grow" />
+        <button ref={filterTrigger} type="button" className="icobtn" aria-label={t("bases.filterRows", "Filter displayed rows")}
+          title={t("bases.filterRows", "Filter displayed rows")} aria-expanded={filterOpen} onClick={() => {
+            setFilterOpen(!filterOpen);
+            if (filterOpen) setFilter("");
+          }}><Icon name="search" /></button>
+        <button type="button" className="icobtn" aria-label={t("bases.sortRows", "Sort displayed rows by name")}
+          title={t("bases.sortRows", "Sort displayed rows by name")} aria-pressed={sortRows}
+          onClick={() => setSortRows(!sortRows)}><Icon name="list" /></button>
         <p className="base-count">{result.total === 1 ? "1 file" : `${result.total} files`}</p>
         <p className="status" role="status">{status}</p>
+        <details className="base-options">
+          <summary className="icobtn" aria-label={t("bases.options", "Base options")}><Icon name="dots" /></summary>
+          <p className="planned-feature">{t("bases.definitionPlanned", "Edit view definition · Planned")}</p>
+        </details>
       </header>
+      {filterOpen && <input className="base-filter" aria-label={t("bases.filterRows", "Filter displayed rows")}
+        placeholder={t("bases.filterPlaceholder", "Find a row…")} autoFocus value={filter}
+        onChange={(event) => setFilter(event.currentTarget.value)}
+        onKeyDown={(event) => { if (event.key === "Escape") { setFilterOpen(false); setFilter(""); filterTrigger.current?.focus(); } }} />}
       {result.unsupported.length > 0 && (
         <p className="notice base-unsupported">
           Not supported yet, so left out: {result.unsupported.join("; ")}.
@@ -254,6 +301,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: 
                   {result.columns.map((column, index) => {
                     const value = row.cells[index];
                     const property = columnProperty(column.id);
+                    const status = property === "status" && typeof value === "string" && value !== "";
                     const isName = column.id === "file.name" || column.id === "file.basename";
                     const editable = canWrite && property !== null &&
                       (value === null || typeof value !== "object" || Array.isArray(value));
@@ -300,7 +348,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget }: 
                             setEditing({ path: row.path, column: index });
                           }
                         } : undefined}>
-                        <Cell value={value} relative={settings.relativeDates} />
+                          {status ? <span className="base-status-tag">{value}</span> : <Cell value={value} relative={settings.relativeDates} />}
                       </td>
                     );
                   })}

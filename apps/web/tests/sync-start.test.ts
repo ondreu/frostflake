@@ -88,7 +88,7 @@ test("a settings load that keeps failing reports the problem and can be retried"
   });
   assert.equal(await starter.start(), null);
   assert.equal(loads, 2);
-  assert.match(starter.problem() ?? "", /Sync could not start: the secret store is blocked/);
+  assert.match(starter.problem() ?? "", /Sync could not start\. Check the settings, then try again\./);
   // A later call is a fresh attempt, not a permanently cached failure.
   assert.equal(await starter.start(), null);
   assert.equal(loads, 4);

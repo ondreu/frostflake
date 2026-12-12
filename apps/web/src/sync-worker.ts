@@ -120,6 +120,9 @@ const noCore: Core = {
   similarPairs() {
     throw new Error("the sync worker does not build similar pairs");
   },
+  tagTree() {
+    throw new Error("the sync worker does not list tags");
+  },
   planTableCellEdit() {
     throw new Error("the sync worker does not edit notes");
   },

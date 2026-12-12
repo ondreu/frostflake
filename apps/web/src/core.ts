@@ -57,6 +57,7 @@ type Exports = {
   pkm_plan_broken_links(ptr: number, len: number): number;
   pkm_graph(ptr: number, len: number): number;
   pkm_similar_pairs(ptr: number, len: number): number;
+  pkm_tag_tree(ptr: number, len: number): number;
   pkm_conflicts(ptr: number, len: number): number;
   pkm_compare(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
   pkm_kinship(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
@@ -266,6 +267,7 @@ export type Core = {
   graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
   /** The top similar-note pairs over `notes` (score at least 0.30, bounded); throws `{message}`. */
   similarPairs(notes: { path: string; text: string }[], perNote?: number, maxPairs?: number): SimilarPair[];
+  tagTree(notes: { path: string; source: string }[]): import("../../../packages/ui/src/host").VaultTags;
   /** The conflict copies among `paths`, by the same naming rule as native devices. */
   conflicts(paths: string[]): ConflictCopy[];
   /**
@@ -750,6 +752,13 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: output?.message ?? "The similar pairs could not be built." };
       return output as SimilarPair[];
+    },
+    tagTree(notes) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes }));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_tag_tree(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result()));
+      if (status !== 0) throw { message: output?.message ?? "The tag tree could not be loaded." };
+      return output;
     },
     planTableCellEdit(source, start, end, row, column, value) {
       const request = JSON.stringify({ start, end, row, column, value });

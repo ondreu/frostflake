@@ -319,7 +319,7 @@ try {
 
   // Settings: the remote content switch is off.
   await offPage.getByRole("button", { name: "Settings", exact: true }).click();
-  const settings = offPage.getByRole("dialog", { name: "Settings" });
+  const settings = offPage.getByRole("region", { name: "Settings" });
   await settings.waitFor();
   await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Editor", exact: true }).click();
   const toggle = settings.getByRole("switch", { name: "Load remote content (images and web embeds)" });

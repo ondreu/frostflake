@@ -201,6 +201,69 @@ pub fn plan_link_updates(
     from: &str,
     to: &str,
 ) -> LinkPlan {
+    let owned: Vec<(String, String, Vec<Link>)> = notes
+        .iter()
+        .map(|(path, source)| {
+            (
+                path.clone(),
+                source.clone(),
+                metadata::links_to(source, MOVABLE_EXTENSIONS),
+            )
+        })
+        .collect();
+    plan_link_updates_with_links(&owned, files, from, to)
+}
+
+/// Like [`plan_link_updates`], but each note carries the movable links
+/// already extracted for its current source (`metadata::links_to(source,
+/// MOVABLE_EXTENSIONS)`), so a caller that caches parsed notes — the
+/// stamp-keyed parse cache on the desktop host — reuses them instead of
+/// re-parsing every note on every plan. The links must be exactly what
+/// `links_to` returns for `source`; the plan is otherwise identical,
+/// byte for byte, to [`plan_link_updates`] over the same notes.
+pub fn plan_link_updates_cached(
+    notes: &[(String, String, Vec<Link>)],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    plan_link_updates_with_links(notes, files, from, to)
+}
+
+/// Like [`plan_link_updates_cached`], but borrows each note's path, source,
+/// and extracted movable links instead of taking owned copies, so a caller
+/// holding cached parsed notes (the stamp-keyed parse cache on the desktop
+/// host) plans without cloning every source into an owned `String` first.
+/// The plan is identical, byte for byte, to [`plan_link_updates_cached`]
+/// over the same notes.
+pub fn plan_link_updates_borrowed(
+    notes: &[(&str, &str, &[Link])],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    plan_link_updates_with_links_borrowed(notes, files, from, to)
+}
+
+fn plan_link_updates_with_links(
+    notes: &[(String, String, Vec<Link>)],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    let borrowed: Vec<(&str, &str, &[Link])> = notes
+        .iter()
+        .map(|(path, source, links)| (path.as_str(), source.as_str(), links.as_slice()))
+        .collect();
+    plan_link_updates_with_links_borrowed(&borrowed, files, from, to)
+}
+
+fn plan_link_updates_with_links_borrowed(
+    notes: &[(&str, &str, &[Link])],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
     let moved = |path: &str| -> String {
         if path == from {
             to.to_owned()
@@ -208,16 +271,21 @@ pub fn plan_link_updates(
             path.to_owned()
         }
     };
-    let paths = || notes.iter().map(|(path, _)| path).chain(files);
-    let before = LinkResolver::new(paths().cloned());
-    let after = LinkResolver::new(paths().map(|path| moved(path)));
+    let paths = || {
+        notes
+            .iter()
+            .map(|(path, _, _)| *path)
+            .chain(files.iter().map(String::as_str))
+    };
+    let before = LinkResolver::new(paths().map(str::to_owned));
+    let after = LinkResolver::new(paths().map(moved));
     let mut plan = LinkPlan::default();
-    for (path, source) in notes {
+    for &(path, source, links) in notes {
         let new_path = moved(path);
-        for link in metadata::links_to(source, MOVABLE_EXTENSIONS) {
-            let old_target = before.resolve(path, &link);
+        for link in links {
+            let old_target = before.resolve(path, link);
             let expected = old_target.as_deref().map(moved);
-            let actual = after.resolve(&new_path, &link);
+            let actual = after.resolve(&new_path, link);
             if actual == expected {
                 continue;
             }
@@ -230,7 +298,7 @@ pub fn plan_link_updates(
                 });
                 continue;
             };
-            let Some((start, end, angle)) = target_span(source, &link) else {
+            let Some((start, end, angle)) = target_span(source, link) else {
                 plan.problems.push(LinkProblem {
                     path: new_path.clone(),
                     start_byte: link.start_byte,
@@ -240,7 +308,7 @@ pub fn plan_link_updates(
                 continue;
             };
             let raw = &source[start..end];
-            let chosen = candidates(&link, raw, angle, &new_path, &expected)
+            let chosen = candidates(link, raw, angle, &new_path, &expected)
                 .into_iter()
                 .find(|candidate| {
                     let text = format!(

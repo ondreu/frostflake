@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import fixture from "../../../scripts/fixtures/web_fixture.json";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts, type ConflictStore } from "../../../packages/ui/src/conflict-review.tsx";
+import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings.tsx";
 import { ServerAddDevice, ServerDevices, SyncSetup } from "../../../packages/ui/src/sync-setup.tsx";
@@ -11,6 +12,7 @@ import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
 import { Welcome } from "../../../packages/ui/src/welcome.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
+import "../../../packages/ui/src/workspace.css";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 import { browserHost } from "./browser-host.ts";
@@ -83,7 +85,7 @@ function useSyncProblem() {
 /** The one place the browser feeds its applied-write counter to the shared editor. */
 function SyncedEditor(props: ComponentProps<typeof Editor>) {
   const status = useWebSync();
-  return <Editor {...props} syncChanges={status ? status.pulled + status.pushed : undefined} />;
+  return <Editor {...props} syncedVault={!!status} syncChanges={status ? status.pulled + status.pushed : undefined} />;
 }
 
 function syncSummary(status: SyncStatus): string {
@@ -92,12 +94,15 @@ function syncSummary(status: SyncStatus): string {
 }
 
 /** The top-bar pill: synced or not, and the error when there is one. */
-function WebSyncPill({ note, open, conflicts }: {
+function WebSyncPill({ host, note, open, conflicts }: {
+  host: NoteHost;
   note: { path: string } | undefined; open: (path: string) => Promise<void>;
   conflicts: ConflictStore;
 }) {
   const status = useWebSync();
   const copies = useConflicts(conflicts);
+  const pending = usePendingConflicts(host, status?.rounds).records;
+  const reviewCount = copies.length + pending.length;
   const seen = useRef<{ pulled: number; sequence: number } | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
@@ -112,9 +117,9 @@ function WebSyncPill({ note, open, conflicts }: {
   }, [status, open, conflicts]);
   if (!status) return null;
   const trouble = status.state === "retrying" || status.state === "stopped" || Boolean(status.last_error);
-  const tone = trouble || copies.length ? "trouble"
+  const tone = trouble || reviewCount ? "trouble"
     : status.other_tab || (status.state === "idle" && !status.pending) ? "ok" : "busy";
-  const label = copies.length && !trouble ? reviewLabel(copies.length) : syncSummary(status);
+  const label = reviewCount && !trouble ? reviewLabel(reviewCount) : syncSummary(status);
   return <SyncPill tone={tone} label={label} detail={status.last_error || undefined} state={status.state} />;
 }
 
@@ -134,11 +139,12 @@ function VaultSettings({ vault, detail }: { vault: BrowserVault | null; detail: 
   );
 }
 
-function SyncSettingsView({ host, conflicts, open, busy, refreshFiles, statePrefix, syncStart }: {
-  host: NoteHost; conflicts: ConflictStore; open: (path: string) => void; busy: boolean;
+function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles, statePrefix, syncStart, joining }: {
+  host: NoteHost; conflicts: ConflictStore; open: (path: string) => void; busy: boolean; canWrite: boolean;
   refreshFiles: () => void;
   /** The sync state's name, before the server's vault ID. */
   statePrefix: string;
+  joining?: boolean;
   /** Starts (and reports a failure to start) the one sync session. */
   syncStart: SyncStarter<WebSync>;
 }) {
@@ -195,7 +201,7 @@ function SyncSettingsView({ host, conflicts, open, busy, refreshFiles, statePref
       setConfigured(true);
       setMessage("");
     } catch (error) {
-      setMessage(`Sync could not start: ${error instanceof Error ? error.message : String(error)}`);
+      setMessage("Sync could not start. Check the settings, then try again.");
     }
   }
   return (
@@ -223,7 +229,7 @@ function SyncSettingsView({ host, conflicts, open, busy, refreshFiles, statePref
         <p className="sync-summary" role="status">Loading sync settings…</p>
       ) : (
         <>
-        <SyncSetup host={setupHost} onStarted={() => { void startSaved(); }} />
+        <SyncSetup host={setupHost} joining={joining} peerAvailable={false} onStarted={() => { void startSaved(); }} />
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
             <label key={field.name}>
@@ -239,7 +245,9 @@ function SyncSettingsView({ host, conflicts, open, busy, refreshFiles, statePref
         </>
       )}
       {message && <p role="alert">{message}</p>}
-      <ConflictReview host={host} store={conflicts} canWrite busy={busy}
+      <ConflictReview host={host} store={conflicts} canWrite={canWrite} busy={busy}
+        open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
+      <PendingConflictReview host={host} refresh={status?.rounds} canWrite={canWrite && !busy}
         open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
     </div>
   );
@@ -275,6 +283,11 @@ async function start() {
   const core = await loadCore();
   const params = new URLSearchParams(location.search);
   const vaults = new VaultList(localStorage);
+  const joining = params.get("setup") === "join";
+  if (joining) {
+    params.delete("setup");
+    history.replaceState(history.state, "", `?${params}`);
+  }
   // `?store=` opens the spike's store, for the automated checks.
   const legacy = params.get("store");
   const vault = legacy === null ? vaults.touch(params.get("vault") ?? "") : null;
@@ -319,18 +332,19 @@ async function start() {
   });
   void syncStart.start();
   root.render(
-    <SyncedEditor host={host} subtitle={vaultName}
+    <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? `spike-${store.kind}`}
+      vaultLocation={vault?.location} vaultSwitcher={vault ? webVaultHost(vaults, () => core.presets()) : undefined}
       sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
       status={(context) => (
-        <WebSyncPill note={context.note} open={context.openPath} conflicts={conflicts} />
+        <WebSyncPill host={host} note={context.note} open={context.openPath} conflicts={conflicts} />
       )}
       settings={(context) => [
         { id: "vault", name: "Vault", icon: "folder" as const, render: () => <VaultSettings vault={vault} detail={storageDetail} /> },
         {
           id: "sync", name: "Sync", icon: "sync",
           render: () => <SyncSettingsView host={host} conflicts={conflicts}
-            open={(path) => void context.openPath(path)} busy={context.busy} refreshFiles={context.refreshFiles}
-            statePrefix={statePrefix} syncStart={syncStart} />,
+            open={(path) => void context.openPath(path)} busy={context.busy} canWrite={context.capabilities.write} refreshFiles={context.refreshFiles}
+            statePrefix={statePrefix} syncStart={syncStart} joining={joining} />,
         },
       ]} />,
   );
@@ -344,7 +358,7 @@ try {
   root.render(
     <main>
       <h1>Frostflake</h1>
-      <p role="alert">This browser does not allow local note storage here. {String(error)}</p>
+      <p role="alert">This browser does not allow local note storage here.</p>
     </main>,
   );
 }

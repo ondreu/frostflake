@@ -173,7 +173,7 @@ try {
 
   // 3. Settings → Sync: the device map.
   await window.click(await window.css(".sync-state"));
-  await window.until("return document.querySelectorAll('dialog.settings[open] .device-list li').length === 3");
+  await window.until("return document.querySelectorAll('.settings-workspace .device-list li').length === 3");
   const rows = await window.run(`return [...document.querySelectorAll('.device-list li')].map((li) =>
     [li.querySelector('.device-name').textContent, li.querySelector('.device-contact')?.textContent ?? '',
      li.querySelector('.device-added')?.textContent ?? ''])`);
@@ -208,7 +208,7 @@ try {
 
   // 5. Settings → Vault → Switch vault: the mesh stops and releases the
   // device before the welcome screen shows, so another process can use it.
-  await window.run(`[...document.querySelectorAll('dialog.settings .set-nav button')]
+  await window.run(`[...document.querySelectorAll('.settings-workspace .set-nav button')]
     .find((button) => button.textContent === 'Vault').click()`);
   await window.until("return document.querySelector('.vault-settings-view h3')?.textContent === 'desktop'");
   await window.run(`[...document.querySelectorAll('.vault-settings-view button')]

@@ -29,6 +29,9 @@
       "react-dom/*": [
         "./node_modules/@types/react-dom/*"
       ],
+      "react-dom": [
+        "./node_modules/@types/react-dom"
+      ],
       "pele": [
         "./node_modules/pele/dist/index.d.ts"
       ],

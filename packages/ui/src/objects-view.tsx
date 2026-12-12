@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { NoteHost, ObjectType, ObjectTypesFile } from "./host";
 import { ICON_NAMES, Icon, iconFor } from "./icons";
+import { t } from "./i18n";
 import {
   PROPERTY_KINDS, createdSentence, emptyPropertyForm, emptyTypeForm, formFromType, initialInput, isTypesConflict,
   linkedFrom, objectErrorMessage, precheckObject, precheckType, propertyValues, serializeTypes, typeFromForm,
@@ -104,6 +105,7 @@ function TypeFormView({ editing, state, saving, problem, onChange, onSave, onCan
         <label className="wide">Template note
           <input value={form.template} placeholder="Templates/Person.md" onChange={(event) => patch({ template: event.currentTarget.value })} />
         </label>
+        <small className="wide planned-feature">{t("objects.templateFromFieldsPlanned", "Generate a template from these fields · Planned")}</small>
       </div>
       <h3 className="obj-sub">Properties</h3>
       {form.properties.length === 0 && <p className="instruction">No properties yet. A property becomes a frontmatter key of every object.</p>}

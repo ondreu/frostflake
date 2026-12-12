@@ -9,11 +9,10 @@ use std::path::Path;
 
 use pkm_core::canvas;
 
-use crate::{Vault, VaultError, load_note, search::visit_files};
+use crate::{Vault, VaultError, search::visit_files};
 
 pub use pkm_retrieval::link_update::{
     BrokenLink, LinkEdit, LinkPlan, LinkProblem, MOVABLE_EXTENSIONS, plan_attachment_updates,
-    plan_link_updates,
 };
 
 /// Plans the edits that keep canvas file cards showing the same file after
@@ -33,7 +32,7 @@ pub use pkm_retrieval::link_update::{
 /// can show, so it is skipped without a problem, as a note that is not
 /// UTF-8 has no links.
 pub(crate) fn plan_canvas_updates(
-    canvases: &[(String, String)],
+    canvases: &[(&str, &str)],
     paths: &[String],
     from: &str,
     to: &str,
@@ -48,7 +47,7 @@ pub(crate) fn plan_canvas_updates(
     let before = CardResolver::new(paths.iter().cloned());
     let after = CardResolver::new(paths.iter().map(|path| moved(path)));
     let mut plan = LinkPlan::default();
-    for (path, source) in canvases {
+    for &(path, source) in canvases {
         let Ok(references) = canvas::file_references(source) else {
             continue;
         };
@@ -127,12 +126,32 @@ impl Vault {
     /// but they are YAML expressions this plan does not edit, so a base
     /// that names the moved file by path keeps naming its old path.
     pub fn plan_move_links(&self, from: &str, to: &str) -> Result<LinkPlan, VaultError> {
-        let mut notes = Vec::new();
-        let mut canvases = Vec::new();
+        // Notes and canvases read through the stamp-keyed parse cache
+        // (`cached_note_links`), which on a cache miss fills only the link
+        // fields the planner reads (the tags/properties/tasks/headings
+        // derivations stay lazy for a later scan), exactly like
+        // backlinks/tasks/Bases read through the same cache: an
+        // unchanged file serves its cached source, an externally edited
+        // file has a new stamp and is re-read, and a file changed while
+        // being read is stored under `Stamp::NEVER` and never served
+        // stale. The planner below still sees every note's current
+        // source and the full file list, and the `links_changed`
+        // re-plan equality check in apply is untouched, so a note
+        // edited between preview and apply is still detected. No
+        // fsync, journal, or write-ordering change: durability is
+        // exactly as before (option A of
+        // `docs/perf/2026-12-12-rename-apply.md`).
+        let mut notes: Vec<(
+            String,
+            std::sync::Arc<str>,
+            std::sync::Arc<[pkm_retrieval::metadata::Link]>,
+        )> = Vec::new();
+        let mut canvases: Vec<(String, std::sync::Arc<str>)> = Vec::new();
         // Sheets, canvases, and bases, which links name with their extension.
         let mut files = Vec::new();
         // Every file, for which file a canvas card shows.
         let mut paths = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
         visit_files(
             &self.root,
             "",
@@ -144,37 +163,55 @@ impl Vault {
                     .extension()
                     .and_then(|extension| extension.to_str())
                     .map(str::to_ascii_lowercase);
-                let into = match extension.as_deref() {
-                    Some("md") => &mut notes,
+                match extension.as_deref() {
+                    Some("md") => {
+                        if let Some(parsed) =
+                            self.cached_note_links(directory, name.as_ref(), path)?
+                        {
+                            notes.push((
+                                path.to_owned(),
+                                parsed.source.clone(),
+                                parsed.movable_links.clone(),
+                            ));
+                            visited.push(path.to_owned());
+                        }
+                    }
                     Some("canvas") => {
                         files.push(path.to_owned());
-                        &mut canvases
+                        if let Some(parsed) =
+                            self.cached_note_links(directory, name.as_ref(), path)?
+                        {
+                            canvases.push((path.to_owned(), parsed.source.clone()));
+                            visited.push(path.to_owned());
+                        }
                     }
                     Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
                         files.push(path.to_owned());
-                        return Ok(());
                     }
-                    _ => return Ok(()),
-                };
-                match load_note(directory, name.as_ref()) {
-                    Ok((note, _)) => into.push((path.to_owned(), note.source().to_owned())),
-                    // Not UTF-8 or not a regular file: it has no links.
-                    Err(VaultError::NotRegularFile) => {}
-                    Err(VaultError::Io(error))
-                        if matches!(
-                            error.kind(),
-                            std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
-                        ) => {}
-                    Err(error) => return Err(error),
+                    _ => {}
                 }
                 Ok(())
             },
         )?;
-        let mut plan = plan_link_updates(&notes, &files, from, to);
-        let cards = plan_canvas_updates(&canvases, &paths, from, to);
+        self.evict_note_cache(&visited)?;
+        // The planner borrows the cached sources and link slices directly:
+        // cloning every note's source and links into owned copies here
+        // cost ~300 ms of the cold preview on the 10,000-note vault on top
+        // of the read itself. Same plan, byte for byte, as the owned form.
+        let borrowed: Vec<(&str, &str, &[pkm_retrieval::metadata::Link])> = notes
+            .iter()
+            .map(|(path, source, links)| (path.as_str(), source.as_ref(), links.as_ref()))
+            .collect();
+        let canvases_borrowed: Vec<(&str, &str)> = canvases
+            .iter()
+            .map(|(path, source)| (path.as_str(), source.as_ref()))
+            .collect();
+        let mut plan =
+            pkm_retrieval::link_update::plan_link_updates_borrowed(&borrowed, &files, from, to);
+        let cards = plan_canvas_updates(&canvases_borrowed, &paths, from, to);
         plan.edits.extend(cards.edits);
         plan.problems.extend(cards.problems);
-        if let Some((_, source)) = notes.iter().find(|(path, _)| path == from) {
+        if let Some((_, source, _)) = notes.iter().find(|(path, _, _)| path == from) {
             let exists = |path: &str| {
                 self.access.can_read(path)
                     && self

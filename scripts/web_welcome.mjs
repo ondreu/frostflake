@@ -7,23 +7,26 @@
 //   node scripts/web_welcome.mjs [--browser chromium|firefox|webkit]
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const { values: options } = parseArgs({ options: { browser: { type: "string", default: "chromium" } } });
+const { values: options } = parseArgs({ options: { browser: { type: "string", default: "chromium" }, screenshots: { type: "boolean" } } });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const browserType = playwright[options.browser];
 assert.ok(browserType, `Unknown browser ${options.browser}`);
-const dist = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "apps/web/dist");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const dist = join(root, "apps/web/dist");
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
 const server = createServer(async (request, response) => {
-  const path = join(dist, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
-  if (!path.startsWith(dist) || !(await stat(path).catch(() => null))?.isFile()) {
+  const route = new URL(request.url, "http://localhost").pathname;
+  const reference = route === "/v9.html";
+  const path = reference ? join(root, "docs/design/examples/standalone.html") : join(dist, route.replace(/\/$/, "/index.html"));
+  if ((!reference && !path.startsWith(dist)) || !(await stat(path).catch(() => null))?.isFile()) {
     response.writeHead(404).end();
     return;
   }
@@ -54,13 +57,16 @@ try {
     await page.getByLabel("Name").fill(name);
     // No folder picker on the web: the vault lives in the browser's storage.
     assert.equal(await page.getByRole("button", { name: /Choose a folder/ }).count(), 0);
-    if (preset) await page.getByLabel("Start from").selectOption({ label: preset });
+    if (preset) {
+      await page.getByText("Customize organization", { exact: true }).click();
+      await page.getByLabel("Start from").selectOption({ label: preset });
+    }
     await page.getByRole("button", { name: "Create vault" }).click();
   }
 
   async function switchVault() {
     await page.getByRole("button", { name: "Settings" }).click();
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = page.getByRole("region", { name: "Settings" });
     await settings.getByRole("button", { name: "Vault", exact: true }).click();
     await settings.getByRole("button", { name: "Switch vault…" }).click();
     await page.getByRole("heading", { name: "Frostflake" }).waitFor();
@@ -71,6 +77,13 @@ try {
   await page.getByRole("button", { name: "Create a vault" }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Open a folder…" }).count(), 0);
   assert.deepEqual(await vaultList(), []);
+  assert.equal(await page.getByRole("button", { name: "Open a folder · Planned" }).isDisabled(), true);
+  const snow = page.getByRole("button", { name: "Snowfall" });
+  await snow.click();
+  assert.equal(await snow.getAttribute("aria-pressed"), "false");
+  await page.reload();
+  await snow.waitFor();
+  assert.equal(await snow.getAttribute("aria-pressed"), "false", "snowfall preference survives a restart");
 
   // 2. Creating a vault opens it in a store of its own; a note written there
   // survives a reload.
@@ -113,6 +126,23 @@ try {
   const secondPaths = (await page.evaluate(() => window.pkmSpike.store.list())).sort();
   assert.ok(secondPaths.includes("Start here.md") && secondPaths.length > 20, JSON.stringify(secondPaths));
 
+  // The workspace switcher uses the registered vaults and preserves store isolation.
+  const switcher = page.getByRole("button", { name: /^Switch vault (Garden|Field notes)$/ });
+  await switcher.click();
+  const choices = page.getByRole("group", { name: "Switch vault" });
+  assert.equal(await choices.getByRole("button", { name: "Garden" }).isDisabled(), true);
+  await choices.getByRole("button", { name: "Field notes" }).click();
+  await page.waitForURL(`**/?vault=${first}`);
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  assert.equal(await page.evaluate(() => window.pkmSpike.store.name), `notes-${first}`);
+  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), expected);
+  await switcher.click();
+  await choices.getByRole("button", { name: "Garden" }).click();
+  await page.waitForURL(`**/?vault=${second}`);
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  assert.equal(await page.evaluate(() => window.pkmSpike.store.name), `notes-${second}`);
+  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), secondPaths);
+
   // 4. The most recently opened vault is listed first; opening one from the
   // list loads it by address.
   await switchVault();
@@ -146,8 +176,88 @@ try {
   assert.equal(await page.evaluate(() => window.pkmSpike.store.name), "rust-pkm-spike");
   assert.equal(await page.locator("header .subtitle").textContent(), "Browser vault");
 
+  // 8. New note uses the host in an empty vault and can open a chosen Markdown template.
+  await page.goto(url);
+  await page.getByRole("button", { name: "Create a vault" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Scratch");
+  await page.getByRole("checkbox", { name: "Include starter notes, types, and templates" }).uncheck();
+  await page.getByRole("button", { name: "Create vault" }).click();
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
+  await page.evaluate(() => window.pkmSpike.store.put("Templates/Entry.md",
+    new TextEncoder().encode("# {{title}}\r\n\r\nTemplate body.\r\n")));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  const sidebar = page.getByRole("navigation", { name: "Vault", exact: true });
+  await sidebar.getByRole("button", { name: "New note", exact: true }).click();
+  const note = page.getByRole("dialog", { name: "New note" });
+  await note.getByLabel("Title", { exact: true }).fill("Field entry");
+  await note.getByRole("button", { name: "Create note" }).click();
+  await page.getByRole("tab", { name: "Field entry", selected: true }).waitFor();
+  await page.locator('.note-header[data-path="Field entry.md"]').waitFor({ state: "attached" });
+  const fieldEntry = await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Field entry.md")).bytes));
+  assert.match(fieldEntry, /^# Field entry\n/);
+  await sidebar.getByRole("button", { name: "New note", exact: true }).click();
+  await note.getByLabel("Title", { exact: true }).fill("Field entry");
+  await note.getByRole("button", { name: "Create note" }).click();
+  await note.getByRole("alert").waitFor();
+  assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), ["Field entry.md", "Templates/Entry.md"]);
+  await note.getByRole("button", { name: "Cancel" }).click();
+  await note.waitFor({ state: "detached" });
+  await sidebar.getByRole("button", { name: "New note", exact: true }).click();
+  await note.getByLabel("Title", { exact: true }).fill("From template");
+  await note.getByText("Folder and template", { exact: true }).click();
+  await note.getByLabel("Folder", { exact: true }).selectOption("Templates");
+  await note.getByLabel("Template", { exact: true }).selectOption("Templates/Entry.md");
+  await note.getByRole("button", { name: "Create note" }).click();
+  await page.getByRole("tab", { name: "From template", selected: true }).waitFor();
+  await page.locator('.note-header[data-path="Templates/From template.md"]').waitFor({ state: "attached" });
+  const templateBytes = await page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Templates/From template.md")).bytes));
+  assert.equal(templateBytes, "# From template\r\n\r\nTemplate body.\r\n");
+
+  // 9. Join makes a local copy only after confirmation and enters the real pairing form.
+  await page.goto(url);
+  await page.getByRole("button", { name: "Join a synced vault", exact: true }).click();
+  assert.deepEqual((await vaultList()).map(({ name }) => name).sort(), ["Garden", "Scratch"]);
+  await page.getByLabel("Name", { exact: true }).fill("Paired notes");
+  await page.getByRole("button", { name: "Create local copy" }).click();
+  await page.getByRole("form", { name: "Join a server vault" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.pkmSpike.store.list()), []);
+  assert.notEqual(openedId(), second);
+  assert.equal(new URL(page.url()).searchParams.has("setup"), false, "the one-time join entry is consumed");
+
   assert.deepEqual(errors, []);
-  console.log(`web welcome: 7 scenarios passed (${options.browser})`);
+  console.log(`web welcome: 9 scenarios passed (${options.browser})`);
+  if (options.screenshots) {
+    const evidence = join(root, "test-results", "ui-b-welcome");
+    await mkdir(evidence, { recursive: true });
+    for (const [width, height] of [[1440, 900], [1280, 720], [412, 915], [360, 800]]) {
+      for (const theme of ["light", "dark"]) {
+        for (const density of ["comfortable", "compact"]) {
+          const sample = await browser.newContext({ viewport: { width, height }, colorScheme: theme, reducedMotion: "reduce" });
+          const app = await sample.newPage();
+          await app.addInitScript(({ theme, density }) => {
+            localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
+          }, { theme, density });
+          await app.goto(url);
+          const createButton = app.getByRole("button", { name: "Create a vault", exact: true });
+          await createButton.waitFor();
+          const v9 = await sample.newPage();
+          await v9.goto(`${url}v9.html?page=welcome&surface=app&theme=${theme}&density=${density}`);
+          await v9.evaluate(({ theme, density }) => Object.assign(document.documentElement.dataset, { theme, density }), { theme, density });
+          const name = `${width}x${height}-${theme}-${density}`;
+          await app.screenshot({ path: join(evidence, `${name}-welcome-app.png`), animations: "disabled" });
+          await v9.screenshot({ path: join(evidence, `${name}-welcome-v9.png`), animations: "disabled" });
+          await createButton.click();
+          await v9.locator('[data-welcome="Create a vault"], [data-w-action="welcome:create"]').first().click();
+          assert.ok(await app.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "create vault overflows horizontally");
+          await app.screenshot({ path: join(evidence, `${name}-create-app.png`), animations: "disabled" });
+          await v9.screenshot({ path: join(evidence, `${name}-create-v9.png`), animations: "disabled" });
+          await sample.close();
+        }
+      }
+    }
+  }
 } finally {
   await browser.close();
   server.close();

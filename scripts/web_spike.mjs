@@ -228,7 +228,7 @@ async function openPage(context, url, kind) {
   assert.equal(subtitle, "Browser vault");
   if (kind === "indexeddb") assert.equal(state.kind, "indexeddb");
   await page.getByRole("button", { name: "Settings" }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = page.getByRole("region", { name: "Settings" });
   await settings.getByRole("button", { name: "Vault", exact: true }).click();
   const vaultText = await settings.locator(".vault-settings-view").textContent();
   assert.match(vaultText, state.kind === "opfs" ? /Storage: OPFS\./ : /Storage: IndexedDB/);
@@ -257,8 +257,12 @@ async function openNote(page, path, view = "source") {
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
   // A drawing's preview is its Excalidraw editor, named "Drawing" in the toggle.
   const previewName = isDrawingFile(path) ? "Drawing" : "Preview";
-  const toggle = page.getByRole("group", { name: "View" }).getByRole("button", { name: view === "source" ? "Source" : previewName });
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+  const wanted = view === "source" ? "Source" : previewName;
+  const selected = page.locator('.editor-options .seg button[aria-pressed="true"]');
+  if ((await selected.textContent()) !== wanted) {
+    await page.getByLabel("View options", { exact: true }).click();
+    await page.getByRole("group", { name: "View" }).getByRole("button", { name: wanted }).click();
+  }
   if (view !== "preview") return;
   if (isDrawingFile(path)) await page.locator(".drawing-editor .excalidraw").waitFor();
   else await page.locator(".preview .unit, .preview .instruction").first().waitFor();
@@ -782,7 +786,7 @@ async function slice5CrossUnit(page) {
   // is built with DOM ranges in both units (ProseMirror reads the DOM
   // selection), so no keyboard line movement is involved.
   await page.evaluate(() => {
-    const units = document.querySelectorAll(".preview .unit");
+    const units = document.querySelectorAll(".preview .ProseMirror .unit[data-unit=paragraph]");
     const textHost = (unit) => unit.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote") ?? unit;
     const at = (host, offset) => {
       const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
@@ -794,8 +798,8 @@ async function slice5CrossUnit(page) {
       }
       throw new Error(`offset ${offset} past text`);
     };
-    const from = at(textHost(units[1]), 1);
-    const to = at(textHost(units[2]), 2);
+    const from = at(textHost(units[0]), 1);
+    const to = at(textHost(units[1]), 2);
     const sel = window.getSelection();
     const range = document.createRange();
     range.setStart(from.node, from.offset);
@@ -1033,6 +1037,8 @@ async function renderBugs(page) {
     assert.equal(box.padding, "0px", "the diagram has no card padding");
     assert.equal(box.radius, "0px", "the diagram has no card radius");
     assert.ok(box.width <= box.column + 1, `the diagram respects the line width (${box.width} > ${box.column})`);
+    await figure.getByLabel("Diagram options", { exact: true }).press("Enter");
+    await figure.getByText("Visual diagram editor · Planned", { exact: true }).waitFor();
     await unchanged(29);
     report.render.push({ item: 29, store: page.store.kind, ...box });
   }
@@ -1072,18 +1078,18 @@ async function scenario(kind, url, workspace) {
   // once, and is kept on the device; relative dates are an editor option.
   assert.equal(await page.locator("nav[aria-label='Vault'] [aria-label='Theme']").count(), 0);
   await page.getByRole("button", { name: "Settings" }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = page.getByRole("region", { name: "Settings" });
   await settings.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Dark" }).click();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
   await settings.getByRole("radio", { name: "Moss" }).click();
-  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--accent")), "#9BC184");
+  assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--color-accent")), "#9BC184");
   // A color scheme sets canvas, panels, and text for the mode; a swatch then changes only the accent.
   const cssVar = (name) => page.evaluate((name) => document.documentElement.style.getPropertyValue(name), name);
   await settings.getByRole("group", { name: "Color scheme" }).getByRole("button", { name: "Catppuccin" }).click();
-  assert.deepEqual([await cssVar("--bg"), await cssVar("--panel"), await cssVar("--ink"), await cssVar("--accent")],
+  assert.deepEqual([await cssVar("--color-canvas"), await cssVar("--color-surface"), await cssVar("--color-text"), await cssVar("--color-accent")],
     ["#11111B", "#1E1E2E", "#CDD6F4", "#CBA6F7"]);
   await settings.getByRole("radio", { name: "Moss" }).click();
-  assert.deepEqual([await cssVar("--bg"), await cssVar("--accent")], ["#11111B", "#9BC184"]);
+  assert.deepEqual([await cssVar("--color-canvas"), await cssVar("--color-accent")], ["#11111B", "#9BC184"]);
   await settings.getByRole("button", { name: "Editor" }).click();
   await settings.getByRole("switch", { name: "Relative dates" }).click();
   await settings.getByRole("button", { name: "Appearance" }).click();
@@ -1095,14 +1101,14 @@ async function scenario(kind, url, workspace) {
     await page.evaluate(() => {
       const { mode, theme: scheme, accent, relativeDates } = JSON.parse(localStorage.getItem("pkm-settings"));
       return { mode, scheme, accent, relativeDates, theme: document.documentElement.dataset.theme,
-        bg: document.documentElement.style.getPropertyValue("--bg") };
+        bg: document.documentElement.style.getPropertyValue("--color-canvas") };
     }),
     { mode: "light", scheme: "default", accent: "frost", relativeDates: true, theme: "light", bg: "" });
 
   // Every note renders in the live preview without writing anything.
   for (const path of Object.keys(fixture).filter((path) => path.endsWith(".md"))) await openNote(page, path, "preview");
   await openNote(page, "Research/Café sources.md", "preview");
-  assert.equal(await page.locator('.preview [data-unit="frontmatter"]').count(), 1, "the survey's properties card");
+  assert.equal(await page.locator('.properties-target [data-unit="frontmatter"]').count(), 1, "the survey's properties card");
   const stored = await exportStore(page);
   assert.deepEqual(Object.keys(stored), Object.keys(fixture).sort());
   for (const [path, text] of Object.entries(fixture)) assert.equal(sha256(stored[path]), sha256(encode(text)), path);
@@ -1150,7 +1156,7 @@ async function scenario(kind, url, workspace) {
 
   // Settings → Sync: a toggle writes the vault config, byte for byte.
   await page.getByRole("button", { name: "Settings" }).click();
-  const syncSettings = page.getByRole("dialog", { name: "Settings" });
+  const syncSettings = page.getByRole("region", { name: "Settings" });
   await syncSettings.getByRole("button", { name: "Sync", exact: true }).click();
   const trash = syncSettings.getByRole("switch", { name: "Sync trash" });
   assert.equal(await trash.getAttribute("aria-checked"), "true", "the missing config shows the default");
@@ -1426,6 +1432,7 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, SHEET);
+  await page.getByLabel("View options", { exact: true }).click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Grid" }).click();
   const sheet = page.getByRole("grid", { name: "Sheet" });
   await sheet.waitFor();
@@ -1472,6 +1479,7 @@ async function scenario(kind, url, workspace) {
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, CANVAS, "source");
   assert.equal(await page.locator("form.replacement").count(), 0, "a canvas has no text editor");
+  await page.getByLabel("View options", { exact: true }).click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Canvas" }).click();
   const board = page.getByRole("region", { name: "Canvas" });
   await board.locator('.canvas-node[data-id="t"]').waitFor();
@@ -1637,7 +1645,7 @@ async function scenario(kind, url, workspace) {
   await page.waitForFunction(() => window.pkmSpike);
   const openSync = async () => {
     await page.getByRole("button", { name: "Settings" }).click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const dialog = page.getByRole("region", { name: "Settings" });
     await dialog.getByRole("button", { name: "Sync" }).click();
     return dialog;
   };
@@ -1861,9 +1869,17 @@ async function scenario(kind, url, workspace) {
   await settle();
   assert.match(await storedText(PUMP), /Agent drawing \^note/, "the reloaded drawing is the external version");
 
-  // Back to the fixture: the new drawing goes, and the Pump drawing is put back.
+  // Reload restores the drawing tab. Font loads during restore stay local.
+  const remoteDrawingFonts = [];
+  const remoteFont = (request) => { if (request.resourceType() === "font" && !request.url().startsWith(url)) remoteDrawingFonts.push(request.url()); };
+  page.on("request", remoteFont);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  await page.locator(`.drawing-editor[data-path="${PUMP}"] .excalidraw`).waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  assert.deepEqual(remoteDrawingFonts, [], "restoring a drawing never requests a font outside Frostflake");
+  page.off("request", remoteFont);
+  // Back to the fixture: the new drawing goes, and the Pump drawing is put back.
   await page.evaluate((path) => window.pkmSpike.store.remove(path), NEW);
   await putExternal(page, PUMP, encode(fixture[PUMP]));
   await page.reload();
@@ -1895,7 +1911,7 @@ async function scenario(kind, url, workspace) {
   // background is transparent here: diagrams are inline, with no card box.
   const colors = await flow.locator("svg").evaluate((svg) => {
     const box = getComputedStyle(svg.closest("figure"));
-    return { pele: box.getPropertyValue("--pele-fg").trim(), ink: box.getPropertyValue("--ink").trim(),
+    return { pele: box.getPropertyValue("--pele-fg").trim(), ink: box.getPropertyValue("--color-text").trim(),
       own: svg.style.getPropertyValue("--_bg") };
   });
   assert.equal(colors.pele, colors.ink, "Pele draws with the ink color");
@@ -2014,18 +2030,19 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row header, column 1").press("Escape");
   await page.locator('.preview [data-cell="0:0"]').waitFor();
   await waitForBytes(page, TABLE, encode(oneCell.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
-  // Full screen: the table opens as a read-only grid of its cells; Close shuts it.
+  // Full screen has the same cells and exposes editing through its formula bar.
   // The preview has drawn the saved table first (the bytes can land before the redraw).
   await page.locator('.preview [data-cell="1:1"]', { hasText: "3" }).waitFor();
   await page.getByRole("button", { name: "Full screen" }).click();
   const tableView = page.getByRole("dialog", { name: "Table" });
   const fullGrid = tableView.getByRole("grid", { name: "Table" });
   await fullGrid.waitFor();
-  assert.equal(await fullGrid.getAttribute("aria-readonly"), "true");
-  assert.deepEqual(await fullGrid.locator("thead th").allTextContents(), ["Part", "Qty"]);
-  assert.deepEqual(await fullGrid.locator("tbody td").allTextContents(), ["Valve | big", "3", "Pump", "1"]);
+  assert.equal(await fullGrid.getAttribute("aria-readonly"), "false");
+  assert.deepEqual(await fullGrid.locator("thead th.sheet-letter").allTextContents(), ["A", "B"]);
+  assert.deepEqual(await fullGrid.locator("tbody td").allTextContents(), ["Part", "Qty", "Valve | big", "3", "Pump", "1"]);
   assert.equal(await fullGrid.locator("thead th").first().evaluate((cell) => getComputedStyle(cell).position), "sticky");
-  assert.equal(await fullGrid.locator("input").count(), 0, "the full-screen grid has no cell editors");
+  assert.equal(await fullGrid.locator("input").count(), 0, "the formula bar is the single cell editor");
+  assert.equal(await tableView.getByRole("textbox", { name: "Formula bar" }).isEditable(), true);
   await tableView.getByRole("button", { name: "Close" }).click();
   await tableView.waitFor({ state: "detached" });
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
@@ -2168,6 +2185,7 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, HELD_SHEET);
+  await page.getByLabel("View options", { exact: true }).click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Grid" }).click();
   await page.getByRole("grid", { name: "Sheet" }).waitFor();
   await holdWrites(page);
@@ -2205,6 +2223,7 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, HELD_CANVAS);
+  await page.getByLabel("View options", { exact: true }).click();
   await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Canvas" }).click();
   const board = page.getByRole("region", { name: "Canvas" });
   await board.locator('.canvas-node[data-id="b"]').waitFor();
@@ -2362,7 +2381,7 @@ async function scenario(kind, url, workspace) {
   // The quick switcher (Ctrl+K): accents are ignored, Enter opens the match.
   // Wait for the app to be interactive, or the keybinding can land before the
   // listener is attached after a reload.
-  const quickOpen = page.getByRole("button", { name: /Go to file/ });
+  const quickOpen = page.locator(".quick-open");
   await quickOpen.waitFor();
   await quickOpen.focus();
   await page.keyboard.press("Control+K");
@@ -2372,8 +2391,8 @@ async function scenario(kind, url, workspace) {
   await switcher.getByRole("combobox", { name: "File name" }).press("Enter");
   await page.locator('.note-header[data-path="Research/Café sources.md"]').waitFor({ state: "attached" });
   assert.equal(await switcher.count(), 0);
-  // The button opens it too; arrows pick, Escape closes without opening.
-  await page.getByRole("button", { name: /Go to file/ }).click();
+  // Escape closes the command palette without opening a different note.
+  await page.keyboard.press("Control+K");
   await switcher.getByRole("combobox", { name: "File name" }).fill("2026");
   await switcher.getByRole("combobox", { name: "File name" }).press("Escape");
   await switcher.waitFor({ state: "detached" });
@@ -2385,7 +2404,7 @@ async function scenario(kind, url, workspace) {
   await putExternal(page, "Archive/Zebra old.md", encode("---\ntype: Project\nstatus: active\nupdated: 2024-05-05\n---\nuniquezebra old pump\n"));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await page.getByRole("button", { name: /Go to file/ }).waitFor();
+  await page.locator(".quick-open").waitFor();
   await page.keyboard.press("Control+K");
   const zebraSwitcher = page.getByRole("dialog", { name: "Go to file" });
   await zebraSwitcher.getByRole("combobox", { name: "File name" }).fill("uniquezebra");
@@ -2422,8 +2441,8 @@ async function scenario(kind, url, workspace) {
   await page.evaluate((path) => window.pkmSpike.store.remove(path), "Archive/Zebra old.md");
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await page.getByRole("button", { name: /Go to file/ }).waitFor();
-  // Reopen the sources note (the reload drops the open note), as before this test.
+  await page.locator(".quick-open").waitFor();
+  // Reopen the sources note (the graph opens around this note), as before this test.
   await openNote(page, "Research/Café sources.md", "preview");
   // The graph around the open note: the daily note links here; a node opens its note.
   await page.getByRole("button", { name: "Graph", exact: true }).click();
@@ -2435,6 +2454,10 @@ async function scenario(kind, url, workspace) {
   await graphView.getByRole("button", { name: "Whole vault" }).click();
   await graphView.getByText("13 notes").waitFor();
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
+  const beside = page.getByRole("region", { name: "Open beside" });
+  await beside.getByRole("heading", { name: "2026-12-05", level: 3 }).waitFor();
+  assert.equal(await graphView.count(), 1, "opening a graph node preserves the graph beside the note");
+  await beside.getByRole("button", { name: "Open in workspace" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
   assert.equal(await graphView.count(), 0);
   // A note whose first H1 repeats its file name (properties first, as in this
@@ -2647,7 +2670,7 @@ async function daily(kind, url) {
     // A short window: the end of the first page is below the fold, so nothing more loads until scrolling.
     await page.setViewportSize({ width: 1280, height: 480 });
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = page.getByRole("region", { name: "Settings" });
     await settings.getByRole("button", { name: "Daily notes" }).click();
     assert.equal(await settings.getByLabel("Daily notes folder").inputValue(), "Daily");
     assert.equal(await settings.getByLabel("Daily note file name format").inputValue(), "YYYY-MM-DD");
@@ -2921,6 +2944,26 @@ async function tasksQuery(kind, url) {
     });
     assert.equal(bad.code, "invalid_task_query", JSON.stringify(bad));
     assert.ok(bad.message.includes("frobnicate everything"), JSON.stringify(bad));
+    const queryPath = "Rendered task queries.md";
+    const querySource = "```tasks\nnot done\nsort by due\ngroup by filename\nhide due date\n```\n\n"
+      + "```tasks\npath includes absent.md\n```\n\n"
+      + "```tasks\nfrobnicate everything\n```\n";
+    await putExternal(page, queryPath, encode(querySource));
+    await page.reload();
+    await openNote(page, queryPath, "preview");
+    const queries = page.getByRole("region", { name: "Task query", exact: true });
+    const live = queries.nth(0);
+    await live.getByRole("button", { name: "Soon", exact: true }).waitFor();
+    assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Soon", "Repair pump #ops"]);
+    assert.equal(await live.locator("h4").count(), 1);
+    assert.doesNotMatch(await live.textContent(), /Due 2026/);
+    await queries.nth(1).getByText("No tasks match this query.").waitFor();
+    assert.match(await queries.nth(2).getByRole("alert").textContent(), /frobnicate everything/);
+    await live.getByRole("button", { name: "Refresh task query" }).click();
+    await live.getByRole("button", { name: "Soon", exact: true }).click();
+    await page.getByRole("tab", { name: "Query", selected: true }).waitFor();
+    assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
+    assert.deepEqual((await exportStore(page))["Query.md"], encode(source));
     report.tasksQuery = report.tasksQuery ?? [];
     report.tasksQuery.push({ requested: kind, store: page.store.kind });
     await context.close();
@@ -3104,7 +3147,7 @@ async function objects(kind, url) {
 
     // Settings -> Objects lists the fixture's type with its folder and property count.
     await page.getByRole("button", { name: "Settings" }).click();
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = page.getByRole("region", { name: "Settings" });
     await settings.getByRole("button", { name: "Objects", exact: true }).click();
     const list = settings.getByRole("list", { name: "Object types" });
     await list.locator('li[data-type="Person"]').waitFor();
@@ -3161,7 +3204,7 @@ async function objects(kind, url) {
     await edit.getByLabel("Property 3 kind").selectOption("link");
     await edit.getByLabel("Property 3 target type").fill("Nobody");
     await edit.getByRole("button", { name: "Save type" }).click();
-    await page.waitForFunction(() => /not a declared type/.test(document.querySelector("dialog.settings [role=alert]")?.textContent ?? ""));
+    await page.waitForFunction(() => /not a declared type/.test(document.querySelector(".settings-workspace [role=alert]")?.textContent ?? ""));
     assert.match(await alert.textContent(), /^This type definition is not valid: .*Nobody/s);
     assert.ok((await exportStore(page))[TYPES].equals(saved), "an unknown link target writes nothing");
 
@@ -3170,7 +3213,7 @@ async function objects(kind, url) {
     await putExternal(page, TYPES, external);
     await edit.getByLabel("Property 3 target type").fill("Person");
     await edit.getByRole("button", { name: "Save type" }).click();
-    await page.waitForFunction(() => /changed on disk/.test(document.querySelector("dialog.settings [role=alert]")?.textContent ?? ""));
+    await page.waitForFunction(() => /changed on disk/.test(document.querySelector(".settings-workspace [role=alert]")?.textContent ?? ""));
     assert.match(await alert.textContent(), /^types\.json changed on disk\. Reload and try again\./);
     assert.ok((await exportStore(page))[TYPES].equals(external), "the conflicting save writes nothing");
     await alert.getByRole("button", { name: "Reload" }).click();
@@ -3194,7 +3237,7 @@ async function objects(kind, url) {
     edit = settings.getByRole("form", { name: "Edit Person" });
     await edit.getByRole("button", { name: "Remove type…" }).click();
     await settings.getByRole("alertdialog", { name: "Remove Person" }).getByRole("button", { name: "Remove type" }).click();
-    await page.waitForFunction(() => /not a declared type/.test(document.querySelector("dialog.settings [role=alert]")?.textContent ?? ""));
+    await page.waitForFunction(() => /not a declared type/.test(document.querySelector(".settings-workspace [role=alert]")?.textContent ?? ""));
     assert.deepEqual((await typesOf()).types.map((type) => type.name), ["Person", "Project"]);
     await edit.getByRole("button", { name: "Cancel" }).click();
     await settings.getByRole("button", { name: "Edit Project" }).click();
@@ -3209,11 +3252,11 @@ async function objects(kind, url) {
     await settings.getByRole("button", { name: "Close settings" }).click();
     await settings.waitFor({ state: "detached" });
 
-    // The explorer's switch: Tags is a disabled placeholder; Objects lists Person, but its base does not exist yet.
+    // The explorer's switch includes the real tag tree. Objects lists Person,
+    // but its base does not exist yet.
     const explorer = page.getByRole("group", { name: "Explorer mode" });
     assert.deepEqual(await explorer.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
-    assert.equal(await explorer.getByRole("button", { name: "Tags" }).isDisabled(), true);
-    assert.equal(await explorer.getByRole("button", { name: "Tags" }).getAttribute("title"), "Coming later");
+    assert.equal(await explorer.getByRole("button", { name: "Tags" }).isEnabled(), true);
     await explorer.getByRole("button", { name: "Objects" }).click();
     const objectsNav = page.getByRole("navigation", { name: "Objects" });
     await objectsNav.getByRole("button", { name: "Person" }).click();
@@ -3222,7 +3265,8 @@ async function objects(kind, url) {
     await page.locator('nav[aria-label="Files"]').waitFor();
 
     // New object from the sidebar: the type's properties, the created note's bytes, and the base.
-    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "New object" });
     assert.equal(await dialog.getByLabel("Type").inputValue(), "Person");
     assert.equal(await dialog.getByLabel("active", { exact: true }).isChecked(), true, "the type's default");
@@ -3260,7 +3304,8 @@ async function objects(kind, url) {
 
     // A title that exists, or that differs only by capitals, is refused with a sentence; nothing is written.
     const before = await exportStore(page);
-    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person", exact: true }).click();
     await dialog.getByLabel("Title").fill("Ada Example");
     await dialog.getByRole("button", { name: "Create" }).click();
     await dialog.getByRole("alert").waitFor();
@@ -3273,7 +3318,7 @@ async function objects(kind, url) {
     await dialog.waitFor({ state: "detached" });
 
     // The quick switcher offers New object… and one command per type.
-    await page.getByRole("button", { name: /Go to file/ }).click();
+    await page.keyboard.press("Control+K");
     const switcher = page.getByRole("dialog", { name: "Go to file" });
     await switcher.getByRole("combobox", { name: "File name" }).fill("new");
     assert.deepEqual(await switcher.getByRole("option").locator(".switcher-name").allTextContents().then((names) => names.slice(0, 2)),
@@ -3286,7 +3331,8 @@ async function objects(kind, url) {
     // A hand-edited base is never overwritten: the object is created and the status says so.
     const edited = Buffer.from(baseText + "# my own note\n");
     await putExternal(page, "People/Person.base", edited);
-    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person", exact: true }).click();
     await dialog.getByLabel("Title").fill("Grace Example");
     await dialog.getByRole("button", { name: "Create" }).click();
     await page.locator('.note-header[data-path="People/Grace Example.md"]').waitFor({ state: "attached" });
@@ -3317,7 +3363,7 @@ async function objects(kind, url) {
     assert.equal(await bare.getByRole("group", { name: "Explorer mode" }).getByRole("button", { name: "Objects" }).count(), 1,
       "the host has object types, so the Objects segment shows even before the first type");
     await bare.getByRole("button", { name: "Settings" }).click();
-    const bareSettings = bare.getByRole("dialog", { name: "Settings" });
+    const bareSettings = bare.getByRole("region", { name: "Settings" });
     await bareSettings.getByRole("button", { name: "Objects", exact: true }).click();
     await bareSettings.getByText("No object types yet").waitFor();
     await bareSettings.getByRole("button", { name: "Add a type" }).click();
@@ -3331,7 +3377,7 @@ async function objects(kind, url) {
       version: 1, types: [{ name: "Book", icon: "file", template: "Templates/Book.md", properties: [] }],
     }, null, 2) + "\n");
     await bareSettings.getByRole("button", { name: "Close settings" }).click();
-    await bare.getByRole("button", { name: "New object", exact: true }).waitFor();
+    await bare.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).waitFor();
     assert.deepEqual(bare.errors, []);
     await fresh.close();
     report.objects.push({ requested: kind, store: page.store.kind });
@@ -3590,9 +3636,396 @@ async function rendering(kind, url) {
     assert.equal(await page.locator(".preview .u-comment").count(), 0, "no comment span is drawn");
     await unchanged();
 
+    // A folded callout keeps its nested content and can edit only its own
+    // block source, preserving the mixed line endings around it.
+    const calloutSource = "Before the callout.\n\n> [!note]- Reading notes\r\n> A **nested detail**.\r\n\nAfter the callout.\n";
+    unchanged = await renderNote(page, calloutSource);
+    const callout = page.locator(".preview [data-unit=callout]");
+    const fold = callout.locator(".glacier-callout > summary");
+    const detail = callout.locator("strong", { hasText: "nested detail" });
+    await fold.waitFor();
+    assert.equal(await detail.isVisible(), false);
+    await fold.press("Enter");
+    await detail.waitFor();
+    await unchanged();
+    await callout.getByRole("button", { name: "Edit source" }).press("Enter");
+    const draft = callout.getByRole("textbox", { name: "Block Markdown" });
+    await draft.fill((await draft.inputValue()).replace("nested detail", "new detail"));
+    await callout.getByRole("button", { name: "Done", exact: true }).click();
+    await fold.waitFor();
+    if ((await callout.locator("details.glacier-callout").getAttribute("open")) === null) await fold.press("Enter");
+    await callout.locator("strong", { hasText: "new detail" }).waitFor();
+    await waitForBytes(page, RENDER_PATH, encode(calloutSource.replace("nested detail", "new detail")));
+
     assert.deepEqual(page.errors, []);
-    report.rendering.push({ store: page.store.kind, lists: true, links: true, footnotes: true, math: true, highlight: true, comments_hidden: true });
+    report.rendering.push({ store: page.store.kind, lists: true, links: true, footnotes: true, math: true, highlight: true, comments_hidden: true, callout: true });
     await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
+async function tagExplorer(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const page = await openPage(await browser.newContext(), url, kind);
+    const fixture = {
+      "Direct.md": "---\ntags: [field, field/ice]\n---\n\n# Direct\n",
+      "Descendant.md": "Measurements #field/ice\n",
+      "Unrelated.md": "Private research #office\n",
+      ".frostflake/Private.md": "Hidden #field/hidden\n",
+    };
+    for (const [path, source] of Object.entries(fixture)) await putExternal(page, path, encode(source));
+    await page.reload();
+    const modes = page.getByRole("group", { name: "Explorer mode" });
+    await modes.getByRole("button", { name: "Tags", exact: true }).press("Enter");
+    const tags = page.getByRole("navigation", { name: "Tags", exact: true });
+    const field = tags.locator('[data-tag="field"] > details > summary');
+    await field.waitFor();
+    assert.equal(await field.locator("small").textContent(), "2");
+    const ice = tags.locator('[data-tag="field/ice"]');
+    assert.equal(await ice.isVisible(), false);
+    await field.press("Enter");
+    await ice.waitFor();
+    assert.equal(await ice.locator("small").textContent(), "2");
+    assert.equal(await tags.locator('[data-tag="field/hidden"]').count(), 0);
+    await page.reload();
+    await tags.waitFor();
+    assert.equal(await modes.getByRole("button", { name: "Tags", exact: true }).getAttribute("aria-pressed"), "true");
+    await modes.getByRole("button", { name: "Files", exact: true }).click();
+    await page.getByRole("navigation", { name: "Files", exact: true }).waitFor();
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function blockControls(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const path = "Block source fixture.md";
+    const original = "\uFEFF# Block source fixture\r\n\r\n<div><strong>Original</strong></div>\r\n\r\nA nearby note.\n\n$$\r\nx + 1\r\n$$\r\n";
+    await putExternal(page, path, encode(original));
+    await page.reload();
+    await page.getByRole("navigation", { name: "Files", exact: true })
+      .getByRole("button", { name: "Block source fixture", exact: true }).click();
+    const html = page.locator(".preview [data-unit=html]");
+    await html.waitFor();
+    await page.getByLabel("View options", { exact: true }).click();
+    await page.getByRole("button", { name: "Version history", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "Version history", exact: true });
+    await history.getByText("This vault has no retained versions for this note.").waitFor();
+    assert.equal(await history.getByRole("button", { name: "Restore as new version" }).count(), 0);
+    await history.getByRole("button", { name: "Close", exact: true }).press("Escape");
+    await history.waitFor({ state: "detached" });
+    assert.equal(await page.getByLabel("View options", { exact: true }).evaluate((control) => control === document.activeElement), true);
+    await html.getByRole("button", { name: "Edit source" }).focus();
+    await html.getByRole("button", { name: "Edit source" }).press("Enter");
+    const source = html.getByRole("textbox", { name: "Block Markdown" });
+    assert.match(await source.inputValue(), /^<div><strong>Original<\/strong><\/div>/);
+    await source.fill((await source.inputValue()).replace("Original", "Revised"));
+    await page.getByRole("tab", { name: "Block source fixture", selected: true }).focus();
+    await html.getByText("Revised", { exact: true }).waitFor();
+    const expected = original.replace("Original", "Revised");
+    assert.deepEqual((await exportStore(page))[path], encode(expected), "leaving the block edits only its source bytes");
+
+    const math = page.locator(".preview [data-unit=math_block]");
+    await math.getByRole("button", { name: "Edit source" }).focus();
+    await math.getByRole("button", { name: "Edit source" }).press("Enter");
+    const formula = math.getByRole("textbox", { name: "Block Markdown" });
+    assert.match(await formula.inputValue(), /x \+ 1/);
+    await formula.fill((await formula.inputValue()).replace("1", "3"));
+    await math.getByRole("button", { name: "Cancel" }).click();
+    await formula.waitFor({ state: "detached" });
+    assert.deepEqual((await exportStore(page))[path], encode(expected), "cancelling source leaves its bytes intact");
+
+    const paragraph = page.locator(".preview [data-unit=paragraph]").filter({ hasText: "A nearby note." });
+    await paragraph.getByLabel("Block options").press("Enter");
+    await paragraph.getByRole("button", { name: "Duplicate" }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll(".preview [data-unit=paragraph]")]
+      .filter((block) => block.querySelector("p")?.textContent === "A nearby note.").length === 2);
+    const duplicated = (await exportStore(page))[path].toString("utf8");
+    assert.equal(duplicated.replace(/(A nearby note\.\s+)A nearby note\.\s+/, "$1"), expected);
+
+    await page.getByLabel("View options", { exact: true }).click();
+    await page.getByRole("button", { name: "Full width", exact: true }).click();
+    assert.equal(await page.locator("html").getAttribute("data-line-mode"), "full");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const settings = page.getByRole("region", { name: "Settings" });
+    await settings.getByRole("button", { name: "Editor", exact: true }).click();
+    assert.equal(await settings.getByRole("group", { name: "Writing column" }).getByRole("button", { name: "Full width" }).getAttribute("aria-pressed"), "true");
+    const placement = settings.getByRole("group", { name: "Properties placement" });
+    await placement.getByRole("button", { name: "Below title" }).click();
+    await settings.getByRole("button", { name: "Close settings" }).click();
+    await page.locator(".preview").getByRole("button", { name: "Add property" }).waitFor();
+    await page.reload();
+    await page.locator("html[data-line-mode=full]").waitFor({ state: "attached" });
+    assert.equal(await page.locator("html").getAttribute("data-line-mode"), "full");
+    await page.locator(".preview").getByRole("button", { name: "Add property" }).waitFor();
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function markdownGrid(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await openPage(context, url, kind);
+    const path = "Grid fixture.md";
+    const original = "\uFEFF# Grid fixture\r\n\r\n| Qty | Total |\r\n|--:|--:|\r\n| 2 | 1 |\r\n\r\nUnchanged.\r\n";
+    await putExternal(page, path, encode(original));
+    await page.reload();
+    await openNote(page, path, "preview");
+    const opener = page.getByRole("button", { name: "Full screen", exact: true });
+    await opener.click();
+    const dialog = page.getByRole("dialog", { name: "Table", exact: true });
+    const table = dialog.getByRole("grid", { name: "Table" });
+    await table.locator('[data-grid-cell="A2"]').focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await dialog.getByLabel("Cell reference").textContent(), "B2");
+    await page.keyboard.press("F2");
+    const formula = dialog.getByRole("textbox", { name: "Formula bar" });
+    await formula.fill("=A2*3");
+    await formula.press("Enter");
+    const withFormula = original.replace("| 2 | 1 |", "| 2 | 1 %% =A2*3 %% |");
+    await waitForBytes(page, path, encode(withFormula));
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: "Recalculate", exact: true }).click();
+    const calculated = withFormula.replace("1 %%", "6 %%");
+    await waitForBytes(page, path, encode(calculated));
+    await dialog.waitFor();
+    const downloadPending = page.waitForEvent("download");
+    await dialog.getByText("Export", { exact: true }).click();
+    await dialog.getByRole("button", { name: "Export Markdown" }).click();
+    const download = await downloadPending;
+    assert.equal(download.suggestedFilename(), "table.md");
+    assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 %% =A2*3 %% |\r\n");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.locator('.preview [data-cell="1:0"]').click({ button: "right" });
+    const cellActions = page.getByRole("group", { name: "Cell actions" });
+    await cellActions.getByRole("button", { name: "Insert row below", exact: true }).click();
+    await page.locator('.preview [data-cell="2:0"]').waitFor();
+    const after = (await exportStore(page))[path].toString("utf8");
+    assert.ok(after.startsWith("\uFEFF# Grid fixture\r\n\r\n| Qty | Total |\r\n|--:|--:|"));
+    assert.ok(after.endsWith("\r\nUnchanged.\r\n"));
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function embeddedBases(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const index = "Embedded base.md";
+    const row = "Projects/One.md";
+    const base = "Projects/Records.base";
+    const note = "# Embedded base\r\n\r\n![[Projects/Records.base]]\r\n";
+    const original = "\uFEFF---\r\nstatus: active\r\n---\r\n\r\n# One\r\n\r\nDo not change this text.\r\n";
+    const definition = 'filters: \'file.inFolder("Projects") && status != null\'\nviews:\n  - type: table\n    name: Table\n    order: [file.name, status]\n  - type: list\n    name: List\n    order: [file.name, status]\n';
+    await putExternal(page, index, encode(note));
+    await putExternal(page, row, encode(original));
+    await putExternal(page, base, encode(definition));
+    await page.reload();
+    await openNote(page, index, "preview");
+    const embedded = page.locator("[data-base-embed]");
+    await embedded.getByRole("tab", { name: "List", exact: true }).click();
+    await embedded.locator(".base-list").waitFor();
+    await embedded.getByRole("tab", { name: "Table", exact: true }).click();
+    const filter = embedded.getByRole("button", { name: "Filter displayed rows", exact: true });
+    await filter.click();
+    const query = embedded.getByRole("textbox", { name: "Filter displayed rows", exact: true });
+    await query.fill("No matching row");
+    await embedded.getByText("No notes match this view.", { exact: true }).waitFor();
+    await query.press("Escape");
+    assert.equal(await filter.evaluate((button) => button === document.activeElement), true);
+    const cell = embedded.getByLabel("Edit status of Projects/One.md");
+    await cell.press("Enter");
+    const field = embedded.getByRole("textbox").first();
+    await field.fill("finished");
+    await field.press("Enter");
+    await embedded.getByText("finished", { exact: true }).waitFor();
+    const stored = await exportStore(page);
+    assert.deepEqual(stored[row], encode(original.replace("status: active", "status: finished")));
+    assert.deepEqual(stored[index], encode(note));
+    assert.deepEqual(stored[base], encode(definition));
+    assert.equal(await embedded.evaluate((element) => getComputedStyle(element).borderLeftWidth), "0px");
+    await embedded.getByRole("button", { name: "Open Projects/Records.base" }).click();
+    await page.getByRole("tab", { name: "Records", selected: true }).waitFor();
+    await page.locator(".doc-inner > .base-view").waitFor();
+    const [viewport, view] = await page.evaluate(() => [
+      document.querySelector(".doc-scroll").clientWidth,
+      document.querySelector(".doc-inner .base-view").clientWidth,
+    ]);
+    assert.ok(view >= viewport - 20, "the Base stays almost the full width of the document");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function graphWorkspace(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const prose = "Glacier studies crystal formation through repeated temperature and pressure measurements.";
+    await putExternal(page, "Glacier.md", encode(`# Glacier\n\n${prose}\n\n[[Ice]] and [[Unmade note]].\n`));
+    await putExternal(page, "Ice.md", encode(`# Ice\n\n${prose}\n`));
+    await page.reload();
+    await openNote(page, "Glacier.md", "preview");
+    const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
+    await navigation.getByRole("button", { name: "Graph", exact: true }).click();
+    const graph = page.locator("section.glacier-graph");
+    const map = graph.locator("svg.graph");
+    await graph.getByRole("button", { name: "This note", pressed: true }).waitFor();
+    await map.locator(".graph-node.ghost").waitFor();
+    await map.locator(".graph-similar line").first().waitFor({ state: "attached" });
+    const opacity = Number(await map.locator(".graph-similar line").first().getAttribute("opacity"));
+    assert.ok(opacity > 0 && opacity <= 0.7);
+    assert.equal(await map.locator(".graph-edges line").count(), 2);
+    const initial = await map.getAttribute("viewBox");
+    await graph.getByRole("button", { name: "Zoom in" }).click();
+    assert.notEqual(await map.getAttribute("viewBox"), initial);
+    await graph.getByRole("button", { name: "Fit graph" }).click();
+    assert.equal(await map.getAttribute("viewBox"), initial);
+    await graph.getByLabel("Graph options", { exact: true }).press("Enter");
+    await graph.getByRole("checkbox", { name: "Show ghost nodes" }).uncheck();
+    await map.locator(".graph-node.ghost").waitFor({ state: "detached" });
+    assert.equal(await map.locator(".graph-edges line").count(), 1);
+    await graph.getByRole("checkbox", { name: "Show similar notes" }).uncheck();
+    assert.equal(await map.locator(".graph-similar line").count(), 0);
+    await map.getByRole("button", { name: "Open Ice", exact: true }).click();
+    const beside = page.getByRole("region", { name: "Open beside" });
+    await beside.getByRole("heading", { name: "Ice", level: 3 }).waitFor();
+    await beside.getByRole("button", { name: "Close second editor", exact: true }).click();
+    await graph.getByText("Graph relationships", { exact: true }).press("Enter");
+    await graph.locator(".graph-relationships").getByRole("button", { name: "Ice", exact: true }).press("Enter");
+    await page.getByRole("region", { name: "Open beside" }).getByRole("heading", { name: "Ice", level: 3 }).waitFor();
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function tasksWorkspace(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const path = "Task workspace fixture.md";
+    const source = "\uFEFF# Checklist\r\n\r\n- [ ] Included task #todo\r\n- [ ] Ordinary checkbox\r\n- [ ] Default tag task #task\r\n- [x] Completed task #todo\r\n";
+    await putExternal(page, path, encode(source));
+    await page.reload();
+    const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
+    async function taskFilter(filter, workspace = false) {
+      await navigation.getByRole("button", { name: "Settings", exact: true }).click();
+      const settings = page.getByRole("region", { name: "Settings" });
+      await settings.getByRole("button", { name: "Tasks", exact: true }).click();
+      if (workspace) {
+        await settings.getByLabel("Default task view", { exact: true }).selectOption("board");
+        await settings.getByLabel("Show completed tasks in List", { exact: true }).check();
+        await settings.getByLabel("Matrix urgency in days", { exact: true }).selectOption("7");
+      }
+      await settings.getByRole("textbox", { name: "Task tag", exact: true }).fill(filter);
+      await settings.getByRole("button", { name: "Save task filter", exact: true }).click();
+      await settings.getByText("Task filter saved.").waitFor();
+      await settings.getByRole("button", { name: "Close settings" }).click();
+    }
+    await taskFilter("#todo");
+    await navigation.getByRole("button", { name: "Tasks", exact: false }).click();
+    const tasks = page.locator("section.tasks-view");
+    await tasks.getByText("Included task", { exact: true }).waitFor();
+    assert.equal(await tasks.getByText("Ordinary checkbox", { exact: true }).count(), 0);
+    assert.equal(await tasks.getByText("Default tag task", { exact: true }).count(), 0);
+    assert.equal(await tasks.getByText("Completed task", { exact: true }).count(), 0);
+    await tasks.getByRole("button", { name: "Details for Included task", exact: true }).click();
+    const detail = page.getByRole("group", { name: "Task details" });
+    await detail.getByText("Edit task fields", { exact: true }).click();
+    const due = detail.getByLabel("Due", { exact: true });
+    await due.fill("2026-12-24");
+    await detail.getByLabel("Scheduled", { exact: true }).focus();
+    const expected = source.replace("Included task #todo", "Included task #todo [due:: 2026-12-24]");
+    await waitForBytes(page, path, encode(expected));
+    await tasks.getByRole("button", { name: "Add task", exact: true }).click();
+    const add = tasks.getByRole("form", { name: "Add task", exact: true });
+    await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Wire the review");
+    await add.getByRole("button", { name: "Add task", exact: true }).click();
+    await tasks.getByText("Wire the review", { exact: true }).waitFor();
+    const stored = await exportStore(page);
+    const daily = Object.keys(stored).find((file) => /^Daily\/\d{4}-\d{2}-\d{2}\.md$/.test(file));
+    assert.ok(daily, "the task was saved to today's daily note");
+    assert.equal(stored[daily].toString().match(/- \[ \] Wire the review #todo/g)?.length, 1);
+    assert.deepEqual(stored[path], encode(expected));
+    await taskFilter("", true);
+    await tasks.getByText("Ordinary checkbox", { exact: true }).waitFor();
+    assert.equal(await tasks.getByRole("button", { name: "Board", exact: true }).getAttribute("aria-pressed"), "true");
+    await tasks.locator(".tboard").waitFor();
+    await tasks.getByRole("button", { name: "List", exact: true }).click();
+    await tasks.getByRole("region", { name: "Done", exact: true }).getByText("Completed task #todo", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pkm-settings")).tasksUrgencyDays), 7);
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.reload();
+    await page.getByRole("navigation", { name: "Main", exact: true }).getByRole("button", { name: "Tasks" }).click();
+    await tasks.locator(".tlist").first().waitFor();
+    await tasks.getByText("Completed task #todo", { exact: true }).waitFor();
+    assert.equal(await tasks.getByRole("button", { name: /^(Board|Matrix)$/ }).count(), 0);
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function commentWorkspace(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const path = "Comment workspace.md";
+    const source = "\uFEFF# A comment\r\n\r\nSecond and third word of this sentence.\r\n";
+    await putExternal(page, path, encode(source));
+    await page.reload();
+    await openNote(page, path, "preview");
+    const paragraph = page.locator(".doc .preview .unit[data-unit=paragraph] p").first();
+    await paragraph.click();
+    await paragraph.evaluate((paragraph) => {
+      const text = paragraph.firstChild;
+      const start = text.textContent.indexOf("third word");
+      const range = document.createRange();
+      range.setStart(text, start);
+      range.setEnd(text, start + "third word".length);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await page.waitForFunction(() => getSelection()?.toString() === "third word");
+    await page.getByRole("button", { name: "Comment on selection", exact: true }).click();
+    const comments = page.getByRole("region", { name: "Comments", exact: true });
+    await comments.getByRole("textbox", { name: "New comment", exact: true }).fill("Check this");
+    await comments.getByRole("button", { name: "Add comment", exact: true }).click();
+    const added = source.replace("third word", "%%>%%third word%%Check this%%");
+    await waitForBytes(page, path, encode(added));
+    await comments.getByRole("button", { name: "Check this", exact: true }).waitFor();
+    await page.locator(".comment-range", { hasText: "third word" }).waitFor();
+    assert.equal(await paragraph.textContent(), "Second and third word of this sentence.");
+    await comments.getByLabel("Comment options").press("Enter");
+    await comments.getByRole("button", { name: "Edit comment", exact: true }).click();
+    await comments.getByRole("textbox", { name: "Edit comment", exact: true }).fill("Verified");
+    await comments.getByRole("button", { name: "Save", exact: true }).click();
+    await waitForBytes(page, path, encode(added.replace("Check this", "Verified")));
+    await comments.getByRole("button", { name: "Verified", exact: true }).waitFor();
+    await comments.getByLabel("Comment options").press("Enter");
+    await comments.getByRole("button", { name: "Delete comment", exact: true }).click();
+    await waitForBytes(page, path, encode(source));
+    await comments.getByText("No comments yet.", { exact: true }).waitFor();
+    assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
   }
@@ -3604,7 +4037,18 @@ try {
   // WEB_SPIKE_ONLY=objects runs just that scenario (a development shortcut; CI runs all).
   const only = process.env.WEB_SPIKE_ONLY;
   for (const kind of ["opfs", "indexeddb"]) {
+    if (only === "pending") {
+      const browser = await browserType.launch();
+      try {
+        const page = await openPage(await browser.newContext(), url, kind);
+        await pendingStructureLoss(page);
+      } finally {
+        await browser.close();
+      }
+      continue;
+    }
     if (only === "objects") { await objects(kind, url); continue; }
+    if (only === "tag-explorer") { await tagExplorer(kind, url); continue; }
     if (only === "seeded") { await seeded(kind, url); continue; }
     if (only === "createimport") { await createImport(kind, url); continue; }
     if (only === "tasksquery") { await tasksQuery(kind, url); continue; }
@@ -3612,6 +4056,12 @@ try {
     if (only === "render") { await renderOnly(kind, url, workspace); continue; }
     if (only === "comments") { await commentsHost(kind, url); continue; }
     if (only === "rename-delete") { await renameDelete(kind, url); continue; }
+    if (only === "block-controls") { await blockControls(kind, url); continue; }
+    if (only === "markdown-grid") { await markdownGrid(kind, url); continue; }
+    if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
+    if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
+    if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
+    if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
@@ -3619,9 +4069,16 @@ try {
     await taskSettings(kind, url);
     await commentsHost(kind, url);
     await objects(kind, url);
+    await tagExplorer(kind, url);
     await createImport(kind, url);
     await tasksQuery(kind, url);
     await rendering(kind, url);
+    await blockControls(kind, url);
+    await markdownGrid(kind, url);
+    await embeddedBases(kind, url);
+    await graphWorkspace(kind, url);
+    await tasksWorkspace(kind, url);
+    await commentWorkspace(kind, url);
     await renameDelete(kind, url);
   }
   const browser = await browserType.launch();

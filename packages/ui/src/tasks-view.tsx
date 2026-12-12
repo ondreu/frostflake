@@ -1,9 +1,12 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { errorMessage, type NoteHost, type VaultTask } from "./host";
+import { errorMessage, type NoteHost, type TaskEdit, type TasksQueryResult, type VaultTask } from "./host";
 import { Icon } from "./icons";
+import { useIsMobile } from "./mobile";
+import { t } from "./i18n";
+import { useSettings } from "./settings";
 import {
   FILTER_CHIPS, GLOBAL_FILTER, boardColumns, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
-  listGroups, localDate, matrixQuadrants, openCount, setTaskStatus, taskKey, toggledStatus,
+  editTask, listGroups, localDate, matrixQuadrants, openCount, taskKey, toggledStatus,
   type FilterChip,
 } from "./tasks-model";
 
@@ -15,9 +18,9 @@ import {
 export type TaskMode = "list" | "board" | "matrix";
 
 const MODES: { id: TaskMode; label: string; icon: "list" | "board" | "matrix" }[] = [
-  { id: "list", label: "List", icon: "list" },
-  { id: "board", label: "Board", icon: "board" },
-  { id: "matrix", label: "Matrix", icon: "matrix" },
+  { id: "list", label: t("tasks.viewList", "List"), icon: "list" },
+  { id: "board", label: t("tasks.viewBoard", "Board"), icon: "board" },
+  { id: "matrix", label: t("tasks.viewMatrix", "Matrix"), icon: "matrix" },
 ];
 
 const STATUSES: { id: string; label: string }[] = [
@@ -47,10 +50,12 @@ export type TasksState = {
   /** The task being saved, by key. */
   pending: string | null;
   selected: VaultTask | null;
+  filter: string;
   select: (task: VaultTask | null) => void;
   reload: () => Promise<void>;
   /** Sets one task's status (a conflict reloads the list and says so). */
   setStatus: (task: VaultTask, status: string) => Promise<void>;
+  setField: (task: VaultTask, edit: Extract<TaskEdit, { kind: "field" }>) => Promise<void>;
 };
 
 /**
@@ -66,6 +71,7 @@ export function useTasks(host: NoteHost, refresh: number, onSaved?: (path: strin
   const [today, setToday] = useState(() => localDate(new Date()));
   const [pending, setPending] = useState<string | null>(null);
   const [chosen, setChosen] = useState<VaultTask | null>(null);
+  const [filter, setFilter] = useState(GLOBAL_FILTER);
   const latest = useRef(0);
   const saved = useRef(onSaved);
   saved.current = onSaved;
@@ -74,9 +80,11 @@ export function useTasks(host: NoteHost, refresh: number, onSaved?: (path: strin
     if (!host.listTasks) return;
     const run = ++latest.current;
     try {
-      const next = await host.listTasks({ globalFilter: GLOBAL_FILTER });
+      const currentFilter = await host.taskFilter?.() ?? GLOBAL_FILTER;
+      const next = await host.listTasks({ globalFilter: currentFilter || null });
       if (run !== latest.current) return;
       setTasks(next);
+      setFilter(currentFilter);
       setToday(localDate(new Date()));
       setError("");
     } catch (problem) {
@@ -92,11 +100,11 @@ export function useTasks(host: NoteHost, refresh: number, onSaved?: (path: strin
     return tasks.find((task) => taskKey(task) === taskKey(chosen) && task.text === chosen.text) ?? findTask(tasks, chosen);
   }, [chosen, tasks]);
 
-  const setStatus = useCallback(async (task: VaultTask, status: string) => {
+  const applyEdit = useCallback(async (task: VaultTask, edit: TaskEdit) => {
     setPending(taskKey(task));
     setNotice("");
     try {
-      const outcome = await setTaskStatus(host, task, status, localDate(new Date()));
+      const outcome = await editTask(host, task, edit);
       if (outcome === "conflict") {
         setNotice("The note changed since the list was loaded, so nothing was saved. The list is up to date again; try once more.");
       } else if (outcome === "saved") {
@@ -110,12 +118,69 @@ export function useTasks(host: NoteHost, refresh: number, onSaved?: (path: strin
     }
   }, [host, reload]);
 
-  return { enabled, tasks, error, notice, today, pending, selected, select: setChosen, reload, setStatus };
+  return { enabled, tasks, error, notice, today, pending, selected, filter, select: setChosen, reload,
+    setStatus: (task, status) => applyEdit(task, { kind: "status", status, today: localDate(new Date()) }),
+    setField: applyEdit };
+}
+
+export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHost; canWrite: boolean; onSaved: () => void }) {
+  const { settings, update } = useSettings();
+  const phone = useIsMobile();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!host.taskFilter) return;
+    let active = true;
+    void host.taskFilter().then((filter) => { if (active) setDraft(filter); }, (error) => { if (active) setStatus(errorMessage(error)); });
+    return () => { active = false; };
+  }, [host]);
+  return <form className="settings-task-filter" onSubmit={(event) => {
+    event.preventDefault();
+    if (!canWrite || draft === null || busy) return;
+    const filter = draft.trim();
+    setBusy(true);
+    setStatus("");
+    void host.writeConfig(".frostflake/tasks.json", JSON.stringify({ filter }, null, 2) + "\n").then(() => {
+      setDraft(filter);
+      setStatus(t("tasks.filterSaved", "Task filter saved."));
+      onSaved();
+    }, (error) => setStatus(errorMessage(error))).finally(() => setBusy(false));
+  }}>
+    <label>{t("tasks.globalFilter", "Task tag")}
+      <input value={draft ?? ""} readOnly={!canWrite || draft === null || busy} onChange={(event) => setDraft(event.currentTarget.value)} />
+    </label>
+    <p className="instruction">{t("tasks.globalFilterHint", "Leave this empty to include every checkbox.")}</p>
+    {!host.queryTasks && <p className="planned-feature">{t("tasks.queriesPlanned", "Rendered task queries · Planned")}</p>}
+    {canWrite && <button type="submit" className="secondary" disabled={draft === null || busy}>{t("tasks.saveFilter", "Save task filter")}</button>}
+    {status && <p role="status">{status}</p>}
+    <fieldset className="task-workspace-settings">
+      <legend>{t("tasks.workspacePreferences", "Workspace")}</legend>
+      {!phone && <label>{t("tasks.defaultView", "Default task view")}
+        <select aria-label={t("tasks.defaultView", "Default task view")} value={settings.tasksView} onChange={(event) => {
+          const mode = MODES.find(({ id }) => id === event.currentTarget.value);
+          if (mode) update({ tasksView: mode.id });
+        }}>
+          {MODES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>}
+      <label className="task-completed-setting"><input type="checkbox" checked={settings.tasksCompletedInList}
+        onChange={(event) => update({ tasksCompletedInList: event.currentTarget.checked })} />
+        {t("tasks.showCompletedInList", "Show completed tasks in List")}
+      </label>
+      {!phone && <label>{t("tasks.urgentWithin", "Matrix urgency in days")}
+        <select aria-label={t("tasks.urgentWithin", "Matrix urgency in days")} value={settings.tasksUrgencyDays}
+          onChange={(event) => update({ tasksUrgencyDays: Number(event.currentTarget.value) })}>
+          {[0, 1, 2, 3, 7, 14, 30].map((days) => <option key={days} value={days}>{days}</option>)}
+        </select>
+      </label>}
+    </fieldset>
+  </form>;
 }
 
 /** The status mark: a box, half-filled while in progress, ticked when done, struck when cancelled. */
 function Check({ task, canWrite, busy, onToggle }: {
-  task: VaultTask; canWrite: boolean; busy: boolean; onToggle: () => void;
+  task: VaultTask; canWrite: boolean; busy?: boolean; onToggle?: () => void;
 }) {
   const kind = isDone(task) ? "done" : isCancelled(task) ? "cancelled" : task.status === "in_progress" ? "progress" : "open";
   const label = { done: "Done", cancelled: "Cancelled", progress: "In progress", open: "Open" }[kind];
@@ -125,7 +190,7 @@ function Check({ task, canWrite, busy, onToggle }: {
   return (
     <button type="button" className={`tcheck ${kind}`} role="checkbox" aria-checked={kind === "done"}
       aria-label={`${task.text}: ${label}`} disabled={busy}
-      onClick={(event) => { event.stopPropagation(); onToggle(); }} />
+      onClick={(event) => { event.stopPropagation(); onToggle?.(); }} />
   );
 }
 
@@ -149,6 +214,66 @@ function DueChip({ task, today }: { task: VaultTask; today: string }) {
   return <span className={late ? "tdue late" : "tdue"} title={task.due}>{dateLabel(task.due, today)}</span>;
 }
 
+export function TaskQueryBlock({ host, source, refresh, open }: {
+  host: NoteHost;
+  source: string;
+  refresh?: number;
+  open: (task: VaultTask) => void;
+}) {
+  const [result, setResult] = useState<TasksQueryResult | null>(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!host.queryTasks) return;
+    let active = true;
+    setResult(null);
+    setError("");
+    void host.queryTasks(source).then(
+      (value) => { if (active) setResult(value); },
+      (failure) => { if (active) setError(errorMessage(failure)); },
+    );
+    return () => { active = false; };
+  }, [host, source, refresh, retry]);
+
+  const label = t("tasks.query", "Task query");
+  if (!host.queryTasks) return <p className="planned-feature">{t("tasks.queriesPlanned", "Rendered task queries · Planned")}</p>;
+  const visible = (field: string) => result?.show?.includes(field) || !result?.hide?.includes(field);
+  const groups = result?.groups ?? (result ? [{ key: "", tasks: result.tasks }] : []);
+  function metadata(task: VaultTask) {
+    return [
+      { field: "due date", value: task.due, label: t("tasks.field.due", "Due") },
+      { field: "scheduled date", value: task.scheduled, label: t("tasks.field.scheduled", "Scheduled") },
+      { field: "start date", value: task.start, label: t("tasks.field.start", "Start") },
+      { field: "created date", value: task.created, label: t("tasks.field.created", "Created") },
+      { field: "done date", value: task.completion, label: t("tasks.field.completed", "Completed") },
+      { field: "priority", value: task.priority && PRIORITY_LABEL[task.priority], label: t("tasks.field.priority", "Priority") },
+      { field: "recurrence rule", value: task.repeat, label: t("tasks.field.repeat", "Repeat") },
+      { field: "tags", value: task.tags.join(" "), label: t("tasks.field.tags", "Tags") },
+    ].filter(({ field, value }) => value && visible(field));
+  }
+  return <section className="task-query" aria-label={label} aria-busy={!result && !error}>
+    <header>
+      <h3>{label}</h3>
+      <button type="button" className="icobtn" aria-label={t("tasks.refreshQuery", "Refresh task query")}
+        onClick={() => setRetry((current) => current + 1)}><Icon name="refresh" /></button>
+    </header>
+    {error ? <p role="alert">{error}</p> : !result ? <p role="status">{t("tasks.queryLoading", "Loading tasks…")}</p>
+      : result.tasks.length === 0 && <p>{t("tasks.queryEmpty", "No tasks match this query.")}</p>}
+    {groups.map(({ key, tasks }) => <div key={key}>
+      {result?.groups && visible("group headings") && <h4>{key || t("tasks.queryNoGroup", "Unspecified")}</h4>}
+      <ul className="tlist">
+        {tasks.map((task) => <li className="task-query-row" key={taskKey(task)}>
+          <Check task={task} canWrite={false} />
+          <button type="button" className="ttl" onClick={() => open(task)}>{task.text}</button>
+          {metadata(task).map(({ field, label: name, value }) => <span className="tprio" key={field}>{name} {value}</span>)}
+          {visible("backlink") && <span className="tsrc">{noteName(task.path)}</span>}
+        </li>)}
+      </ul>
+    </div>)}
+    {!!result?.tasks.length && visible("task count") && <small>{t("tasks.queryCount", "Tasks: {count}", { count: result.tasks.length })}</small>}
+  </section>;
+}
+
 function Row({ task, today, canWrite, selected, busy, onSelect, onToggle, onOpen }: {
   task: VaultTask; today: string; canWrite: boolean; selected: boolean; busy: boolean;
   onSelect: () => void; onToggle: () => void; onOpen: () => void;
@@ -162,6 +287,9 @@ function Row({ task, today, canWrite, selected, busy, onSelect, onToggle, onOpen
       <Chips task={task} />
       <DueChip task={task} today={today} />
       <span className="tsrc">{noteName(task.path)}</span>
+      <button type="button" className="icobtn task-row-details"
+        aria-label={t("tasks.detailsFor", "Details for {task}", { task: task.text })}
+        aria-pressed={selected} onClick={(event) => { event.stopPropagation(); onSelect(); }}><Icon name="dots" /></button>
     </li>
   );
 }
@@ -200,16 +328,21 @@ type BoardProps = {
   onToggle: (task: VaultTask) => void;
   /** Opens the note at the task's line. */
   onOpen: (task: VaultTask) => void;
-  initialMode?: TaskMode;
-  initialChip?: FilterChip;
+  filter?: string;
+  actions?: React.ReactNode;
+  toolPanel?: React.ReactNode;
 };
 
 /** The view itself: head, filters, and List, Board, or Matrix. Presentational: it holds only which of them is shown. */
 export function TasksBoard({
-  tasks, today, canWrite, selected, pending, onSelect, onToggle, onOpen, initialMode = "list", initialChip = "open",
+  tasks, today, canWrite, selected, pending, onSelect, onToggle, onOpen,
+  filter = GLOBAL_FILTER, actions, toolPanel,
 }: BoardProps) {
-  const [mode, setMode] = useState<TaskMode>(initialMode);
-  const [chip, setChip] = useState<FilterChip>(initialChip);
+  const phone = useIsMobile();
+  const { settings } = useSettings();
+  const [desktopMode, setMode] = useState<TaskMode>(settings.tasksView);
+  const mode = phone ? "list" : desktopMode;
+  const [chip, setChip] = useState<FilterChip>("open");
   const [showCancelled, setShowCancelled] = useState(false);
   const open = openCount(tasks);
   const doneThisWeek = tasks.filter((task) => isDone(task) && task.completion
@@ -221,10 +354,10 @@ export function TasksBoard({
   );
 
   return (
-    <section className="tasks-view" aria-label="Tasks">
+    <section className="tasks-view" aria-label={t("tasks.title", "Tasks")}>
       <header className="tasks-top">
         <div className="tasks-head">
-          <h2>Tasks</h2>
+          <h2>{t("tasks.title", "Tasks")}</h2>
           <span className="tsub">{open} open{doneThisWeek ? ` · ${doneThisWeek} done this week` : ""}</span>
           <span className="grow" />
           {mode === "board" && (
@@ -233,13 +366,14 @@ export function TasksBoard({
               Show cancelled
             </label>
           )}
-          <div className="seg" role="group" aria-label="Tasks view">
+          {!phone && <div className="seg" role="group" aria-label="Tasks view">
             {MODES.map((entry) => (
               <button key={entry.id} type="button" aria-pressed={mode === entry.id} onClick={() => setMode(entry.id)}>
                 <Icon name={entry.icon} />{entry.label}
               </button>
             ))}
-          </div>
+          </div>}
+          {actions}
         </div>
         {mode === "list" && (
           <div className="tfilter-row" role="group" aria-label="Task filter">
@@ -250,17 +384,19 @@ export function TasksBoard({
           </div>
         )}
       </header>
+      {toolPanel}
 
       {tasks.length === 0 && (
         <div className="tasks-empty">
-          <p><b>No tasks yet.</b></p>
-          <p>A task is a checkbox line that carries the tag <code>{GLOBAL_FILTER}</code>, for example
-            {" "}<code>- [ ] Call the plumber {GLOBAL_FILTER} [due:: 2026-12-12]</code>.</p>
+          <p><b>{t("tasks.empty", "No tasks yet.")}</b></p>
+          <p>{filter ? t("tasks.emptyFilter", "Use {tag} on a checkbox line to add it to Tasks.", { tag: filter })
+            : t("tasks.emptyAll", "Checkboxes in your notes appear here.")}</p>
         </div>
       )}
 
       {tasks.length > 0 && mode === "list" && (() => {
         const groups = listGroups(tasks, chip, today);
+        if (chip === "open" && settings.tasksCompletedInList) groups.push(...listGroups(tasks, "done", today));
         if (!groups.length) return <p className="tasks-empty">{EMPTY[chip]}</p>;
         return (
           <div className="tasks-body">
@@ -299,7 +435,7 @@ export function TasksBoard({
       {tasks.length > 0 && mode === "matrix" && (
         <div className="tasks-body">
           <div className="tmatrix">
-            {matrixQuadrants(tasks, today).map((quadrant) => (
+            {matrixQuadrants(tasks, today, settings.tasksUrgencyDays).map((quadrant) => (
               <section key={quadrant.key} className={`tquad ${quadrant.key}`} aria-label={quadrant.title}>
                 <header><b>{quadrant.title}</b><span>{quadrant.hint}</span><span className="n">{quadrant.tasks.length}</span></header>
                 {quadrant.tasks.map(card)}
@@ -314,31 +450,74 @@ export function TasksBoard({
 }
 
 /** The Tasks view of the document panel, over the editor's task state. */
-export function TasksView({ state, canWrite, onOpen }: {
+export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   state: TasksState;
+  host: NoteHost;
   canWrite: boolean;
   /** Opens a note, at the byte where the task starts. */
   onOpen: (task: VaultTask) => void;
+  onCreated: () => void;
 }) {
   const { tasks, error, notice } = state;
+  const { settings } = useSettings();
+  const phone = useIsMobile();
+  const [creating, setCreating] = useState(false);
+  const [title, setTitle] = useState("");
+  const [creationStatus, setCreationStatus] = useState("");
+  const [saving, setSaving] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  function closeCreate() {
+    setCreating(false);
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
+  const createPanel = creating && host.addTask && <form className="task-create" aria-label={t("tasks.new", "Add task")} onKeyDown={(event) => {
+    if (event.key === "Escape" && !saving) { event.preventDefault(); closeCreate(); }
+  }} onSubmit={(event) => {
+    event.preventDefault();
+    if (!canWrite || !host.addTask || !title.trim() || saving) return;
+    setSaving(true);
+    setCreationStatus("");
+    void host.addTask(title.trim()).then(() => {
+      setTitle("");
+      closeCreate();
+      setCreationStatus(t("tasks.added", "Task added to today’s daily note."));
+      onCreated();
+      void state.reload();
+    }, (problem) => setCreationStatus(errorMessage(problem))).finally(() => setSaving(false));
+  }}>
+    <label>{t("tasks.newText", "Task text")}<input autoFocus value={title} required disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
+    <div className="actions">
+      <button type="submit" disabled={!title.trim() || saving}>{t("tasks.new", "Add task")}</button>
+      <button type="button" className="secondary" disabled={saving} onClick={closeCreate}>{t("common.cancel", "Cancel")}</button>
+    </div>
+  </form>;
   return (
     <div className="tasks-host">
       {error && <p className="banner" role="alert">{error}</p>}
       {notice && <p className="banner" role="status">{notice}</p>}
+      {creationStatus && <p className="banner" role="status">{creationStatus}</p>}
       {!tasks && !error && <p className="instruction">Loading tasks…</p>}
       {tasks && (
-        <TasksBoard tasks={tasks} today={state.today} canWrite={canWrite} selected={state.selected} pending={state.pending}
+        <TasksBoard key={settings.tasksView} tasks={tasks} today={state.today} canWrite={canWrite} selected={state.selected} pending={state.pending} filter={state.filter}
+          toolPanel={createPanel}
+          actions={canWrite && (host.addTask ? <button ref={trigger} type="button" className="secondary" aria-expanded={creating}
+            onClick={() => { setCreating(!creating); setCreationStatus(""); }}><Icon name="plus" />{t("tasks.new", "Add task")}</button>
+            : <button type="button" className="secondary" disabled>{t("tasks.newPlanned", "Add task · Planned")}</button>)}
           onSelect={state.select} onOpen={onOpen}
           onToggle={(task) => void state.setStatus(task, toggledStatus(task))} />
       )}
+      {phone && state.selected && <TaskDetails task={state.selected} today={state.today} canWrite={canWrite}
+        busy={state.pending !== null} onStatus={(status) => void state.setStatus(state.selected!, status)}
+        onField={(edit) => void state.setField(state.selected!, edit)} onOpen={() => onOpen(state.selected!)} />}
     </div>
   );
 }
 
 /** The context panel's details of the selected task. */
-export function TaskDetails({ task, today, canWrite, busy, onStatus, onOpen }: {
+export function TaskDetails({ task, today, canWrite, busy, onStatus, onOpen, onField }: {
   task: VaultTask; today: string; canWrite: boolean; busy: boolean;
   onStatus: (status: string) => void; onOpen: () => void;
+  onField?: (edit: Extract<TaskEdit, { kind: "field" }>) => void;
 }) {
   const known = STATUSES.some((status) => status.id === task.status);
   const fields: [string, string | undefined][] = [
@@ -369,6 +548,36 @@ export function TaskDetails({ task, today, canWrite, busy, onStatus, onOpen }: {
           </div>
         )}
         {canWrite && !known && <p className="ctx-hint">Custom status “{task.status}”.</p>}
+        {canWrite && onField && <details className="task-field-editor">
+          <summary>{t("tasks.editFields", "Edit task fields")}</summary>
+          <div className="task-fields" key={task.revision + ":" + task.start_byte}>
+            {([
+              ["due", t("tasks.due", "Due")],
+              ["scheduled", t("tasks.scheduled", "Scheduled")],
+              ["start", t("tasks.start", "Start")],
+            ] as const).map(([field, label]) => <label key={field}>{label}
+              <input aria-label={label} type="date" disabled={busy} defaultValue={task[field] ?? ""}
+                onBlur={(event) => {
+                  const value = event.currentTarget.value || null;
+                  if (value !== (task[field] ?? null)) onField({ kind: "field", field, value });
+                }} />
+            </label>)}
+            <label>{t("tasks.priority", "Priority")}
+              <select aria-label={t("tasks.priority", "Priority")} disabled={busy} value={task.priority ?? ""}
+                onChange={(event) => onField({ kind: "field", field: "priority", value: event.currentTarget.value || null })}>
+                <option value="">{t("tasks.noPriority", "No priority")}</option>
+                {Object.entries(PRIORITY_LABEL).map(([value, name]) => <option value={value} key={value}>{name}</option>)}
+              </select>
+            </label>
+            <label>{t("tasks.repeat", "Repeat")}
+              <input aria-label={t("tasks.repeat", "Repeat")} disabled={busy} defaultValue={task.repeat ?? ""}
+                onBlur={(event) => {
+                  const value = event.currentTarget.value.trim() || null;
+                  if (value !== (task.repeat ?? null)) onField({ kind: "field", field: "repeat", value });
+                }} />
+            </label>
+          </div>
+        </details>}
         <dl>
           <dt>Source</dt><dd>{noteName(task.path)}</dd>
           <dt>Line</dt><dd className="mono">{task.line}</dd>

@@ -233,6 +233,37 @@ fn edit_and_remove_comment_text() {
 }
 
 #[test]
+fn remove_comment_refuses_forged_anchor_and_marker_offsets() {
+    let source = "Second and %%>%%third word%%this is comment%% of this sentence.\n";
+    let comment = one(source);
+    // A forged anchor past the end of the note (host JSON can carry any
+    // offsets) must be refused, not sliced.
+    let mut forged = comment.clone();
+    forged.anchor = Some(source.len() + 100..source.len() + 200);
+    assert_eq!(
+        remove_comment(source, &forged),
+        Err(pkm_core::comments::CommentError::InvalidRange)
+    );
+    // An anchor that splits a character is refused too.
+    let uni = "café %%>%%mot%%note%% fin\n";
+    let uni_comment = one(uni);
+    let split = uni.find('é').unwrap();
+    let mut forged = uni_comment.clone();
+    forged.anchor = Some(split + 1..split + 2);
+    assert_eq!(
+        remove_comment(uni, &forged),
+        Err(pkm_core::comments::CommentError::InvalidRange)
+    );
+    // A marker past the comment (inverted removal range) is refused.
+    let mut forged = comment.clone();
+    forged.marker = Some(source.len()..source.len() + 1);
+    assert_eq!(
+        remove_comment(source, &forged),
+        Err(pkm_core::comments::CommentError::InvalidRange)
+    );
+}
+
+#[test]
 fn anchored_words_split_on_punctuation() {
     let source = "Wait, really?yes%%second%% no\u{2026}done%%third%% end\n";
     let found = comments(source);

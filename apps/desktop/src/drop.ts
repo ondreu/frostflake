@@ -7,8 +7,8 @@ import type { ImportedAttachment } from "../../../packages/ui/src/host";
  * not file bytes, so the native side reads them (`import_paths`). What is
  * under the drop point decides the target, exactly as a board drop does on
  * the web: over a note row, that row's folder; over the explorer, that
- * folder; anywhere else, the open note (its embed is inserted by the
- * editor's `pkm-file-drop` handling in the shared UI). Drops over the
+ * folder; over a note editor, that editor imports the paths and inserts
+ * their embeds. Drops over the
  * explorer are imported here and reported through `pkm-files-imported` so
  * the tree refreshes.
  */
@@ -23,7 +23,7 @@ export function listenForFileDrop(onImported?: (path: string) => void): () => vo
     // Over the note editor: let the editor import and insert the embed.
     const inEditor = target?.closest(".preview");
     if (inEditor) {
-      window.dispatchEvent(new CustomEvent("pkm-import-paths", { detail: { paths, x, y } }));
+      window.dispatchEvent(new CustomEvent("pkm-import-paths", { detail: { paths, x, y, preview: inEditor } }));
       return;
     }
     const row = target?.closest<HTMLElement>("[data-drop-folder], button.tree-row[title]");

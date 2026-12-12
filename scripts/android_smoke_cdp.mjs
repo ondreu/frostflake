@@ -92,7 +92,7 @@ async function waitFor(expression, label, timeoutMs = 30000) {
 
 const clickByText = (text) => `(() => {
   const button = [...document.querySelectorAll("button")].find(
-    (candidate) => candidate.textContent.trim() === ${JSON.stringify(text)}
+    (candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent.trim()) === ${JSON.stringify(text)}
   );
   if (!button) return false;
   button.click();

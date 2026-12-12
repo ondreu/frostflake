@@ -1,0 +1,95 @@
+import { useId, useRef, type KeyboardEvent } from "react";
+import { Icon, type IconName } from "./icons";
+import { t } from "./i18n";
+
+export type Tab = { id: string; label: string; icon: IconName; path?: string; baseView?: number };
+export const QUICK: Tab = { id: "quick", label: t("workspace.quick", "Quick access"), icon: "spark" };
+export const SEARCH: Tab = { id: "search", label: t("workspace.deepSearch", "Deep search"), icon: "search" };
+export const AI: Tab = { id: "ai", label: t("workspace.ai", "AI"), icon: "chat" };
+export type Workspace = { tabs: Tab[]; active: string };
+
+export function readWorkspace(key: string): Workspace {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) ?? "null") as Workspace | null;
+    if (value?.tabs?.length && value.tabs.every((tab) => typeof tab.id === "string" && typeof tab.label === "string") &&
+      value.tabs.some((tab) => tab.id === value.active)) return value;
+  } catch { /* Use the default workspace. */ }
+  return { tabs: [QUICK], active: QUICK.id };
+}
+
+export function activateTab(workspace: Workspace, tab: Tab): Workspace {
+  const existing = workspace.tabs.some(({ id }) => id === tab.id);
+  return {
+    tabs: existing ? workspace.tabs.map((entry) => entry.id === tab.id ? tab : entry) : [...workspace.tabs, tab],
+    active: tab.id,
+  };
+}
+
+export function closeTab(workspace: Workspace, id: string): Workspace {
+  const index = workspace.tabs.findIndex((tab) => tab.id === id);
+  if (index < 0) return workspace;
+  const tabs = workspace.tabs.filter((tab) => tab.id !== id);
+  if (!tabs.length) return { tabs: [QUICK], active: QUICK.id };
+  return { tabs, active: workspace.active === id ? tabs[Math.min(index, tabs.length - 1)].id : workspace.active };
+}
+
+export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, panelId, settingsOpen }: {
+  workspace: Workspace; onActivate: (tab: Tab) => void; onClose: (id: string) => void;
+  onMove: (from: number, to: number) => void; onNew: () => void; panelId: string; settingsOpen?: boolean;
+}) {
+  const id = useId();
+  const list = useRef<HTMLDivElement>(null);
+
+  function keys(event: KeyboardEvent, index: number) {
+    const { tabs } = workspace;
+    const delta = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    if (event.key === "Delete") {
+      event.preventDefault();
+      onClose(tabs[index].id);
+      requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus());
+      return;
+    }
+    const target = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + delta + tabs.length) % tabs.length;
+    if (!delta && event.key !== "Home" && event.key !== "End") return;
+    event.preventDefault();
+    if (event.shiftKey && delta) {
+      onMove(index, target);
+      return;
+    }
+    list.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
+  }
+
+  return (
+    <div className="workspace-tabs">
+      <div className="workspace-tablist" role="tablist" aria-label={t("workspace.tabs", "Document tabs")} ref={list}>
+        {workspace.tabs.map((tab, index) => {
+          const selected = workspace.active === tab.id;
+          const close = t("workspace.closeTab", "Close {tab}", { tab: tab.label });
+          return (
+            <div className="workspace-tab" role="presentation" data-active={selected} key={tab.id}
+              onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-tab")) event.preventDefault(); }}
+              onDrop={(event) => {
+                const moved = event.dataTransfer.getData("application/x-frostflake-tab");
+                const from = workspace.tabs.findIndex((entry) => entry.id === moved);
+                if (from >= 0) { event.preventDefault(); onMove(from, index); }
+              }}>
+              <button type="button" className="workspace-tab-label" role="tab" id={`${id}-${index}`}
+                aria-selected={selected} aria-controls={selected ? settingsOpen ? `${panelId}-settings` : panelId : undefined} tabIndex={selected ? 0 : -1}
+                draggable={tab.id !== "settings"} onDragStart={(event) => event.dataTransfer.setData("application/x-frostflake-tab", tab.id)}
+                title={tab.path ?? tab.label} onClick={() => onActivate(tab)} onKeyDown={(event) => keys(event, index)}>
+                <Icon name={tab.icon} /><span>{tab.label}</span>
+              </button>
+              {tab.id !== "settings" && <button type="button" className="icobtn workspace-tab-close" aria-label={close} title={close}
+                tabIndex={selected ? 0 : -1} onClick={() => {
+                  onClose(tab.id);
+                  requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus());
+                }}><Icon name="x" /></button>}
+            </div>
+          );
+        })}
+      </div>
+      <button type="button" className="icobtn workspace-new-tab" onClick={onNew}
+        title={t("workspace.newTab", "New tab")} aria-label={t("workspace.newTab", "New tab")}><Icon name="plus" /></button>
+    </div>
+  );
+}
