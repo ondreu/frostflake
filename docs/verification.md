@@ -1771,3 +1771,21 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | Green after the fixes | 2026-12-12: `cargo test -p pkm-vault-fs -p pkm-mcp -p pkm-sync-server` exit 0 (429 tests) on the Bazzite desktop through `scripts/run_heavy.sh --wait`, including the three new tests. |
 | Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
 | GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
+
+## Mesh stress hunt: B2 compaction + sync step 3 (`iris/mesh-stress-hunt`, 2026-12-12)
+
+Beyond the seed-42 churn baseline: seeds 7/1234/99991 at 240 s, 4–5
+devices, offline-device rejoin after compactions, tight compaction
+budget (`PKM_MESH_LOG_BUDGET_BYTES`), rename storms, remove/re-add,
+and `kill -9` during compaction rewrite. Post-settle assertions:
+byte-identical trees, no unresolvable pending records, complete
+per-path history (`note_versions` via the new read-only
+`pkm-mesh status`/`history`), bounded `mesh.log`, sampled peak RSS.
+Full evidence: `docs/bugs/2026-12-12-mesh-stress.md`.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12: `log_budget_reads_the_env_override`, `a_flush_past_a_tight_budget_compacts_the_log`, `status_can_be_read_while_the_device_is_open_elsewhere` FAILED before the fix (exit 101, symbols missing) on the Bazzite desktop through `scripts/run_heavy.sh --wait`. |
+| Green after the fixes | 2026-12-12: `cargo test -p pkm-mesh-native --test state` exit 0 incl. the three new tests; `cargo clippy --all-targets -p pkm-mesh -p pkm-mesh-native -- -D warnings` exit 0; `cargo build -p pkm-mesh-native --bin pkm-mesh` exit 0. |
+| Churn scenarios | 2026-12-12: seeds 7 (4 devices), 1234 (5 devices, offline+storm), 99991 (4 devices, tight budget+storm+remove/re-add+kill-during-compact+offline), 42 baseline rerun — per-case results, log sizes and peak RSS in `docs/bugs/2026-12-12-mesh-stress.md`. |
+| GitHub CI | `check.yml` on `iris/mesh-stress-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
