@@ -780,3 +780,4 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - Each card is its own artifact file under `.frostflake/home/cards/`, keeping its state inside the artifact.
   - The folder syncs like `.frostflake/chats/`. MCP reaches it through dedicated home tools, because generic tools refuse hidden folders.
   - The rest of the artifacts proposal (state inside the artifact, prebuilt cards, "Add card with AI", read/act bridges under named permissions) is accepted.
+- December 12, 2026, afternoon: the user switched Iris's main model in Hermes and asked to slow down: no opencode subagents (the dispatcher and the workers are retired) and about 5 Iris tasks at a time. AGENTS.md is updated. `docs/design/artifacts.md` was updated with the decisions and the home-page design (`claude/artifacts-design-2`, docs only). Five home-page questions are open: action confirmation, home on a read-only external vault, where home shows, seed cards, sharing cards.
