@@ -142,12 +142,25 @@ async function exportStore(page) {
 }
 
 // Exports every stored file as exact bytes, without asking the store to
-// decode a binary attachment as UTF-8.
+// decode a binary attachment as UTF-8. A path that vanishes between list()
+// and readBytes() (a save in flight on the same store) is retried until it
+// reads back: a file caught mid-write must never be exported as MISSING,
+// which read as "the attachment is gone" (the dropped-PDF race, CI run
+// 48900185510) when it was only unwritten by this snapshot. The retry is
+// bounded; on expiry the error names the path instead of a missing key.
 async function exportBytes(page) {
   const entries = await page.evaluate(async () => {
     const { store } = window.pkmSpike;
     const result = {};
-    for (const path of await store.list()) result[path] = Array.from(await store.readBytes(path) ?? []);
+    for (const path of await store.list()) {
+      let bytes = await store.readBytes(path);
+      for (let attempt = 0; bytes === null && attempt < 200; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        bytes = await store.readBytes(path);
+      }
+      if (bytes === null) throw new Error(`exportBytes: ${path} vanished while reading`);
+      result[path] = Array.from(bytes);
+    }
     return result;
   });
   return Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)]));
@@ -2924,6 +2937,42 @@ async function createImport(kind, url) {
     }, null, { timeout: 20000 }).then(() => true).catch(() => false);
     assert.equal(dropped, true, "dropped pdf imported and linked");
     assert.equal((await exportBytes(page))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
+    // The same drop, looped: an imported attachment must never vanish
+    // between the link landing and the next read (CI run 48900185510 lost
+    // it exactly here, once). Each pass uses a fresh name and checks the
+    // bytes through the store directly as well as through exportBytes.
+    for (let attempt = 1; attempt <= 10; attempt += 1) {
+      const name = `loop${attempt}.pdf`;
+      const path = `Attachments/${name}`;
+      await page.evaluate(async (fileName) => {
+        const file = new File(["%PDF-1.7 synthetic\n"], fileName, { type: "application/pdf" });
+        const data = new DataTransfer();
+        data.items.add(file);
+        const view = document.querySelectorAll(".preview .ProseMirror")[0];
+        const rect = view.getBoundingClientRect();
+        const ev = new DragEvent("drop", {
+          bubbles: true, cancelable: true,
+          clientX: rect.left + 20, clientY: rect.top + 20,
+        });
+        Object.defineProperty(ev, "dataTransfer", { value: data });
+        view.dispatchEvent(ev);
+      }, name);
+      const landed = await page.waitForFunction(async (want) => {
+        const store = window.pkmSpike.store;
+        const all = await store.list();
+        if (!all.includes(want)) return false;
+        const bytes = await store.readBytes(want);
+        return bytes !== null && new TextDecoder().decode(bytes) === "%PDF-1.7 synthetic\n";
+      }, path, { timeout: 20000 }).then(() => true).catch(() => false);
+      assert.equal(landed, true, `drop loop ${attempt}: ${path} stored with exact bytes`);
+      assert.equal((await exportBytes(page))[path].toString("utf8"), "%PDF-1.7 synthetic\n",
+        `drop loop ${attempt}: ${path} still present at export`);
+      const linked = await page.evaluate(async (want) => {
+        const bytes = await window.pkmSpike.store.readBytes("Web plain note.md");
+        return new TextDecoder().decode(bytes).includes(`![[${want}]]`);
+      }, path);
+      assert.equal(linked, true, `drop loop ${attempt}: note links ${path}`);
+    }
 
     // Drop a file onto an explorer folder: imported into that folder.
     // (Synthetic DragEvents lose `dataTransfer.files` in Chromium, so the

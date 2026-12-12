@@ -15,7 +15,7 @@ import { renderMathHtml } from "./math";
 import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
-  joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
+  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
 import { UndoStack } from "./history";
@@ -1242,6 +1242,22 @@ class NoteController {
     let byte = options.restoreByte;
     if (byte === undefined && replaced) byte = this.cursorByte(oldEntries[oldIndex], sel.$from.parentOffset, units);
 
+    // The trailing pending paragraph is part of THIS document, not a later
+    // insert. An empty (blank/BOM-only) note has no shown nodes, so it
+    // follows nothing; a note whose last shown unit is real content (a
+    // freshly created "# Title\n") follows that unit. Building it here
+    // means the first keystroke after opening already lands in a node that
+    // exists with the caret in it: there is no insert-then-focus window --
+    // and for the created note, no caret stranded in the heading -- to lose
+    // it in. Only a fresh load (a note switch) gets one: a sync that follows
+    // an outside change must not yank the caret to the end of the note.
+    const isFreshLoad = oldEntries.length === 0;
+    if (this.env.canWrite && isFreshLoad && !newEntries.some((entry) => entry.kind === "pending")
+      && (isEmptyDocumentUnits(units) || newNodes.length > 0)) {
+      const after = isEmptyDocumentUnits(units) ? null : (newEntries[newEntries.length - 1]?.unit ?? null);
+      newNodes.push(editor.schema.nodes.textUnit.create(PENDING_ATTRS));
+      newEntries.push({ kind: "pending", unit: null, map: null, baseText: "", baseMarks: [], after });
+    }
     this.entries = newEntries;
     let tr = state.tr;
     if (from !== to || middle.length > 0) tr = tr.replaceWith(from, to, middle);
@@ -1254,6 +1270,15 @@ class NoteController {
     }
     if (tr.selection.$from.depth === 0) {
       tr = tr.setSelection(Selection.near(tr.doc.resolve(Math.min(tr.selection.from, tr.doc.content.size))));
+    }
+    // The pending node built above takes the caret in this same transaction:
+    // no selection anywhere else (the heading of a created note included)
+    // can steal the first keystroke's target. A restoreByte (an undo or a
+    // save rebase) still wins: it names where the caret belongs.
+    const pendingIndex = newEntries.findIndex((entry) => entry.kind === "pending");
+    if (pendingIndex >= 0 && pendingIndex === newEntries.length - 1 && middle.length > 0
+      && options.restoreByte === undefined && at === null && !this.editor.view.hasFocus()) {
+      tr = tr.setSelection(TextSelection.create(tr.doc, tr.doc.content.size - 1));
     }
     if (tr.docChanged || tr.selectionSet) {
       editor.view.dispatch(tr.setMeta("frostflake", "sync").setMeta("addToHistory", false));
@@ -1776,21 +1801,34 @@ class NoteController {
     this.editor.commands.focus(pos);
   }
 
-  /** An empty document is one empty paragraph with the caret in it. */
+  /**
+   * An empty document is one empty paragraph with the caret in it. sync()
+   * builds that pending node into the document itself on every load (see the
+   * empty-note case there), so by the time this runs the caret node already
+   * exists and this only re-asserts it: it must never insert a second node
+   * or defer the focus, or a keystroke typed in between is dropped (CI run
+   * 48896262800 lost the first character of an empty note this way).
+   */
   private ensureEmptyCaret(): void {
-    if (!this.env.canWrite || this.hasPending()) return;
-    const onlyBlank = this.entries.every((entry) => entry.unit?.kind === "blank" || entry.unit?.kind === "bom");
+    if (!this.env.canWrite) return;
+    if (this.hasPending()) {
+      // The trailing pending sync() built for this load: focus is re-asserted
+      // here, synchronously, so an immediate keystroke lands in it. A pending
+      // paragraph the user was already editing (a non-trailing one, or one
+      // with text) is left alone.
+      const last = this.entries[this.entries.length - 1];
+      if (last?.kind === "pending" && this.editor.state.doc.lastChild
+        && this.editor.state.doc.child(this.entries.length - 1).content.size === 0
+        && !this.editor.view.hasFocus()) {
+        this.focusPendingCaret();
+      }
+      return;
+    }
+    const onlyBlank = isEmptyDocumentUnits(this.entries.map((entry) => entry.unit).filter((unit) => unit !== null));
     if (this.entries.length > 0 && !onlyBlank) return;
-    // entries holds only hidden units here (an empty note parses to blanks);
-    // clear them so the pending node is the document's only child. Focus is
-    // deferred: this runs inside sync(), and focusing mid-sync races the
-    // selection sync() itself is applying.
     this.entries = [];
     this.insertPendingAt(0, null);
-    queueMicrotask(() => this.focusPendingCaret());
-    requestAnimationFrame(() => {
-      if (!this.editor.view.hasFocus()) this.focusPendingCaret();
-    });
+    this.focusPendingCaret();
   }
 
   /** Kept for tests that drive the pending path directly. */

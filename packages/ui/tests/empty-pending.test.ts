@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { appendEdit } from "../src/edit-map.ts";
+import { appendEdit, isEmptyDocumentUnits } from "../src/edit-map.ts";
 import type { Unit } from "../src/units.ts";
 
 /** A bom/blank unit as the core parses an empty (or BOM-only) note into. */
@@ -37,4 +37,14 @@ test("typing at once into a freshly created note appends after its heading", () 
   const saved = appendEdit(bytes, [heading], heading, "fresh first line");
   const text = "patch" in saved ? saved.patch.replacement : saved.step.text;
   assert.equal(text, "\nfresh first line\n", "created note: heading, blank line, typed line");
+});
+
+test("isEmptyDocumentUnits names exactly the blank/BOM-only notes sync() must give a pending paragraph", () => {
+  assert.equal(isEmptyDocumentUnits([]), true, "no units at all");
+  assert.equal(isEmptyDocumentUnits([blankUnit({ kind: "blank" })]), true);
+  assert.equal(isEmptyDocumentUnits([blankUnit({ kind: "bom", start: 0, end: 3 })]), true);
+  assert.equal(isEmptyDocumentUnits([blankUnit({ kind: "bom", start: 0, end: 3 }), blankUnit({ kind: "blank", start: 3, end: 4 })]), true);
+  assert.equal(isEmptyDocumentUnits([blankUnit({ kind: "heading", hash: "h" })]), false, "a created note's heading is real content");
+  assert.equal(isEmptyDocumentUnits([blankUnit({ kind: "paragraph", hash: "p" })]), false);
+  assert.equal(isEmptyDocumentUnits([blankUnit({ kind: "frontmatter", hash: "f" })]), false, "frontmatter-only is not empty for the editor");
 });
