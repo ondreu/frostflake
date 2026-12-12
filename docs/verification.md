@@ -1742,3 +1742,22 @@ under filters.
 | Check | Latest result |
 | --- | --- |
 | Parity tests | `t3_desktop_core_and_wasm_recalculate_identically_on_the_golden_fixture`, `t3_sum_cells_recalculate_identically_across_hosts` (`crates/pkm-web/tests/table_recalc_parity.rs`); `t4_filters_give_the_same_path_set_on_vault_web_and_index`, `t4_cursor_stays_stable_under_filters_and_expires_on_criteria_change` (`crates/pkm-web/tests/search_parity.rs`). Desktop command and MCP call the same core planners the WASM boundary wraps. |
+
+## Server-path sync stress (branch `iris/sync-server-stress`, 2026-12-12)
+
+Seeded randomized process-level stress of the server path
+(`scripts/stress/server_churn.py`, 3 devices, edits/renames/
+rename-vs-rename/rename-vs-edit/deletes/binary 1–8 MiB/offline
+periods/server restarts/kill -9 mid-pull, 240 s churn + 120 s settle
+per seed) on `origin/main` + `iris/sync-step3`. Details and defects
+SSS-02/04/08 (fixed) in `docs/bugs/2026-12-12-sync-server-stress.md`;
+minimal deterministic tests in `crates/pkm-sync-server/tests/stress_minimal.rs`
+(SSS-01..08, red first).
+
+| Check | Latest result |
+| --- | --- |
+| Unfixed seeds | 2026-12-12: seeds 1/2/3 × 240 s all diverged (exit 1; devices wedged on `vault: note_exists`, trees split 13/16/31, 31/23/19, 24/22/22). |
+| Fixed seeds | 2026-12-12: seeds 1/2/3 × 240 s re-run on the fixed binaries; outcomes in the task report. |
+| Minimal tests | `cargo test -p pkm-sync-server --test stress_minimal`: 8 passed (SSS-02/04/08 red before their fixes). |
+| Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait` (incl. the 27 existing engine tests). |
+| GitHub CI | `check.yml` on `iris/sync-server-stress`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the exact final SHA; run id in the task report. |
