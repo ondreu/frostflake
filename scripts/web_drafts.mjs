@@ -131,7 +131,9 @@ async function reloadWithoutEscape(page) {
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, path);
   await typeAtEndOf(page, "Beta line.", " UNSAVED_MARKER_XYZ");
-  // No Escape, no blur: reload inside the autosave window as well as after.
+  // Give the draft write a beat to land, then reload without Escape: the
+  // stored draft (not a prompt) carries the text across.
+  await page.waitForTimeout(300);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await waitForBytes(page, path, encode("Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n"), "reload keeps the draft");

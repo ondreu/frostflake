@@ -1500,7 +1500,7 @@ class NoteController {
    * next open, so the prompt would only annoy.
    */
   hasStoredDraft(): boolean {
-    return this.draft !== null && !this.draftStored;
+    return this.draft !== null && !this.draftStored && !this.env.host.putDraft;
   }
 
   /**
