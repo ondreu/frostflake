@@ -39,7 +39,7 @@ function valueRecord(device: string, value: unknown): ArtifactRecord {
     record = { id, ts: new Date().toISOString(), d: device, v: JSON.parse(serialized) as Json };
   }
   if (new TextEncoder().encode(JSON.stringify(record).replaceAll("<", "\\u003c")).length > MAX_RECORD_INPUT) {
-    throw fault("invalid_record");
+    throw fault("state_full");
   }
   return record;
 }

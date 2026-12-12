@@ -64,6 +64,21 @@ pub enum ArtifactError {
     InvalidLine,
 }
 
+impl ArtifactError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound => "artifact_not_found",
+            Self::InvalidFence | Self::InvalidHtml => "invalid_artifact",
+            Self::InvalidLine => "invalid_daily_line",
+            Self::State(StateError::InvalidSection) => "invalid_state_section",
+            Self::State(StateError::InvalidRecord) => "invalid_record",
+            Self::State(StateError::DuplicateId) => "duplicate_record_id",
+            Self::State(StateError::StateFull) => "state_full",
+            Self::State(StateError::StateConflict) => "state_conflict",
+        }
+    }
+}
+
 /// Plan appending one non-empty line to a daily note. The insertion point is
 /// EOF; all existing note bytes remain unchanged. The source's line ending is
 /// preserved (LF unless the note uses CRLF).

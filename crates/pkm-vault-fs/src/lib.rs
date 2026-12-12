@@ -230,7 +230,8 @@ pub enum VaultError {
     /// A comment edit the shared core refused (its range, target, or text).
     Comment(pkm_core::comments::CommentError),
     /// An artifact selector or state operation was refused by the core.
-    Artifact(String),
+    Artifact(pkm_core::artifact::ArtifactError),
+    ArtifactPlan(String),
     /// An attachment larger than the caller's limit (`size` is the file's
     /// size, or the bytes seen when it grew while being read).
     TooLarge {
@@ -327,7 +328,8 @@ impl fmt::Display for VaultError {
             Self::Canvas(error) => fmt::Display::fmt(error, formatter),
             Self::Mermaid(error) => formatter.write_str(&error.message),
             Self::Comment(error) => fmt::Display::fmt(error, formatter),
-            Self::Artifact(message) => formatter.write_str(message),
+            Self::Artifact(error) => write!(formatter, "{error:?}"),
+            Self::ArtifactPlan(message) => formatter.write_str(message),
             Self::ReadOnly => formatter.write_str("the vault is open in read-only mode"),
             Self::Daily(error) => fmt::Display::fmt(error, formatter),
             Self::DailyRejected(reason) => {
@@ -462,8 +464,8 @@ impl VaultError {
             Self::Canvas(error) => error.code(),
             Self::Mermaid(error) => error.code,
             Self::Comment(error) => error.code(),
-            Self::Artifact(message) if message == "state_conflict" => "state_conflict",
-            Self::Artifact(_) => "invalid_artifact",
+            Self::Artifact(error) => error.code(),
+            Self::ArtifactPlan(_) => "invalid_artifact",
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Edit(EditError::OverlappingPatches) => "overlapping_patches",

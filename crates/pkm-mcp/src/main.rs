@@ -1422,7 +1422,7 @@ impl Server {
                 pkm_core::artifact::Selection::File => note.source().len(),
                 pkm_core::artifact::Selection::Inline { fence_start_byte } => {
                     let fence = pkm_core::artifact::locate_inline(note.source(), *fence_start_byte)
-                        .map_err(|error| VaultError::Artifact(format!("{error:?}")))?;
+                        .map_err(VaultError::Artifact)?;
                     fence.body_end_byte - fence.body_start_byte
                 }
             };
@@ -1430,7 +1430,7 @@ impl Server {
                 return Err(VaultError::TooLarge { size: selected_bytes as u64, limit: ARTIFACT_MAX_BYTES as u64 });
             }
             let snapshot = pkm_core::artifact::snapshot(note.source(), &selection)
-                .map_err(|error| VaultError::Artifact(format!("{error:?}")))?;
+                .map_err(VaultError::Artifact)?;
             Ok::<_, VaultError>(json!({"path":input.path, "revision":note.revision().to_string(), "artifact":snapshot}))
         }).await.map_err(|_| ErrorData::internal_error("Artifact read task failed", None))?;
         vault_result(result)
@@ -1616,7 +1616,7 @@ impl Server {
             let mut items = Vec::new();
             let (start, end, replacement, placement) = if is_file {
                 let replacement = preserve_artifact_state(note.source(), &input.content)
-                    .map_err(VaultError::Artifact)?;
+                    .map_err(VaultError::ArtifactPlan)?;
                 if replacement.len() > ARTIFACT_MAX_BYTES {
                     return Err(VaultError::TooLarge {
                         size: replacement.len() as u64,
@@ -1635,7 +1635,7 @@ impl Server {
                 }
                 let current_body = &note.source()[fence.body_start_byte..fence.body_end_byte];
                 let replacement = preserve_artifact_state(current_body, &input.content)
-                    .map_err(VaultError::Artifact)?;
+                    .map_err(VaultError::ArtifactPlan)?;
                 if replacement.len() > ARTIFACT_MAX_BYTES {
                     return Err(VaultError::TooLarge {
                         size: replacement.len() as u64,
@@ -5307,7 +5307,8 @@ mod tests {
     async fn artifact_preview_request_applies_through_batch_and_can_be_read() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("Demo.md"), "# Demo\n").unwrap();
-        let server = server(root.path(), true);
+        let batch = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), batch.path(), true);
         let preview = server
             .create_artifact(Parameters(
                 serde_json::from_value(json!({
@@ -5323,10 +5324,8 @@ mod tests {
         let request: BatchRequest =
             serde_json::from_value(preview["batch_request"].clone()).unwrap();
         let applied = server.apply_batch(Parameters(request)).await.unwrap();
-        assert_eq!(
-            applied.structured_content.unwrap()["items"][0]["status"],
-            "applied"
-        );
+        let reply = applied.structured_content.unwrap();
+        assert_eq!(reply["items"][0]["status"], "applied", "{reply}");
         let source = std::fs::read_to_string(root.path().join("Demo.md")).unwrap();
         let fence_start = source.find("```artifact html").unwrap();
         let artifact = server
@@ -5355,14 +5354,17 @@ mod tests {
         );
         std::fs::write(root.path().join("Widget.artifact.html"), &source).unwrap();
         let proposed = "<html>\n<body>\n<p>new</p>\n<script type=\"application/json\" data-frostflake-state=\"ndjson\">\n</script>\n</body>\n</html>\n";
-        let server = server(root.path(), true);
+        let batch = tempfile::tempdir().unwrap();
+        let server = capture_server(root.path(), batch.path(), true);
         let preview = server.update_artifact(Parameters(serde_json::from_value(json!({
             "path":"Widget.artifact.html", "expected_revision":Revision::of(source.as_bytes()).to_string(),
             "content":proposed, "batch_id":"artifact-update-preserve-state"
         })).unwrap())).await.unwrap().structured_content.unwrap();
         let request: BatchRequest =
             serde_json::from_value(preview["batch_request"].clone()).unwrap();
-        server.apply_batch(Parameters(request)).await.unwrap();
+        let applied = server.apply_batch(Parameters(request)).await.unwrap();
+        let reply = applied.structured_content.unwrap();
+        assert_eq!(reply["items"][0]["status"], "applied", "{reply}");
         let saved = std::fs::read_to_string(root.path().join("Widget.artifact.html")).unwrap();
         assert!(saved.contains(state));
         assert!(saved.contains("<p>new</p>"));

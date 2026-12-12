@@ -1723,6 +1723,9 @@ pub unsafe extern "C" fn pkm_comments(ptr: *const u8, len: usize) -> i32 {
 /// Reads the state-free artifact source and trust/state revisions. Request:
 /// `{"selection":{"kind":"file"}}` or
 /// `{"selection":{"kind":"inline","fenceStartByte":N}`.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pkm_artifact_snapshot(
     source_ptr: *const u8,
@@ -1754,8 +1757,7 @@ pub unsafe extern "C" fn pkm_artifact_snapshot(
             ),
             Err(error) => (
                 status::INVALID_REQUEST,
-                serde_json::json!({"code":"invalid_artifact","message":format!("{error:?}")})
-                    .to_string(),
+                serde_json::json!({"code":error.code(),"message":format!("{error:?}")}).to_string(),
             ),
         },
         None => (
@@ -1769,6 +1771,9 @@ pub unsafe extern "C" fn pkm_artifact_snapshot(
 
 /// Plans an artifact state change. Request has `selection` and an `edit` tagged
 /// with `kind` (`append` or `replace`).
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pkm_artifact_state_patch(
     source_ptr: *const u8,
@@ -1827,7 +1832,7 @@ pub unsafe extern "C" fn pkm_artifact_state_patch(
                 ),
                 Err(error) => (
                     status::INVALID_REQUEST,
-                    serde_json::json!({"code":"invalid_artifact","message":format!("{error:?}")})
+                    serde_json::json!({"code":error.code(),"message":format!("{error:?}")})
                         .to_string(),
                 ),
             }
@@ -1843,6 +1848,9 @@ pub unsafe extern "C" fn pkm_artifact_state_patch(
 
 /// Plans appending a line to the daily note (UTF-8 source plus
 /// `{"line":"…"}` request), returning one EOF byte patch.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pkm_daily_append_line(
     source_ptr: *const u8,

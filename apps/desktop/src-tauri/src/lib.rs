@@ -2776,12 +2776,8 @@ fn artifact_state_read(
     validate_artifact_path(&path, &selection)?;
     let note = session.vault.read_note(&path)?;
     let file_revision = note.revision().to_string();
-    let artifact = pkm_core::artifact::snapshot(note.source(), &selection).map_err(|error| {
-        CommandError::Failed {
-            code: "invalid_artifact",
-            message: format!("{error:?}"),
-        }
-    })?;
+    let artifact =
+        pkm_core::artifact::snapshot(note.source(), &selection).map_err(VaultError::Artifact)?;
     Ok(ArtifactReadSnapshot {
         artifact,
         file_revision,
@@ -2836,15 +2832,10 @@ async fn artifact_state_write(
                 })
             }
         }
-        .map_err(|error| match error {
-            pkm_core::artifact::ArtifactError::State(
-                pkm_core::artifact_state::StateError::StateConflict,
-            ) => VaultError::Artifact("state_conflict".into()),
-            error => VaultError::Artifact(format!("{error:?}")),
-        })?;
+        .map_err(VaultError::Artifact)?;
         let receipt = vault.edit_note_patches(&path, revision, &[patch], None)?;
         let artifact = pkm_core::artifact::snapshot(receipt.note.source(), &selection)
-            .map_err(|error| VaultError::Artifact(format!("{error:?}")))?;
+            .map_err(VaultError::Artifact)?;
         Ok::<_, VaultError>(ArtifactReadSnapshot {
             artifact,
             file_revision: receipt.note.revision().to_string(),
