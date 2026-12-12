@@ -947,7 +947,8 @@ pub async fn mesh_save_kit(
             if error.kind() == std::io::ErrorKind::AlreadyExists {
                 "That file already exists. Save the kit as a new file.".to_owned()
             } else {
-                "The recovery kit could not be saved. Choose another folder, then try again.".to_string()
+                "The recovery kit could not be saved. Choose another folder, then try again."
+                    .to_string()
             },
         )
     })?;
@@ -1127,7 +1128,8 @@ pub async fn mesh_add_device(
         .map_err(|error| {
             failed(
                 "pairing_failed",
-                "This device is not waiting for a new device. Open pairing again, then try again.".to_string(),
+                "This device is not waiting for a new device. Open pairing again, then try again."
+                    .to_string(),
             )
         })?;
         let status = host.status();
