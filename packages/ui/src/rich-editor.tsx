@@ -1081,16 +1081,20 @@ class NoteController {
   }
 
   paintComments(items: Comment[], revision: string) {
-    if (!this.base || this.base.revision !== revision || this.editor.isDestroyed) return;
+    const base = this.base;
+    if (!base || base.revision !== revision || this.editor.isDestroyed) return;
     const { state, view } = this.editor;
     const decorations = items.flatMap((item) => {
       if (item.anchor_start_byte === null || item.anchor_end_byte === null) return [];
-      const start = positionAt(state.doc, this.entries, item.anchor_start_byte, this.base!.bytes);
-      const end = positionAt(state.doc, this.entries, item.anchor_end_byte, this.base!.bytes);
+      const start = positionAt(state.doc, this.entries, item.anchor_start_byte, base.bytes);
+      const end = positionAt(state.doc, this.entries, item.anchor_end_byte, base.bytes);
       return start !== null && end !== null && start < end ? [Decoration.inline(start, end, { class: "comment-range" })] : [];
     });
+    const current = commentsKey.getState(state)?.find() ?? [];
+    if (current.length === decorations.length &&
+      current.every((item, index) => item.from === decorations[index].from && item.to === decorations[index].to)) return;
     const next = DecorationSet.create(state.doc, decorations);
-    if (!commentsKey.getState(state)?.eq(next)) view.dispatch(state.tr.setMeta(commentsKey, next).setMeta("frostflake", "local"));
+    view.dispatch(state.tr.setMeta(commentsKey, next).setMeta("frostflake", "local").setMeta("addToHistory", false));
   }
 
   changeComment(change: CommentChange): Promise<boolean> {
