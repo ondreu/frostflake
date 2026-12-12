@@ -589,7 +589,10 @@ fn a_remote_rename_onto_a_claimed_path_does_not_wedge() {
     // is claimed by Alpha's fresh file. The pull must not error-loop;
     // settle must place both files deterministically and keep both
     // byte sets as files (a collision, not a conflict).
-    settle(&[&alpha, &beta]);
+    for _ in 0..4 {
+        alpha.sync();
+        beta.sync();
+    }
     let a = alpha.replica.snapshot();
     let b = beta.replica.snapshot();
     eprintln!("SSS08 alpha={a:?} beta={b:?}");
