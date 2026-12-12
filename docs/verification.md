@@ -81,7 +81,11 @@ Tauri/WASM hosts is left for later (noted in `docs/mcp-http.md`).
 README conflict was resolved as a union (main's Android first-run fix and the
 digest-tool MCP row). Both sides' intent stays: main's signed membership
 chain, mesh signature checks, V9 UI and crypto keychain, and the branch's
-shared-core digest module.
+shared-core digest module. Main advanced again to `f583875` during the run
+(artifact runtime, crypto 18, draft store); that was merged in `a553b48e`,
+keeping main's artifact tools and this branch's audit-log parameter on
+`Server::new` (the conflict was resolved as a union, and every call site
+already passes four arguments).
 
 - Tools 6-10: `changes_since` (paged change digest by date or revision),
   `suggest_links` (unlinked mentions and reverse mentions), `explain_change`
@@ -118,7 +122,7 @@ shared-core digest module.
   `cargo test --locked -p pkm-vault-fs -p pkm-mcp` exit 0.
 - CI gate: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`,
   `supply-chain`) on the exact final head SHA; run id and per-job results are
-  in the task report. Checked code tree: `6fcd48e`.
+  in the task report. Checked code tree: `a553b48e`.
 
 ## Crypto issue 4: pre-auth message cap (mesh transports)
 
