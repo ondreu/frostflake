@@ -245,11 +245,7 @@ impl Reader<'_> {
             },
             seq,
             prev,
-            version: Version {
-                path,
-                parents,
-                content,
-            },
+            version: Version::new(path, parents, content),
             signature: self.array()?,
         })
     }

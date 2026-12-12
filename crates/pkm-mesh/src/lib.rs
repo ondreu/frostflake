@@ -87,17 +87,30 @@ pub struct Author {
     pub incarnation: u32,
 }
 
-/// A file at a path: its new content, or its deletion.
+/// A file at a path: its new content, or its deletion. Content is shared
+/// (`Arc`) between the logs and the version index, and across snapshot
+/// clones: at history scale the bytes dominate memory, and copying them
+/// per clone OOM-killed devices (bug B1 follow-up; the remaining
+/// whole-log residency is B2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
     pub path: String,
     /// The heads it replaces, sorted.
     pub parents: Vec<VersionId>,
     /// `None` for a deletion.
-    pub content: Option<Vec<u8>>,
+    pub content: Option<std::sync::Arc<[u8]>>,
 }
 
 impl Version {
+    /// A version from owned bytes (the usual construction).
+    pub fn new(path: String, parents: Vec<VersionId>, content: Option<Vec<u8>>) -> Self {
+        Self {
+            path,
+            parents,
+            content: content.map(std::sync::Arc::from),
+        }
+    }
+
     pub fn id(&self) -> VersionId {
         let mut hasher = Sha256::new();
         hasher.update(b"pkm-mesh version 1\0");
@@ -110,7 +123,7 @@ impl Version {
         match &self.content {
             Some(content) => {
                 hasher.update([1]);
-                hasher.update(Sha256::digest(content));
+                hasher.update(Sha256::digest(content.as_ref()));
             }
             None => hasher.update([0]),
         }
@@ -803,11 +816,7 @@ impl Replica {
         if content.is_none() && parents.is_empty() {
             return None;
         }
-        let version = Version {
-            path: path.to_owned(),
-            parents,
-            content,
-        };
+        let version = Version::new(path.to_owned(), parents, content);
         let id = version.id();
         self.append(version);
         Some(id)
@@ -818,11 +827,7 @@ impl Replica {
         if content.is_none() && parents.is_empty() {
             return;
         }
-        self.append(Version {
-            path: path.to_owned(),
-            parents,
-            content,
-        });
+        self.append(Version::new(path.to_owned(), parents, content));
     }
 }
 
@@ -892,6 +897,37 @@ pub struct Device {
     /// disk, plus what [`Device::sync`] appended since.
     bytes: Vec<u8>,
     saved: store::Saved,
+}
+
+impl Clone for Device {
+    /// A snapshot under the caller's lock (see `running::session` in
+    /// pkm-mesh-native): the clone runs a session without holding the
+    /// device, and what it received merges back through the same
+    /// prefix-deduped `receive` paths as a network transfer.
+    fn clone(&self) -> Self {
+        Self {
+            key: std::sync::Arc::clone(&self.key),
+            roster: self.roster.clone(),
+            replica: self.replica.clone(),
+            bytes: self.bytes.clone(),
+            saved: self.saved.clone(),
+        }
+    }
+}
+
+impl Device {
+    /// A snapshot for running a session off-lock ([`Clone`] without the
+    /// durable-bytes copy): the snapshot's saved records are the parent's
+    /// business — a session on the snapshot saves in memory only, and
+    /// what it received merges back and becomes durable there. Entry
+    /// contents are `Arc`-shared with the parent, so the snapshot is
+    /// index-sized, not history-sized.
+    pub fn session_snapshot(&self) -> Self {
+        Self {
+            bytes: Vec::new(),
+            ..self.clone()
+        }
+    }
 }
 
 /// Why a device's saved bytes could not be opened.

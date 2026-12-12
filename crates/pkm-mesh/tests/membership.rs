@@ -294,7 +294,7 @@ fn a_forged_entry_is_refused() {
     let mut entries = devices[0]
         .replica
         .missing_for(&devices[1].replica.frontier());
-    entries[0].version.content = Some(b"forged\n".to_vec());
+    entries[0].version.content = Some(b"forged\n".to_vec().into());
     let error = devices[1].replica.receive(&entries).unwrap_err();
     assert!(
         matches!(error, pkm_mesh::SyncError::BadSignature { .. }),
