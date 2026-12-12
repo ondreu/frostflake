@@ -491,15 +491,11 @@ export function BasesNav({ host, current, refresh, onTarget }: {
   }, [host, refresh]);
   if (!views.length) return null;
   return (
-    <nav aria-labelledby="bases-heading" className="bases-nav">
-      <h2 id="bases-heading" className="cap">Views</h2>
-      {views.map((name, index) => (
-        <button key={index} type="button" className="row"
-          aria-current={current?.base === null && current.view === index}
-          onClick={() => onTarget({ base: null, view: index })}>
-          <Icon name="table" /><span>{name}</span>
-        </button>
-      ))}
+    <nav aria-label="Bases" className="bases-nav">
+      <button type="button" className="row" aria-current={current?.base === null}
+        onClick={() => onTarget({ base: null, view: 0 })}>
+        <Icon name="table" /><span>{t("bases.allNotes", "Bases")}</span>
+      </button>
     </nav>
   );
 }
