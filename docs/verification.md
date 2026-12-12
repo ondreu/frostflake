@@ -85,7 +85,8 @@ shared-core digest module. Main advanced again to `f583875` during the run
 (artifact runtime, crypto 18, draft store); that was merged in `a553b48e`,
 keeping main's artifact tools and this branch's audit-log parameter on
 `Server::new` (the conflict was resolved as a union, and every call site
-already passes four arguments).
+already passes four arguments). Main advanced once more to `0f74e77f`
+(desktop panic log, web explore fixes); the clean merge is `a2959b8c`.
 
 - Tools 6-10: `changes_since` (paged change digest by date or revision),
   `suggest_links` (unlinked mentions and reverse mentions), `explain_change`
@@ -120,9 +121,14 @@ already passes four arguments).
   `19e1035f`: `cargo fmt --all -- --check` exit 0,
   `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0,
   `cargo test --locked -p pkm-vault-fs -p pkm-mcp` exit 0.
+- Web flake on the merged tree: CI run `49018229130` attempt 1 timed out in
+  `scripts/web_shell.mjs:175` (`page.waitForFunction`, no assertion error)
+  while the other five jobs were green. The same `scripts/web_checks.sh`
+  exited 0 on the Bazzite desktop at `a553b48e` ("Snowbox workspace checks
+  passed"), and attempt 2 of the web job was green on the same SHA.
 - CI gate: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`,
   `supply-chain`) on the exact final head SHA; run id and per-job results are
-  in the task report. Checked code tree: `a553b48e`.
+  in the task report. Checked code tree: `a2959b8c`.
 
 ## Crypto issue 4: pre-auth message cap (mesh transports)
 
