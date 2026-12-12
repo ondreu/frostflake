@@ -9,11 +9,10 @@
 //! writes each file through its store. Nothing here runs for a vault opened
 //! from disk.
 
-use std::io::{self, Write};
+use std::io;
 use std::path::{Component, Path};
 
 use cap_fs_ext::DirExt;
-use cap_tempfile::TempDir;
 
 use crate::{Vault, VaultError};
 
@@ -109,12 +108,10 @@ impl Vault {
         let planned = pkm_core::Note::from_source(text).revision();
         let stage = format!("seed-{}", file.path.replace('/', "-"));
         let write = || -> Result<(), VaultError> {
-            let temp = TempDir::new_in(&directory)?;
-            let mut staged = temp.create(&stage)?;
-            staged.write_all(&file.bytes)?;
-            crate::durable::sync_file(&staged, "seed_file")?;
-            drop(staged);
-            temp.hard_link(&stage, &directory, name)?;
+            // Named staging on Android/Windows, an anonymous hard link
+            // elsewhere (staging::commit_created): no create path may
+            // commit with linkat alone, which Android denies.
+            crate::staging::StagedFile::commit_created(&directory, name, &stage, &file.bytes)?;
             crate::durable::sync_directory_after(&directory, "seed_file_directory")?;
             Ok(())
         };

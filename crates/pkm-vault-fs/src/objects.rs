@@ -17,7 +17,6 @@ use std::{
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::OpenOptions;
-use cap_tempfile::TempDir;
 use pkm_core::{EditError, Note, Revision};
 use pkm_objects::{
     ObjectError, ObjectTemplate, ObjectType, PropertyKindMismatch, TypeSet, plan_object,
@@ -477,12 +476,7 @@ impl Vault {
         let revision = Note::from_source(text.clone()).revision().to_string();
         let write = || -> Result<(), VaultError> {
             let (directory, name) = self.movable_location(Path::new(path))?;
-            let temp = TempDir::new_in(&directory)?;
-            let mut file = temp.create("base")?;
-            file.write_all(bytes)?;
-            crate::durable::sync_file(&file, "created_base")?;
-            drop(file);
-            temp.hard_link("base", &directory, name)?;
+            crate::staging::StagedFile::commit_created(&directory, name, "base", bytes)?;
             crate::durable::sync_directory_after(&directory, "created_base_directory")?;
             Ok(())
         };
