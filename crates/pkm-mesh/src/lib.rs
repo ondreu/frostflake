@@ -548,11 +548,7 @@ impl Replica {
         let Some(ids) = self.by_path.get(&path_key(path)) else {
             return Vec::new();
         };
-        let visible: Vec<VersionId> = ids
-            .iter()
-            .copied()
-            .filter(|id| !self.hidden(*id))
-            .collect();
+        let visible: Vec<VersionId> = ids.iter().copied().filter(|id| !self.hidden(*id)).collect();
         let set: BTreeSet<VersionId> = visible.iter().copied().collect();
         // Kahn's algorithm over the path's versions, children first:
         // repeatedly take the versions nothing unlisted replaces, lowest
@@ -598,18 +594,16 @@ impl Replica {
         }
         order
             .into_iter()
-            .map(|id| {
-                pkm_core::versions::NoteVersion {
-                    revision: version_revision(self, id),
-                    time: String::new(),
-                    device: self
-                        .carriers
-                        .get(&id)
-                        .and_then(|carriers| carriers.first())
-                        .map(|(author, _)| author_label(author))
-                        .unwrap_or_default(),
-                    size: version_size(self, id),
-                }
+            .map(|id| pkm_core::versions::NoteVersion {
+                revision: version_revision(self, id),
+                time: String::new(),
+                device: self
+                    .carriers
+                    .get(&id)
+                    .and_then(|carriers| carriers.first())
+                    .map(|(author, _)| author_label(author))
+                    .unwrap_or_default(),
+                size: version_size(self, id),
             })
             .collect()
     }

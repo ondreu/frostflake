@@ -1420,7 +1420,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// fetched through the ordinary sealed-blob path and checked
     /// against the revision, exactly like a pulled version. A tombstone
     /// version reads back as empty bytes.
-    pub async fn read_note_version(&self, path: &str, revision: &str) -> Result<Vec<u8>, SyncError> {
+    pub async fn read_note_version(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, SyncError> {
         let sequenced = self.file_history(path).await?;
         let mut found = None;
         for item in &sequenced {
@@ -1894,10 +1898,7 @@ mod tests {
                 seqs: push.versions.iter().map(|_| 0).collect(),
             })
         }
-        async fn file_versions(
-            &self,
-            file: crate::FileId,
-        ) -> Result<Vec<Sequenced>, SyncError> {
+        async fn file_versions(&self, file: crate::FileId) -> Result<Vec<Sequenced>, SyncError> {
             // The fixture's history is its heads list (independent notes).
             Ok(self
                 .heads
@@ -2229,14 +2230,16 @@ mod tests {
             lazy: None,
         };
         let listed = futures_executor::block_on(engine.list_note_versions("Plan.md")).unwrap();
-        let revisions: Vec<&str> = listed.iter().map(|version| version.revision.as_str()).collect();
+        let revisions: Vec<&str> = listed
+            .iter()
+            .map(|version| version.revision.as_str())
+            .collect();
         assert!(revisions.contains(&revision_of(&shown).as_str()));
         assert!(revisions.contains(&revision_of(&other).as_str()));
         assert!(revisions.contains(&revision_of(&base).as_str()));
-        let bytes = futures_executor::block_on(
-            engine.read_note_version("Plan.md", &revision_of(&other)),
-        )
-        .unwrap();
+        let bytes =
+            futures_executor::block_on(engine.read_note_version("Plan.md", &revision_of(&other)))
+                .unwrap();
         assert_eq!(bytes, other);
     }
 
@@ -2279,7 +2282,10 @@ mod tests {
         let mut blobs = BTreeMap::new();
         let mut versions = Vec::new();
         let mut parent = None;
-        for (seq, bytes, time) in [(1u64, &first, 1_700_000_000_000u64), (2, &second, 1_700_000_060_000)] {
+        for (seq, bytes, time) in [
+            (1u64, &first, 1_700_000_000_000u64),
+            (2, &second, 1_700_000_060_000),
+        ] {
             let version_id = VersionId::random().unwrap();
             let sealed =
                 seal_content(&key, vault, file, version_id, KeyEpoch::INITIAL, bytes).unwrap();
@@ -2354,10 +2360,9 @@ mod tests {
         assert_eq!(listed[0].size, second.len() as u64);
         assert_eq!(listed[1].revision, revision_of(&first));
         assert!(listed[0].time > listed[1].time);
-        let bytes = futures_executor::block_on(
-            engine.read_note_version("Plan.md", &revision_of(&first)),
-        )
-        .unwrap();
+        let bytes =
+            futures_executor::block_on(engine.read_note_version("Plan.md", &revision_of(&first)))
+                .unwrap();
         assert_eq!(bytes, first);
         // A path this device has never synced has no history to read.
         assert!(futures_executor::block_on(engine.list_note_versions("Other.md")).is_err());

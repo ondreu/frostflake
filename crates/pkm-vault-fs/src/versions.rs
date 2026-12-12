@@ -49,9 +49,7 @@ impl From<HistoryError> for VaultError {
         match error {
             HistoryError::NoHistory => VaultError::NoHistory,
             HistoryError::NotFound => VaultError::VersionNotFound,
-            HistoryError::Failed(message) => {
-                VaultError::Io(std::io::Error::other(message))
-            }
+            HistoryError::Failed(message) => VaultError::Io(std::io::Error::other(message)),
         }
     }
 }
@@ -76,7 +74,9 @@ impl crate::Vault {
         revision: &str,
     ) -> Result<Vec<u8>, VaultError> {
         self.check_read(std::path::Path::new(path))?;
-        source.version_bytes(path, revision).map_err(VaultError::from)
+        source
+            .version_bytes(path, revision)
+            .map_err(VaultError::from)
     }
 
     /// Restores a retained version as the note's next version (T17): the

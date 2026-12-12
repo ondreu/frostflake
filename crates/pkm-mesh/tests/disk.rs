@@ -539,10 +539,6 @@ fn two_synced_edits_list_as_two_mesh_versions() {
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0].size, 7);
     assert_eq!(listed[1].size, 6);
-    let first = replica.read_note_version(
-        "Plan.md",
-        &listed[1].revision,
-    );
+    let first = replica.read_note_version("Plan.md", &listed[1].revision);
     assert_eq!(first.as_deref(), Some(b"first\n".as_slice()));
 }
-
