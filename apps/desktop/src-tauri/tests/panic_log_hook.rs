@@ -58,8 +58,9 @@ fn panic_hook_and_worker_failure_write_a_bounded_private_log() {
         "JoinError is recorded: {text}"
     );
 
+    let log_dir = dir.path().join("logs");
     for _ in 0..12 {
-        panic_log::append_entry(dir.path(), &"x".repeat(100_000));
+        panic_log::append_entry(&log_dir, &"x".repeat(100_000));
     }
     let length = fs::metadata(&log).expect("log metadata").len();
     assert!(
