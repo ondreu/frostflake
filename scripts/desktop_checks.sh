@@ -22,6 +22,9 @@ step "build"
 [[ -d apps/desktop/node_modules ]] || npm --prefix apps/desktop ci --no-audit --no-fund
 npm --prefix apps/desktop run build
 cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
+# The desktop crate is its own workspace, so the root checks never ran its
+# unit tests (December 12: the closed-stderr regression test lives there).
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
 cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native
 # The desktop crate is its own workspace; CARGO_TARGET_DIR moves its output.
 desktop="${CARGO_TARGET_DIR:-apps/desktop/src-tauri/target}/debug/pkm-desktop"

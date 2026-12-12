@@ -1,3 +1,16 @@
+/// Writes a status line to stderr and ignores a failed write. Started from
+/// a desktop launcher, stderr can be a pipe nobody reads any more; then
+/// `eprintln!` panics on the broken pipe, and every vault open and create
+/// failed with "The app could not finish that step" until the app was
+/// started another way (December 12, nightly 680828f from Gear Lever).
+/// `clippy.toml` disallows `eprintln!` and `println!` in this crate.
+macro_rules! log_line {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 mod attachments;
 mod drafts;
 mod durable_file;
@@ -3283,15 +3296,15 @@ fn with_search_model(mut vault: Vault, index_dir: Option<PathBuf>) -> Vault {
             vault.set_embedder(Arc::new(embedder));
             if let Some(dir) = index_dir {
                 match vault.persist_vectors(&dir) {
-                    Ok(loaded) => eprintln!("pkm-desktop: loaded {loaded} cached passage vectors"),
-                    Err(error) => eprintln!("pkm-desktop: vectors stay in memory: {error}"),
+                    Ok(loaded) => log_line!("pkm-desktop: loaded {loaded} cached passage vectors"),
+                    Err(error) => log_line!("pkm-desktop: vectors stay in memory: {error}"),
                 }
             }
         }
         Ok(None) => {}
-        Err(error) => eprintln!("pkm-desktop: no embedding model, search uses BM25: {error}"),
+        Err(error) => log_line!("pkm-desktop: no embedding model, search uses BM25: {error}"),
     }
-    eprintln!("pkm-desktop: search ranking {}", vault.ranking());
+    log_line!("pkm-desktop: search ranking {}", vault.ranking());
     vault
 }
 
@@ -3299,12 +3312,13 @@ fn with_search_model(mut vault: Vault, index_dir: Option<PathBuf>) -> Vault {
 fn warm_search_index(vault: &Arc<Vault>) {
     let vault = Arc::clone(vault);
     std::thread::spawn(move || match vault.warm_index() {
-        Ok(warmed) if warmed.passages > 0 => eprintln!(
+        Ok(warmed) if warmed.passages > 0 => log_line!(
             "pkm-desktop: search index ready: {} passages, {} newly embedded",
-            warmed.passages, warmed.embedded
+            warmed.passages,
+            warmed.embedded
         ),
         Ok(_) => {}
-        Err(error) => eprintln!("pkm-desktop: embedding failed, search uses BM25: {error}"),
+        Err(error) => log_line!("pkm-desktop: embedding failed, search uses BM25: {error}"),
     });
 }
 
@@ -3351,9 +3365,10 @@ fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, A
             if let Some(log) = &audit_log {
                 replica.set_audit(log.clone(), "sync", &pkm_vault_fs::vault_id(&path));
             }
-            eprintln!(
+            log_line!(
                 "pkm-desktop: syncing the vault as device {} with {}",
-                config.device, config.server
+                config.device,
+                config.server
             );
             Some(Arc::new(SyncService::start(replica, config, store)))
         }
@@ -3475,7 +3490,7 @@ fn open_vault_at(
     };
     // The vault profile lives in app config, outside the vault, shared with MCP.
     if let Some(profile) = pkm_vault_fs::find_profile(path, profile)? {
-        eprintln!(
+        log_line!(
             "pkm-desktop: vault profile {}",
             pkm_vault_fs::profile_hash(&profile)
         );
@@ -3485,7 +3500,7 @@ fn open_vault_at(
     if let Some(log) = session_state("PKM_AUDIT_LOG") {
         let log = Arc::new(pkm_vault_fs::FileAuditLog::open(log, path)?);
         let client = env::var("PKM_CLIENT_ID").unwrap_or_else(|_| "desktop".into());
-        eprintln!("pkm-desktop: recording writes in {}", log.path().display());
+        log_line!("pkm-desktop: recording writes in {}", log.path().display());
         vault.set_audit(log.clone(), &client, &pkm_vault_fs::vault_id(path));
         audit_log = Some(log);
     }
@@ -3554,6 +3569,97 @@ mod plugin_tests {
                 start.contains("with_plugins(tauri::Builder::default())"),
                 "{entry} must register plugins through with_plugins"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod closed_stderr_tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    const VAULT: &str = "PKM_CLOSED_STDERR_VAULT";
+
+    /// Child side of the test below: opens a vault the way `switch_to`
+    /// does, with stderr a pipe that has no reader.
+    #[test]
+    #[ignore = "run as a child by opening_a_vault_survives_a_closed_stderr"]
+    fn open_with_closed_stderr_child() {
+        let Some(path) = env::var_os(VAULT).map(PathBuf::from) else {
+            return;
+        };
+        let (vault, _audit) =
+            open_vault_at(&path, false, None, None, "closed-stderr").expect("the vault opens");
+        let vault = finish_vault(vault, &path);
+        assert!(vault.read_note("Hello.md").is_ok());
+    }
+
+    /// Started from a desktop launcher whose reader went away, every status
+    /// line used to panic the open (`eprintln!` on a broken pipe), so no
+    /// vault could be opened or created (December 12, nightly 680828f).
+    #[test]
+    fn opening_a_vault_survives_a_closed_stderr() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::write(vault.path().join("Hello.md"), "# Hello\n").unwrap();
+        let profiles = tempfile::tempdir().unwrap();
+        // A saved profile (the user's was para, 1, 2) logs one more line.
+        let profile = pkm_profile::Profile {
+            preset: pkm_profile::Preset::Para,
+            nesting: 1,
+            structure: 2,
+            custom_types: Vec::new(),
+        };
+        std::fs::write(
+            profiles
+                .path()
+                .join(format!("{}.json", pkm_vault_fs::vault_id(vault.path()))),
+            serde_json::to_vec(&profile).unwrap(),
+        )
+        .unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let status = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "closed_stderr_tests::open_with_closed_stderr_child",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(VAULT, vault.path())
+            .env("PKM_PROFILE_DIR", profiles.path())
+            .stdout(Stdio::null())
+            .stderr(writer)
+            .status()
+            .unwrap();
+        assert!(status.success(), "the open panicked: {status}");
+    }
+
+    /// Status lines go through `log_line!`, never the printing macros that
+    /// panic on a closed pipe.
+    #[test]
+    fn the_desktop_crate_never_uses_the_panicking_print_macros() {
+        let sources = [
+            ("lib.rs", include_str!("lib.rs")),
+            ("main.rs", include_str!("main.rs")),
+            ("attachments.rs", include_str!("attachments.rs")),
+            ("drafts.rs", include_str!("drafts.rs")),
+            ("durable_file.rs", include_str!("durable_file.rs")),
+            ("secret_store.rs", include_str!("secret_store.rs")),
+            ("sync_setup.rs", include_str!("sync_setup.rs")),
+            ("vaults.rs", include_str!("vaults.rs")),
+        ];
+        let banned = [["epr", "intln!("].concat(), ["pr", "intln!("].concat()];
+        for (name, source) in sources {
+            for (number, line) in source.lines().enumerate() {
+                for macro_call in &banned {
+                    assert!(
+                        !line.contains(macro_call.as_str()),
+                        "{name}:{}: use log_line! instead of {macro_call}",
+                        number + 1
+                    );
+                }
+            }
         }
     }
 }

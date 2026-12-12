@@ -174,7 +174,7 @@ mod android {
     pub(super) struct AndroidSecretStore;
 
     fn unavailable(step: &str) -> SecretError {
-        eprintln!("secret store: {step} failed");
+        log_line!("secret store: {step} failed");
         SecretError::Unavailable
     }
 

@@ -819,9 +819,9 @@ pub fn start_mesh(
         state,
         replica,
         config.settings(),
-        Box::new(|message| eprintln!("pkm-desktop: mesh: {message}")),
+        Box::new(|message| log_line!("pkm-desktop: mesh: {message}")),
     )?;
-    eprintln!(
+    log_line!(
         "pkm-desktop: serverless sync, listening on {}",
         service.listening()
     );
@@ -856,7 +856,7 @@ pub fn autostart(open: &Open) {
         })();
         if let Err(error) = started {
             let detail = command_text(error);
-            eprintln!("pkm-desktop: server sync did not start: {detail}");
+            log_line!("pkm-desktop: server sync did not start: {detail}");
             lock(&open.setup).problem =
                 Some("Sync could not start. Check the settings, then try again.".into());
         }
@@ -883,7 +883,7 @@ pub fn autostart(open: &Open) {
     match started {
         Ok(run) => open.set_mesh(run),
         Err(message) => {
-            eprintln!("pkm-desktop: mesh did not start: {message}");
+            log_line!("pkm-desktop: mesh did not start: {message}");
             lock(&open.setup).problem = Some(message);
         }
     }
