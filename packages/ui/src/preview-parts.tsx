@@ -227,7 +227,7 @@ export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; c
       {found === null ? <p className="att-pending" role="status">{t("bases.loadingNamed", "Loading {path}…", { path })}</p>
         : found === false ? <p className="att-missing" role="status">{t("bases.missingNamed", "No file named {path} yet.", { path })}</p>
           : <BaseView host={host} target={target.base === path ? target : { base: path, view: 0 }}
-            canWrite={!!ctx.editBaseProperty} applyProperty={ctx.editBaseProperty} refresh={0}
+            embedded canWrite={!!ctx.editBaseProperty} applyProperty={ctx.editBaseProperty} refresh={0}
             onOpen={ctx.openPath} onTarget={setTarget} />}
     </article>
   );

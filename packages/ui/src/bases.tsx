@@ -87,7 +87,7 @@ function EditCell({ value, label, onCommit, onCancel }: {
   );
 }
 
-export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty }: {
+export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false }: {
   host: NoteHost;
   target: BaseTarget;
   canWrite: boolean;
@@ -96,6 +96,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   onOpen: (path: string) => void;
   onTarget: (target: BaseTarget) => void;
   applyProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
+  embedded?: boolean;
 }) {
   const { settings } = useSettings();
   const [loaded, setResult] = useState<BaseResult | null>(null);
@@ -190,6 +191,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
   return (
     <section className="base-view" aria-label="Base">
+      {!embedded && <h1 className="base-title">{target.base?.split("/").pop()?.replace(/\.base$/i, "")
+        ?? t("bases.allNotes", "All notes")}</h1>}
       <header className="base-head">
         <div className="seg" role="tablist" aria-label={t("bases.views", "Views")} onKeyDown={(event) => {
           if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -298,6 +301,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
                   {result.columns.map((column, index) => {
                     const value = row.cells[index];
                     const property = columnProperty(column.id);
+                    const status = property === "status" && typeof value === "string" && value !== "";
                     const isName = column.id === "file.name" || column.id === "file.basename";
                     const editable = canWrite && property !== null &&
                       (value === null || typeof value !== "object" || Array.isArray(value));
@@ -344,7 +348,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
                             setEditing({ path: row.path, column: index });
                           }
                         } : undefined}>
-                        <Cell value={value} relative={settings.relativeDates} />
+                          {status ? <span className="base-status-tag">{value}</span> : <Cell value={value} relative={settings.relativeDates} />}
                       </td>
                     );
                   })}

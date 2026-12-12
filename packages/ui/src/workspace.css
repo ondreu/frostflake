@@ -195,7 +195,10 @@
 .glacier-shell .doc-inner { max-width: min(100%, var(--line-width)); }
 .glacier-shell .doc-scroll:has(.doc-inner > .base-view) { padding: var(--panel-gap); }
 .glacier-shell .doc-inner:has(> .base-view) { max-width: 100%; }
+.base-title { margin: var(--space-3) var(--space-2) 0; font-size: var(--type-page); }
+.phone-shell .base-title { display: none; }
 .base-view .base-head { padding: var(--space-2); }
+.base-status-tag { display: inline-block; padding: 1px var(--space-2); border-radius: var(--radius-pill); color: var(--color-accent-ink); background: var(--color-accent-soft); }
 .base-options { position: relative; }
 .base-options summary { cursor: pointer; list-style: none; }
 .base-options summary::-webkit-details-marker { display: none; }
