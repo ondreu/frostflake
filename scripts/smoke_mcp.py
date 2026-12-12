@@ -120,7 +120,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-            "similar_pairs", "edit_table", "list_pinned", "query_tasks"}, tools
+            "similar_pairs", "edit_table", "list_pinned", "query_tasks", "backlinks", "outline"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
@@ -171,6 +171,17 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert hit["link_context"]["block_start_byte"] == 0, hit
         assert hit["link_context"]["block_end_byte"] == len("See [[Today]] in context here."), hit
         source_note.unlink()
+        graph = (await client.tool("backlinks", {"path": "Today.md", "kind": "all"}))["structuredContent"]
+        assert graph["path"] == "Today.md" and graph["revision"] == read["structuredContent"]["revision"], graph
+        assert graph["incoming"]["links"] == [] and graph["incoming"]["count"] == 0 and graph["incoming"]["truncated"] is False, graph
+        assert graph["outgoing"]["links"] == [] and graph["outgoing"]["count"] == 0 and graph["outgoing"]["truncated"] is False, graph
+        assert graph["unresolved"]["links"] and graph["unresolved"]["links"][0]["target"] == "Research", graph
+        structure = (await client.tool("outline", {"path": "Today.md", "include_blocks": True}))["structuredContent"]
+        assert structure["path"] == "Today.md" and structure["frontmatter"] is None, structure
+        assert [heading["title"] for heading in structure["headings"]] == ["Today"], structure
+        assert structure["headings"][0]["level"] == 1 and len(structure["headings"][0]["block_id"]["hash"]) == 16, structure
+        assert any(block["kind"] == "heading" for block in structure["blocks"]), structure
+        assert any(block["kind"] == "list_item" for block in structure["blocks"]), structure
         # global_filter null: the smoke note's checkbox carries no #task tag.
         task_page = (await client.tool("list_tasks", {"global_filter": None}))["structuredContent"]
         [task] = task_page["tasks"]
@@ -312,7 +323,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs",
-                    "list_pinned", "pin_note", "unpin_note", "query_tasks"}
+                    "list_pinned", "pin_note", "unpin_note", "query_tasks", "backlinks", "outline"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
                              "create_drawing", "edit_drawing", "add_task"})

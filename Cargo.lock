@@ -3829,6 +3829,7 @@ dependencies = [
  "pkm-profile",
  "pkm-retrieval",
  "pkm-sync-native",
+ "pkm-syntax",
  "pkm-vault-fs",
  "rmcp",
  "schemars",

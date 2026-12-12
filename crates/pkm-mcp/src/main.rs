@@ -299,6 +299,63 @@ struct ListComments {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum BacklinksKind {
+    /// Links from other notes (and a note to itself) that resolve to `path`.
+    Incoming,
+    /// Links from `path` to a note in the vault.
+    Outgoing,
+    /// Links from `path` that resolve to no note in the vault (broken targets).
+    Unresolved,
+    /// Every kind.
+    All,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Backlinks {
+    /// Path to an existing Markdown note relative to the vault root.
+    path: String,
+    /// Which links to return: incoming (default), outgoing, unresolved, or
+    /// all.
+    kind: Option<BacklinksKind>,
+    /// Results per kind at most, 1-500 (default 100). `truncated` says when
+    /// a kind held more.
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Outline {
+    /// Path to an existing Markdown note relative to the vault root.
+    path: String,
+    /// Include every block, not only headings and the frontmatter. Blocks
+    /// are the editor's edit units (kind, byte range, content hash).
+    include_blocks: Option<bool>,
+}
+
+/// One heading of `outline`: level, plain text, byte range, and the editor's
+/// block id of the heading block.
+#[derive(Serialize)]
+struct OutlineHeading {
+    level: u8,
+    title: String,
+    start_byte: usize,
+    end_byte: usize,
+    /// The heading block's id (`start`, `end`, `hash`), as the blocks tools
+    /// name a block.
+    block_id: pkm_core::blocks_edit::BlockId,
+}
+
+/// One block of `outline` when blocks are included: kind, byte range, and
+/// the editor's block id.
+#[derive(Serialize)]
+struct OutlineBlock {
+    kind: String,
+    start_byte: usize,
+    end_byte: usize,
+    block_id: pkm_core::blocks_edit::BlockId,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct AddComment {
     /// Path to an existing Markdown note relative to the vault root.
     path: String,
@@ -2540,6 +2597,151 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Comment list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "The links of a Markdown note, by direction. `kind` is incoming (default: links from other notes, and from the note to itself, that resolve to this note, each with its block context, as read_note's include_backlinks reports them), outgoing (links from this note to a note in the vault, with the resolved vault path of each), unresolved (links from this note that resolve to no note in the vault: broken wikilinks, embeds, and markdown links), or all (every kind). Results are sorted by path and position; `limit` (default 100, at most 500) caps each kind, and `truncated` is true when a kind held more. Only notes in this client's read scope are shown. Read-only; nothing is written.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn backlinks(
+        &self,
+        Parameters(input): Parameters<Backlinks>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if pkm_vault_fs::is_sheet_path(&input.path)
+            || pkm_vault_fs::is_not_markdown_path(&input.path)
+        {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_note",
+                "message": "This file is not a Markdown note.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let kind = input.kind.unwrap_or(BacklinksKind::Incoming);
+        let result = tokio::task::spawn_blocking(move || {
+            let path = input.path;
+            let limit = input.limit.unwrap_or(100).clamp(1, 500);
+            // Fails like read_note for a missing, invalid, or out-of-scope note.
+            let meta = vault.note_metadata(&path)?;
+            let revision = vault.read_note(&path)?.revision().to_string();
+            let mut value = json!({"path": path, "revision": revision});
+            if matches!(kind, BacklinksKind::Incoming | BacklinksKind::All) {
+                let found = vault.backlinks(&path, limit + 1)?;
+                let truncated = found.len() > limit;
+                let links: Vec<Backlink> = found.into_iter().take(limit).collect();
+                let count = links.len();
+                value["incoming"] = json!({"links": links, "count": count, "truncated": truncated});
+            }
+            if matches!(kind, BacklinksKind::Outgoing | BacklinksKind::All) {
+                let mut links: Vec<serde_json::Value> = meta
+                    .links
+                    .iter()
+                    .filter(|link| link.resolved_path.is_some())
+                    .map(|link| serde_json::to_value(link).unwrap_or(Value::Null))
+                    .collect();
+                let truncated = links.len() > limit;
+                links.truncate(limit);
+                let count = links.len();
+                value["outgoing"] = json!({"links": links, "count": count, "truncated": truncated});
+            }
+            if matches!(kind, BacklinksKind::Unresolved | BacklinksKind::All) {
+                let mut links: Vec<serde_json::Value> = meta
+                    .links
+                    .iter()
+                    .filter(|link| link.resolved_path.is_none())
+                    .map(|link| serde_json::to_value(link).unwrap_or(Value::Null))
+                    .collect();
+                let truncated = links.len() > limit;
+                links.truncate(limit);
+                let count = links.len();
+                value["unresolved"] =
+                    json!({"links": links, "count": count, "truncated": truncated});
+            }
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Backlinks task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "The structure of a Markdown note: its headings (level, plain title, byte range, and the heading block's id), and its frontmatter keys when it has frontmatter. `include_blocks` also lists every block of the note (kind, byte range, block id) in source order; blocks are the editor's edit units, and a block id (`start`, `end`, `hash`) names one exactly. A heading inside code, a comment, or frontmatter is not a heading. Byte ranges are UTF-8 offsets in the note's source, line endings included; `block_id.hash` is the content hash the blocks tools take back. Read-only; nothing is written.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn outline(
+        &self,
+        Parameters(input): Parameters<Outline>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if pkm_vault_fs::is_sheet_path(&input.path)
+            || pkm_vault_fs::is_not_markdown_path(&input.path)
+        {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_note",
+                "message": "This file is not a Markdown note.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let path = input.path;
+            let note = vault.read_note(&path)?;
+            let source = note.source();
+            let blocks = pkm_core::blocks::blocks(source);
+            let headings: Vec<OutlineHeading> = pkm_syntax::parsed::with_parsed(source, |parsed| {
+                parsed
+                    .headings()
+                    .into_iter()
+                    .filter_map(|heading| {
+                        let block = blocks.iter().find(|block| {
+                            block.start <= heading.range.start && heading.range.end <= block.end
+                        })?;
+                        Some(OutlineHeading {
+                            level: heading.level,
+                            title: heading.text,
+                            start_byte: heading.range.start,
+                            end_byte: heading.range.end,
+                            block_id: pkm_core::blocks_edit::BlockId::of(source, block),
+                        })
+                    })
+                    .collect()
+            });
+            let mut value = json!({
+                "path": path,
+                "revision": note.revision().to_string(),
+                "headings": headings,
+            });
+            let frontmatter = pkm_retrieval::metadata::frontmatter(source);
+            match &frontmatter {
+                Some(fm) => {
+                    let keys: Vec<String> = match &fm.value {
+                        Some(Value::Object(object)) => object.keys().cloned().collect(),
+                        _ => Vec::new(),
+                    };
+                    value["frontmatter"] = json!({
+                        "start_byte": fm.start_byte,
+                        "end_byte": fm.end_byte,
+                        "keys": keys,
+                        "valid": fm.value.is_some(),
+                        "error": fm.error,
+                    });
+                }
+                None => value["frontmatter"] = Value::Null,
+            }
+            if input.include_blocks == Some(true) {
+                let listed: Vec<OutlineBlock> = blocks
+                    .iter()
+                    .map(|block| OutlineBlock {
+                        kind: block.kind.name().to_owned(),
+                        start_byte: block.start,
+                        end_byte: block.end,
+                        block_id: pkm_core::blocks_edit::BlockId::of(source, block),
+                    })
+                    .collect();
+                value["blocks"] = json!(listed);
+            }
+            Ok::<_, VaultError>(value)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Outline task failed", None))?;
         vault_result(result)
     }
 
@@ -5292,6 +5494,172 @@ mod tests {
 
     fn fs_write(path: &std::path::Path, text: &str) {
         std::fs::write(path, text).unwrap();
+    }
+
+    #[tokio::test]
+    async fn backlinks_reports_incoming_outgoing_and_unresolved_read_only() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Research")).unwrap();
+        std::fs::create_dir_all(root.path().join("Daily")).unwrap();
+        fs_write(&root.path().join("Research/Spills.md"), "# Spills\n");
+        fs_write(
+            &root.path().join("Procedures.md"),
+            "Read [[Missing]] and [[Spills]] and [doc](Research/Spills.md).\n",
+        );
+        fs_write(
+            &root.path().join("Daily/2026-12-06.md"),
+            "See [[Spills]] here.\n",
+        );
+        let server = server(root.path(), false);
+        for name in ["backlinks", "outline"] {
+            let tool = server
+                .tool_router
+                .list_all()
+                .into_iter()
+                .find(|tool| tool.name == name)
+                .unwrap_or_else(|| panic!("{name} missing"));
+            assert_eq!(
+                tool.annotations.unwrap().read_only_hint,
+                Some(true),
+                "{name}"
+            );
+        }
+        let call = |args: serde_json::Value| {
+            let server = &server;
+            async move {
+                server
+                    .backlinks(Parameters(serde_json::from_value(args).unwrap()))
+                    .await
+                    .unwrap()
+                    .structured_content
+                    .unwrap()
+            }
+        };
+        let incoming = call(json!({"path": "Research/Spills.md"})).await;
+        assert_eq!(incoming["path"], "Research/Spills.md", "{incoming}");
+        assert_eq!(incoming["incoming"]["count"], 3, "{incoming}");
+        assert_eq!(incoming["incoming"]["truncated"], false, "{incoming}");
+        assert!(
+            incoming["incoming"]["links"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|link| link["path"] != "Procedures.md"
+                    || link["target"] == "Spills"
+                    || link["target"] == "Research/Spills.md"),
+            "{incoming}"
+        );
+        let outgoing = call(json!({"path": "Procedures.md", "kind": "outgoing"})).await;
+        assert_eq!(outgoing["outgoing"]["count"], 2, "{outgoing}");
+        let unresolved = call(json!({"path": "Procedures.md", "kind": "unresolved"})).await;
+        assert_eq!(unresolved["unresolved"]["count"], 1, "{unresolved}");
+        assert_eq!(
+            unresolved["unresolved"]["links"][0]["target"], "Missing",
+            "{unresolved}"
+        );
+        let all = call(json!({"path": "Procedures.md", "kind": "all"})).await;
+        assert!(
+            all["incoming"].is_object()
+                && all["outgoing"].is_object()
+                && all["unresolved"].is_object(),
+            "{all}"
+        );
+        let missing = call(json!({"path": "Nope.md"})).await;
+        assert_eq!(missing["error"], "note_not_found", "{missing}");
+    }
+
+    #[tokio::test]
+    async fn outline_reports_headings_blocks_and_frontmatter_read_only() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "---\ntags: [daily]\ntitle: Outline note\n---\n# Title\n\nIntro paragraph.\n\n## Section One ##\n\n- [ ] Task item\n\n```\n# Not a heading\n```\n\nSetext Title\n============\n";
+        fs_write(&root.path().join("Note.md"), source);
+        let server = server(root.path(), false);
+        let plain = server
+            .outline(Parameters(
+                serde_json::from_value(json!({"path": "Note.md"})).unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(plain["path"], "Note.md", "{plain}");
+        assert_eq!(
+            plain["revision"],
+            Revision::of(source.as_bytes()).to_string(),
+            "{plain}"
+        );
+        let headings = plain["headings"].as_array().unwrap();
+        assert_eq!(headings.len(), 3, "{plain}");
+        assert_eq!(
+            (headings[0]["level"].as_u64(), headings[0]["title"].as_str()),
+            (Some(1), Some("Title")),
+            "{plain}"
+        );
+        assert_eq!(
+            (headings[1]["level"].as_u64(), headings[1]["title"].as_str()),
+            (Some(2), Some("Section One")),
+            "{plain}"
+        );
+        assert_eq!(
+            (headings[2]["level"].as_u64(), headings[2]["title"].as_str()),
+            (Some(1), Some("Setext Title")),
+            "{plain}"
+        );
+        assert!(
+            headings.iter().all(|h| h["block_id"]["hash"]
+                .as_str()
+                .is_some_and(|s| s.len() == 16)),
+            "{plain}"
+        );
+        assert_eq!(
+            &source[headings[0]["start_byte"].as_u64().unwrap() as usize
+                ..headings[0]["end_byte"].as_u64().unwrap() as usize],
+            "# Title",
+            "{plain}"
+        );
+        assert_eq!(
+            plain["frontmatter"]["keys"],
+            json!(["tags", "title"]),
+            "{plain}"
+        );
+        assert_eq!(plain["frontmatter"]["valid"], true, "{plain}");
+        assert!(plain.get("blocks").is_none(), "{plain}");
+        let with_blocks = server
+            .outline(Parameters(
+                serde_json::from_value(json!({"path": "Note.md", "include_blocks": true})).unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let blocks = with_blocks["blocks"].as_array().unwrap();
+        assert!(
+            blocks.iter().any(|b| b["kind"] == "frontmatter"),
+            "{with_blocks}"
+        );
+        assert!(
+            blocks.iter().any(|b| b["kind"] == "heading"),
+            "{with_blocks}"
+        );
+        assert!(
+            blocks.iter().any(|b| b["kind"] == "list_item"),
+            "{with_blocks}"
+        );
+        assert!(
+            blocks.iter().all(|b| b["block_id"]["hash"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())),
+            "{with_blocks}"
+        );
+        let missing = server
+            .outline(Parameters(
+                serde_json::from_value(json!({"path": "Nope.md"})).unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(missing["error"], "note_not_found", "{missing}");
     }
 
     fn edit_request(value: serde_json::Value) -> Parameters<EditNote> {

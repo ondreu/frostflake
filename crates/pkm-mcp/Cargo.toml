@@ -14,6 +14,7 @@ pkm-mermaid = { path = "../pkm-mermaid", features = ["schemars"] }
 pkm-embed = { path = "../pkm-embed" }
 pkm-profile = { path = "../pkm-profile" }
 pkm-retrieval = { path = "../pkm-retrieval" }
+pkm-syntax = { path = "../pkm-syntax" }
 pkm-mesh = { path = "../pkm-mesh" }
 pkm-mesh-native = { path = "../pkm-mesh-native" }
 pkm-sync-native = { path = "../pkm-sync-native" }
