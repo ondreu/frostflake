@@ -472,7 +472,10 @@ fn a_removed_device_cannot_remove_and_the_kit_can() {
     devices[1].remove(desktop).unwrap();
     pair(&mut devices, 0, 1).unwrap_err();
     assert!(!devices[0].roster.is_member(&desktop));
-    assert_eq!(devices[0].remove(phone), Err(pkm_mesh::NotAMember(desktop)));
+    assert_eq!(
+        devices[0].remove(phone),
+        Err(pkm_mesh::MembershipError::NotAMember(desktop))
+    );
     // The user restores the desktop and removes the thief with the kit.
     devices[0].roster.add(&root, desktop, "Desktop");
     devices[0].remove_with(&root, phone);
@@ -481,6 +484,49 @@ fn a_removed_device_cannot_remove_and_the_kit_can() {
     write(&mut devices[0], "Secret.md", "after the restore\n");
     assert!(pair(&mut devices, 0, 1).is_err());
     assert!(!devices[1].replica.view().contains_key("Secret.md"));
+}
+
+/// A caller must never remove itself, even when it is still a member in
+/// its own view and the admitted-by chain runs through it. This is the
+/// library half of B3's sequential cascade: the caller's local roster
+/// can still list it (and the target) as members while the target's
+/// admission chain leads back to the caller.
+#[test]
+fn a_member_cannot_remove_itself_through_a_cascade() {
+    let (_, mut devices) = vault(&["alpha", "beta", "gamma"]);
+    let (alpha, beta, gamma) = (
+        devices[0].member_key(),
+        devices[1].member_key(),
+        devices[2].member_key(),
+    );
+    // Gamma admits a helper of its own; the chain gamma -> helper is
+    // real, and helper -> alpha would close a loop comes from the caller
+    // admitting alpha... build the probe chain instead: alpha admitted
+    // beta, beta admitted gamma, gamma admitted helper. Removing alpha
+    // from gamma would cascade into gamma itself.
+    let mut helper = Device::joining(devices[0].roster.create_op().clone()).unwrap();
+    devices[2].approve(helper.member_key(), "helper").unwrap();
+    connect(&mut devices[2], &mut helper, None).unwrap();
+    pair(&mut devices, 0, 2).unwrap();
+    pair(&mut devices, 1, 2).unwrap();
+    // Gamma's view: alpha admitted beta, beta admitted gamma, gamma
+    // admitted helper. A stolen-cascade on alpha therefore Includes
+    // gamma (the caller).
+    assert!(devices[2].admitted_by(alpha).contains(&gamma));
+    assert_eq!(
+        devices[2].remove_stolen(alpha),
+        Err(pkm_mesh::MembershipError::WouldRemoveSelf(gamma))
+    );
+    // Refused means untouched: no removal ops were signed.
+    assert!(devices[2].roster.is_member(&alpha));
+    assert!(devices[2].roster.is_member(&beta));
+    assert!(devices[2].roster.is_member(&gamma));
+    // A single remove of itself is refused the same way.
+    assert_eq!(
+        devices[2].remove(gamma),
+        Err(pkm_mesh::MembershipError::WouldRemoveSelf(gamma))
+    );
+    assert!(devices[2].roster.is_member(&gamma));
 }
 
 /// Removing a stolen device also removes the devices it admitted.
@@ -548,6 +594,116 @@ fn a_removed_device_cannot_remove_back_and_a_member_can_readd_it() {
         devices[2].replica.view()["Secret.md"],
         b"after the re-add\n".to_vec()
     );
+}
+
+/// Probe 7 (docs/bugs/2026-12-11-sync.md B3): the sequential removal
+/// cascade. Alpha removes gamma; sessions with gamma are refused, but
+/// the removal reaches gamma, so gamma tries to remove alpha back
+/// through the stolen-cascade and must be refused without destroying
+/// the mesh. Alpha and beta stay members, keep syncing, and gamma
+/// knows it is removed.
+#[test]
+fn probe_seven_sequential_removal_cannot_destroy_the_mesh() {
+    let (_, mut devices) = vault(&["alpha", "beta", "gamma"]);
+    let (alpha, beta, gamma) = (
+        devices[0].member_key(),
+        devices[1].member_key(),
+        devices[2].member_key(),
+    );
+    devices[0].remove(gamma).unwrap();
+    // Alpha-beta sync carries the removal toward gamma; gamma's own
+    // refused sessions must still deliver it (B3 decision 2).
+    pair(&mut devices, 0, 1).unwrap();
+    assert!(pair(&mut devices, 0, 2).is_err());
+    assert!(pair(&mut devices, 1, 2).is_err());
+    assert!(
+        !devices[2].roster.is_member(&gamma),
+        "gamma must learn of its removal from the refused sessions"
+    );
+    // Gamma tries to remove alpha, and to cascade-remove it as stolen.
+    // Both must be refused before anything is signed.
+    assert_eq!(
+        devices[2].remove(alpha),
+        Err(pkm_mesh::MembershipError::NotAMember(gamma))
+    );
+    assert_eq!(
+        devices[2].remove_stolen(alpha),
+        Err(pkm_mesh::MembershipError::NotAMember(gamma))
+    );
+    assert!(devices[2].roster.is_member(&alpha));
+    assert!(devices[2].roster.is_member(&beta));
+    // Alpha and beta are untouched and still sync.
+    pair(&mut devices, 0, 1).unwrap();
+    assert!(devices[0].roster.is_member(&alpha));
+    assert!(devices[0].roster.is_member(&beta));
+    assert!(devices[1].roster.is_member(&alpha));
+    assert!(devices[1].roster.is_member(&beta));
+    write(&mut devices[0], "After.md", "alpha still syncs\n");
+    pair(&mut devices, 0, 1).unwrap();
+    assert_eq!(
+        devices[1].replica.view()["After.md"],
+        b"alpha still syncs\n".to_vec()
+    );
+    assert!(!devices[2].replica.view().contains_key("After.md"));
+}
+
+/// A removed device whose stale view still lists everyone as members
+/// (it has not met a member since its removal) must still be refused
+/// by `remove_stolen` when the cascade would include itself: the
+/// caller's membership check runs against its merged local view, so
+/// this pins the self-protection half of B3 decision 1 on a view where
+/// the caller still believes it is a member.
+#[test]
+fn a_stale_view_cascade_that_would_remove_the_caller_is_refused_without_signing() {
+    let (_, mut devices) = vault(&["alpha", "beta", "gamma"]);
+    let (alpha, beta, gamma) = (
+        devices[0].member_key(),
+        devices[1].member_key(),
+        devices[2].member_key(),
+    );
+    // Alpha admitted beta and gamma (vault helper), so on gamma's
+    // pre-removal view the cascade from alpha runs through gamma.
+    devices[0].remove(gamma).unwrap();
+    // Gamma never meets anyone: its local view is unchanged and still
+    // lists alpha, beta and itself as members.
+    assert!(devices[2].roster.is_member(&gamma));
+    assert!(devices[2].admitted_by(alpha).contains(&gamma));
+    assert_eq!(
+        devices[2].remove_stolen(alpha),
+        Err(pkm_mesh::MembershipError::WouldRemoveSelf(gamma))
+    );
+    // Nothing was signed: gamma's roster is exactly as before.
+    assert!(devices[2].roster.is_member(&alpha));
+    assert!(devices[2].roster.is_member(&beta));
+    assert!(devices[2].roster.is_member(&gamma));
+    // And the honest members still sync with each other.
+    pair(&mut devices, 0, 1).unwrap();
+    assert!(devices[0].roster.is_member(&alpha));
+    assert!(devices[1].roster.is_member(&beta));
+}
+
+/// Delivery on a refused session (B3 decision 2): after alpha removes
+/// gamma, a refused session between alpha and gamma delivers the
+/// signed removal op itself, signature-verified by `receive`, before
+/// the session aborts. Gamma then shows itself as removed and cannot
+/// remove anyone.
+#[test]
+fn a_refused_session_delivers_the_removal_op() {
+    let (_, mut devices) = vault(&["alpha", "beta", "gamma"]);
+    let (alpha, gamma) = (devices[0].member_key(), devices[2].member_key());
+    devices[0].remove(gamma).unwrap();
+    let before = devices[2].roster.ids();
+    let error = pair(&mut devices, 0, 2).unwrap_err();
+    assert_eq!(error, ConnectError::NotMember(gamma));
+    let learned = devices[2].roster.ids().difference(&before).count();
+    assert!(
+        learned >= 1,
+        "the refused session delivered no membership op; ids before={before:?}"
+    );
+    assert!(!devices[2].roster.is_member(&gamma));
+    // A removed device that learned of its removal cannot remove anyone.
+    assert!(devices[2].remove(alpha).is_err());
+    assert!(devices[2].remove_stolen(alpha).is_err());
 }
 
 /// Regression (crypto review 2026-12-11, checklist 9 / §7 item 9): a

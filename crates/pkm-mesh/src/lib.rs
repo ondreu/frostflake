@@ -1015,19 +1015,25 @@ impl Device {
     /// Approves another device (for example after scanning its QR code).
     /// Refused when this device is no longer a member: its approval would
     /// not count.
-    pub fn approve(&mut self, device: MemberKey, name: &str) -> Result<(), NotAMember> {
-        self.check_member()?;
+    pub fn approve(&mut self, device: MemberKey, name: &str) -> Result<(), MembershipError> {
+        self.check_membership_action()?;
         self.roster.add(self.key.as_ref(), device, name);
         Ok(())
     }
 
     /// Removes a device from the mesh, for example a stolen one. The
     /// removal records how much of that device's history this device has
-    /// accepted; whatever it wrote later is hidden everywhere. Refused when
-    /// this device is no longer a member (its removal would silently not
-    /// count); the recovery kit can remove instead ([`Device::remove_with`]).
-    pub fn remove(&mut self, device: MemberKey) -> Result<(), NotAMember> {
-        self.check_member()?;
+    /// accepted; whatever it wrote later is hidden everywhere. Refused
+    /// when this device is no longer a member (its removal would silently
+    /// not count), and when the target is this device itself: a device
+    /// can never remove itself through a cascade (B3, `docs/bugs/
+    /// 2026-12-11-sync.md`). The recovery kit can remove instead
+    /// ([`Device::remove_with`]).
+    pub fn remove(&mut self, device: MemberKey) -> Result<(), MembershipError> {
+        self.check_membership_action()?;
+        if device == self.member_key() {
+            return Err(MembershipError::WouldRemoveSelf(self.member_key()));
+        }
         let key = self.key.clone();
         self.remove_with(key.as_ref(), device);
         Ok(())
@@ -1044,21 +1050,38 @@ impl Device {
     /// Removes a stolen device and every device it admitted, directly or
     /// through one it admitted (a thief may have approved its own devices
     /// before the theft was noticed). Returns the removed devices.
-    pub fn remove_stolen(&mut self, device: MemberKey) -> Result<Vec<MemberKey>, NotAMember> {
+    ///
+    /// Refused atomically, before anything is signed, when this device
+    /// is not a member in its current merged view, or when the cascade
+    /// would include this device itself (B3: a removed device whose
+    /// stale view still lists the target chain must not be able to wipe
+    /// the mesh through the caller). In the second case remove from
+    /// another device, or use the recovery kit.
+    pub fn remove_stolen(&mut self, device: MemberKey) -> Result<Vec<MemberKey>, MembershipError> {
+        self.check_membership_action()?;
+        let me = self.member_key();
         let admitted = self.admitted_by(device);
-        self.remove(device)?;
+        if device == me || admitted.contains(&me) {
+            return Err(MembershipError::WouldRemoveSelf(me));
+        }
+        let key = self.key.clone();
+        self.remove_with(key.as_ref(), device);
         for other in &admitted {
-            self.remove(*other)?;
+            self.remove_with(key.as_ref(), *other);
         }
         Ok(std::iter::once(device).chain(admitted).collect())
     }
 
-    fn check_member(&self) -> Result<(), NotAMember> {
+    fn check_member(&self) -> Result<(), MembershipError> {
+        self.check_membership_action()
+    }
+
+    fn check_membership_action(&self) -> Result<(), MembershipError> {
         let me = self.member_key();
         if self.roster.is_member(&me) {
             Ok(())
         } else {
-            Err(NotAMember(me))
+            Err(MembershipError::NotAMember(me))
         }
     }
 }
@@ -1084,9 +1107,38 @@ impl Device {
     }
 }
 
-/// This device is not a member, so a change it signs would not count.
+/// Why a membership change was refused locally. `NotAMember` replaces
+/// the former `NotAMember` struct (kept as a type alias below for
+/// existing callers); `WouldRemoveSelf` is new with B3.
 #[derive(Debug, PartialEq, Eq)]
-pub struct NotAMember(pub MemberKey);
+pub enum MembershipError {
+    /// This device is not a member, so a change it signs would not count.
+    NotAMember(MemberKey),
+    /// The removal (or its cascade) would include this device itself.
+    /// Remove from another device, or use the recovery kit.
+    WouldRemoveSelf(MemberKey),
+}
+
+impl std::fmt::Display for MembershipError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MembershipError::NotAMember(key) => {
+                write!(formatter, "this device ({}) is not a member", key.hex())
+            }
+            MembershipError::WouldRemoveSelf(key) => write!(
+                formatter,
+                "refusing a removal whose cascade includes this device ({}); \
+                 remove from another device, or use the recovery kit",
+                key.hex()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for MembershipError {}
+
+/// Backward-compatible alias: the former single-variant struct.
+pub type NotAMember = MembershipError;
 
 /// Why two devices did not sync.
 #[derive(Debug, PartialEq, Eq)]

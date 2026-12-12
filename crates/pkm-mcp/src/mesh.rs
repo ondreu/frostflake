@@ -34,10 +34,13 @@ fn members(status: &MeshStatus) -> impl Iterator<Item = &DeviceView> {
 
 /// `sync_status` for the mesh.
 pub(crate) fn status(status: &MeshStatus, now: u64) -> Value {
-    let this = status
+    let this = status.devices.iter().find(|device| {
+        device.status == DeviceStatus::ThisDevice || device.status == DeviceStatus::RemovedSelf
+    });
+    let removed_self = status
         .devices
         .iter()
-        .find(|device| device.status == DeviceStatus::ThisDevice);
+        .any(|device| device.status == DeviceStatus::RemovedSelf);
     let members: Vec<Value> = members(status)
         .map(|device| {
             json!({
@@ -67,6 +70,7 @@ pub(crate) fn status(status: &MeshStatus, now: u64) -> Value {
         "mode": "mesh",
         "state": state,
         "as_of": status.as_of,
+        "removed_self": removed_self,
         "this_device": this.map(|device| json!({
             "name": device.name,
             "fingerprint": fingerprint(device),

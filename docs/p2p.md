@@ -444,6 +444,43 @@ narrowed the first wording, which claimed it unconditionally.
   removes a device and everything it admitted in one call, so the removal
   screen cannot leave an accomplice behind
   (test `remove_stolen_takes_the_devices_it_admitted_too`).
+- Removal: delivery and self-protection (`iris/mesh-b3`, fixing
+  `docs/bugs/2026-12-11-sync.md` B3). The sequential case — alpha
+  removes gamma, gamma (not yet informed) removes alpha back through
+  the stolen cascade — destroyed the mesh because the cascade ran over
+  the caller's stale roster with no self-check and the CLI reported
+  success. Now:
+  - A device can never remove itself through a cascade.
+    `Device::remove` and `Device::remove_stolen` refuse with the typed
+    `MembershipError` (`NotAMember` when the caller is not a member in
+    its current merged view; `WouldRemoveSelf` when the target or its
+    admitted-by cascade would include the caller) before signing
+    anything. `remove_stolen` is atomic — both checks run first, then
+    each removal is signed directly, so no partial cascade can spread.
+    The `pkm-mesh remove` CLI exits non-zero on a refusal and never
+    prints "removed N device(s)" for one. Genuine-theft semantics are
+    unchanged: removing a device still removes the devices it admitted;
+    a cascade that runs through the caller is refused with guidance to
+    remove from another device or use the recovery kit (tests
+    `a_member_cannot_remove_itself_through_a_cascade`,
+    `a_stale_view_cascade_that_would_remove_the_caller_is_refused_without_signing`,
+    `probe_seven_sequential_removal_cannot_destroy_the_mesh`).
+  - Removal ops reach the removed device. Both `connect` and the wire
+    session exchange roster ops — applied through `receive`, which
+    verifies signatures — before the membership verdict, so a refused
+    session delivers the signed removal op and its signer chain before
+    closing (tests
+    `a_refused_session_delivers_the_removal_op`,
+    `a_removed_device_learns_of_its_removal_and_receives_nothing`).
+    A device that learns of its removal stops acting as a member: its
+    `remove`/`remove_stolen`/`approve` refuse, and it shows itself as
+    removed (`DeviceStatus::RemovedSelf`; "removed (this device)" in
+    the CLI, `removed` + `removed_self` in MCP `sync_status`). A
+    joining device the roster has not named yet still reads as this
+    device, not as removed (test
+    `a_removed_device_shows_itself_as_removed_after_a_refused_session`).
+    The B3 probes' stale view is covered by the self-check even before
+    any session completes.
 - Transport requirements (Iris's review), because the in-process
   `connect` gets ordering for free and a network does not:
   - Membership and notes travel on one ordered QUIC stream, or notes wait

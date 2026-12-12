@@ -28,6 +28,10 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Mesh removal safety (B3)
+
+Latest: December 12, `a76b99c`, CI gate green on all six jobs. Tests in `pkm-mesh` and `pkm-mesh-native` cover the stale-view cascade refused without signing, member self-removal refused, refused sessions still delivering the removal op, the CLI refusal, and `RemovedSelf` after restart. Iris also ran a real-process loopback probe with three synthetic vaults. She removed gamma from alpha (exit 0). Gamma's stale remove of alpha was refused (exit 1). Gamma then showed itself as removed. Alpha and beta kept syncing, and gamma received nothing new.
+
 ## Automated crypto checks (cargo-deny, KATs, fuzzing, properties)
 
 Branch `iris/crypto-automated`, December 11, 2026. Design and
