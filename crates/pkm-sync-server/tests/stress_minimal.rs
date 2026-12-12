@@ -705,7 +705,10 @@ fn a_collision_sibling_held_by_an_untracked_copy_is_skipped() {
     beta.replica.remove("Other.md");
     beta.sync();
     let bytes = beta.replica.files.borrow_mut().remove("Plan.md").unwrap();
-    beta.replica.files.borrow_mut().insert("Other.md".into(), bytes);
+    beta.replica
+        .files
+        .borrow_mut()
+        .insert("Other.md".into(), bytes);
     beta.sync();
 
     // Alpha independently created a fresh Other.md and ALSO holds an
@@ -720,10 +723,7 @@ fn a_collision_sibling_held_by_an_untracked_copy_is_skipped() {
     let a = alpha.replica.snapshot();
     let b = beta.replica.snapshot();
     assert_eq!(a, b, "devices differ");
-    assert!(
-        a.values().any(|v| v == b"plan\n"),
-        "plan bytes lost: {a:?}"
-    );
+    assert!(a.values().any(|v| v == b"plan\n"), "plan bytes lost: {a:?}");
     assert!(
         a.values().any(|v| v == b"alpha fresh other\n"),
         "fresh bytes lost: {a:?}"
