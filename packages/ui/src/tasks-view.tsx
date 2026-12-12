@@ -157,7 +157,7 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
     <fieldset className="task-workspace-settings">
       <legend>{t("tasks.workspacePreferences", "Workspace")}</legend>
       {!phone && <label>{t("tasks.defaultView", "Default task view")}
-        <select value={settings.tasksView} onChange={(event) => {
+        <select aria-label={t("tasks.defaultView", "Default task view")} value={settings.tasksView} onChange={(event) => {
           const mode = MODES.find(({ id }) => id === event.currentTarget.value);
           if (mode) update({ tasksView: mode.id });
         }}>
@@ -169,7 +169,8 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
         {t("tasks.showCompletedInList", "Show completed tasks in List")}
       </label>
       {!phone && <label>{t("tasks.urgentWithin", "Matrix urgency in days")}
-        <select value={settings.tasksUrgencyDays} onChange={(event) => update({ tasksUrgencyDays: Number(event.currentTarget.value) })}>
+        <select aria-label={t("tasks.urgentWithin", "Matrix urgency in days")} value={settings.tasksUrgencyDays}
+          onChange={(event) => update({ tasksUrgencyDays: Number(event.currentTarget.value) })}>
           {[0, 1, 2, 3, 7, 14, 30].map((days) => <option key={days} value={days}>{days}</option>)}
         </select>
       </label>}
