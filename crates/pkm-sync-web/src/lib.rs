@@ -291,6 +291,15 @@ struct PendingOut {
     binary: bool,
 }
 
+/// One retained version in a history listing, as JSON for the page (T17).
+#[derive(Serialize)]
+struct VersionOut {
+    revision: String,
+    time: String,
+    device: String,
+    size: u64,
+}
+
 /// The outcome of a round: `{ok: Round}` or `{error: {kind, message}}`.
 /// `kind` tells the page whether to retry (`transport`, `replica`) or stop
 /// and show the error (`state`, `envelope`, `invalid`).
@@ -541,7 +550,110 @@ pub async fn resolve_pending(
         lazy: device.lazy.then_some(lazy_attachment),
     };
     match engine.resolve_pending_conflict(&path, choice).await {
-        Ok(done) => Ok(serde_json::json!({"ok": done}).to_string()),
+        Ok(done) => Ok(serde_json::json!({ "ok": done }).to_string()),
+        Err(error) => Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+    }
+}
+
+/// The keyring and rotation flag for a history read, built like the
+/// pending-conflict reads build theirs.
+async fn history_keys(
+    device: &Device,
+    transport: &ApiTransport<Fetch>,
+) -> Result<KeyRing, JsError> {
+    match &device.wrapping {
+        Some(wrapping) => match transport.epochs().await {
+            Ok(epochs) => wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs)
+                .map_err(|error| JsError::new(&error.to_string())),
+            Err(error) => Err(JsError::new(&error.to_string())),
+        },
+        None => Ok(KeyRing::single(device.key.clone())),
+    }
+}
+
+/// Lists a note's retained versions on the server (T17), newest first.
+/// Returns `{ok: [VersionOut]}` or `{error}` as JSON.
+#[wasm_bindgen(js_name = listNoteVersions)]
+pub async fn list_note_versions(
+    settings_json: String,
+    host: SyncHost,
+    path: String,
+) -> Result<String, JsError> {
+    let device = settings(&settings_json)?;
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
+    let keys = history_keys(&device, &transport).await?;
+    let replica = HostReplica(&host);
+    let store = HostState(&host);
+    let engine = Engine {
+        vault: device.vault,
+        keys: &keys,
+        device: device.device.clone(),
+        now_ms: 0,
+        transport: &transport,
+        replica: &replica,
+        store: &store,
+        lazy: device.lazy.then_some(lazy_attachment),
+    };
+    match engine.list_note_versions(&path).await {
+        Ok(versions) => {
+            let out: Vec<VersionOut> = versions
+                .into_iter()
+                .map(|version| VersionOut {
+                    revision: version.revision,
+                    time: version.time,
+                    device: version.device,
+                    size: version.size,
+                })
+                .collect();
+            Ok(serde_json::json!({ "ok": out }).to_string())
+        }
+        Err(error) => Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+    }
+}
+
+/// Reads one retained version's bytes (T17) as UTF-8 text. Returns
+/// `{ok: {path, revision, source}}` or `{error}` as JSON.
+#[wasm_bindgen(js_name = readNoteVersion)]
+pub async fn read_note_version(
+    settings_json: String,
+    host: SyncHost,
+    path: String,
+    revision: String,
+) -> Result<String, JsError> {
+    let device = settings(&settings_json)?;
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
+    let keys = history_keys(&device, &transport).await?;
+    let replica = HostReplica(&host);
+    let store = HostState(&host);
+    let engine = Engine {
+        vault: device.vault,
+        keys: &keys,
+        device: device.device.clone(),
+        now_ms: 0,
+        transport: &transport,
+        replica: &replica,
+        store: &store,
+        lazy: device.lazy.then_some(lazy_attachment),
+    };
+    match engine.read_note_version(&path, &revision).await {
+        Ok(bytes) => {
+            let source = String::from_utf8(bytes)
+                .map_err(|_| JsError::new("this version is not UTF-8 text"))?;
+            Ok(serde_json::json!({
+                "ok": { "path": path, "revision": revision, "source": source }
+            })
+            .to_string())
+        }
         Err(error) => Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
     }
 }
