@@ -484,17 +484,9 @@ impl Replica {
                 continue;
             }
             if len <= log.len() {
-                let floor = self.floor.get(author).copied().unwrap_or(0) as usize;
-                if floor > 0 && len < floor {
-                    // Behind our floor: the snapshot path handles it;
-                    // agreement here is checked at the floor instead.
-                    let at = floor - 1;
-                    if at < log.len() {
-                        let want = log[at].1;
-                        let _ = want;
-                    }
-                    continue;
-                }
+                // Compaction keeps the whole index (bug B2), so a peer
+                // behind the floor still prefix-agrees entry by entry:
+                // compare exactly as before compaction.
                 if log[len - 1].1 != hash {
                     return Err(SyncError::Fork {
                         author: author.clone(),
@@ -512,16 +504,10 @@ impl Replica {
     pub fn missing_for(&self, frontier: &Frontier) -> Vec<Entry> {
         let mut out = Vec::new();
         for (author, log) in &self.logs {
-            let floor = self.floor.get(author).copied().unwrap_or(0) as usize;
             let start = match frontier.get(author) {
                 None => 0,
                 Some(&(len, hash)) => {
                     let len = len as usize;
-                    if len < floor {
-                        // Behind the floor: the full-state snapshot path
-                        // (see `snapshot_for`) carries this author.
-                        continue;
-                    }
                     if len > log.len() || log[len - 1].1 != hash {
                         continue;
                     }
@@ -1979,28 +1965,10 @@ pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(
     }
     // What is left of each direction's budget after membership.
     let rest = limit.map(|limit| limit - for_b.len().max(for_a.len()));
-    // Behind-floor fallback (bug B2): a peer whose frontier predates our
-    // compaction floor cannot be fed by prefix rounds; hand it the
-    // full-state snapshot (kept versions with content) instead, then
-    // run the normal rounds for everything after the floor.
-    // `a_behind` reads "b is behind a's floor" (see
-    // `frontier_at_or_after_floor`): that side receives a's snapshot.
-    let a_behind = !a.replica.frontier_at_or_after_floor(&b.replica.frontier());
-    let b_behind = !b.replica.frontier_at_or_after_floor(&a.replica.frontier());
-    if a_behind || b_behind {
-        if a_behind {
-            let snap = a.replica.snapshot_for(&b.replica.frontier());
-            b.replica
-                .receive_snapshot(&snap)
-                .map_err(ConnectError::Sync)?;
-        }
-        if b_behind {
-            let snap = b.replica.snapshot_for(&a.replica.frontier());
-            a.replica
-                .receive_snapshot(&snap)
-                .map_err(ConnectError::Sync)?;
-        }
-    }
+    // No snapshot fallback (bug B2): compaction keeps the whole log
+    // index, so `meet`'s prefix rounds carry a peer whose frontier
+    // predates the floor exactly as before compaction — only non-live
+    // content bytes are gone, and live heads/bases travel loaded.
     meet(&mut a.replica, &mut b.replica, rest).map_err(ConnectError::Sync)?;
     // Entries removed devices wrote after their removal stay in the history
     // but are hidden on both sides.

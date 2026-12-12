@@ -459,17 +459,12 @@ pub fn run_gated(
         loop {
             let (frontier, entries) = recv_round(device, save, conn, &mut received)?;
             if cursor == 0 && to_send.is_empty() {
-                if !device.replica.frontier_at_or_after_floor(&frontier) {
-                    // Peer behind our compaction floor: full-state snapshot
-                    // first (bug B2), then the normal prefix rounds.
-                    let snap = device.replica.snapshot_for(&frontier);
-                    send_snapshot(conn, &snap)?;
-                    // Our own missing list is recomputed below from the
-                    // peer's updated frontier.
-                    to_send = device.replica.missing_for(&frontier);
-                } else {
-                    to_send = device.replica.missing_for(&frontier);
-                }
+                // No snapshot fallback (bug B2): compaction keeps the
+                // whole log index, so a peer behind the floor still
+                // prefix-agrees and the normal chunked rounds carry it
+                // across. A per-session snapshot duplicated the delta
+                // on the wire and churn sessions never finished.
+                to_send = device.replica.missing_for(&frontier);
             }
             received += device
                 .replica
@@ -498,10 +493,6 @@ pub fn run_gated(
             .map_err(SessionError::Sync)?;
         let to_send = device.replica.missing_for(&frontier);
         let mut cursor = 0usize;
-        if !device.replica.frontier_at_or_after_floor(&frontier) {
-            let snap = device.replica.snapshot_for(&frontier);
-            send_snapshot(conn, &snap)?;
-        }
         loop {
             if !on_round(&peer) {
                 return Err(SessionError::NotMember(peer));
