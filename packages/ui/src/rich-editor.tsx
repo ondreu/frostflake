@@ -1594,6 +1594,11 @@ class NoteController {
       return;
     }
     if (outcome.action === "restore") {
+      // A restore over a note this editor is already showing with unsaved
+      // edits would banner over the user's live text: the live edits are
+      // the draft (writeDraftSoon keeps them stored), so only restore
+      // onto a clean editor.
+      if (this.capture().length > 0) return;
       this.draft = draft;
       if (draft.text !== snapshot.source) {
         await this.restoreDraftText(draft.text, snapshot);
@@ -1601,12 +1606,16 @@ class NoteController {
       return;
     }
     if (outcome.action === "merged") {
+      if (this.capture().length > 0) return;
       this.draft = { ...draft, text: outcome.text };
       await this.restoreDraftText(outcome.text, snapshot, MERGED_ELSEWHERE);
       return;
     }
     // Overlap: the draft stays in the store and the banner shows both
-    // versions until Keep mine or Keep theirs answers it.
+    // versions until Keep mine or Keep theirs answers it. Never banner
+    // over live unsaved edits: they are the draft, and their own save
+    // path (reload/mergeHeld) banners with the correct held text.
+    if (this.capture().length > 0) return;
     this.draft = draft;
     this.env.conflict(draft.text, snapshot.source);
   }
