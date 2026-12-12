@@ -354,9 +354,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const canCreateObject = typeof host.createObject === "function" && !objects.error && objects.types.length > 0;
   const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite ? [
     { id: "new-object", label: "New object…", icon: "plus", run: () => setCreating({ type: null }) },
-    ...objects.types.map((type): SwitcherCommand => ({
-      id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => void createUntitled(type.name),
-    })),
+    ...objects.types.flatMap((type): SwitcherCommand[] => [
+      { id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => setCreating({ type: type.name }) },
+      { id: `untitled:${type.name}`, label: `New ${type.name} (untitled)`, icon: "plus", run: () => void createUntitled(type.name) },
+    ]),
   ] : [];
   if (canCreateNote && canWrite) switcherCommands.push(
     { id: "new-note", label: t("note.newCommand", "New note…"), icon: "plus", run: () => setCreatingNote(true) },
@@ -368,7 +369,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   });
   if (canCapture) switcherCommands.push({
     id: "capture-note", label: t("inbox.captureCommand", "Capture to Inbox…"), icon: "inbox", run: () => setCapturing(true),
-  });
   });
   switcherCommands.push(
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
@@ -402,6 +402,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   /** Opens the created object and says what happened to its base. */
   async function objectCreated(path: string, message: string) {
+    setCreating(null);
     setCreatingNote(false);
     setFilesVersion((version) => version + 1);
     const cursor = pendingCursor.current;
@@ -834,7 +835,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const creationAvailable = canCreateNote || canCreateObject;
   function newButton(floating = false) {
     return creationAvailable && <NewObjectButton types={canCreateObject ? objects.types : []} plain={canCreateNote}
-      disabled={busy || !canWrite} floating={floating} onPick={(type) => void createUntitled(type)} onNote={() => setCreatingNote(true)} />;
+      disabled={busy || !canWrite} floating={floating} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} />;
   }
   return (
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
@@ -1129,6 +1130,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {switching && <QuickSwitcher host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
+          {creating && canCreateObject && (
+            <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
+              onClose={() => setCreating(null)}
+              onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
+          )}
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
             onCreated={(path) => void objectCreated(path, t("note.created", "Note created."))} />}
