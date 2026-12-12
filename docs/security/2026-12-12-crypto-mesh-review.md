@@ -32,7 +32,7 @@ are larger changes and are proposals only.
 ## CMR-01 — Held-position resolve consumed peer bytes without verifying the entry
 
 - Severity: Low (defense in depth; see the wire analysis below).
-- Location: `crates/pkm-mesh/src/lib.rs`, `Replica::receive` (line 704)
+- Location: `crates/pkm-mesh/src/lib.rs`, `Replica::receive` (line 702)
   and `Replica::receive_snapshot` (line 587), held-position early-continue
   paths.
 - Impact: when a peer re-sent an entry at a log position this device
