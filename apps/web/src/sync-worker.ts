@@ -15,6 +15,9 @@ const noCore: Core = {
   planArtifactDailyAppend() {
     throw new Error("the sync worker does not write daily notes");
   },
+  mergeNotes() {
+    throw new Error("the sync worker does not merge notes");
+  },
   dailyPath() {
     throw new Error("the sync worker does not create notes");
   },

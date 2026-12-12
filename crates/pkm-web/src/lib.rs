@@ -1351,6 +1351,57 @@ pub unsafe extern "C" fn pkm_plan_transaction(
     code
 }
 
+/// Three-way merges `ours` and `theirs`, two edits of `base`, with the
+/// shared core merge (`pkm_core::merge::merge3`, the sync auto-merge rules).
+/// The request is `{"base": "...", "ours": "...", "theirs": "..."}`; the
+/// answer is `{"clean": true, "text": "..."}` or `{"clean": false}`.
+pub fn merge_notes(base: &[u8], ours: &[u8], theirs: &[u8]) -> (i32, String) {
+    let (Ok(base), Ok(ours), Ok(theirs)) = (
+        std::str::from_utf8(base),
+        std::str::from_utf8(ours),
+        std::str::from_utf8(theirs),
+    ) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_core::merge::merge3(base, ours, theirs) {
+        pkm_core::merge::Merge::Clean(text) => (
+            status::OK,
+            serde_json::json!({ "clean": true, "text": text }).to_string(),
+        ),
+        pkm_core::merge::Merge::Conflict => (
+            status::OK,
+            serde_json::json!({ "clean": false }).to_string(),
+        ),
+    }
+}
+
+/// Three-way merges `ours` and `theirs` over `base`
+/// (see [`merge_notes`]). Each pointer must point to its length of
+/// readable bytes.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_merge_notes(
+    base_ptr: *const u8,
+    base_len: usize,
+    ours_ptr: *const u8,
+    ours_len: usize,
+    theirs_ptr: *const u8,
+    theirs_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        merge_notes(
+            input(base_ptr, base_len),
+            input(ours_ptr, ours_len),
+            input(theirs_ptr, theirs_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
 /// Plans a block-handle operation (see [`plan_block`]). The result is the
 /// answer JSON.
 ///
