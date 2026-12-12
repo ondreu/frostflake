@@ -317,7 +317,7 @@ async fn leases_and_kinds_are_validated() {
     let (status, value) = h.approve_with(&h.member_token, json!({}));
     assert_eq!(status, 400, "{value}");
     assert_eq!(value["error"], "invalid_wraps");
-    let (status, value) = h.approve_with(&h.member_token, durable_add(&h));
+    let (status, value) = h.approve_with(&h.member_token, durable_add());
     assert_eq!(status, 200, "{value}");
     assert!(value["expires_at"].is_null());
 }
@@ -474,7 +474,7 @@ async fn approval_after_a_rotation_carries_one_wrap_per_epoch() {
 }
 
 /// A durable approval body carrying the member's signed Add op.
-fn durable_add(h: &Harness) -> Value {
+fn durable_add() -> Value {
     let owner = DeviceSigningKey::from_bytes([0x21; 32]);
     let genesis = owner.sign_create(
         &owner.public_hex(),
@@ -527,7 +527,7 @@ async fn rotation_is_due_while_an_ended_device_holds_the_current_key() {
     // A device wrapped in the current epoch that is then removed: due again.
     let (status, value) = h.approve_with(
         &h.member_token,
-        json!({"wraps": [{"epoch": first.to_string(), "sealed": "AQID"}], "chain_add": durable_add(&h)["chain_add"], "signing_public": durable_add(&h)["signing_public"]}),
+        json!({"wraps": [{"epoch": first.to_string(), "sealed": "AQID"}], "chain_add": durable_add()["chain_add"], "signing_public": durable_add()["signing_public"]}),
     );
     assert_eq!(status, 200, "{value}");
     let laptop = value["device_id"].as_str().unwrap().to_owned();
