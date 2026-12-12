@@ -724,7 +724,9 @@ try {
       capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
     })).sessionId;
     const restarted = new Window(session);
-    await restarted.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+    // Same readiness check as the first launch (V9 renders the vault
+    // kind in the brand subtitle, not the old "Test writes enabled").
+    await restarted.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
     await restarted.goTo(draftPath);
     await restarted.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
     await previewView(restarted);
