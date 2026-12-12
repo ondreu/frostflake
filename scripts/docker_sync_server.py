@@ -273,8 +273,10 @@ def compose_checks(client, root):
         assert "./sync.sqlite3" in listing and "./blobs/" in listing, listing
         shell(f"{dc} start sync")
         time.sleep(1)
-        # A change after the backup, then a restore: the devices send back
-        # what the restored server lost.
+        # A change after the backup, then a restore. With a signed history
+        # checkpoint the restored server is a rollback, so the client must
+        # refuse it with a typed code and keep its bytes; recovery from an
+        # older backup is now an explicit user decision, not a silent rewind.
         latest = TEXT.replace(b"pump", b"gasket")
         (laptop / NOTE).write_bytes(latest)
         devices.sync("Laptop")
@@ -283,9 +285,10 @@ def compose_checks(client, root):
               f"-c 'find /data -mindepth 1 -delete && tar -xzf - -C /data' < sync-data.tar.gz")
         shell(f"{dc} start sync")
         time.sleep(1)
-        assert devices.sync("Laptop")["rewound"] is True
-        devices.sync("Phone")
-        assert (phone / NOTE).read_bytes() == latest
+        refused = devices.sync("Laptop", expect_ok=False)
+        assert refused.returncode != 0
+        assert "checkpoint_replay" in refused.stdout, (refused.stdout, refused.stderr)
+        assert (laptop / NOTE).read_bytes() == latest
         return latency
     finally:
         docker(*compose, "down", "-v", env=env, check=False)
