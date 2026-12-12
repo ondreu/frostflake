@@ -1226,10 +1226,14 @@ async function scenario(kind, url, workspace) {
   current = current.replace("Then lunch.", "Then dinner.");
   await putExternal(otherTab, DAILY, encode(current));
   await previewEdit(page, "Then lunch", " And tea.");
-  await page.getByText("Your text was not saved:").waitFor();
+  // WEX-01: the overlapping edit cannot merge, so the persistent banner
+  // (both versions, Keep mine / Keep theirs) holds it - and the latest
+  // version on disk is untouched.
+  await page.getByRole("button", { name: "Keep theirs" }).waitFor();
   assert.deepEqual((await exportStore(page))[DAILY], encode(current));
   await page.locator(".preview .unit", { hasText: "Then dinner." }).waitFor();
-  await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByRole("button", { name: "Keep theirs" }).click();
+  await page.waitForFunction(() => document.querySelector(".banner.draft-conflict") === null);
   await clickBelowLastBlock(page);
   await page.keyboard.type("Closing line.");
   await page.keyboard.press("Escape");
