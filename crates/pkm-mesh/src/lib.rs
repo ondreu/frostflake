@@ -1219,7 +1219,16 @@ impl Replica {
         if !path_key(path).ends_with(".md") {
             return None;
         }
-        let bases = self.merge_bases(live);
+        // Deterministic fold order (mesh stress hunt): `live` arrives in
+        // by_path arrival order, which a compaction reopen reorders;
+        // merge3 is order-sensitive (ours wins overlaps), so the fold
+        // must be a pure function of the log. Sorted by version id,
+        // the merge result is identical on every device holding the
+        // same entries, before and after any reopen.
+        let mut ordered: Vec<VersionId> = live.to_vec();
+        ordered.sort();
+        ordered.dedup();
+        let bases = self.merge_bases(&ordered);
         // Virtual base (criss-cross, mesh stress hunt seed 7): with
         // several nearest bases, merge them pairwise first — each
         // against their own nearest common ancestor — in version-id
@@ -1270,16 +1279,6 @@ impl Replica {
             }
         };
         let base = std::str::from_utf8(&base_bytes).ok()?;
-        // Fold in version-id order, never arrival order (mesh stress
-        // hunt): `live` comes from `heads`, whose order is the by_path
-        // arrival order — after a compaction reopen that order differs
-        // from the pre-compaction one, and merge3 is order-sensitive
-        // (ours wins overlapping regions). Sorting makes the fold a
-        // pure function of the log, so a reopened device shows the
-        // same merged view as the live one.
-        let mut ordered: Vec<VersionId> = live.to_vec();
-        ordered.sort();
-        ordered.dedup();
         let first_bytes = self.versions[&ordered[0]].content_bytes()?;
         let mut merged = std::str::from_utf8(&first_bytes).ok()?.to_owned();
         for head in &ordered[1..] {
