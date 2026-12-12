@@ -478,6 +478,29 @@ try {
   assert.ok(await sameFiles(), "both devices agree after rename-vs-edit");
   assert.deepEqual(await pending(), [], "rename-vs-edit pends nothing");
 
+  // Open the retained side of the earlier conflict in the note history. The
+  // editor compares it with the note that is now at the path and restores it
+  // through an ordinary edit, so the restored bytes sync to the other device.
+  const tree = tab.getByRole("navigation", { name: "Files", exact: true });
+  const projects = tree.locator('button[title="Projects"]');
+  if ((await projects.getAttribute("aria-expanded")) !== "true") await projects.click();
+  await tree.locator('button[title="Projects/Atlas-renamed.md"]').click();
+  await tab.locator('.note-header[data-path="Projects/Atlas-renamed.md"]').waitFor();
+  await tab.getByLabel("View options", { exact: true }).click();
+  await tab.getByRole("button", { name: "Version history", exact: true }).click();
+  const history = tab.getByRole("dialog", { name: "Version history", exact: true });
+  await history.locator(`[data-revision="${record.shown_revision}"]`).click();
+  assert.equal(await history.getByRole("region", { name: "Selected version" }).locator("pre").textContent(), shownText);
+  assert.equal(await history.getByRole("region", { name: "Current note" }).locator("pre").textContent(),
+    "# Atlas\n\nStatus: indexing the river survey.\n");
+  await history.getByRole("button", { name: "Restore as new version" }).click();
+  await history.waitFor({ state: "detached" });
+  await until("the history restore on both devices", async () => {
+    laptopSync();
+    return (await browserFiles())["Projects/Atlas-renamed.md"]?.toString() === shownText
+      && (await files(laptop))["Projects/Atlas-renamed.md"]?.toString() === shownText;
+  }, 30_000);
+
   // 5. The built app runs under its Content Security Policy without
   // violations, and the policy blocks what it should.
   const csp = await tab.evaluate(() => ({

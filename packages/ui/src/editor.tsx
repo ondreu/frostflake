@@ -21,6 +21,7 @@ import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading } from "./note-title";
+import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
 import { AgentWorkspace } from "./agent-dock";
 import { DeepSearch } from "./deep-search";
@@ -193,6 +194,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
   const [note, setNote] = useState<Snapshot>();
+  const [historyPath, setHistoryPath] = useState<string | null>(null);
   const [noteActivation, setNoteActivation] = useState(0);
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
@@ -757,6 +759,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     }}>{t("editor.source", "Source")}</button>
                   </div>
                   <LineWidthControl />
+                  {host.listNoteVersions && host.readNoteVersion && <button type="button" className="secondary"
+                    onClick={(event) => {
+                      const options = event.currentTarget.closest("details");
+                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                      setHistoryPath(note.path);
+                    }}><Icon name="history" />{t("history.title", "Version history")}</button>}
                 </div>
               </details>
             </>
@@ -871,6 +879,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <button type="button" className="secondary" onClick={() => selectView(SEARCH)}><Icon name="search" />{SEARCH.label}</button>
         </div>} />}
 
+      {historyPath && <NoteHistory key={historyPath} host={host} path={historyPath}
+        canWrite={canWrite && !replacement && !blockDrafts[historyPath]?.length}
+        onClose={() => setHistoryPath(null)} onRestore={(saved) => {
+          acceptNote(saved);
+          if (saved.recovery_id) setRecoveryId(saved.recovery_id);
+          refreshFiles();
+          setHistoryPath(null);
+          setStatus(t("history.restored", "Version restored."));
+        }} />}
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={setBase} />

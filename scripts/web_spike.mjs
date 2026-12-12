@@ -3659,6 +3659,14 @@ async function blockControls(kind, url) {
       .getByRole("button", { name: "Block source fixture", exact: true }).click();
     const html = page.locator(".preview [data-unit=html]");
     await html.waitFor();
+    await page.getByLabel("View options", { exact: true }).click();
+    await page.getByRole("button", { name: "Version history", exact: true }).click();
+    const history = page.getByRole("dialog", { name: "Version history", exact: true });
+    await history.getByText("This vault has no retained versions for this note.").waitFor();
+    assert.equal(await history.getByRole("button", { name: "Restore as new version" }).count(), 0);
+    await history.getByRole("button", { name: "Close", exact: true }).press("Escape");
+    await history.waitFor({ state: "detached" });
+    assert.equal(await page.getByLabel("View options", { exact: true }).evaluate((control) => control === document.activeElement), true);
     await html.getByRole("button", { name: "Edit source" }).focus();
     await html.getByRole("button", { name: "Edit source" }).press("Enter");
     const source = html.getByRole("textbox", { name: "Block Markdown" });

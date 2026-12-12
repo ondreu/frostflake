@@ -48,6 +48,8 @@ Host-specific entry points, complete behavior paths, exhaustive cross-document c
 
 ## Chunk C evidence (December 12, 2026)
 
+Version history uses the vault's retained entries, with compare and revision-checked restore. The local-only empty state and return focus are covered by the block-controls browser test. The browser sync suite restores an actual earlier version and checks its exact bytes on both devices.
+
 The editor uses the merged caret and save fixes, a compact formatting toolbar, and secondary View options. The desktop block handle appears on hover or keyboard focus. Touch devices can access it directly. Rendered blocks expose Edit source, and the block planner supplies move, transform, duplicate, and delete. The writing width persists per vault on the device. Properties can appear in Context, below the title, or be hidden. The add-property fields and actions wrap inside the panel.
 
 `WEB_SPIKE_ONLY=block-controls node scripts/web_spike.mjs` checks HTML source edits at the original byte range, math cancellation, duplicating a block through the exact core contract, and persisted width and property placement in OPFS and IndexedDB. `web_shell.mjs --editor-screenshots` captures the note and surrounding workspace in `test-results/ui-c-editor`. Native block dragging, a full screen-reader pass, and visual checks of the remaining content states are pending.
