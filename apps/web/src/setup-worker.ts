@@ -1,7 +1,7 @@
 // Server setup in a dedicated worker: the WASM setup session and the wrapped
 // token/key never reach the page. The worker performs every fetch itself.
 
-import init, { SetupKit, SetupSession, genesisFor, newDeviceId, newSigningKey, newWrappingKey, signingPublic, wrapEpochsFor, wrappingPublic } from "./generated/pkm_sync_web.js";
+import init, { SetupKit, SetupSession, newDeviceId, newSigningKey, newWrappingKey, signingPublic, wrapEpochsFor, wrappingPublic } from "./generated/pkm_sync_web.js";
 import { sealSecret, useSecret } from "./server-keys.ts";
 
 type Request =
@@ -188,7 +188,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         const wrapping = newWrappingKey();
         const signing = newSigningKey();
         const deviceId = newDeviceId();
-        const genesis = genesisFor(kit.ownerSigningKey(), signingPublic(signing), wrappingPublic(wrapping), deviceId);
+        const genesis = SetupSession.genesisFor(kit.ownerSigningKey(), signingPublic(signing), wrappingPublic(wrapping), deviceId);
         const session = SetupSession.claim(request.server, request.code, request.name,
           kit.serverKey(), kit.recoveryPublic(), genesis);
         const done = doneResult(await finish(session, request.server));
@@ -265,8 +265,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
           if (secrets.signing && secrets.trust && typeof joinerSigning === "string" && typeof joinerDevice === "string") {
             try {
               const trust = JSON.parse(secrets.trust) as { op_ids?: string[]; root_public?: string };
-              const { addOpFor } = await import("./generated/pkm_sync_web.js");
-              options.chain_add = addOpFor(secrets.signing, JSON.stringify(trust.op_ids ?? []), joinerDevice, joinerSigning, String(pending?.public ?? ""));
+              options.chain_add = SetupSession.addOpFor(secrets.signing, JSON.stringify(trust.op_ids ?? []), joinerDevice, joinerSigning, String(pending?.public ?? ""));
               options.root_signing_public = trust.root_public;
             } catch { /* unchained member: approval stays legacy */ }
           } else if (secrets.trust) {

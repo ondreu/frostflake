@@ -165,13 +165,15 @@ fn honest_setup_pair_rotate_and_remove_flow_works() {
     // Claim: device 1 is admitted by the owner-signed Create op.
     let create = create_op();
     let mut pin = PinnedTrust::new(owner().public_hex(), op_id(&create));
-    let m = pin.verify_chain(&[create.clone()], vault_id()).unwrap();
+    let m = pin
+        .verify_chain(std::slice::from_ref(&create), vault_id())
+        .unwrap();
     assert_eq!(m.len(), 1);
     assert_eq!(m[&d1()].signing, sign1().public_hex());
 
     // Pairing: device 2 admitted by device 1's signed Add.
     let add2 = add2_op(vec![op_id(&create)]);
-    let pin = pin.advance(&[add2.clone()]).unwrap();
+    let pin = pin.advance(std::slice::from_ref(&add2)).unwrap();
     let m = pin.members().clone();
     assert_eq!(m.len(), 2);
     assert_eq!(m[&d2()].wrapping, wrap2().public_hex());
@@ -215,7 +217,8 @@ fn attack_a_server_registers_its_own_wrapping_key_for_a_fake_device() {
     // refuse to rotate to a wrapping public that is not the pinned one.
     let create = create_op();
     let mut pin = PinnedTrust::new(owner().public_hex(), op_id(&create));
-    pin.verify_chain(&[create.clone()], vault_id()).unwrap();
+    pin.verify_chain(std::slice::from_ref(&create), vault_id())
+        .unwrap();
     let fake_wrap = WrappingKey::from_bytes([0x77; 32]);
     let registration =
         sign1().sign_wrapping_registration(vault_id(), d1(), &fake_wrap.public_hex());
@@ -250,7 +253,8 @@ fn attack_b_server_publishes_an_epoch_with_a_key_it_chose() {
     let create = create_op();
     let add2 = add2_op(vec![op_id(&create)]);
     let mut pin = PinnedTrust::new(owner().public_hex(), op_id(&create));
-    pin.verify_chain(&[create.clone()], vault_id()).unwrap();
+    pin.verify_chain(std::slice::from_ref(&create), vault_id())
+        .unwrap();
     let pin = pin.advance(&[add2]).unwrap();
     let e1 = KeyEpoch::from_bytes([5; 16]);
     let chosen = [0x66u8; 32];
@@ -305,7 +309,8 @@ fn attack_b_server_publishes_an_epoch_with_a_key_it_chose() {
 fn attack_c_server_replays_an_old_epoch_as_current() {
     let create = create_op();
     let mut pin = PinnedTrust::new(owner().public_hex(), op_id(&create));
-    pin.verify_chain(&[create.clone()], vault_id()).unwrap();
+    pin.verify_chain(std::slice::from_ref(&create), vault_id())
+        .unwrap();
     let e1 = KeyEpoch::from_bytes([1; 16]);
     let e2 = KeyEpoch::from_bytes([2; 16]);
     let p1 = honest_publish(&sign1(), e1, None, &[0x51; 32], &[(d1(), &wrap1())], None);
@@ -368,9 +373,10 @@ fn attack_e_removed_device_signs_a_new_epoch() {
     let add2 = add2_op(vec![op_id(&create)]);
     let add3 = add3_op(vec![op_id(&add2)]);
     let remove3 = remove3_op(vec![op_id(&add3)]);
-    let ops = vec![create.clone(), add2.clone(), add3.clone(), remove3.clone()];
+    let ops = [create.clone(), add2.clone(), add3.clone(), remove3.clone()];
     let mut pin = PinnedTrust::new(owner().public_hex(), op_id(&create));
-    pin.verify_chain(&[create.clone()], vault_id()).unwrap();
+    pin.verify_chain(std::slice::from_ref(&create), vault_id())
+        .unwrap();
     let pin = pin.advance(&ops[1..]).unwrap();
     assert!(!pin.members().contains_key(&d3()));
 
@@ -433,7 +439,8 @@ fn restore_from_the_recovery_kit_reestablishes_trust() {
         wrap1().public_hex(),
     );
     let mut pin = PinnedTrust::new(root_public.clone(), op_id(&create));
-    pin.verify_chain(&[create.clone()], vault_id()).unwrap();
+    pin.verify_chain(std::slice::from_ref(&create), vault_id())
+        .unwrap();
 
     // A chain from a different genesis (different root) is refused.
     let other_genesis = crate::support::other_genesis();

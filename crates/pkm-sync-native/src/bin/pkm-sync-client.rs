@@ -429,17 +429,18 @@ fn add_session_main(arguments: &[String]) -> Result<(), String> {
         .remove("--bootstrap-file")
         .map(|path| std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}")))
         .transpose()?;
+    let device_id: pkm_sync::DeviceId = values
+        .remove("--device-id")
+        .ok_or("missing --device-id")?
+        .parse()
+        .map_err(|_| "invalid --device-id")?;
     if let Some(flag) = values.keys().next() {
         return Err(format!("unknown option {flag}"));
     }
     let wrapping = state.wrapping_key().map_err(|error| error.to_string())?;
     let transport = http_transport(&server, vault, &token, ca.as_deref())?;
     let signing = state.signing_key().map_err(|error| error.to_string())?;
-    let device_id: pkm_sync::DeviceId = values
-        .remove("--device-id")
-        .ok_or("missing --device-id")?
-        .parse()
-        .map_err(|_| "invalid --device-id")?;
+    let device_id = device_id;
     let signature = signing.sign_wrapping_registration(vault, device_id, &wrapping.public_hex());
     let reg = block_on(transport.register_wrapping(&wrapping.public_hex(), &signature));
     reg.map_err(|error| error.to_string())?;

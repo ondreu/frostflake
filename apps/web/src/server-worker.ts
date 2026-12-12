@@ -171,7 +171,7 @@ async function pairing(address: string, code: string, name: string): Promise<{ s
 /** Makes these credentials the session's. The vault and the sync state are not touched. */
 function install(next: Secrets) {
   const [store, sync] = engine();
-  remember(next.token, next.key, next.wrapping, next.signing);
+  remember(next.token, next.key, next.wrapping, ...(next.signing ? [next.signing] : []));
   secrets = next;
   settingsJson = JSON.stringify(next);
   // A web session never rotates keys: only durable browser devices may (they
