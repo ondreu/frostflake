@@ -28,6 +28,17 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Crypto issue 4: pre-auth message cap (mesh transports)
+
+Branch `iris/crypto-preauth-cap`, December 12, 2026. Both mesh transports (Noise LAN and iroh) now refuse a session message above 64 KiB (`PRE_AUTH_CAP`) until the peer's proof verifies, then above 128 MiB (`AUTH_CAP`), raised by `Conn::authenticate` in `session.rs` only after `verify_strict` succeeds; iroh no longer pre-allocates `vec![0u8; length]`. Design and red/green history in `docs/crypto.md` §6(c)/§7.4.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12, `174762ef`/`19143113`: `a_message_above_the_preauth_cap_is_refused_before_buffering` (Noise lib) FAILED with `WouldBlock` vs `InvalidData` (old code waited for the body); `a_preauth_announcement_above_the_cap_is_refused_without_waiting_for_the_body` (iroh lib) FAILED with a 5 s timeout waiting for the body. Both exit 101 on the Bazzite desktop through `scripts/run_heavy.sh --wait`. |
+| Green after the fix | 2026-12-12: `pkm-mesh-native --lib` ok (incl. both new pre-auth tests and `an_oversized_announcement_is_refused_before_buffering` now announcing `AUTH_CAP + 1`); `pkm-mesh-iroh --lib` ok (pre-auth refusal + post-auth acceptance); `pkm-mesh --test session` 6 passed; `pkm-mesh --test churn` 3 passed; `pkm-mesh-iroh --test iroh` 4 passed. Desktop through `scripts/run_heavy.sh --wait` on `ee2e67b3` (pre-merge); the merged+formatted SHA re-gates below. |
+| `scripts/check.sh` / `scripts/web_checks.sh` | Final SHA: see the gate row. |
+| Branch CI | Final SHA: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`, `supply-chain`) on the exact commit; run link in the task report. |
+
 ## Write-path properties and patch fuzzing
 
 Latest: December 12, gate `e425d68` green on all six jobs (run 48926230532). `crates/pkm-vault-fs/tests/write_path_props.rs` holds 7 properties:
@@ -59,6 +70,8 @@ Latest: December 12, `3434b7d`, CI gate green on all six jobs. Tests:
 ## Large-vault speed
 
 Latest: December 12, `0ebc638`, CI gate green on all six jobs. `crates/pkm-vault-fs/tests/large_vault_search.rs` (2,000-note temp vault) passes: a repeat search takes at most a quarter of the cold search, and an external edit or a delete is seen. Iris checked that the test fails with the cache disabled. Measurements on a 10,000-note vault are in `docs/perf/2026-12-12-large-vault.md`.
+
+Follow-up (same day, `iris/large-vault-scans`): backlinks, the tasks query and Bases views read through a shared stamp-keyed parse cache (`note_cache.rs`). `crates/pkm-vault-fs/tests/large_vault_scans.rs` passes: repeat backlinks/tasks at most a quarter of a fresh-vault cold call (Bases a half — evaluator floor), external edit/delete/rename seen, cached results equal a fresh vault's; mutation-checked on the bench desktop. At 10,000 notes repeat backlinks/tasks fell from ~390/~430 ms to ~50/~46 ms; Bases ~520 → ~440 ms (evaluator-bound). Local `check.sh`/`web_checks.sh` did not run (Bazzite Data disk at its 30 GB floor); the accepted gate is GitHub CI on the exact branch SHA.
 
 ## Sync step 2 (pending conflicts) and mesh B1 (churn convergence)
 
@@ -1707,3 +1720,69 @@ a draft is unsaved.
 
 Code tree verified by CI: see the branch's final SHA in the report; this
 row is docs-only on top of it.
+=======
+## Bughunt A2/A3 (December 12, 2026, branch `iris/bughunt-a2-a3`)
+
+A2: a wikilink keeps the form it was written in — a path-styled link
+stays path-styled through renames of either end, a bare link stays
+bare unless it would become ambiguous or resolve elsewhere, then
+the shortest unambiguous path; rename-then-rename-back is
+byte-identical (one documented exemption: a bare link the outward
+trip itself had to escalate to a path in the moved note comes back
+in that path form). A3: delete reports every canvas file card it
+breaks, symmetric with move planning.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12 on the Bazzite desktop through `scripts/run_heavy.sh --wait`: `pkm-retrieval --test bughunt_link_props`: 8 passed / 1 failed (`delete_reports_canvas_file_cards_pure_planner` returned `[Daily/A.md Target]` without the two canvas entries); `bare_link_escalates_to_shortest_unambiguous_path` failed with `[[Archive/2026/Sub/Kit]]` where `[[Sub/Kit]]` was expected; `pkm-vault-fs --test bughunt_moves delete_of_canvas_shown_note_reports_the_canvas_card` failed (no canvas entry in the preview). The strengthened round-trip property passed its 256 cases before the fix outside the documented collapse. |
+| Green after the fixes | 2026-12-12: `bughunt_link_props` 10/10, `link_update` 4/4, `bughunt_moves` 3/3, `pkm-web` tests pass. |
+| `scripts/check.sh` | 2026-12-12 on the final commit through `scripts/run_heavy.sh --wait` on the Bazzite desktop. |
+| `scripts/web_checks.sh` | 2026-12-12 on the final commit through `scripts/run_heavy.sh --wait --exclusive` on the Bazzite desktop. |
+| GitHub CI | `check.yml` on `iris/bughunt-a2-a3`: all six jobs (check, web, desktop, docker, windows, supply-chain) green on the final SHA; run id in the task report. |
+
+## Sync B4: batched initial push (branch `iris/sync-b4-push`, 2026-12-12)
+
+Bug: server-path initial push saved the full sync state per file and pushed one
+version per request (~40× slower than mesh; see `docs/bugs/2026-12-11-sync.md`
+B4). Fix: the engine batches one scan's changes into server groups of up to 64
+versions (`crates/pkm-sync/src/engine.rs`); the pending/outbox protocol and the
+wire formats are unchanged, and a crash mid-push replays the same version ids.
+
+| Check | Latest result |
+| --- | --- |
+| Bench guard | 2026-12-12: `initial_push_batches_versions_and_state_saves` (`crates/pkm-sync-server/tests/engine.rs`, 200 synthetic notes): before 200 pushes / 501 saves / 60,000 billed file-records / 683 ms; after 4 pushes (max 64 versions) / 13 saves / 1,768 billed / 408–441 ms. Red without the fix (exit 101, per-file saves), green with it. |
+| Crash resume | 2026-12-12: `crash_mid_initial_push_resumes_without_loss_or_duplicates`: kill after the server accepts the first batch, restart replays idempotently, peer byte-identical, server sequence exactly one per note. Passes before (correctness unchanged) and after the fix. |
+| Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native -p pkm-sync-web` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait`; workspace `cargo clippy -- -D warnings` and `cargo fmt --check` exit 0. |
+
+## Bughunt A2/A3 (December 12, 2026, branch `iris/bughunt-a2-a3`)
+
+A2: a wikilink keeps the form it was written in — a path-styled link
+stays path-styled through renames of either end, a bare link stays
+bare unless it would become ambiguous or resolve elsewhere, then
+the shortest unambiguous path; rename-then-rename-back is
+byte-identical (one documented exemption: a bare link the outward
+trip itself had to escalate to a path in the moved note comes back
+in that path form). A3: delete reports every canvas file card it
+breaks, symmetric with move planning.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12 on the Bazzite desktop through `scripts/run_heavy.sh --wait`: `pkm-retrieval --test bughunt_link_props`: 8 passed / 1 failed (`delete_reports_canvas_file_cards_pure_planner` returned `[Daily/A.md Target]` without the two canvas entries); `bare_link_escalates_to_shortest_unambiguous_path` failed with `[[Archive/2026/Sub/Kit]]` where `[[Sub/Kit]]` was expected; `pkm-vault-fs --test bughunt_moves delete_of_canvas_shown_note_reports_the_canvas_card` failed (no canvas entry in the preview). The strengthened round-trip property passed its 256 cases before the fix outside the documented collapse. |
+| Green after the fixes | 2026-12-12: `bughunt_link_props` 10/10, `link_update` 4/4, `bughunt_moves` 3/3, `pkm-web` tests pass. |
+| `scripts/check.sh` | 2026-12-12 on the final commit through `scripts/run_heavy.sh --wait` on the Bazzite desktop. |
+| `scripts/web_checks.sh` | 2026-12-12 on the final commit through `scripts/run_heavy.sh --wait --exclusive` on the Bazzite desktop. |
+| GitHub CI | `check.yml` on `iris/bughunt-a2-a3`: all six jobs (check, web, desktop, docker, windows, supply-chain) green on the final SHA; run id in the task report. |
+
+## Sync B4: batched initial push (branch `iris/sync-b4-push`, 2026-12-12)
+
+Bug: server-path initial push saved the full sync state per file and pushed one
+version per request (~40× slower than mesh; see `docs/bugs/2026-12-11-sync.md`
+B4). Fix: the engine batches one scan's changes into server groups of up to 64
+versions (`crates/pkm-sync/src/engine.rs`); the pending/outbox protocol and the
+wire formats are unchanged, and a crash mid-push replays the same version ids.
+
+| Check | Latest result |
+| --- | --- |
+| Bench guard | 2026-12-12: `initial_push_batches_versions_and_state_saves` (`crates/pkm-sync-server/tests/engine.rs`, 200 synthetic notes): before 200 pushes / 501 saves / 60,000 billed file-records / 683 ms; after 4 pushes (max 64 versions) / 13 saves / 1,768 billed / 408–441 ms. Red without the fix (exit 101, per-file saves), green with it. |
+| Crash resume | 2026-12-12: `crash_mid_initial_push_resumes_without_loss_or_duplicates`: kill after the server accepts the first batch, restart replays idempotently, peer byte-identical, server sequence exactly one per note. Passes before (correctness unchanged) and after the fix. |
+| Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native -p pkm-sync-web` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait`; workspace `cargo clippy -- -D warnings` and `cargo fmt --check` exit 0. |

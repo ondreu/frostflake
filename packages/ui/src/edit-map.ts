@@ -346,6 +346,17 @@ const SHOWN_TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "lis
 const HIDDEN_KINDS = new Set(["bom", "blank", "frontmatter"]);
 
 /** The unit a just-saved pending paragraph became: a shown text unit after `minByte` with the same visible or raw text. */
+/**
+ * True when a note has no shown content at all: no units, or only blank and
+ * BOM units. The rich editor builds its empty caret (a pending paragraph)
+ * into the document for exactly these notes, synchronously with the sync
+ * that loads them, so a keystroke typed immediately after opening lands in
+ * a node that already exists and already has the caret.
+ */
+export function isEmptyDocumentUnits(units: readonly { kind: string }[]): boolean {
+  return units.every((unit) => unit.kind === "blank" || unit.kind === "bom");
+}
+
 export function matchPending<T extends UnitLike>(
   bytes: Uint8Array,
   units: T[],

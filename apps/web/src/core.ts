@@ -257,9 +257,11 @@ export type Core = {
   planMoveLinks(notes: { path: string; source: string }[], files: string[], from: string, to: string): LinkPlan;
   /**
    * The inbound links deleting `deleted` would break, planned by the
-   * shared core over `notes` and `files`. Throws `{message}`.
+   * shared core over `notes`, `files`, `canvases` (path and source), and
+   * `allPaths` (every file's path, for which file a canvas card shows).
+   * Throws `{message}`.
    */
-  planBrokenLinks(notes: { path: string; source: string }[], files: string[], deleted: string): BrokenLink[];
+  planBrokenLinks(notes: { path: string; source: string }[], files: string[], deleted: string, canvases?: { path: string; source: string }[], allPaths?: string[]): BrokenLink[];
   /** The note graph over `notes`; throws `{message}`. */
   graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
   /** The top similar-note pairs over `notes` (score at least 0.30, bounded); throws `{message}`. */
@@ -790,8 +792,8 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw { message: "The move links could not be planned." };
       return output as LinkPlan;
     },
-    planBrokenLinks(notes, files, deleted) {
-      const request = new TextEncoder().encode(JSON.stringify({ notes, files, deleted }));
+    planBrokenLinks(notes, files, deleted, canvases = [], allPaths = []) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, files, canvases, all_paths: allPaths, deleted }));
       const status = withInputs([request], ([ptr, len]) => wasm.pkm_plan_broken_links(ptr, len));
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: "The broken links could not be planned." };

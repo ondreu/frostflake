@@ -2,6 +2,7 @@ import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Com
 import { localNow, type Core, type DetectionRequest } from "./core.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
+import { importEmbed, uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import type { NoteStore } from "./storage.ts";
 
 const messages = {
@@ -120,20 +121,6 @@ function checkImportName(name: string): void {
     || name === "." || name === ".." || name.startsWith(".") || name.trim() !== name || name.endsWith(".")) {
     throw failed("invalid_attachment_name", "The file name must be one plain name: no path, no separators, not hidden.");
   }
-}
-
-/** The unique name for `name` among `taken` file names: `name`, then `name 1.ext`, `name 2.ext`, … (case- and form-insensitive, as the core). */
-function uniqueImportName(name: string, taken: string[]): string {
-  const key = (candidate: string) => candidate.normalize("NFC").toLowerCase();
-  const keys = new Set(taken.map(key));
-  let candidate = name;
-  let n = 0;
-  while (keys.has(key(candidate))) {
-    n += 1;
-    const dot = name.lastIndexOf(".");
-    candidate = dot > 0 && dot < name.length - 1 ? `${name.slice(0, dot)} ${n}${name.slice(dot)}` : `${name} ${n}`;
-  }
-  return candidate;
 }
 
 /** The vault's `.frostflake/types.json` text, or null when it has none. */
@@ -338,8 +325,11 @@ export function browserHost(
   const vaultForMove = async () => {
     const notes: { path: string; source: string; revision: string }[] = [];
     const files: string[] = [];
+    const canvases: { path: string; source: string }[] = [];
+    const allPaths: string[] = [];
     for (const path of await store.list()) {
       if (path.split("/").some((part) => part.startsWith("."))) continue;
+      allPaths.push(path);
       if (/\.(md)$/i.test(path)) {
         try {
           const stored = await store.read(path);
@@ -348,11 +338,20 @@ export function browserHost(
         } catch {
           // Gone or not UTF-8 since listed: it has no links to rewrite.
         }
-      } else if (/\.(csv|canvas|base|excalidraw)$/i.test(path)) {
+      } else if (/\.canvas$/i.test(path)) {
+        files.push(path);
+        try {
+          const stored = await store.read(path);
+          const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+          canvases.push({ path, source });
+        } catch {
+          // Gone or not UTF-8 since listed: it has no file cards to report.
+        }
+      } else if (/\.(csv|base|excalidraw)$/i.test(path)) {
         files.push(path);
       }
     }
-    return { notes, files };
+    return { notes, files, canvases, allPaths };
   };
   /**
    * The pin file after `from` becomes `to` (a move) or is removed (a
@@ -561,9 +560,9 @@ export function browserHost(
       return this.moveNote!(request.path, current.revision, `${folder}${title}${extension}`);
     },
     async planDelete(path) {
-      const { notes, files } = await vaultForMove();
+      const { notes, files, canvases, allPaths } = await vaultForMove();
       try {
-        return core.planBrokenLinks(notes.map(({ path: p, source }) => ({ path: p, source })), files, path);
+        return core.planBrokenLinks(notes.map(({ path: p, source }) => ({ path: p, source })), files, path, canvases, allPaths);
       } catch (error) {
         throw failed("plan_failed", `The broken links could not be planned: ${describe(error)}`);
       }
@@ -1401,27 +1400,28 @@ export function browserHost(
       const taken = (await store.list())
         .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
         .map((path) => path.slice(prefix.length));
-      const unique = uniqueImportName(request.name, taken);
-      const path = `${prefix}${unique}`;
-      const kind = core.fileKind(path, request.bytes.subarray(0, 512)).kind;
-      const embed = kind === "image" || kind === "pdf" || kind === "media" ? `![[${path}]]` : `[[${path}]]`;
-      try {
-        await store.writeIf(path, request.bytes, null);
-      } catch (error) {
-        // Taken between the listing and the write: one retry with the next name.
-        const retry = uniqueImportName(request.name, [...taken, unique]);
-        const retryPath = `${prefix}${retry}`;
-        const retryEmbed = embed.replace(path, retryPath);
+      // Taken between the listing and a write (two drops of one name at
+      // once): retry under the next free name, re-listing each time. The
+      // embed is built from the path that actually landed -- never by
+      // string-replacing the first choice inside the embed text, which
+      // mislinked the note to a file that was never written.
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const current = attempt === 0 ? taken : (await store.list())
+          .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
+          .map((path) => path.slice(prefix.length));
+        const path = `${prefix}${uniqueImportName(request.name, current)}`;
+        const kind = core.fileKind(path, request.bytes.subarray(0, 512)).kind;
         try {
-          await store.writeIf(retryPath, request.bytes, null);
-        } catch {
-          throw failed("storage_failed", `The browser could not save the file. ${describe(error)}`);
+          await store.writeIf(path, request.bytes, null);
+        } catch (error) {
+          lastError = error;
+          continue;
         }
         onWrite();
-        return { path: retryPath, embed: retryEmbed };
+        return { path, embed: importEmbed(path, kind) };
       }
-      onWrite();
-      return { path, embed };
+      throw failed("storage_failed", `The browser could not save the file. ${describe(lastError)}`);
     },
     async queryBase(base, view) {
       // Every file the browser stores outside hidden folders: notes read as
