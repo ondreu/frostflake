@@ -942,3 +942,65 @@ test("crossUnitSteps refuses endpoints outside their units", () => {
   assert.equal(crossUnitSteps(bytes, units, maps, 0, 99, 2, 1, "", isText), null);
   assert.equal(crossUnitSteps(bytes, units, maps, 0, 1, 2, 99, "", isText), null);
 });
+
+// A formatting command changes the marks and leaves the text alone. These
+// pin the Markdown delimiters that must reach the file; the toolbar used to
+// write the same text back with no marks at all.
+function markPlan(source: string, inline: UnitLike["inline"], marks: string[]): { step: Step; note: string } {
+  const bytes = bytesOf(source);
+  const unit = { kind: "paragraph", start: 0, end: bytes.length, hash: "p", inline } as UnitLike;
+  const { map } = buildUnit(bytes, unit);
+  const { steps } = planUnit(bytes, "p", map, map.text, marks);
+  assert.equal(steps.length, 1);
+  return { step: steps[0], note: applyStep(source, steps[0], "\n") };
+}
+
+test("planUnit writes bold around a newly marked word", () => {
+  const source = "one two three";
+  const inline: UnitLike["inline"] = [{ t: "text", text: source, start: 0, end: source.length }];
+  const marks = ["", "", "", "", "strong", "strong", "strong", "", "", "", "", "", ""];
+  assert.equal(markPlan(source, inline, marks).note, "one **two** three");
+});
+
+test("planUnit writes inline code around a newly marked run", () => {
+  const source = "x and y";
+  const inline: UnitLike["inline"] = [{ t: "text", text: source, start: 0, end: source.length }];
+  const marks = source.split("").map(() => "code");
+  assert.equal(markPlan(source, inline, marks).note, "`x and y`");
+});
+
+test("planUnit removes the delimiters of a fully unmarked bold run", () => {
+  const source = "**bold**";
+  const inline: UnitLike["inline"] = [
+    { t: "strong", children: [{ t: "text", text: "bold", start: 2, end: 6 }], start: 0, end: 8 },
+  ];
+  const marks = ["", "", "", ""];
+  assert.equal(markPlan(source, inline, marks).note, "bold");
+});
+
+test("planUnit splits a bold run when only its middle loses bold", () => {
+  const source = "**bold**";
+  const inline: UnitLike["inline"] = [
+    { t: "strong", children: [{ t: "text", text: "bold", start: 2, end: 6 }], start: 0, end: 8 },
+  ];
+  const marks = ["strong", "", "", "strong"];
+  assert.equal(markPlan(source, inline, marks).note, "**b**ol**d**");
+});
+
+test("planUnit replaces bold delimiters with italic delimiters", () => {
+  const source = "**bold**";
+  const inline: UnitLike["inline"] = [
+    { t: "strong", children: [{ t: "text", text: "bold", start: 2, end: 6 }], start: 0, end: 8 },
+  ];
+  const marks = ["em", "em", "em", "em"];
+  assert.equal(markPlan(source, inline, marks).note, "*bold*");
+});
+
+test("planUnit nests italic inside bold when both marks apply", () => {
+  const source = "**a**";
+  const inline: UnitLike["inline"] = [
+    { t: "strong", children: [{ t: "text", text: "a", start: 2, end: 3 }], start: 0, end: 5 },
+  ];
+  const marks = ["em+strong"];
+  assert.equal(markPlan(source, inline, marks).note, "**_a_**");
+});
