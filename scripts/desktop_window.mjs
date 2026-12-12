@@ -767,10 +767,12 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // goTo clicks the button then types into the dialog's field; wait the
   // dialog open in between (a render right at session start races the
   // click, and the field find then fails "no such element").
-  // Click through WebDriver like every other goTo in this file: a scripted
-  // .click() does not open the dialog here (WebKitGTK), so the field find
-  // failed. The dialog wait stays.
-  await emptyWindow.click(await emptyWindow.css("button.switch-open"));
+  // Open the switcher with the app's own shortcut (Ctrl+K, editor.tsx): in
+  // this freshly started window both a scripted .click() and a WebDriver
+  // click on the button failed to open the dialog (runs 48920483077 /
+  // 48923043456, "no such element" on the dialog's field). The keydown
+  // listener is mounted with the shell, so it cannot race the button.
+  await emptyWindow.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })); return true;");
   await emptyWindow.until("return document.querySelector('dialog.switcher input') !== null");
   await emptyWindow.type(await emptyWindow.css("dialog.switcher input[aria-label='File name']"), `${EMPTY_DESKTOP}`);
   await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
