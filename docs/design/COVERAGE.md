@@ -50,7 +50,7 @@ Host-specific entry points, complete behavior paths, exhaustive cross-document c
 
 The shared Welcome screen uses the official Quiet Crystal mark, equal choices and reduced-motion behavior. Recent vaults retain reopen and remove or delete. Create keeps the profile settings and offers the shared starter plan. Join opens an empty local copy before showing real sync setup. New object opens the compact type picker and keeps the existing typed form and validation. New note can use an existing vault template and folder. Native external vaults still open read-only and use an explicit confirmation to allow or revoke editing. Browser and Android external folder access, browser LAN pairing, template generation from custom fields, and applying detected conventions are marked Planned where the host cannot do them.
 
-`web_welcome.mjs` covers the registry, seed files, isolation, duplicate refusal, template bytes, starter opt-out, and entry to server pairing. The native welcome and setup harnesses cover persisted permissions and the empty destination for pairing. The Welcome and Create captures are stored under `test-results/ui-b-welcome`.
+`web_welcome.mjs` covers the registry, seed files, isolation, duplicate refusal, template bytes, starter opt-out, and entry to server pairing. The native welcome and setup harnesses exercise persisted permissions and the empty destination for pairing, pending the native gate. The 64 Welcome and Create captures in `test-results/ui-b-welcome` compare both apps at all four requested sizes, themes and densities. Full pairing and native captures remain unverified locally.
 
 ## Preparation evidence (December 11)
 

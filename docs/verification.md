@@ -4,6 +4,10 @@
 
 GitHub Actions run 48906593678 passed check, web, desktop, docker, windows and supply-chain on `d5611f8be32db007eaccb2776345f4be9d0d9009`. The native run exercised citation search, batch and recovery access, and dropping a file into a second editor while preserving the original note. The latest shell rebase includes the mesh removal fix and requires a fresh exact-commit gate.
 
+## V9 Welcome and creation (December 12, 2026)
+
+The final local build passed `apps/web/node_modules/.bin/tsc -p apps/web`, `apps/desktop/node_modules/.bin/tsc -p apps/desktop`, `apps/web/node_modules/.bin/vite build --config apps/web/vite.config.ts --logLevel error apps/web`, `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` and `node scripts/check_snowbox.mjs` (all exit 0). Chromium passed `node scripts/web_welcome.mjs --screenshots`, `node scripts/web_mobile.mjs`, `node scripts/web_shell.mjs` and `WEB_SPIKE_ONLY=objects node scripts/web_spike.mjs` (all exit 0). Native and full integration checks run in the six-job branch gate.
+
 What is checked, how to run it, and the latest result of each check. The
 dated history, with the bugs each run found, is in `plan.md` under
 **Status**. Update the table below whenever a check is run on a new
