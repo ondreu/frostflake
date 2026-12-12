@@ -2980,10 +2980,13 @@ async function createImport(kind, url) {
       assert.equal(landed, true, `drop loop ${attempt}: ${path} stored with exact bytes`);
       assert.equal((await exportBytes(page))[path].toString("utf8"), "%PDF-1.7 synthetic\n",
         `drop loop ${attempt}: ${path} still present at export`);
-      const linked = await page.evaluate(async (want) => {
+      // The note's save after the drop is debounced (700 ms) and queued
+      // behind the import: wait for the link to land, as the single-drop
+      // step above does, instead of reading the note once.
+      const linked = await page.waitForFunction(async (want) => {
         const bytes = await window.pkmSpike.store.readBytes("Web plain note.md");
-        return new TextDecoder().decode(bytes).includes(`![[${want}]]`);
-      }, path);
+        return bytes !== null && new TextDecoder().decode(bytes).includes(`![[${want}]]`);
+      }, path, { timeout: 20000 }).then(() => true).catch(() => false);
       assert.equal(linked, true, `drop loop ${attempt}: note links ${path}`);
     }
 
