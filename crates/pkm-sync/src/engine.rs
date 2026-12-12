@@ -1240,11 +1240,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             } else if current.is_none() {
                                 self.write_new(state, version.file_id, &at, &theirs, local, report)
                                     .await?;
-                            } else if current.as_deref() != Some(metadata.revision.as_str()) {
-                                if let Some(cur) = &current {
-                                    self.replica.write(&at, &theirs, Some(cur)).await?;
-                                    local.wrote(&at, &theirs);
-                                }
+                            } else if current.as_deref() != Some(metadata.revision.as_str())
+                                && let Some(cur) = &current
+                            {
+                                self.replica.write(&at, &theirs, Some(cur)).await?;
+                                local.wrote(&at, &theirs);
                             }
                             if let Some(rev) = local.get(&at).cloned() {
                                 self.replica.rename(&at, &sibling, &rev).await?;
