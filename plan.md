@@ -147,7 +147,7 @@ Chunk F local verification (December 12): both app TypeScript checks, Vite, Snow
 
 **UI chunk H (December 12, in verification):** Tasks read the vault's existing filter. Settings records a tag or an empty filter for all checkboxes. Add task uses the host's default Daily destination. Status and metadata edits use the revision-checked task planner. Phones show List, with Board and Matrix available at workspace widths. Device preferences cover the default desktop view, completed rows in List, and the Matrix urgency threshold. T10 queries render as live lists with groups, supported display flags, a refresh action, and links to the source tasks. Chromium passed the query and workspace cases on OPFS and IndexedDB and captured 32 V9 comparisons under `test-results/ui-h-tasks`.
 
-**UI chunk I (December 12, in verification):** Comments use the V9 Context panel and dotted selection underline. Select text and use Comment on selection. List, edit, delete, and jump use the shared Obsidian comment planners and byte offsets. Phones show the comment panel in the note. Comment markers and text stay hidden in the rich document. No comment format changed.
+**UI chunk I (December 12, in verification):** Comments use the V9 Context panel and dotted selection underline. Select text and use Comment on selection. List, edit, delete, and jump use the shared Obsidian comment planners and byte offsets. Phones show the comment panel in the note. Comment markers and text stay hidden in the rich document. No comment format changed. Both browser stores passed the exact-byte comment regression, and paired captures are under `test-results/ui-i-comments`.
 
 **Planned UI capabilities identified in chunk A (December 11):**
 
