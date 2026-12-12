@@ -158,25 +158,12 @@ impl SyncFiles {
 
     fn save_server(&self, meta: &ServerMeta) -> Result<(), String> {
         let bytes = serde_json::to_vec(meta).map_err(|error| error.to_string())?;
-        let file = self.server_settings();
-        let parent = file.parent().unwrap_or(Path::new("."));
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        let temporary = file.with_extension("json.tmp");
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
         #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut handle = options
-            .open(&temporary)
-            .map_err(|error| error.to_string())?;
-        use std::io::Write as _;
-        handle
-            .write_all(&bytes)
-            .map_err(|error| error.to_string())?;
-        handle.sync_all().map_err(|error| error.to_string())?;
-        drop(handle);
-        std::fs::rename(&temporary, &file).map_err(|error| error.to_string())?;
-        Ok(())
+        let mode = Some(0o600);
+        #[cfg(not(unix))]
+        let mode = None;
+        crate::durable_file::write_file_durably(&self.server_settings(), &bytes, mode)
+            .map_err(|error| error.to_string())
     }
 }
 
