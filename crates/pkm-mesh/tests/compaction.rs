@@ -505,17 +505,25 @@ fn dropped_live_head_content_does_not_change_the_shown_side() {
 #[test]
 fn criss_cross_merge_base_dropped_on_one_device_still_merges_identically() {
     let (mut a, mut b) = vault_pair();
-    // Diamond: base -> two parents -> join (the merge base).
+    // Diamond with a real join (seed 7 shape): shared root, two branch
+    // versions, then a join version whose parents are both branches
+    // (as `resolve_pending`/a disk reconcile settle creates), then the
+    // two concurrent heads below.
     write(&mut a, "note.md", "line one\nline two\nline three\n");
     connect(&mut a, &mut b, None).unwrap();
     write(&mut a, "note.md", "line one A\nline two\nline three\n");
     write(&mut b, "note.md", "line one\nline two\nline three B\n");
     connect(&mut a, &mut b, None).unwrap();
-    // Both devices settle the diamond by writing the merged text, which
-    // creates a version with both diamond heads as parents (the join).
+    // Join: a version descending from both branch heads with the merged
+    // bytes (what a reconcile settle writes). Use write_based with both
+    // heads as base so the graph really contains the join.
     let merged = a.replica.view()["note.md"].clone();
-    a.replica.write("note.md", Some(merged.clone()));
-    b.replica.write("note.md", Some(merged.clone()));
+    let heads = a.replica.heads("note.md");
+    assert_eq!(heads.len(), 2, "diamond heads: {:?}", heads);
+    a.replica
+        .write_based("note.md", Some(merged.clone()), &heads);
+    b.replica
+        .write_based("note.md", Some(merged.clone()), &heads);
     connect(&mut a, &mut b, None).unwrap();
     // Now the two real heads: beta rewrites line 1 only, alpha appends.
     write(&mut b, "note.md", "beta first\nline two\nline three B\n");
@@ -527,17 +535,6 @@ fn criss_cross_merge_base_dropped_on_one_device_still_merges_identically() {
     // Alpha compacts: the diamond join (now a non-head ancestor) drops
     // its bytes on alpha only. Beta still holds them.
     a.compact(0).expect("compact alpha (drops join bytes)");
-    let a_join_loaded = a
-        .replica
-        .all_entries_in_order()
-        .iter()
-        .filter(|e| e.version.path == "note.md")
-        .any(|e| {
-            e.version.content_bytes().is_some_and(|bytes| {
-                bytes.as_ref() == b"line one A\nline two\nline three B\n".as_slice()
-            })
-        });
-    eprintln!("debug: alpha holds join bytes after compact: {a_join_loaded}");
     connect(&mut a, &mut b, None).expect("converge across compaction");
     assert_eq!(
         a.replica.view(),
