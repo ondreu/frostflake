@@ -14,6 +14,7 @@ pub mod sheet;
 pub mod table;
 pub mod table_recalc;
 pub mod tasks;
+pub mod tasks_query;
 pub mod transaction;
 pub mod versions;
 
