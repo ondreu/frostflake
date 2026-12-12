@@ -374,6 +374,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
     { id: "ai", label: AI.label, icon: "chat", run: () => selectView(AI) },
   );
+  if (canWrite) switcherCommands.push(
+    { id: "new-canvas", label: t("canvas.newPrepared", "New canvas · Prepared"), icon: "canvas",
+      run: () => setStatus(t("canvas.notConnected", "Canvas creation is prepared; the host method is not connected yet.")) },
+    { id: "new-base", label: t("bases.newPrepared", "New base · Prepared"), icon: "table",
+      run: () => setStatus(t("bases.notConnected", "Base creation is prepared; define an object type in Settings → Objects for now.")) },
+  );
 
   /** Creates an object with a placeholder title; the person fills it in later. */
   async function createUntitled(typeName: string) {
