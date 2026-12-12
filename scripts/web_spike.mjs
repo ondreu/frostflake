@@ -2829,6 +2829,42 @@ async function renameDelete(kind, url) {
 // host.importAttachment, then the real editor paths: paste an image file
 // into the note, drop a non-image file into the note and onto an explorer
 // folder. Every file is checked byte for byte in the store.
+async function tasksQuery(kind, url) {
+  // The live tasks query block's core path on the real browser host: a
+  // synthetic note with a heading, mixed field forms, and a query run
+  // through host.queryTasks with a fixed today.
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await openPage(context, url, kind);
+    const source =
+      "## Maintenance\n- [ ] Repair pump ⏫ [due:: 2026-12-12] #ops #task\n- [ ] Soon 📅 2026-12-11 #task\n- [x] Done ✅ 2026-12-05 #task\n";
+    await putExternal(page, "Query.md", encode(source));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    const result = await page.evaluate(async () =>
+      window.pkmSpike.host.queryTasks("not done\nsort by due", "2026-12-11"));
+    assert.deepEqual(result.tasks.map((task) => task.text), ["Soon", "Repair pump #ops"], JSON.stringify(result));
+    assert.equal(result.tasks[1].priority, "high");
+    assert.equal(result.tasks[1].path, "Query.md");
+    const bad = await page.evaluate(async () => {
+      try {
+        await window.pkmSpike.host.queryTasks("frobnicate everything", "2026-12-11");
+        return null;
+      } catch (error) {
+        return error;
+      }
+    });
+    assert.equal(bad.code, "invalid_task_query", JSON.stringify(bad));
+    assert.ok(bad.message.includes("frobnicate everything"), JSON.stringify(bad));
+    report.tasksQuery = report.tasksQuery ?? [];
+    report.tasksQuery.push({ requested: kind, store: page.store.kind });
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 async function createImport(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -3461,6 +3497,7 @@ try {
     if (only === "objects") { await objects(kind, url); continue; }
     if (only === "seeded") { await seeded(kind, url); continue; }
     if (only === "createimport") { await createImport(kind, url); continue; }
+    if (only === "tasksquery") { await tasksQuery(kind, url); continue; }
     if (only === "rendering") { await rendering(kind, url); continue; }
     if (only === "render") { await renderOnly(kind, url, workspace); continue; }
     if (only === "comments") { await commentsHost(kind, url); continue; }
@@ -3473,6 +3510,7 @@ try {
     await commentsHost(kind, url);
     await objects(kind, url);
     await createImport(kind, url);
+    await tasksQuery(kind, url);
     await rendering(kind, url);
     await renameDelete(kind, url);
   }

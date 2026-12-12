@@ -152,7 +152,7 @@ are units, syntax, and per-feature data. Bugs listed in the review (#12, #14,
 | Add a task ("+" creates in today's daily note by default) | READY | Core: `pkm_core::tasks::append_line` + `Vault::add_task` (`tasks.rs:202`, defaults target to today's daily note); hosts: `addTask` (D `add_task`, W `browserHost.addTask` via `core.addTask`); MCP `add_task` | None. |
 | Edit a task (status toggle, due/scheduled/start/priority/repeat fields) | READY | Core: `plan_task_edit` (`metadata.rs:1043`, Dataview write form); hosts: `planTaskEdit` (D `plan_task_edit`, W `pkm_task_edit`); MCP: no dedicated task-edit tool — agents use `edit_note`/batch (acceptable; add only if needed) | None core-side. Completion date/reopen semantics are in the planner. |
 | Tasks views: List (Overdue/Today/Next 7/No date + chips), Board, Eisenhower Matrix | UI-ONLY | Pure models exist: `listGroups`/`boardColumns`/`matrixQuadrants`/`applyChip` (`packages/ui/src/tasks-model.ts`) over `listTasks` data | Codex UI only. Matrix definitions (priority high/highest, due ≤2 days) are UI constants today — if they must become settings, use device settings or `.frostflake` config via `writeConfig` (READY). |
-| `tasks` query block in a note rendered live | MISSING | — (no query-block renderer found in `preview-parts.tsx`/`rich-editor.tsx`) | Needs a renderer that runs the Tasks-plugin query syntax. Core has no query parser; simplest core addition: evaluate a small query subset (`tag`, `due`, `done`…) over `listTasks` results (T10). Until then Codex can only show the raw block. |
+| `tasks` query block in a note rendered live | READY (core) | Core: `pkm_core::tasks_query` (parser + evaluator over the task index) + `Vault::query_tasks` (`crates/pkm-vault-fs/src/tasks.rs`); hosts: `queryTasks` (D `query_tasks`, W `pkm_tasks_query` over the stored index); MCP `query_tasks`; supported subset and differences in `docs/tasks-query.md` | Rendering/styling is the UI refactor's work; the core returns tasks, groups, and hide/show flags. |
 | Ordinary checkboxes stay ordinary (filter excludes them) | READY | `tasks_filtered` under global filter (core) | None. |
 
 ## I. Comments
@@ -488,7 +488,7 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
 - Files: docs only, unless (b) is chosen (then `apps/web/src/storage.ts` +
   `browser-host.ts` new methods).
 
-### T17. Version history read/restore over sync versions (unblocks spec item 10)
+### T17. Version history read/restore over sync versions (unblocks spec item 10) — READY
 
 - Goal: `list_note_versions(path) -> [{revision, time, device, size}]`,
   `read_note_version(path, revision)`, restore = write that source as a
@@ -501,6 +501,21 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
 - Tests: two synced edits → two versions listed; restore creates a third
   version equal to the first; unsynced local vault → typed `no_history`.
 - Note: largest task here; schedule after T1–T5.
+- Status (December 12): done, branch `iris/t17-version-history`. Core:
+  `pkm_core::versions::NoteVersion`; sync engine
+  `list_note_versions`/`read_note_version` over the new server
+  `GET /files/{file_id}/versions` endpoint (every retained version,
+  sealed; an older server falls back to the changes feed); mesh
+  `Replica::note_versions`/`read_note_version` over the append-only logs
+  (the one retention reader compaction can change). Façade:
+  `Vault::note_versions`/`read_note_version`/`restore_note_version` with
+  scope checks and typed `no_history`/`version_not_found`; restore is an
+  ordinary revision-checked whole-file edit. Hosts: desktop commands
+  `note_versions`/`read_note_version`/`restore_note_version`, web
+  `listNoteVersions`/`readNoteVersion` WASM bindings through
+  `SyncRunner`/worker (restore via `editNote`), optional `NoteHost`
+  methods; MCP read-only `list_note_versions`/`read_note_version`
+  (restore via `edit_note`). No UI (Codex owns the history screen).
 
 ### Explicitly not core tasks (Codex/UI owns, no core gap)
 

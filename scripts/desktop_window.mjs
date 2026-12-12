@@ -293,6 +293,18 @@ try {
     await window.click(await window.css("button.tasks-open"));
     await window.until("return document.querySelector('button.tasks-open')?.getAttribute('aria-current') === 'true'");
     await window.until(`return document.querySelector('.tasks-view')?.textContent?.includes('Call Ada')`);
+    const queried = await window.invoke("query_tasks", {
+      source: "not done\nsort by due", today: "2026-12-11",
+    });
+    assert.equal(queried.error, undefined, JSON.stringify(queried.error));
+    const queryTexts = queried.ok.tasks.map((task) => task.text);
+    assert.ok(queryTexts.includes("Call Ada"), `query_tasks over the vault: ${JSON.stringify(queryTexts)}`);
+    assert.ok(!queryTexts.includes("Import the fixture"), `query_tasks excludes done tasks by filter: ${JSON.stringify(queryTexts)}`);
+    const badQuery = await window.invoke("query_tasks", {
+      source: "frobnicate everything", today: "2026-12-11",
+    });
+    assert.equal(badQuery.ok, undefined, JSON.stringify(badQuery));
+    assert.ok(JSON.stringify(badQuery.error).includes("frobnicate everything"), JSON.stringify(badQuery.error));
     await rm(join(vault, "Tasks fixture.md"));
   }
   // Comments through the Tauri command layer, the way the host calls it:
