@@ -123,7 +123,32 @@ function noteName(path: string): string {
 }
 
 /** The folder crumbs and the name above a note or an attachment. */
-function DocHeader({ path, name, hideName = false }: { path: string; name: string; hideName?: boolean }) {
+/** Tags from a leading YAML block: inline, flow, or block lists. */
+function tagsOf(source: string): string[] {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(source);
+  if (!front) return [];
+  const body = front[1];
+  const raw: string[] = [];
+  const inline = /^tags?\s*:\s*(.+)$/m.exec(body);
+  if (inline) {
+    const value = inline[1].trim();
+    const flow = /^\[(.*)]$/.exec(value);
+    if (flow) raw.push(...flow[1].split(","));
+    else raw.push(...value.split(","));
+  } else {
+    const block = /^tags?\s*:\s*\r?\n((?:[ \t]+-[ \t]+.*(?:\r?\n|$))+)/m.exec(body);
+    if (block) for (const line of block[1].split(/\r?\n/)) {
+      const item = /^[ \t]+-[ \t]+(.*)$/.exec(line);
+      if (item) raw.push(item[1]);
+    }
+  }
+  const tags = raw.map((tag) => tag.trim().replace(/^["']|["']$/g, "").replace(/^#/, ""))
+    .filter((tag) => tag.length > 0 && !tag.includes(":"));
+  return [...new Set(tags)].slice(0, 6);
+}
+
+function DocHeader({ path, name, hideName = false, source }: { path: string; name: string; hideName?: boolean; source?: string }) {
+  const tags = source ? tagsOf(source) : [];
   return (
     <header className="note-header" data-path={path}>
       {path.includes("/") && (
@@ -134,6 +159,9 @@ function DocHeader({ path, name, hideName = false }: { path: string; name: strin
         </p>
       )}
       {!hideName && <h1>{name}</h1>}
+      {tags.length > 0 && <div className="note-tags" aria-label="Tags">
+        {tags.map((tag) => <span className="tag" key={tag}>#{tag}</span>)}
+      </div>}
     </header>
   );
 }
@@ -147,7 +175,7 @@ function NoteCard({ note }: { note: Snapshot }) {
       <p className="ctx-kicker">{folder} · {isCanvas(note.path) ? "Canvas" : isSheet(note.path) ? "Table" : isDrawingPath(note.path) ? "Drawing" : "Note"}</p>
       <h3>{noteName(note.path)}</h3>
       <p className="ctx-path">{note.path}</p>
-      <p className="ctx-meta"><span>{words} words</span></p>
+      <p className="ctx-meta"><span>{words} words</span><span>rev {note.revision.slice(0, 7)}</span></p>
     </section>
   );
 }
@@ -1209,7 +1237,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       {note && noteShown && (
         <section>
-          <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} />
+          <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source} />
           {blockDrafts[note.path]?.length > 0 && <div className="banner" role="alert">
             <p>{t("block.recoverDrafts", "Your block source was not saved.")}</p>
             {blockDrafts[note.path].map((draft) => <pre key={draft}>{draft}</pre>)}
