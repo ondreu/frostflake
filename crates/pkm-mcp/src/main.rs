@@ -3759,8 +3759,7 @@ impl Server {
         .map_err(|_| ErrorData::internal_error("Tag rename preview failed", None))?;
         vault_result(result)
     }
-
-
+}
 
 /// One word of ASCII letters, digits, and `-`.
 fn valid_capture_source(source: &str) -> bool {
