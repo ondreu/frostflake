@@ -89,8 +89,14 @@ fn a_device_offline_across_a_compaction_still_converges() {
         "b must start behind"
     );
     connect(&mut a, &mut b, None).expect("offline device must converge");
-    eprintln!("DBG offline: b heads note={:?} b view keys={:?} b frontier={:?} a floor={:?} b floor={:?}",
-        b.replica.heads("note.md"), b.replica.view().keys().collect::<Vec<_>>(), b.replica.frontier(), a.replica.floor(), b.replica.floor());
+    eprintln!(
+        "DBG offline: b heads note={:?} b view keys={:?} b frontier={:?} a floor={:?} b floor={:?}",
+        b.replica.heads("note.md"),
+        b.replica.view().keys().collect::<Vec<_>>(),
+        b.replica.frontier(),
+        a.replica.floor(),
+        b.replica.floor()
+    );
     assert_eq!(a.replica.view(), b.replica.view());
     assert!(b.replica.view().contains_key("note.md"));
     assert!(a.replica.view().contains_key("from-b.md"));
@@ -149,9 +155,14 @@ fn pending_conflicts_survive_compaction() {
     let key = std::sync::Arc::clone(&a.key);
     let bytes = a.bytes().to_vec();
     let (reopened, kept) = Device::open(key, &bytes).expect("reopen compacted device");
-    eprintln!("DBG pending reopen: heads note={:?} view keys={:?} pending={:?} frontier={:?} floor={:?}",
-        reopened.replica.heads("note.md"), reopened.replica.view().keys().collect::<Vec<_>>(),
-        reopened.replica.pending_conflicts().len(), reopened.replica.frontier(), reopened.replica.floor());
+    eprintln!(
+        "DBG pending reopen: heads note={:?} view keys={:?} pending={:?} frontier={:?} floor={:?}",
+        reopened.replica.heads("note.md"),
+        reopened.replica.view().keys().collect::<Vec<_>>(),
+        reopened.replica.pending_conflicts().len(),
+        reopened.replica.frontier(),
+        reopened.replica.floor()
+    );
     assert_eq!(kept, bytes.len());
     assert_eq!(reopened.replica.view(), view_before);
     assert_eq!(reopened.replica.pending_conflicts(), pending_before);
