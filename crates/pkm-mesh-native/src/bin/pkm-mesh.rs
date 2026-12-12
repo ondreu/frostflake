@@ -51,7 +51,7 @@ use pkm_mesh_native::{
     noise::NoiseConn,
     running::report,
     service::{LanSettings, MeshService},
-    state::{DeviceStatus, MeshState, StateError, status},
+    state::{DeviceStatus, MeshState, status},
 };
 use pkm_vault_fs::Vault;
 
