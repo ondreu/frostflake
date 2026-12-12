@@ -243,6 +243,8 @@ def main():
     )
     vault_id = info[names[0]]["vault_id"]
     for name in names[1:]:
+        # add-session stays alive until the joiner is approved; read its
+        # offer, then run join, and only then wait for the host to exit.
         host = subprocess.Popen(
             [client_bin, "add-session", "--state", first_state, "--server", server.url,
              "--vault-id", vault_id,
@@ -257,7 +259,6 @@ def main():
                 offer[key] = value
             if "join_url" in offer and "code" in offer:
                 break
-        host.wait(timeout=60)
         dev_state = os.path.join(a.work, name + ".sync")
         info[name] = dict(
             line.split("=", 1)
@@ -266,6 +267,7 @@ def main():
                 "--state", dev_state,
             ]).strip().splitlines() if "=" in line
         )
+        host.wait(timeout=60)
     devs = []
     for name in names:
         state = os.path.join(a.work, name + ".sync")
