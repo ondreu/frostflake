@@ -499,11 +499,11 @@ pub async fn sync_once(
         lazy: device.lazy.then_some(lazy_attachment),
     };
     let outcome = match match &trust {
-        Some(trust) => {
+        Some(trust) if !trust.members().is_empty() => {
             let guard = DeviceHistory::new(trust, device.signing.as_ref());
             engine.sync_with(&guard).await
         }
-        None => engine.sync().await,
+        _ => engine.sync().await,
     } {
         Ok(report) => match store.load().await {
             Ok(state) => {

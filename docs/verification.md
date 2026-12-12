@@ -1993,7 +1993,9 @@ the six job names and the existing rust-cache workspaces are unchanged.
   over HTTP) — `honest_two_devices_publish_and_honor_checkpoints`,
   `a_rollback_to_an_older_snapshot_is_refused_and_applies_nothing`,
   `a_trimmed_history_for_a_fresh_device_is_refused_and_applies_nothing`,
-  `a_superseded_checkpoint_replay_is_refused_and_applies_nothing`.
+  `a_superseded_checkpoint_replay_is_refused_and_applies_nothing`,
+  `a_trimmed_changes_page_is_refused_even_when_heads_are_honest` (gate/apply
+  split: honest heads, malicious change feed).
   `pkm-sync-keys/src/history_guard.rs` unit tests cover the same-signer
   replay rule, membership refusal and the listing high-water rule.
 - Hosts: `Engine::sync_with(HistoryGuard)` checks before the first local

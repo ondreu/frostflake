@@ -606,7 +606,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             PushResult::Invalid { reason } => return Err(SyncError::Invalid(reason)),
         };
         if accepted {
-            self.attest_push(state, guard).await?;
+            self.attest_push(state, &pending, guard).await?;
         }
         state.pending = None;
         self.store.save(state).await?;
@@ -619,9 +619,32 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     async fn attest_push(
         &self,
         state: &mut SyncState,
+        pending: &Pending,
         guard: &dyn HistoryGuard,
     ) -> Result<(), SyncError> {
         let heads = self.transport.heads().await?;
+        // Attest only what this device actually knows. Signing arbitrary
+        // wire heads would let a relay make a member pin a history it
+        // never verified.
+        let known: BTreeSet<VersionId> = state
+            .files
+            .values()
+            .map(|file| file.version)
+            .chain(
+                pending
+                    .push
+                    .versions
+                    .iter()
+                    .map(|version| version.version_id),
+            )
+            .collect();
+        if heads
+            .heads
+            .iter()
+            .any(|head| !known.contains(&head.version.version_id))
+        {
+            return Ok(());
+        }
         let digest = chain::heads_digest_of(self.vault, &heads);
         let Some(checkpoint) = guard.sign(
             self.vault,
@@ -677,6 +700,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         guard: &dyn HistoryGuard,
     ) -> Result<(), SyncError> {
         self.check_history(state, guard).await?;
+        let fresh = state.applied == 0 && state.files.is_empty();
         let mut local = LocalView::new(self.local_revisions(rules).await?);
         if state.applied == 0 && state.files.is_empty() {
             // A new device starts from the heads, not the whole history.
@@ -703,6 +727,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 continue;
             }
             for sequenced in &page.versions {
+                // The gate only covers the checked heads. A change feed
+                // replaying versions this device already applied is a
+                // rollback even when the heads look current; refuse it
+                // before a single byte is written to the replica.
+                if !fresh && !page.rewound && sequenced.seq <= state.applied {
+                    return Err(SyncError::Untrusted("history_rollback".into()));
+                }
                 self.apply(state, sequenced, report, &mut local, rules)
                     .await?;
                 state.applied = sequenced.seq;

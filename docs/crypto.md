@@ -393,7 +393,8 @@ device's Ed25519 key and `POST`s it. The guard is `DeviceHistory` in
 `pkm-sync-keys`, which delegates to `PinnedTrust::verify_checkpoint`,
 `accept_checkpoint` and `check_history_listing`. Native desktop/MCP service
 and the sync CLI, plus the web worker in both ordinary and server mode, all
-call it through `sync_with`; none reimplements the check in TypeScript. The
+call it through `sync_with` when they have a replayed member set; none
+reimplements the check in TypeScript. The
 high-water mark is persisted in `SyncState.history_checkpoint` (the same
 durable state store on every host), and copied back into `trust.json` on
 native hosts so key rotation sees it. `Engine::sync()` remains the unguarded
@@ -402,7 +403,10 @@ bytes and returns the typed code to the caller; no host swallows it.
 
 **Residual.** Withholding service is still detectable only: a server that
 serves no checkpoints at all gives a fresh device no signed claim to
-compare against, and a device that never pulls cannot notice. The chain
+compare against, and a device that never pulls cannot notice. A web session
+or any device without a replayed member set has no basis for the high-water
+rule, so it stays on the unguarded read-only path and never signs a
+checkpoint (the server refuses session checkpoints anyway). The chain
 bootstrap still rests on the SPAKE2 code, member approval and the recovery
 kit (§4.9), so a server that withholds chain ops can shrink the member set;
 that is the existing withholding limitation, not a new one. A member device

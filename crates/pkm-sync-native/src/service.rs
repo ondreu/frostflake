@@ -731,11 +731,11 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let result = match &trust {
-            Some(trust) => {
+            Some(trust) if !trust.members().is_empty() => {
                 let guard = DeviceHistory::new(trust, Some(&signing));
                 block_on(engine.sync_with(&guard))
             }
-            None => block_on(engine.sync()),
+            _ => block_on(engine.sync()),
         };
         if let Some(trust) = &trust
             && let Ok(Some(now)) = block_on(store.load())

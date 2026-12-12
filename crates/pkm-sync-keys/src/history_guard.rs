@@ -39,12 +39,12 @@ impl HistoryGuard for DeviceHistory<'_> {
             // Only a checkpoint from this device's signer can be a replay
             // of its own high-water mark: other members legitimately keep
             // publishing their own (older) last-known checkpoints.
-            if let Some(pinned) = pin
-                && checkpoint.signer == pinned.signer
-            {
-                if checkpoint.sequence < pinned.sequence {
+            if let Some(pinned) = pin {
+                if checkpoint.signer == pinned.signer && checkpoint.sequence < pinned.sequence {
                     return Err(SyncError::Untrusted("checkpoint_replay".into()));
                 }
+                // Sequence is global: a different head at the same
+                // sequence is a fork whoever signed it.
                 if checkpoint.sequence == pinned.sequence
                     && (checkpoint.head_digest != pinned.head_digest
                         || checkpoint.epoch != pinned.epoch)
@@ -75,6 +75,18 @@ impl HistoryGuard for DeviceHistory<'_> {
         head_digest: &str,
         epoch: KeyEpoch,
     ) -> Option<Checkpoint> {
+        // Web sessions and unchained devices have a signing key but no
+        // pinned member record: they must not attest history they cannot
+        // verify, and the server would refuse their checkpoint anyway.
+        let is_member = self.signing.is_some_and(|key| {
+            self.trust
+                .members()
+                .values()
+                .any(|record| record.signing == key.public_hex())
+        });
+        if !is_member {
+            return None;
+        }
         self.signing
             .map(|key| key.sign_checkpoint(vault, sequence, head_digest, epoch))
     }
@@ -156,6 +168,23 @@ mod tests {
             NoGuard
                 .check_served(vault(), Some(&pin), std::slice::from_ref(&replay))
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn an_unchained_device_does_not_attest_history() {
+        let trust = PinnedTrust::new_from_root(owner().public_hex());
+        let signer = member();
+        let guard = DeviceHistory::new(&trust, Some(&signer));
+        assert!(
+            guard
+                .sign(
+                    vault(),
+                    3,
+                    &format!("{:064x}", 3),
+                    KeyEpoch::from_bytes([3; 16])
+                )
+                .is_none()
         );
     }
 
