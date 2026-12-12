@@ -167,7 +167,7 @@ pub struct UndoPlan {
     pub other_changed_paths: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct UndoItem {
     pub item_id: String,
     pub path: String,
@@ -314,21 +314,6 @@ fn start_of_day_ms(date: &str) -> Option<u64> {
     u64::try_from(days_from_civil(year, month, day).checked_mul(86_400_000)?).ok()
 }
 
-/// The audit records of this vault's log, when the vault is audited and
-/// the log can be read; `None` otherwise. Records of other vaults are
-/// filtered by the vault id the host recorded.
-fn audit_records(&self) -> Option<Vec<AuditRecord>> {
-    let path = self.audit.as_ref()?.sink_path()?;
-    let vault = crate::audit::vault_id(&self.root_path);
-    let records = crate::read_audit_log(path).ok()?;
-    Some(
-        records
-            .into_iter()
-            .filter(|record| record.vault_id == vault)
-            .collect(),
-    )
-}
-
 /// The local `today` (`YYYY-MM-DD`) from a resolved `now`, or the system
 /// date when no `now` is given. Invalid `now` is `invalid_now`.
 fn today_of(now: Option<&str>) -> Result<String, VaultError> {
@@ -352,6 +337,21 @@ struct ScannedNote {
 }
 
 impl Vault {
+    /// The audit records of this vault's log, when the vault is audited and
+    /// the log can be read; `None` otherwise. Records of other vaults are
+    /// filtered by the vault id the host recorded.
+    fn audit_records(&self) -> Option<Vec<AuditRecord>> {
+        let path = self.audit.as_ref()?.sink_path()?;
+        let vault = crate::audit::vault_id(&self.root_path);
+        let records = crate::read_audit_log(path).ok()?;
+        Some(
+            records
+                .into_iter()
+                .filter(|record| record.vault_id == vault)
+                .collect(),
+        )
+    }
+
     fn scanned(&self) -> Result<Vec<ScannedNote>, VaultError> {
         let filter = self.task_filter()?;
         let mut notes = Vec::new();
@@ -1488,7 +1488,7 @@ fn prose_ranges_of(source: &str) -> Vec<(usize, usize)> {
             if text.as_bytes()[index] == b'`' {
                 let ticks = text[index..]
                     .bytes()
-                    .take_while(|b| b == b'`')
+                    .take_while(|&b| b == b'`')
                     .count();
                 if let Some(close) = text[index + ticks..].find(&"`".repeat(ticks)) {
                     let stop = index + ticks + close + ticks;
@@ -1534,7 +1534,7 @@ pub struct ExtractPlan {
 }
 
 /// One link that cannot keep its meaning when its section moves.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ExtractProblem {
     pub path: String,
     pub start_byte: usize,
@@ -1670,7 +1670,7 @@ impl Vault {
                 }
             }
             if !edits_here.is_empty() {
-                if !self.access.can_write_path(&other.path) {
+                if !self.can_write_path(&other.path) {
                     for (start, end, _) in &edits_here {
                         problems.push(ExtractProblem {
                             path: other.path.clone(),

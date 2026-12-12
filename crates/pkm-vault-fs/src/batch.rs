@@ -258,7 +258,7 @@ pub struct BatchPreview {
 /// One journaled batch as [`Vault::inspected_batch`] reads it: the original
 /// request (when the journal kept it) and each item's recorded outcome and
 /// replaced bytes.
-#[derive(Debug)]
+#[derive(Clone)]
 pub struct InspectedBatch {
     pub request: Option<BatchRequest>,
     pub entries: Vec<Option<InspectedEntry>>,
@@ -1317,6 +1317,7 @@ impl Vault {
                                     .pinned
                                     .as_ref()
                                     .map(|(base, text)| (base.to_string(), text.clone())),
+                                before_bytes: None,
                             });
                             store.save(&name, &journal)?;
                             crate::crash_point("batch_pending");
