@@ -1941,6 +1941,23 @@ impl Replica {
                 .filter(|id| self.versions[id].has_content())
                 .collect();
             if live.len() >= 2 {
+                // Criss-cross histories can choose any ancestor of a
+                // live head as a merge base. Drop none of them on a
+                // multi-head path: a device that lacks one shows a
+                // fallback side while a peer merges (seed-7 N3 probe
+                // divergence). Linear single-head paths still compact
+                // to the head; only concurrent paths keep ancestors.
+                let mut stack: Vec<VersionId> = live.clone();
+                let mut seen: BTreeSet<VersionId> = BTreeSet::new();
+                while let Some(id) = stack.pop() {
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    keep.insert(id);
+                    if let Some(version) = self.versions.get(&id) {
+                        stack.extend(version.parents.iter().copied());
+                    }
+                }
                 let bases = self.merge_bases(&live);
                 for base in &bases {
                     keep.insert(*base);
@@ -2105,6 +2122,23 @@ impl Replica {
                 .filter(|id| self.versions[id].has_content())
                 .collect();
             if live.len() >= 2 {
+                // Want every ancestor of a multi-head path, not only
+                // the nearest bases: a criss-cross fold can need a
+                // deeper ancestor that one device dropped. The fetch
+                // makes the view a pure function of the log.
+                let mut stack: Vec<VersionId> = live.clone();
+                let mut seen: BTreeSet<VersionId> = BTreeSet::new();
+                while let Some(id) = stack.pop() {
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    if self.versions[&id].has_content() && !self.versions[&id].content_loaded() {
+                        wants.insert(id);
+                    }
+                    if let Some(version) = self.versions.get(&id) {
+                        stack.extend(version.parents.iter().copied());
+                    }
+                }
                 // Every nearest base (criss-cross: both candidates) — the
                 // virtual base needs all of them loaded, and the pair
                 // fold needs their shared base too. The pair base is an
