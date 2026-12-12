@@ -369,6 +369,13 @@ impl BatchStore {
                     Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
                         std::thread::sleep(std::time::Duration::from_millis(25));
                     }
+                    // Past the deadline the holder is simply slow, not gone:
+                    // fall through to the blocking lock instead of failing
+                    // the write (BUG-D2, desktop-explore).
+                    Err(fs::TryLockError::WouldBlock) => {
+                        lock.lock()?;
+                        break;
+                    }
                     Err(error) => return Err(error.into()),
                 }
             }
