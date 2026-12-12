@@ -21,6 +21,7 @@ import { DrawingEmbed } from "./drawing-embed";
 import { isDrawingPath } from "./drawing-model";
 import { TaskQueryBlock } from "./tasks-view";
 import type { Anchor } from "./preview";
+import { calloutSource } from "./callouts";
 
 /** The `found.mime` of a drawing embed (its file is not an image). */
 const DRAWING = "drawing";
@@ -156,12 +157,23 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
 }
 
 /** The read-only units of an embedded note, drawn with the same inline parts as the note itself. */
-function EmbeddedBlocks({ units, source, ctx }: { units: Unit[]; source: string; ctx: PartsContext }) {
+function EmbeddedBlocks({ units, source, ctx, insideCallout = false }: {
+  units: Unit[]; source: string; ctx: PartsContext; insideCallout?: boolean;
+}) {
   return <>{units.map((unit, index) => {
     if (unit.kind === "bom" || unit.kind === "frontmatter" || unit.kind === "blank") return null;
     if (unit.kind === "heading") {
       const Tag = `h${Math.min(6, Math.max(1, unit.level))}` as "h1";
       return <Tag key={index} className="embed-heading"><InlineView nodes={unit.inline} ctx={ctx} /></Tag>;
+    }
+    if (unit.kind === "quote" && calloutSource(sliceBytes(source, unit.start, unit.end))) {
+      return <CalloutBlock key={index} raw={sliceBytes(source, unit.start, unit.end)} ctx={ctx} />;
+    }
+    if (insideCallout && unit.kind === "quote") {
+      return <blockquote key={index}><InlineView nodes={unit.inline} ctx={ctx} /></blockquote>;
+    }
+    if (insideCallout && (unit.kind === "fence" || unit.kind === "rule" || unit.kind === "math_block")) {
+      return <BlockBody key={index} unit={unit} content={sliceBytes(source, unit.content_start, unit.content_end)} ctx={ctx} />;
     }
     if (unit.kind === "fence" || unit.kind === "indented_code") {
       return <pre key={index}><code>{sliceBytes(source, unit.start, unit.end)}</code></pre>;
@@ -172,6 +184,32 @@ function EmbeddedBlocks({ units, source, ctx }: { units: Unit[]; source: string;
     }
     return <p key={index} className="embed-line"><InlineView nodes={unit.inline} ctx={ctx} /></p>;
   })}</>;
+}
+
+export function CalloutBlock({ raw, ctx }: { raw: string; ctx: PartsContext }) {
+  const callout = calloutSource(raw);
+  const body = callout?.body;
+  const [parsed, setParsed] = useState<{ body: string; units: Unit[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const host = ctx.host;
+  useEffect(() => {
+    if (!body?.trim()) return;
+    let active = true;
+    setFailed(false);
+    void host.blocks(body).then((units) => { if (active) setParsed({ body, units }); }, () => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [body, host]);
+  if (!callout) return <pre className="u-raw">{raw}</pre>;
+  const defaultTitle = callout.name === "note" ? t("callout.note", "Note") : callout.name;
+  const header = <><Icon name="file" /><span>{callout.title || defaultTitle}</span></>;
+  const content = parsed?.body === body ? <EmbeddedBlocks units={parsed.units} source={parsed.body} insideCallout
+    ctx={{ ...ctx, editBaseProperty: undefined }} /> : failed ? <pre>{body}</pre>
+    : body?.trim() ? <p role="status">{t("callout.loading", "Rendering callout…")}</p> : null;
+  return callout.folding
+    ? <details className="glacier-callout" data-kind={callout.name} open={callout.folding === "open"}>
+      <summary>{header}</summary><div>{content}</div>
+    </details>
+    : <aside className="glacier-callout" data-kind={callout.name}><header>{header}</header><div>{content}</div></aside>;
 }
 
 /** `![[Note]]`, `![[Note#Heading]]` and `![[Note#^block]]`: read-only content and an Open link. */

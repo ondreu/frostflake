@@ -10,6 +10,7 @@ import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
 import { errorMessage, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type NoteHost, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
+import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
@@ -19,7 +20,7 @@ import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, 
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
-import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
+import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
@@ -464,6 +465,8 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
           onPlanEdit={view.canWrite ? view.planTable : undefined} onRecalculate={view.canWrite ? view.recalculate : undefined}
           onUndo={view.undo} onRedo={view.redo} />
       );
+    } else if (kind === "callout") {
+      body = <CalloutBlock raw={text(unit.start, unit.end)} ctx={view.parts} />;
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
     } else {
@@ -1225,6 +1228,12 @@ class NoteController {
   private build(unit: Unit, bytes: Uint8Array, displayMarker = ""): { node: PMNode; entry: Entry } | null {
     const schema = this.editor.schema;
     if (unit.kind === "bom" || unit.kind === "blank" || unit.kind === "frontmatter") return null;
+    if (unit.kind === "quote" && calloutSource(visibleOf(bytes, unit.start, unit.end))) {
+      return {
+        node: schema.nodes.atomUnit.create({ kind: "callout", hash: unit.hash }),
+        entry: { kind: "atom", unit, map: null, baseText: "", baseMarks: [] },
+      };
+    }
     // #26/#27: definitions and $$ blocks are read-only rendered atoms. Their
     // bytes stay in the note; only the view changes.
     if (unit.kind === "paragraph") {

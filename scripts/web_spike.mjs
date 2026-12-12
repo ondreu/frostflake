@@ -1037,6 +1037,8 @@ async function renderBugs(page) {
     assert.equal(box.padding, "0px", "the diagram has no card padding");
     assert.equal(box.radius, "0px", "the diagram has no card radius");
     assert.ok(box.width <= box.column + 1, `the diagram respects the line width (${box.width} > ${box.column})`);
+    await figure.getByLabel("Diagram options", { exact: true }).press("Enter");
+    await figure.getByText("Visual diagram editor · Planned", { exact: true }).waitFor();
     await unchanged(29);
     report.render.push({ item: 29, store: page.store.kind, ...box });
   }
@@ -3624,8 +3626,29 @@ async function rendering(kind, url) {
     assert.equal(await page.locator(".preview .u-comment").count(), 0, "no comment span is drawn");
     await unchanged();
 
+    // A folded callout keeps its nested content and can edit only its own
+    // block source, preserving the mixed line endings around it.
+    const calloutSource = "Before the callout.\n\n> [!note]- Reading notes\r\n> A **nested detail**.\r\n\nAfter the callout.\n";
+    unchanged = await renderNote(page, calloutSource);
+    const callout = page.locator(".preview [data-unit=callout]");
+    const fold = callout.locator("summary");
+    const detail = callout.locator("strong", { hasText: "nested detail" });
+    await fold.waitFor();
+    assert.equal(await detail.isVisible(), false);
+    await fold.press("Enter");
+    await detail.waitFor();
+    await unchanged();
+    await callout.getByRole("button", { name: "Edit source" }).press("Enter");
+    const draft = callout.getByRole("textbox", { name: "Block Markdown" });
+    await draft.fill((await draft.inputValue()).replace("nested detail", "new detail"));
+    await callout.getByRole("button", { name: "Done", exact: true }).click();
+    await fold.waitFor();
+    if ((await callout.locator("details.glacier-callout").getAttribute("open")) === null) await fold.press("Enter");
+    await callout.locator("strong", { hasText: "new detail" }).waitFor();
+    await waitForBytes(page, RENDER_PATH, encode(calloutSource.replace("nested detail", "new detail")));
+
     assert.deepEqual(page.errors, []);
-    report.rendering.push({ store: page.store.kind, lists: true, links: true, footnotes: true, math: true, highlight: true, comments_hidden: true });
+    report.rendering.push({ store: page.store.kind, lists: true, links: true, footnotes: true, math: true, highlight: true, comments_hidden: true, callout: true });
     await context.close();
   } finally {
     await browser.close();

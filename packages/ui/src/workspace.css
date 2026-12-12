@@ -262,6 +262,23 @@
 .comment-form { display: grid; gap: var(--space-2); flex: 1; min-width: 0; }
 .comment-form label { display: grid; gap: var(--space-2); }
 .comment-form textarea { width: 100%; min-width: 0; min-height: 5em; resize: vertical; }
+.preview .unit blockquote { border-radius: 0; border-inline-start-color: var(--color-accent-ink); background: transparent; }
+.preview .unit :not(pre) > code { color: var(--color-text); background: var(--color-accent-soft); }
+.preview .note-table :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--color-border); }
+.preview figure.mermaid { width: 100%; min-width: 0; background: transparent; border: 0; padding: 0; }
+.preview .mermaid-frame { max-width: 100%; overflow-x: auto; }
+.diagram-options { position: relative; justify-self: end; }
+.diagram-options summary { cursor: pointer; list-style: none; }
+.diagram-options summary::-webkit-details-marker { display: none; }
+.diagram-options > p { position: absolute; inset: calc(100% + var(--space-2)) 0 auto auto; z-index: 4;
+  width: max-content; max-width: min(250px, 70vw); margin: 0; padding: var(--space-3);
+  border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); }
+.glacier-callout { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4);
+  border-inline-start: 2px solid var(--color-accent-ink); background: var(--color-accent-soft); }
+.glacier-callout > :is(header, summary) { display: flex; align-items: center; gap: var(--space-2); font-weight: 650; color: var(--color-accent-ink); }
+.glacier-callout > summary { cursor: pointer; min-height: var(--control-height); }
+.glacier-callout > div { min-width: 0; }
+.glacier-callout p + p { margin-block-start: var(--space-2); }
 .base-view .base-head { padding: var(--space-2); }
 .base-status-tag { display: inline-block; padding: 1px var(--space-2); border-radius: var(--radius-pill); color: var(--color-accent-ink); background: var(--color-accent-soft); }
 .base-options { position: relative; }
