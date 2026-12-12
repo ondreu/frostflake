@@ -34,7 +34,7 @@ fn settings(folder: &Path, vault_id: &str) -> std::path::PathBuf {
         &file,
         &format!(
             r#"{{"server": "http://127.0.0.1:1", "vault_id": "{vault_id}", "device": "NAS",
-                "device_id": "fedcba9876543210fedcba9876543210",
+               "device_id": "fedcba9876543210fedcba9876543210",
                 "token_file": "token", "key_file": "keys/key", "state": "state"}}"#
         ),
     );
@@ -81,6 +81,7 @@ fn unknown_settings_are_refused() {
         &file,
         &format!(
             r#"{{"server": "http://127.0.0.1:1", "vault_id": "{VAULT}", "device": "NAS",
+                "device_id": "fedcba9876543210fedcba9876543210",
                 "token_file": "token", "key_file": "keys/key", "state": "state",
                 "token": "inline"}}"#
         ),
@@ -129,7 +130,7 @@ fn a_ca_file_is_optional_and_checked() {
             &file,
             &format!(
                 r#"{{"server": "https://sync.example.internal", "vault_id": "{VAULT}",
-                    "device": "NAS", "token_file": "token", "key_file": "keys/key",
+                    "device": "NAS", "device_id": "fedcba9876543210fedcba9876543210", "token_file": "token", "key_file": "keys/key",
                     "state": "state", "ca_file": "{ca}"}}"#
             ),
         );
@@ -165,6 +166,7 @@ fn plain_http_off_loopback_is_refused() {
             &file,
             &format!(
                 r#"{{"server": "{server}", "vault_id": "{VAULT}", "device": "NAS",
+                    "device_id": "fedcba9876543210fedcba9876543210",
                     "token_file": "token", "key_file": "keys/key", "state": "state"}}"#
             ),
         );
@@ -204,6 +206,7 @@ fn the_size_limit_is_in_mebibytes_and_zero_turns_it_off() {
             &file,
             &format!(
                 r#"{{"server": "http://127.0.0.1:1", "vault_id": "{VAULT}", "device": "NAS",
+                    "device_id": "fedcba9876543210fedcba9876543210",
                     "token_file": "token", "key_file": "keys/key", "state": "state",
                     "max_file_mb": {limit}}}"#
             ),
