@@ -764,7 +764,12 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // The switch button renders only once the shell has loaded its notes:
   // wait for it instead of assuming the header text implies readiness.
   await emptyWindow.until("return document.querySelector('button.switch-open') !== null");
-  await emptyWindow.goTo(EMPTY_DESKTOP);
+  // goTo clicks the button then types into the dialog's field; wait the
+  // dialog open in between (a render right at session start races the
+  // click, and the field find then fails "no such element").
+  await emptyWindow.run("document.querySelector('button.switch-open')?.click(); return true;");
+  await emptyWindow.until("return document.querySelector('dialog.switcher input') !== null");
+  await emptyWindow.type(await emptyWindow.css("dialog.switcher input[aria-label='File name']"), `${EMPTY_DESKTOP}`);
   await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   const emptyField = await emptyWindow.css(".preview .ProseMirror");
   await emptyWindow.type(emptyField, "desktop first line");
