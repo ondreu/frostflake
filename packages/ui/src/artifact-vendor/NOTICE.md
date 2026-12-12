@@ -26,3 +26,5 @@ The [registry tarball](https://registry.npmjs.org/quickjs-emscripten/-/quickjs-e
 has npm integrity
 `sha512-So0Sqw869y/S2oE3Nuc0uT3Dhqgvsj8FSrwBdsuTosVsG8ME5/OcudU1GxsrIFdFABgy17GHnTVO9TYV/bLQcA==`.
 The upstream wrapper license is in `quickjs-emscripten.LICENSE`.
+
+The bundled engine copyright and license are in `quickjs-engine.LICENSE`.
