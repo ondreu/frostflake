@@ -580,10 +580,22 @@ impl Replica {
             let held_len = self.logs.get(&entry.author).map_or(0, |log| log.len()) as u64;
             if entry.seq < floor && entry.seq < held_len {
                 // Already held below our floor: only resolve content.
-                if let Some(version) = self.versions.get(&id)
-                    && let Some(bytes) = entry.version.content.get()
-                {
-                    version.content.resolve(bytes);
+                // Resolve the index cell AND every carrying log twin
+                // (mesh stress hunt, seed 7): compaction replaces cells
+                // per holder, so resolving only `versions[id]` leaves
+                // log twins dropped (and vice versa below) — `view`
+                // reads the index, `entries_for_versions` and the
+                // durable rewrite read the log copies.
+                if let Some(bytes) = entry.version.content.get() {
+                    if let Some(version) = self.versions.get(&id) {
+                        version.content.resolve(bytes.clone());
+                    }
+                    if let Some(log) = self.logs.get(&entry.author)
+                        && let Some((held, _)) = log.get(entry.seq as usize)
+                        && held.version.id() == id
+                    {
+                        held.version.content.resolve(bytes);
+                    }
                 }
                 continue;
             }
@@ -600,7 +612,14 @@ impl Replica {
                 // Resolve any dropped twin.
                 let twin = log[position].0.version.content.clone();
                 if let Some(bytes) = entry.version.content.get() {
-                    twin.resolve(bytes);
+                    twin.resolve(bytes.clone());
+                    // Index twin too (mesh stress hunt, seed 7): cells
+                    // replaced per holder by compaction are distinct;
+                    // `view`/`merge` read `versions[id]`, so resolving
+                    // only the log twin leaves the shown side dropped.
+                    if let Some(version) = self.versions.get(&entry.version.id()) {
+                        version.content.resolve(bytes);
+                    }
                 }
                 continue;
             }
@@ -700,7 +719,14 @@ impl Replica {
                 // A re-sent entry resolves a dropped content cell.
                 let twin = log[position].0.version.content.clone();
                 if let Some(bytes) = entry.version.content.get() {
-                    twin.resolve(bytes);
+                    twin.resolve(bytes.clone());
+                    // Index twin too (mesh stress hunt, seed 7): cells
+                    // replaced per holder by compaction are distinct;
+                    // `view`/`merge` read `versions[id]`, so resolving
+                    // only the log twin leaves the shown side dropped.
+                    if let Some(version) = self.versions.get(&entry.version.id()) {
+                        version.content.resolve(bytes);
+                    }
                 }
                 continue;
             }
@@ -1731,31 +1757,71 @@ impl Replica {
     /// both sides of every pending conflict, every merge base of a
     /// live-head set, and every ancestor of those (parent walks and
     /// spelling stay intact). Everything else may drop its bytes.
+    ///
+    /// Retention must be a pure function of the log, never of local
+    /// history (mesh stress hunt, seed 7 Notes/N3.md): a version that
+    /// is not a head *today* can become the merge base tomorrow when a
+    /// concurrent head arrives, and a criss-cross join (a version with
+    /// two parents, each descending from the other branch) is exactly
+    /// such a future base. Keeping only today's conflict bases let one
+    /// device drop the join while a peer kept it: the peer merged the
+    /// two heads cleanly, the dropper could not attempt the merge
+    /// (base bytes gone) and pended the conflict instead — identical
+    /// logs, diverged trees, forever (fetch-on-demand cannot help
+    /// because the base is not in `missing_content_wants` until the
+    /// multi-head set exists, and by then the session's view has
+    /// already been written from the fallback). So the keep set also
+    /// holds every *potential* merge base: every version that is an
+    /// ancestor of a live head (its content may be needed when a
+    /// concurrent sibling head arrives), plus every merge-commit join
+    /// (any version with ≥2 parents — the criss-cross bases). Linear
+    /// ancestors of a single head are kept only when they are such a
+    /// join; a plain chain still compacts to its head.
     pub fn keep_set(&self) -> BTreeSet<VersionId> {
         let mut keep: BTreeSet<VersionId> = BTreeSet::new();
-        let mut seeds: Vec<VersionId> = Vec::new();
         for key in self.by_path.keys() {
-            for head in self.heads(key) {
-                seeds.push(head);
-                keep.insert(head);
+            let heads = self.heads(key);
+            for head in &heads {
+                keep.insert(*head);
             }
             if let Some((_, live)) = self.conflict_live(key) {
                 for head in &live {
                     keep.insert(*head);
-                    seeds.push(*head);
                 }
                 if let Some(base) = self.merge_base(&live) {
                     keep.insert(base);
-                    seeds.push(base);
+                }
+            }
+            // Potential merge bases (see above): every ancestor of a
+            // live head that is itself a join (≥2 parents), and every
+            // direct parent of a live head. A future concurrent head
+            // merges against one of these; dropping its bytes would
+            // make this device's view depend on retention.
+            let mut stack: Vec<VersionId> = Vec::new();
+            for head in &heads {
+                stack.extend(self.versions[head].parents.iter().copied());
+            }
+            let mut seen: BTreeSet<VersionId> = BTreeSet::new();
+            while let Some(id) = stack.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let Some(version) = self.versions.get(&id) else {
+                    continue;
+                };
+                if version.parents.len() >= 2 {
+                    keep.insert(id);
+                }
+                stack.extend(version.parents.iter().copied());
+            }
+            // Direct parents of live heads are the most likely next
+            // merge bases (the single-head edit case): keep them too.
+            for head in &heads {
+                for parent in &self.versions[head].parents {
+                    keep.insert(*parent);
                 }
             }
         }
-        // Ancestor *content* is not kept: parent walks, spelling and
-        // merge-base search need only ids/paths (kept as metadata for
-        // every version), and a merge base's own bytes are kept above
-        // when it belongs to a live-head set. Keeping every ancestor's
-        // bytes would make compaction a no-op on linear histories.
-        let _ = &seeds;
         keep
     }
 
@@ -1781,22 +1847,43 @@ impl Replica {
         // need to show or forward (churn divergence, bug B2 rerun).
         // Replacement leaves every other holder's cell untouched; the
         // durable rewrite below travels digest-only for these ids.
-        let dropped = |version: &Version| {
-            ContentCell::dropped_with_digest(
-                version.has_content(),
-                version.content.content_digest(),
-            )
-        };
+        // One dropped cell per version, shared by the index and every
+        // carrying log entry (mesh stress hunt, seed 7): replacing the
+        // index cell and the log cells with *separate* dropped cells
+        // broke fetch-on-demand — a re-sent entry resolved the log
+        // twin while `versions[id]` (what `view`/`merge` read) stayed
+        // dropped, so the device kept showing the fallback side while
+        // a peer that never dropped the bytes merged. Build each
+        // dropped cell once, then install that same cell everywhere
+        // this replica holds the version.
+        let mut dropped_cells: std::collections::HashMap<VersionId, ContentCell> =
+            std::collections::HashMap::new();
         for (id, version) in self.versions.iter_mut() {
             if !keep.contains(id) && version.content.is_loaded() {
-                version.content = dropped(version);
+                version.content = dropped_cells
+                    .entry(*id)
+                    .or_insert_with(|| {
+                        ContentCell::dropped_with_digest(
+                            version.has_content(),
+                            version.content.content_digest(),
+                        )
+                    })
+                    .clone();
             }
         }
         for log in self.logs.values_mut() {
             for (entry, _) in log.iter_mut() {
                 let id = entry.version.id();
                 if !keep.contains(&id) && entry.version.content.is_loaded() {
-                    entry.version.content = dropped(&entry.version);
+                    entry.version.content = dropped_cells
+                        .entry(id)
+                        .or_insert_with(|| {
+                            ContentCell::dropped_with_digest(
+                                entry.version.has_content(),
+                                entry.version.content.content_digest(),
+                            )
+                        })
+                        .clone();
                 }
             }
         }

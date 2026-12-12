@@ -421,3 +421,137 @@ fn rename_lineage_collapses_identically_across_a_compaction() {
         "loser name must be collapsed away"
     );
 }
+
+/// Regression (mesh stress hunt, seed 7 Notes/N3.md): a merge must not
+/// take a side that LOOKS like the winner merely because the winner's
+/// bytes were dropped by compaction. Alpha drops the base's bytes, beta
+/// edits only the first line, alpha appends: three-way merge at the
+/// base gives alpha+beta combined on a device holding all bytes, but a
+/// device that dropped the base might shortcut to the first head and
+/// drop beta's edit from the view. Views must agree after sync.
+#[test]
+fn dropped_merge_base_yields_the_same_merged_view_as_a_loaded_one() {
+    let (mut a, mut b) = vault_pair();
+    write(&mut a, "note.md", "line one\nline two\n");
+    write(&mut b, "note.md", "line one\nline two\n");
+    connect(&mut a, &mut b, None).unwrap();
+    // Beta edits only line 1; alpha appends a line. Both descend from
+    // the shared base.
+    write(&mut b, "note.md", "beta first\nline two\n");
+    write(&mut a, "note.md", "line one\nline two\nalpha append\n");
+    // Alpha compacts: the shared base is now a non-head ancestor.
+    a.compact(0).expect("compact alpha (drops base bytes)");
+    connect(&mut a, &mut b, None).expect("converge across compaction");
+    assert_eq!(
+        a.replica.view(),
+        b.replica.view(),
+        "views must agree whether or not the merge base was retained"
+    );
+    let shown = a
+        .replica
+        .view()
+        .get("note.md")
+        .map(|v| String::from_utf8_lossy(v).into_owned());
+    assert_eq!(
+        shown.as_deref(),
+        Some("beta first\nline two\nalpha append\n"),
+        "both disjoint edits must survive the merge, got {shown:?}"
+    );
+}
+
+/// Regression (mesh stress hunt, seed 7): a live head whose content was
+/// dropped must not vanish from the view or change the shown side. If
+/// compaction dropped the lowest head's bytes, `resolve` must still
+/// show the same bytes a peer holding them shows (after fetch-on-demand
+/// refills them in the session, or immediately when the cell is
+/// resolved by a re-sent entry). The view must never depend on local
+/// retention.
+#[test]
+fn dropped_live_head_content_does_not_change_the_shown_side() {
+    let (mut a, mut b) = vault_pair();
+    // Two concurrent heads with different bytes; the lower id wins the
+    // shown side.
+    write(&mut a, "note.md", "from alpha\n");
+    write(&mut b, "note.md", "from beta\n");
+    connect(&mut a, &mut b, None).unwrap();
+    let view_before = a.replica.view();
+    assert_eq!(view_before, b.replica.view());
+    // Compact both hard: only live heads / pending sides are kept, so
+    // after this both heads must still show the same winner.
+    a.compact(0).expect("compact alpha");
+    b.compact(0).expect("compact beta");
+    assert_eq!(
+        a.replica.view(),
+        view_before,
+        "view changed under compaction of live heads"
+    );
+    assert_eq!(a.replica.view(), b.replica.view());
+    connect(&mut a, &mut b, None).expect("converge after compaction");
+    assert_eq!(a.replica.view(), b.replica.view());
+}
+
+/// Regression (mesh stress hunt, seed 7 Notes/N3.md, minimal shrink):
+/// a criss-cross merge base whose bytes were dropped by compaction on
+/// one device only. The two heads descend from a diamond whose nearest
+/// common ancestor is the diamond's join version; one device dropped
+/// that join's bytes, the other kept them. The dropped-base device
+/// must not show a single head while the other merges cleanly: after
+/// sync (fetch-on-demand refills the base) both views are the merged
+/// text. Before the fix the dropped-base device pended the conflict
+/// (no merge attempted) and showed the lowest head forever, because
+/// `merge` returned `None` on the dropped base and `resolve` fell back
+/// to the first head — while the peer merged. Same graph, different
+/// trees.
+#[test]
+fn criss_cross_merge_base_dropped_on_one_device_still_merges_identically() {
+    let (mut a, mut b) = vault_pair();
+    // Diamond: base -> two parents -> join (the merge base).
+    write(&mut a, "note.md", "line one\nline two\nline three\n");
+    connect(&mut a, &mut b, None).unwrap();
+    write(&mut a, "note.md", "line one A\nline two\nline three\n");
+    write(&mut b, "note.md", "line one\nline two\nline three B\n");
+    connect(&mut a, &mut b, None).unwrap();
+    // Both devices settle the diamond by writing the merged text, which
+    // creates a version with both diamond heads as parents (the join).
+    let merged = a.replica.view()["note.md"].clone();
+    a.replica.write("note.md", Some(merged.clone()));
+    b.replica.write("note.md", Some(merged.clone()));
+    connect(&mut a, &mut b, None).unwrap();
+    // Now the two real heads: beta rewrites line 1 only, alpha appends.
+    write(&mut b, "note.md", "beta first\nline two\nline three B\n");
+    write(
+        &mut a,
+        "note.md",
+        "line one A\nline two\nline three B\nalpha tail\n",
+    );
+    // Alpha compacts: the diamond join (now a non-head ancestor) drops
+    // its bytes on alpha only. Beta still holds them.
+    a.compact(0).expect("compact alpha (drops join bytes)");
+    let a_join_loaded = a
+        .replica
+        .all_entries_in_order()
+        .iter()
+        .filter(|e| e.version.path == "note.md")
+        .any(|e| {
+            e.version.content_bytes().is_some_and(|bytes| {
+                bytes.as_ref() == b"line one A\nline two\nline three B\n".as_slice()
+            })
+        });
+    eprintln!("debug: alpha holds join bytes after compact: {a_join_loaded}");
+    connect(&mut a, &mut b, None).expect("converge across compaction");
+    assert_eq!(
+        a.replica.view(),
+        b.replica.view(),
+        "a dropped merge base must not change the merged view"
+    );
+    let shown = a
+        .replica
+        .view()
+        .get("note.md")
+        .map(|v| String::from_utf8_lossy(v).into_owned());
+    assert_eq!(
+        shown.as_deref(),
+        Some("beta first\nline two\nline three B\nalpha tail\n"),
+        "both disjoint edits must survive, got {shown:?}"
+    );
+}
