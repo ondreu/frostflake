@@ -2495,6 +2495,7 @@ class NoteController {
       const { host } = this.env;
       const range = { start: current.start, end: current.end };
       const patch = edit ? await host.planTableEdit(base.source, range, edit) : null;
+      console.log("PLAN", JSON.stringify({ edit, range, patch: patch ? { start: patch.startByte, end: patch.endByte, replacement: patch.replacement } : null }));
       const patches = edit ? (patch ? [patch] : []) : await host.recalculateTable(base.source, range);
       if (!patches.length) {
         this.env.onStatus(t("grid.unchanged", "The table is up to date."));

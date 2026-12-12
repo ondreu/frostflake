@@ -2001,6 +2001,7 @@ async function scenario(kind, url, workspace) {
   slice = slice.replace("First \r\n\r\nNew para here.", "First New para here.");
   await waitForBytes(page, SLICE, encode(slice));
   // A table row is a structural edit of the whole table unit, from its row handle.
+  page.on("console", (message) => { if (message.text().startsWith("PLAN")) console.log("BROWSER", message.text()); });
   const tableRows = page.locator(".preview .u-table tbody tr");
   await tableRows.last().hover();
   await tableRows.last().locator(".table-row-handle .table-handle-trigger").click();
