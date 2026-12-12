@@ -3,6 +3,7 @@ import { columnName } from "./grid";
 import { CellBar, csvText, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
 import type { TableEdit } from "./host";
 import { t } from "./i18n";
+import { Icon } from "./icons";
 
 type Props = {
   rows: string[][];
@@ -12,12 +13,14 @@ type Props = {
   edit: (at: GridPosition, value: string) => void;
   plan?: (edit: TableEdit) => void;
   recalculate?: () => void;
+  undo?: () => void;
+  redo?: () => void;
 };
 
 const formulaPattern = /^(.*?)\s*%%\s*(=[^\r\n]*?)\s*%%\s*$/;
 
 /** The Markdown grid shows the same table as the note and edits it through the shared planners. */
-export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, recalculate }: Props) {
+export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, recalculate, undo, redo }: Props) {
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const table = useRef<HTMLTableElement>(null);
   const actions = useRef<HTMLDetailsElement>(null);
@@ -58,6 +61,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, rec
   }
   const row = active.row;
   const column = active.column;
+  const marks = [
+    { marker: "**", icon: "bold", label: t("format.bold", "Bold") },
+    { marker: "*", icon: "italic", label: t("format.italic", "Italic") },
+    { marker: "~~", icon: "strike", label: t("format.strike", "Strikethrough") },
+  ] as const;
   const items: { edit: TableEdit; label: string; disabled?: boolean }[] = [
     { edit: { op: "insert_row", row: Math.max(1, row) }, label: t("grid.rowAbove", "Insert row above") },
     { edit: { op: "insert_row", row: row + 1 }, label: t("grid.rowBelow", "Insert row below") },
@@ -79,6 +87,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, rec
 
   return <div className="markdown-grid">
     <div className="grid-toolbar">
+      {canWrite && undo && <button type="button" className="secondary" onClick={undo}>{t("grid.undo", "Undo")}</button>}
+      {canWrite && redo && <button type="button" className="secondary" onClick={redo}>{t("grid.redo", "Redo")}</button>}
+      {canWrite && marks.map(({ marker, icon, label }) => <button key={icon} type="button" className="icobtn"
+        aria-label={label} title={label} disabled={!input || !!parsed} onClick={() => {
+          const wrapped = input.startsWith(marker) && input.endsWith(marker) && input.length > 2 * marker.length;
+          edit(active, wrapped ? input.slice(marker.length, -marker.length) : `${marker}${input}${marker}`);
+        }}><Icon name={icon} /></button>)}
       {canWrite && plan && <details ref={actions} className="grid-actions">
         <summary>{t("grid.actions", "Cell actions")}</summary>
         <div className="grid-action-menu">
@@ -100,17 +115,24 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, rec
           </label>
         </div>
       </details>}
-      {canWrite && recalculate && <button type="button" className="secondary" onClick={recalculate}>{t("grid.recalculate", "Recalculate")}</button>}
-      <button type="button" className="secondary" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells, rowIndex) =>
-        cells.map((cell) => (rowIndex > 0 ? formulaPattern.exec(cell)?.[1] ?? cell : cell).replace(/\\\|/g, "|")))))}>
-        {t("grid.exportCsv", "Export CSV")}
-      </button>
-      <button type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>{t("grid.exportMarkdown", "Export Markdown")}</button>
-      <span className="planned-feature">{t("grid.xlsxPlanned", "XLSX export · Planned")}</span>
+      {canWrite && recalculate && <button type="button" className="icobtn" aria-label={t("grid.recalculate", "Recalculate")}
+        title={t("grid.recalculate", "Recalculate")} onClick={recalculate}><Icon name="refresh" /></button>}
+      <details className="grid-actions">
+        <summary>{t("grid.export", "Export")}</summary>
+        <div className="grid-action-menu">
+          <button type="button" className="secondary" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells, rowIndex) =>
+            cells.map((cell) => (rowIndex > 0 ? formulaPattern.exec(cell)?.[1] ?? cell : cell).replace(/\\\|/g, "|")))))}>
+            {t("grid.exportCsv", "Export CSV")}
+          </button>
+          <button type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>{t("grid.exportMarkdown", "Export Markdown")}</button>
+          <button type="button" className="secondary" disabled>{t("grid.xlsxPlanned", "XLSX export · Planned")}</button>
+        </div>
+      </details>
     </div>
     <CellBar key={gridAddress(active)} at={active} value={input} canWrite={canWrite} formula onCommit={write} />
     <div className="base-scroll fullscreen-table">
       <table className="base-grid sheet-grid" role="grid" aria-label={t("grid.table", "Table")} aria-readonly={!canWrite} ref={table}>
+        <colgroup><col className="grid-row-label" />{Array.from({ length: width }, (_, index) => <col className="grid-column" key={index} />)}</colgroup>
         <thead><tr><th className="sheet-corner" aria-hidden="true" />
           {Array.from({ length: width }, (_, index) => <th key={index} className="sheet-letter" scope="col">{columnName(index)}</th>)}
         </tr></thead>

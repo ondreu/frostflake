@@ -14,7 +14,7 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 | properties.tsx | Text, number, boolean, date, lists/tags, remove/add, read-only | Cover all types, validation and narrow layout | Projects/Glacier.md |
 | tasks-view.tsx | List/board/matrix, task details and checkbox | Inline edit redesign and phone List-only; validate actual field/status writes | Tasks.md; fixed-date scenarios pending |
 | bases.tsx, preview-parts.tsx | Base views, cell editing, read-only base embed and table grid | Native interactive Base embed target not implemented by existing read-only component; preserve permission checks | Projects/Projects.base; verify parser and edits |
-| sheet.tsx | Editable sheet/grid | Formula bar, formatting/export controls require behavior audit | Mathematics.md; existing formula tests |
+| sheet.tsx, markdown-grid.tsx | Editable sheet with cell bar; full-screen Markdown grid with formula bar, recalculation, row and column operations, and exports | XLSX export and CSV/TSV formula calculation are Planned | Mathematics.md; `WEB_SPIKE_ONLY=markdown-grid node scripts/web_spike.mjs` |
 | preview-parts.tsx | Note/heading/block embeds, math/footnotes, code, images, tables | Add missing Markdown states and comment behavior | Knowledge.md, Mathematics.md |
 | agent-dock.tsx | Resizable AI dock and an AI workspace with collapsible history. Both report Not connected. | Client integration, tools, skills, connections, scope and conversation history are planned. | `web_shell.mjs` and `web_mobile.mjs` assert the disconnected state |
 | graph/canvas/Mermaid/Excalidraw | Modules exist; deeper code inspection pending | Reference interactive mock, not engine verification | Canvas and Mermaid seeds; drawing fixture pending |

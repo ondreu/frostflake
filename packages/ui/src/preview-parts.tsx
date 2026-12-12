@@ -456,13 +456,15 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, onPlanEdit, onRecalculate }: {
+export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, onPlanEdit, onRecalculate, onUndo, onRedo }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   /** Table structure edits (add or remove a row or column); shown only when given. */
   onStructure?: (unit: Unit, op: TableOp) => void;
   onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
   onRecalculate?: (unit: Unit) => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }): ReactNode {
   /** A table cell being edited in place: its table unit's start, row (0 is the header), and column. */
   const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
@@ -595,7 +597,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
             else void onCellEdit(unit, row, column, value);
           }}
           plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
-          recalculate={onRecalculate && (() => onRecalculate(unit))} />
+          recalculate={onRecalculate && (() => onRecalculate(unit))} undo={onUndo} redo={onRedo} />
       </FullScreen>}
     </div>
   );

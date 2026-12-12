@@ -429,6 +429,8 @@ type ViewState = {
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
   recalculate: (unit: Unit) => void;
+  undo: () => void;
+  redo: () => void;
   blockMounted: () => void;
 };
 
@@ -456,7 +458,8 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
           onStructure={view.canWrite ? view.structure : undefined}
-          onPlanEdit={view.canWrite ? view.planTable : undefined} onRecalculate={view.canWrite ? view.recalculate : undefined} />
+          onPlanEdit={view.canWrite ? view.planTable : undefined} onRecalculate={view.canWrite ? view.recalculate : undefined}
+          onUndo={view.undo} onRedo={view.redo} />
       );
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
@@ -2690,6 +2693,8 @@ export default function RichEditor(props: PreviewProps) {
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
     recalculate: (unit) => controller.planTable(unit),
+    undo: () => { controller.undo(); },
+    redo: () => { controller.redo(); },
     blockMounted,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath]);

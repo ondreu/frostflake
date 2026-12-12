@@ -15,14 +15,15 @@ const { values } = parseArgs({ options: {
   browser: { type: "string", default: "chromium" },
   screenshots: { type: "boolean" },
   "editor-screenshots": { type: "boolean" },
+  "grid-screenshots": { type: "boolean" },
 } });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "apps/web/dist");
-const evidence = join(root, "test-results", values["editor-screenshots"] ? "ui-c-editor" : "ui-a-shell");
+const evidence = join(root, "test-results", values["grid-screenshots"] ? "ui-e-grid" : values["editor-screenshots"] ? "ui-c-editor" : "ui-a-shell");
 const temp = await mkdtemp(join(tmpdir(), "snowbox-shell-"));
 const browser = await playwright[values.browser].launch();
-const screenshots = values.screenshots || values["editor-screenshots"];
+const screenshots = values.screenshots || values["editor-screenshots"] || values["grid-screenshots"];
 const files = [];
 
 async function collect(folder, prefix = "") {
@@ -219,6 +220,20 @@ async function captureMatrix() {
           if (!localStorage.getItem("pkm-settings")) localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
         }, { theme, density });
         await open(app);
+        if (values["grid-screenshots"]) {
+          await file(app, "Mathematics").click();
+          await app.locator(".note-table").first().getByRole("button", { name: "Full screen", exact: true }).click();
+          await app.getByRole("dialog", { name: "Table", exact: true }).waitFor();
+          const name = `${width}x${height}-${theme}-${density}-grid`;
+          await noOverflow(app, name);
+          await app.screenshot({ path: join(evidence, `${name}-app.png`), animations: "disabled" });
+          const v9 = await context.newPage();
+          await v9.goto(`${url}v9.html?page=${mobile ? "mobile" : "desktop"}&surface=app&view=Grid&theme=${theme}&density=${density}`);
+          await v9.evaluate(({ theme, density }) => Object.assign(document.documentElement.dataset, { theme, density }), { theme, density });
+          await v9.screenshot({ path: join(evidence, `${name}-v9.png`), animations: "disabled" });
+          await context.close();
+          continue;
+        }
         if (!mobile) {
           await file(app, "Start here").click();
           await app.getByRole("tab", { name: "Start here", selected: true }).waitFor();

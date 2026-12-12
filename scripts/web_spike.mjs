@@ -3717,6 +3717,55 @@ async function blockControls(kind, url) {
   }
 }
 
+async function markdownGrid(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await openPage(context, url, kind);
+    const path = "Grid fixture.md";
+    const original = "\uFEFF# Grid fixture\r\n\r\n| Qty | Total |\r\n|--:|--:|\r\n| 2 | 1 |\r\n\r\nUnchanged.\r\n";
+    await putExternal(page, path, encode(original));
+    await page.reload();
+    await openNote(page, path, "preview");
+    const opener = page.getByRole("button", { name: "Full screen", exact: true });
+    await opener.click();
+    const dialog = page.getByRole("dialog", { name: "Table", exact: true });
+    const table = dialog.getByRole("grid", { name: "Table" });
+    await table.locator('[data-grid-cell="A2"]').focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await dialog.getByLabel("Cell reference").textContent(), "B2");
+    await page.keyboard.press("F2");
+    const formula = dialog.getByRole("textbox", { name: "Formula bar" });
+    await formula.fill("=A2*3");
+    await formula.press("Enter");
+    const withFormula = original.replace("| 2 | 1 |", "| 2 | 1 %% =A2*3 %% |");
+    await waitForBytes(page, path, encode(withFormula));
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: "Recalculate", exact: true }).click();
+    const calculated = withFormula.replace("1 %%", "6 %%");
+    await waitForBytes(page, path, encode(calculated));
+    await dialog.waitFor();
+    const downloadPending = page.waitForEvent("download");
+    await dialog.getByText("Export", { exact: true }).click();
+    await dialog.getByRole("button", { name: "Export Markdown" }).click();
+    const download = await downloadPending;
+    assert.equal(download.suggestedFilename(), "table.md");
+    assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 %% =A2*3 %% |\r\n");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.locator('.preview [data-cell="1:0"]').click({ button: "right" });
+    const cellActions = page.getByRole("group", { name: "Cell actions" });
+    await cellActions.getByRole("button", { name: "Insert row below", exact: true }).click();
+    await page.locator('.preview [data-cell="2:0"]').waitFor();
+    const after = (await exportStore(page))[path].toString("utf8");
+    assert.ok(after.startsWith("\uFEFF# Grid fixture\r\n\r\n| Qty | Total |\r\n|--:|--:|"));
+    assert.ok(after.endsWith("\r\nUnchanged.\r\n"));
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-spike-"));
 const { server, url } = await serve();
 try {
@@ -3743,6 +3792,7 @@ try {
     if (only === "comments") { await commentsHost(kind, url); continue; }
     if (only === "rename-delete") { await renameDelete(kind, url); continue; }
     if (only === "block-controls") { await blockControls(kind, url); continue; }
+    if (only === "markdown-grid") { await markdownGrid(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
@@ -3755,6 +3805,7 @@ try {
     await tasksQuery(kind, url);
     await rendering(kind, url);
     await blockControls(kind, url);
+    await markdownGrid(kind, url);
     await renameDelete(kind, url);
   }
   const browser = await browserType.launch();

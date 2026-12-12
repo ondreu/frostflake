@@ -133,6 +133,8 @@ Chunk B gate (December 12): all six GitHub jobs passed on `f032fad0012592a95b00d
 
 Chunk C local verification (December 12): TypeScript on both apps and the Chromium OPFS/IndexedDB block-control regression passed. The Snowbox workspace and phone harnesses passed. Paired editor and reference captures are stored under `test-results/ui-c-editor`. Native editor checks are in the branch gate.
 
+**UI chunk E (December 12):** Markdown tables open in an editable full-screen grid and support row and column actions, alignment, sort, fill, formulas and recalculation through existing core planners. CSV sheets expose cell contents and CSV export. XLSX export is Planned pending a writer. CSV and TSV formula calculation is Planned pending a shared formula storage and calculation contract for those formats. The Markdown formula format stays unchanged.
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).
