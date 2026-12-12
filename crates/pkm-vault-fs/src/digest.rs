@@ -337,13 +337,25 @@ struct ScannedNote {
 }
 
 impl Vault {
+    /// Sets the audit log file this vault's reads consult (in addition to
+    /// any sink for writing), so `changes_since` and `explain_change` can
+    /// read past writes even when this handle did not write them. MCP
+    /// hosts set it from `PKM_AUDIT_LOG`; desktop hosts from their audit
+    /// store. Records of other vaults are filtered by vault id.
+    pub fn set_audit_log_path(&mut self, path: impl Into<std::path::PathBuf>) {
+        self.audit_log_path = Some(path.into());
+    }
+
     /// The audit records of this vault's log, when the vault is audited and
     /// the log can be read; `None` otherwise. Records of other vaults are
     /// filtered by the vault id the host recorded.
     fn audit_records(&self) -> Option<Vec<AuditRecord>> {
-        let path = self.audit.as_ref()?.sink_path()?;
+        let path = self
+            .audit_log_path
+            .clone()
+            .or_else(|| self.audit.as_ref().and_then(|audit| audit.sink_path().map(|p| p.to_path_buf())))?;
         let vault = crate::audit::vault_id(&self.root_path);
-        let records = crate::read_audit_log(path).ok()?;
+        let records = crate::read_audit_log(&path).ok()?;
         Some(
             records
                 .into_iter()

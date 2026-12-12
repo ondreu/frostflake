@@ -501,6 +501,9 @@ pub struct Vault {
     terms: Arc<search::TermCache>,
     access: access::Access,
     audit: Option<audit::Audit>,
+    /// The audit log file reads consult, when the host set one
+    /// (`set_audit_log_path`); the write sink's path is the fallback.
+    audit_log_path: Option<PathBuf>,
     /// File revisions from earlier sync scans, by size and times.
     sync_hashes: Arc<sync_replica::HashCache>,
     /// Each note's tags by size and times, for the tag tree.
@@ -531,6 +534,7 @@ impl Vault {
             terms: Arc::clone(&self.terms),
             access: self.access.clone(),
             audit: self.audit.clone(),
+            audit_log_path: self.audit_log_path.clone(),
             sync_hashes: Arc::clone(&self.sync_hashes),
             tag_cache: Arc::clone(&self.tag_cache),
             note_cache: Arc::clone(&self.note_cache),
@@ -577,6 +581,7 @@ impl Vault {
             terms: Arc::default(),
             access: access::Access::default(),
             audit: None,
+            audit_log_path: None,
             sync_hashes: Arc::default(),
             tag_cache: Arc::default(),
             note_cache: Arc::default(),
