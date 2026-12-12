@@ -97,6 +97,28 @@ a note into the inbox folder (`Inbox` by default) with `inbox: <source>`,
 `created` in UTC, and optional tags, and appends ` 2` to a name that is taken;
 it needs `--allow-write` and batch state, like the other batch writers.
 
+The digest and maintenance tools (`changes_since`, `suggest_links`,
+`explain_change`, `undo_batch`, `extract_section`, `weekly_review`,
+`complete_task`) live in the shared core (`pkm-vault-fs`), so desktop and web
+hosts can call the same planners later; MCP is their first host.
+`changes_since` lists notes created, edited, moved, or deleted since a date
+or a revision (moves and deletes come from the audit log; `partial` says when
+that log or history was unavailable). `suggest_links` reports unlinked
+mentions of other notes' titles and aliases, and notes mentioning this one
+without linking it. `explain_change` narrates a past batch from its journal
+and the audit log; `undo_batch` reverses an applied batch byte-exactly
+through a new journaled batch and refuses with `undo_conflict` when a note
+changed since (nothing partial). The batch journal therefore keeps the full
+request and the bytes each item replaced. `extract_section` moves a heading
+section into a new note as one reviewed batch (`dry_run` first), retargeting
+inbound `[[Note#Heading]]` links and rewriting links inside the section.
+`weekly_review` buckets done, overdue, and upcoming tasks with notes touched
+and the inbox count; `complete_task` checks off, reopens, or reschedules one
+task line byte-exactly in the line's own form (Dataview fields or
+Tasks-plugin emoji dates), with a `dry_run` preview first. Every write goes
+through the batch preview and audit path; the default write mode stays
+confirm-before-apply, and dot-folders stay refused (SECRET-01).
+
 ## Caddy
 
 ```caddyfile

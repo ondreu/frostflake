@@ -120,13 +120,14 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-            "similar_pairs", "edit_table", "list_pinned", "query_tasks"}, tools
+            "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since",
+            "suggest_links", "weekly_review", "complete_task"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note")), tools
+                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -312,10 +313,12 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs",
-                    "list_pinned", "pin_note", "unpin_note", "query_tasks"}
+                    "list_pinned", "pin_note", "unpin_note", "query_tasks", "changes_since",
+                    "suggest_links", "weekly_review", "complete_task"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
-                             "create_drawing", "edit_drawing", "add_task"})
+                             "create_drawing", "edit_drawing", "add_task", "explain_change",
+                             "undo_batch", "extract_section"})
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
                              "prune_recovery"})
@@ -1175,6 +1178,71 @@ async def move_smoke(command, root):
     assert actual == {p: t.encode() for p, t in files.items()}, actual
 
 
+async def digest_smoke(command, root):
+    """changes_since, suggest_links, explain/undo, extract, tasks: one flow."""
+    pump = root / "Pump.md"
+    pump.write_bytes("# Pump\n\nThe pump guide and the valve guide.\n".encode())
+    home = root / "Home.md"
+    home.write_bytes("# Home\n\nCheck the Pump handle.\n- [ ] Fix pump [due:: 2026-12-01] #task\n".encode())
+    main = root / "Main.md"
+    main_source = "# Main\r\n\r\nIntro.\r\n\r\n## Details\r\n\r\nBody.\r\n\r\n## After\r\n\r\nTail.\r\n"
+    main.write_bytes(main_source.encode())
+    ref = root / "Ref.md"
+    ref.write_bytes("# Ref\n\nSee [[Main#Details|details]].\n".encode())
+    async with connect(command, root, writable=True) as client:
+        # suggest_links: Home mentions Pump without linking it.
+        suggestions = (await client.tool("suggest_links", {"path": "Home.md"}))["structuredContent"]["suggestions"]
+        assert any(s["candidate"] == "Pump.md" and s["path"] == "Home.md" for s in suggestions), suggestions
+        # changes_since by date: everything here is fresh, all created.
+        digest = (await client.tool("changes_since", {"since_date": "2020-01-01"}))["structuredContent"]
+        kinds = {entry["path"]: entry["kind"] for entry in digest["changes"]}
+        assert kinds.get("Pump.md") == "created", digest
+        assert kinds.get("Home.md") == "created", digest
+        # apply a batch, explain it, undo it byte-exactly.
+        home_read = (await client.tool("read_note", {"path": "Home.md"}))["structuredContent"]
+        applied = (await client.tool("apply_batch", {
+            "batch_id": "digest-undo", "reason": "digest smoke",
+            "items": [{"item_id": "e1", "path": "Home.md", "operation": {
+                "kind": "edit", "expected_revision": home_read["revision"],
+                "start_byte": 0, "end_byte": 0, "replacement": "Edited. "}}]}))["structuredContent"]
+        assert applied["items"][0]["status"] == "applied", applied
+        explained = (await client.tool("explain_change", {"batch_id": "digest-undo"}))["structuredContent"]
+        assert explained["items"][0]["kind"] == "edit" and explained["items"][0]["status"] == "applied", explained
+        plan = (await client.tool("undo_batch", {"batch_id": "digest-undo", "dry_run": True}))["structuredContent"]
+        assert plan["dry_run"] is True and len(plan["items"]) == 1, plan
+        undone = (await client.tool("undo_batch", {"batch_id": "digest-undo", "dry_run": False, "reason": "undo smoke"}))["structuredContent"]
+        assert undone["dry_run"] is False, undone
+        assert home.read_bytes() == home_read["source"].encode(), home.read_bytes()
+        # extract_section: dry run writes nothing, apply moves the section.
+        plan2 = (await client.tool("extract_section", {
+            "path": "Main.md", "heading": "Details", "new_path": "Details.md", "dry_run": True}))["structuredContent"]
+        assert plan2["dry_run"] is True and "[[Details]]" in plan2["source_after"], plan2
+        assert main.read_bytes() == main_source.encode()
+        extracted = (await client.tool("extract_section", {
+            "path": "Main.md", "heading": "Details", "new_path": "Details.md",
+            "batch_id": "digest-extract", "reason": "extract smoke"}))["structuredContent"]
+        assert extracted["dry_run"] is False, extracted
+        assert "[[Details]]" in main.read_text(), main.read_text()
+        assert "Body." in (root / "Details.md").read_text()
+        assert "[[Details#Details|details]]" in ref.read_text(), ref.read_text()
+        # complete_task: dry run, then write; the other line untouched.
+        home_read2 = (await client.tool("read_note", {"path": "Home.md"}))["structuredContent"]
+        dry = (await client.tool("complete_task", {
+            "path": "Home.md", "line": 3, "action": "done", "dry_run": True}))["structuredContent"]
+        assert dry["dry_run"] is True and "[x]" in dry["replacement"], dry
+        done = (await client.tool("complete_task", {
+            "path": "Home.md", "line": 3, "action": "done", "reason": "smoke done"}))["structuredContent"]
+        assert done["status"] == "done", done
+        assert "- [x] Fix pump" in home.read_text(), home.read_text()
+        # weekly_review: the overdue task is still overdue after completing? No:
+        # it is done now, so done bucket holds it (completion today is not in
+        # the fixed range; due date is), overdue is empty.
+        review = (await client.tool("weekly_review", {
+            "range_start": "2026-11-29", "range_end": "2026-12-05", "today": "2026-12-12"}))["structuredContent"]
+        assert review["overdue"] == [], review
+        assert any(t["path"] == "Home.md" for t in review["done"]), review
+
+
 async def scope_smoke(command, root, state):
     """Folder scopes and the audit log, with byte checks on every file."""
     files = {
@@ -1292,6 +1360,9 @@ if __name__ == "__main__":
                 with TemporaryDirectory(prefix="pkm-mcp-move-") as directory:
                     asyncio.run(move_smoke(command, Path(directory)))
                 print("MCP move smoke passed: preview, link updates, stale preview refused, sheet with link and canvas card, base, bytes")
+                with TemporaryDirectory(prefix="pkm-mcp-digest-") as directory:
+                    asyncio.run(digest_smoke(command, Path(directory)))
+                print("MCP digest smoke passed: changes_since, suggest_links, explain and undo, extract_section, complete_task, weekly_review")
                 with TemporaryDirectory(prefix="pkm-mcp-scope-") as directory:
                     asyncio.run(scope_smoke(command, Path(directory), state))
                 print("MCP scope smoke passed: read and write scopes, hidden notes, tag tree and rename scope, audit records, external edit")

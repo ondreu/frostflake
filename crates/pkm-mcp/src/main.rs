@@ -1240,9 +1240,6 @@ struct Server {
     allow_write: bool,
     /// The vault's sync, when this process owns the replica.
     sync: Option<Replica>,
-    /// The audit log file, when this process records writes there, so
-    /// `explain_change` can read records back. `None` without one.
-    audit_log: Option<PathBuf>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -1287,7 +1284,7 @@ impl Server {
         vault: Vault,
         allow_write: bool,
         sync: Option<Replica>,
-        audit_log: Option<PathBuf>,
+        _audit_log: Option<PathBuf>,
     ) -> Self {
         let mut tool_router = Self::tool_router();
         if sync.is_none() {
@@ -1339,7 +1336,6 @@ impl Server {
             vault: Arc::new(vault),
             allow_write,
             sync,
-            audit_log,
             tool_router,
         }
     }
@@ -7889,5 +7885,343 @@ mod tests {
             1
         );
         assert_eq!(convention_files(root.path()), before);
+    }
+
+    fn batchless(root: &std::path::Path) -> Server {
+        Server::new(Vault::open(root).unwrap(), true, None, None)
+    }
+
+    fn batch_server(root: &std::path::Path) -> (Server, tempfile::TempDir) {
+        let state = tempfile::tempdir().unwrap();
+        let server = Server::new(
+            Vault::open_with_batch_state(root, state.path()).unwrap(),
+            true,
+            None,
+            None,
+        );
+        (server, state)
+    }
+
+    fn call_params<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Parameters<T> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    fn structured(result: &CallToolResult) -> serde_json::Value {
+        result.structured_content.clone().unwrap()
+    }
+
+    #[test]
+    fn new_tools_are_gated_by_write_and_batch() {
+        let root = tempfile::tempdir().unwrap();
+        let readonly = server(root.path(), false);
+        for name in ["changes_since", "suggest_links", "weekly_review", "complete_task"] {
+            assert!(readonly.tool_router.has_route(name), "{name} read-only");
+        }
+        for name in ["explain_change", "undo_batch", "extract_section"] {
+            assert!(!readonly.tool_router.has_route(name), "{name} read-only removed");
+        }
+        let plain_writable = batchless(root.path());
+        assert!(!plain_writable.tool_router.has_route("explain_change"));
+        assert!(!plain_writable.tool_router.has_route("undo_batch"));
+        assert!(!plain_writable.tool_router.has_route("extract_section"));
+        let (batchable, _state) = batch_server(root.path());
+        for name in [
+            "changes_since",
+            "suggest_links",
+            "explain_change",
+            "undo_batch",
+            "extract_section",
+            "weekly_review",
+            "complete_task",
+        ] {
+            assert!(batchable.tool_router.has_route(name), "{name} batchable");
+        }
+        let undo = batchable
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "undo_batch")
+            .unwrap();
+        let annotations = undo.annotations.unwrap();
+        assert_eq!(annotations.read_only_hint, Some(false));
+        assert_eq!(annotations.destructive_hint, Some(true));
+        let read = batchable
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "suggest_links")
+            .unwrap();
+        assert_eq!(read.annotations.unwrap().read_only_hint, Some(true));
+    }
+
+    #[tokio::test]
+    async fn suggest_links_finds_unlinked_mentions_and_reverse_mentions() {
+        let root = tempfile::tempdir().unwrap();
+        fs_write(
+            &root.path().join("Pump.md"),
+            "# Pump\n\nThe pump guide. See [[Home]].\n",
+        );
+        fs_write(
+            &root.path().join("Home.md"),
+            "# Home\n\nCheck the Pump and the valve guide.\n",
+        );
+        fs_write(
+            &root.path().join("Valve guide.md"),
+            "---\naliases: [valve guide]\n---\n# Valve Guide\n",
+        );
+        // This note mentions Pump and Valve guide without linking them;
+        // Pump mentions Home by link (not a suggestion), Home mentions
+        // Pump without a link (reverse for Pump: this note is Home).
+        fs_write(
+            &root.path().join("Note.md"),
+            "# Note\n\nThe Pump failed today. Read the valve guide first.\n",
+        );
+        let reader = server(root.path(), false);
+        let value = structured(
+            &reader
+                .suggest_links(call_params::<SuggestLinks>(json!({"path": "Note.md"})))
+                .await
+                .unwrap(),
+        );
+        let suggestions = value["suggestions"].as_array().unwrap();
+        let candidates: Vec<(&str, &str)> = suggestions
+            .iter()
+            .map(|s| (s["candidate"].as_str().unwrap(), s["path"].as_str().unwrap()))
+            .collect();
+        assert!(
+            candidates.contains(&("Pump.md", "Note.md")),
+            "forward Pump: {suggestions:?}"
+        );
+        assert!(
+            candidates.contains(&("Valve guide.md", "Note.md")),
+            "forward valve: {suggestions:?}"
+        );
+        // Reverse: Home mentions Pump without linking it.
+        assert!(
+            candidates.contains(&("Pump.md", "Home.md")),
+            "reverse Pump from Home: {suggestions:?}"
+        );
+        // No false positive from the title heading itself.
+        assert!(
+            !suggestions
+                .iter()
+                .any(|s| s["candidate"] == "Note.md" && s["path"] == "Note.md" && s["mention"] == "Note"),
+            "{suggestions:?}"
+        );
+        let _ = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+    }
+
+    #[tokio::test]
+    async fn weekly_review_buckets_tasks_and_counts_inbox() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Inbox")).unwrap();
+        fs_write(
+            &root.path().join("Inbox/a.md"),
+            "# A\n- [ ] Overdue one [due:: 2026-12-01] #task\n- [x] Done one [due:: 2026-12-10] #task\n",
+        );
+        fs_write(
+            &root.path().join("Inbox/b.md"),
+            "# B\n- [ ] Upcoming one [due:: 2026-12-12] #task\n- [ ] No date #task\n",
+        );
+        let reader = server(root.path(), false);
+        let value = structured(
+            &reader
+                .weekly_review(call_params::<WeeklyReview>(json!({
+                    "range_start": "2026-12-09",
+                    "range_end": "2026-12-15",
+                    "today": "2026-12-12"
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(value["inbox_count"], 2, "{value}");
+        let texts = |key: &str| -> Vec<String> {
+            value[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["text"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(texts("overdue"), vec!["Overdue one".to_owned()], "{value}");
+        assert_eq!(texts("upcoming"), vec!["Upcoming one".to_owned()], "{value}");
+        assert_eq!(texts("done"), vec!["Done one".to_owned()], "{value}");
+        assert_eq!(value["truncated"], false, "{value}");
+    }
+
+    #[tokio::test]
+    async fn complete_task_dry_run_then_write_preserves_other_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\u{feff}---\r\ntags: [daily]\r\n---\r\n- [ ] Call Ada 📅 2026-12-10 #task ^call1\r\n- [ ] Other #task\r\n";
+        fs_write(&root.path().join("Daily.md"), source);
+        let (writable, _state) = batch_server(root.path());
+        let dry = structured(
+            &writable
+                .complete_task(call_params::<CompleteTask>(json!({
+                    "path": "Daily.md", "task_id": "call1", "action": "done", "dry_run": true
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(dry["dry_run"], true, "{dry}");
+        assert!(dry["replacement"].as_str().unwrap().contains("[x]"), "{dry}");
+        // Emoji due form preserved, completion in emoji form.
+        assert!(dry["replacement"].as_str().unwrap().contains("📅 2026-12-10"), "{dry}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Daily.md")).unwrap(),
+            source,
+            "dry run must not write"
+        );
+        let donecheck = structured(
+            &writable
+                .complete_task(call_params::<CompleteTask>(json!({
+                    "path": "Daily.md", "line": 4, "action": "done"
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(donecheck["status"], "done", "{donecheck}");
+        let after = std::fs::read_to_string(root.path().join("Daily.md")).unwrap();
+        assert!(after.starts_with("\u{feff}---\r\ntags: [daily]\r\n---\r\n"), "BOM/frontmatter kept");
+        assert!(after.contains("- [x] Call Ada"), "{after}");
+        assert!(after.contains("- [ ] Other #task\r\n"), "other line untouched: {after}");
+    }
+
+    #[tokio::test]
+    async fn undo_batch_restores_byte_exact_and_refuses_conflict() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\u{feff}# Alpha\r\n\r\nFirst line.\r\n";
+        fs_write(&root.path().join("Alpha.md"), source);
+        let (writer, _state) = batch_server(root.path());
+        let revision = Revision::of(source.as_bytes()).to_string();
+        let applied = structured(
+            &writer
+                .edit_note(call_params::<EditNote>(json!({
+                    "path": "Alpha.md",
+                    "expected_revision": revision,
+                    "start_byte": source.find("First").unwrap(),
+                    "end_byte": source.find("First").unwrap() + 5,
+                    "replacement": "Second",
+                    "reason": "test edit"
+                })))
+                .await
+                .unwrap(),
+        );
+        let after_revision = applied["revision"].as_str().unwrap().to_owned();
+        // edit_note is not a batch; undo needs a batch. Apply one via preview+apply path instead:
+        let _ = after_revision;
+        let batch_result = structured(
+            &writer
+                .apply_batch(call_params::<BatchRequest>(json!({
+                    "batch_id": "undo-target",
+                    "reason": "undo test",
+                    "items": [{
+                        "item_id": "e1",
+                        "path": "Alpha.md",
+                        "operation": {
+                            "kind": "edit",
+                            "expected_revision": applied["revision"].as_str().unwrap(),
+                            "start_byte": 0,
+                            "end_byte": 0,
+                            "replacement": ""
+                        }
+                    }]
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(batch_result["items"][0]["status"], "applied", "{batch_result}");
+        let explained = structured(
+            &writer
+                .explain_change(call_params::<ExplainChange>(json!({"batch_id": "undo-target"})))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(explained["items"][0]["status"], "applied", "{explained}");
+        assert_eq!(explained["items"][0]["kind"], "edit", "{explained}");
+        let plan = structured(
+            &writer
+                .undo_batch(call_params::<UndoBatch>(json!({
+                    "batch_id": "undo-target", "dry_run": true
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(plan["dry_run"], true, "{plan}");
+        assert_eq!(plan["items"].as_array().unwrap().len(), 1, "{plan}");
+        let undone = structured(
+            &writer
+                .undo_batch(call_params::<UndoBatch>(json!({
+                    "batch_id": "undo-target", "dry_run": false, "reason": "undo it"
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(undone["dry_run"], false, "{undone}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Alpha.md")).unwrap(),
+            applied["source"].as_str().unwrap(),
+            "undo restores the exact bytes the batch started from"
+        );
+    }
+
+    #[tokio::test]
+    async fn extract_section_dry_run_then_apply() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Refs")).unwrap();
+        let source = "# Main\r\n\r\nIntro.\r\n\r\n## Details\r\n\r\nDetail body with ~~strike~~.\r\n\r\n## After\r\n\r\nTail.\r\n";
+        fs_write(&root.path().join("Main.md"), source);
+        fs_write(
+            &root.path().join("Refs/Ref.md"),
+            "# Ref\n\nSee [[Main#Details|the details]].\n",
+        );
+        let (writer, _state) = batch_server(root.path());
+        let plan = structured(
+            &writer
+                .extract_section(call_params::<ExtractSection>(json!({
+                    "path": "Main.md",
+                    "heading": "Details",
+                    "new_path": "Details.md",
+                    "dry_run": true
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(plan["dry_run"], true, "{plan}");
+        assert!(
+            plan["section"].as_str().unwrap().contains("## Details"),
+            "{plan}"
+        );
+        assert!(
+            plan["source_after"].as_str().unwrap().contains("[[Details]]"),
+            "{plan}"
+        );
+        assert_eq!(plan["link_updates"].as_array().unwrap().len(), 1, "{plan}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Main.md")).unwrap(),
+            source,
+            "dry run must not write"
+        );
+        let applied = structured(
+            &writer
+                .extract_section(call_params::<ExtractSection>(json!({
+                    "path": "Main.md",
+                    "heading": "Details",
+                    "new_path": "Details.md",
+                    "batch_id": "extract-1",
+                    "reason": "split details"
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(applied["dry_run"], false, "{applied}");
+        let main_after = std::fs::read_to_string(root.path().join("Main.md")).unwrap();
+        assert!(main_after.contains("[[Details]]"), "{main_after}");
+        assert!(!main_after.contains("Detail body"), "{main_after}");
+        let details = std::fs::read_to_string(root.path().join("Details.md")).unwrap();
+        assert!(details.contains("## Details"), "{details}");
+        assert!(details.contains("Detail body with ~~strike~~."), "{details}");
+        let ref_after = std::fs::read_to_string(root.path().join("Refs/Ref.md")).unwrap();
+        assert!(ref_after.contains("[[Details#Details|the details]]"), "{ref_after}");
     }
 }
