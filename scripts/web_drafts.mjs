@@ -166,13 +166,16 @@ async function reloadWithoutEscape(page) {
     return draft?.text?.includes("UNSAVED_MARKER_XYZ") === true;
   }, null, { timeout: 10_000 });
   // The put for the final keystroke must land too: wait until the stored
-  // draft holds the complete marker at the note end (an earlier snapshot
-  // with a partial marker is superseded by the autosave's clear+save).
+  // draft holds the complete marker, stable across a beat (the queue
+  // drains in order; a reload mid-drain would keep an earlier snapshot -
+  // the draft-store contract is "landed writes survive", and this wait
+  // is what "landed" means here).
   await page.waitForFunction(async () => {
     const host = window.pkmSpike?.host;
     const draft = host?.getDraft ? await host.getDraft("Data/Drafts reload.md") : null;
     return draft?.text === "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n";
-  }, null, { timeout: 10_000 }).catch(() => {});
+  }, null, { timeout: 10_000 });
+  await page.waitForTimeout(400);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   // The draft restores on open (that is the WEX-02 contract: the note is
