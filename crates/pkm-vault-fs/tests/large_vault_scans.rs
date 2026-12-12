@@ -432,7 +432,8 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
     assert!(rep_t < std::time::Duration::from_secs(5));
 
     // Cold bound (see perf doc): the first preview on a fresh vault must
-    // stay within 5x of a plain read-every-note walk over the same tree.
+    // stay within a small multiple of a plain read-every-note walk over
+    // the same tree (profile-dependent bound below).
     // Routing the cold scan through the full parse-cache fill (tags,
     // tasks, properties, headings, link targets per note) roughly
     // doubled the cold preview on the 10,000-note vault (~1 s vs the
@@ -473,9 +474,16 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
             let _ = walk_vault.read_note(p).unwrap();
         }
     });
+    // The walk/cold ratio is profile-dependent: in release the walk is
+    // ~15% of the link-only cold preview (full fill ~7x, repaired
+    // ~4.3x); in debug builds the read walk barely slows down but the
+    // link extraction and planner do (repaired ~14x, full fill ~28x,
+    // both measured on the bench desktop and on the CI runner). Bound
+    // each profile between its two measured regimes.
+    let cold_walk_bound = if cfg!(debug_assertions) { 20 } else { 5 };
     assert!(
-        cold_t <= walk_t * 5,
-        "cold move preview {cold_t:?} > 5x plain load walk {walk_t:?} \
+        cold_t <= walk_t * cold_walk_bound,
+        "cold move preview {cold_t:?} > {cold_walk_bound}x plain load walk {walk_t:?} \
          (cold preview must not pay the full parse-cache fill)"
     );
 
