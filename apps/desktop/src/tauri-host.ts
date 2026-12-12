@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -34,6 +34,10 @@ export const tauriHost: NoteHost = {
     return { write, batch, recover, search: true };
   },
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
+  putDraft: (draft: NoteDraft) => invoke<void>("put_draft", { draft: { path: draft.path, baseRevision: draft.baseRevision, baseText: draft.baseText, text: draft.text, time: draft.time } }),
+  getDraft: (path) => invoke<NoteDraft | null>("get_draft", { path }),
+  clearDraft: (path) => invoke<void>("clear_draft", { path }),
+  mergeNotes: (base, ours, theirs) => invoke<{ clean: true; text: string } | { clean: false }>("merge_notes", { base, ours, theirs }),
   detectConventions: () => invoke<Conventions>("detect_conventions"),
   editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
   async moveNote(path, revision, newPath) {

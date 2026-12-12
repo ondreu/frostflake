@@ -22,6 +22,8 @@ import { MobileSearch, type MobileDockItem, type MobileMenuItem, type MobilePane
 import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading } from "./note-title";
 import { Shell } from "./shell";
+import { decideDraftAsync } from "./draft-store";
+import { wholeNotePatches } from "./units";
 import { useSyncFileRefresh } from "./sync-refresh-hook";
 import { SheetView } from "./sheet";
 import { QuickSwitcher, type SwitcherCommand } from "./switcher";
@@ -145,6 +147,8 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
   const [replacement, setReplacement] = useState("");
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
+  /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
+  const [draftConflict, setDraftConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [status, setStatus] = useState("");
   const [view, setView] = useState<"preview" | "source">("preview");
   const [filesVersion, setFilesVersion] = useState(0);
@@ -205,7 +209,42 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
       setRecent((paths) => [current.path, ...paths.filter((path) => path !== current.path)].slice(0, RECENT));
       setSelection(undefined);
       setConflict(false);
+      setDraftConflict(null);
       setStatus("Note loaded.");
+      // WEX-02: a draft held for this note (crash, reload, stale tab) is
+      // restored, merged, or conflict-bannered here too, so Source view
+      // never silently shows the saved text over an unsaved draft. The
+      // live-preview editor runs the same decision on its own open; the
+      // banner below is Source view's surface for the same draft.
+      if (host.getDraft && canWrite) {
+        void (async () => {
+          const stored = await host.getDraft!(current.path).catch(() => null);
+          if (!stored || stored.path !== current.path) return;
+          const merge = async (base: string, ours: string, theirs: string) => {
+            if (!host.mergeNotes) return { clean: false } as const;
+            return host.mergeNotes(base, ours, theirs).catch(() => ({ clean: false } as const));
+          };
+          const outcome = await decideDraftAsync(stored, current, merge);
+          if (outcome.action === "saved") {
+            await host.clearDraft?.(current.path).catch(() => undefined);
+            return;
+          }
+          if (outcome.action === "conflict") {
+            setDraftConflict({ mine: stored.text, theirs: current.source });
+            return;
+          }
+          const text = outcome.action === "merged" ? outcome.text : stored.text;
+          const patches = wholeNotePatches(current.source, text);
+          if (patches.length === 0) {
+            await host.clearDraft?.(current.path).catch(() => undefined);
+            return;
+          }
+          const saved = await host.editNote({ path: current.path, revision: current.revision, patches });
+          await host.clearDraft?.(current.path).catch(() => undefined);
+          setNote(saved);
+          if (outcome.action === "merged") setStatus("Merged with changes made elsewhere.");
+        })();
+      }
     } catch (error) {
       setStatus(errorMessage(error));
     } finally {
@@ -662,6 +701,39 @@ export function Editor({ host, subtitle, sidebar, panels, mobilePanels, mobileDo
               openPath={(next, at) => void openPath(next, at)} />
           )}
           {view === "source" && <div className={canWriteSource ? "editor with-replacement" : "editor"}>
+            {draftConflict && (
+              <div className="banner draft-conflict" role="alert">
+                <p>This part of the note changed elsewhere, so your edit was not saved. Your text is kept below until you choose.</p>
+                <p>Your version:</p>
+                <pre>{draftConflict.mine}</pre>
+                <p>Latest version:</p>
+                <pre>{draftConflict.theirs}</pre>
+                <div className="actions">
+                  <button type="button" onClick={() => void (async () => {
+                    if (!note) return;
+                    const latest = await host.readNote(note.path);
+                    const patches = wholeNotePatches(latest.source, draftConflict.mine);
+                    if (patches.length > 0) {
+                      const saved = await host.editNote({ path: note.path, revision: latest.revision, patches });
+                      setNote(saved);
+                    }
+                    await host.clearDraft?.(note.path).catch(() => undefined);
+                    setDraftConflict(null);
+                    setStatus("Saved your version.");
+                  })()}>Keep mine</button>
+                  <button type="button" className="secondary" onClick={() => void (async () => {
+                    if (!note) return;
+                    await host.clearDraft?.(note.path).catch(() => undefined);
+                    setDraftConflict(null);
+                    setStatus("Kept the latest version; your draft was discarded.");
+                  })()}>Keep theirs</button>
+                  <button type="button" className="secondary"
+                    onClick={() => void navigator.clipboard?.writeText(draftConflict.mine).then(() => setStatus("Copied."))}>
+                    Copy my text
+                  </button>
+                </div>
+              </div>
+            )}
             <label>
               Markdown
               <textarea key={note.path + ":" + note.revision} value={source}

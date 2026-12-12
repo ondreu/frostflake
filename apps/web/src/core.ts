@@ -12,6 +12,11 @@ type Exports = {
     revisionPtr: number, revisionLen: number,
     patchesPtr: number, patchesLen: number,
   ): number;
+  pkm_merge_notes(
+    basePtr: number, baseLen: number,
+    oursPtr: number, oursLen: number,
+    theirsPtr: number, theirsLen: number,
+  ): number;
   pkm_plan_transaction(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_plan_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_new_note(ptr: number, len: number): number;
@@ -139,6 +144,12 @@ export type Core = {
   revision(bytes: Uint8Array): string;
   /** Applies every patch or none, against `expectedRevision`. */
   applyPatches(bytes: Uint8Array, expectedRevision: string, patches: Patch[]): EditResult;
+  /**
+   * Three-way merges `ours` and `theirs`, two edits of `base`, with the
+   * core merge (the sync auto-merge rules): a clean merge combines both,
+   * an overlap refuses. Throws `{code}` on invalid UTF-8 input.
+   */
+  mergeNotes(base: string, ours: string, theirs: string): { clean: true; text: string } | { clean: false };
   /** The sorted, non-overlapping byte patches for an editor transaction; throws `{code}`. */
   planTransaction(source: string, steps: Step[]): Patch[];
   /** Block-handle steps for `planTransaction`; throws `{code}`. */
@@ -455,6 +466,15 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status === 0) return { ok: true, revision: ascii.decode(output.subarray(0, 64)), bytes: output.slice(64) };
       if (status === 1) return { ok: false, error: "conflict", current_revision: ascii.decode(output) };
       return { ok: false, error: ERRORS[status as 2 | 3 | 4 | 8] };
+    },
+    mergeNotes(base, ours, theirs) {
+      const encoder = new TextEncoder();
+      const inputs = [encoder.encode(base), encoder.encode(ours), encoder.encode(theirs)];
+      const status = withInputs(inputs, ([bp, bl, op, ol, tp, tl]) =>
+        wasm.pkm_merge_notes(bp, bl, op, ol, tp, tl));
+      if (status !== 0) throw { code: "invalid_utf8" };
+      const output = JSON.parse(new TextDecoder().decode(result())) as { clean: boolean; text?: string };
+      return output.clean ? { clean: true, text: output.text ?? "" } : { clean: false };
     },
     planTransaction(source, steps) {
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ steps }))];

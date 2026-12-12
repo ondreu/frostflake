@@ -1,4 +1,5 @@
 mod attachments;
+mod drafts;
 mod secret_store;
 mod sync_setup;
 mod vaults;
@@ -2706,9 +2707,70 @@ async fn command_task<T: Send + 'static>(
 
 #[tauri::command]
 fn read_note(session: tauri::State<'_, Session>, path: String) -> Result<Snapshot, CommandError> {
-    let session = session.current()?;
-    let note = session.vault.read_note(&path)?;
-    Ok(Snapshot::new(path, note))
+    read_note_inner(&session, &path)
+}
+
+/// Stores one unsaved editor draft in the app data folder (WEX-02), never
+/// inside the vault. One draft per note; a newer write replaces the older.
+#[tauri::command]
+async fn put_draft(
+    config: tauri::State<'_, AppConfig>,
+    session: tauri::State<'_, Session>,
+    draft: drafts::DraftRecord,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    let data = config.data.clone();
+    let vault_path = open.path.clone();
+    command_task(move || {
+        drafts::put(&data, &vault_path, &draft).map_err(|message| CommandError::Failed {
+            code: "draft_failed",
+            message,
+        })
+    })
+    .await
+}
+
+/// Reads the stored draft for `path`, or null when none is held.
+#[tauri::command]
+async fn get_draft(
+    config: tauri::State<'_, AppConfig>,
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Option<drafts::DraftRecord>, CommandError> {
+    let open = session.current()?;
+    let data = config.data.clone();
+    let vault_path = open.path.clone();
+    command_task(move || Ok(drafts::get(&data, &vault_path, &path))).await
+}
+
+/// Deletes the stored draft for `path` once it is saved or answered.
+#[tauri::command]
+async fn clear_draft(
+    config: tauri::State<'_, AppConfig>,
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    let data = config.data.clone();
+    let vault_path = open.path.clone();
+    command_task(move || {
+        drafts::clear(&data, &vault_path, &path);
+        Ok(())
+    })
+    .await
+}
+
+/// Three-way merges `ours` and `theirs` over `base` with the core merge
+/// (WEX-01): a clean merge combines both edits, an overlap refuses.
+#[tauri::command]
+async fn merge_notes(base: String, ours: String, theirs: String) -> Result<drafts::MergeOutcome, CommandError> {
+    command_task(move || Ok(drafts::merge(&base, &ours, &theirs))).await
+}
+
+fn read_note_inner(session: &Session, path: &str) -> Result<Snapshot, CommandError> {
+    let open = session.current()?;
+    let note = open.vault.read_note(path)?;
+    Ok(Snapshot::new(path.to_owned(), note))
 }
 
 /// Writes the patches to the note at `revision`: every patch applies or
@@ -2973,6 +3035,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         acknowledge_recovery,
         prune_recovery,
         read_note,
+        put_draft,
+        get_draft,
+        clear_draft,
+        merge_notes,
         edit_note,
         write_config,
         plan_transaction,

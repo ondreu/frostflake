@@ -1,0 +1,273 @@
+#!/usr/bin/env node
+// WEX-01/WEX-02 (docs/bugs/2026-12-12-web-explore.md): typed text must
+// survive a reload, a crash, and a stale second tab.
+//   (1) type, reload without Escape -> text present and saved;
+//   (2) two tabs, non-overlapping edits -> both kept (core merge);
+//   (3) two tabs, overlapping edits -> the conflict banner survives a
+//       reload, and Keep mine / Keep theirs each give the expected bytes;
+//   (4) byte preservation of BOM/CRLF outside the edit with autosave.
+// Driven through the real UI like web_spike.mjs, against OPFS and IndexedDB.
+//
+// Example, from the repository root:
+//   npm --prefix apps/web run build
+//   node scripts/web_drafts.mjs [--browser chromium|firefox|webkit] [--store opfs|indexeddb]
+import assert from "node:assert/strict";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { dirname, extname, join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const { values: options } = parseArgs({
+  options: {
+    browser: { type: "string", default: "chromium" },
+    store: { type: "string", default: "opfs" },
+  },
+});
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
+const browserType = playwright[options.browser];
+assert.ok(browserType, `Unknown browser ${options.browser}`);
+assert.ok(options.store === "opfs" || options.store === "indexeddb", `Unknown store ${options.store}`);
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const dist = join(root, "apps/web/dist");
+const encode = (text) => Buffer.from(text, "utf8");
+const report = { browser: options.browser, store: options.store, checks: [] };
+
+async function serve() {
+  const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+  const server = createServer(async (request, response) => {
+    const path = join(dist, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
+    if (!path.startsWith(dist) || !(await stat(path).catch(() => null))?.isFile()) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
+    createReadStream(path).pipe(response);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return { server, url: `http://localhost:${server.address().port}/` };
+}
+
+async function openPage(context, url) {
+  const page = await context.newPage();
+  page.errors = [];
+  page.on("pageerror", (error) => page.errors.push(error));
+  page.on("dialog", (dialog) => {
+    page.errors.push(new Error(`Unexpected dialog: ${dialog.message()}`));
+    void dialog.dismiss();
+  });
+  await page.goto(`${url}?store=${options.store}`);
+  await page.waitForFunction(() => window.pkmSpike);
+  return page;
+}
+
+async function putExternal(page, path, bytes) {
+  await page.evaluate(async ([path, bytes]) => {
+    await window.pkmSpike.store.put(path, new Uint8Array(bytes));
+  }, [path, Array.from(bytes)]);
+}
+
+async function bytesOf(page, path) {
+  return Buffer.from(await page.evaluate(async (path) => Array.from((await window.pkmSpike.store.read(path)).bytes), path));
+}
+
+async function waitForBytes(page, path, expected, what = "bytes") {
+  const wanted = Buffer.from(expected);
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const actual = await bytesOf(page, path);
+    if (actual.equals(wanted)) return actual;
+    if (Date.now() >= deadline) {
+      throw new Error(`${what}: ${path} is ${JSON.stringify(actual.toString("utf8"))}, expected ${JSON.stringify(wanted.toString("utf8"))}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+async function openNote(page, path) {
+  const files = page.locator('nav[aria-label="Files"]');
+  const parts = path.split("/");
+  for (let depth = 1; depth < parts.length; depth += 1) {
+    const folder = files.locator(`button[title="${parts.slice(0, depth).join("/")}"]`);
+    if ((await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
+  }
+  await files.locator(`button[title="${path}"]`).click();
+  await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
+  await page.waitForFunction(() => document.querySelector("p.status")?.textContent === "Note loaded.");
+  const toggle = page.getByRole("group", { name: "View" }).getByRole("button", { name: "Preview" });
+  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+  await page.locator(".preview .unit, .preview .instruction").first().waitFor();
+}
+
+async function caretToEnd(unit) {
+  await unit.evaluate((element) => {
+    const text = element.querySelector("p, h1, h2, h3, h4, h5, h6, .u-text, blockquote, pre code") ?? element;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await unit.page().waitForTimeout(50);
+}
+
+async function typeAtEndOf(page, unitText, typed) {
+  const unit = page.locator(".preview .unit", { hasText: unitText }).first();
+  await unit.click();
+  await caretToEnd(unit);
+  await page.keyboard.type(typed);
+}
+
+// (1) WEX-02: type, then reload without Escape. The autosave (about 1 s
+// idle) and the persistent draft store must both carry the text: after the
+// reload the stored bytes hold it and the editor shows it.
+async function reloadWithoutEscape(page) {
+  const path = "Data/Drafts reload.md";
+  await putExternal(page, path, encode("Alpha line.\n\nBeta line.\n"));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  await typeAtEndOf(page, "Beta line.", " UNSAVED_MARKER_XYZ");
+  // No Escape, no blur: reload inside the autosave window as well as after.
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await waitForBytes(page, path, encode("Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n"), "reload keeps the draft");
+  await openNote(page, path);
+  const shown = await page.locator(".preview").textContent();
+  assert.ok(shown?.includes("UNSAVED_MARKER_XYZ"), "the reloaded editor shows the restored draft");
+  report.checks.push({ case: "reload-without-escape", stored: "Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n" });
+}
+
+// (2) WEX-01 clean: two tabs edit different lines of one note. The stale
+// tab's refused save merges through the core three-way merge; both edits
+// survive byte for byte.
+async function twoTabsMerge(page, other) {
+  const path = "Data/Drafts two tabs.md";
+  const base = "First paragraph.\n\nSecond paragraph.\n";
+  await putExternal(page, path, encode(base));
+  await page.reload();
+  await other.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await other.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  await openNote(other, path);
+  // Tab 1 edits the first paragraph and saves.
+  await typeAtEndOf(page, "First paragraph.", " TABONE");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, path, encode("First paragraph. TABONE\n\nSecond paragraph.\n"), "tab one saved");
+  // Tab 2 still shows the old text and edits the second paragraph.
+  await typeAtEndOf(other, "Second paragraph.", " TABTWO");
+  await other.keyboard.press("Escape");
+  const merged = "First paragraph. TABONE\n\nSecond paragraph. TABTWO\n";
+  await waitForBytes(page, path, encode(merged), "two-tab merge keeps both edits");
+  // The merging tab says so, and shows the merged note.
+  await other.waitForFunction(
+    () => document.querySelector("p.status")?.textContent === "Merged with changes made elsewhere.",
+    null, { timeout: 10_000 });
+  report.checks.push({ case: "two-tabs-non-overlapping", stored: merged });
+}
+
+// (3) WEX-01 conflict: both tabs edit the same words. The stale tab keeps
+// its draft in the persistent store, the banner (both versions) survives a
+// reload, and Keep mine / Keep theirs each write the expected bytes.
+async function twoTabsConflict(page, other) {
+  const path = "Data/Drafts conflict.md";
+  const base = "Shared sentence here.\n";
+  const mine = "Shared sentence HERE-MINE.\n";
+  await putExternal(page, path, encode(base));
+  await page.reload();
+  await other.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await other.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  await openNote(other, path);
+  // Tab 1 changes the shared words to its version and saves.
+  await typeAtEndOf(page, "Shared sentence here.", " TABONE");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, path, encode("Shared sentence here. TABONE\n"), "tab one saved");
+  // Tab 2 changes the same words differently; its save cannot merge.
+  await typeAtEndOf(other, "Shared sentence here.", " TABTWO");
+  await other.keyboard.press("Escape");
+  await other.getByRole("button", { name: "Keep mine" }).waitFor({ timeout: 10_000 });
+  const banner = other.locator(".banner");
+  assert.ok((await banner.textContent())?.includes("TABTWO"), "the banner shows my version");
+  assert.ok((await banner.textContent())?.includes("TABONE"), "the banner shows their version");
+  // Reload: the banner and both versions are still there.
+  await other.reload();
+  await other.waitForFunction(() => window.pkmSpike);
+  await openNote(other, path);
+  await other.getByRole("button", { name: "Keep mine" }).waitFor({ timeout: 10_000 });
+  assert.ok((await other.locator(".banner").textContent())?.includes("TABTWO"),
+    "the conflict banner survives a reload");
+  await other.getByRole("button", { name: "Keep mine" }).click();
+  await waitForBytes(page, path, encode("Shared sentence here. TABTWO\n"), "Keep mine writes my version");
+  await other.getByRole("button", { name: "Keep mine" }).waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
+  assert.equal(await other.locator(".banner").count(), 0, "Keep mine clears the banner");
+
+  // Same setup again, answered with Keep theirs: my draft is discarded and
+  // the stored bytes stay tab one's.
+  await putExternal(page, path, encode(base));
+  await page.reload();
+  await other.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await other.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  await openNote(other, path);
+  await typeAtEndOf(page, "Shared sentence here.", " TABONE");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, path, encode("Shared sentence here. TABONE\n"), "tab one saved again");
+  await typeAtEndOf(other, "Shared sentence here.", " TABTWO");
+  await other.keyboard.press("Escape");
+  await other.getByRole("button", { name: "Keep theirs" }).waitFor({ timeout: 10_000 });
+  await other.getByRole("button", { name: "Keep theirs" }).click();
+  await waitForBytes(page, path, encode("Shared sentence here. TABONE\n"), "Keep theirs keeps their version");
+  assert.equal(await other.locator(".banner").count(), 0, "Keep theirs clears the banner");
+  report.checks.push({ case: "two-tabs-overlapping-keep-mine", stored: "Shared sentence here. TABTWO\n" });
+  report.checks.push({ case: "two-tabs-overlapping-keep-theirs", stored: "Shared sentence here. TABONE\n" });
+  void mine;
+}
+
+// (4) Byte preservation: a BOM+CRLF note edited through the autosave keeps
+// every byte outside the edited range.
+async function bytePreservation(page) {
+  const path = "Data/Drafts bytes.md";
+  const base = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]),
+    encode("Title line\r\n\r\nBody stays exact.\r\n"),
+  ]);
+  await putExternal(page, path, base);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  await typeAtEndOf(page, "Body stays exact.", " XF");
+  await page.keyboard.press("Escape");
+  const expected = Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]),
+    encode("Title line\r\n\r\nBody stays exact. XF\r\n"),
+  ]);
+  await waitForBytes(page, path, expected, "BOM/CRLF preserved with autosave");
+  report.checks.push({ case: "bom-crlf-autosave", stored: expected.toString("utf8") });
+}
+
+const { server, url } = await serve();
+let browser;
+try {
+  browser = await browserType.launch();
+  const context = await browser.newContext();
+  const page = await openPage(context, url);
+  const other = await openPage(context, url);
+  await reloadWithoutEscape(page);
+  await twoTabsMerge(page, other);
+  await twoTabsConflict(page, other);
+  await bytePreservation(page);
+  assert.deepEqual(page.errors, [], `page one errors: ${page.errors.map(String).join("; ")}`);
+  assert.deepEqual(other.errors, [], `page two errors: ${other.errors.map(String).join("; ")}`);
+  await context.close();
+  console.log(JSON.stringify(report, null, 2));
+} finally {
+  await browser?.close().catch(() => {});
+  server.close();
+}
