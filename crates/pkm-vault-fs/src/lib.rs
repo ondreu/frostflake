@@ -38,6 +38,9 @@ mod listing;
 mod mermaids;
 mod moves;
 mod note_cache;
+#[cfg(feature = "fill-counters")]
+#[doc(hidden)]
+pub use note_cache::fill_counts as fill_counts_for_tests;
 mod note_info;
 mod objects;
 mod pinned;

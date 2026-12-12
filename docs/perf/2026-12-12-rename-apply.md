@@ -446,13 +446,21 @@ builds — the same work the pre-cache scan paid, plus stamp/cache
 bookkeeping.
 
 Guard: `repeat_move_preview_and_apply_are_fast_and_fresh`
-(`crates/pkm-vault-fs/tests/large_vault_scans.rs`, 6,000-note fixture)
-now also bounds the cold preview at 5x a plain `read_note` walk over
-the same tree (measured: repaired ~4.3x, full-fill regression ~7x —
-red observed at 448 ms vs a 64 ms walk before the repair, and again
-on a deliberate full-fill mutation, 437 ms vs 64 ms). The repeat bound
-settled at 2/3 of cold with the measured hit ratio (~0.51) below it
-and a cache miss (~1.0) above it.
+(`crates/pkm-vault-fs/tests/large_vault_scans.rs`, 6,000-note fixture).
+Its cold bound is deterministic (December 12 follow-up): it counts
+full vs link-only cache fills (`note_cache::fill_counts`, behind the
+`fill-counters` feature; per-thread so parallel test binaries do not
+pollute deltas) and asserts the cold preview performs zero full fills
+while filling every note link-only, and that repeat previews perform
+no new fills at all. A wall-clock walk-ratio bound preceded this (red
+at 448 ms vs a 64 ms walk in release; in debug the repaired scan
+measured ~14x the walk and a GitHub runner in gate c10 measured
+~20.5x, failing marginally) — ratios between two code paths are too
+noisy on shared runners, so the guard now asserts the property
+itself. The repeat wall-clock ratio (2/3 of cold, hit ~0.51, miss
+~1.0) stays only as a coarse backstop. Mutation-verified: forcing
+the full fill makes the guard fail with "6001 full ParsedNote
+fills".
 
 ## Files
 

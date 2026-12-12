@@ -6,6 +6,8 @@
 //! ratio, requires the cached plan to equal a fresh vault's plan, and
 //! requires an external edit between preview and apply to be refused with
 //! `links_changed` (never served from a stale cached source).
+//! The cold-preview bound is deterministic (fill counters), not a
+//! wall-clock ratio; see the guard body below.
 
 use std::fs;
 use std::io::Write;
@@ -392,7 +394,23 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
         fs::create_dir_all(state.path().join(name)).unwrap();
     }
     let cold_vault = Vault::open_with_batch_state(root.path(), state.path().join("cold")).unwrap();
+    let fills_before = pkm_vault_fs::fill_counts_for_tests();
     let (cold_updates, _) = preview_updates(&cold_vault, &hub_revision, "cold-move");
+    let fills_after_cold = pkm_vault_fs::fill_counts_for_tests();
+    // Deterministic cold guard (see below): the cold preview fills every
+    // note link-only and performs zero full fills.
+    assert_eq!(
+        fills_after_cold.0 - fills_before.0,
+        0,
+        "cold move preview performed {} full ParsedNote fills (must be link-only)",
+        fills_after_cold.0 - fills_before.0
+    );
+    assert!(
+        fills_after_cold.1 - fills_before.1 >= MOVE_NOTES as u64,
+        "cold move preview link-only fills {} < fixture notes {} (cache must be filled per note)",
+        fills_after_cold.1 - fills_before.1,
+        MOVE_NOTES
+    );
     assert_eq!(
         cold_updates.len(),
         MOVE_NOTES,
@@ -405,6 +423,7 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
 
     let vault = Vault::open_with_batch_state(root.path(), state.path().join("warm")).unwrap();
     let (warm_updates, _) = timed(|| preview_updates(&vault, &hub_revision, "warm-move")).0;
+    let fills_after_warm = pkm_vault_fs::fill_counts_for_tests();
     let (rep_updates, rep_t1) = timed(|| preview_updates(&vault, &hub_revision, "warm-move-2").0);
     let (_, rep_t2) = timed(|| {
         let _ = preview_updates(&vault, &hub_revision, "warm-move-3");
@@ -415,6 +434,19 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
         "cached move plan != fresh-vault plan"
     );
     assert_eq!(warm_updates, cold_updates);
+    // Repeat previews on the same Vault must not re-fill anything:
+    // every note is served from the stamp cache. (A cache miss here
+    // would show up as a new fill, deterministically, instead of a
+    // wall-clock ratio.)
+    let fills_after_repeat = pkm_vault_fs::fill_counts_for_tests();
+    assert_eq!(
+        fills_after_repeat,
+        fills_after_warm,
+        "repeat move previews performed new fills (full {}, link-only {}): \
+         the repeat call must be served entirely from the parse cache",
+        fills_after_repeat.0 - fills_after_warm.0,
+        fills_after_repeat.1.saturating_sub(fills_after_warm.1)
+    );
     // Measured bound (see perf doc): on the bench desktop at 6,000 notes
     // the link-only cold preview is ~330 ms and the cached repeat ~80 ms
     // (cold/1.9 in this fixture: cold ~275 ms, repeat ~140 ms); the
@@ -424,68 +456,14 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
     // as the red run showed: 55 ms vs a 54 ms cold at 2,000 notes)
     // with headroom on both sides. (This bound was cold/3 while the cold
     // scan still paid the full parse fill; the repaired cold scan is
-    // faster, so the repeat ratio tightened to cold/4 of headroom.)
+    // faster; the fill counters below now guard the cache-miss case
+    // deterministically, and this ratio only needs to catch a repeat
+    // that silently stopped reusing the cache.)
     assert!(
         rep_t * 3 <= cold_t * 2,
         "repeat move preview {rep_t:?} > 2/3 cold {cold_t:?}"
     );
     assert!(rep_t < std::time::Duration::from_secs(5));
-
-    // Cold bound (see perf doc): the first preview on a fresh vault must
-    // stay within a small multiple of a plain read-every-note walk over
-    // the same tree (profile-dependent bound below).
-    // Routing the cold scan through the full parse-cache fill (tags,
-    // tasks, properties, headings, link targets per note) roughly
-    // doubled the cold preview on the 10,000-note vault (~1 s vs the
-    // pre-cache ~450 ms; at 6,000 notes the full fill measured ~7x the
-    // plain walk, 448 ms vs 64 ms), while a plain load_note scan never
-    // paid that fill. The repaired link-only cold scan measures ~4.3x
-    // the walk in this fixture (287 ms vs 67 ms; ~3.3x on the generated
-    // 10,000-note vault): the walk pays only the read, the preview also
-    // extracts links, validates stamps, fills the cache and builds two
-    // resolvers. The ratio is hardware-independent, like the repeat
-    // bound above; a regression back to the full fill (~7x) fails it. The walk below reads every
-    // note through `read_note`, the same load path the pre-cache scan
-    // used.
-    let walk_vault = Vault::open(root.path()).unwrap();
-    let paths: Vec<String> = {
-        fn collect(dir: &std::path::Path, prefix: &str, out: &mut Vec<String>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let entry = entry.unwrap();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') {
-                    continue;
-                }
-                let path = entry.path();
-                if path.is_dir() {
-                    collect(&path, &format!("{prefix}{name}/"), out);
-                } else if name.to_ascii_lowercase().ends_with(".md") {
-                    out.push(format!("{prefix}{name}"));
-                }
-            }
-        }
-        let mut out = Vec::new();
-        collect(root.path(), "", &mut out);
-        out
-    };
-    assert_eq!(paths.len(), MOVE_NOTES + 1, "fixture: hub + notes");
-    let (_, walk_t) = timed(|| {
-        for p in &paths {
-            let _ = walk_vault.read_note(p).unwrap();
-        }
-    });
-    // The walk/cold ratio is profile-dependent: in release the walk is
-    // ~15% of the link-only cold preview (full fill ~7x, repaired
-    // ~4.3x); in debug builds the read walk barely slows down but the
-    // link extraction and planner do (repaired ~14x, full fill ~28x,
-    // both measured on the bench desktop and on the CI runner). Bound
-    // each profile between its two measured regimes.
-    let cold_walk_bound = if cfg!(debug_assertions) { 20 } else { 5 };
-    assert!(
-        cold_t <= walk_t * cold_walk_bound,
-        "cold move preview {cold_t:?} > {cold_walk_bound}x plain load walk {walk_t:?} \
-         (cold preview must not pay the full parse-cache fill)"
-    );
 
     // Capture the pre-edit plan as typed updates (what a caller would
     // copy from preview into apply), then edit externally.

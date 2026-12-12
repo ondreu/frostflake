@@ -12,6 +12,8 @@
 //! Entries for notes no longer visited are evicted once the cache outgrows
 //! twice the live set plus slack, like the tag cache.
 
+#[cfg(feature = "fill-counters")]
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -23,6 +25,32 @@ use serde_json::Map;
 
 use crate::sync_replica::Stamp;
 use crate::{Vault, VaultError, load_note};
+// Per-thread counters for cache-miss fills (see fill_counts), behind
+// the `fill-counters` feature so integration tests — which link the
+// library without `cfg(test)` — can assert which fill path a scan took.
+// Per-thread (not process-global) so parallel test binaries do not
+// pollute each other's deltas; the guard snapshots before/after on the
+// test's own thread.
+#[cfg(feature = "fill-counters")]
+thread_local! {
+    static FULL_FILLS: Cell<u64> = const { Cell::new(0) };
+    static LINK_ONLY_FILLS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Snapshot of `(full fills, link-only fills)` since process start,
+/// test builds only. The move-preview guard uses it to assert the
+/// property the cold timing bound used to approximate: a cold move
+/// preview performs zero full fills and every note is filled
+/// link-only. Counting derivations, not wall-clock ratios, keeps the
+/// guard deterministic on shared CI runners.
+#[cfg(feature = "fill-counters")]
+#[doc(hidden)]
+pub fn fill_counts() -> (u64, u64) {
+    (
+        FULL_FILLS.with(|c| c.get()),
+        LINK_ONLY_FILLS.with(|c| c.get()),
+    )
+}
 
 /// Heading text above one task line: the nearest preceding heading.
 fn heading_for(headings: &[(usize, String)], start_byte: usize) -> Option<String> {
@@ -257,6 +285,12 @@ impl Vault {
                     .map(|heading| (heading.range.start, heading.text))
                     .collect(),
             );
+        }
+        #[cfg(feature = "fill-counters")]
+        if full {
+            FULL_FILLS.with(|c| c.set(c.get() + 1));
+        } else {
+            LINK_ONLY_FILLS.with(|c| c.set(c.get() + 1));
         }
         let entry = Arc::new(ParsedNote {
             stamp: kept,
