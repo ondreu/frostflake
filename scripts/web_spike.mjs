@@ -1038,7 +1038,7 @@ async function renderBugs(page) {
     assert.equal(box.radius, "0px", "the diagram has no card radius");
     assert.ok(box.width <= box.column + 1, `the diagram respects the line width (${box.width} > ${box.column})`);
     await figure.getByLabel("Diagram options", { exact: true }).press("Enter");
-    await figure.getByText("Visual diagram editor · Planned", { exact: true }).waitFor();
+    await figure.getByRole("button", { name: "Visual editor", exact: true }).waitFor();
     await unchanged(29);
     report.render.push({ item: 29, store: page.store.kind, ...box });
   }
