@@ -152,13 +152,25 @@ async function exportBytes(page) {
   const entries = await page.evaluate(async () => {
     const { store } = window.pkmSpike;
     const result = {};
-    for (const path of await store.list()) {
-      let bytes = await store.readBytes(path);
-      for (let attempt = 0; bytes === null && attempt < 200; attempt += 1) {
+    // OPFS writes stage a `.crswap` swap file beside its target and rename
+    // it away on close: list() can catch one mid-write. It is not a vault
+    // file (and it vanished under the read in run 48910783002): skip it.
+    for (const path of (await store.list()).filter((p) => !p.endsWith(".crswap"))) {
+      let bytes = null;
+      let lastError = null;
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        try {
+          bytes = await store.readBytes(path);
+        } catch (error) {
+          lastError = error;
+          bytes = null;
+        }
+        if (bytes !== null) break;
         await new Promise((resolve) => setTimeout(resolve, 25));
-        bytes = await store.readBytes(path);
       }
-      if (bytes === null) throw new Error(`exportBytes: ${path} vanished while reading`);
+      if (bytes === null) {
+        throw new Error(`exportBytes: ${path} vanished while reading (${lastError ? String(lastError) : "null"})`);
+      }
       result[path] = Array.from(bytes);
     }
     return result;
