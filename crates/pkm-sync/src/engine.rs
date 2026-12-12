@@ -2133,6 +2133,113 @@ mod tests {
         );
     }
 
+    /// T17 over a pending conflict: both sides are retained server
+    /// versions, so both appear in the listing, and the absent side's
+    /// bytes read back through its blobs.
+    #[test]
+    fn pending_conflict_sides_appear_as_versions() {
+        let key = KeyRing::single(VaultKey::generate().unwrap());
+        let vault = VaultId::random().unwrap();
+        let file = FileId::random().unwrap();
+        let base = b"budget: 10\n".to_vec();
+        let shown = b"budget: 15\n".to_vec();
+        let other = b"budget: 12\n".to_vec();
+        let mut blobs = BTreeMap::new();
+        let mut versions = Vec::new();
+        let mut parent = None;
+        for (seq, bytes) in [(1u64, &base), (2, &shown), (3, &other)] {
+            let version_id = VersionId::random().unwrap();
+            let sealed =
+                seal_content(&key, vault, file, version_id, KeyEpoch::INITIAL, bytes).unwrap();
+            let ids = sealed.iter().map(|(blob, _)| *blob).collect::<Vec<_>>();
+            for (blob, sealed) in sealed {
+                blobs.insert(blob, sealed);
+            }
+            let metadata = Metadata {
+                path: "Plan.md".into(),
+                revision: revision_of(bytes),
+                size: bytes.len() as u64,
+                device: "Phone".into(),
+                display_time_ms: 1_700_000_000_000 + seq * 1000,
+            };
+            let version = Version {
+                version_id,
+                file_id: file,
+                key_epoch: KeyEpoch::INITIAL,
+                parent,
+                group: None,
+                content: Content::Chunks { blobs: ids },
+                metadata: String::new(),
+            };
+            let version = Version {
+                metadata: seal_metadata(&key, vault, &version, &metadata).unwrap(),
+                ..version
+            };
+            parent = Some(version_id);
+            versions.push(Sequenced {
+                seq,
+                file_created: 1,
+                version,
+                source: None,
+            });
+        }
+        let transport = FakeTransport {
+            heads: versions,
+            blobs,
+        };
+        let store = MemoryState::default();
+        let mut state = SyncState::default();
+        state.files.insert(
+            file,
+            FileState {
+                path: "Plan.md".into(),
+                version: VersionId::random().unwrap(),
+                revision: revision_of(&shown),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: shown.len() as u64,
+                content: None,
+            },
+        );
+        state.conflicts.insert(
+            file,
+            PendingRecord {
+                path: "Plan.md".into(),
+                base_revision: Some(revision_of(&base)),
+                shown_revision: revision_of(&shown),
+                other_revision: revision_of(&other),
+                kind: "same_words".into(),
+                ranges: vec![(0, 0, 0)],
+                heads: Vec::new(),
+                binary: false,
+            },
+        );
+        futures_executor::block_on(store.save(&state)).unwrap();
+        let replica = CountingReplica::default();
+        let engine = Engine {
+            vault,
+            keys: &key,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let listed = futures_executor::block_on(engine.list_note_versions("Plan.md")).unwrap();
+        let revisions: Vec<&str> = listed.iter().map(|version| version.revision.as_str()).collect();
+        assert!(revisions.contains(&revision_of(&shown).as_str()));
+        assert!(revisions.contains(&revision_of(&other).as_str()));
+        assert!(revisions.contains(&revision_of(&base).as_str()));
+        let bytes = futures_executor::block_on(
+            engine.read_note_version("Plan.md", &revision_of(&other)),
+        )
+        .unwrap();
+        assert_eq!(bytes, other);
+    }
+
     #[test]
     fn pulling_many_versions_lists_the_replica_a_constant_number_of_times() {
         let (transport, key, vault) = network(12);
