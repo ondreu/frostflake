@@ -41,7 +41,10 @@ fuzz_target!(|data: &[u8]| {
     } else {
         PRE_AUTH_CAP
     };
-    assert_eq!(accepted(length, cap == AUTH_CAP), length <= cap && 8u64.checked_add(length).is_some());
+    assert_eq!(
+        accepted(length, cap == AUTH_CAP),
+        length <= cap && 8u64.checked_add(length).is_some()
+    );
     let _ = ok;
     // Discovery datagrams share the "announcement" surface: decode
     // must be total (None for anything malformed).

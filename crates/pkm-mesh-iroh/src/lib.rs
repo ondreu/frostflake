@@ -259,10 +259,7 @@ impl Conn for IrohConn<'_> {
 
     fn recv(&mut self) -> std::io::Result<Vec<u8>> {
         let Self {
-            runtime,
-            recv,
-            cap,
-            ..
+            runtime, recv, cap, ..
         } = self;
         let cap = *cap;
         runtime.block_on(async {
