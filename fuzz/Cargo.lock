@@ -673,10 +673,14 @@ name = "frostflake-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "pkm-core",
+ "pkm-formula",
  "pkm-mesh",
  "pkm-mesh-native",
  "pkm-pairing",
+ "pkm-retrieval",
  "pkm-sync",
+ "pkm-syntax",
  "serde",
  "serde_json",
 ]
@@ -1165,6 +1169,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-mermaid"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-mesh"
 version = "0.1.0"
 dependencies = [
@@ -1281,10 +1293,12 @@ dependencies = [
  "jiff",
  "pkm-core",
  "pkm-daily",
+ "pkm-mermaid",
  "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
  "pkm-sync",
+ "pkm-syntax",
  "rustix",
  "schemars",
  "serde",
