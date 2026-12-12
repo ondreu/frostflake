@@ -542,7 +542,7 @@ impl Replica {
     pub fn snapshot_for(&self, peer: &Frontier) -> Vec<Entry> {
         let _ = peer;
         let mut out = Vec::new();
-        for (_author, log) in &self.logs {
+        for log in self.logs.values() {
             for (entry, _) in log {
                 // Every entry travels (seqs stay consecutive on the
                 // receiver). Loaded bytes travel with it — the receiver
@@ -580,10 +580,10 @@ impl Replica {
             let held_len = self.logs.get(&entry.author).map_or(0, |log| log.len()) as u64;
             if entry.seq < floor && entry.seq < held_len {
                 // Already held below our floor: only resolve content.
-                if let Some(version) = self.versions.get(&id) {
-                    if let Some(bytes) = entry.version.content.get() {
-                        version.content.resolve(bytes);
-                    }
+                if let Some(version) = self.versions.get(&id)
+                    && let Some(bytes) = entry.version.content.get()
+                {
+                    version.content.resolve(bytes);
                 }
                 continue;
             }
