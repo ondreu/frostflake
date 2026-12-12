@@ -25,8 +25,7 @@ pub struct DraftRecord {
 
 /// The drafts folder for one vault under the app data folder.
 fn vault_drafts_dir(data: &std::path::Path, vault_path: &std::path::Path) -> PathBuf {
-    data.join("drafts")
-        .join(pkm_vault_fs::vault_id(vault_path))
+    data.join("drafts").join(pkm_vault_fs::vault_id(vault_path))
 }
 
 /// The draft file for one note path: the vault-relative path's core
@@ -39,25 +38,32 @@ fn draft_file(dir: &std::path::Path, note_path: &str) -> PathBuf {
 }
 
 /// Stores `draft` for the open vault, atomically (temp file, then rename).
-pub fn put(data: &std::path::Path, vault_path: &std::path::Path, draft: &DraftRecord) -> Result<(), String> {
+pub fn put(
+    data: &std::path::Path,
+    vault_path: &std::path::Path,
+    draft: &DraftRecord,
+) -> Result<(), String> {
     let dir = vault_drafts_dir(data, vault_path);
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let target = draft_file(&dir, &draft.path);
     let temp = dir.join(format!(".{}-{}", std::process::id(), draft.time));
     let bytes = serde_json::to_vec(draft).map_err(|error| error.to_string())?;
     std::fs::write(&temp, bytes).map_err(|error| error.to_string())?;
-    std::fs::rename(&temp, &target)
-        .map_err(|error| {
-            let _ = std::fs::remove_file(&temp);
-            error.to_string()
-        })?;
+    std::fs::rename(&temp, &target).map_err(|error| {
+        let _ = std::fs::remove_file(&temp);
+        error.to_string()
+    })?;
     Ok(())
 }
 
 /// Reads the stored draft for `note_path`, or `None` when none is held or
 /// the stored record is unreadable (a torn or foreign file is treated as
 /// absent, never as a draft to restore).
-pub fn get(data: &std::path::Path, vault_path: &std::path::Path, note_path: &str) -> Option<DraftRecord> {
+pub fn get(
+    data: &std::path::Path,
+    vault_path: &std::path::Path,
+    note_path: &str,
+) -> Option<DraftRecord> {
     let file = draft_file(&vault_drafts_dir(data, vault_path), note_path);
     let bytes = std::fs::read(file).ok()?;
     let draft: DraftRecord = serde_json::from_slice(&bytes).ok()?;

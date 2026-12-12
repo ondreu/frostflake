@@ -2763,7 +2763,11 @@ async fn clear_draft(
 /// Three-way merges `ours` and `theirs` over `base` with the core merge
 /// (WEX-01): a clean merge combines both edits, an overlap refuses.
 #[tauri::command]
-async fn merge_notes(base: String, ours: String, theirs: String) -> Result<drafts::MergeOutcome, CommandError> {
+async fn merge_notes(
+    base: String,
+    ours: String,
+    theirs: String,
+) -> Result<drafts::MergeOutcome, CommandError> {
     command_task(move || Ok(drafts::merge(&base, &ours, &theirs))).await
 }
 
