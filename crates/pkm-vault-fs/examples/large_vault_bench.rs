@@ -109,7 +109,11 @@ fn main() {
     report("tasks_open", t, &format!("{} tasks", page.tasks.len()));
     let t = Instant::now();
     let page = vault.list_tasks(&query, None, 100).expect("tasks repeat");
-    report("tasks_open_repeat", t, &format!("{} tasks", page.tasks.len()));
+    report(
+        "tasks_open_repeat",
+        t,
+        &format!("{} tasks", page.tasks.len()),
+    );
 
     // Bases view over the whole vault, twice.
     let t = Instant::now();
