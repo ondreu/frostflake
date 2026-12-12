@@ -13,7 +13,20 @@ root=$(cd "$here/../.." && pwd)
 run_heavy="$root/scripts/run_heavy.sh"
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"; rm -f "$root/target"' EXIT
+# A real target/ may already exist (CI runs the floor test first, which
+# leaves one): move it aside and restore it on exit, else CARGO_TARGET_DIR
+# stays unset and the symlink case never runs.
+had_target=0
+if [ -e "$root/target" ] || [ -L "$root/target" ]; then
+  had_target=1
+  mv "$root/target" "$tmp/saved-target"
+fi
+cleanup() {
+  rm -rf "$tmp"
+  rm -f "$root/target"
+  if [ "$had_target" = 1 ]; then mv "$tmp/saved-target" "$root/target" 2>/dev/null || true; fi
+}
+trap cleanup EXIT
 mkdir -p "$tmp/data" "$tmp/home" "$tmp/locks" "$tmp/fakebin"
 
 cat > "$tmp/fakebin/df" <<'EOF'
