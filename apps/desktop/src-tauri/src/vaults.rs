@@ -262,11 +262,9 @@ mod tests {
         assert!(by_name("App").writable);
 
         // A path the registry does not know is refused, never added.
-        assert!(
-            Registry::new(config.clone())
-                .set_writable(&dir.path().join("Unknown"), true)
-                .is_err()
-        );
+        assert!(Registry::new(config.clone())
+            .set_writable(&dir.path().join("Unknown"), true)
+            .is_err());
     }
 
     #[cfg(unix)]
@@ -316,7 +314,10 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|name| name.ends_with(".tmp"))
             .collect();
-        assert!(leftovers.is_empty(), "staged files left behind: {leftovers:?}");
+        assert!(
+            leftovers.is_empty(),
+            "staged files left behind: {leftovers:?}"
+        );
     }
 
     #[test]
