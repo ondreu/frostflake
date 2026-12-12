@@ -50,8 +50,6 @@ pub trait Transport {
     async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError>;
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError>;
     /// One file's whole retained history, oldest first by sequence (T17).
-    /// A server or transport from before this endpoint answers with a
-    /// transport error; callers fall back to the changes feed.
     async fn file_versions(&self, file: crate::FileId) -> Result<Vec<Sequenced>, SyncError>;
 }
 
@@ -1442,10 +1440,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         self.content(&item, &metadata).await
     }
 
-    /// The file's full server history, oldest first. The dedicated
-    /// endpoint when the server offers it; otherwise the changes feed
-    /// from sequence 0, keeping this file's versions. Either way the
-    /// metadata is opened here only for listing sizes elsewhere.
+    /// The file's full server history, oldest first, from the dedicated
+    /// versions endpoint. A server error is an error.
     async fn file_history(&self, path: &str) -> Result<Vec<Sequenced>, SyncError> {
         let state = self.store.load().await?.unwrap_or_default();
         let Some((file_id, _)) = state
@@ -1458,38 +1454,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 "{path} is not synced on this device"
             )));
         };
-        match self.transport.file_versions(file_id).await {
-            Ok(mut versions) => {
-                versions.retain(|item| item.version.file_id == file_id);
-                versions.sort_by_key(|item| item.seq);
-                Ok(versions)
-            }
-            Err(_) => {
-                // An older server has no history endpoint; the changes
-                // feed from the beginning holds the same versions.
-                let mut out = Vec::new();
-                let mut after = 0u64;
-                loop {
-                    let page = self.transport.changes(after, None).await?;
-                    if page.rewound {
-                        return Err(SyncError::State(
-                            "the server history is no longer available".into(),
-                        ));
-                    }
-                    let last = page.versions.last().map(|item| item.seq);
-                    out.extend(
-                        page.versions
-                            .into_iter()
-                            .filter(|item| item.version.file_id == file_id),
-                    );
-                    match last {
-                        Some(seq) if page.more => after = seq,
-                        _ => break,
-                    }
-                }
-                Ok(out)
-            }
-        }
+        let mut versions = self.transport.file_versions(file_id).await?;
+        versions.retain(|item| item.version.file_id == file_id);
+        versions.sort_by_key(|item| item.seq);
+        Ok(versions)
     }
 
     /// Local changes against the synced state, one version each.
