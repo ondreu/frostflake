@@ -629,7 +629,8 @@ try {
     await writeFile(join(vault, draftPath), encode("Restart draft base.\n\nSecond paragraph stays.\n"));
     await window.goTo(draftPath);
     await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
-    await window.until("return document.querySelector('.preview .ProseMirror') !== null");
+    // The live preview opens first (the paragraph unit is drawn last).
+    await window.until("return document.querySelectorAll('.preview [data-unit]').length === 2");
     await window.click(await window.find("xpath", "//div[@data-unit='paragraph']"));
     await window.run(`
       const range = document.createRange();

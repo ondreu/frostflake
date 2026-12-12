@@ -524,6 +524,8 @@ class NoteController {
   private draft: NoteDraft | null = null;
   /** Serialises draft writes behind the save queue; newest wins. */
   private draftChain: Promise<unknown> = Promise.resolve();
+  /** Whether the held draft has landed in the persistent store. */
+  private draftStored = false;
 
   constructor(env: Env) {
     this.env = env;
@@ -1453,12 +1455,14 @@ class NoteController {
       path: base.path, baseRevision: base.revision, baseText: base.source, text, time: Date.now(),
     };
     this.draft = draft;
+    this.draftStored = false;
     this.draftChain = this.draftChain.then(async () => {
       // A newer write (or a save that cleared us) wins: only the latest
       // held draft is stored, and a save between means ours is stale.
       if (this.draft !== draft) return;
       try {
         await host.putDraft!(draft);
+        if (this.draft === draft) this.draftStored = true;
       } catch {
         // The draft store is a safety net, never a save path: a failed
         // write leaves the autosave as the only protection, and the
@@ -1470,6 +1474,7 @@ class NoteController {
   /** Deletes the stored draft once the note is saved or the conflict answered. */
   private clearDraft(): void {
     this.draft = null;
+    this.draftStored = false;
     const base = this.base;
     const host = this.env.host;
     if (!base || !host.clearDraft) return;
@@ -1486,6 +1491,16 @@ class NoteController {
   /** Whether an unsaved draft is held right now (for the `beforeunload` guard). */
   hasUnsavedDraft(): boolean {
     return this.draft !== null;
+  }
+
+  /**
+   * Whether the held draft must still warn before unload: it is held but
+   * has not landed in the persistent store (no store, or its write
+   * failed), so leaving would lose it. A stored draft restores on the
+   * next open, so the prompt would only annoy.
+   */
+  hasStoredDraft(): boolean {
+    return this.draft !== null && !this.draftStored;
   }
 
   /**
@@ -2625,10 +2640,12 @@ export default function RichEditor(props: PreviewProps) {
   useEffect(() => {
     const save = () => { void controller.flush(); };
     const hidden = () => { if (document.visibilityState === "hidden") save(); };
-    // WEX-02: while a draft is unsaved the tab asks before it goes. Once
-    // the draft is saved (or answered) there is nothing to warn about.
+    // WEX-02: while a draft is unsaved the tab asks before it goes -
+    // unless the draft is already safely in the persistent store, in
+    // which case the reload restores it and no prompt would help. A
+    // draft whose store write failed (or a host without one) still asks.
     const guard = (event: BeforeUnloadEvent) => {
-      if (!controller.hasUnsavedDraft()) return;
+      if (!controller.hasStoredDraft()) return;
       event.preventDefault();
       event.returnValue = true;
     };
