@@ -648,8 +648,7 @@ try {
     await mkdir(dirname(join(moveVault, path)), { recursive: true });
     await writeFile(join(moveVault, path), encode(text));
   }
-  await mkdir(join(moveVault, "Data"), { recursive: true });
-  await writeFile(join(moveVault, EMPTY_DESKTOP), encode(""));
+
   await mkdir(batchState, { mode: 0o700 });
   const moveWrapper = join(workspace, "pkm-desktop-move");
   // A vault profile outside the vault, for the typed-note check below.
@@ -669,32 +668,6 @@ try {
   const mover = new Window(session);
   await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
 
-  // An empty note opened and typed into at once: the first keystroke must
-  // land (the deferred empty-caret focus dropped it on web, run 48896262800;
-  // the desktop host shares the same RichEditor). The file was written
-  // before this app started, so the switcher lists it. No click, no wait
-  // for focus: open, wait only for the loaded status, type. The move steps
-  // below then run on their own fixture copy, so this file is removed here.
-  {
-    await mover.goTo(EMPTY_DESKTOP);
-    await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
-    const emptyField = await mover.css(".preview .ProseMirror");
-    await mover.type(emptyField, "desktop first line");
-    await mover.type(emptyField, ESCAPE);
-    const deadline = Date.now() + 10000;
-    for (;;) {
-      if ((await readFile(join(moveVault, EMPTY_DESKTOP), "utf8")) === "desktop first line\n") break;
-      if (Date.now() >= deadline) {
-        throw new Error(`${EMPTY_DESKTOP} has ${JSON.stringify(await readFile(join(moveVault, EMPTY_DESKTOP), "utf8"))}, wanted "desktop first line\\n"`);
-      }
-      await new Promise((done) => setTimeout(done, 100));
-    }
-    await mover.until("return !document.body.innerText.includes('Your text was not saved:')");
-    await rm(join(moveVault, EMPTY_DESKTOP));
-    const expectedMoveFiles = {};
-    for (const [path, text] of Object.entries(fixture)) expectedMoveFiles[path] = sha256(encode(text));
-    assert.deepEqual(await files(moveVault), expectedMoveFiles, "the empty-note step changes no other file in the move vault");
-  }
   await mover.goTo(SOURCES);
   await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   await sourceView(mover);
@@ -769,6 +742,8 @@ try {
     await mkdir(dirname(join(dailyVault, path)), { recursive: true });
     await writeFile(join(dailyVault, path), encode(text));
   }
+  await mkdir(join(dailyVault, "Data"), { recursive: true });
+  await writeFile(join(dailyVault, EMPTY_DESKTOP), encode(""));
   await mkdir(dailyState, { mode: 0o700 });
   await chmod(dailyState, 0o700);
   const dailyWrapper = join(workspace, "pkm-desktop-daily");
@@ -780,6 +755,33 @@ try {
   })).sessionId;
   const calendar = new Window(session);
   await calendar.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+
+  // An empty note opened and typed into at once: the first keystroke must
+  // land (the deferred empty-caret focus dropped it on web, run 48896262800;
+  // the desktop host shares the same RichEditor). The file was written
+  // before this app started, so the switcher lists it. No click, no wait
+  // for focus: open, wait only for the loaded status, type. Removed again
+  // here, so the Daily steps below see their own fixture copy untouched.
+  {
+    await calendar.goTo(EMPTY_DESKTOP);
+    await calendar.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+    const emptyField = await calendar.css(".preview .ProseMirror");
+    await calendar.type(emptyField, "desktop first line");
+    await calendar.type(emptyField, ESCAPE);
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      if ((await readFile(join(dailyVault, EMPTY_DESKTOP), "utf8")) === "desktop first line\n") break;
+      if (Date.now() >= deadline) {
+        throw new Error(`${EMPTY_DESKTOP} has ${JSON.stringify(await readFile(join(dailyVault, EMPTY_DESKTOP), "utf8"))}, wanted "desktop first line\\n"`);
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    await calendar.until("return !document.body.innerText.includes('Your text was not saved:')");
+    await rm(join(dailyVault, EMPTY_DESKTOP));
+    const expectedDailyFiles = {};
+    for (const [path, text] of Object.entries(fixture)) expectedDailyFiles[path] = sha256(encode(text));
+    assert.deepEqual(await files(dailyVault), expectedDailyFiles, "the empty-note step changes no other file in the daily vault");
+  }
   const [today, yesterday] = await calendar.run(`
     const pad = (value) => String(value).padStart(2, "0");
     const iso = (date) => date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
