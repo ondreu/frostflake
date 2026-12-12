@@ -3777,8 +3777,8 @@ async function mermaidEditor(kind, url) {
     const page = await openPage(context, url, kind);
     const path = "Data/Visual mermaid.md";
     const source = "# Flow\n\n```mermaid\nflowchart LR\n  A[Order] -->|ok| B{Stock?}\n  B --> C([Ship])\n```\n\nText after.\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n";
-    const stored = async () => new TextDecoder().decode(await page.evaluate(async (p) =>
-      Array.from((await window.pkmSpike.store.read(p)).bytes), path));
+    const stored = async () => new TextDecoder().decode(new Uint8Array(await page.evaluate(async (p) =>
+      Array.from((await window.pkmSpike.store.read(p)).bytes), path)));
     // page.waitForFunction does not await an async predicate, so poll in Node.
     const untilStored = async (accept) => {
       const deadline = Date.now() + 10_000;
