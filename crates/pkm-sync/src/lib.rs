@@ -5,6 +5,7 @@
 //! The server and the client loop build on it.
 
 pub mod api;
+pub mod chain;
 pub mod engine;
 pub mod envelope;
 pub mod excludes;
@@ -19,3 +20,5 @@ pub use protocol::{
     GcReport, Heads, Metadata, Push, PushResult, Sequenced, Source, Version, WrappedKey,
     WrappingKeys,
 };
+pub use api::ChainResponse;
+pub use chain::{ChainChange, ChainOp};

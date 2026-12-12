@@ -19,8 +19,10 @@ use pkm_sync::{
     engine::{Engine, Replica, StateStore, SyncError, SyncState},
 };
 use pkm_sync_keys::{
+    chain_trust::PinnedTrust,
     due::DueRotations,
     rotation::{CheckpointStore, checkpoint_pending, rotate, rotate_fresh},
+    signing::DeviceSigningKey,
     wrapping,
 };
 use serde::{Deserialize, Serialize};
@@ -136,6 +138,15 @@ struct Settings {
     /// manual settings may omit it; setup always writes one.
     #[serde(default)]
     wrapping: Option<String>,
+    /// The device Ed25519 signing secret, 64 hex digits (docs 4.9).
+    #[serde(default)]
+    signing: Option<String>,
+    /// This device's server device id, when known.
+    #[serde(default)]
+    device_id: Option<String>,
+    /// The pinned key-chain trust as JSON, when chained.
+    #[serde(default)]
+    trust: Option<String>,
     /// Web server mode only: attachments are fetched when opened.
     #[serde(default)]
     lazy: bool,
@@ -146,6 +157,9 @@ struct Device {
     device: String,
     key: VaultKey,
     wrapping: Option<wrapping::WrappingKey>,
+    signing: Option<DeviceSigningKey>,
+    device_id: Option<pkm_sync::DeviceId>,
+    trust: Option<PinnedTrust>,
     lazy: bool,
     server: String,
     token: String,
@@ -173,11 +187,36 @@ fn settings(json: &str) -> Result<Device, JsError> {
                 .ok_or_else(|| JsError::new("the wrapping key must be 64 hex digits"))
         })
         .transpose()?;
+    let signing = settings
+        .signing
+        .as_deref()
+        .map(|text| {
+            DeviceSigningKey::from_hex(text)
+                .ok_or_else(|| JsError::new("the signing key must be 64 hex digits"))
+        })
+        .transpose()?;
+    let device_id = settings
+        .device_id
+        .as_deref()
+        .map(|text| text.parse::<pkm_sync::DeviceId>())
+        .transpose()
+        .map_err(|_| JsError::new("invalid device_id"))?;
+    let trust = settings
+        .trust
+        .as_deref()
+        .map(|text| {
+            serde_json::from_str::<PinnedTrust>(text)
+                .map_err(|_| JsError::new("invalid trust"))
+        })
+        .transpose()?;
     Ok(Device {
         vault,
         device: settings.device,
         key,
         wrapping,
+        signing,
+        device_id,
+        trust,
         lazy: settings.lazy,
         server: settings.server,
         token: settings.token,
@@ -224,6 +263,32 @@ pub fn wrapping_public(secret: &str) -> Result<String, JsError> {
     wrapping::WrappingKey::from_hex(secret)
         .map(|key| key.public_hex())
         .ok_or_else(|| JsError::new("the wrapping key must be 64 hex digits"))
+}
+
+/// A new random device signing secret, 64 hex digits (docs 4.9). The
+/// browser stores it in its wrapped secret store like the wrapping key.
+#[wasm_bindgen(js_name = newSigningKey)]
+pub fn new_signing_key() -> Result<String, JsError> {
+    DeviceSigningKey::generate()
+        .map(|key| key.to_hex())
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The Ed25519 public half of a signing secret, 64 hex digits.
+#[wasm_bindgen(js_name = signingPublic)]
+pub fn signing_public(secret: &str) -> Result<String, JsError> {
+    DeviceSigningKey::from_hex(secret)
+        .map(|key| key.public_hex())
+        .ok_or_else(|| JsError::new("the signing key must be 64 hex digits"))
+}
+
+/// A new random device id, 32 hex digits, chosen before pairing so the
+/// member can admit this exact device in the chain (docs 4.9).
+#[wasm_bindgen(js_name = newDeviceId)]
+pub fn new_device_id() -> Result<String, JsError> {
+    pkm_sync::DeviceId::random()
+        .map(|id| id.to_string())
+        .map_err(|error| JsError::new(&error.to_string()))
 }
 
 /// A new random vault key, 64 hex digits, for the first device of a vault.
@@ -296,6 +361,7 @@ fn error_outcome(error: SyncError, token: &str) -> Outcome {
         SyncError::State(_) => ("state", error.to_string()),
         SyncError::Envelope(_) => ("envelope", error.to_string()),
         SyncError::Invalid(_) => ("invalid", error.to_string()),
+        SyncError::Untrusted(_) => ("untrusted", error.to_string()),
     };
     Outcome::Error {
         kind,
@@ -304,6 +370,56 @@ fn error_outcome(error: SyncError, token: &str) -> Outcome {
         } else {
             message.replace(token, "[token]")
         },
+    }
+}
+
+
+async fn web_register(
+    transport: &ApiTransport<Fetch<'_>>,
+    device: &Device,
+) -> Result<(), SyncError> {
+    let wrapping = device.wrapping.as_ref().unwrap();
+    match (&device.signing, device.device_id) {
+        (Some(signing), Some(id)) => {
+            let signature =
+                signing.sign_wrapping_registration(device.vault, id, &wrapping.public_hex());
+            transport
+                .register_wrapping_signed(&wrapping.public_hex(), &signature)
+                .await
+        }
+        _ => transport.register_wrapping(&wrapping.public_hex()).await,
+    }
+}
+
+async fn web_trust(
+    transport: &ApiTransport<Fetch<'_>>,
+    device: &Device,
+) -> Option<PinnedTrust> {
+    let stored = device.trust.clone()?;
+    let chain = transport.chain().await.ok()?;
+    if chain.ops.is_empty() {
+        return Some(stored);
+    }
+    stored.advance_chain(&chain.ops).ok().or(Some(stored))
+}
+
+fn web_keyring(
+    device: &Device,
+    wrapping: &wrapping::WrappingKey,
+    epochs: &pkm_sync::Epochs,
+    trust: &Option<PinnedTrust>,
+) -> Result<KeyRing, SyncError> {
+    match (trust, device.device_id) {
+        (Some(trust), Some(id)) => wrapping::keyring_from_epochs(
+            wrapping,
+            device.key.clone(),
+            epochs,
+            trust,
+            device.vault,
+            id,
+        ),
+        _ if epochs.epochs.is_empty() => Ok(KeyRing::single(device.key.clone())),
+        _ => Err(SyncError::Untrusted("chain_unavailable".into())),
     }
 }
 
@@ -328,13 +444,13 @@ pub async fn sync_once(
     let mut rotation_due = false;
     let keys = match &device.wrapping {
         Some(wrapping) => {
-            if let Err(error) = transport.register_wrapping(&wrapping.public_hex()).await {
+            if let Err(error) = web_register(&transport, &device).await {
                 return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
             }
             match transport.epochs().await {
                 Ok(epochs) => {
                     rotation_due = epochs.rotation_due;
-                    match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                    match web_keyring(&device, wrapping, &epochs, &web_trust(&transport, &device).await) {
                         Ok(keys) => keys,
                         Err(error) => {
                             return Ok(serde_json::to_string(&error_outcome(
@@ -437,7 +553,7 @@ pub async fn estimate_vault(settings_json: String, host: SyncHost) -> Result<Str
     let keys = match &device.wrapping {
         Some(wrapping) => match transport.epochs().await {
             Ok(epochs) => {
-                match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                match web_keyring(&device, wrapping, &epochs, &web_trust(&transport, &device).await) {
                     Ok(keys) => keys,
                     Err(error) => return fail(error),
                 }
@@ -497,7 +613,7 @@ pub async fn materialize_once(
         let keys = match &device.wrapping {
             Some(wrapping) => match transport.epochs().await {
                 Ok(epochs) => {
-                    match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                    match web_keyring(&device, wrapping, &epochs, &web_trust(&transport, &device).await) {
                         Ok(keys) => keys,
                         Err(error) => {
                             return Ok(serde_json::to_string(&error_outcome(
@@ -556,7 +672,7 @@ pub async fn rename_lazy_once(
     let keys = match &device.wrapping {
         Some(wrapping) => match transport.epochs().await {
             Ok(epochs) => {
-                match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                match web_keyring(&device, wrapping, &epochs, &web_trust(&transport, &device).await) {
                     Ok(keys) => keys,
                     Err(error) => {
                         return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
@@ -607,7 +723,7 @@ pub async fn delete_lazy_once(
     let keys = match &device.wrapping {
         Some(wrapping) => match transport.epochs().await {
             Ok(epochs) => {
-                match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                match web_keyring(&device, wrapping, &epochs, &web_trust(&transport, &device).await) {
                     Ok(keys) => keys,
                     Err(error) => {
                         return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
@@ -690,29 +806,40 @@ pub async fn rotate_keys(
         device.vault,
         &device.token,
     );
-    if let Err(error) = transport.register_wrapping(&wrapping.public_hex()).await {
+    if let Err(error) = web_register(&transport, &device).await {
         return Ok(rotation_failure(error, &device.token, &transport));
     }
-    let result = if fresh {
-        rotate_fresh(
-            &transport,
-            device.vault,
-            wrapping,
-            device.key.clone(),
-            &host,
-            None,
-        )
-        .await
-    } else {
-        rotate(
-            &transport,
-            device.vault,
-            wrapping,
-            device.key.clone(),
-            &host,
-            None,
-        )
-        .await
+    let result = match (&device.signing, device.device_id, web_trust(&transport, &device).await) {
+        (Some(signing), Some(id), Some(trust)) => {
+            if fresh {
+                rotate_fresh(
+                    &transport,
+                    device.vault,
+                    id,
+                    wrapping,
+                    signing,
+                    &trust,
+                    device.key.clone(),
+                    &host,
+                    None,
+                )
+                .await
+            } else {
+                rotate(
+                    &transport,
+                    device.vault,
+                    id,
+                    wrapping,
+                    signing,
+                    &trust,
+                    device.key.clone(),
+                    &host,
+                    None,
+                )
+                .await
+            }
+        }
+        _ => Err(SyncError::Untrusted("chain_unavailable".into())),
     };
     Ok(match result {
         Ok(report) => serde_json::json!({"ok": {
@@ -1082,6 +1209,7 @@ fn done_view(result: CoreSetupResult) -> serde_json::Value {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>(),
             "token": credentials.token,
+            "root_signing_public": credentials.root_signing_public,
             "session": credentials.session.map(|grant| serde_json::json!({
                 "device_id": grant.device_id,
                 "expires_at": grant.expires_at,
@@ -1132,9 +1260,12 @@ fn next_view(next: CoreNext) -> serde_json::Value {
             fingerprint,
             session,
             public,
+            signing,
+            joiner_device,
         } => serde_json::json!({
             "kind": "approval", "name": name, "fingerprint": fingerprint,
-            "session": session, "public": public
+            "session": session, "public": public,
+            "signing": signing, "joiner_device": joiner_device.map(|id| id.to_string()),
         }),
         CoreNext::Done(result) => done_view(result),
         CoreNext::Failed(error) => serde_json::json!({
@@ -1173,6 +1304,98 @@ impl SetupSession {
         )
         .map_err(|error| JsError::new(&error.to_string()))?;
         let _ = wrapping_public;
+        Ok(Self { state: Some(state) })
+    }
+
+    /// Claims with a signed genesis op passed as JSON (docs 4.9).
+    #[wasm_bindgen(js_name = claimChained)]
+    pub fn claim_chained(
+        server: &str,
+        setup_code: &str,
+        name: &str,
+        key: &str,
+        recovery_public: &str,
+        genesis_json: &str,
+    ) -> Result<SetupSession, JsError> {
+        let key = parse_key(key).ok_or_else(|| JsError::new("the key must be 64 hex digits"))?;
+        let genesis: pkm_sync::ChainOp = serde_json::from_str(genesis_json)
+            .map_err(|_| JsError::new("invalid genesis op"))?;
+        let state = SetupState::claim_chained(
+            server,
+            setup_code,
+            name,
+            *key.as_bytes(),
+            Some(recovery_public.to_owned()),
+            genesis,
+        )
+        .map_err(|error| JsError::new(&error.to_string()))?;
+        Ok(Self { state: Some(state) })
+    }
+
+    /// Builds the genesis op JSON for a first device (docs 4.9): owner
+    /// secret, signing secret, wrapping public, and device id as hex.
+    #[wasm_bindgen(js_name = genesisFor)]
+    pub fn genesis_for(
+        owner_secret: &str,
+        signing_public: &str,
+        wrapping_public: &str,
+        device_id: &str,
+    ) -> Result<String, JsError> {
+        let owner = DeviceSigningKey::from_hex(owner_secret)
+            .ok_or_else(|| JsError::new("invalid owner key"))?;
+        let device: pkm_sync::DeviceId = device_id
+            .parse()
+            .map_err(|_| JsError::new("invalid device id"))?;
+        let op = owner.sign_create(
+            &owner.public_hex(),
+            device,
+            signing_public,
+            wrapping_public,
+        );
+        serde_json::to_string(&op).map_err(|error| JsError::new(&error.to_string()))
+    }
+
+    /// Signs a member `Add` op JSON for a joiner (docs 4.9).
+    #[wasm_bindgen(js_name = addOpFor)]
+    pub fn add_op_for(
+        signing_secret: &str,
+        parents_json: &str,
+        device_id: &str,
+        signing_public: &str,
+        wrapping_public: &str,
+    ) -> Result<String, JsError> {
+        let signer = DeviceSigningKey::from_hex(signing_secret)
+            .ok_or_else(|| JsError::new("invalid signing key"))?;
+        let parents: Vec<String> = serde_json::from_str(parents_json)
+            .map_err(|_| JsError::new("invalid parents"))?;
+        let device: pkm_sync::DeviceId = device_id
+            .parse()
+            .map_err(|_| JsError::new("invalid device id"))?;
+        let op = signer.sign_add(parents, device, signing_public, wrapping_public);
+        serde_json::to_string(&op).map_err(|error| JsError::new(&error.to_string()))
+    }
+
+    #[wasm_bindgen(js_name = joinChained)]
+    pub fn join_chained(
+        address: &str,
+        code: &str,
+        name: &str,
+        wrapping_public: &str,
+        signing_public: &str,
+        device_id: &str,
+    ) -> Result<SetupSession, JsError> {
+        let device: pkm_sync::DeviceId = device_id
+            .parse()
+            .map_err(|_| JsError::new("invalid device id"))?;
+        let state = SetupState::join_chained(
+            address,
+            code,
+            name,
+            wrapping_public.to_owned(),
+            signing_public.to_owned(),
+            device,
+        )
+        .map_err(|error| JsError::new(&error.to_string()))?;
         Ok(Self { state: Some(state) })
     }
 
@@ -1224,6 +1447,19 @@ impl SetupSession {
         )
         .map_err(|error| JsError::new(&error.to_string()))?;
         Ok(Self { state: Some(state) })
+    }
+
+    /// Opens a pairing slot as a chained member seed: the worker (page)
+    /// signs the joiner's Add via `addOpFor` when approving (docs 4.9).
+    #[wasm_bindgen(js_name = pairingChained)]
+    pub fn pairing_chained(
+        server: &str,
+        vault_id: &str,
+        token: &str,
+        key: &str,
+        now: f64,
+    ) -> Result<SetupSession, JsError> {
+        Self::pairing(server, vault_id, token, key, now)
     }
 
     #[wasm_bindgen(js_name = devices)]
@@ -1329,6 +1565,10 @@ impl SetupSession {
             bootstrap: Option<String>,
             #[serde(default)]
             wraps: Vec<(String, String)>,
+            #[serde(default)]
+            chain_add: Option<String>,
+            #[serde(default)]
+            root_signing_public: Option<String>,
         }
         let options: Options =
             serde_json::from_str(options).map_err(|_| JsError::new("invalid approval options"))?;
@@ -1344,6 +1584,11 @@ impl SetupSession {
                     read_only: options.read_only,
                     wraps: options.wraps,
                     bootstrap: options.bootstrap,
+                    chain_add: options
+                        .chain_add
+                        .as_deref()
+                        .and_then(|text| serde_json::from_str(text).ok()),
+                    root_signing_public: options.root_signing_public,
                 },
             )
             .map_err(|error| JsError::new(&error.to_string()))
@@ -1516,6 +1761,23 @@ impl SetupKit {
     #[wasm_bindgen(js_name = recoveryPublic)]
     pub fn recovery_public(&self) -> String {
         self.kit.recovery_public("")
+    }
+
+    /// The vault owner signing secret derived from the kit (hex).
+    /// Used only at claim/restore; never persisted by the page.
+    #[wasm_bindgen(js_name = ownerSigningKey)]
+    pub fn owner_signing_key(&self) -> String {
+        self.kit
+            .owner_signing_secret("")
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// The vault owner signing public key (hex).
+    #[wasm_bindgen(js_name = ownerSigningPublic)]
+    pub fn owner_signing_public(&self) -> String {
+        DeviceSigningKey::from_bytes(self.kit.owner_signing_secret("")).public_hex()
     }
 }
 

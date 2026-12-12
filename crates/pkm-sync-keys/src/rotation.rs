@@ -11,13 +11,16 @@ use std::cell::RefCell;
 use serde::{Deserialize, Serialize};
 
 use pkm_sync::{
-    Content, EpochPublish, EpochPublishResult, KeyEpoch, KeyRing, Metadata, Push, PushResult,
-    VaultId, VaultKey, Version, VersionId, WrappedKey,
+    Content, DeviceId, EpochPublish, EpochPublishResult, KeyEpoch, KeyRing, Metadata, Push,
+    PushResult, VaultId, VaultKey, Version, VersionId, WrappedKey,
     api::{ApiTransport, Http},
+    chain,
     engine::{SyncError, Transport},
     protocol::{open_content, open_metadata, seal_content, seal_metadata},
 };
 
+use crate::chain_trust::PinnedTrust;
+use crate::signing::DeviceSigningKey;
 use crate::wrapping::{WrappingKey, keyring_from_epochs};
 
 /// Head passes one rotation run makes before it gives up; each extra pass
@@ -122,13 +125,22 @@ async fn wraps<H: Http>(
     wrapping: &WrappingKey,
     epoch: KeyEpoch,
     key: &VaultKey,
+    trust: Option<&PinnedTrust>,
 ) -> Result<Vec<WrappedKey>, SyncError> {
     let devices = transport.wrapping_keys().await?;
     let mut wraps = Vec::new();
     for device in devices.devices {
-        let public = device
-            .public
-            .ok_or_else(|| SyncError::Invalid("a remaining device has no wrapping key".into()))?;
+        // With a pinned chain, wrap only to members, at their pinned
+        // wrapping public — never to a server-served key (docs 4.9).
+        let public = match trust {
+            Some(pin) => match pin.members().get(&device.device) {
+                Some(record) => record.wrapping.clone(),
+                None => continue,
+            },
+            None => device
+                .public
+                .ok_or_else(|| SyncError::Invalid("a remaining device has no wrapping key".into()))?,
+        };
         wraps.push(WrappedKey {
             device: device.device,
             sealed: wrapping
@@ -139,12 +151,39 @@ async fn wraps<H: Http>(
     Ok(wraps)
 }
 
+fn signed_publish(
+    vault: VaultId,
+    epoch: KeyEpoch,
+    parent: Option<KeyEpoch>,
+    wraps: Vec<WrappedKey>,
+    recovery: Option<String>,
+    signing: &DeviceSigningKey,
+) -> EpochPublish {
+    let digest = chain::wraps_digest_of(&wraps, recovery.as_deref());
+    let publisher = signing.public_hex();
+    let signature = signing.sign_epoch_publication(vault, epoch, parent, &digest, &publisher);
+    EpochPublish {
+        epoch,
+        parent,
+        wraps,
+        recovery,
+        vault,
+        wraps_digest: digest,
+        signature,
+        publisher,
+    }
+}
+
 async fn publish<H: Http, S: CheckpointStore>(
     transport: &ApiTransport<H>,
     wrapping: &WrappingKey,
     initial: &VaultKey,
     store: &S,
     checkpoint: &mut RotationCheckpoint,
+    vault: VaultId,
+    device: DeviceId,
+    signing: &DeviceSigningKey,
+    trust: &PinnedTrust,
 ) -> Result<KeyRing, SyncError> {
     let key = key_from_hex(&checkpoint.key_hex)?;
     let published = transport.epochs().await?;
@@ -153,13 +192,21 @@ async fn publish<H: Http, S: CheckpointStore>(
         .iter()
         .any(|info| info.epoch == checkpoint.epoch)
     {
-        let mut ring = keyring_from_epochs(wrapping, initial.clone(), &published)?;
+        let mut ring =
+            keyring_from_epochs(wrapping, initial.clone(), &published, trust, vault, device)?;
         ring.insert(checkpoint.epoch, key);
         ring.set_current(checkpoint.epoch)
             .map_err(|_| SyncError::Envelope("the rotation epoch is not open".into()))?;
         return Ok(ring);
     }
-    let device_wraps = wraps(transport, wrapping, checkpoint.epoch, &key).await?;
+    let device_wraps = wraps(
+        transport,
+        wrapping,
+        checkpoint.epoch,
+        &key,
+        Some(trust),
+    )
+    .await?;
     let recovery = match published.recovery_public.as_deref() {
         Some(public) => Some(
             wrapping
@@ -168,14 +215,15 @@ async fn publish<H: Http, S: CheckpointStore>(
         ),
         None => None,
     };
-    let result = transport
-        .publish_epoch(&EpochPublish {
-            epoch: checkpoint.epoch,
-            parent: checkpoint.parent,
-            wraps: device_wraps,
-            recovery,
-        })
-        .await?;
+    let publish = signed_publish(
+        vault,
+        checkpoint.epoch,
+        checkpoint.parent,
+        device_wraps,
+        recovery,
+        signing,
+    );
+    let result = transport.publish_epoch(&publish).await?;
     let canonical = match result {
         EpochPublishResult::Accepted { epoch } => epoch,
         EpochPublishResult::Lost { canonical } => canonical,
@@ -199,7 +247,8 @@ async fn publish<H: Http, S: CheckpointStore>(
     }
     let key = key_from_hex(&checkpoint.key_hex)?;
     let epochs = transport.epochs().await?;
-    let mut ring = keyring_from_epochs(wrapping, initial.clone(), &epochs)?;
+    let mut ring =
+        keyring_from_epochs(wrapping, initial.clone(), &epochs, trust, vault, device)?;
     ring.insert(checkpoint.epoch, key);
     ring.set_current(checkpoint.epoch)
         .map_err(|_| SyncError::Envelope("the rotation epoch is not open".into()))?;
@@ -336,8 +385,14 @@ async fn open_ring<H: Http, S: CheckpointStore>(
     initial: &VaultKey,
     store: &S,
     checkpoint: &mut RotationCheckpoint,
+    vault: VaultId,
+    device: DeviceId,
+    signing: &DeviceSigningKey,
+    trust: &PinnedTrust,
 ) -> Result<KeyRing, SyncError> {
-    let mut ring = publish(transport, wrapping, initial, store, checkpoint).await?;
+    let mut ring =
+        publish(transport, wrapping, initial, store, checkpoint, vault, device, signing, trust)
+            .await?;
     save(store, checkpoint).await?;
     // The key belongs in the ring even if `publish` had to recover it.
     let key = key_from_hex(&checkpoint.key_hex)?;
@@ -353,12 +408,27 @@ async fn open_ring<H: Http, S: CheckpointStore>(
 pub async fn rotate<H: Http, S: CheckpointStore>(
     transport: &ApiTransport<H>,
     vault: VaultId,
+    device: DeviceId,
     wrapping: &WrappingKey,
+    signing: &DeviceSigningKey,
+    trust: &PinnedTrust,
     initial: VaultKey,
     store: &S,
     max_heads: Option<usize>,
 ) -> Result<RotationReport, SyncError> {
-    rotate_with(transport, vault, wrapping, initial, store, max_heads, false).await
+    rotate_with(
+        transport,
+        vault,
+        device,
+        wrapping,
+        signing,
+        trust,
+        initial,
+        store,
+        max_heads,
+        false,
+    )
+    .await
 }
 
 /// Starts a new epoch even when the saved checkpoint is complete, as after a
@@ -366,18 +436,36 @@ pub async fn rotate<H: Http, S: CheckpointStore>(
 pub async fn rotate_fresh<H: Http, S: CheckpointStore>(
     transport: &ApiTransport<H>,
     vault: VaultId,
+    device: DeviceId,
     wrapping: &WrappingKey,
+    signing: &DeviceSigningKey,
+    trust: &PinnedTrust,
     initial: VaultKey,
     store: &S,
     max_heads: Option<usize>,
 ) -> Result<RotationReport, SyncError> {
-    rotate_with(transport, vault, wrapping, initial, store, max_heads, true).await
+    rotate_with(
+        transport,
+        vault,
+        device,
+        wrapping,
+        signing,
+        trust,
+        initial,
+        store,
+        max_heads,
+        true,
+    )
+    .await
 }
 
 async fn rotate_with<H: Http, S: CheckpointStore>(
     transport: &ApiTransport<H>,
     vault: VaultId,
+    device: DeviceId,
     wrapping: &WrappingKey,
+    signing: &DeviceSigningKey,
+    trust: &PinnedTrust,
     initial: VaultKey,
     store: &S,
     max_heads: Option<usize>,
@@ -387,7 +475,8 @@ async fn rotate_with<H: Http, S: CheckpointStore>(
         Some(checkpoint) if !(force_new && checkpoint.done) => checkpoint,
         _ => {
             let epochs = transport.epochs().await?;
-            let ring = keyring_from_epochs(wrapping, initial.clone(), &epochs)?;
+            let ring =
+                keyring_from_epochs(wrapping, initial.clone(), &epochs, trust, vault, device)?;
             let epoch = KeyEpoch::random().map_err(state)?;
             let key = VaultKey::generate().map_err(state)?;
             let parent = if ring.current_epoch().is_initial() {
@@ -420,7 +509,18 @@ async fn rotate_with<H: Http, S: CheckpointStore>(
             done: true,
         });
     }
-    let mut ring = open_ring(transport, wrapping, &initial, store, &mut checkpoint).await?;
+    let mut ring = open_ring(
+        transport,
+        wrapping,
+        &initial,
+        store,
+        &mut checkpoint,
+        vault,
+        device,
+        signing,
+        trust,
+    )
+    .await?;
 
     let mut rotated = 0;
     let mut skipped = 0;
@@ -461,7 +561,18 @@ async fn rotate_with<H: Http, S: CheckpointStore>(
                 Pushed::EpochLost => {
                     // Publishing again reports the winner, whose key this
                     // device holds a wrap for; later passes use it.
-                    ring = open_ring(transport, wrapping, &initial, store, &mut checkpoint).await?;
+                    ring = open_ring(
+                        transport,
+                        wrapping,
+                        &initial,
+                        store,
+                        &mut checkpoint,
+                        vault,
+                        device,
+                        signing,
+                        trust,
+                    )
+                    .await?;
                     continue 'pass;
                 }
             }

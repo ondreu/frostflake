@@ -24,8 +24,8 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{Stream, stream};
 use pkm_sync::{
-    BlobId, DeviceId, EpochPublish, GcReport, KeyEpoch, Push, PushResult, VaultId, VersionId,
-    WrappingKeys, envelope::MAX_BLOB,
+    BlobId, ChainOp, DeviceId, EpochPublish, GcReport, KeyEpoch, Push, PushResult, VaultId,
+    VersionId, WrappingKeys, envelope::MAX_BLOB,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -257,6 +257,7 @@ pub fn router(server: Arc<Server>) -> Router {
             put(set_wrapping_public).layer(DefaultBodyLimit::max(JSON_LIMIT)),
         )
         .route("/devices/wrapping-keys", get(wrapping_keys))
+        .route("/chain", get(chain_ops).post(append_chain_op))
         .route("/devices/self", delete(remove_self))
         .route("/devices/{device}", delete(revoke_device))
         .route("/epochs", get(epochs).post(publish_epoch))
@@ -311,6 +312,9 @@ struct SetupRequest {
     device_name: String,
     #[serde(default)]
     recovery_public: Option<String>,
+    /// The signed key-chain genesis op claiming this vault (docs 4.9).
+    #[serde(default)]
+    chain: Option<ChainOp>,
 }
 
 #[derive(Serialize)]
@@ -368,6 +372,12 @@ struct ApproveRequest {
     /// One sealed key per stored canonical epoch, for the new device.
     #[serde(default)]
     wraps: Vec<ApproveWrap>,
+    /// The member-signed `Add` op admitting this device (docs 4.9).
+    #[serde(default)]
+    chain_add: Option<ChainOp>,
+    /// The joiner's Ed25519 signing public key (docs 4.9).
+    #[serde(default)]
+    signing_public: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -428,8 +438,9 @@ async fn setup(
     let code = request.setup_code;
     let name = request.device_name;
     let recovery = request.recovery_public;
+    let chain = request.chain;
     let result = blocking(&server, move |store| {
-        store.setup_vault(&code, &name, recovery.as_deref())
+        store.setup_vault_chained(&code, &name, recovery.as_deref(), chain.as_ref(), None)
     })
     .await;
     match result {
@@ -672,6 +683,9 @@ async fn approve_pairing(
             lease_seconds: request.lease_seconds,
             read_only: request.read_only,
             wraps,
+            chain_add: request.chain_add,
+            signing_public: request.signing_public,
+            approver: Some(member.device),
         };
         let name = request.device_name;
         let public = request.device_public;
@@ -723,6 +737,8 @@ async fn cancel_pairing(
 #[derive(Deserialize)]
 struct WrappingKeyBody {
     public: String,
+    #[serde(default)]
+    signature: Option<String>,
 }
 
 async fn set_wrapping_public(
@@ -735,8 +751,9 @@ async fn set_wrapping_public(
         let (vault, device) = authorize(&server, &vault, &headers).await?;
         let body: WrappingKeyBody = serde_json::from_slice(&body)
             .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
+        let signature = body.signature;
         blocking(&server, move |store| {
-            store.set_wrapping_public(vault, device, &body.public)
+            store.set_wrapping_public_signed(vault, device, &body.public, signature.as_deref())
         })
         .await?;
         Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
@@ -757,6 +774,48 @@ async fn wrapping_keys(
         not_session(&member)?;
         let keys: WrappingKeys = blocking(&server, move |store| store.wrapping_keys(vault)).await?;
         Ok::<_, Response>(Json(keys).into_response())
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn chain_ops(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let (ops, owner) = blocking(&server, move |store| store.chain_ops(vault)).await?;
+        Ok::<_, Response>(
+            Json(json!({
+                "ops": ops,
+                "owner_signing_public": owner,
+            }))
+            .into_response(),
+        )
+    };
+    match result.await {
+        Ok(response) => response,
+        Err(response) => response,
+    }
+}
+
+async fn append_chain_op(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let result = async {
+        let (vault, member) = authorize_device(&server, &vault, &headers).await?;
+        not_session(&member)?;
+        let op: ChainOp = serde_json::from_slice(&body)
+            .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
+        blocking(&server, move |store| store.append_chain_op(vault, &op)).await?;
+        Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
     };
     match result.await {
         Ok(response) => response,

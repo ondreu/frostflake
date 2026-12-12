@@ -10,8 +10,64 @@
 //! 7 item 6 records that mismatch; the vector must change only when
 //! the format deliberately changes.
 
-use pkm_sync::{EpochInfo, Epochs, KeyEpoch, VaultKey};
+use pkm_sync::{DeviceId, EpochInfo, Epochs, KeyEpoch, VaultId, VaultKey, WrappedKey};
+use pkm_sync_keys::chain_trust::PinnedTrust;
+use pkm_sync_keys::signing::DeviceSigningKey;
 use pkm_sync_keys::wrapping::{WrappingKey, keyring_from_epochs, wraps_for_new_device};
+
+const VAULT: [u8; 16] = [0xA0; 16];
+const DEVICE: [u8; 16] = [0xD1; 16];
+
+fn signer() -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([0x02; 32])
+}
+fn owner() -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([0x01; 32])
+}
+
+/// A pinned trust admitting the one test device, from a genesis op.
+fn trust(wrapping_public: &str) -> PinnedTrust {
+    let genesis = owner().sign_create(
+        &owner().public_hex(),
+        DeviceId::from_bytes(DEVICE),
+        &signer().public_hex(),
+        wrapping_public,
+    );
+    let mut pin = PinnedTrust::new_from_root(owner().public_hex());
+    pin.verify_chain(&[genesis], VaultId::from_bytes(VAULT)).unwrap();
+    pin
+}
+
+/// Wraps `key` for the test device and signs the publication, as the
+/// server would serve it.
+fn signed_info(
+    epoch: KeyEpoch,
+    parent: Option<KeyEpoch>,
+    sealed: String,
+    device_id: DeviceId,
+) -> EpochInfo {
+    let wraps = vec![WrappedKey {
+        device: device_id,
+        sealed: sealed.clone(),
+    }];
+    let digest = pkm_sync::chain::wraps_digest_of(&wraps, None);
+    EpochInfo {
+        epoch,
+        parent,
+        wraps,
+        wrapped: Some(sealed),
+        recovery: None,
+        publisher: Some(signer().public_hex()),
+        signature: Some(signer().sign_epoch_publication(
+            VaultId::from_bytes(VAULT),
+            epoch,
+            parent,
+            &digest,
+            &signer().public_hex(),
+        )),
+        wraps_digest: Some(digest),
+    }
+}
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -133,25 +189,26 @@ fn epoch_numbers_increase_along_a_canonical_chain() {
     assert!(device.unwrap(&w1, e2).is_err());
     assert!(device.unwrap(&w2, e1).is_err());
 
+    let did = DeviceId::from_bytes(DEVICE);
     let epochs = Epochs {
         epochs: vec![
-            EpochInfo {
-                epoch: e1,
-                parent: None,
-                wrapped: Some(w1),
-                recovery: None,
-            },
-            EpochInfo {
-                epoch: e2,
-                parent: Some(e1),
-                wrapped: Some(w2.clone()),
-                recovery: None,
-            },
+            signed_info(e1, None, w1.clone(), did),
+            signed_info(e2, Some(e1), w2.clone(), did),
         ],
         recovery_public: None,
+        owner_signing_public: None,
         rotation_due: false,
     };
-    let ring = keyring_from_epochs(&device, initial, &epochs).unwrap();
+    let pin = trust(&device.public_hex());
+    let ring = keyring_from_epochs(
+        &device,
+        initial,
+        &epochs,
+        &pin,
+        VaultId::from_bytes(VAULT),
+        did,
+    )
+    .unwrap();
     assert_eq!(ring.current_epoch(), e2);
     assert_eq!(ring.get(e1).unwrap().as_bytes(), &k1);
     assert_eq!(ring.get(e2).unwrap().as_bytes(), &k2);
@@ -162,34 +219,26 @@ fn epoch_numbers_increase_along_a_canonical_chain() {
     // to chain-walking is a deliberate, reviewed change.
     let reversed = Epochs {
         epochs: vec![
-            EpochInfo {
-                epoch: e2,
-                parent: Some(e1),
-                wrapped: Some(w2),
-                recovery: None,
-            },
-            EpochInfo {
-                epoch: e1,
-                parent: None,
-                wrapped: Some(
-                    device
-                        .wrap_with_ephemeral_for_test(
-                            &device.public_hex(),
-                            e1,
-                            &k1,
-                            EPHEMERAL_SECRET,
-                            NONCE,
-                        )
-                        .unwrap(),
-                ),
-                recovery: None,
-            },
+            signed_info(e2, Some(e1), w2, did),
+            signed_info(e1, None, w1, did),
         ],
         recovery_public: None,
+        owner_signing_public: None,
         rotation_due: false,
     };
-    let ring = keyring_from_epochs(&device, VaultKey::from_bytes([0xEE; 32]), &reversed).unwrap();
-    assert_eq!(ring.current_epoch(), e1);
+    let ring = keyring_from_epochs(
+        &device,
+        VaultKey::from_bytes([0xEE; 32]),
+        &reversed,
+        &pin,
+        VaultId::from_bytes(VAULT),
+        did,
+    )
+    .unwrap();
+    // The chain walk follows parent links (lowest child wins), so
+    // presentation order no longer decides the current epoch: the
+    // signed chain head is e2 either way (docs 4.9).
+    assert_eq!(ring.current_epoch(), e2);
 }
 
 #[test]
@@ -210,10 +259,15 @@ fn wraps_for_a_new_device_cover_every_canonical_epoch() {
         epochs: vec![EpochInfo {
             epoch: e1,
             parent: None,
+            wraps: Vec::new(),
             wrapped: Some(w1),
             recovery: None,
+            publisher: None,
+            signature: None,
+            wraps_digest: None,
         }],
         recovery_public: None,
+        owner_signing_public: None,
         rotation_due: false,
     };
     let wraps = wraps_for_new_device(&device, &epochs, &newcomer.public_hex()).unwrap();
@@ -230,8 +284,12 @@ fn wraps_for_a_new_device_cover_every_canonical_epoch() {
             EpochInfo {
                 epoch: KeyEpoch::from_bytes([2; 16]),
                 parent: Some(e1),
+                wraps: Vec::new(),
                 wrapped: None,
                 recovery: None,
+                publisher: None,
+                signature: None,
+                wraps_digest: None,
             },
         ],
         recovery_public: None,

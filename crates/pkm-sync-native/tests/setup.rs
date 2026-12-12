@@ -75,6 +75,52 @@ fn claim(h: &Harness, kit: &RecoveryKit) -> setup::ServerCredentials {
     setup::first_device(&h.base, &h.code, "Desktop", kit).unwrap()
 }
 
+/// Advances a credentials pin with the served chain (docs 4.9).
+fn trust_for(
+    h: &Harness,
+    credentials: &setup::ServerCredentials,
+) -> pkm_sync_native::PinnedTrust {
+    let transport =
+        pkm_sync_native::http_transport(&h.base, credentials.vault_id, &credentials.token, None)
+            .unwrap();
+    let chain = futures_executor::block_on(transport.chain()).unwrap();
+    let base = credentials.trust.clone().unwrap_or_else(|| {
+        pkm_sync_native::PinnedTrust::new_from_root(
+            chain.owner_signing_public.clone().unwrap_or_default(),
+        )
+    });
+    base.advance_chain(&chain.ops).unwrap()
+}
+
+/// Builds a signed publish for `epoch` wrapping `key` to each device.
+fn signed_publish(
+    vault_id: VaultId,
+    publisher: &pkm_sync_native::DeviceSigningKey,
+    epoch: pkm_sync::KeyEpoch,
+    parent: Option<pkm_sync::KeyEpoch>,
+    wraps: Vec<pkm_sync::WrappedKey>,
+    recovery: Option<String>,
+) -> pkm_sync::EpochPublish {
+    let digest = pkm_sync::chain::wraps_digest_of(&wraps, recovery.as_deref());
+    let publisher_hex = publisher.public_hex();
+    pkm_sync::EpochPublish {
+        epoch,
+        parent,
+        wraps,
+        recovery,
+        vault: vault_id,
+        wraps_digest: digest.clone(),
+        signature: publisher.sign_epoch_publication(
+            vault_id,
+            epoch,
+            parent,
+            &digest,
+            &publisher_hex,
+        ),
+        publisher: publisher_hex,
+    }
+}
+
 fn add_device(
     h: &Harness,
     vault: VaultId,
@@ -83,7 +129,36 @@ fn add_device(
     name: &str,
     link: bool,
 ) -> setup::ServerCredentials {
-    let (host, offer) = setup::open_pairing(&h.base, vault, token, key, None).unwrap();
+    add_device_as(h, vault, token, key, name, link, None)
+}
+
+fn add_device_as(
+    h: &Harness,
+    vault: VaultId,
+    token: &str,
+    key: &pkm_sync::envelope::VaultKey,
+    name: &str,
+    link: bool,
+    member: Option<&setup::ServerCredentials>,
+) -> setup::ServerCredentials {
+    let (host, offer) = match member {
+        Some(member) => {
+            let trust = trust_for(h, member);
+            setup::open_pairing_chained(
+                &h.base,
+                vault,
+                token,
+                key,
+                None,
+                member.signing_key.clone(),
+                trust,
+                member.device_id.unwrap(),
+                None,
+            )
+            .unwrap()
+        }
+        None => setup::open_pairing(&h.base, vault, token, key, None).unwrap(),
+    };
     let address = if link {
         offer.join_url.clone()
     } else {
@@ -123,11 +198,11 @@ async fn first_device_values_and_join_by_link_and_address() {
     assert_eq!(first.token.len(), 64);
     assert_eq!(first.key.as_bytes(), &kit.server_content_key(""));
 
-    let second = add_device(&h, first.vault_id, &first.token, &first.key, "Laptop", true);
+    let second = add_device_as(&h, first.vault_id, &first.token, &first.key, "Laptop", true, Some(&first));
     assert_eq!(second.vault_id, first.vault_id);
     assert_eq!(second.key.as_bytes(), first.key.as_bytes());
 
-    let third = add_device(&h, first.vault_id, &first.token, &first.key, "Phone", false);
+    let third = add_device_as(&h, first.vault_id, &first.token, &first.key, "Phone", false, Some(&first));
     assert_eq!(third.vault_id, first.vault_id);
 
     let devices = setup::devices(&h.base, first.vault_id, &first.token).unwrap();
@@ -139,8 +214,18 @@ async fn a_wrong_code_fails_and_consumes_the_slot() {
     let h = Harness::new(Duration::from_secs(300)).await;
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
-    let (host, offer) =
-        setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key, None).unwrap();
+    let (host, offer) = setup::open_pairing_chained(
+        &h.base,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        None,
+        first.signing_key.clone(),
+        trust_for(&h, &first),
+        first.device_id.unwrap(),
+        None,
+    )
+    .unwrap();
     let wrong = if offer.code == "000000" {
         "111111"
     } else {
@@ -159,7 +244,17 @@ async fn a_wrong_code_fails_and_consumes_the_slot() {
     ));
     assert!(matches!(joiner.join().unwrap(), Err(SetupError::WrongCode)));
     host.cancel();
-    let again = setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key, None);
+    let again = setup::open_pairing_chained(
+        &h.base,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        None,
+        first.signing_key.clone(),
+        trust_for(&h, &first),
+        first.device_id.unwrap(),
+        None,
+    );
     assert!(again.is_ok(), "second open: {:?}", again.err());
 }
 
@@ -168,8 +263,18 @@ async fn an_expired_slot_refuses_a_joiner() {
     let h = Harness::new(Duration::from_secs(1)).await;
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
-    let (host, offer) =
-        setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key, None).unwrap();
+    let (host, offer) = setup::open_pairing_chained(
+        &h.base,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        None,
+        first.signing_key.clone(),
+        trust_for(&h, &first),
+        first.device_id.unwrap(),
+        None,
+    )
+    .unwrap();
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     assert!(matches!(
         setup::join(&offer.join_url, &offer.code, "Laptop"),
@@ -186,7 +291,7 @@ async fn a_revoked_device_sync_stops_with_the_plain_error() {
     let h = Harness::new(Duration::from_secs(300)).await;
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
-    let second = add_device(&h, first.vault_id, &first.token, &first.key, "Laptop", true);
+    let second = add_device_as(&h, first.vault_id, &first.token, &first.key, "Laptop", true, Some(&first));
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("Note.md"), "synthetic\n").unwrap();
     let vault = pkm_vault_fs::Vault::open(root.path()).unwrap();
@@ -203,6 +308,7 @@ async fn a_revoked_device_sync_stops_with_the_plain_error() {
         state,
         ca_pem: None,
         max_file_bytes: None,
+        device_id: None,
     };
     let service = SyncService::start_with(
         replica,
@@ -249,7 +355,7 @@ async fn a_revoked_device_is_gone_from_the_list_and_its_token_fails() {
     let h = Harness::new(Duration::from_secs(300)).await;
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
-    let second = add_device(&h, first.vault_id, &first.token, &first.key, "Laptop", true);
+    let second = add_device_as(&h, first.vault_id, &first.token, &first.key, "Laptop", true, Some(&first));
     let device: DeviceId = setup::devices(&h.base, first.vault_id, &first.token)
         .unwrap()
         .into_iter()
@@ -276,13 +382,19 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
     let h = Harness::new(Duration::from_secs(300)).await;
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
-    let second = add_device(&h, first.vault_id, &first.token, &first.key, "Phone", true);
+    let second = add_device_as(&h, first.vault_id, &first.token, &first.key, "Phone", true, Some(&first));
     let store = h.server.store();
+    let registration = first.signing_key.sign_wrapping_registration(
+        first.vault_id,
+        first.device_id.unwrap(),
+        &first.wrapping_key.public_hex(),
+    );
     store
-        .set_wrapping_public(
+        .set_wrapping_public_signed(
             first.vault_id,
             first.device_id.unwrap(),
             &first.wrapping_key.public_hex(),
+            Some(&registration),
         )
         .unwrap();
     let devices = store.devices(first.vault_id).unwrap();
@@ -335,20 +447,30 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
         .publish_epoch(
             first.vault_id,
             first.device_id.unwrap(),
-            &EpochPublish {
+            &signed_publish(
+                first.vault_id,
+                &first.signing_key,
                 epoch,
-                parent: None,
+                None,
                 wraps,
                 recovery,
-            },
+            ),
         )
         .unwrap();
 
     let transport =
         pkm_sync_native::http_transport(&h.base, first.vault_id, &second.token, None).unwrap();
     let epochs = futures_executor::block_on(transport.epochs()).unwrap();
-    let ring: KeyRing =
-        keyring_from_epochs(&second.wrapping_key, second.key.clone(), &epochs).unwrap();
+    let trust = trust_for(&h, &second);
+    let ring: KeyRing = keyring_from_epochs(
+        &second.wrapping_key,
+        second.key.clone(),
+        &epochs,
+        &trust,
+        first.vault_id,
+        second.device_id.unwrap(),
+    )
+    .unwrap();
     assert_eq!(ring.current_epoch(), epoch);
     assert_eq!(ring.key(epoch).unwrap().as_bytes(), epoch_key.as_bytes());
 
@@ -400,16 +522,26 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
         .publish_epoch(
             first.vault_id,
             first.device_id.unwrap(),
-            &EpochPublish {
-                epoch: bad_epoch,
-                parent: Some(epoch),
-                wraps: bad_wraps,
-                recovery: Some("AAAA".into()),
-            },
+            &signed_publish(
+                first.vault_id,
+                &first.signing_key,
+                bad_epoch,
+                Some(epoch),
+                bad_wraps,
+                Some("AAAA".into()),
+            ),
         )
         .unwrap();
     let epochs = futures_executor::block_on(transport.epochs()).unwrap();
-    assert!(keyring_from_epochs(&second.wrapping_key, second.key.clone(), &epochs).is_err());
+    assert!(keyring_from_epochs(
+        &second.wrapping_key,
+        second.key.clone(),
+        &epochs,
+        &trust,
+        first.vault_id,
+        second.device_id.unwrap(),
+    )
+    .is_err());
 }
 
 /// Rotates the vault key once from `credentials`, which registers its
@@ -422,12 +554,23 @@ fn rotate_once(
     let transport =
         pkm_sync_native::http_transport(&h.base, credentials.vault_id, &credentials.token, None)
             .unwrap();
-    futures_executor::block_on(transport.register_wrapping(&credentials.wrapping_key.public_hex()))
-        .unwrap();
+    let signature = credentials.signing_key.sign_wrapping_registration(
+        credentials.vault_id,
+        credentials.device_id.unwrap(),
+        &credentials.wrapping_key.public_hex(),
+    );
+    futures_executor::block_on(
+        transport.register_wrapping_signed(&credentials.wrapping_key.public_hex(), &signature),
+    )
+    .unwrap();
+    let trust = trust_for(h, credentials);
     let report = futures_executor::block_on(pkm_sync_native::rotation::rotate_fresh(
         &transport,
         credentials.vault_id,
+        credentials.device_id.unwrap(),
         &credentials.wrapping_key,
+        &credentials.signing_key,
+        &trust,
         credentials.key.clone(),
         state,
         None,
@@ -449,8 +592,18 @@ async fn a_web_session_approved_after_a_rotation_gets_a_lease_and_every_epoch_ke
 
     // Without a wrapping key the member cannot hand the new epoch on, so the
     // approval stops instead of creating a device that cannot read.
-    let (host, offer) =
-        setup::open_pairing(&h.base, first.vault_id, &first.token, &first.key, None).unwrap();
+    let (host, offer) = setup::open_pairing_chained(
+        &h.base,
+        first.vault_id,
+        &first.token,
+        &first.key,
+        None,
+        first.signing_key.clone(),
+        trust_for(&h, &first),
+        first.device_id.unwrap(),
+        None,
+    )
+    .unwrap();
     let code = offer.code.clone();
     let address = offer.join_url.clone();
     let joiner = thread::spawn(move || setup::join_session(&address, &code, "Browser"));
@@ -478,12 +631,16 @@ async fn a_web_session_approved_after_a_rotation_gets_a_lease_and_every_epoch_ke
     assert!(joiner.join().unwrap().is_err());
     host.cancel();
 
-    let (host, offer) = setup::open_pairing(
+    let (host, offer) = setup::open_pairing_chained(
         &h.base,
         first.vault_id,
         &first.token,
         &first.key,
         Some(first.wrapping_key.clone()),
+        first.signing_key.clone(),
+        trust_for(&h, &first),
+        first.device_id.unwrap(),
+        None,
     )
     .unwrap();
     let code = offer.code.clone();
@@ -524,10 +681,14 @@ async fn a_web_session_approved_after_a_rotation_gets_a_lease_and_every_epoch_ke
         pkm_sync_native::http_transport(&h.base, session.vault_id, &session.token, None).unwrap();
     let epochs =
         tokio::task::block_in_place(|| futures_executor::block_on(transport.epochs())).unwrap();
+    let session_trust = trust_for(&h, &session);
     let ring = pkm_sync_native::wrapping::keyring_from_epochs(
         &session.wrapping_key,
         session.key.clone(),
         &epochs,
+        &session_trust,
+        session.vault_id,
+        session.device_id.unwrap(),
     )
     .unwrap();
     assert_eq!(ring.current_epoch(), epoch);
@@ -536,10 +697,14 @@ async fn a_web_session_approved_after_a_rotation_gets_a_lease_and_every_epoch_ke
     let member_epochs =
         tokio::task::block_in_place(|| futures_executor::block_on(member_transport.epochs()))
             .unwrap();
+    let member_trust = trust_for(&h, &first);
     let member_ring = pkm_sync_native::wrapping::keyring_from_epochs(
         &first.wrapping_key,
         first.key.clone(),
         &member_epochs,
+        &member_trust,
+        first.vault_id,
+        first.device_id.unwrap(),
     )
     .unwrap();
     assert_eq!(ring.current().as_bytes(), member_ring.current().as_bytes());
@@ -554,12 +719,16 @@ async fn a_host_dropped_right_after_approval_still_lets_the_joiner_finish() {
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
     for round in 0..3 {
-        let (host, offer) = setup::open_pairing(
+        let (host, offer) = setup::open_pairing_chained(
             &h.base,
             first.vault_id,
             &first.token,
             &first.key,
             Some(first.wrapping_key.clone()),
+            first.signing_key.clone(),
+            trust_for(&h, &first),
+            first.device_id.unwrap(),
+            None,
         )
         .unwrap();
         let code = offer.code.clone();

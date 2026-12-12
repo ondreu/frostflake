@@ -150,6 +150,14 @@ pub struct EpochPublish {
     /// server stores it opaquely; a kit holder can open every canonical epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<String>,
+    /// The vault this publication belongs to (signed payload binding).
+    pub vault: VaultId,
+    /// Canonical digest of the full wrap list (see `chain::wraps_digest_of`).
+    pub wraps_digest: String,
+    /// Base64 Ed25519 signature over the publication payload.
+    pub signature: String,
+    /// The publisher's signing public key, 64 hex digits.
+    pub publisher: String,
 }
 
 /// The outcome of a candidate publish.
@@ -170,11 +178,26 @@ pub enum EpochPublishResult {
 pub struct EpochInfo {
     pub epoch: KeyEpoch,
     pub parent: Option<KeyEpoch>,
+    /// Every device wrap for this epoch. Wraps are sealed to their
+    /// recipients, so a client only opens its own; serving the full
+    /// list lets clients check the publication digest (docs 4.9).
+    #[serde(default)]
+    pub wraps: Vec<WrappedKey>,
+    /// This device's own wrap, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped: Option<String>,
     /// The epoch key sealed to the recovery kit, when the vault has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<String>,
+    /// The publisher's signing public key, when the epoch was signed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    /// Base64 signature over the publication payload, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    /// Canonical wraps digest, when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wraps_digest: Option<String>,
 }
 
 /// One active device's X25519 wrapping public key, as the rotation job sees
@@ -184,6 +207,9 @@ pub struct DeviceWrapping {
     pub device: DeviceId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public: Option<String>,
+    /// The device's Ed25519 signing public key, when registered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing: Option<String>,
 }
 
 /// `GET /v1/vaults/{vault}/devices/wrapping-keys`.
@@ -199,6 +225,10 @@ pub struct Epochs {
     /// The vault's recovery-kit public key, if it was created with one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_public: Option<String>,
+    /// The vault owner (root) signing public key, when the vault has a
+    /// key chain. Clients cross-check it against their pinned root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_signing_public: Option<String>,
     /// A device that has ended (removed, or a web session past its lease)
     /// still holds the current epoch key, so a remaining device should
     /// rotate the vault key.

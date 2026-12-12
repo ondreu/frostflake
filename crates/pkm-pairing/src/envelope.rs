@@ -25,6 +25,10 @@ pub struct PairingSecrets {
     /// Present when the member approved a web session (web server mode).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionGrant>,
+    /// The vault owner (root) signing public key, so the joiner can pin
+    /// the key-chain genesis out-of-band (docs/crypto.md 4.9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_signing_public: Option<String>,
 }
 
 /// What a web session learns about itself at approval. The lease is the

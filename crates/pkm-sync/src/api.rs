@@ -4,10 +4,18 @@
 //! mapping here; each supplies only an [`Http`] that sends one request.
 
 use crate::{
-    BlobId, Changes, EpochPublish, EpochPublishResult, Epochs, GcReport, Heads, KeyEpoch, Push,
-    PushResult, VaultId, VersionId, WrappingKeys,
+    BlobId, ChainOp, Changes, EpochPublish, EpochPublishResult, Epochs, GcReport, Heads,
+    KeyEpoch, Push, PushResult, VaultId, VersionId, WrappingKeys,
     engine::{SyncError, Transport},
 };
+
+/// `GET /v1/vaults/{vault}/chain` answer.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct ChainResponse {
+    pub ops: Vec<ChainOp>,
+    #[serde(default)]
+    pub owner_signing_public: Option<String>,
+}
 
 /// Responses larger than this are refused (blobs are at most a few MiB).
 pub const MAX_RESPONSE_BYTES: usize = 8 << 20;
@@ -118,11 +126,19 @@ impl<H: Http> ApiTransport<H> {
         )
     }
 
-    /// Registers this device's X25519 wrapping public key. Repeating it is
-    /// idempotent.
-    pub async fn register_wrapping(&self, public_hex: &str) -> Result<(), SyncError> {
-        let body =
-            serde_json::to_vec(&serde_json::json!({ "public": public_hex })).map_err(failed)?;
+    /// Registers this device's X25519 wrapping public key, signed by
+    /// the device's signing key (docs 4.9). Repeating it is idempotent.
+    /// `signature_b64` is empty for chain-less vaults.
+    pub async fn register_wrapping_signed(
+        &self,
+        public_hex: &str,
+        signature_b64: &str,
+    ) -> Result<(), SyncError> {
+        let mut value = serde_json::json!({ "public": public_hex });
+        if !signature_b64.is_empty() {
+            value["signature"] = signature_b64.into();
+        }
+        let body = serde_json::to_vec(&value).map_err(failed)?;
         self.call(
             "PUT",
             "/devices/self/wrapping-key",
@@ -131,6 +147,21 @@ impl<H: Http> ApiTransport<H> {
         )
         .await
         .map(|_| ())
+    }
+
+    /// Legacy registration without a signature (chain-less vaults).
+    pub async fn register_wrapping(&self, public_hex: &str) -> Result<(), SyncError> {
+        self.register_wrapping_signed(public_hex, "").await
+    }
+
+    /// The vault's stored key-chain ops and owner public key.
+    pub async fn chain(&self) -> Result<ChainResponse, SyncError> {
+        json(&self.get("/chain").await?)
+    }
+
+    /// Appends one signed chain op (membership change, docs 4.9).
+    pub async fn append_chain(&self, op: &ChainOp) -> Result<(), SyncError> {
+        self.post("/chain", op).await.map(|_| ())
     }
 
     /// Waits up to `seconds` (the server caps it at 25) for versions after

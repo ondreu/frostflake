@@ -55,6 +55,10 @@ fn publish(
                 parent: None,
                 wraps,
                 recovery: None,
+                vault: world.vault,
+                wraps_digest: String::new(),
+                signature: String::new(),
+                publisher: String::new(),
             },
         )
         .unwrap()
@@ -100,6 +104,10 @@ fn publish_settles_on_the_lowest_epoch_and_resumes_after_reopen() {
                 parent: None,
                 wraps: both,
                 recovery: None,
+                vault,
+                wraps_digest: String::new(),
+                signature: String::new(),
+                publisher: String::new(),
             },
         )
         .unwrap();
@@ -506,6 +514,10 @@ fn the_publish_interval_reads_the_store_clock() {
         parent: Some(first),
         wraps: wraps(&[a]),
         recovery: None,
+        vault: world.vault,
+        wraps_digest: String::new(),
+        signature: String::new(),
+        publisher: String::new(),
     };
     let refused = world.store.publish_epoch_limited(
         world.vault,

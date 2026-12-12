@@ -72,6 +72,7 @@ struct Options {
     token: String,
     key: VaultKey,
     device: String,
+    device_id: Option<pkm_sync::DeviceId>,
     ca_pem: Option<Vec<u8>>,
     max_file_bytes: Option<u64>,
     watch: Option<Duration>,
@@ -96,6 +97,10 @@ fn options(arguments: &[String]) -> Result<Options, String> {
         token: read_private(Path::new(&take("--token-file")?))?,
         key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
         device: take("--device")?,
+        device_id: match values.remove("--device-id") {
+            Some(text) => Some(text.parse().map_err(|_| "invalid --device-id")?),
+            None => None,
+        },
         ca_pem: pkm_sync_native::ca_pem_from_path(
             values.remove("--ca-file").as_deref().map(Path::new),
         )?,
@@ -130,6 +135,7 @@ struct RotateOptions {
     token: String,
     key: VaultKey,
     ca_pem: Option<Vec<u8>>,
+    device_id: Option<pkm_sync::DeviceId>,
 }
 
 fn rotate_options(arguments: &[String]) -> Result<RotateOptions, String> {
@@ -151,11 +157,33 @@ fn rotate_options(arguments: &[String]) -> Result<RotateOptions, String> {
         ca_pem: pkm_sync_native::ca_pem_from_path(
             values.remove("--ca-file").as_deref().map(Path::new),
         )?,
+        device_id: match values.remove("--device-id") {
+            Some(text) => Some(text.parse().map_err(|_| "invalid --device-id")?),
+            None => None,
+        },
     };
     if let Some(flag) = values.keys().next() {
         return Err(format!("unknown option {flag}"));
     }
     Ok(options)
+}
+
+fn load_trust(
+    transport: &pkm_sync_native::HttpTransport,
+    state: &FileStateStore,
+) -> Option<pkm_sync_native::PinnedTrust> {
+    let stored = state.load_trust().ok().flatten()?;
+    let chain = block_on(transport.chain()).ok()?;
+    if chain.ops.is_empty() {
+        return Some(stored);
+    }
+    match stored.advance_chain(&chain.ops) {
+        Ok(next) => {
+            let _ = state.save_trust(&next);
+            Some(next)
+        }
+        Err(_) => Some(stored),
+    }
 }
 
 fn rotate_main(arguments: &[String]) -> ExitCode {
@@ -192,14 +220,33 @@ fn rotate_main(arguments: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match futures_executor::block_on(pkm_sync_native::rotation::rotate_fresh(
-        &transport,
-        options.vault_id,
-        &wrapping,
-        options.key,
-        &state,
-        None,
-    )) {
+    let signing = match state.signing_key() {
+        Ok(key) => key,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let trust = load_trust(&transport, &state);
+    let result = match (&trust, options.device_id) {
+        (Some(trust), Some(device)) => futures_executor::block_on(
+            pkm_sync_native::rotation::rotate_fresh(
+                &transport,
+                options.vault_id,
+                device,
+                &wrapping,
+                &signing,
+                trust,
+                options.key,
+                &state,
+                None,
+            ),
+        ),
+        _ => Err(pkm_sync::engine::SyncError::Untrusted(
+            "chain_unavailable".into(),
+        )),
+    };
+    match result {
         Ok(report) => {
             println!(
                 "{{\"epoch\":\"{}\",\"rotated\":{},\"skipped\":{},\"done\":{}}}",
@@ -297,8 +344,20 @@ fn add_session_main(arguments: &[String]) -> Result<(), String> {
     }
     let wrapping = state.wrapping_key().map_err(|error| error.to_string())?;
     let transport = http_transport(&server, vault, &token, ca.as_deref())?;
-    block_on(transport.register_wrapping(&wrapping.public_hex()))
-        .map_err(|error| error.to_string())?;
+    let signing = state.signing_key().map_err(|error| error.to_string())?;
+    let device_id: Option<pkm_sync::DeviceId> = values
+        .remove("--device-id")
+        .map(|text| text.parse())
+        .transpose()
+        .map_err(|_| "invalid --device-id")?;
+    let reg = match device_id {
+        Some(device) => {
+            let signature = signing.sign_wrapping_registration(vault, device, &wrapping.public_hex());
+            block_on(transport.register_wrapping_signed(&wrapping.public_hex(), &signature))
+        }
+        None => block_on(transport.register_wrapping(&wrapping.public_hex())),
+    };
+    reg.map_err(|error| error.to_string())?;
     let (host, offer) = pkm_sync_native::setup::open_pairing_with_ca(
         &server,
         vault,
@@ -472,17 +531,35 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Err(error) = block_on(transport.register_wrapping(&wrapping.public_hex())) {
-        // Registration is retried next round; a certificate or connection
-        // error must still reach the sync result where callers expect it.
+    let signing = state.signing_key().ok();
+    let reg = match (&signing, options.device_id) {
+        (Some(signing), Some(device)) => {
+            let signature =
+                signing.sign_wrapping_registration(options.vault_id, device, &wrapping.public_hex());
+            block_on(transport.register_wrapping_signed(&wrapping.public_hex(), &signature))
+        }
+        _ => block_on(transport.register_wrapping(&wrapping.public_hex())),
+    };
+    if let Err(error) = reg {
         eprintln!("pkm-sync-client: wrapping key registration: {error}");
     }
     if let Ok(epochs) = block_on(transport.epochs()) {
-        match pkm_sync_native::wrapping::keyring_from_epochs(
-            &wrapping,
-            options.key.clone(),
-            &epochs,
-        ) {
+        let trust = load_trust(&transport, &state);
+        let result = match (&trust, options.device_id) {
+            (Some(trust), Some(device)) => pkm_sync_native::wrapping::keyring_from_epochs(
+                &wrapping,
+                options.key.clone(),
+                &epochs,
+                trust,
+                options.vault_id,
+                device,
+            ),
+            _ if epochs.epochs.is_empty() => Ok(KeyRing::single(options.key.clone())),
+            _ => Err(pkm_sync::engine::SyncError::Untrusted(
+                "chain_unavailable".into(),
+            )),
+        };
+        match result {
             Ok(next) => keys = next,
             Err(error) => eprintln!("pkm-sync-client: keyring: {error}"),
         }

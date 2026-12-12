@@ -14,6 +14,10 @@ pub struct SyncConfig {
     pub device: String,
     pub token: String,
     pub key: VaultKey,
+    /// This device's server device id (docs 4.9), when known. Hosts that
+    /// claimed or paired with a chain persist it; CLI/MCP settings may
+    /// omit it and stay unchained (epoch 0 only).
+    pub device_id: Option<pkm_sync::DeviceId>,
     /// The replica's private state directory, outside the vault.
     pub state: PathBuf,
     /// Certificate authorities (PEM) that HTTPS trusts instead of the public
@@ -42,6 +46,8 @@ struct File {
     server: String,
     vault_id: String,
     device: String,
+    #[serde(default)]
+    device_id: Option<String>,
     token_file: PathBuf,
     key_file: PathBuf,
     state: PathBuf,
@@ -95,6 +101,13 @@ impl SyncConfig {
             device: file.device,
             token: read_private(&resolve(file.token_file))?,
             key: parse_key(&read_private(&resolve(file.key_file))?)?,
+            device_id: match &file.device_id {
+                Some(text) => Some(
+                    text.parse()
+                        .map_err(|_| format!("{}: invalid device_id", path.display()))?,
+                ),
+                None => None,
+            },
             state: resolve(file.state),
             max_file_bytes: match file.max_file_mb {
                 None => Some(crate::DEFAULT_MAX_FILE_BYTES),

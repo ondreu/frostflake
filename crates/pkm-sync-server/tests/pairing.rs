@@ -283,6 +283,7 @@ fn pair(h: &Harness, vault: &str, member_token: &str) -> (String, String) {
                 vault_id: member_vault,
                 server_content_key: [9u8; 32],
                 device_token: token,
+                                root_signing_public: None,
                 session: None,
             };
             let sealed = pake

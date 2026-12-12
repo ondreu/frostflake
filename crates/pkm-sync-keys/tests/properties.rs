@@ -11,8 +11,31 @@
 
 use std::collections::BTreeSet;
 
-use pkm_sync::{EpochInfo, Epochs, KeyEpoch, VaultKey};
+use pkm_sync::{DeviceId, EpochInfo, Epochs, KeyEpoch, VaultId, VaultKey, WrappedKey};
+use pkm_sync_keys::chain_trust::PinnedTrust;
+use pkm_sync_keys::signing::DeviceSigningKey;
 use pkm_sync_keys::wrapping::{WrappingKey, keyring_from_epochs};
+
+const VAULT: [u8; 16] = [0xA0; 16];
+const DEVICE: [u8; 16] = [0xD1; 16];
+
+fn signer() -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([0x02; 32])
+}
+fn owner() -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([0x01; 32])
+}
+fn pin_for(wrapping_public: &str) -> PinnedTrust {
+    let genesis = owner().sign_create(
+        &owner().public_hex(),
+        DeviceId::from_bytes(DEVICE),
+        &signer().public_hex(),
+        wrapping_public,
+    );
+    let mut pin = PinnedTrust::new_from_root(owner().public_hex());
+    pin.verify_chain(&[genesis], VaultId::from_bytes(VAULT)).unwrap();
+    pin
+}
 use proptest::prelude::*;
 
 fn epoch_of(n: u8) -> KeyEpoch {
@@ -49,19 +72,52 @@ proptest! {
                     [0x33u8.wrapping_add(i); 24],
                 )
                 .unwrap();
-            infos.push(EpochInfo { epoch, parent, wrapped: Some(sealed), recovery: None });
+            let did = DeviceId::from_bytes(DEVICE);
+            let wraps = vec![WrappedKey { device: did, sealed: sealed.clone() }];
+            let digest = pkm_sync::chain::wraps_digest_of(&wraps, None);
+            infos.push(EpochInfo {
+                epoch,
+                parent,
+                wraps,
+                wrapped: Some(sealed),
+                recovery: None,
+                publisher: Some(signer().public_hex()),
+                signature: Some(signer().sign_epoch_publication(
+                    VaultId::from_bytes(VAULT),
+                    epoch,
+                    parent,
+                    &digest,
+                    &signer().public_hex(),
+                )),
+                wraps_digest: Some(digest),
+            });
             parent = Some(epoch);
         }
         if reverse {
             infos.reverse();
         }
-        let epochs = Epochs { epochs: infos.clone(), recovery_public: None, rotation_due: false };
-        let ring = keyring_from_epochs(&device, VaultKey::from_bytes([0xEE; 32]), &epochs).unwrap();
+        let epochs = Epochs {
+            epochs: infos.clone(),
+            recovery_public: None,
+            owner_signing_public: None,
+            rotation_due: false,
+        };
+        let pin = pin_for(&device.public_hex());
+        let ring = keyring_from_epochs(
+            &device,
+            VaultKey::from_bytes([0xEE; 32]),
+            &epochs,
+            &pin,
+            VaultId::from_bytes(VAULT),
+            DeviceId::from_bytes(DEVICE),
+        )
+        .unwrap();
         for i in 1..=steps {
             assert_eq!(ring.get(epoch_of(i)).unwrap().as_bytes(), &key_of(i), "epoch {i}");
         }
-        // Current = last wrapped entry in list order.
-        let expected_current = infos.last().unwrap().epoch;
+        // Current = the signed chain head (presentation order no
+        // longer decides it, docs 4.9): the last epoch built.
+        let expected_current = epoch_of(steps);
         assert_eq!(ring.current_epoch(), expected_current);
         // Chain walk: parents strictly decrease in chain index and
         // never repeat, whatever the presentation order was.

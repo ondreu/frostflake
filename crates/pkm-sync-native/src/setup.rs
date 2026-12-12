@@ -113,6 +113,13 @@ pub struct ServerCredentials {
     pub wrapping_key: WrappingKey,
     /// The lease and bootstrap when this joined as a web session.
     pub session: Option<pkm_sync_setup::SessionGrant>,
+    /// This device's Ed25519 signing key (docs 4.9). The caller saves
+    /// it beside the wrapping key; it is never sent anywhere.
+    pub signing_key: crate::DeviceSigningKey,
+    /// The vault owner signing public key pinned at claim/pairing.
+    pub root_signing_public: Option<String>,
+    /// The pinned trust to persist after setup, when chained.
+    pub trust: Option<crate::PinnedTrust>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,6 +284,7 @@ fn credentials(
     server: String,
     credentials: CoreCredentials,
     wrapping_key: WrappingKey,
+    signing_key: crate::DeviceSigningKey,
 ) -> ServerCredentials {
     ServerCredentials {
         server,
@@ -286,6 +294,9 @@ fn credentials(
         token: credentials.token,
         wrapping_key,
         session: credentials.session,
+        signing_key,
+        root_signing_public: credentials.root_signing_public.clone(),
+        trust: None,
     }
 }
 
@@ -295,13 +306,7 @@ pub fn first_device(
     device_name: &str,
     kit: &RecoveryKit,
 ) -> Result<ServerCredentials, SetupError> {
-    first_device_with_key(
-        server,
-        setup_code,
-        device_name,
-        kit.server_content_key(""),
-        Some(kit.recovery_public("")),
-    )
+    first_device_with_ca(server, setup_code, device_name, kit, None)
 }
 
 /// Like [`first_device`], trusting an additional private CA.
@@ -312,12 +317,30 @@ pub fn first_device_with_ca(
     kit: &RecoveryKit,
     ca_pem: Option<&[u8]>,
 ) -> Result<ServerCredentials, SetupError> {
-    first_device_with_key_ca(
+    let signing_key = crate::DeviceSigningKey::generate().map_err(|_| SetupError::Failed)?;
+    let owner = crate::DeviceSigningKey::from_bytes(kit.owner_signing_secret(""));
+    let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
+    let device_id = DeviceId::from_bytes({
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|_| SetupError::Failed)?;
+        bytes
+    });
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        device_id,
+        &signing_key.public_hex(),
+        &wrapping_key.public_hex(),
+    );
+    first_device_chained(
         server,
         setup_code,
         device_name,
         kit.server_content_key(""),
         Some(kit.recovery_public("")),
+        genesis,
+        wrapping_key,
+        signing_key,
+        device_id,
         ca_pem,
     )
 }
@@ -335,6 +358,42 @@ pub fn first_device_with_key(
     first_device_with_key_ca(server, setup_code, device_name, key, recovery_public, None)
 }
 
+/// Claims with a caller-built genesis op (docs 4.9).
+pub fn first_device_chained(
+    server: &str,
+    setup_code: &str,
+    device_name: &str,
+    key: [u8; 32],
+    recovery_public: Option<String>,
+    genesis: pkm_sync::ChainOp,
+    wrapping_key: WrappingKey,
+    signing_key: crate::DeviceSigningKey,
+    device_id: DeviceId,
+    ca_pem: Option<&[u8]>,
+) -> Result<ServerCredentials, SetupError> {
+    let client = Client::new_with_ca(server, ca_pem)?;
+    let state = SetupState::claim_chained(server, setup_code, device_name, key, recovery_public, genesis.clone())
+        .map_err(core_error)?;
+    match drive(state, &client)? {
+        SetupResult::Claimed(found) => {
+            let mut out = credentials(client.base, found, wrapping_key, signing_key);
+            out.device_id = Some(device_id);
+            let gid = genesis.id();
+            let bytes = pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
+            let mut trust = crate::PinnedTrust::new(
+                genesis.signer.clone(),
+                bytes,
+            );
+            if let Ok(members) = trust.verify_chain(&[genesis], out.vault_id) {
+                trust.members = members;
+            }
+            out.trust = Some(trust);
+            Ok(out)
+        }
+        _ => Err(SetupError::Protocol),
+    }
+}
+
 /// Like [`first_device_with_key`], trusting an additional private CA.
 pub fn first_device_with_key_ca(
     server: &str,
@@ -346,10 +405,11 @@ pub fn first_device_with_key_ca(
 ) -> Result<ServerCredentials, SetupError> {
     let client = Client::new_with_ca(server, ca_pem)?;
     let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
+    let signing_key = crate::DeviceSigningKey::generate().map_err(|_| SetupError::Failed)?;
     let state = SetupState::claim(server, setup_code, device_name, key, recovery_public)
         .map_err(core_error)?;
     match drive(state, &client)? {
-        SetupResult::Claimed(found) => Ok(credentials(client.base, found, wrapping_key)),
+        SetupResult::Claimed(found) => Ok(credentials(client.base, found, wrapping_key, signing_key)),
         _ => Err(SetupError::Protocol),
     }
 }
@@ -371,13 +431,31 @@ pub fn open_pairing(
     open_pairing_with_ca(server, vault, token, key, wrapping, None)
 }
 
-/// Like [`open_pairing`], trusting an additional private CA.
-pub fn open_pairing_with_ca(
+/// Opens a pairing slot as a chained member (docs 4.9): the host signs
+/// the joiner's `Add` op and seals the pinned root public key.
+pub fn open_pairing_chained(
     server: &str,
     vault: VaultId,
     token: &str,
     key: &VaultKey,
     wrapping: Option<WrappingKey>,
+    signing: crate::DeviceSigningKey,
+    trust: crate::PinnedTrust,
+    device: DeviceId,
+    ca_pem: Option<&[u8]>,
+) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
+    open_pairing_full(server, vault, token, key, wrapping, Some(signing), Some(trust), Some(device), ca_pem)
+}
+
+fn open_pairing_full(
+    server: &str,
+    vault: VaultId,
+    token: &str,
+    key: &VaultKey,
+    wrapping: Option<WrappingKey>,
+    signing: Option<crate::DeviceSigningKey>,
+    trust: Option<crate::PinnedTrust>,
+    device: Option<DeviceId>,
     ca_pem: Option<&[u8]>,
 ) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
     let client = Client::new_with_ca(server, ca_pem)?;
@@ -402,12 +480,27 @@ pub fn open_pairing_with_ca(
                 token.to_owned(),
                 vault,
                 wrapping,
+                signing,
+                trust,
+                device,
             );
             Ok((host, offer))
         }
         Next::Failed(error) => Err(core_error(error)),
         _ => Err(SetupError::Protocol),
     }
+}
+
+/// Like [`open_pairing`], trusting an additional private CA.
+pub fn open_pairing_with_ca(
+    server: &str,
+    vault: VaultId,
+    token: &str,
+    key: &VaultKey,
+    wrapping: Option<WrappingKey>,
+    ca_pem: Option<&[u8]>,
+) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
+    open_pairing_full(server, vault, token, key, wrapping, None, None, None, ca_pem)
 }
 
 /// The member side of one pairing window.
@@ -431,6 +524,9 @@ struct HostShared {
     token: String,
     vault: VaultId,
     wrapping: Option<WrappingKey>,
+    signing: Option<crate::DeviceSigningKey>,
+    trust: Option<crate::PinnedTrust>,
+    device: Option<DeviceId>,
     status: Mutex<MemberStatus>,
     offer: Option<PairingOffer>,
     answer: Mutex<Option<(bool, SessionApproval)>>,
@@ -446,6 +542,9 @@ impl PairingHost {
         token: String,
         vault: VaultId,
         wrapping: Option<WrappingKey>,
+        signing: Option<crate::DeviceSigningKey>,
+        trust: Option<crate::PinnedTrust>,
+        device: Option<DeviceId>,
     ) -> Arc<Self> {
         let status = state.status().unwrap_or(MemberStatus::Ended);
         let shared = Arc::new(HostShared {
@@ -453,6 +552,9 @@ impl PairingHost {
             token,
             vault,
             wrapping,
+            signing,
+            trust,
+            device,
             status: Mutex::new(status),
             offer: Some(offer),
             answer: Mutex::new(None),
@@ -600,14 +702,18 @@ fn run_member_with(shared: Arc<HostShared>, state: &mut SetupState, client: &Cli
                 fingerprint,
                 session,
                 public,
+                signing: joiner_signing,
+                joiner_device,
             } => {
                 set_status(
                     &shared,
                     MemberStatus::Approve {
-                        name,
+                        name: name.clone(),
                         fingerprint,
                         session,
                         public: public.clone(),
+                        signing: joiner_signing.clone(),
+                        joiner_device,
                     },
                 );
                 let (approved, grant) = match answer(&shared) {
@@ -638,6 +744,24 @@ fn run_member_with(shared: Arc<HostShared>, state: &mut SetupState, client: &Cli
                         options.lease_seconds = grant.lease_seconds;
                         options.read_only = grant.read_only;
                         options.bootstrap = grant.bootstrap;
+                    }
+                    // Chained member: sign the joiner's Add op and seal
+                    // the pinned root for it (docs 4.9).
+                    if !session {
+                        if let (Some(signing), Some(trust), Some(joiner_signing), Some(joiner_device)) =
+                            (&shared.signing, &shared.trust, &joiner_signing, joiner_device)
+                        {
+                            let parents: Vec<String> = trust.op_ids.clone();
+                            options.chain_add = Some(signing.sign_add(
+                                parents,
+                                joiner_device,
+                                joiner_signing,
+                                &public,
+                            ));
+                            options.root_signing_public = Some(trust.root_public.clone());
+                        }
+                    } else if let Some(trust) = &shared.trust {
+                        options.root_signing_public = Some(trust.root_public.clone());
                     }
                 }
                 if state.approve_with(approved, options).is_err() {
@@ -771,10 +895,11 @@ pub fn join_session_with_ca(
     let (base, _) = split_address(input)?;
     let client = Client::new_with_ca(&base, ca_pem)?;
     let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
+    let signing_key = crate::DeviceSigningKey::generate().map_err(|_| SetupError::Failed)?;
     let state = SetupState::join_session(input, code, device_name, wrapping_key.public_hex())
         .map_err(core_error)?;
     match drive(state, &client)? {
-        SetupResult::Joined(found) => Ok(credentials(client.base, found, wrapping_key)),
+        SetupResult::Joined(found) => Ok(credentials(client.base, found, wrapping_key, signing_key)),
         _ => Err(SetupError::Protocol),
     }
 }
@@ -796,10 +921,40 @@ pub fn join_with_ca(
     let (base, _) = split_address(input)?;
     let client = Client::new_with_ca(&base, ca_pem)?;
     let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
-    let state = SetupState::join_with_public(input, code, device_name, wrapping_key.public_hex())
-        .map_err(core_error)?;
+    let signing_key = crate::DeviceSigningKey::generate().map_err(|_| SetupError::Failed)?;
+    let device_id = DeviceId::from_bytes({
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|_| SetupError::Failed)?;
+        bytes
+    });
+    let state = SetupState::join_chained(
+        input,
+        code,
+        device_name,
+        wrapping_key.public_hex(),
+        signing_key.public_hex(),
+        device_id,
+    )
+    .map_err(core_error)?;
     match drive(state, &client)? {
-        SetupResult::Joined(found) => Ok(credentials(client.base, found, wrapping_key)),
+        SetupResult::Joined(found) => {
+            // Seed trust from the envelope root; the chain fetch on
+            // first sync completes the member set (docs 4.9).
+            let mut out = credentials(client.base, found, wrapping_key, signing_key);
+            if let Some(root) = out.root_signing_public.clone() {
+                let mut trust =
+                    crate::PinnedTrust::new_from_root(root);
+                trust.members.insert(
+                    device_id,
+                    pkm_sync::chain::MemberKeys {
+                        signing: out.signing_key.public_hex(),
+                        wrapping: out.wrapping_key.public_hex(),
+                    },
+                );
+                out.trust = Some(trust);
+            }
+            Ok(out)
+        }
         _ => Err(SetupError::Protocol),
     }
 }

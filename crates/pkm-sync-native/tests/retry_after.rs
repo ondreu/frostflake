@@ -93,6 +93,7 @@ fn start_service(server: &Server) -> (SyncService, tempfile::TempDir) {
         state,
         ca_pem: None,
         max_file_bytes: None,
+        device_id: None,
     };
     let service = SyncService::start_with(
         vault,

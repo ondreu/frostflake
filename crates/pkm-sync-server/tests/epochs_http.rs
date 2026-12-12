@@ -121,6 +121,10 @@ async fn epoch_endpoints_publish_and_list_over_http() {
             },
         ],
         recovery: None,
+        vault: h.vault,
+        wraps_digest: String::new(),
+        signature: String::new(),
+        publisher: String::new(),
     };
     let (status, bytes) = call(
         &agent(),
@@ -194,6 +198,10 @@ async fn a_second_epoch_publish_is_rate_limited() {
             },
         ],
         recovery: None,
+        vault: h.vault,
+        wraps_digest: String::new(),
+        signature: String::new(),
+        publisher: String::new(),
     };
     let first = publish(KeyEpoch::from_bytes([13; 16]));
     let (status, bytes) = call(

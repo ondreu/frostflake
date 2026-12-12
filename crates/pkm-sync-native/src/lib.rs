@@ -31,6 +31,8 @@ pub use pkm_sync_keys::wrapping;
 pub use config::SyncConfig;
 pub use service::{SyncService, SyncStatus};
 pub use wrapping::WrappingKey;
+pub use pkm_sync_keys::chain_trust::PinnedTrust;
+pub use pkm_sync_keys::signing::DeviceSigningKey;
 
 /// Conflict copies are found by name in the vault, the same for server
 /// sync and the mesh; see [`Vault::conflict_copies`].
@@ -349,6 +351,63 @@ impl FileStateStore {
             Ok(Some(bytes)) => rotation::checkpoint_pending(&bytes),
             _ => false,
         }
+    }
+
+
+    /// The device's Ed25519 signing secret, generated once beside the
+    /// wrapping key (`signing.key`, hex, 0600). Signs chain ops, epoch
+    /// publications and wrapping registrations (docs 4.9).
+    pub fn signing_key(&self) -> Result<DeviceSigningKey, SyncError> {
+        let path = self.root.join("signing.key");
+        if let Some(bytes) = read_optional(&path).map_err(state_error)? {
+            if let Ok(text) = std::str::from_utf8(&bytes)
+                && let Some(key) = DeviceSigningKey::from_hex(text.trim())
+            {
+                return Ok(key);
+            }
+            return Err(SyncError::State("signing.key is invalid".into()));
+        }
+        let key = DeviceSigningKey::generate().map_err(state_error)?;
+        self.save_signing_key(&key)?;
+        Ok(key)
+    }
+
+    pub fn save_signing_key(&self, key: &DeviceSigningKey) -> Result<(), SyncError> {
+        write_durably(&self.root, "signing.key", key.to_hex().as_bytes()).map_err(state_error)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(
+                self.root.join("signing.key"),
+                fs::Permissions::from_mode(0o600),
+            );
+        }
+        Ok(())
+    }
+
+    /// The pinned key-chain trust (`trust.json`), if this device has
+    /// claimed or paired into a chained vault.
+    pub fn load_trust(&self) -> Result<Option<PinnedTrust>, SyncError> {
+        match read_optional(&self.root.join("trust.json")).map_err(state_error)? {
+            Some(bytes) => Ok(Some(
+                serde_json::from_slice(&bytes).map_err(state_error)?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_trust(&self, trust: &PinnedTrust) -> Result<(), SyncError> {
+        let bytes = serde_json::to_vec(trust).map_err(state_error)?;
+        write_durably(&self.root, "trust.json", &bytes).map_err(state_error)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(
+                self.root.join("trust.json"),
+                fs::Permissions::from_mode(0o600),
+            );
+        }
+        Ok(())
     }
 
     /// Saves the private half from pairing. The state folder is private; the

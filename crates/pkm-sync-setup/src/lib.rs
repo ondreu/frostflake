@@ -12,7 +12,7 @@ pub use pkm_pairing::SessionGrant;
 use pkm_pairing::{
     JOINER, PairingSecrets, Pake, PakeHost, PakeJoiner, SystemRng, WRONG_CODE, new_code,
 };
-use pkm_sync::{DeviceId, VaultId, envelope::VaultKey};
+use pkm_sync::{ChainOp, DeviceId, VaultId, envelope::VaultKey};
 use rand_core::RngCore;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -124,6 +124,11 @@ pub enum MemberStatus {
         /// The joiner's full wrapping public key (64 hex digits), so the
         /// member can wrap every epoch key for it before approving.
         public: String,
+        /// The joiner's signing public key and chosen device id (docs 4.9).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signing: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        joiner_device: Option<DeviceId>,
     },
     Syncing {
         name: String,
@@ -153,6 +158,13 @@ pub struct Credentials {
     pub token: String,
     /// The lease and bootstrap of a web session; `None` for a device.
     pub session: Option<SessionGrant>,
+    /// The vault owner (root) signing public key pinned from the
+    /// envelope or derived at claim (docs 4.9).
+    pub root_signing_public: Option<String>,
+    /// This device's own signing public key and pre-chosen device id,
+    /// when the caller supplied them (durable join/claim).
+    pub signing_public: Option<String>,
+    pub chosen_device_id: Option<DeviceId>,
 }
 
 /// How a member approves a pending joiner.
@@ -169,6 +181,10 @@ pub struct ApproveOptions {
     /// A web session's bootstrap JSON (vault profile and appearance), at
     /// most [`pkm_pairing::MAX_BOOTSTRAP`] bytes.
     pub bootstrap: Option<String>,
+    /// The member-signed `Add` op admitting the joiner (docs 4.9).
+    pub chain_add: Option<ChainOp>,
+    /// The vault owner signing public key to seal for the joiner.
+    pub root_signing_public: Option<String>,
 }
 
 /// The default lease of a web session: 8 hours.
@@ -225,6 +241,8 @@ pub enum Next {
         fingerprint: String,
         session: bool,
         public: String,
+        signing: Option<String>,
+        joiner_device: Option<DeviceId>,
     },
     Done(SetupResult),
     Failed(SetupError),
@@ -271,6 +289,12 @@ fn approve_body(host: &Host) -> serde_json::Value {
             .into();
         body["read_only"] = host.options.read_only.into();
     }
+    if let Some(op) = &host.options.chain_add {
+        body["chain_add"] = serde_json::to_value(op).unwrap_or(serde_json::Value::Null);
+    }
+    if let Some(signing) = &host.joiner_signing {
+        body["signing_public"] = signing.clone().into();
+    }
     if !host.options.wraps.is_empty() {
         body["wraps"] = host
             .options
@@ -301,6 +325,7 @@ struct Claim {
     name: String,
     key: [u8; 32],
     recovery_public: Option<String>,
+    chain: Option<ChainOp>,
 }
 
 struct Join {
@@ -308,6 +333,8 @@ struct Join {
     code: String,
     name: String,
     public: String,
+    signing_public: Option<String>,
+    chosen_device_id: Option<DeviceId>,
     slot: Option<String>,
     phase: JoinPhase,
     joiner: Option<PakeJoiner>,
@@ -340,6 +367,8 @@ struct Host {
     pake: Option<Pake>,
     name: Option<String>,
     public: Option<String>,
+    joiner_signing: Option<String>,
+    joiner_device: Option<DeviceId>,
     session: bool,
     options: ApproveOptions,
     new_token: Option<String>,
@@ -517,8 +546,26 @@ impl SetupState {
                 name: name.to_owned(),
                 key,
                 recovery_public,
+                chain: None,
             }),
         })
+    }
+
+    /// Claims with a signed genesis op (docs 4.9): `chain` is the
+    /// `Create` op signed by the owner key over this device's keys.
+    pub fn claim_chained(
+        server: &str,
+        setup_code: &str,
+        name: &str,
+        key: [u8; 32],
+        recovery_public: Option<String>,
+        chain: ChainOp,
+    ) -> Result<Self, SetupError> {
+        let mut state = Self::claim(server, setup_code, name, key, recovery_public)?;
+        if let Inner::Claim(claim) = &mut state.inner {
+            claim.chain = Some(chain);
+        }
+        Ok(state)
     }
 
     pub fn join(input: &str, code: &str, name: &str) -> Result<Self, SetupError> {
@@ -580,6 +627,8 @@ impl SetupState {
                 code,
                 name: name.to_owned(),
                 public,
+                signing_public: None,
+                chosen_device_id: None,
                 slot,
                 phase,
                 joiner,
@@ -590,6 +639,30 @@ impl SetupState {
                 session: false,
             })),
         })
+    }
+
+    /// Joins a chained vault (docs 4.9): announces this device's signing
+    /// public key and pre-chosen device id in the confirm body. The
+    /// server device id will be this chosen id.
+    pub fn join_chained(
+        input: &str,
+        code: &str,
+        name: &str,
+        wrapping_public: String,
+        signing_public: String,
+        device_id: DeviceId,
+    ) -> Result<Self, SetupError> {
+        if signing_public.len() != 64
+            || !signing_public.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(SetupError::Protocol);
+        }
+        let mut state = Self::join_with_public(input, code, name, wrapping_public)?;
+        if let Inner::Join(join) = &mut state.inner {
+            join.signing_public = Some(signing_public);
+            join.chosen_device_id = Some(device_id);
+        }
+        Ok(state)
     }
 
     /// Joins as a web session (web server mode): the member sees the request
@@ -632,6 +705,8 @@ impl SetupState {
                 pake: None,
                 name: None,
                 public: None,
+                joiner_signing: None,
+                joiner_device: None,
                 session: false,
                 options: ApproveOptions::default(),
                 new_token: None,
@@ -780,7 +855,7 @@ impl SetupState {
         match &self.inner {
             Inner::Claim(claim) => Ok(HttpRequest {
                 method: "POST", path: "/v1/setup".into(), headers: Vec::new(),
-                body: Some(serde_json::to_vec(&serde_json::json!({"setup_code": claim.code, "device_name": claim.name, "recovery_public": claim.recovery_public})).map_err(|_| SetupError::Protocol)?),
+                body: Some(serde_json::to_vec(&serde_json::json!({"setup_code": claim.code, "device_name": claim.name, "recovery_public": claim.recovery_public, "chain": claim.chain})).map_err(|_| SetupError::Protocol)?),
             }),
             Inner::Join(join) => match join.phase {
                 JoinPhase::Discover => Ok(HttpRequest { method: "GET", path: "/v1/pairing".into(), headers: Vec::new(), body: None }),
@@ -795,11 +870,15 @@ impl SetupState {
                 JoinPhase::SendConfirm => {
                     let slot = join.slot.as_deref().ok_or(SetupError::Protocol)?;
                     let pake = join.pake.as_ref().ok_or(SetupError::Protocol)?;
-                    let body = if join.session {
-                        format!("{}\n{}\n{SESSION_REQUEST}", join.public, join.name)
-                    } else {
-                        format!("{}\n{}", join.public, join.name)
-                    };
+                    let mut body = format!("{}\n{}", join.public, join.name);
+                    if let (Some(signing), Some(device)) =
+                        (&join.signing_public, join.chosen_device_id)
+                    {
+                        body.push_str(&format!("\n{signing}\n{device}"));
+                    }
+                    if join.session {
+                        body.push_str(&format!("\n{SESSION_REQUEST}"));
+                    }
                     Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{slot}/messages"), headers: join.secret.as_ref().map(|s| vec![("X-Pairing-Secret".into(), s.clone())]).unwrap_or_default(), body: Some(mailbox_message(&pake.seal(JOINER, body.as_bytes()))) })
                 }
             },
@@ -957,10 +1036,13 @@ impl SetupState {
                                 Next::Done(SetupResult::Joined(Credentials {
                                     server: join.server.clone(),
                                     vault_id,
-                                    device_id,
+                                    device_id: device_id.or(join.chosen_device_id),
                                     key: VaultKey::from_bytes(secrets.server_content_key),
                                     token: secrets.device_token,
-                                    session: secrets.session,
+                                    session: secrets.session.clone(),
+                                    root_signing_public: secrets.root_signing_public.clone(),
+                                    signing_public: join.signing_public.clone(),
+                                    chosen_device_id: join.chosen_device_id,
                                 }))
                             }
                             Err(_) => Next::Failed(SetupError::Protocol),
@@ -1067,11 +1149,34 @@ impl SetupState {
                         let Some((public, rest)) = text.split_once('\n') else {
                             return Next::Failed(SetupError::Protocol);
                         };
-                        let (name, session) = match rest.split_once('\n') {
-                            None => (rest, false),
-                            Some((name, SESSION_REQUEST)) => (name, true),
-                            Some(_) => return Next::Failed(SetupError::Protocol),
-                        };
+                        let lines: Vec<&str> = rest.split('\n').collect();
+                        let mut idx = 0;
+                        let name = lines.first().copied().unwrap_or_default();
+                        idx += 1;
+                        let mut session = false;
+                        let mut joiner_signing: Option<String> = None;
+                        let mut joiner_device: Option<DeviceId> = None;
+                        while idx < lines.len() {
+                            let line = lines[idx];
+                            if line == SESSION_REQUEST {
+                                session = true;
+                            } else if line.len() == 64
+                                && line.bytes().all(|byte| byte.is_ascii_hexdigit())
+                                && joiner_signing.is_none()
+                            {
+                                joiner_signing = Some(line.to_owned());
+                            } else if line.len() == 32
+                                && line.bytes().all(|byte| byte.is_ascii_hexdigit())
+                                && joiner_device.is_none()
+                            {
+                                joiner_device = line.parse().ok();
+                            } else {
+                                return Next::Failed(SetupError::Protocol);
+                            }
+                            idx += 1;
+                        }
+                        host.joiner_signing = joiner_signing;
+                        host.joiner_device = joiner_device;
                         host.public = Some(public.to_owned());
                         host.name = Some(name.to_owned());
                         host.session = session;
@@ -1081,12 +1186,16 @@ impl SetupState {
                             fingerprint: public.chars().take(16).collect(),
                             session,
                             public: public.to_owned(),
+                            signing: host.joiner_signing.clone(),
+                            joiner_device: host.joiner_device,
                         };
                         Next::NeedApproval {
                             name: name.to_owned(),
                             fingerprint: public.chars().take(16).collect(),
                             session,
                             public: public.to_owned(),
+                            signing: host.joiner_signing.clone(),
+                            joiner_device: host.joiner_device,
                         }
                     }
                     Err(_) => {
@@ -1127,7 +1236,8 @@ impl SetupState {
                         vault_id: host.vault.to_string(),
                         server_content_key: host.key,
                         device_token: token,
-                        session,
+                        session: session.clone(),
+                        root_signing_public: host.options.root_signing_public.clone(),
                     };
                     host.envelope = match pake.seal_secrets(&secrets) {
                         Ok(envelope) => envelope,
@@ -1190,8 +1300,14 @@ fn parse_credentials(
         key: VaultKey::from_bytes(key),
         token,
         session: None,
+        root_signing_public: value["owner_signing_public"]
+            .as_str()
+            .map(str::to_owned),
+        signing_public: None,
+        chosen_device_id: None,
     })
 }
+
 
 fn parse_devices(value: &serde_json::Value) -> Result<Vec<DeviceInfo>, SetupError> {
     value["devices"]
@@ -1334,6 +1450,7 @@ mod tests {
             vault_id: vault.to_string(),
             server_content_key: [9; 32],
             device_token: "joined-token".into(),
+                        root_signing_public: None,
             session: None,
         };
         let sealed = host_pake.seal_secrets(&secrets).unwrap();
@@ -1387,6 +1504,8 @@ mod tests {
                 fingerprint: "aaaaaaaaaaaaaaaa".into(),
                 session: false,
                 public: "aaaaaaaaaaaaaaaa".into(),
+                signing: None,
+                joiner_device: None,
             })
         );
         add.approve(true).unwrap();
@@ -1484,6 +1603,8 @@ mod tests {
             read_only: true,
             wraps: vec![("05".repeat(16), "AQID".into())],
             bootstrap: Some(r#"{"theme":"dark"}"#.into()),
+            chain_add: None,
+            root_signing_public: None,
         };
         add.approve_with(true, options).unwrap();
         let request = add.build_request().unwrap();

@@ -171,6 +171,10 @@ impl Harness {
                 })
                 .collect(),
             recovery: None,
+            vault: self.vault,
+            wraps_digest: String::new(),
+            signature: String::new(),
+            publisher: String::new(),
         };
         call(
             "POST",
