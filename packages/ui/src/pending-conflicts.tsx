@@ -111,7 +111,9 @@ export function PendingConflictReview({ host, refresh, canWrite, open, onChanged
             {canWrite && host.resolvePendingConflict && <>
               <button type="button" disabled={working} onClick={() => void resolve(item, "keep_shown")}>{t("sync.keepCurrent", "Keep current version")}</button>
               <button type="button" className="secondary" disabled={working} onClick={() => void resolve(item, "keep_other")}>{t("sync.keepIncoming", "Restore incoming version")}</button>
-              <button type="button" className="secondary" disabled={working} onClick={() => void resolve(item, "keep_both")}>{t("sync.keepBoth", "Keep both in history")}</button>
+              <button type="button" className="secondary" disabled={working} onClick={() => void resolve(item, "keep_both")}>
+                {item.binary ? t("sync.keepBothFiles", "Keep both files") : t("sync.keepBoth", "Keep both in history")}
+              </button>
             </>}
             <button type="button" className="secondary" onClick={() => open(item.path)}>{t("sync.openCurrent", "Open the note")}</button>
             <button type="button" className="secondary" disabled={!textReady}
