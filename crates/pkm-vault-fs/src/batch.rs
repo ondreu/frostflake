@@ -1382,7 +1382,7 @@ impl Vault {
                         // path (the note is still at its base revision);
                         // a create replaces nothing.
                         let before_bytes = match &prepared {
-                            Prepared::Edit { note: _, .. } => self
+                            Prepared::Edit { .. } => self
                                 .read_note(&item.path)
                                 .ok()
                                 .map(|note| note.source().as_bytes().to_vec()),

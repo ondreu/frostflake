@@ -663,7 +663,7 @@ impl Vault {
         let paths: Vec<String> = notes.iter().map(|n| n.path.clone()).collect();
         let resolver = LinkResolver::new(paths.clone());
         // Candidate names per note: file-name title, note title, aliases.
-        let mut candidates: Vec<(String, Vec<(String, String, f64)>)> = Vec::new();
+        let mut candidates: Candidates = Vec::new();
         for other in &notes {
             if other.path == path {
                 continue;
@@ -1335,7 +1335,7 @@ fn file_stem(path: &str) -> String {
 
 /// `(name, matched_on, exact score)` candidates for one note: file-name
 /// title, note title (first H1), and frontmatter aliases.
-fn candidate_names(path: &str, source: &str) -> Vec<(String, String, f64)> {
+fn candidate_names(path: &str, source: &str) -> Vec<CandidateName> {
     let mut names = vec![(file_stem(path), "title".to_owned(), 0.9)];
     let meta = pkm_retrieval::parse_note(path, source);
     if !meta.meta.title.is_empty() && meta.meta.title != file_stem(path) {
@@ -1346,6 +1346,15 @@ fn candidate_names(path: &str, source: &str) -> Vec<(String, String, f64)> {
     }
     names
 }
+
+/// One suggestible name of a candidate note: the name as written in
+/// prose, whether it matched as a title or an alias, and the score an
+/// exact match earns.
+type CandidateName = (String, String, f64);
+
+/// Candidate notes for `suggest_links`: each note's path with its
+/// suggestible names.
+type Candidates = Vec<(String, Vec<CandidateName>)>;
 
 /// Frontmatter `aliases` (string or list) of a note.
 fn frontmatter_aliases(source: &str) -> Vec<String> {
@@ -1385,7 +1394,7 @@ fn frontmatter_aliases(source: &str) -> Vec<String> {
 fn collect_mentions(
     source_path: &str,
     source: &str,
-    candidates: &[(String, Vec<(String, String, f64)>)],
+    candidates: &Candidates,
     linked_candidates: &HashSet<String>,
     found: &mut Vec<LinkSuggestion>,
 ) {
