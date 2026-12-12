@@ -1955,3 +1955,21 @@ the six job names and the existing rust-cache workspaces are unchanged.
 | Red (fix reverted) | `check.yml` run 48998806975 on `iris/ci-android-check-red` (head `7daf027dc8`, `680828f` reverted): `desktop` failed with `error[E0599]: no method named set_decorations found for struct tauri::WebviewWindow<R>` at `src/lib.rs:3213`, exit 101, no other compile errors; the other five jobs were green. |
 | Green (fix merged) | `check.yml` run 49003352768 on tree `ca11ffbf57` (merged current `origin/main`, fix present): all six jobs green — `check`, `windows`, `docker`, `desktop`, `web`, `supply-chain`. This line is a docs-only follow-up; the same gate was dispatched again on the final SHA (run id in the task report). |
 | Added CI time | The new step took 109 s in that run (17:39:13–17:41:02 UTC) and 86 s in the earlier interim run; about 1.5–2 min added to the `desktop` job only. Job count and all other jobs are unchanged. |
+## Crypto issue 18 / CMR-03 and CMR-05 (iris/crypto-18)
+
+- RED: run 49003236802 on 17b36a22 (wire types absent at the public API);
+  run 49003613476 on 2d9cc902 (scaffold accepts every checkpoint/listing,
+  attack tests expected refusal). Final green run and SHA: see the task
+  report; `headSha` must equal the pushed tip of `iris/crypto-18`.
+- Tests: `history_checkpoint_attacks.rs` —
+  `attack_a_server_rolls_back_to_an_older_consistent_snapshot`,
+  `attack_b_server_trims_history_for_a_fresh_device`,
+  `attack_c_server_replays_a_superseded_checkpoint`,
+  `attack_d_checkpoint_from_a_removed_device_is_refused`,
+  `attack_e_unsigned_and_forged_checkpoints_are_refused`,
+  `honest_push_then_pull_accepts_the_matching_listing`,
+  `honest_added_member_can_sign_a_checkpoint`,
+  `restore_from_the_recovery_kit_accepts_honest_member_checkpoints`.
+  CMR-05: `wrapping_key_wipes_its_secret_on_drop` (unit test in
+  `wrapping.rs`). No heavy local jobs: the checkout's cargo shim refuses
+  builds (exit 77), so `check.yml` is the gate for all six jobs.

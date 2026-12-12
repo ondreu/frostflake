@@ -50,8 +50,8 @@ Versions from `Cargo.lock` (resolved) and the crate `Cargo.toml` requirement.
 | WebCrypto AES-GCM (non-extractable) | browser | `apps/web/src/server-keys.ts:73` |
 | `constant_time_eq` hand-written | n/a | `crates/pkm-mcp/src/http.rs:152` (MCP bearer tokens only) |
 
-Not found in the workspace Cargo.toml files: `zeroize`, `subtle` (direct), `hkdf` (direct), `argon2`, `blake2` (direct), `rand`/`OsRng` (only `rand_core` 0.6 traits for SPAKE2).
-`zeroize` and `subtle` exist in the lock transitively.
+Not found in the workspace Cargo.toml files: `subtle` (direct), `hkdf` (direct), `argon2`, `blake2` (direct), `rand`/`OsRng` (only `rand_core` 0.6 traits for SPAKE2).
+`zeroize` is now a direct dependency of `pkm-mesh` and `pkm-sync-keys` (CMR-05); `subtle` exists in the lock transitively.
 
 ## 3. Key inventory
 
@@ -75,6 +75,13 @@ Not found in the workspace Cargo.toml files: `zeroize`, `subtle` (direct), `hkdf
 | TLS | None in `pkm-sync-server` itself. Client uses rustls via ureq, public roots plus optional `ca_file` (`pkm-sync-native/src/lib.rs:60-210`, `config.rs:20,64`). The iroh path uses TLS 1.3 with Ed25519 raw keys. | Reverse-proxy certificates (Caddy), outside the code | Transport to the sync server | Proxy-managed |
 | Mesh discovery tag | `SHA-256("pkm-mesh discovery v1\0" \|\| create_op_id_hex \|\| hour_be)[..16]` (`discovery.rs:223-229`) | Broadcast on UDP 7421 | Reveals "same vault" only to those who know the vault id | Changes hourly |
 | Web token/key wrapper | WebCrypto AES-GCM 256, `extractable=false`, random 96-bit IV, per secret (`server-keys.ts:73-90`) | IndexedDB, key and ciphertext together | Token and vault key at rest in the browser | Per secret |
+
+Secret key types (`DeviceKey`, `RootKey`, `WrappingKey`, `VaultKey`) wipe their
+bytes on drop (best effort, CMR-05, `iris/crypto-18`). Kit-derived seeds are
+held in `Zeroizing` wrappers while a key is derived. This protects freed
+memory in-process; the 0600 file in a 0700 private folder remains the main
+protection for a stolen device, and copies made by the OS or by other
+libraries are outside this guarantee.
 
 ## 4. Protocols
 
@@ -320,6 +327,69 @@ registrations and chain-less vaults with epochs are refused; a vault with no cha
 epochs (CLI-provisioned, epoch 0 only) still syncs at the initial epoch and simply cannot
 rotate until it is claimed properly.
 
+### 4.10 Device-signed history checkpoint (server path, issue 18 / CMR-03)
+
+Status: implemented on `iris/crypto-18` with a malicious-server harness
+(`crates/pkm-sync-keys/tests/history_checkpoint_attacks.rs`). It closes the
+rollback gap that §4.9 left open: a consistent older snapshot, trimmed
+history served to a new device, a replayed checkpoint, and a checkpoint
+from a removed device are refused with typed errors. No format or protocol
+migration was added (no real users yet).
+
+**Problem.** Every served version is individually valid (AEAD-bound,
+revision-checked), so a consistent older snapshot is indistinguishable from
+a legitimate restore. A server could trim history for new devices or replay
+old versions inside a consistent snapshot without any client-side error.
+
+**Checkpoint.** `Checkpoint { vault, sequence, head_digest, epoch, signer,
+signature }` lives in `pkm-sync`'s `chain` module. `head_digest` is the
+canonical SHA-256 of the served head set: label, vault, listing sequence and
+page flag, then sorted entries binding each head's sequence, creation
+sequence, version id, file id, key epoch, parent, content mode and source.
+The signature is by a member device's signing key over
+`"pkm-sync history checkpoint 1\0" || vault(16) || u64be(sequence) ||
+digest(32) || epoch(16) || signer(32)`, strictly verified. A device signs a
+checkpoint when it publishes a push (`DeviceSigningKey::sign_checkpoint`).
+
+**Storage and serving.** The server keeps one row per `(vault, signer)` in a
+`checkpoints` table and replaces it only with a higher sequence. New
+`GET`/`POST /v1/vaults/{vault}/checkpoints` serve the latest checkpoint of
+every signer and accept a new one from a paired device. The server repeats
+the signature and membership checks as defence in depth; clients do not
+trust its verdict.
+
+**Client gate.** `PinnedTrust` persists the highest accepted checkpoint.
+`verify_checkpoint` checks vault binding, signature and that the signer is a
+member of the device's replayed chain; `accept_checkpoint` refuses a lower
+sequence (`checkpoint_replay`) or a different head at the same sequence
+(`checkpoint_conflict`). Before a pulled listing becomes visible,
+`check_history_listing` checks *every* served checkpoint and then applies
+the high-water rule:
+
+- a persisted device refuses a listing below its pinned sequence
+  (`history_rollback`), or with a different digest/epoch at that exact
+  sequence (`history_mismatch`);
+- a fresh or reset device uses the newest valid checkpoint signed by a
+  member of its replayed chain: a lower listing is `history_trimmed`, and a
+  different digest/epoch at the same sequence is `history_mismatch`.
+
+The server cannot hand a new device a trimmed history without also forging
+a current member's signature. Later sequences legitimately carry new heads
+and epochs, so only equality at the checkpoint sequence is digest-bound.
+A wrong-vault claim is `checkpoint_vault_mismatch`; an absent or forged
+signature is `unsigned_checkpoint` / `bad_checkpoint_signature`; a signer
+outside the chain is `checkpoint_signer_not_member`. All are typed
+`SyncError::Untrusted(code)`.
+
+**Residual.** Withholding service is still detectable only: a server that
+serves no checkpoints at all gives a fresh device no signed claim to
+compare against, and a device that never pulls cannot notice. The chain
+bootstrap still rests on the SPAKE2 code, member approval and the recovery
+kit (§4.9), so a server that withholds chain ops can shrink the member set;
+that is the existing withholding limitation, not a new one. A member device
+that is itself compromised can sign a checkpoint over its own view, as it
+can sign membership ops.
+
 ## 5. Threat model by attacker
 
 - **Malicious or compromised sync server.**
@@ -328,7 +398,7 @@ rotate until it is claimed properly.
   - It cannot learn the pairing code from a transcript (SPAKE2).
   - It can refuse service, withhold, replay old versions, and see metadata (`docs/self-hosting.md:7-10`).
   - It can test one code guess per pairing it can intercept.
-  - **Epoch and key substitution (see 6 and 7):** fixed by the device-signed key chain (4.9). The member set is pinned at claim/pairing/restore, not adopted from the server; wrapping registrations and epoch publications carry member signatures clients verify; unsigned, wrongly signed, or non-member-signed epochs and wrapping keys are refused with typed errors. The server can still withhold service, truncate history for new devices, and replay old versions within a consistent snapshot (issue 18 stays open).
+  - **Epoch and key substitution (see 6 and 7):** fixed by the device-signed key chain (4.9). The member set is pinned at claim/pairing/restore, not adopted from the server; wrapping registrations and epoch publications carry member signatures clients verify; unsigned, wrongly signed, or non-member-signed epochs and wrapping keys are refused with typed errors. A signed monotonic checkpoint (4.10) now refuses a rolled-back, trimmed or forged-history listing; the server can still withhold service (detectable only).
 - **Network attacker, internet (server path).**
   - Depends on the reverse proxy TLS. Clients accept `http://` URLs, and an address with no scheme defaults to `http://` (`pkm-sync-setup/src/lib.rs:377-395`, `pkm-sync-native/src/setup.rs:186-194`).
   - Over plain HTTP the bearer token is exposed, but not content, keys or the pairing code (those travel only as AEAD or SPAKE2 messages).
@@ -437,7 +507,7 @@ All entries are observation, unverified unless stated.
    A malicious server could register its own wrapping key for a fake device (rotation would then wrap the new epoch key to it), or publish a fresh epoch wrapping a key it chose to every real public key it knows. Every honest client accepts both: there is no signature, fingerprint, or pinned-key check to fail.
    **Fix as implemented:** every server-path device has a long-term Ed25519 signing key; the vault owner key derives from the recovery kit. Membership is a signed op log (Create/Add/Remove) pinned at claim, SPAKE2 pairing (root public sealed in the envelope), or kit restore, and only evolves by verified member/root ops. `register_wrapping` carries the device's own signature; epoch publications are signed over (epoch, parent, canonical wraps digest, publisher) and `GET /epochs` serves the full published wrap list so clients recompute the digest. Clients refuse unsigned (`unsigned_epoch`, `unsigned_wrapping_key`), wrongly signed (`bad_epoch_signature`, `bad_wrapping_signature`, `bad_chain_signature`), non-member-signed (`epoch_signer_not_member`, `chain_unknown_signer`), digest-mismatched (`wraps_digest_mismatch`), non-genesis (`chain_genesis_mismatch`), truncated-chain (`chain_rollback`) and rolled-back (`epoch_rollback`) material with typed `SyncError::Untrusted(code)` errors. Tests: `keychain_attacks.rs` drives a malicious server through all five attacks (fake wrapping key for a fake device, server-chosen epoch key, replayed epoch, dropped signature, removed-device signing) plus honest setup/pair/rotate/remove/restore flows. No compatibility paths remain: unsigned epochs/registrations, chain-less vaults, unchained pairing entry points and the server CLI `create-vault`/`add-device` commands are deleted.
    Sessions addendum: a rotation publication may additionally wrap active web sessions (not members, cannot publish); the member's signature covers the whole wrap list, sessions register their wrapping key under their own signature, and the server accepts extra wraps only for active session rows. Everything else about publication coverage is unchanged.
-   Residual limits (honest): (i) a fresh or reset device cannot distinguish a legitimate restore from a server rollback — persisted devices detect chain truncation and epoch-head rollback, new devices cannot; (ii) the server can still withhold service, truncate history presented to new devices, and replay old versions within a consistent snapshot — issue 18 (signed monotonic vault checkpoint) stays open; (iii) trust bootstrap rests on the SPAKE2 code/member approval at pairing and on the recovery kit at restore — a member device that is itself compromised can sign Adds; (iv) web sessions verify epochs for their lease but are not members and cannot publish or take part in membership; (v) a removed device keeps every epoch key it ever held — rotation away stops future reads, it does not unread history.
+   Residual limits (honest): (i) a fresh or reset device cannot distinguish a legitimate restore from a server rollback through the chain and epoch head alone — the signed history checkpoint (4.10) adds a member-signed high-water rule for the version listing; (ii) the server can still withhold service, and withholding checkpoints altogether leaves a fresh device without a signed claim to compare against — detectable only, not prevented; (iii) trust bootstrap rests on the SPAKE2 code/member approval at pairing and on the recovery kit at restore — a member device that is itself compromised can sign Adds; (iv) web sessions verify epochs for their lease but are not members and cannot publish or take part in membership; (v) a removed device keeps every epoch key it ever held — rotation away stops future reads, it does not unread history.
 2. **Mesh bug B3 (`docs/bugs/2026-12-11-sync.md:127-170`), sequential mutual removal cascade. [Break-it (b): FIXED on `iris/mesh-b3`.]**
    Reported by Iris and not fixed. After alpha removes gamma, gamma (which has not received the removal) runs `pkm-mesh remove --device <alpha>`. The CLI calls `Device::remove_stolen` (`pkm-mesh-native/src/bin/pkm-mesh.rs:209-215`).
    `remove_stolen` removes the target and every device `admitted_by(target)` computed from the caller's local roster (`lib.rs:1039-1046,1062-1075`). Nothing excludes the caller from that list.
@@ -471,7 +541,7 @@ All entries are observation, unverified unless stated.
 15. **Server unwrap error text.** `unwrap` returns "the wrap is not for this device or epoch" for any AEAD failure and "invalid wrap" for other shapes (`wrapping.rs:104-125`). Low risk.
 16. **Mesh content sent to the server key holders:** the mesh v2 pairing reply hands the server key to a joining mesh device even if the user wanted a mesh-only device (`pairing.rs:177-182`; the host passes `Some(key)` only when configured). Unclear when `server_key` is `Some` in the UI flow.
 17. **Test runs.** The December 11 break-it review ran the targeted suites (see §6 results); the small fixes merged to `main` as `c79b518` plus rustfmt (`b94de65`) and a Clippy fix (`044d076`). Claims above marked Fixed come from those runs; everything else remains observation from reading.
-18. **Server rollback and replay of old valid versions. [Break-it (e): confirmed by reading, proposal only, medium.]** The server path has no signed, monotonic history: `engine.rs` starts a fresh device from the server's `heads`, replays an existing device from its `checkpoint`, and on the server-set `rewound` flag rebuilds from heads and re-pushes local bytes as edits of the older heads. Every object the server serves is individually valid (AEAD-bound, revision-checked), so a consistent older snapshot is indistinguishable from a legitimately restored server. A malicious server can therefore roll every client back to an earlier vault state without an error, and can withhold or reorder versions within the bounds the head/checkpoint logic tolerates. Proposed fix (not implemented): a monotonic, device-signed vault checkpoint (global sequence plus digest of the head set), persisted by each device and gossiped on sync; a checkpoint below the highest seen is refused or surfaced as an explicit conflict, never applied silently. Backup-restore stays possible only through a user-visible path.
+18. **Server rollback and replay of old valid versions. [FIXED on `iris/crypto-18` (see 4.10); originally break-it (e), confirmed by reading, medium.]** The server path has no signed, monotonic history: `engine.rs` starts a fresh device from the server's `heads`, replays an existing device from its `checkpoint`, and on the server-set `rewound` flag rebuilds from heads and re-pushes local bytes as edits of the older heads. Every object the server serves is individually valid (AEAD-bound, revision-checked), so a consistent older snapshot is indistinguishable from a legitimately restored server. A malicious server can therefore roll every client back to an earlier vault state without an error, and can withhold or reorder versions within the bounds the head/checkpoint logic tolerates. Implemented: a device-signed checkpoint binds vault, sequence, canonical head digest and epoch; the server stores the latest per signer and serves them, and clients refuse any listing below the pinned high-water or below the newest member-signed checkpoint available to a fresh device. Typed refusals: `checkpoint_replay`, `checkpoint_conflict`, `checkpoint_signer_not_member`, `history_rollback`, `history_trimmed`, `history_mismatch`, `unsigned_checkpoint`, `bad_checkpoint_signature`, `checkpoint_vault_mismatch`. Tests: `history_checkpoint_attacks.rs` (rollback, trimmed history, superseded checkpoint, removed-device checkpoint, unsigned/forged/vault mismatch, plus honest push/pull/add/restore). Withholding service remains detectable only. Backup-restore stays possible only through a user-visible path.
 
 19. **Discovery hour overflow. [Broken by fuzzing: FIXED.]** The
    `noise_framing` fuzz target fed `u64::MAX` as the hour to
