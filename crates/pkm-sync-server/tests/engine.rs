@@ -1691,7 +1691,20 @@ fn bench_world() -> World {
 }
 
 fn bench_device<'a>(world: &'a World, name: &str) -> BenchDevice<'a> {
-    let device = world.store.add_device(world.vault, name).unwrap().0;
+    let n = world.counter.get();
+    world.counter.set(n + 1);
+    let signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31 + n; 32]);
+    let device = world
+        .store
+        .add_device(
+            world.vault,
+            name,
+            DeviceId::from_bytes([0xA1 + n; 16]),
+            &signer.public_hex(),
+            &format!("{:064x}", 0x41u32 + n as u32),
+        )
+        .unwrap()
+        .0;
     BenchDevice {
         name: name.into(),
         key: &world.key,
