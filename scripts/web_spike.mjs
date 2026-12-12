@@ -2034,7 +2034,7 @@ async function scenario(kind, url, workspace) {
   // The preview has drawn the saved table first (the bytes can land before the redraw).
   await page.locator('.preview [data-cell="1:1"]', { hasText: "3" }).waitFor();
   await page.getByRole("button", { name: "Full screen" }).click();
-  const tableView = page.getByRole("dialog", { name: "Table" });
+  const tableView = page.locator(".inline-grid-view");
   const fullGrid = tableView.getByRole("grid", { name: "Table" });
   await fullGrid.waitFor();
   assert.equal(await fullGrid.getAttribute("aria-readonly"), "false");
@@ -2043,7 +2043,7 @@ async function scenario(kind, url, workspace) {
   assert.equal(await fullGrid.locator("thead th").first().evaluate((cell) => getComputedStyle(cell).position), "sticky");
   assert.equal(await fullGrid.locator("input").count(), 0, "the formula bar is the single cell editor");
   assert.equal(await tableView.getByRole("textbox", { name: "Formula bar" }).isEditable(), true);
-  await tableView.getByRole("button", { name: "Close" }).click();
+  await tableView.getByRole("button", { name: "Exit grid" }).click();
   await tableView.waitFor({ state: "detached" });
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
   await page.reload();
@@ -3847,7 +3847,7 @@ async function markdownGrid(kind, url) {
     await openNote(page, path, "preview");
     const opener = page.getByRole("button", { name: "Full screen", exact: true });
     await opener.click();
-    const dialog = page.getByRole("dialog", { name: "Table", exact: true });
+    const dialog = page.locator(".inline-grid-view");
     const table = dialog.getByRole("grid", { name: "Table" });
     await table.locator('[data-grid-cell="A2"]').focus();
     await page.keyboard.press("ArrowRight");
@@ -3869,7 +3869,7 @@ async function markdownGrid(kind, url) {
     const download = await downloadPending;
     assert.equal(download.suggestedFilename(), "table.md");
     assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 %% =A2*3 %% |\r\n");
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog.getByRole("button", { name: "Exit grid", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
     await page.locator('.preview [data-cell="1:0"]').click({ button: "right" });
     const cellActions = page.getByRole("group", { name: "Cell actions" });

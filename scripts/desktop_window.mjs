@@ -461,15 +461,15 @@ try {
   await window.type(await window.find("xpath", "//dialog[@aria-label='HTML embed']//button[normalize-space()='Close']"), ESCAPE);
   await window.until("return document.querySelector('dialog[open][aria-label=\"HTML embed\"]') === null");
   // A Markdown table's full screen: the grid exposes the same cells and an editable formula bar.
-  await window.click(await window.css('.table-tools button[aria-label="Full screen"]'));
-  await window.until("return document.querySelector('table[role=grid][aria-label=Table]') !== null");
-  assert.deepEqual(await window.run("return [...document.querySelectorAll('table[role=grid][aria-label=Table] tbody td')].map((cell) => cell.textContent)"),
+  await window.click(await window.css('.table-grid-open'));
+  await window.until("return document.querySelector('.inline-grid-view table[role=grid][aria-label=Table]') !== null");
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('.inline-grid-view table[role=grid][aria-label=Table] tbody td')].map((cell) => cell.textContent)"),
     ["Part", "Qty", "Valve", "2", "Pump", "1"]);
-  assert.deepEqual(await window.run("return [...document.querySelectorAll('dialog[open] .sheet-letter')].map((cell) => cell.textContent)"),
+  assert.deepEqual(await window.run("return [...document.querySelectorAll('.inline-grid-view .sheet-letter')].map((cell) => cell.textContent)"),
     ["A", "B"]);
-  await window.until("return document.querySelector('dialog[open] .cell-bar input[aria-label=\"Formula bar\"]')?.readOnly === false");
-  await window.click(await window.find("xpath", "//dialog[@aria-label='Table']//button[normalize-space()='Close']"));
-  await window.until("return document.querySelector('dialog[open][aria-label=Table]') === null");
+  await window.until("return document.querySelector('.inline-grid-view .cell-bar input[aria-label=\"Formula bar\"]')?.readOnly === false");
+  await window.click(await window.find("xpath", "//section[contains(@class,'inline-grid-view')]//button[normalize-space()='Exit grid']"));
+  await window.until("return document.querySelector('.inline-grid-view') === null");
   await rm(join(vault, "Embeds"), { recursive: true });
   assert.deepEqual(await files(vault), original);
 
