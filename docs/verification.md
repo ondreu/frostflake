@@ -48,6 +48,8 @@ Latest: December 12, `3434b7d`, CI gate green on all six jobs. Tests:
 
 Latest: December 12, `0ebc638`, CI gate green on all six jobs. `crates/pkm-vault-fs/tests/large_vault_search.rs` (2,000-note temp vault) passes: a repeat search takes at most a quarter of the cold search, and an external edit or a delete is seen. Iris checked that the test fails with the cache disabled. Measurements on a 10,000-note vault are in `docs/perf/2026-12-12-large-vault.md`.
 
+Follow-up (same day, `iris/large-vault-scans`): backlinks, the tasks query and Bases views read through a shared stamp-keyed parse cache (`note_cache.rs`). `crates/pkm-vault-fs/tests/large_vault_scans.rs` passes: repeat backlinks/tasks at most a quarter of a fresh-vault cold call (Bases a half — evaluator floor), external edit/delete/rename seen, cached results equal a fresh vault's; mutation-checked on the bench desktop. At 10,000 notes repeat backlinks/tasks fell from ~390/~430 ms to ~50/~46 ms; Bases ~520 → ~440 ms (evaluator-bound). Local `check.sh`/`web_checks.sh` did not run (Bazzite Data disk at its 30 GB floor); the accepted gate is GitHub CI on the exact branch SHA.
+
 ## Sync step 2 (pending conflicts) and mesh B1 (churn convergence)
 
 Latest: December 12, `cb63dcb`, CI gate green on all six jobs. Sync step 2 is covered by:
