@@ -292,6 +292,25 @@ pub struct Outcome {
 /// a snapshot is applied and saved, then the next round is read. Returns
 /// the peer frontier and the round's entries (already frontier-checked;
 /// the caller still applies them with `receive`).
+/// Sends a full-state snapshot (bug B2) in the same bounded chunks as
+/// history rounds: one giant message would stall or overflow the
+/// connection and lose the whole transfer on a drop.
+fn send_snapshot(conn: &mut dyn Conn, snap: &[Entry]) -> Result<(), SessionError> {
+    let mut cursor = 0usize;
+    loop {
+        let (chunk, next) = chunk_from(snap, cursor);
+        cursor = next;
+        conn.send(&history_message(None, chunk))?;
+        if cursor >= snap.len() {
+            break;
+        }
+    }
+    if snap.is_empty() {
+        conn.send(&history_message(None, &[]))?;
+    }
+    Ok(())
+}
+
 fn recv_round(
     device: &mut Device,
     save: &mut dyn Save,
@@ -444,7 +463,7 @@ pub fn run_gated(
                     // Peer behind our compaction floor: full-state snapshot
                     // first (bug B2), then the normal prefix rounds.
                     let snap = device.replica.snapshot_for(&frontier);
-                    conn.send(&history_message(None, &snap))?;
+                    send_snapshot(conn, &snap)?;
                     // Our own missing list is recomputed below from the
                     // peer's updated frontier.
                     to_send = device.replica.missing_for(&frontier);
@@ -481,7 +500,7 @@ pub fn run_gated(
         let mut cursor = 0usize;
         if !device.replica.frontier_at_or_after_floor(&frontier) {
             let snap = device.replica.snapshot_for(&frontier);
-            conn.send(&history_message(None, &snap))?;
+            send_snapshot(conn, &snap)?;
         }
         loop {
             if !on_round(&peer) {
