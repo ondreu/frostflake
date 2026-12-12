@@ -360,3 +360,132 @@ fn wrapping_public_registers_once_and_is_cleared_on_revoke() {
         None
     );
 }
+
+use pkm_sync_server::store::{Approval, MAX_CHUNKS, MAX_METADATA, MAX_WRAPS};
+
+/// A stored inherit cycle must not hang `heads`/`changes`: the walk stops
+/// and leaves the head without a source instead of looping on the cycle.
+#[test]
+fn an_inherit_cycle_does_not_hang_heads() {
+    let f = fixture();
+    let file = FileId::random().unwrap();
+    let first = f.version(file, None, "Cycle.md", Some(b"# Cycle\n"), true);
+    accepted(f.push(vec![first.clone()]));
+
+    // A rename that inherits the first version, then a second rename that
+    // inherits the first rename but is itself the first version's parent
+    // in the stored chain the walk follows. Push cannot create a cycle
+    // (parents must be current heads), so store the cycle directly: the
+    // second version's parent is rewritten to the second version itself,
+    // and the head inherits it.
+    let mut second = f.version(
+        file,
+        Some(first.version_id),
+        "Cycle 2.md",
+        Some(b"# Cycle\n"),
+        true,
+    );
+    second.content = Content::Inherit;
+    second.metadata = {
+        let metadata = Metadata {
+            path: "Cycle 2.md".into(),
+            revision: "0".repeat(64),
+            size: 8,
+            device: "test".into(),
+            display_time_ms: 0,
+        };
+        seal_metadata(&f.key, f.vault, &second, &metadata).unwrap()
+    };
+    accepted(f.push(vec![second.clone()]));
+    // Rewrite the stored parent of the head to point at itself: an
+    // inherit self-loop, reachable only from a crafted store whose rows
+    // were written by a buggy or malicious writer. The read must stop.
+    let mut cyclic = second.clone();
+    cyclic.parent = Some(second.version_id);
+    let connection = rusqlite::Connection::open(f._root.path().join("sync.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE versions SET body = ?1 WHERE vault_id = ?2 AND version_id = ?3",
+            rusqlite::params![
+                serde_json::to_string(&cyclic).unwrap(),
+                f.vault.to_string(),
+                second.version_id.to_string()
+            ],
+        )
+        .unwrap();
+
+    let heads = f.store.heads(f.vault).unwrap();
+    assert_eq!(heads.heads.len(), 1);
+    assert!(heads.heads[0].source.is_none());
+    let page = f.store.changes(f.vault, 0, None, 10).unwrap();
+    assert!(page.versions.last().unwrap().source.is_none());
+}
+
+/// A push whose metadata decodes past the cap, or whose chunk list passes
+/// the cap, is refused as invalid instead of being decoded, stored, and
+/// later served unboundedly.
+#[test]
+fn oversized_metadata_and_chunk_lists_are_refused() {
+    let f = fixture();
+    let file = FileId::random().unwrap();
+
+    // Metadata that decodes to more than MAX_METADATA bytes.
+    let mut big = f.version(file, None, "Big.md", Some(b"x\n"), true);
+    big.metadata = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        vec![0u8; MAX_METADATA + 1],
+    );
+    assert!(matches!(f.push(vec![big]), PushResult::Invalid { .. }));
+
+    // A chunk list past the cap (the blobs need not exist: the count is
+    // refused before any blob lookup).
+    let mut many = f.version(file, None, "Many.md", Some(b"x\n"), false);
+    many.content = Content::Chunks {
+        blobs: (0..=MAX_CHUNKS).map(|_| BlobId::of(b"x")).collect(),
+    };
+    assert!(matches!(f.push(vec![many]), PushResult::Invalid { .. }));
+    assert_eq!(f.store.sequence(f.vault).unwrap(), 0);
+}
+
+/// A blob file that grew on disk past its recorded size is refused rather
+/// than read unboundedly into memory.
+#[test]
+fn a_grown_blob_file_is_refused() {
+    let f = fixture();
+    let blob = BlobId::of(b"sealed");
+    f.store.put_blob(f.vault, blob, b"sealed").unwrap();
+    let name = blob.to_string();
+    let path = f
+        ._root
+        .path()
+        .join("blobs")
+        .join(f.vault.to_string())
+        .join(&name[..2])
+        .join(&name);
+    std::fs::write(&path, vec![0u8; 1 << 20]).unwrap();
+    assert!(matches!(
+        f.store.get_blob(f.vault, blob),
+        Err(StoreError::BadBlob)
+    ));
+}
+
+/// An approval naming more wraps than the cap is refused before any of
+/// them is decoded.
+#[test]
+fn an_approval_with_too_many_wraps_is_refused() {
+    let f = fixture();
+    let device = f.store.add_device(f.vault, "Member").unwrap().0;
+    let slot = f.store.create_pairing(f.vault, device, 300).unwrap();
+    let approval = Approval {
+        lease_seconds: None,
+        read_only: false,
+        wraps: (0..=MAX_WRAPS)
+            .map(|_| (KeyEpoch::INITIAL, "AA==".to_owned()))
+            .collect(),
+    };
+    assert!(matches!(
+        f.store
+            .approve_pairing(&slot.slot, f.vault, "New", &"ab".repeat(32), &approval),
+        Err(StoreError::InvalidWraps)
+    ));
+}

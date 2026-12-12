@@ -92,7 +92,16 @@ pub struct MeshState {
 struct Log {
     file: File,
     persisted: usize,
+    /// Framed size after the last compaction rewrite (0 = never). The
+    /// auto-trigger fires only once the log has at least doubled past
+    /// it (bug B2 churn rerun): rewriting the whole log on every flush
+    /// over budget made merge-back take minutes and starved sessions.
+    compacted_at: usize,
 }
+
+/// Compaction budget for `mesh.log` (bug B2): at most ~32 MiB of
+/// framed history before the log is rewritten as checkpoint + tail.
+pub const LOG_BUDGET: usize = 32 * 1024 * 1024;
 
 impl Log {
     fn write(&mut self, device: &mut Device) -> io::Result<()> {
@@ -103,6 +112,22 @@ impl Log {
             self.file.sync_all()?;
             self.persisted += bytes.len();
         }
+        Ok(())
+    }
+
+    /// Rewrites the log file from the device's compacted bytes (written
+    /// aside, synced, renamed — the same discipline as `applied`).
+    fn rewrite(&mut self, dir: &Path, bytes: &[u8]) -> io::Result<()> {
+        let aside = dir.join(format!("{LOG}.new"));
+        let _ = fs::remove_file(&aside);
+        create_private(&aside, bytes)?;
+        // Close the append handle before replacing the file (required
+        // on Windows; harmless elsewhere).
+        self.file = File::open(dir.join(LOG))?;
+        fs::rename(&aside, dir.join(LOG))?;
+        sync_folder(dir)?;
+        self.file = open_log(&dir.join(LOG))?;
+        self.persisted = bytes.len();
         Ok(())
     }
 }
@@ -226,7 +251,11 @@ impl MeshState {
         let mut state = Self {
             dir: dir.to_owned(),
             _owner: owner,
-            log: Log { file, persisted: 0 },
+            log: Log {
+                file,
+                persisted: 0,
+                compacted_at: 0,
+            },
             device,
             applied: Applied::default(),
         };
@@ -263,6 +292,7 @@ impl MeshState {
             log: Log {
                 file,
                 persisted: kept,
+                compacted_at: 0,
             },
             device,
             applied,
@@ -272,7 +302,30 @@ impl MeshState {
     /// Saves what changed and syncs it. Call before anything leaves the
     /// device.
     pub fn flush(&mut self) -> io::Result<()> {
-        self.log.write(&mut self.device)
+        self.log.write(&mut self.device)?;
+        if self.device.bytes().len() > LOG_BUDGET
+            && self.device.bytes().len() >= self.log.compacted_at.saturating_mul(2).max(1)
+        {
+            self.compact().map_err(|error| match error {
+                StateError::Io(inner) => inner,
+                other => io::Error::other(format!("{other:?}")),
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Compacts the log now (bug B2): rewrites `mesh.log` as
+    /// checkpoint + tail and drops non-live content from RAM. Safe to
+    /// call any time the device is exclusively held (the state lock).
+    pub fn compact(&mut self) -> Result<usize, StateError> {
+        let size = self
+            .device
+            .compact(0)
+            .map_err(|error| StateError::Io(io::Error::other(format!("{error:?}"))))?;
+        let bytes = self.device.bytes().to_vec();
+        self.log.rewrite(&self.dir, &bytes)?;
+        self.log.compacted_at = size;
+        Ok(size)
     }
 
     /// One sync session with a peer over `conn`, saving as it goes.

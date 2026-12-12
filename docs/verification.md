@@ -75,6 +75,8 @@ Follow-up (same day, `iris/large-vault-scans`): backlinks, the tasks query and B
 
 Follow-up 2 (same day, `iris/bases-speed`): the Bases evaluator borrows cached per-note properties/tags/link targets (`RowRef`/`CachedNote`, `Base::query_with_rows`) instead of cloning every note's text and re-parsing it per query, and `Vault::query_tasks` reads task lines and heading paths from the same stamp-keyed parse cache instead of `load_note` + a fresh syntax parse per note. The guard now also asserts repeat Bases ≤ cold/4 and repeat `query_tasks` ≤ cold/4, cached-vs-fresh equality for both, and edit/delete/rename freshness for `query_tasks`; mutation-checked. At 10,000 notes repeat Bases 56 ms and repeat `query_tasks` 29 ms (before: 456 ms / 611 ms every call; targets <150 ms met). Measurements: `docs/perf/2026-12-12-large-vault.md`.
 
+Follow-up 3 (same day, `iris/rename-apply-cache`): the move/rename link scan (`plan_move_links`, used by `preview_batch` and by apply's re-plan) reads notes and canvases through the stamp-keyed parse cache (`cached_note`) and reuses each note's movable links cached per stamp (`plan_link_updates_cached`); no fsync, journal, write-ordering, or `links_changed` change. The guard `repeat_move_preview_and_apply_are_fast_and_fresh` in `large_vault_scans.rs` (6,000-note temp vault) asserts repeat preview ≤ cold/3 (measured pair cold ~480 ms, repeat ~140 ms on the bench desktop), cached plan equals a fresh vault's plan, and an external edit between preview and apply is refused with `links_changed`. Red first (repeat ~= cold before the fix). At 10,000 notes isolated preview fell from ~454 ms to ~128 ms repeat and apply from ~470 ms to ~179 ms, fsync count unchanged (1,012). Measurements: `docs/perf/2026-12-12-rename-apply.md`, section "Implemented".
+
 ## Sync step 2 (pending conflicts) and mesh B1 (churn convergence)
 
 Latest: December 12, `cb63dcb`, CI gate green on all six jobs. Sync step 2 is covered by:
@@ -84,6 +86,19 @@ Latest: December 12, `cb63dcb`, CI gate green on all six jobs. Sync step 2 is co
 - `web_sync.mjs`.
 
 Mesh B1 is covered by `pkm-mesh/tests/session.rs` `dropped_long_transfers_still_converge` (red before chunking) and the churn proptest. Iris's scaled loopback churn (`scripts/stress/mesh_churn.py`, seed 42, 240 s, 1,106 ops, kill -9 restarts) converged 66 s into settle with zero divergences; all three `mesh.log` files were byte-identical (742,151,505 bytes).
+
+## Mesh B2 (compaction: bounded log and RAM)
+
+Branch `iris/mesh-b2-compaction`. New tests in
+`crates/pkm-mesh/tests/compaction.rs` (8): log/resident bounded after
+400 edits of the same files; device offline across compactions
+converges (in-memory and over budgeted sessions, three devices);
+pending conflicts (both sides + merge base) survive compaction in
+RAM and across reopen; interleaved two-author history reopens after
+compaction (rewrite order regression); dropped merge base is
+re-fetched so views agree (churn Notes/N19 regression). Scaled churn
+rerun (seed 42, B1 parameters): converged, FINAL divergences=0,
+byte-identical trees; mesh.log 31/37/87 MB vs B1's 742 MB each.
 
 ## Mesh removal safety (B3)
 
@@ -1761,3 +1776,17 @@ minimal deterministic tests in `crates/pkm-sync-server/tests/stress_minimal.rs`
 | Minimal tests | `cargo test -p pkm-sync-server --test stress_minimal`: 10 passed (SSS-02/04/08/09/10 red before their fixes). |
 | Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait` (incl. the 27 existing engine tests). |
 | GitHub CI | `check.yml` on `iris/sync-server-stress`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the exact final SHA; run id in the task report. |
+## Security hunt: MCP + sync server (`iris/mcp-security-hunt`, 2026-12-12)
+
+Findings and live-probe evidence: `docs/bugs/2026-12-12-security-hunt.md`
+(SECRET-01 hidden-folder note paths, fixed; SECRET-02 unbounded note reads,
+fixed). Probes ran on the Bazzite desktop against synthetic vaults and a
+loopback sync server through `scripts/run_heavy.sh --wait`.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12: `hidden_folder_note_paths_are_refused` FAILED (hidden read succeeded); `oversized_note_is_refused` passed only after `MAX_NOTE_BYTES` existed (compile error E0425 before). |
+| Green after the fixes | 2026-12-12: `cargo test -p pkm-vault-fs -p pkm-mcp -p pkm-sync-server` exit 0 (429 tests) on the Bazzite desktop through `scripts/run_heavy.sh --wait`, including the three new tests. |
+| Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
+| GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
+
