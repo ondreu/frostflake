@@ -1008,14 +1008,13 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .note-table:hover .table-grid-open, .table-grid-open:focus-visible { opacity: 1; }
 .table-grid-open:hover { background: var(--color-surface-2); color: var(--color-text); }
 .table-handle { position: absolute; z-index: 5; }
-.table-handle summary {
+.table-handle-trigger {
   display: grid; place-items: center; width: 18px; height: 18px; padding: 0;
   border-radius: var(--radius-subtle); color: var(--color-text-muted); background: transparent;
   font-size: 13px; line-height: 1; cursor: grab; list-style: none; opacity: 0;
   transition: opacity var(--motion-fast) var(--ease-ui), background var(--motion-fast) var(--ease-ui);
 }
-.table-handle summary::-webkit-details-marker { display: none; }
-.table-handle summary:hover, .table-handle[open] summary { opacity: 1; background: var(--color-surface-3); color: var(--color-text); }
+.table-handle-trigger:hover, .table-handle-trigger:focus-visible { opacity: 1; background: var(--color-surface-3); color: var(--color-text); }
 .table-handle-menu {
   position: absolute; inset: calc(100% + var(--space-1)) auto auto 0; z-index: 20;
   display: grid; min-width: 160px; padding: var(--space-1);
@@ -1029,9 +1028,9 @@ summary.tag-row { list-style: none; cursor: pointer; }
 }
 .table-handle-menu button:hover:not(:disabled) { background: var(--color-surface-2); filter: none; }
 .table-col-handle { top: 1px; right: 1px; }
-.table-col-handle summary { width: 16px; height: 16px; font-size: 11px; }
+.table-col-handle .table-handle-trigger { width: 16px; height: 16px; font-size: 11px; }
 .table-col-handle .table-handle-menu { inset: calc(100% + 2px) 0 auto auto; }
-th:hover > .table-col-handle summary, .table-col-handle[open] summary { opacity: 1; }
+th:hover > .table-col-handle .table-handle-trigger, .table-col-handle .table-handle-trigger:focus-visible { opacity: 1; }
 .table-row-head {
   width: 22px; min-width: 22px; padding: 0 !important; border: 0 !important;
   background: transparent !important; position: relative;
@@ -1039,7 +1038,7 @@ th:hover > .table-col-handle summary, .table-col-handle[open] summary { opacity:
 .table-corner { width: 22px; min-width: 22px; padding: 0 !important; border: 0 !important; background: transparent !important; }
 .table-row-head .table-handle { inset: 50% auto auto 1px; transform: translateY(-50%); }
 .table-row-head .table-handle-menu { inset: 100% auto auto 0; }
-tr:hover > .table-row-head > .table-handle summary, .table-row-head .table-handle[open] summary { opacity: 1; }
+tr:hover > .table-row-head .table-handle-trigger, .table-row-head .table-handle-trigger:focus-visible { opacity: 1; }
 
 /* The app's right-click menu. */
 .app-context-menu {
