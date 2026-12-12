@@ -629,7 +629,7 @@ try {
     await writeFile(join(vault, draftPath), encode("Restart draft base.\n"));
     await window.goTo(draftPath);
     await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
-    await window.until("return document.querySelector('.preview .unit[data-unit=\"paragraph\"]') !== null");
+    await window.until("return document.querySelectorAll('.preview [data-unit]').length > 0");
     await window.click(await window.find("xpath", "//div[@data-unit='paragraph']"));
     await window.run(`
       const range = document.createRange();

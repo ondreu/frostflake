@@ -17,6 +17,8 @@ node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
 node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
 node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_web.wasm
 node scripts/web_spike.mjs target/debug/pkm-mcp "$@"
+node scripts/web_drafts.mjs "$@"
+node scripts/web_drafts.mjs --store indexeddb "$@"
 node scripts/web_sync.mjs target/debug "$@"
 node scripts/web_sync.mjs target/debug --store indexeddb "$@"
 node scripts/web_welcome.mjs "$@"
