@@ -352,3 +352,103 @@ fn a_removed_device_shows_itself_as_removed_after_a_refused_session() {
         Err(MembershipError::NotAMember(beta))
     );
 }
+
+/// Stress-hunt support (mesh stress hunt, 2026-12-12): the churn harness
+/// must be able to force compaction on a tight budget and to read a
+/// device's status after the churn, without new CLI commands. The budget
+/// comes from `PKM_MESH_LOG_BUDGET_BYTES` (0 keeps the default); the
+/// inspection is a read-only open that never takes the state lock, so it
+/// works while the device process is stopped (or even running).
+#[test]
+fn log_budget_reads_the_env_override() {
+    use pkm_mesh_native::state::{DEFAULT_LOG_BUDGET, log_budget};
+    assert_eq!(DEFAULT_LOG_BUDGET, 32 * 1024 * 1024);
+    assert_eq!(log_budget_from(None), DEFAULT_LOG_BUDGET);
+    assert_eq!(log_budget_from(Some("0")), DEFAULT_LOG_BUDGET);
+    assert_eq!(log_budget_from(Some("1048576")), 1024 * 1024);
+    assert_eq!(log_budget_from(Some("not-a-number")), DEFAULT_LOG_BUDGET);
+    // The env var itself resolves (unset in the test process).
+    let _ = log_budget();
+}
+
+/// A flush past a tight budget compacts immediately: the smoke test the
+/// churn scenarios rely on to force frequent compaction.
+#[test]
+fn a_flush_past_a_tight_budget_compacts_the_log() {
+    use pkm_mesh_native::state::log_budget_from;
+    let dir = tempfile::tempdir().unwrap();
+    let vault_dir = tempfile::tempdir().unwrap();
+    std::env::set_var("PKM_MESH_LOG_BUDGET_BYTES", "4096");
+    let vault = Vault::open(vault_dir.path()).unwrap();
+    let mut state = MeshState::create_first(dir.path(), &root(), "alpha").unwrap();
+    // ~100 KiB of same-file history: generations of a 1 KiB note.
+    for step in 0..100 {
+        fs::write(
+            vault_dir.path().join("note.md"),
+            format!("step {step} {}\n", "x".repeat(1024)),
+        )
+        .unwrap();
+        state.reconcile(&vault).unwrap();
+    }
+    state.flush().unwrap();
+    let on_disk = fs::read(dir.path().join("mesh.log")).unwrap().len();
+    std::env::remove_var("PKM_MESH_LOG_BUDGET_BYTES");
+    let _ = log_budget_from;
+    assert!(
+        on_disk < 100 * 1024,
+        "log did not compact under a tight budget: {on_disk} bytes"
+    );
+    // And it still opens cleanly with the same view.
+    drop(state);
+    let again = MeshState::open(dir.path()).unwrap();
+    assert!(again.device.replica.view().contains_key("note.md"));
+}
+
+/// Read-only status inspection: works while the device is open elsewhere
+/// (the owner lock does not block it) and after it closed, and reports
+/// pending conflicts plus a complete version listing.
+#[test]
+fn status_can_be_read_while_the_device_is_open_elsewhere() {
+    let (state_a, state_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = MeshState::create_first(state_a.path(), &root(), "alpha").unwrap();
+    let mut b =
+        MeshState::create_joining(state_b.path(), a.device.roster.create_op().clone()).unwrap();
+    let beta = b.device.member_key();
+    a.device.approve(beta, "beta").unwrap();
+    a.flush().unwrap();
+    b.flush().unwrap();
+    connect(&mut a.device, &mut b.device, None).unwrap();
+    a.device
+        .replica
+        .write("note.md", Some(b"base line\nsecond\n".to_vec()));
+    b.device
+        .replica
+        .write("note.md", Some(b"base line\nsecond\n".to_vec()));
+    connect(&mut a.device, &mut b.device, None).unwrap();
+    a.device
+        .replica
+        .write("note.md", Some(b"alpha edits\nsecond\n".to_vec()));
+    b.device
+        .replica
+        .write("note.md", Some(b"beta edits\nsecond\n".to_vec()));
+    connect(&mut a.device, &mut b.device, None).unwrap();
+    a.flush().unwrap();
+    // While `a` is still open (owner lock held), the read-only open works.
+    let status = pkm_mesh_native::state::status(state_a.path()).unwrap();
+    assert!(
+        status.pending.iter().any(|p| p.path == "note.md"),
+        "pending conflict not reported: {:?}",
+        status.pending
+    );
+    let versions = status
+        .versions
+        .iter()
+        .find(|(path, _)| path == "note.md")
+        .map(|(_, list)| list.len())
+        .unwrap_or(0);
+    assert!(
+        versions >= 3,
+        "note.md history incomplete: {versions} versions"
+    );
+    assert!(status.resident_bytes > 0);
+}

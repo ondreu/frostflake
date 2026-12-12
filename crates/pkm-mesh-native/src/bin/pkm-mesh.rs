@@ -8,6 +8,12 @@
 //!                    --name NAME --allow-write
 //!   pkm-mesh approve --state DIR --device KEY --name NAME
 //!   pkm-mesh remove  --state DIR --device KEY     (and what it admitted)
+//!   pkm-mesh add     --state DIR --device KEY --name NAME (re-admit a
+//!                    removed device; its post-removal writes stay hidden)
+//!   pkm-mesh status  --state DIR [--json]         (read-only inspection:
+//!                    pending conflicts, version listings, log size; works
+//!                    while the device process runs)
+//!   pkm-mesh history --state DIR --path PATH [--json] (one path's versions)
 //!   pkm-mesh devices --state DIR                  (the device map's data)
 //!   pkm-mesh serve   --state DIR --vault DIR --listen ADDR --allow-write
 //!   pkm-mesh sync    --state DIR --vault DIR --peer ADDR --allow-write
@@ -45,7 +51,7 @@ use pkm_mesh_native::{
     noise::NoiseConn,
     running::report,
     service::{LanSettings, MeshService},
-    state::{DeviceStatus, MeshState},
+    state::{DeviceStatus, MeshState, StateError, status},
 };
 use pkm_vault_fs::Vault;
 
@@ -62,7 +68,7 @@ impl Args {
         let mut values = HashMap::new();
         let mut flags = Vec::new();
         while let Some(arg) = args.next() {
-            if arg == "--allow-write" || arg == "--yes" {
+            if arg == "--allow-write" || arg == "--yes" || arg == "--json" {
                 flags.push(arg);
                 continue;
             }
@@ -298,6 +304,64 @@ fn run() -> Result<(), String> {
             // listener behind.
             let _quiet = service.quiet();
             std::process::exit(0);
+        }
+        "add" => {
+            let mut state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;
+            let device = MemberKey::from_hex(args.get("--device")?).ok_or("device is not a key")?;
+            state
+                .device
+                .approve(device, args.get("--name")?)
+                .map_err(|error| format!("{error:?}"))?;
+            state.flush().map_err(|error| error.to_string())?;
+            println!("approved");
+        }
+        "status" => {
+            // Read-only inspection: never takes the owner lock, so it
+            // works while the device process runs (mesh stress hunt).
+            let report = status(&state_dir).map_err(|error| error.to_string())?;
+            if args.flags.iter().any(|flag| flag == "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string(&report).map_err(|error| error.to_string())?
+                );
+            } else {
+                for pending in &report.pending {
+                    println!("pending {} heads={}", pending.path, pending.heads.join(","));
+                }
+                for (path, revisions) in &report.versions {
+                    println!("{}: {} versions", path, revisions.len());
+                }
+                println!(
+                    "log_bytes={} resident_bytes={} pending={} paths={}",
+                    report.log_bytes,
+                    report.resident_bytes,
+                    report.pending.len(),
+                    report.versions.len()
+                );
+            }
+        }
+        "history" => {
+            let path = args.get("--path")?;
+            let report = status(&state_dir).map_err(|error| error.to_string())?;
+            let entries: Vec<&Vec<String>> = report
+                .versions
+                .iter()
+                .filter(|(candidate, _)| candidate == path)
+                .map(|(_, revisions)| revisions)
+                .collect();
+            if entries.is_empty() {
+                return Err(format!("no history for path {path}"));
+            }
+            if args.flags.iter().any(|flag| flag == "--json") {
+                println!(
+                    "{}",
+                    serde_json::json!({ "path": path, "versions": entries[0] })
+                );
+            } else {
+                for revision in entries[0] {
+                    println!("{revision}");
+                }
+            }
         }
         "devices" => {
             let state = MeshState::open(&state_dir).map_err(|error| error.to_string())?;

@@ -884,6 +884,27 @@ impl Replica {
         self.logs.keys()
     }
 
+    /// Every known path in the replica, sorted: view paths and
+    /// tombstone/rename-source paths alike (the `by_path` index keys,
+    /// spelled as the view spells them). Inspection tools use this to
+    /// enumerate history without guessing paths from the vault files.
+    pub fn paths(&self) -> Vec<String> {
+        self.by_path
+            .keys()
+            .map(|key| self.spelling_of(key).unwrap_or_else(|| key.clone()))
+            .collect()
+    }
+
+    /// The spelling of a path-key: the newest spelling any version at
+    /// the key carries (case renames change it under the same key).
+    fn spelling_of(&self, key: &str) -> Option<String> {
+        self.by_path.get(key).and_then(|ids| {
+            ids.iter()
+                .rev()
+                .find_map(|id| self.versions.get(id).map(|version| version.path.clone()))
+        })
+    }
+
     /// A note's retained versions (T17), newest first.
     ///
     /// This is the one place history retention is read: log compaction
