@@ -103,6 +103,13 @@ fn a_device_offline_across_a_compaction_still_converges() {
     // And it keeps converging afterwards.
     write(&mut a, "note.md", "a final\n");
     a.compact(0).expect("compact a again");
+    {
+        let snap = a.replica.snapshot_for(&b.replica.frontier());
+        eprintln!("DBG pre-second: snap len={} seqs={:?} behind={} a-frontier={:?} b-frontier={:?}",
+            snap.len(), snap.iter().map(|e| e.seq).collect::<Vec<_>>(),
+            !a.replica.frontier_at_or_after_floor(&b.replica.frontier()),
+            a.replica.frontier(), b.replica.frontier());
+    }
     connect(&mut a, &mut b, None).expect("second converge");
     eprintln!("DBG second: b heads note={:?} b view keys={:?} a heads={:?}",
         b.replica.heads("note.md"), b.replica.view().keys().collect::<Vec<_>>(), a.replica.heads("note.md"));
