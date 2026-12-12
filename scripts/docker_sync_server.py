@@ -61,6 +61,13 @@ class Devices:
         self.commands = {}
         for name, info in infos.items():
             state_dir = root / f"{name}.sync"
+            source = root.parent / f"{name}.sync" if (root.parent / f"{name}.sync").exists() else None
+            if source and source != state_dir and not (state_dir / "token").exists():
+                state_dir.mkdir(parents=True, exist_ok=True)
+                for filename in ("token", "key", "signing.key", "trust.json", "wrapping.key"):
+                    candidate = source / filename
+                    if candidate.exists():
+                        (state_dir / filename).write_bytes(candidate.read_bytes())
             vault = root / name
             vault.mkdir(exist_ok=True)
             command = [client, str(vault), "--state", str(state_dir),
