@@ -846,7 +846,7 @@ impl Vault {
                     }
                 }
                 "delete" => {
-                    match item.before_bytes {
+                    match &item.before_bytes {
                         Some(bytes) => match self.read_note(&item.path) {
                             Ok(_) => changed.push(item.path.clone()),
                             Err(error) if error.code() == "note_not_found" => {
@@ -855,7 +855,7 @@ impl Vault {
                                     path: item.path.clone(),
                                     kind: "delete".to_owned(),
                                     expected_revision: String::new(),
-                                    restore_revision: Revision::of(&bytes).to_string(),
+                                    restore_revision: Revision::of(bytes).to_string(),
                                     action: "create".to_owned(),
                                 });
                             }

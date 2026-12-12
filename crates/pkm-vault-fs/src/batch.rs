@@ -266,7 +266,7 @@ pub struct InspectedBatch {
 
 /// One journal entry as inspection sees it: the outcome and the bytes the
 /// item replaced (captured at apply time).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct InspectedEntry {
     pub outcome: Option<BatchOutcome>,
     pub before_bytes: Option<Vec<u8>>,
