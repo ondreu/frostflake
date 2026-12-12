@@ -541,24 +541,36 @@ impl Replica {
         for (_author, log) in &self.logs {
             for (entry, _) in log {
                 let id = entry.version.id();
+                // Every entry travels (seqs stay consecutive on the
+                // receiver): kept versions with their loaded bytes,
+                // dropped ones as digest-only metadata.
+                let mut version = entry.version.clone();
                 if keep.contains(&id) {
-                    // Attach the loaded bytes from the index: an entry
-                    // clone can carry a dropped cell while the index
-                    // holds the bytes (compaction drops via the index,
-                    // but a re-sent twin may not have resolved the log
-                    // copy). Kept versions are loaded by construction.
-                    let mut version = entry.version.clone();
                     if let Some(bytes) = self.versions.get(&id).and_then(|v| v.content_bytes()) {
                         version.content = ContentCell::new(Some(bytes));
                     }
-                    out.push(Entry {
-                        version,
-                        ..entry.clone()
-                    });
+                } else if entry.version.content_bytes().is_none() && entry.version.has_content() {
+                    // Already a dropped cell: keep its digest.
+                    version.content = ContentCell::dropped_with_digest(
+                        true,
+                        entry.version.content.digest(),
+                    );
+                } else if entry.version.content_bytes().is_some() {
+                    // Not yet compacted locally: drop for the transfer
+                    // (the receiver only needs the metadata here).
+                    version.content = ContentCell::dropped_with_digest(
+                        true,
+                        entry.version.content.digest(),
+                    );
                 }
+                out.push(Entry {
+                    version,
+                    ..entry.clone()
+                });
             }
         }
-        self.dependency_order(out)
+        out.sort_by(|x, y| x.author.cmp(&y.author).then(x.seq.cmp(&y.seq)));
+        out
     }
 
     /// Adopts snapshot entries: entries at or after our floor (or with
@@ -744,6 +756,7 @@ impl Replica {
     }
 
     fn insert(&mut self, entry: Entry) {
+        let mut entry = entry;
         let hash = entry.hash();
         let id = entry.version.id();
         if !self.versions.contains_key(&id) {
@@ -753,6 +766,9 @@ impl Replica {
                 .push(id);
             self.versions.insert(id, entry.version.clone());
         } else {
+            // The log copy must share the index cell, or compaction
+            // dropping via the index would leave bytes in the log copy.
+            entry.version.content = self.versions[&id].content.clone();
             // Share one content cell per version id, and resolve a
             // dropped twin when a fuller copy arrives.
             let held = self.versions[&id].content.clone();
@@ -1243,8 +1259,17 @@ impl Replica {
                 version.content.drop_bytes();
             }
         }
-        // Dropped entries in the logs share the same cells (insert
-        // shares by id), so dropping via the index covers them.
+        // Log copies share the index cell (insert guarantees it), so
+        // dropping via the index covers them; drop via the logs too
+        // for any entry inserted before sharing was established.
+        for log in self.logs.values() {
+            for (entry, _) in log {
+                let id = entry.version.id();
+                if !keep.contains(&id) {
+                    entry.version.content.drop_bytes();
+                }
+            }
+        }
         self.floor = frontier
             .iter()
             .map(|(author, (len, _))| (author.clone(), *len))

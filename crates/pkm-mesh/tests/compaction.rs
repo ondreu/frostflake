@@ -42,7 +42,7 @@ fn log_and_resident_content_stay_bounded_after_many_edits_of_the_same_files() {
     // Compact repeatedly until stable: the log must shrink to roughly
     // the live content (two live files), not keep every version.
     for _ in 0..4 {
-        a.compact(std::u64::MAX).expect("compact");
+        a.compact(u64::MAX).expect("compact");
     }
     let after = a.bytes().len();
     let live = 64 * 1024 + "step 199\n".len();
@@ -96,8 +96,6 @@ fn a_device_offline_across_a_compaction_still_converges() {
     write(&mut a, "note.md", "a final\n");
     a.compact(0).expect("compact a again");
     connect(&mut a, &mut b, None).expect("second converge");
-    eprintln!("DEBUG a frontier={:?} floor={:?}", a.replica.frontier(), a.replica.floor());
-    eprintln!("DEBUG b frontier={:?} floor={:?}", b.replica.frontier(), b.replica.floor());
     assert_eq!(a.replica.view(), b.replica.view());
     assert_eq!(
         b.replica
