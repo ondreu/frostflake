@@ -2641,9 +2641,11 @@ mod tests {
             inspected.request.as_ref().map(|r| r.batch_id.as_str()),
             Some("interrupted-pinned-move")
         );
-        assert!(inspected.entries[0]
-            .as_ref()
-            .is_some_and(|entry| entry.outcome.is_none() && entry.before_bytes.is_none()));
+        assert!(
+            inspected.entries[0]
+                .as_ref()
+                .is_some_and(|entry| entry.outcome.is_none() && entry.before_bytes.is_none())
+        );
         fs::rename(
             root.path().join("Research/Spills.md"),
             root.path().join("Archive/Spill kit.md"),
