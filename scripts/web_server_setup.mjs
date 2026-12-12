@@ -300,7 +300,7 @@ try {
   await waitIdle(page);
   const rotated = execFileSync(clientBinary, ["rotate", "--state", nativeState,
     "--server", serverUrl, "--vault-id", fields.vault_id, "--token-file", tokenFile,
-    "--key-file", keyFile], { encoding: "utf8" }).trim();
+    "--key-file", keyFile, "--device-id", fields.device_id], { encoding: "utf8" }).trim();
   const rotation = JSON.parse(rotated);
   assert.equal(rotation.done, true, `rotation did not finish: ${rotated}`);
   console.log("rotate: native laptop moved the heads to", rotation.epoch);
