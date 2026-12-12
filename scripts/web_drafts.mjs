@@ -367,7 +367,14 @@ async function typingBurst(page) {
     if (cdp) await cdp.detach().catch(() => {});
   }
   // Settle past several 1 s autosaves, then check the document and the bytes.
-  await page.waitForTimeout(5_000);
+  for (let sample = 0; sample <= 10; sample += 1) {
+    if (sample > 0) await page.waitForTimeout(500);
+    const editorNow = await page.locator(".preview").textContent();
+    const diskNow = (await bytesOf(page, path)).toString("utf8");
+    const statusNow = await page.locator("p.status").textContent();
+    console.log(`TYP-01 t=${sample * 500}ms: editorLines=${lines.filter((line) => editorNow?.includes(line)).length}/24 diskLines=${lines.filter((line) => diskNow.includes(line)).length}/24 status=${statusNow} tail=${JSON.stringify(String(editorNow).slice(-160))}`);
+  }
+  await page.waitForTimeout(500);
   const shown = await page.locator(".preview").textContent();
   const storedAtSettle = (await bytesOf(page, path)).toString("utf8");
   const statusAtSettle = await page.locator("p.status").textContent();
