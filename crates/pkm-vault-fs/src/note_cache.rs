@@ -17,10 +17,21 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use cap_std::fs::Dir;
+use pkm_retrieval::bases::CachedNote;
 use pkm_retrieval::metadata::{self, Link, Task};
+use serde_json::Map;
 
 use crate::sync_replica::Stamp;
 use crate::{Vault, VaultError, load_note};
+
+/// Heading text above one task line: the nearest preceding heading.
+fn heading_for(headings: &[(usize, String)], start_byte: usize) -> Option<String> {
+    headings
+        .iter()
+        .rev()
+        .find(|(start, _)| *start <= start_byte)
+        .map(|(_, text)| text.clone())
+}
 
 /// One note's parsed data, shared between scans of the vault.
 pub(crate) struct ParsedNote {
@@ -34,7 +45,25 @@ pub(crate) struct ParsedNote {
     /// Checkbox task lines with the vault's global filter unset. A scan
     /// with a filter re-derives from `source`, which is cheap next to I/O.
     pub(crate) tasks: Arc<[Task]>,
+    /// Frontmatter properties as the Bases evaluator reads them: the YAML
+    /// mapping converted to JSON, empty when there is none or it is not a
+    /// mapping. Computed once per stamp.
+    pub(crate) properties: Arc<Map<String, serde_json::Value>>,
+    /// Link targets as written, in source order (no heading or alias).
+    pub(crate) link_targets: Arc<[String]>,
+    /// (start_byte, text) of every heading, in source order.
+    headings: Arc<[(usize, String)]>,
+    /// Global-filter task lines with their nearest preceding heading,
+    /// keyed by the filter tag (empty key = no filter). Computed once per
+    /// stamp on first use.
+    task_headings: Mutex<HashMap<String, TaskHeadingRows>>,
+    /// Filtered task lines per filter tag (empty key = no filter), so a
+    /// repeat scan under the vault's global filter re-derives nothing.
+    filtered_tasks: Mutex<HashMap<String, Arc<[Task]>>>,
 }
+
+/// `(start_byte, heading)` per task line, cached per note and filter.
+type TaskHeadingRows = Arc<[(usize, Option<String>)]>;
 
 /// Per-note parsed data seen so far, by vault path. Derived data, never in
 /// the vault; shared between views of a vault like the search caches.
@@ -118,12 +147,33 @@ impl Vault {
         let after = Stamp::of_file(&file)?;
         let kept = if after == stamp { stamp } else { Stamp::NEVER };
         let source: Arc<str> = Arc::from(note.source());
+        let tags: Arc<[String]> = metadata::tags(note.source()).into();
+        let links: Arc<[Link]> = metadata::links(note.source()).into();
+        let properties: Arc<Map<String, serde_json::Value>> =
+            Arc::new(match metadata::frontmatter(note.source()) {
+                Some(metadata::Frontmatter {
+                    value: Some(serde_json::Value::Object(object)),
+                    ..
+                }) => object,
+                _ => Map::new(),
+            });
+        let link_targets: Arc<[String]> = links.iter().map(|link| link.target.clone()).collect();
+        let headings: Arc<[(usize, String)]> = pkm_syntax::Parsed::new(note.source())
+            .headings()
+            .into_iter()
+            .map(|heading| (heading.range.start, heading.text))
+            .collect();
         let entry = Arc::new(ParsedNote {
             stamp: kept,
             revision: Arc::from(note.revision().to_string().as_str()),
-            tags: metadata::tags(note.source()).into(),
-            links: metadata::links(note.source()).into(),
+            tags,
+            links,
             tasks: metadata::tasks_filtered(note.source(), None).into(),
+            properties,
+            link_targets,
+            headings,
+            task_headings: Mutex::new(HashMap::new()),
+            filtered_tasks: Mutex::new(HashMap::new()),
             source,
         });
         self.note_cache.insert(path, Arc::clone(&entry))?;
@@ -133,5 +183,80 @@ impl Vault {
     /// Evicts parse-cache entries for notes a scan did not visit.
     pub(crate) fn evict_note_cache(&self, visited: &[String]) -> Result<(), VaultError> {
         self.note_cache.evict_stale(visited)
+    }
+}
+
+impl ParsedNote {
+    /// The note as a cached Bases row input: file facts now, cached
+    /// properties/tags/link targets from the parse cache.
+    pub(crate) fn cached_bases_note<'a>(
+        &'a self,
+        path: &'a str,
+        size: u64,
+        mtime_ms: Option<i64>,
+        ctime_ms: Option<i64>,
+    ) -> CachedNote<'a> {
+        CachedNote {
+            path,
+            size,
+            mtime_ms,
+            ctime_ms,
+            properties: &self.properties,
+            tags: &self.tags,
+            links: &self.link_targets,
+        }
+    }
+
+    /// Task lines under `filter` (the vault's global filter tag; `None`
+    /// for every checkbox), cached per stamp. The unfiltered lines are
+    /// the ones parsed with the note; a filtered scan derives once and
+    /// reuses.
+    pub(crate) fn tasks_for(&self, filter: Option<&str>) -> Result<Arc<[Task]>, VaultError> {
+        let key = filter.unwrap_or("");
+        if let Ok(map) = self.filtered_tasks.lock()
+            && let Some(hit) = map.get(key)
+        {
+            return Ok(Arc::clone(hit));
+        }
+        let computed: Arc<[Task]> = match filter {
+            None => Arc::clone(&self.tasks),
+            Some(_) => metadata::tasks_filtered(&self.source, filter).into(),
+        };
+        let mut map = self
+            .filtered_tasks
+            .lock()
+            .map_err(|_| io::Error::other("note filtered tasks poisoned"))?;
+        map.insert(key.to_owned(), Arc::clone(&computed));
+        Ok(computed)
+    }
+
+    /// Heading rows for already-derived `tasks`, cached under `key` (the
+    /// global-filter tag, empty for none). Callers that already hold the
+    /// task lines (the cached scan) skip a second derivation.
+    pub(crate) fn task_headings_for(
+        &self,
+        key: &str,
+        tasks: &[Task],
+    ) -> Result<TaskHeadingRows, VaultError> {
+        if let Ok(map) = self.task_headings.lock()
+            && let Some(hit) = map.get(key)
+        {
+            return Ok(Arc::clone(hit));
+        }
+        let computed: TaskHeadingRows = tasks
+            .iter()
+            .map(|task| {
+                (
+                    task.start_byte,
+                    heading_for(&self.headings, task.start_byte),
+                )
+            })
+            .collect();
+        let mut map = self
+            .task_headings
+            .lock()
+            .map_err(|_| io::Error::other("note task headings poisoned"))?;
+        map.insert(key.to_owned(), Arc::clone(&computed));
+        Ok(computed)
     }
 }

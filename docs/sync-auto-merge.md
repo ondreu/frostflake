@@ -1,7 +1,8 @@
 # Automatic sync conflict resolution
 
-Status: design decided December 11, 2026; step 1 (structured merge) implemented
-in this branch. Steps 2-4 are specified as next tasks at the end. This note
+Status: design decided December 11, 2026; steps 1 (structured merge), 2
+(pending-conflict records) and 3 (rename and binary wiring, below) are
+implemented. Step 4 (history exposure UI) is specified at the end. This note
 refines `docs/sync.md` (server path) and `docs/p2p.md` (mesh) where they
 currently make a conflict-copy file. Read with those two documents.
 
@@ -178,9 +179,13 @@ three choices against its draft as `theirs`.
 
 Both sides changed the bytes: a pending conflict of kind `BinaryOrKind`, both
 blob sets in history, the shown side by the same deterministic rule. No
-conflict-copy file, ever: today the server client copies the loser's bytes to
-`Name (conflict, Device, date).bin`; after step 3 it records the pending
-conflict instead, and "keep both" is the user's deliberate rename, once.
+conflict-copy file, ever: the server client records the pending conflict
+instead of copying the loser's bytes to `Name (conflict, Device, date).bin`.
+Answering "keep both" writes the other side under a deterministic numbered
+sibling name (`Name (2).bin`, `Name (3).bin`, ...) chosen at resolve time —
+the one case where a second file is the user's deliberate answer, made once,
+when they ask — while the shown side stays at the path. `keep_mine` and
+`keep_theirs` behave exactly as for text.
 
 ## Every case: what happens, what the user sees, where the loser lives
 
@@ -209,16 +214,18 @@ conflict instead, and "keep both" is the user's deliberate rename, once.
 
 ## When a copy is still unavoidable
 
-Exactly when the loser cannot be held anywhere but a file: (a) the user
-chooses "keep both" and wants both files -- that is a deliberate rename, not
-a copy the system makes; (b) a device holds a version no history names -- an
-unsaved draft, or a queued edit whose base plaintext was lost (server
-restore/rewind): the client keeps the queued bytes as a new file today, and
-step 3 keeps that one seam, because there is no version id to hold. Every
-other case holds both versions by construction, so no conflict-copy file is
-ever made for them. If a future history-pruning feature existed, pruned
-versions would need the same treatment; there is none today (tombstones and
-versions are never pruned in the first version, by design).
+Never as a system-made conflict copy. The remaining file-creating answer is
+(a) the user chooses "keep both" for a binary conflict and wants both
+files -- a deliberate numbered sibling written at resolve time (above), not
+a copy the system makes unasked. The old seam (b) is gone: a queued edit
+whose base plaintext was lost pends as a `no_base` record like every other
+overlap (its bytes are saved to the local base store, which is history),
+and a path held by a file over the sync size limit pends the same way
+instead of writing the incoming version next to it. Every case holds both
+versions by construction, so no conflict-copy file is ever made. If a
+future history-pruning feature existed, pruned versions would need the same
+treatment; there is none today (tombstones and versions are never pruned
+in the first version, by design).
 
 ## Corpus: before vs after
 
@@ -251,11 +258,22 @@ same bytes, and merging twice gives the same bytes (deterministic).
    pending conflict survives restart, resolves each way, dissolves on
    agreeing edits, and never writes a vault file. Bump `MERGE_ALGORITHM`
    (already bumped by step 1: 5 -> 6; bump again if the view rule changes).
-3. **Rename and binary wiring.** Server client: binary-vs-binary records a
-   pending conflict (no copy file); rename-vs-edit applies both; rename-vs-
-   rename picks deterministically by device id and records the other name in
-   history. Mesh: same rules in `spelling`/`resolve`. Tests mirror the sync
-   engine and mesh view tests.
+3. **Rename and binary wiring. DONE (December 12).** Server client: binary-
+   vs-binary records a pending conflict (no copy file); rename-vs-edit
+   applies both (a pull now finds a not-yet-pushed local rename by content,
+   so neither push order splits the file); rename-vs-rename picks the
+   smaller device name on every device — the loser re-asserts its name
+   under the winner's head when its own device id is smaller, and accepts
+   the winner's name when it is larger — with both rename versions in the
+   file's history (`list_note_versions`). Binary `keep_both` writes the
+   other side under a numbered sibling chosen at resolve time. A path a
+   large local file holds pends instead of taking a conflict copy. Mesh:
+   same rules in `resolve`/`view` — content-based rename lineages collapse
+   rename+edit and rename+rename (winner by author device id, then version
+   id) into one file, history follows the lineage, binary `keep_both`
+   appends the sibling version; `MERGE_ALGORITHM` bumped 7 -> 8. Tests:
+   engine tests for both push orders of each row, mesh simulation tests
+   for each row, and rename steps in the web/desktop sync harnesses.
 4. **History exposure.** "Versions of this note" in the core (server: version
    list per `file_id`; mesh: the version DAG), exposed over MCP and the host
    APIs, so "see other version" is one call from any UI. Quiet indicator on

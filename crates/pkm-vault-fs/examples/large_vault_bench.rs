@@ -135,6 +135,24 @@ fn main() {
         &format!("{:?}", std::mem::size_of_val(&result)),
     );
 
+    // tasks-query block over the whole vault, twice. The repeat is served
+    // by the parse cache (heading paths included); the first call may
+    // already be warm from the backlinks scan above (shared cache).
+    let t = Instant::now();
+    let qt = vault
+        .query_tasks("not done", Some("2026-01-15"))
+        .expect("query_tasks");
+    report("query_tasks", t, &format!("{} tasks", qt.tasks.len()));
+    let t = Instant::now();
+    let qt = vault
+        .query_tasks("not done", Some("2026-01-15"))
+        .expect("query_tasks repeat");
+    report(
+        "query_tasks_repeat",
+        t,
+        &format!("{} tasks", qt.tasks.len()),
+    );
+
     // Single-note save: append a line to one note via the edit path.
     let note_path = "Beta/Overview/0/Note 00001.md";
     let note = vault.read_note(note_path).expect("read for save");

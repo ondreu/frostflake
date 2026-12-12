@@ -38,21 +38,71 @@ pub struct NoteInput {
     pub text: String,
 }
 
-/// A note's facts, read once per query.
-#[derive(Debug, Clone)]
-struct Row {
-    path: String,
-    size: u64,
-    mtime: Option<i64>,
-    ctime: Option<i64>,
-    properties: Map<String, Json>,
-    tags: Vec<String>,
-    /// Link targets as written (without heading or alias).
-    links: Vec<String>,
+/// A note whose derived data (properties, tags, link targets) is already
+/// parsed and cached: the evaluator borrows it instead of re-parsing the
+/// note text per query. The vault fills this from its stamp-keyed parse
+/// cache; the JSON path parses `text` once per request as before.
+pub struct CachedNote<'a> {
+    pub path: &'a str,
+    pub size: u64,
+    pub mtime_ms: Option<i64>,
+    pub ctime_ms: Option<i64>,
+    pub properties: &'a Map<String, Json>,
+    pub tags: &'a [String],
+    pub links: &'a [String],
 }
 
-impl Row {
-    fn new(note: &NoteInput) -> Self {
+/// Parsed data kept alive for one JSON query of [`RowRef::from_inputs`].
+/// Vectors are pre-sized by the caller so their buffers never move while
+/// rows borrow from them.
+#[derive(Default)]
+struct ParsedRows {
+    properties: Vec<Map<String, Json>>,
+    tags: Vec<Vec<String>>,
+    links: Vec<Vec<String>>,
+}
+
+impl ParsedRows {
+    fn with_capacity(notes: usize) -> Self {
+        Self {
+            properties: Vec::with_capacity(notes),
+            tags: Vec::with_capacity(notes),
+            links: Vec::with_capacity(notes),
+        }
+    }
+}
+
+/// One row as the evaluator reads it: borrowed cached data when the caller
+/// has it, owned parsed data on the JSON path. `path` is always borrowed
+/// from the caller's storage, which outlives the query.
+#[derive(Debug, Clone)]
+pub struct RowRef<'a> {
+    pub path: &'a str,
+    pub size: u64,
+    pub mtime: Option<i64>,
+    pub ctime: Option<i64>,
+    pub properties: &'a Map<String, Json>,
+    pub tags: &'a [String],
+    pub links: &'a [String],
+}
+
+impl<'a> RowRef<'a> {
+    pub fn from_cached(note: &CachedNote<'a>) -> Self {
+        Self {
+            path: note.path,
+            size: note.size,
+            mtime: note.mtime_ms,
+            ctime: note.ctime_ms,
+            properties: note.properties,
+            tags: note.tags,
+            links: note.links,
+        }
+    }
+
+    /// Parses one note from its text (the JSON path): frontmatter properties,
+    /// tags, and link targets, exactly as the evaluator always read them,
+    /// appended to `owned`. Returns the index of the new entry.
+    fn parse_into(note: &NoteInput, owned: &mut ParsedRows) -> usize {
         let markdown = Path::new(&note.path)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
@@ -64,22 +114,42 @@ impl Row {
             }) => object,
             _ => Map::new(),
         };
-        Self {
-            path: note.path.clone(),
-            size: note.size,
-            mtime: note.mtime_ms,
-            ctime: note.ctime_ms,
-            properties,
-            tags: metadata::tags(text),
-            links: metadata::links(text)
+        owned.properties.push(properties);
+        owned.tags.push(metadata::tags(text));
+        owned.links.push(
+            metadata::links(text)
                 .into_iter()
                 .map(|link| link.target)
                 .collect(),
+        );
+        owned.properties.len() - 1
+    }
+
+    /// Builds the rows of a JSON query: parses every note into `owned`
+    /// first (two phases, so no mutable borrow overlaps the rows), then
+    /// borrows the parsed data by index. `owned` is pre-sized by the
+    /// caller, so its buffers never move while rows borrow from them.
+    fn from_inputs<'b>(notes: &'b [NoteInput], owned: &'b mut ParsedRows) -> Vec<RowRef<'b>> {
+        for note in notes {
+            Self::parse_into(note, owned);
         }
+        notes
+            .iter()
+            .enumerate()
+            .map(|(index, note)| RowRef {
+                path: &note.path,
+                size: note.size,
+                mtime: note.mtime_ms,
+                ctime: note.ctime_ms,
+                properties: &owned.properties[index],
+                tags: &owned.tags[index],
+                links: &owned.links[index],
+            })
+            .collect()
     }
 
     fn name(&self) -> &str {
-        self.path.rsplit('/').next().unwrap_or(&self.path)
+        self.path.rsplit('/').next().unwrap_or(self.path)
     }
 
     fn basename(&self) -> &str {
@@ -804,10 +874,10 @@ impl Parser {
 
 /// What an expression is evaluated against.
 struct Scope<'a> {
-    row: &'a Row,
-    rows: &'a [Row],
+    row: &'a RowRef<'a>,
+    rows: &'a [RowRef<'a>],
     /// The base file, which `this` refers to; `None` without a base file.
-    this: Option<&'a Row>,
+    this: Option<&'a RowRef<'a>>,
     formulas: &'a BTreeMap<String, String>,
     now_ms: i64,
     depth: usize,
@@ -1024,13 +1094,13 @@ impl Scope<'_> {
     }
 
     /// A file fact of `row`, with backlinks read from every row.
-    fn file_field_of(&self, row: &Row, name: &str) -> Eval {
+    fn file_field_of(&self, row: &RowRef, name: &str) -> Eval {
         let text = |value: &str| Value::Text(value.to_owned());
         let date = |ms: Option<i64>| ms.map_or(Value::Null, |ms| Value::Date { ms, time: true });
         Ok(match name {
             "name" => text(row.name()),
             "basename" => text(row.basename()),
-            "path" => text(&row.path),
+            "path" => text(row.path),
             "folder" => text(row.folder()),
             "ext" => text(row.ext()),
             "size" => Value::Number(row.size as f64),
@@ -1042,7 +1112,7 @@ impl Scope<'_> {
                 self.rows
                     .iter()
                     .filter(|other| other.links.iter().any(|link| row.is_named_by(link)))
-                    .map(|other| text(&other.path))
+                    .map(|other| text(other.path))
                     .collect(),
             ),
             "properties" => Value::Object(row.properties.clone()),
@@ -1514,8 +1584,14 @@ impl Base {
     /// note type (the `type` property), with the properties those notes use
     /// as columns, most used first.
     pub fn automatic(notes: &[NoteInput]) -> Self {
-        let rows: Vec<Row> = notes.iter().map(Row::new).collect();
-        let columns = |rows: &[&Row]| {
+        let mut owned = ParsedRows::with_capacity(notes.len());
+        let rows = RowRef::from_inputs(notes, &mut owned);
+        Self::automatic_from_rows(&rows)
+    }
+
+    /// [`Self::automatic`] over rows whose derived data is already parsed.
+    pub fn automatic_from_rows(rows: &[RowRef<'_>]) -> Self {
+        let columns = |rows: &[&RowRef]| {
             let mut counts: HashMap<&str, usize> = HashMap::new();
             for row in rows {
                 for key in row.properties.keys() {
@@ -1533,7 +1609,7 @@ impl Base {
             );
             order
         };
-        let all: Vec<&Row> = rows.iter().collect();
+        let all: Vec<&RowRef> = rows.iter().collect();
         // The automatic base is of notes; a `.base` file sees every file.
         let mut base = Self {
             filters: Some(Filter::Expr("file.ext.lower() == \"md\"".into())),
@@ -1546,8 +1622,8 @@ impl Base {
             sort: vec![("file.name".into(), true)],
             ..View::default()
         };
-        let mut types: BTreeMap<String, Vec<&Row>> = BTreeMap::new();
-        for row in &rows {
+        let mut types: BTreeMap<String, Vec<&RowRef>> = BTreeMap::new();
+        for row in rows {
             if let Some(Json::String(kind)) = row.properties.get("type")
                 && !kind.trim().is_empty()
             {
@@ -1581,9 +1657,9 @@ impl Base {
 impl Base {
     fn scope<'a>(
         &'a self,
-        row: &'a Row,
-        rows: &'a [Row],
-        this: Option<&'a Row>,
+        row: &'a RowRef<'a>,
+        rows: &'a [RowRef<'a>],
+        this: Option<&'a RowRef<'a>>,
         now_ms: i64,
     ) -> Scope<'a> {
         Scope {
@@ -1683,7 +1759,16 @@ impl Base {
     /// Evaluates view `view` (clamped to the views there are) over `notes`.
     /// `now_ms` is the local wall-clock time for `now()` and `today()`.
     pub fn query(&self, view: usize, notes: &[NoteInput], now_ms: i64) -> QueryResult {
-        let rows: Vec<Row> = notes.iter().map(Row::new).collect();
+        let mut owned = ParsedRows::with_capacity(notes.len());
+        let rows = RowRef::from_inputs(notes, &mut owned);
+        self.query_with_rows(view, &rows, now_ms)
+    }
+
+    /// Evaluates view `view` over notes whose derived data is already
+    /// parsed and cached (see [`CachedNote`]): no full-text clone and no
+    /// per-query frontmatter/tags/links parse. Results are identical to
+    /// [`Self::query`] over the same notes' texts.
+    pub fn query_with_rows(&self, view: usize, rows: &[RowRef<'_>], now_ms: i64) -> QueryResult {
         let index = view.min(self.views.len().saturating_sub(1));
         let fallback = View::default();
         let view = self.views.get(index).unwrap_or(&fallback);
@@ -1694,24 +1779,27 @@ impl Base {
             }
         };
         // The base file's row, for `this`: its facts when it is among the
-        // notes, otherwise its path alone.
-        let this_row: Option<Row> =
+        // rows, otherwise its path alone (empty text parses to no
+        // properties/tags/links, as before).
+        let empty_properties = Map::new();
+        let this_row: Option<RowRef> =
             self.path
                 .as_deref()
-                .map(|path| match notes.iter().find(|note| note.path == path) {
-                    Some(note) => Row::new(note),
-                    None => Row::new(&NoteInput {
-                        path: path.to_owned(),
+                .map(|path| match rows.iter().find(|row| row.path == path) {
+                    Some(row) => row.clone(),
+                    None => RowRef {
+                        path,
                         size: 0,
-                        mtime_ms: None,
-                        ctime_ms: None,
-                        text: String::new(),
-                    }),
+                        mtime: None,
+                        ctime: None,
+                        properties: &empty_properties,
+                        tags: &[],
+                        links: &[],
+                    },
                 });
         let this = this_row.as_ref();
-        let rows = &rows;
         let mut parsed: HashMap<String, Result<Expr, String>> = HashMap::new();
-        let mut matches = |filter: &Filter, row: &Row, note: &mut dyn FnMut(String)| {
+        let mut matches = |filter: &Filter, row: &RowRef, note: &mut dyn FnMut(String)| {
             fn check(
                 filter: &Filter,
                 scope: &Scope,
@@ -1749,7 +1837,7 @@ impl Base {
                 note,
             )
         };
-        let mut kept: Vec<&Row> = Vec::new();
+        let mut kept: Vec<&RowRef> = Vec::new();
         for row in rows {
             let base_ok = self
                 .filters
@@ -1769,7 +1857,7 @@ impl Base {
         } else {
             view.order.clone()
         };
-        let mut value_of = |id: &str, row: &Row| -> Value {
+        let mut value_of = |id: &str, row: &RowRef| -> Value {
             match self.scope(row, rows, this, now_ms).eval(&column_expr(id)) {
                 Ok(value) => value,
                 Err(error) => {
@@ -1780,7 +1868,7 @@ impl Base {
         };
         // Sort by the view's keys, then by file name and path, so ties are
         // stable.
-        let mut keyed: Vec<(Vec<Value>, Option<Value>, &Row)> = kept
+        let mut keyed: Vec<(Vec<Value>, Option<Value>, &RowRef)> = kept
             .into_iter()
             .map(|row| {
                 let keys = view.sort.iter().map(|(id, _)| value_of(id, row)).collect();
@@ -1803,7 +1891,7 @@ impl Base {
             a.2.name()
                 .to_lowercase()
                 .cmp(&b.2.name().to_lowercase())
-                .then_with(|| a.2.path.cmp(&b.2.path))
+                .then_with(|| a.2.path.cmp(b.2.path))
         });
         let total = keyed.len();
         keyed.truncate(view.limit.unwrap_or(usize::MAX));
@@ -1811,7 +1899,7 @@ impl Base {
         for (_, group, row) in keyed {
             let cells = order.iter().map(|id| value_of(id, row).to_json()).collect();
             let result = ResultRow {
-                path: row.path.clone(),
+                path: row.path.to_string(),
                 cells,
             };
             let key = group.unwrap_or(Value::Null);

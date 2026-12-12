@@ -9,10 +9,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
-use pkm_retrieval::bases::{Base, NoteInput, QueryResult};
+use pkm_retrieval::bases::{Base, CachedNote, QueryResult, RowRef};
 use pkm_retrieval::graph::{Graph, GraphNote, GraphOptions};
 use pkm_retrieval::similar::{SimilarNote, SimilarOptions, SimilarPair};
 
+use crate::note_cache::ParsedNote;
 use crate::search::visit_files;
 use crate::{Vault, VaultError, load_note};
 
@@ -33,6 +34,16 @@ fn is_note(name: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
+/// Facts collected for one note during the walk: the cached parse plus
+/// the live file facts the evaluator row reads.
+struct NoteFact {
+    path: String,
+    parsed: std::sync::Arc<ParsedNote>,
+    size: u64,
+    mtime_ms: Option<i64>,
+    ctime_ms: Option<i64>,
+}
+
 impl Vault {
     /// Evaluates view `view` of the base at `base_path` (a vault-relative
     /// `.base` file), or of the automatic base when `None`, over every file
@@ -48,7 +59,14 @@ impl Vault {
     ) -> Result<QueryResult, VaultError> {
         let offset_ms = i64::from(utc_offset_minutes) * 60_000;
         let source = base_path.map(|path| self.read_base(path)).transpose()?;
-        let mut notes = Vec::new();
+        // Notes borrow their parsed data from the stamp-keyed parse cache;
+        // other files contribute file facts only (empty derived data, as
+        // their empty text parsed to before). The walk only collects
+        // facts and Arcs; rows borrowing from them are built after it, so
+        // no borrow escapes the walk closure.
+        let empty_properties = serde_json::Map::new();
+        let mut note_facts: Vec<NoteFact> = Vec::new();
+        let mut file_facts: Vec<(String, u64, Option<i64>, Option<i64>)> = Vec::new();
         let mut visited: Vec<String> = Vec::new();
         visit_files(
             &self.root,
@@ -64,13 +82,12 @@ impl Vault {
                         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
                         Err(error) => return Err(error.into()),
                     };
-                    notes.push(NoteInput {
-                        path: path.to_owned(),
-                        size: metadata.len(),
-                        mtime_ms: millis(metadata.modified().map(|t| t.into_std()), offset_ms),
-                        ctime_ms: millis(metadata.created().map(|t| t.into_std()), offset_ms),
-                        text: String::new(),
-                    });
+                    file_facts.push((
+                        path.to_owned(),
+                        metadata.len(),
+                        millis(metadata.modified().map(|t| t.into_std()), offset_ms),
+                        millis(metadata.created().map(|t| t.into_std()), offset_ms),
+                    ));
                     return Ok(());
                 }
                 // Notes come through the parse cache (source and stamp);
@@ -81,26 +98,45 @@ impl Vault {
                 };
                 visited.push(path.to_owned());
                 let metadata = directory.symlink_metadata(name)?;
-                notes.push(NoteInput {
+                note_facts.push(NoteFact {
                     path: path.to_owned(),
+                    parsed,
                     size: metadata.len(),
                     mtime_ms: millis(metadata.modified().map(|t| t.into_std()), offset_ms),
                     ctime_ms: millis(metadata.created().map(|t| t.into_std()), offset_ms),
-                    text: parsed.source.to_string(),
                 });
                 Ok(())
             },
         )?;
         self.evict_note_cache(&visited)?;
+        let cached: Vec<CachedNote<'_>> = note_facts
+            .iter()
+            .map(|fact| {
+                fact.parsed
+                    .cached_bases_note(&fact.path, fact.size, fact.mtime_ms, fact.ctime_ms)
+            })
+            .collect();
+        let mut rows: Vec<RowRef<'_>> = cached.iter().map(RowRef::from_cached).collect();
+        for (path, size, mtime_ms, ctime_ms) in &file_facts {
+            rows.push(RowRef::from_cached(&CachedNote {
+                path,
+                size: *size,
+                mtime_ms: *mtime_ms,
+                ctime_ms: *ctime_ms,
+                properties: &empty_properties,
+                tags: &[],
+                links: &[],
+            }));
+        }
         // `source` is read only for a path, so both are set together; the
         // path is what `this` refers to.
         let base = match (base_path, source) {
             (Some(path), Some(source)) => Base::parse(&source)
                 .map_err(VaultError::InvalidBase)?
                 .with_path(path),
-            _ => Base::automatic(&notes),
+            _ => Base::automatic_from_rows(&rows),
         };
-        Ok(base.query(view, &notes, now_ms + offset_ms))
+        Ok(base.query_with_rows(view, &rows, now_ms + offset_ms))
     }
 
     /// The note graph from explicit links over every note this client may

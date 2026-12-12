@@ -7,7 +7,7 @@ use serde::Serialize;
 use pkm_retrieval::metadata::{self, TagMatch, Task, tag_matches};
 
 use crate::search::visit_notes;
-use crate::{Vault, VaultError, load_note};
+use crate::{Vault, VaultError};
 
 /// Tasks per page at most.
 pub const MAX_TASK_LIMIT: usize = 100;
@@ -222,33 +222,25 @@ impl Vault {
         let filter = (!global_filter.is_empty()).then_some(global_filter.as_str());
         let mut tasks: Vec<pkm_core::tasks_query::QueryTask> = Vec::new();
         let mut revisions: Vec<String> = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
         visit_notes(
             &self.root,
             "",
             &self.access,
             &mut |directory, name, path| {
-                let note = match load_note(directory, name.as_ref()) {
-                    Ok((note, _)) => note,
-                    Err(VaultError::NotRegularFile) => return Ok(()),
-                    Err(VaultError::Io(error))
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                        ) =>
-                    {
-                        return Ok(());
-                    }
-                    Err(error) => return Err(error),
+                let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? else {
+                    return Ok(());
                 };
-                let parsed = pkm_syntax::Parsed::new(note.source());
-                let headings = parsed.headings();
-                let revision = note.revision().to_string();
-                for task in metadata::tasks_filtered(note.source(), filter) {
-                    let heading = headings
-                        .iter()
-                        .rfind(|heading| heading.range.start <= task.start_byte)
-                        .map(|heading| heading.text.clone());
-                    revisions.push(revision.clone());
+                visited.push(path.to_owned());
+                // Task lines and their heading rows come from the parse
+                // cache under the vault's global filter: a repeat scan
+                // re-derives neither (the unfiltered lines are a clone of
+                // the cached Arc slice's contents).
+                let task_rows = parsed.tasks_for(filter)?;
+                let heading_rows = parsed.task_headings_for(filter.unwrap_or(""), &task_rows)?;
+                let revision = parsed.revision.as_ref();
+                for (task, (_, heading)) in task_rows.iter().zip(heading_rows.iter()) {
+                    revisions.push(revision.to_owned());
                     tasks.push(pkm_core::tasks_query::QueryTask {
                         path: path.to_owned(),
                         line: task.line,
@@ -264,12 +256,13 @@ impl Vault {
                         priority: task.priority.clone(),
                         repeat: task.repeat.clone(),
                         tags: task.tags.clone(),
-                        heading,
+                        heading: heading.clone(),
                     });
                 }
                 Ok(())
             },
         )?;
+        self.evict_note_cache(&visited)?;
         let today_owned;
         let today = match today {
             Some(today) => today.to_owned(),
