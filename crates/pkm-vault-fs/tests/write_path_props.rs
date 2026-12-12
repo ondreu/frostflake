@@ -146,15 +146,36 @@ proptest! {
                 vec![edit_item("e1", "Note.md", base, start, end, replacement.clone())],
             ))
             .expect("batch applies");
-        prop_assert!(applied(&result.items[0].outcome), "{}", show(&result));
+        // An edit whose replacement equals the replaced bytes (or an
+        // empty range with an empty replacement) is a no-op the batch
+        // reports as skipped/unchanged; every other accepted edit is
+        // applied. Either way the bytes must be exactly the splice.
+        let skipped = matches!(
+            &result.items[0].outcome,
+            BatchOutcome::Skipped { reason, .. } if reason == "unchanged"
+        );
+        prop_assert!(
+            applied(&result.items[0].outcome) || skipped,
+            "{}",
+            show(&result)
+        );
+        let noop = skipped || replacement == source[start..end];
+        prop_assert_eq!(noop, replacement == source[start..end]);
 
         let after: Vec<u8> = fs::read(root.path().join("Note.md")).expect("read back");
         let before = source.as_bytes();
-        prop_assert_eq!(after.len() + (end - start), before.len() + replacement.len());
-        prop_assert_eq!(&after[..start], &before[..start]);
-        let tail = &after[start + replacement.len()..];
-        prop_assert_eq!(tail, &before[end..]);
-        prop_assert_eq!(&after[start..start + replacement.len()], replacement.as_bytes());
+        if noop {
+            prop_assert_eq!(after.as_slice(), before);
+        } else {
+            prop_assert_eq!(after.len() + (end - start), before.len() + replacement.len());
+            prop_assert_eq!(&after[..start], &before[..start]);
+            let tail = &after[start + replacement.len()..];
+            prop_assert_eq!(tail, &before[end..]);
+            prop_assert_eq!(
+                &after[start..start + replacement.len()],
+                replacement.as_bytes()
+            );
+        }
     }
 
     /// Invariant (a, core half): the same splice through the in-memory
