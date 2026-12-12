@@ -26,6 +26,16 @@ use crate::{
 
 const KIND_OP: u8 = 1;
 const KIND_ENTRY: u8 = 2;
+const KIND_CHECKPOINT: u8 = 3;
+
+/// A compaction checkpoint (mesh bug B2): the frontier the log was
+/// compacted at, plus the full roster. Kept versions follow as ordinary
+/// entry records; dropped versions follow as digest-carrying metadata.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub frontier: Frontier,
+    pub ops: Vec<Op>,
+}
 
 /// What a device has written to its durable bytes so far.
 #[derive(Clone, Debug, Default)]
@@ -39,6 +49,7 @@ pub struct Saved {
 pub enum Record {
     Op(Op),
     Entry(Entry),
+    Checkpoint(Checkpoint),
 }
 
 pub fn frame(record: &Record) -> Vec<u8> {
@@ -51,6 +62,10 @@ pub fn frame(record: &Record) -> Vec<u8> {
         Record::Entry(entry) => {
             payload.push(KIND_ENTRY);
             put_entry(&mut payload, entry);
+        }
+        Record::Checkpoint(cp) => {
+            payload.push(KIND_CHECKPOINT);
+            put_checkpoint(&mut payload, cp);
         }
     }
     let mut out = Vec::with_capacity(payload.len() + 12);
@@ -91,6 +106,7 @@ fn parse(payload: &[u8]) -> Option<Record> {
     let record = match reader.u8()? {
         KIND_OP => Record::Op(reader.op()?),
         KIND_ENTRY => Record::Entry(reader.entry()?),
+        KIND_CHECKPOINT => Record::Checkpoint(reader.checkpoint()?),
         _ => return None,
     };
     reader.0.is_empty().then_some(record)
@@ -142,14 +158,34 @@ pub(crate) fn put_entry(out: &mut Vec<u8>, entry: &Entry) {
     for parent in &entry.version.parents {
         out.extend(parent.0);
     }
-    match &entry.version.content {
-        Some(content) => {
-            out.push(1);
-            put_bytes(out, content);
-        }
-        None => out.push(0),
+    if !entry.version.has_content() {
+        out.push(0);
+    } else if let Some(content) = entry.version.content_bytes() {
+        out.push(1);
+        put_bytes(out, content.as_ref());
+    } else {
+        // Dropped by compaction: kind 2 carries only the content digest,
+        // so the version id survives a reopen without the bytes (B2).
+        out.push(2);
+        out.extend(entry.version.content.digest().unwrap_or([0u8; 32]));
     }
     out.extend(entry.signature);
+}
+
+pub(crate) fn put_checkpoint(out: &mut Vec<u8>, cp: &Checkpoint) {
+    out.extend((cp.frontier.len() as u64).to_be_bytes());
+    for (author, (count, hash)) in &cp.frontier {
+        put_bytes(out, author.device.as_bytes());
+        out.extend(author.incarnation.to_be_bytes());
+        out.extend(count.to_be_bytes());
+        out.extend(hash.0);
+    }
+    out.extend((cp.ops.len() as u64).to_be_bytes());
+    for op in &cp.ops {
+        let mut encoded = Vec::new();
+        put_op(&mut encoded, op);
+        put_bytes(out, &encoded);
+    }
 }
 
 pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
@@ -226,6 +262,34 @@ impl Reader<'_> {
         })
     }
 
+    pub(crate) fn checkpoint(&mut self) -> Option<Checkpoint> {
+        let count = self.count()?;
+        let mut frontier = Frontier::new();
+        for _ in 0..count {
+            let device = self.text()?;
+            let incarnation = self.u32()?;
+            let length = self.u64()?;
+            let hash = Hash(self.array()?);
+            frontier.insert(
+                Author {
+                    device,
+                    incarnation,
+                },
+                (length, hash),
+            );
+        }
+        let op_count = self.count()?;
+        let mut ops = Vec::with_capacity(op_count);
+        for _ in 0..op_count {
+            let encoded = self.bytes()?;
+            let mut inner = Reader(&encoded);
+            let op = inner.op()?;
+            inner.0.is_empty().then_some(())?;
+            ops.push(op);
+        }
+        Some(Checkpoint { frontier, ops })
+    }
+
     pub(crate) fn entry(&mut self) -> Option<Entry> {
         let device = self.text()?;
         let incarnation = self.u32()?;
@@ -233,11 +297,19 @@ impl Reader<'_> {
         let prev = Hash(self.array()?);
         let path = self.text()?;
         let parents = self.hashes()?;
-        let content = match self.u8()? {
-            0 => None,
-            1 => Some(self.bytes()?),
+        let (version_content, dropped_digest) = match self.u8()? {
+            0 => (None, None),
+            1 => (Some(self.bytes()?), None),
+            2 => (None, Some(self.array::<32>()?)),
             _ => return None,
         };
+        let present = version_content.is_some() || dropped_digest.is_some();
+        let version = match (version_content, dropped_digest) {
+            (Some(bytes), _) => Version::new(path, parents, Some(bytes)),
+            (None, Some(digest)) => Version::dropped_with_digest(path, parents, true, Some(digest)),
+            (None, None) => Version::new(path, parents, None),
+        };
+        let _ = present;
         Some(Entry {
             author: Author {
                 device,
@@ -245,7 +317,7 @@ impl Reader<'_> {
             },
             seq,
             prev,
-            version: Version::new(path, parents, content),
+            version,
             signature: self.array()?,
         })
     }

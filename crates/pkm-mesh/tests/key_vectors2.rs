@@ -89,7 +89,7 @@ fn session_proof_message_layout_is_pinned() {
         "e22596df65a7069e39d6f5651f51ebd7354477f7b979522a5e3bd5940e6c2773ee8f072b8eaf3051596e42ebb5f77bd84d0a239b32f3ed9f67e033b5269ca503"
     );
     // 7: pending-conflict view (no copy files); peers must match.
-    assert_eq!(MERGE_ALGORITHM, 7);
+    assert_eq!(MERGE_ALGORITHM, 8);
 }
 
 #[test]

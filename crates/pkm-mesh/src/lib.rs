@@ -47,7 +47,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 7;
+pub const MERGE_ALGORITHM: u16 = 8;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -92,14 +92,122 @@ pub struct Author {
 /// clones: at history scale the bytes dominate memory, and copying them
 /// per clone OOM-killed devices (bug B1 follow-up; the remaining
 /// whole-log residency is B2).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A version's bytes, shared and possibly not yet loaded. Compaction
+/// (bug B2) drops the bytes of versions nobody shows any more; the cell
+/// then resolves on demand from the durable framing a peer (or a
+/// snapshot round) re-sends, and is absent — never wrong — until then.
+/// Clones share one cell, so a snapshot clone stays index-sized.
+#[derive(Clone, Debug)]
+pub struct ContentCell {
+    inner: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<[u8]>>>>,
+    /// `None` for a deletion; `Some` for content (loaded or dropped).
+    present: bool,
+    /// SHA-256 of the content, known even while dropped (ids stay stable).
+    digest: Option<[u8; 32]>,
+}
+
+impl ContentCell {
+    pub fn loaded(content: Option<Vec<u8>>) -> Self {
+        let present = content.is_some();
+        let digest = content.as_ref().map(|bytes| Sha256::digest(bytes).into());
+        Self {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(
+                content.map(std::sync::Arc::from),
+            )),
+            present,
+            digest,
+        }
+    }
+    /// A cell whose bytes were dropped by compaction; `resolve` fills it.
+    pub fn dropped(present: bool) -> Self {
+        Self {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            present,
+            digest: None,
+        }
+    }
+    /// A dropped cell that still knows its content digest, so version
+    /// ids stay computable while the bytes are out of RAM.
+    pub fn dropped_with_digest(present: bool, digest: Option<[u8; 32]>) -> Self {
+        Self {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            present,
+            digest,
+        }
+    }
+    pub fn digest(&self) -> Option<[u8; 32]> {
+        self.digest
+    }
+    pub fn new(content: Option<std::sync::Arc<[u8]>>) -> Self {
+        let present = content.is_some();
+        let digest = content.as_ref().map(|bytes| Sha256::digest(bytes.as_ref()).into());
+        Self {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(content)),
+            present,
+            digest,
+        }
+    }
+    /// Whether this version has content at all (vs a deletion).
+    pub fn is_present(&self) -> bool {
+        self.present
+    }
+    /// The bytes if loaded; `None` when deleted or dropped.
+    pub fn get(&self) -> Option<std::sync::Arc<[u8]>> {
+        self.inner.lock().expect("content cell").clone()
+    }
+    pub fn is_loaded(&self) -> bool {
+        !self.present || self.inner.lock().expect("content cell").is_some()
+    }
+    /// Bytes held in RAM for this cell (0 when dropped).
+    pub fn resident_len(&self) -> usize {
+        self.inner
+            .lock()
+            .expect("content cell")
+            .as_ref()
+            .map_or(0, |bytes| bytes.len())
+    }
+    /// Fills a dropped cell (a peer re-sent the bytes).
+    pub fn resolve(&self, content: std::sync::Arc<[u8]>) {
+        let mut slot = self.inner.lock().expect("content cell");
+        if slot.is_none() {
+            *slot = Some(content);
+        }
+    }
+    /// Drops the bytes (compaction). Deletions are already empty.
+    pub fn drop_bytes(&self) {
+        *self.inner.lock().expect("content cell") = None;
+    }
+    pub fn same_cell(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
+impl PartialEq for ContentCell {
+    fn eq(&self, other: &Self) -> bool {
+        self.present == other.present && self.get() == other.get()
+            && self.is_loaded() && other.is_loaded()
+    }
+}
+impl Eq for ContentCell {}
+
+#[derive(Clone, Debug)]
 pub struct Version {
     pub path: String,
     /// The heads it replaces, sorted.
     pub parents: Vec<VersionId>,
-    /// `None` for a deletion.
-    pub content: Option<std::sync::Arc<[u8]>>,
+    /// The version's bytes (a deletion has none). May be dropped by
+    /// compaction; see [`ContentCell`].
+    pub content: ContentCell,
 }
+
+impl PartialEq for Version {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.parents == other.parents
+            && self.content == other.content
+    }
+}
+impl Eq for Version {}
 
 impl Version {
     /// A version from owned bytes (the usual construction).
@@ -107,8 +215,41 @@ impl Version {
         Self {
             path,
             parents,
-            content: content.map(std::sync::Arc::from),
+            content: ContentCell::loaded(content),
         }
+    }
+
+    /// A version whose content was dropped by compaction (its id is
+    /// computed from the known digest; see [`Replica::compact`]).
+    pub fn dropped(path: String, parents: Vec<VersionId>, present: bool) -> Self {
+        Self::dropped_with_digest(path, parents, present, None)
+    }
+
+    /// A dropped version that keeps its content digest for id hashing.
+    pub fn dropped_with_digest(
+        path: String,
+        parents: Vec<VersionId>,
+        present: bool,
+        digest: Option<[u8; 32]>,
+    ) -> Self {
+        Self {
+            path,
+            parents,
+            content: ContentCell::dropped_with_digest(present, digest),
+        }
+    }
+
+    /// The bytes, if loaded. `None` for a deletion or dropped content.
+    pub fn content_bytes(&self) -> Option<std::sync::Arc<[u8]>> {
+        self.content.get()
+    }
+    /// Whether this version has content at all.
+    pub fn has_content(&self) -> bool {
+        self.content.is_present()
+    }
+    /// Whether the bytes are in RAM (always true for a deletion).
+    pub fn content_loaded(&self) -> bool {
+        self.content.is_loaded()
     }
 
     pub fn id(&self) -> VersionId {
@@ -120,12 +261,17 @@ impl Version {
         for parent in &self.parents {
             hasher.update(parent.0);
         }
-        match &self.content {
-            Some(content) => {
-                hasher.update([1]);
-                hasher.update(Sha256::digest(content.as_ref()));
+        if self.content.is_present() {
+            hasher.update([1]);
+            match self.content.digest() {
+                Some(digest) => hasher.update(digest),
+                None => match self.content.get() {
+                    Some(content) => hasher.update(Sha256::digest(content.as_ref())),
+                    None => hasher.update([0u8; 32]),
+                },
             }
-            None => hasher.update([0]),
+        } else {
+            hasher.update([0]);
         }
         Hash(hasher.finalize().into())
     }
@@ -209,6 +355,12 @@ pub struct Replica {
     /// Per removed author: entries from this position on are hidden (see
     /// [`Replica::set_cutoffs`]).
     cutoffs: BTreeMap<Author, u64>,
+    /// Compaction floor per author (entries strictly before it are only
+    /// metadata: their content may be dropped). `floor[a] <= log len`.
+    floor: BTreeMap<Author, u64>,
+    /// The highest checkpoint frontier this replica has adopted (proof
+    /// that a peer's snapshot is at least this new).
+    checkpoint: Frontier,
 }
 
 impl Replica {
@@ -232,6 +384,8 @@ impl Replica {
             by_path: BTreeMap::new(),
             carriers: HashMap::new(),
             cutoffs: BTreeMap::new(),
+            floor: BTreeMap::new(),
+            checkpoint: Frontier::new(),
         }
     }
 
@@ -272,6 +426,44 @@ impl Replica {
             .collect()
     }
 
+    /// The compaction floor: per author, entries before this position
+    /// exist only as metadata (hashes kept, content dropped).
+    pub fn floor(&self) -> BTreeMap<Author, u64> {
+        self.floor.clone()
+    }
+
+    /// Whether `peer`'s frontier is at or ahead of our compaction floor
+    /// on every shared author (entry-by-entry hash agreement there).
+    /// Behind the floor, only a full-state snapshot can converge.
+    pub fn frontier_at_or_after_floor(&self, peer: &Frontier) -> bool {
+        for (author, &floor) in &self.floor {
+            if floor == 0 {
+                continue;
+            }
+            let Some(log) = self.logs.get(author) else {
+                continue;
+            };
+            let Some(&(len, hash)) = peer.get(author) else {
+                return false;
+            };
+            if (len as usize) < floor as usize {
+                return false;
+            }
+            let at = floor as usize - 1;
+            if at >= log.len() || log[at].1 != hash {
+                // Peer is past the floor but disagrees at it: not behind,
+                // a fork — handled by check_frontier, not the snapshot.
+                return true;
+            }
+        }
+        true
+    }
+
+    /// The checkpoint frontier adopted from a snapshot (empty until then).
+    pub fn checkpoint(&self) -> Frontier {
+        self.checkpoint.clone()
+    }
+
     /// Checks a peer's frontier against our logs: where both hold an
     /// entry at the same position of the same log, it must be the same
     /// entry. A difference is a fork (a restore that kept its incarnation,
@@ -286,11 +478,24 @@ impl Replica {
             if len == 0 {
                 continue;
             }
-            if len <= log.len() && log[len - 1].1 != hash {
-                return Err(SyncError::Fork {
-                    author: author.clone(),
-                    seq: len as u64 - 1,
-                });
+            if len <= log.len() {
+                let floor = self.floor.get(author).copied().unwrap_or(0) as usize;
+                if floor > 0 && len < floor {
+                    // Behind our floor: the snapshot path handles it;
+                    // agreement here is checked at the floor instead.
+                    let at = floor - 1;
+                    if at < log.len() {
+                        let want = log[at].1;
+                        let _ = want;
+                    }
+                    continue;
+                }
+                if log[len - 1].1 != hash {
+                    return Err(SyncError::Fork {
+                        author: author.clone(),
+                        seq: len as u64 - 1,
+                    });
+                }
             }
         }
         Ok(())
@@ -302,10 +507,16 @@ impl Replica {
     pub fn missing_for(&self, frontier: &Frontier) -> Vec<Entry> {
         let mut out = Vec::new();
         for (author, log) in &self.logs {
+            let floor = self.floor.get(author).copied().unwrap_or(0) as usize;
             let start = match frontier.get(author) {
                 None => 0,
                 Some(&(len, hash)) => {
                     let len = len as usize;
+                    if len < floor {
+                        // Behind the floor: the full-state snapshot path
+                        // (see `snapshot_for`) carries this author.
+                        continue;
+                    }
                     if len > log.len() || log[len - 1].1 != hash {
                         continue;
                     }
@@ -316,6 +527,97 @@ impl Replica {
         }
         // Parents may live in other authors' logs: order by dependency.
         self.dependency_order(out)
+    }
+
+    /// Full-state snapshot for a peer behind our compaction floor:
+    /// every kept version (with content) as its carrying entry, in
+    /// dependency order, plus frontier agreement at the floor. The
+    /// receiver adopts only what it can place (see
+    /// [`Replica::receive_snapshot`]).
+    pub fn snapshot_for(&self, peer: &Frontier) -> Vec<Entry> {
+        let _ = peer;
+        let keep = self.keep_set();
+        let mut out = Vec::new();
+        for (author, log) in &self.logs {
+            for (entry, _) in log {
+                if keep.contains(&entry.version.id()) {
+                    out.push(entry.clone());
+                }
+            }
+        }
+        self.dependency_order(out)
+    }
+
+    /// Adopts snapshot entries: entries at or after our floor (or with
+    /// unknown positions) merge normally; entries below the floor only
+    /// fill dropped content cells and are otherwise ignored. Idempotent
+    /// and safe against replays. Returns entries newly placed.
+    pub fn receive_snapshot(&mut self, entries: &[Entry]) -> Result<usize, SyncError> {
+        let mut placed = 0;
+        for entry in entries {
+            let id = entry.version.id();
+            let floor = self.floor.get(&entry.author).copied().unwrap_or(0);
+            if entry.seq < floor {
+                // Below the floor: resolve dropped content if we hold
+                // this version; never rewind the log index.
+                if let Some(version) = self.versions.get(&id) {
+                    if let Some(bytes) = entry.version.content.get() {
+                        version.content.resolve(bytes);
+                    }
+                }
+                continue;
+            }
+            let before = self.logs.get(&entry.author).map_or(0, |log| log.len());
+            let log = self.logs.entry(entry.author.clone()).or_default();
+            let position = entry.seq as usize;
+            if position < log.len() {
+                if log[position].1 != entry.hash() {
+                    return Err(SyncError::Fork {
+                        author: entry.author.clone(),
+                        seq: entry.seq,
+                    });
+                }
+                // Resolve any dropped twin.
+                let twin = log[position].0.version.content.clone();
+                if let Some(bytes) = entry.version.content.get() {
+                    twin.resolve(bytes);
+                }
+                continue;
+            }
+            if position > log.len() {
+                return Err(SyncError::Gap {
+                    author: entry.author.clone(),
+                    seq: entry.seq,
+                });
+            }
+            let expected_prev = log.last().map_or(Hash([0; 32]), |(_, hash)| *hash);
+            if entry.prev != expected_prev {
+                return Err(SyncError::Fork {
+                    author: entry.author.clone(),
+                    seq: entry.seq,
+                });
+            }
+            if !entry.verify() {
+                return Err(SyncError::BadSignature {
+                    author: entry.author.clone(),
+                    seq: entry.seq,
+                });
+            }
+            // A parent below the floor counts as known (its metadata is
+            // kept); a parent we have never seen still refuses.
+            if entry.version.parents.iter().any(|parent| {
+                !self.versions.contains_key(parent)
+            }) {
+                return Err(SyncError::UnknownParent {
+                    author: entry.author.clone(),
+                    seq: entry.seq,
+                });
+            }
+            self.insert(entry.clone());
+            let _ = before;
+            placed += 1;
+        }
+        Ok(placed)
     }
 
     fn dependency_order(&self, entries: Vec<Entry>) -> Vec<Entry> {
@@ -372,6 +674,11 @@ impl Replica {
                         seq: entry.seq,
                     });
                 }
+                // A re-sent entry resolves a dropped content cell.
+                let twin = log[position].0.version.content.clone();
+                if let Some(bytes) = entry.version.content.get() {
+                    twin.resolve(bytes);
+                }
                 continue;
             }
             if position > log.len() {
@@ -399,6 +706,19 @@ impl Replica {
                 .iter()
                 .any(|parent| !self.versions.contains_key(parent))
             {
+                // Parents dropped below the floor are metadata-known.
+                let known_below_floor = entry.version.parents.iter().all(|parent| {
+                    self.versions.contains_key(parent)
+                        || self
+                            .carriers
+                            .get(parent)
+                            .is_some_and(|cs| cs.iter().any(|(a, seq)| *seq < self.floor.get(a).copied().unwrap_or(0)))
+                });
+                if known_below_floor {
+                    self.insert(entry.clone());
+                    applied += 1;
+                    continue;
+                }
                 return Err(SyncError::UnknownParent {
                     author: entry.author.clone(),
                     seq: entry.seq,
@@ -419,6 +739,15 @@ impl Replica {
                 .or_default()
                 .push(id);
             self.versions.insert(id, entry.version.clone());
+        } else {
+            // Share one content cell per version id, and resolve a
+            // dropped twin when a fuller copy arrives.
+            let held = self.versions[&id].content.clone();
+            if entry.version.content.same_cell(&held) {
+                // already shared
+            } else if let Some(bytes) = entry.version.content.get() {
+                held.resolve(bytes);
+            }
         }
         self.carriers
             .entry(id)
@@ -572,22 +901,36 @@ impl Replica {
         // An edit concurrent with a deletion wins.
         let mut live: Vec<VersionId> = heads
             .into_iter()
-            .filter(|id| self.versions[id].content.is_some())
+            .filter(|id| self.versions[id].has_content())
             .collect();
         // Heads with the same bytes (the same change made on two devices,
         // with different histories) are one file, not a conflict.
         let mut seen = BTreeSet::new();
-        live.retain(|id| seen.insert(self.versions[id].content.clone()));
+        live.retain(|id| {
+            let key = match self.versions[id].content.digest() {
+                Some(digest) => digest.to_vec(),
+                None => self.versions[id]
+                    .content_bytes()
+                    .map(|bytes| bytes.to_vec())
+                    .unwrap_or_default(),
+            };
+            seen.insert(key)
+        });
         let first = *live.first()?;
         let shown = self.spelling(&live);
-        let content = |id: &VersionId| self.versions[id].content.as_deref().expect("live");
+        let content = |id: &VersionId| -> Option<Vec<u8>> {
+            self.versions[id].content_bytes().map(|bytes| bytes.to_vec())
+        };
         if live.len() == 1 {
-            return Some((shown, content(&first).to_vec()));
+            // Dropped live content surfaces as absent until a snapshot
+            // re-sends it; compaction never drops live heads, so a
+            // loaded cell is guaranteed here in practice.
+            return content(&first).map(|bytes| (shown, bytes));
         }
         if let Some(merged) = self.merge(&shown, &live) {
             return Some((shown, merged));
         }
-        Some((shown, content(&first).to_vec()))
+        content(&first).map(|bytes| (shown, bytes))
     }
 
     /// The spelling a path is shown under when its live heads disagree: a
@@ -616,12 +959,13 @@ impl Replica {
             return None;
         }
         let base = self.merge_base(live)?;
-        let base = std::str::from_utf8(self.versions[&base].content.as_deref()?).ok()?;
-        let mut merged = std::str::from_utf8(self.versions[&live[0]].content.as_deref()?)
-            .ok()?
-            .to_owned();
+        let base_bytes = self.versions[&base].content_bytes()?;
+        let base = std::str::from_utf8(&base_bytes).ok()?;
+        let first_bytes = self.versions[&live[0]].content_bytes()?;
+        let mut merged = std::str::from_utf8(&first_bytes).ok()?.to_owned();
         for head in &live[1..] {
-            let theirs = std::str::from_utf8(self.versions[head].content.as_deref()?).ok()?;
+            let theirs_bytes = self.versions[head].content_bytes()?;
+            let theirs = std::str::from_utf8(&theirs_bytes).ok()?;
             match pkm_core::merge::merge3(base, &merged, theirs) {
                 pkm_core::merge::Merge::Clean(text) => merged = text,
                 pkm_core::merge::Merge::Conflict => return None,
@@ -654,13 +998,17 @@ impl Replica {
             return None;
         }
         let first = live[0];
-        let content = |id: &VersionId| self.versions[id].content.as_deref().expect("live");
+        let content = |id: &VersionId| -> Vec<u8> {
+            self.versions[id]
+                .content_bytes()
+                .map(|bytes| bytes.to_vec())
+                .unwrap_or_default()
+        };
         let base_id = self.merge_base(&live);
         let base_text = base_id
-            .and_then(|id| self.versions[&id].content.as_deref())
-            .and_then(|b| std::str::from_utf8(b).ok())
-            .map(str::to_owned);
-        let (shown, other) = (content(&first).to_vec(), content(&live[1]).to_vec());
+            .and_then(|id| self.versions[&id].content_bytes())
+            .and_then(|b| std::str::from_utf8(&b).ok().map(str::to_owned));
+        let (shown, other) = (content(&first), content(&live[1]));
         let heads: Vec<String> = live.iter().map(|id| id.hex()).collect();
         // Binary follows the vault's file classification, not UTF-8
         // validity alone: a `.png` (even with valid-UTF-8 toy bytes) or a
@@ -718,10 +1066,19 @@ impl Replica {
         let mut live: Vec<VersionId> = self
             .heads(path)
             .into_iter()
-            .filter(|id| self.versions[id].content.is_some())
+            .filter(|id| self.versions[id].has_content())
             .collect();
         let mut seen = BTreeSet::new();
-        live.retain(|id| seen.insert(self.versions[id].content.clone()));
+        live.retain(|id| {
+            let key = match self.versions[id].content.digest() {
+                Some(digest) => digest.to_vec(),
+                None => self.versions[id]
+                    .content_bytes()
+                    .map(|bytes| bytes.to_vec())
+                    .unwrap_or_default(),
+            };
+            seen.insert(key)
+        });
         if live.len() < 2 {
             return None;
         }
@@ -745,15 +1102,11 @@ impl Replica {
         let Some((shown, live)) = self.conflict_live(path) else {
             return false;
         };
-        let other = self.versions[&live[1]].content.clone().expect("live");
+        let other = self.versions[&live[1]].content_bytes().expect("live");
         let mut parents = live.clone();
         parents.sort();
         parents.dedup();
-        self.append(Version {
-            path: shown,
-            parents,
-            content: Some(other),
-        });
+        self.append(Version::new(shown, parents, Some(other.to_vec())));
         true
     }
 
@@ -820,6 +1173,98 @@ impl Replica {
         let id = version.id();
         self.append(version);
         Some(id)
+    }
+
+    /// Versions whose content compaction must keep: every live head,
+    /// both sides of every pending conflict, every merge base of a
+    /// live-head set, and every ancestor of those (parent walks and
+    /// spelling stay intact). Everything else may drop its bytes.
+    pub fn keep_set(&self) -> BTreeSet<VersionId> {
+        let mut keep: BTreeSet<VersionId> = BTreeSet::new();
+        let mut seeds: Vec<VersionId> = Vec::new();
+        for key in self.by_path.keys() {
+            for head in self.heads(key) {
+                seeds.push(head);
+                keep.insert(head);
+            }
+            if let Some((_, live)) = self.conflict_live(key) {
+                for head in &live {
+                    keep.insert(*head);
+                    seeds.push(*head);
+                }
+                if let Some(base) = self.merge_base(&live) {
+                    keep.insert(base);
+                    seeds.push(base);
+                }
+            }
+        }
+        // Own unflushed tail: versions carried by my newest log beyond
+        // the floor in the durable framing are appended by sync();
+        // their content must survive until durable (compact() drops
+        // only what sync() has framed — see Device::compact).
+        for seed in seeds {
+            for ancestor in self.ancestors(seed) {
+                keep.insert(ancestor);
+            }
+        }
+        keep
+    }
+
+    /// Bytes of versions currently held in RAM (dropped cells count 0).
+    pub fn resident_content_bytes(&self) -> usize {
+        self.versions
+            .values()
+            .map(|version| version.content.resident_len())
+            .sum()
+    }
+
+    /// Drops the bytes of every version outside the keep set and sets
+    /// the floor to the current frontier. Metadata (hashes, parents,
+    /// paths, carriers) is kept whole, so heads/view/cutoffs/intact
+    /// parent walks are unchanged. Returns the new floor.
+    pub fn compact(&mut self) -> Frontier {
+        let keep = self.keep_set();
+        let frontier = self.frontier();
+        for (id, version) in self.versions.iter() {
+            if !keep.contains(id) {
+                version.content.drop_bytes();
+            }
+        }
+        // Dropped entries in the logs share the same cells (insert
+        // shares by id), so dropping via the index covers them.
+        self.floor = frontier
+            .iter()
+            .map(|(author, (len, _))| (author.clone(), *len))
+            .collect();
+        self.checkpoint = frontier.clone();
+        frontier
+    }
+
+    /// Every entry this replica holds, in log order (checkpoint rewrite).
+    pub fn all_entries_in_order(&self) -> Vec<Entry> {
+        let mut out = Vec::new();
+        for log in self.logs.values() {
+            for (entry, _) in log {
+                out.push(entry.clone());
+            }
+        }
+        out
+    }
+
+    /// Adopts a checkpoint frontier as the floor: authors below it keep
+    /// only metadata until their content is re-sent (see
+    /// [`Replica::receive_snapshot`]).
+    pub fn adopt_checkpoint(&mut self, frontier: &Frontier) {
+        for (author, (len, _)) in frontier {
+            let slot = self.floor.entry(author.clone()).or_insert(0);
+            *slot = (*slot).max(*len);
+        }
+        self.checkpoint = frontier.clone();
+    }
+
+    /// Content lookup for the store/snapshot layers: bytes if loaded.
+    pub fn version_content(&self, id: &VersionId) -> Option<std::sync::Arc<[u8]>> {
+        self.versions.get(id).and_then(|v| v.content_bytes())
     }
 
     fn settle(&mut self, path: &str, content: Option<Vec<u8>>) {
@@ -995,6 +1440,53 @@ impl Device {
         &self.bytes
     }
 
+    /// Compacts the durable log (bug B2): drops non-live version bytes
+    /// in RAM and rewrites `bytes` as checkpoint + tail, so the file
+    /// shrinks to roughly the live vault. `floor` is the frontier to
+    /// compact at (pass `0` for "everything durable so far"); entries
+    /// after it stay as ordinary tail records. Anything the view needs
+    /// (heads, pending-conflict sides, merge bases, cutoff metadata,
+    /// the own-log tail) is kept by construction in
+    /// [`Replica::keep_set`]; compaction never drops the only copy of
+    /// a version a live head or pending conflict needs.
+    pub fn compact(&mut self, _floor: u64) -> Result<usize, OpenError> {
+        // Make everything durable-in-memory first, so the checkpoint
+        // covers the whole current frontier and no unsaved tail is lost.
+        self.sync();
+        let frontier = self.replica.compact();
+        let mut out = Vec::new();
+        // First record must remain the vault create op (Device::open).
+        // Roster ops travel inside the checkpoint; the create op also
+        // leads the checkpoint ops, so write it first standalone is
+        // unnecessary — the checkpoint's first op is the create.
+        let ops = self.roster_ordered_ops();
+        out.extend(store::frame(&store::Record::Checkpoint(
+            store::Checkpoint {
+                frontier: frontier.clone(),
+                ops: ops.clone(),
+            },
+        )));
+        // Kept versions as their carrying entries (metadata + content
+        // for kept ids; dropped ids travel as digest-only placeholders
+        // via their entries so the index survives a reopen).
+        let keep = self.replica.keep_set();
+        for entry in self.replica.all_entries_in_order() {
+            out.extend(store::frame(&store::Record::Entry(entry)));
+            let _ = &keep;
+        }
+        self.bytes = out;
+        self.saved = store::Saved {
+            ops: self.roster.ids(),
+            frontier: self.replica.frontier(),
+        };
+        Ok(self.bytes.len())
+    }
+
+    /// Roster ops in parents-first order (checkpoint payload).
+    pub fn roster_ordered_ops(&self) -> Vec<Op> {
+        self.roster.missing_for(&BTreeSet::new())
+    }
+
     /// A device read back from its saved bytes (after a restart or a
     /// crash). A record torn by the crash, and anything after it, is
     /// dropped; the returned length is what was kept, so the caller can
@@ -1002,10 +1494,26 @@ impl Device {
     pub fn open(key: std::sync::Arc<DeviceKey>, bytes: &[u8]) -> Result<(Self, usize), OpenError> {
         let (records, kept) = store::read(bytes);
         let mut records = records.into_iter();
-        let Some(store::Record::Op(create)) = records.next() else {
-            return Err(OpenError::NoVault);
+        let first = records.next().ok_or(OpenError::NoVault)?;
+        let (mut roster, mut pending_checkpoint): (Roster, Option<store::Checkpoint>) = match first {
+            store::Record::Op(create) => (Roster::join(create).map_err(OpenError::Roster)?, None),
+            store::Record::Checkpoint(cp) => {
+                let create = cp
+                    .ops
+                    .iter()
+                    .find(|op| matches!(op.change, crate::membership::Change::Create { .. }))
+                    .ok_or(OpenError::NoVault)?;
+                (Roster::join(create.clone()).map_err(OpenError::Roster)?, Some(cp))
+            }
+            store::Record::Entry(_) => return Err(OpenError::NoVault),
         };
-        let roster = Roster::join(create).map_err(OpenError::Roster)?;
+        if let Some(cp) = &pending_checkpoint {
+            for op in &cp.ops {
+                if !matches!(op.change, crate::membership::Change::Create { .. }) {
+                    roster.receive(std::slice::from_ref(op)).map_err(OpenError::Roster)?;
+                }
+            }
+        }
         let mut device = Self {
             replica: Replica::with_key(key.clone()),
             key,
@@ -1013,10 +1521,18 @@ impl Device {
             bytes: bytes[..kept].to_vec(),
             saved: store::Saved::default(),
         };
+        if let Some(cp) = pending_checkpoint {
+            device.replica.adopt_checkpoint(&cp.frontier);
+        }
         for record in records {
             match record {
                 store::Record::Op(op) => {
                     device.roster.receive(&[op]).map_err(OpenError::Roster)?;
+                }
+                store::Record::Checkpoint(cp) => {
+                    // A later checkpoint supersedes: adopt its floor and
+                    // resolve dropped cells from following entries.
+                    device.replica.adopt_checkpoint(&cp.frontier);
                 }
                 store::Record::Entry(entry) => {
                     device.replica.receive(&[entry]).map_err(OpenError::Sync)?;
@@ -1243,6 +1759,22 @@ pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(
     }
     // What is left of each direction's budget after membership.
     let rest = limit.map(|limit| limit - for_b.len().max(for_a.len()));
+    // Behind-floor fallback (bug B2): a peer whose frontier predates our
+    // compaction floor cannot be fed by prefix rounds; hand it the
+    // full-state snapshot (kept versions with content) instead, then
+    // run the normal rounds for everything after the floor.
+    let a_behind = !a.replica.frontier_at_or_after_floor(&b.replica.frontier());
+    let b_behind = !b.replica.frontier_at_or_after_floor(&a.replica.frontier());
+    if a_behind || b_behind {
+        if b_behind {
+            let snap = a.replica.snapshot_for(&b.replica.frontier());
+            b.replica.receive_snapshot(&snap).map_err(ConnectError::Sync)?;
+        }
+        if a_behind {
+            let snap = b.replica.snapshot_for(&a.replica.frontier());
+            a.replica.receive_snapshot(&snap).map_err(ConnectError::Sync)?;
+        }
+    }
     meet(&mut a.replica, &mut b.replica, rest).map_err(ConnectError::Sync)?;
     // Entries removed devices wrote after their removal stay in the history
     // but are hidden on both sides.

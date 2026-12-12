@@ -291,6 +291,39 @@ pub struct Outcome {
     pub sent: usize,
 }
 
+/// Receives one history round, transparently consuming any
+/// full-state snapshot extras (frontier `None`, bug B2) that precede it:
+/// a snapshot is applied and saved, then the next round is read. Returns
+/// the peer frontier and the round's entries (already frontier-checked;
+/// the caller still applies them with `receive`).
+fn recv_round(
+    device: &mut Device,
+    save: &mut dyn Save,
+    conn: &mut dyn Conn,
+    received: &mut usize,
+) -> Result<(Frontier, Vec<Entry>), SessionError> {
+    loop {
+        let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
+        match frontier {
+            None => {
+                *received += device
+                    .replica
+                    .receive_snapshot(&entries)
+                    .map_err(SessionError::Sync)?;
+                device.refresh_cutoffs();
+                save.save(device).map_err(SessionError::Save)?;
+            }
+            Some(frontier) => {
+                device
+                    .replica
+                    .check_frontier(&frontier)
+                    .map_err(SessionError::Sync)?;
+                return Ok((frontier, entries));
+            }
+        }
+    }
+}
+
 /// Runs one sync with a peer. `initiator` is true on the side that opened
 /// the connection.
 pub fn run(
@@ -409,14 +442,19 @@ pub fn run_gated(
         let mut to_send: Vec<Entry> = Vec::new();
         let mut cursor = 0usize;
         loop {
-            let (frontier, entries) = parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
-            let frontier = frontier.ok_or(SessionError::Protocol)?;
-            device
-                .replica
-                .check_frontier(&frontier)
-                .map_err(SessionError::Sync)?;
+            let (frontier, entries) = recv_round(device, save, conn, &mut received)?;
             if cursor == 0 && to_send.is_empty() {
-                to_send = device.replica.missing_for(&frontier);
+                if !device.replica.frontier_at_or_after_floor(&frontier) {
+                    // Peer behind our compaction floor: full-state snapshot
+                    // first (bug B2), then the normal prefix rounds.
+                    let snap = device.replica.snapshot_for(&frontier);
+                    conn.send(&history_message(None, &snap))?;
+                    // Our own missing list is recomputed below from the
+                    // peer's updated frontier.
+                    to_send = device.replica.missing_for(&frontier);
+                } else {
+                    to_send = device.replica.missing_for(&frontier);
+                }
             }
             received += device
                 .replica
@@ -445,6 +483,10 @@ pub fn run_gated(
             .map_err(SessionError::Sync)?;
         let to_send = device.replica.missing_for(&frontier);
         let mut cursor = 0usize;
+        if !device.replica.frontier_at_or_after_floor(&frontier) {
+            let snap = device.replica.snapshot_for(&frontier);
+            conn.send(&history_message(None, &snap))?;
+        }
         loop {
             if !on_round(&peer) {
                 return Err(SessionError::NotMember(peer));
@@ -454,18 +496,7 @@ pub fn run_gated(
             sent += mine.len();
             let sent_empty = mine.is_empty();
             conn.send(&history_message(Some(&device.replica.frontier()), mine))?;
-            let (next_frontier, entries) =
-                parse_history(&conn.recv()?).ok_or(SessionError::Protocol)?;
-            if let Some(next_frontier) = next_frontier {
-                device
-                    .replica
-                    .check_frontier(&next_frontier)
-                    .map_err(SessionError::Sync)?;
-            }
-            received += device
-                .replica
-                .receive(&entries)
-                .map_err(SessionError::Sync)?;
+            let (_next_frontier, entries) = recv_round(device, save, conn, &mut received)?;
             device.refresh_cutoffs();
             save.save(device).map_err(SessionError::Save)?;
             if sent_empty && entries.is_empty() {
