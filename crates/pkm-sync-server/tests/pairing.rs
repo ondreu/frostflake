@@ -285,11 +285,14 @@ fn pair(h: &Harness, vault: &str, member_token: &str) -> (String, String) {
             let joiner_device = pkm_sync::DeviceId::from_bytes([0xD2; 16]);
             let member_signer =
                 pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
-            let genesis_id = serde_json::to_value(genesis_op())
-                .unwrap()["id"]
-                .as_str()
-                .unwrap()
-                .to_owned();
+            let owner = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x21; 32]);
+            let genesis = owner.sign_create(
+                &owner.public_hex(),
+                pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+                &member_signer.public_hex(),
+                &"aa".repeat(32),
+            );
+            let genesis_id = genesis.id();
             let chain_add = member_signer.sign_add(
                 vec![genesis_id],
                 joiner_device,
