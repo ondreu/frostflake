@@ -131,9 +131,14 @@ async function reloadWithoutEscape(page) {
   await page.waitForFunction(() => window.pkmSpike);
   await openNote(page, path);
   await typeAtEndOf(page, "Beta line.", " UNSAVED_MARKER_XYZ");
-  // Give the draft write a beat to land, then reload without Escape: the
-  // stored draft (not a prompt) carries the text across.
-  await page.waitForTimeout(300);
+  // No Escape, no blur: wait only for the draft write to land (the
+  // persistent store is the point - a crash before it would lose the
+  // keystrokes, exactly as any debounce does), then reload.
+  await page.waitForFunction(async () => {
+    const host = window.pkmSpike?.host;
+    const draft = host?.getDraft ? await host.getDraft("Data/Drafts reload.md") : null;
+    return draft?.text?.includes("UNSAVED_MARKER_XYZ") === true;
+  }, null, { timeout: 10_000 });
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   await waitForBytes(page, path, encode("Alpha line.\n\nBeta line. UNSAVED_MARKER_XYZ\n"), "reload keeps the draft");
