@@ -47,7 +47,7 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Format, Clippy | `cargo fmt --check`, `cargo clippy -D warnings` | Style and lints |
 | Unit and integration tests | `cargo test --workspace` | Core edits and byte preservation, merge, sync engine (including server rewinds, lost pushes, and the size limit), sync store, vault writes, scopes, audit, batches, recovery, search |
 | WASM, Windows | `cargo check` for `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu`; CI job `windows` (`windows-latest`, NTFS) runs `cargo test -p pkm-core -p pkm-vault-fs -p pkm-mcp` | Web and Windows builds keep compiling; durable writes, locks, sharing retries, and path rules on real Windows |
-| MCP smoke | `scripts/smoke_mcp.py` (plain, batch state, recovery state) | Read-only mode, saves, external edits, batches and replay, moves, scopes and audit, recovery review |
+| MCP smoke | `scripts/smoke_mcp.py` (plain, batch state, recovery state) | Read-only mode, saves, external edits, batches and replay, moves, scopes and audit, recovery review, digest tools (`changes_since`, `suggest_links`, `explain_change`/`undo_batch`, `extract_section`, `complete_task`, `weekly_review`) |
 | MCP over HTTP | `scripts/smoke_mcp_http.py` | Tokens, Host and Origin checks, sessions, per-client scopes |
 | Crash points | `scripts/crash_mcp.py` | Process aborts at 9 points of a write; old-or-new bytes, `--check`, replay |
 | Sync failures | `scripts/sync_fault_mcp.py` | fsync failures at 8 points |
@@ -58,6 +58,77 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Self-hosting image | `scripts/docker_sync_server.py` (CI job `docker`, not in `check.sh`) | The image: non-root private `/data`, admin through `docker exec`, no tokens in logs, allowed hosts, sync, prompt `docker stop`, restart; the Compose file with Caddy internal TLS for an IP address (no SNI), ports from `.env`, CA required, long poll through Caddy, the guide's backup and restore commands (private archive; devices send back what a restored server lost) |
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
+
+## MCP digest tools 6-10 (changes_since, suggest_links, explain/undo, extract, weekly review)
+
+Branch `iris/mcp-tools-6-10`. Core logic in `pkm-vault-fs` (`digest.rs`),
+MCP as a thin layer; the batch journal now keeps the full request and the
+bytes each item replaced (`before_bytes`), so `undo_batch` restores
+byte-exactly and refuses with `undo_conflict` when a note changed since.
+Tests: `pkm-mcp` `new_tools_are_gated_by_write_and_batch`,
+`suggest_links_finds_unlinked_mentions_and_reverse_mentions`,
+`weekly_review_buckets_tasks_and_counts_inbox`,
+`complete_task_dry_run_then_write_preserves_other_bytes` (BOM/CRLF/emoji due
+form), `undo_batch_restores_byte_exact_and_refuses_conflict`,
+`extract_section_dry_run_then_apply`; `scripts/smoke_mcp.py` `digest_smoke`
+(batch state runs) and the updated tool sets in `smoke`/`batch_smoke`.
+Desktop/web hosts: the planners are shared-core calls; wiring them into the
+Tauri/WASM hosts is left for later (noted in `docs/mcp-http.md`).
+
+### Merge with current main (December 12)
+
+`origin/main` at `748caf8` was merged into the branch in `684ff8c`; the
+README conflict was resolved as a union (main's Android first-run fix and the
+digest-tool MCP row). Both sides' intent stays: main's signed membership
+chain, mesh signature checks, V9 UI and crypto keychain, and the branch's
+shared-core digest module. Main advanced again to `f583875` during the run
+(artifact runtime, crypto 18, draft store); that was merged in `a553b48e`,
+keeping main's artifact tools and this branch's audit-log parameter on
+`Server::new` (the conflict was resolved as a union, and every call site
+already passes four arguments). Main advanced once more to `0f74e77f`
+(desktop panic log, web explore fixes); the clean merge is `a2959b8c`.
+
+- Tools 6-10: `changes_since` (paged change digest by date or revision),
+  `suggest_links` (unlinked mentions and reverse mentions), `explain_change`
+  (journal + audit explanation, with `undo_batch` to reverse byte-exactly),
+  `extract_section` (reviewed section move with link updates), and
+  `weekly_review` (task/change digest, with `complete_task` for byte-exact
+  task edits). Every write goes through `pkm-vault-fs`; dry runs and all five
+  digests work without `--allow-write`, and external vaults stay read-only.
+- RED after the merge: CI run `49009351149`, `check` and `windows` jobs failed
+  with E0063 at `crates/pkm-vault-fs/src/batch.rs:2616/2622` and
+  `2704/2710` — main's replay-conflict fixtures omitted the digest branch's
+  `Journal.request` and `Entry.before_bytes` fields. Fixed in `41135d1`,
+  which also asserts the crafted interrupted journal keeps its request and
+  has no replaced bytes, the state undo must refuse.
+- NAS gate NOT RUN: `~/bin/frostflake-nas-build.sh` refused with exit 77 while
+  the desktop port looked up; no cargo or npm was run directly on the NAS.
+  The desktop later proved reachable, and its local gates ran through
+  `scripts/run_heavy.sh` (below).
+- RED after the format fix: CI run `49011860637`, `check` job, `digest_smoke`
+  died with `KeyError: 'dry_run'`; the local batch smoke at `19e1035f` printed
+  `DRYRESP {"error": "invalid_task_text"}`. The fixture asked `complete_task`
+  for line 3, but its checkbox is on line 4 (line 3 is prose). Fixed in
+  `0d69254`: the line is read from `list_tasks` and asserted to be 4.
+- RED after the line fix: the batch smoke at `761ad55f` failed at
+  `smoke_mcp.py:1248` with an empty `done` bucket (`AssertionError`):
+  `weekly_review` buckets a done task by its recorded completion date, not
+  the older due date, and the fixture's range ended before that date. Fixed
+  in `6fcd48e`, which derives the review week from the completion field in
+  the note; plain, batch-state and recovery smokes then exited 0 on the
+  Bazzite desktop.
+- Local gates on the Bazzite desktop through `scripts/run_heavy.sh` at
+  `19e1035f`: `cargo fmt --all -- --check` exit 0,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0,
+  `cargo test --locked -p pkm-vault-fs -p pkm-mcp` exit 0.
+- Web flake on the merged tree: CI run `49018229130` attempt 1 timed out in
+  `scripts/web_shell.mjs:175` (`page.waitForFunction`, no assertion error)
+  while the other five jobs were green. The same `scripts/web_checks.sh`
+  exited 0 on the Bazzite desktop at `a553b48e` ("Snowbox workspace checks
+  passed"), and attempt 2 of the web job was green on the same SHA.
+- CI gate: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`,
+  `supply-chain`) on the exact final head SHA; run id and per-job results are
+  in the task report. Checked code tree: `a2959b8c`.
 
 ## Crypto issue 4: pre-auth message cap (mesh transports)
 
