@@ -166,6 +166,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const aiOn = activeTab.id === AI.id;
   const [beside, setBeside] = useState<{ path: string; note?: Snapshot; error?: string } | null>(null);
   const [contextRequest, setContextRequest] = useState(0);
+  const [graphSummary, setGraphSummary] = useState<{ notes: number; links: number; similar: number } | null>(null);
   const [propertiesTarget, setPropertiesTarget] = useState<HTMLDivElement | null>(null);
   const [blockDrafts, setBlockDrafts] = useState<Record<string, string[]>>({});
   const keepBlockDraft = useCallback((path: string, text: string) => {
@@ -809,9 +810,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {inboxOn && !inboxSelected && <InboxSummary />}
           {dailyOn && dailyInfo && <DailyCard info={dailyInfo} today={today} />}
-          {!noteShown && !beside && !tasksOn && !inboxOn && !dailyOn && <p className="context-empty">
+          {!noteShown && !beside && !tasksOn && !inboxOn && !dailyOn && !graphOn && <p className="context-empty">
             <Icon name="file" />{t("workspace.context.empty", "No note selected")}
           </p>}
+          {graphOn && !beside && graphSummary && <section className="ctx-card" aria-label={t("graph.title", "Graph")}>
+            <h3>{t("graph.title", "Graph")}</h3>
+            <dl className="graph-summary">
+              <dt>{t("graph.notes", "Notes")}</dt><dd>{graphSummary.notes}</dd>
+              <dt>{t("graph.links", "Links")}</dt><dd>{graphSummary.links}</dd>
+              <dt>{t("graph.similarCount", "Similar notes")}</dt><dd>{graphSummary.similar}</dd>
+            </dl>
+            <p className="instruction">{t("graph.pickNote", "Select a note to open it beside the graph.")}</p>
+          </section>}
           {panels?.(context)}
         </>
       )}
@@ -864,7 +874,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       {workspace.tabs.some((tab) => tab.id === GRAPH.id) && <div hidden={!graphOn}>
         <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}
-          onOpen={(next) => void openBeside(next, true)} />
+          onOpen={(next) => void openBeside(next, true)} onSummary={setGraphSummary} />
       </div>}
       {workspace.tabs.some((tab) => tab.id === SEARCH.id) && <div hidden={!searchOn}>
         <DeepSearch host={host} semantic={!!searchExtras} open={(next) => void openPath(next)} />

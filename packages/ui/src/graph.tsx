@@ -11,12 +11,13 @@ import { t } from "./i18n";
 const SIZE = 1000;
 const DEFAULT_CAMERA = { x: 0, y: 0, size: SIZE };
 
-export function GraphView({ host, current, refresh, onOpen }: {
+export function GraphView({ host, current, refresh, onOpen, onSummary }: {
   host: NoteHost;
   /** The open note, the center of the local graph. */
   current: string | null;
   refresh: number;
   onOpen: (path: string) => void;
+  onSummary?: (summary: { notes: number; links: number; similar: number }) => void;
 }) {
   const [scope, setScope] = useState<"local" | "vault">(current ? "local" : "vault");
   const [depth, setDepth] = useState(1);
@@ -83,6 +84,9 @@ export function GraphView({ host, current, refresh, onOpen }: {
         : [{ source, target, opacity: Math.min(0.7, pair.score - 0.3) }];
     });
   }, [graph, pairs, showSimilar]);
+  useEffect(() => {
+    if (graph) onSummary?.({ notes: graph.nodes.length, links: graph.edges.length, similar: similar.length });
+  }, [graph, similar.length, onSummary]);
 
   const points = useMemo(() => graph ? layout(graph.nodes.length, graph.edges) : [], [graph]);
   const neighbours = useMemo(() => {
@@ -137,7 +141,7 @@ export function GraphView({ host, current, refresh, onOpen }: {
             </label>
           </div>
         </details>
-        <div className="seg" role="group" aria-label={t("graph.zoom", "Graph zoom")}>
+        <div className="seg graph-zoom" role="group" aria-label={t("graph.zoom", "Graph zoom")}>
           <button type="button" className="icobtn" aria-label={t("graph.zoomOut", "Zoom out")} onClick={() => zoom(1.25)}><Icon name="minus" /></button>
           <button type="button" aria-label={t("graph.fit", "Fit graph")} onClick={() => setCamera(DEFAULT_CAMERA)}>{t("graph.fitLabel", "Fit")}</button>
           <button type="button" className="icobtn" aria-label={t("graph.zoomIn", "Zoom in")} onClick={() => zoom(0.8)}><Icon name="plus" /></button>

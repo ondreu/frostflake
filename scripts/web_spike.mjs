@@ -3830,7 +3830,7 @@ async function graphWorkspace(kind, url) {
     await openNote(page, "Glacier.md", "preview");
     const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
     await navigation.getByRole("button", { name: "Graph", exact: true }).click();
-    const graph = page.getByRole("region", { name: "Graph", exact: true });
+    const graph = page.locator("section.glacier-graph");
     const map = graph.locator("svg.graph");
     await graph.getByRole("button", { name: "This note", pressed: true }).waitFor();
     await map.locator(".graph-node.ghost").waitFor();

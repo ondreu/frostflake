@@ -199,7 +199,7 @@
 .phone-shell .base-title { display: none; }
 .glacier-shell .doc-scroll:has(.doc-inner > div:not([hidden]) > .glacier-graph, .doc-inner > section > .canvas-view) { padding: var(--panel-gap); }
 .glacier-shell .doc-inner:has(> div:not([hidden]) > .glacier-graph, > section > .canvas-view) { max-width: 100%; }
-.glacier-graph { gap: var(--panel-gap); min-height: min(660px, calc(100dvh - 106px)); }
+.glacier-graph { position: relative; gap: var(--panel-gap); height: calc(100dvh - 102px); min-height: 340px; }
 .glacier-graph svg.graph {
   min-height: min(420px, 54dvh);
   max-height: none;
@@ -212,6 +212,9 @@
 .glacier-graph svg.graph:active { cursor: grabbing; }
 .graph-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2); }
 .graph-tools .base-count { margin-inline-start: auto; }
+.graph-tools .graph-zoom { position: absolute; z-index: 2; inset: auto var(--space-4) var(--space-6) auto; background: var(--color-surface); }
+.graph-summary { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2); }
+.graph-summary dd { margin: 0; font-variant-numeric: tabular-nums; }
 .graph-options { position: relative; }
 .graph-options summary { cursor: pointer; list-style: none; }
 .graph-options summary::-webkit-details-marker { display: none; }
