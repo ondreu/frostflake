@@ -165,8 +165,7 @@ class Dev:
         self.token = token_path or os.path.join(work, name + ".token")
         self.args_base = [client_bin, self.vault, "--state", self.state,
                           "--server", server_url, "--vault-id", vault_id,
-                          "--token-file", self.token, "--key-file", key,
-                          "--device", name]
+                          "--token-file", self.token, "--key-file", key]
 
     def start(self):
         self.logf = open(self.logpath, "ab")
