@@ -59,7 +59,7 @@ type Captured = { entry: Entry; text: string; marks: string[]; planned: Planned[
 /** The note the entries describe: the editor's base. */
 type Base = { path: string; source: string; revision: string; bytes: Uint8Array; units: Unit[] };
 
-type SaveOptions = { restore?: { entry: Entry; position: number }; group?: boolean };
+type SaveOptions = { restore?: { entry: Entry; position: number }; group?: boolean; caret?: { entry: Entry; offset: number } };
 type SyncOptions = { restoreByte?: number; discard?: Set<Entry> };
 
 /** The open slash card: `from`/`to` are document positions around "/query". */
@@ -1365,12 +1365,29 @@ class NoteController {
     return run;
   }
 
+  /** Where the caret is, as an entry plus offset, or null outside a text node. */
+  private caretSnapshot(): { entry: Entry; offset: number } | null {
+    const sel = this.editor.state.selection;
+    if (!(sel instanceof TextSelection) || !sel.empty) return null;
+    const { $from } = sel;
+    if ($from.depth !== 1) return null;
+    const entry = this.entries[$from.index(0)];
+    if (!entry || entry.kind === "atom") return null;
+    return { entry, offset: $from.parentOffset };
+  }
+
   /**
    * Saves the open edits now. During an IME composition nothing is saved
    * (slice 5): the flush is deferred until the composition ends, so no
    * intermediate composition text is ever planned or written.
    */
   flush(options: SaveOptions = {}): Promise<unknown> {
+    // Snapshot where the caret is NOW. The save's sync() rebuilds nodes and
+    // ProseMirror restores its own selection afterwards; without the
+    // snapshot the caret lands in whichever node the rebuild kept, and the
+    // next keystroke REPLACES the text typed so far (run 48921454478: the
+    // created note kept only the last character).
+    const caret = this.caretSnapshot();
     if (this.composing || this.editor.view.composing) {
       this.scheduleSave();
       return Promise.resolve(undefined);
@@ -1381,6 +1398,7 @@ class NoteController {
     // base and then discards them as lost (WEB-02, the Escape+blur race).
     if (this.saveInFlight) return this.saveInFlight;
     const run = this.enqueue(async () => {
+      options.caret ??= caret;
       try {
         await this.save(options);
       } finally {
@@ -1533,6 +1551,21 @@ class NoteController {
     const lost = this.relocate(next, discard, rebased);
     lost.push(...unmatched);
     this.sync(snapshot, next, { restoreByte, discard });
+    // The save rebuilt nodes; put the caret back where typing left it (the
+    // same entry object, rebased onto its new unit), clamped to its text,
+    // unless an explicit restore already placed it.
+    if (!restore && options.caret && !discard.has(options.caret.entry)) {
+      const caretEntry = options.caret.entry;
+      const caretIndex = this.entries.indexOf(caretEntry);
+      const caretNode = caretIndex >= 0 ? this.editor.state.doc.child(caretIndex) : null;
+      if (caretNode && caretNode.type.name === "textUnit") {
+        const at = offsetOf(this.editor.state.doc, caretIndex) + 1
+          + Math.min(options.caret.offset, caretNode.content.size);
+        this.editor.view.dispatch(this.editor.view.state.tr
+          .setSelection(TextSelection.create(this.editor.view.state.doc, at))
+          .setMeta("frostflake", "local"));
+      }
+    }
     if (wrote) {
       // One undo step per save (typing saves group in the stack; slice 5).
       this.history.record(base.source, snapshot.source, Date.now(), options.group === true);
