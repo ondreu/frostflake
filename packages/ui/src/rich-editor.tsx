@@ -1590,6 +1590,11 @@ class NoteController {
     // reload still restores/banners.
     const live = base !== null && base.path === snapshot.path && this.capture().length > 0;
     if (live) return;
+    // A draft already held in memory (the save path's conflict banner, or
+    // a just-restored draft) owns the decision: re-deciding from the
+    // stored snapshot here would overwrite its banner with a possibly
+    // partial mid-typing snapshot.
+    if (this.draft) return;
     let stored: NoteDraft | null;
     try {
       stored = await host.getDraft(snapshot.path);
