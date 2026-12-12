@@ -270,7 +270,10 @@ try {
 
   // A sheet still opens as the grid.
   await openFromExplorer(page, "Data.csv");
-  await page.getByRole("button", { name: "Grid" }).waitFor();
+  await page.getByRole("grid", { name: "Sheet" }).waitFor();
+  await page.getByLabel("View options", { exact: true }).click();
+  assert.equal(await page.getByRole("button", { name: "Grid", exact: true }).getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("Escape");
   assert.equal(await page.locator(".att-text").count(), 0);
 
   // A file the browser cannot show: a download with the exact bytes.

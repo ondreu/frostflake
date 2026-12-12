@@ -14,8 +14,10 @@ restore steps were run on December 7, 2026 with a release build and synthetic
 data. The Docker/Compose and Caddy path was run end to end on a NAS on
 December 9, 2026 with synthetic data: a rootless-Podman image built on Bazzite,
 transferred to the NAS, browser and native clients paired, exact bytes synced
-both ways, a rotation completed, and `/v1/about` checked. See "What was
-checked" below for the remaining native-CLI CA gap.
+both ways, a rotation completed, and `/v1/about` checked. The native CLI
+`--ca-file` gap noted in the December 9 run was closed on December 9, 2026
+(`pkm-sync-client join` and every other command now accept `--ca-file`,
+with `SSL_CERT_FILE` as the fallback; see section 4 and "What was checked").
 
 ## 1. Requirements
 
@@ -156,7 +158,9 @@ It prints a 64-character hex code to stdout. Treat it as a password: anyone
 who has it can create the first device while no vault exists. Run the command
 on the server, not in shared logs. The server keeps only a hash of the code
 in its database; the `setup-code` file holds the code until it is used, and
-the server deletes that file at setup.
+the server deletes that file at setup. `serve` also creates the code (and
+the file) on first start when no vault exists yet, so the file appears
+without running `setup-code` — the command then just prints it.
 
 The code works **once, for the first device only**. Send it with a device
 name:
@@ -185,8 +189,10 @@ A second request with the same code, or any unknown code, returns
 prints nothing to stdout, reports `pkm-sync-server: this server is already set
 up; add devices from the app` on stderr, and exits with 1.
 
-The app's own setup screen comes in the next release. Until then, run the
-request above from any HTTP client.
+In the apps, Settings → Sync offers the same first-device setup: enter the
+server address, this code, and a device name, and the app claims the server
+(recovery kit, then done). The `curl` request above remains the manual path
+for headless or scripted setup.
 
 ## 4. HTTPS
 
@@ -229,7 +235,7 @@ to the server, for example:
 
 ```sh
 pkm-sync-client join https://sync.example.home:8443/v1/pairing/SLOT 123456 Laptop --ca-file caddy-root.crt
-pkm-sync-client /path/to/vault --server https://sync.example.home:8443 --vault-id ID --token-file token --key-file key --device laptop --ca-file caddy-root.crt
+pkm-sync-client /path/to/vault --state STATE --server https://sync.example.home:8443 --vault-id ID --token-file token --key-file key --device laptop --ca-file caddy-root.crt
 ```
 
 The same option is accepted by `rotate`, `add-session`, and `remove-device`.
@@ -272,8 +278,7 @@ scheme, host, and port.
 Adding a device goes through the existing device, as in `docs/sync-pairing.md`:
 
 1. On a device that already syncs, open Settings → Sync and choose Add
-   device (desktop app: coming in the next release). It shows a join link and
-   a 6-digit code, valid for five minutes.
+   a device. It shows a join link and a 6-digit code, valid for five minutes.
 2. On the new device, open the link (or type the server address, if the
    server has only that one open invitation) and enter the code.
 3. The existing device shows the new device's name and a fingerprint. Check
@@ -283,13 +288,11 @@ Adding a device goes through the existing device, as in `docs/sync-pairing.md`:
 The server only relays the exchange. It never sees the 6-digit code or the
 vault key. A wrong code uses up the invitation.
 
-Known gap (December 9, 2026): the native CLI `pkm-sync-client join` has no
-`--ca-file` option and does not use `SSL_CERT_FILE`, so joining a
-`tls internal` server from the CLI reports `The sync server could not be
-reached`. The browser setup and the desktop app can use their own CA handling;
-the CLI needs a small CA-source change before it can pair against Caddy's
-private CA. The NAS check used a temporary local patch only; that patch is not
-in this revision.
+The native CLI takes the same CA: `pkm-sync-client join` accepts `--ca-file`
+(and falls back to `SSL_CERT_FILE`), so it can pair against Caddy's private CA
+as in section 4. (The December 9 NAS run is the exception: on that revision
+`join` had no CA option yet and the run used a temporary local patch. The
+option is in this revision; see "What was checked".)
 
 For automation and recovery, the server can still create a device directly.
 This writes the token to a new private file (mode 0600):
@@ -298,25 +301,30 @@ This writes the token to a new private file (mode 0600):
 pkm-sync-server /var/lib/pkm-sync add-device <vault id> phone --token-file phone.token
 ```
 
-It prints `device <device id>` and nothing else. The vault id is the one
-returned at setup. The `add-device` command without `--token-file` prints the
-token to stdout, so avoid it except in a terminal you control.
+With `--token-file` it prints `device <device id>` and nothing else. The
+token goes to the new private file (mode 0600, with a trailing newline), and
+the file is created first, so a bad path adds no device. The vault id is the
+one returned at setup. Without `--token-file` it prints `device <device id>`
+and `token <token>` to stdout, so avoid it except in a terminal you control.
 
 ## 6. Removing a device
 
-Removing a device (Settings → Sync → Remove, desktop app: coming in the next
-release) revokes its server access at once. Every later request with its
-token gets `HTTP 404`, the same as an unknown token, and the device leaves the
-device list. The other devices keep syncing.
+Removing a device (Settings → Sync, Devices on this server → Remove) revokes
+its server access at once. Every later request with its token gets `HTTP 404`,
+the same as an unknown token, and the device leaves the device list. The
+other devices keep syncing.
 
 Revoking is not erasing. The removed device keeps what it already downloaded,
-including the notes and the vault key it holds. A content key that changes
-for the remaining devices, which comes later, is what stops a removed device
-from reading future changes. Until then, treat a stolen device as compromised
-and change what matters.
+including the notes and the vault key it holds. The remaining devices rotate
+to a fresh content key (`rotation_due`): the server reports it, and the next
+sync round on a remaining device starts the rotation (one in flight,
+a five-minute quiet interval, then the new epoch; the removed device gets
+no wrap for it and cannot read future changes). Until that rotation
+completes, treat a stolen device as compromised and change what matters.
 
-From the server, a device can be revoked with the admin command. It does not
-report an unknown device id; check the device list afterwards:
+From the server, a device can be revoked with the admin command. An unknown
+device id prints `pkm-sync-server: no such device` on stderr and exits 1;
+check the device list afterwards:
 
 ```sh
 pkm-sync-server /var/lib/pkm-sync revoke-device <device id>
@@ -439,6 +447,15 @@ Error responses are JSON with an `error` code. The codes and HTTP statuses:
 - **`pairing_active` (HTTP 409).** A pairing invitation is already open for
   this vault. Wait for it to expire (five minutes) or cancel it on the device
   that opened it.
+- **`epoch_rate_limited` (HTTP 429, with `Retry-After`).** A key rotation
+  is already in flight or the five-minute quiet interval between publishes
+  has not elapsed. Clients retry on their own backoff; wait for the header's
+  delay.
+- **`session_expired` (HTTP 401).** The token belongs to a web session past
+  its lease. Start a new session from Settings → Sync.
+- **`forbidden_for_session` (HTTP 403).** A web session tried an
+  administrative route (pairing, device list, device removal, rotation). Use
+  a durable device for that.
 - **`storage_full` (HTTP 507)** or **`storage` (HTTP 500)**: the disk is full,
   or the database or blobs could not be written. Free space, check the
   directory's permissions, and check the log. (Not run in this revision;
@@ -485,12 +502,17 @@ with Compose and Caddy on ports 18443/18080 (80/443 were occupied). Browser
 claim and kit download, native pairing/join, exact BOM and binary bytes both
 ways, native rotation, browser read/write after rotation, device removal, and
 `GET /v1/about` all passed. The native `join` used a temporary local CA patch
-because of the CLI gap above; the browser used Playwright's certificate
-ignoring for the synthetic internal CA. Teardown removed the containers,
-volumes, image, and synthetic directories on both machines.
+because on that revision the CLI had no `--ca-file` yet; the browser used
+Playwright's certificate ignoring for the synthetic internal CA. Teardown
+removed the containers, volumes, image, and synthetic directories on both
+machines. The CLI gap closed on December 9, 2026: `join` (and sync,
+`rotate`, `add-session`, `remove-device`) now take `--ca-file`, with
+`SSL_CERT_FILE` as the fallback, and a real-TLS test proves the no-CA
+failure and the CA success (`crates/pkm-sync-native/tests/client_ca.rs`).
 
 Not checked in this run: a desktop-app pairing against the internal CA, a
-public Let's Encrypt certificate, and a native CLI join without the CA patch.
+public Let's Encrypt certificate, and a native CLI join without the CA patch
+on that December 9 revision (covered since by the TLS test above).
 
 ## Appendix: relay for serverless sync
 
@@ -551,8 +573,14 @@ could not use the relay). Not yet verified across two networks.
 
 The built app is static: `npm --prefix apps/web run build` writes
 `apps/web/dist`. A minimal Caddy site is in `deploy/web/Caddyfile`; set
-`WEB_HOST` to its DNS name and `WEB_ROOT` to the folder, then validate it with
-`caddy validate --config deploy/web/Caddyfile` and start Caddy.
+`WEB_HOST` to its DNS name and `WEB_ROOT` to the folder (default
+`/srv/rust-pkm-web`), then validate it with
+`caddy validate --config deploy/web/Caddyfile` and start Caddy. The same file
+carries a second site, `{$SESSION_HOST}` (web server mode, `docs/web-server-mode.md`):
+the same `dist` on its own origin, `Cache-Control: no-store`, a redirect
+from `/` to `/?mode=server`, and `Clear-Site-Data` on `/signed-out.html`.
+Set `SESSION_HOST` to that origin's name (or remove the block if you do not
+serve web server mode); both sites default `root` to `{$WEB_ROOT:/srv/rust-pkm-web}`.
 
 The site sends `Content-Security-Policy: frame-ancestors 'none'` as a header.
 The policy also exists as a meta tag in the built page, but browsers ignore

@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Editor, Extension, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
 import { Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
@@ -6,13 +7,20 @@ import { ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
-import { errorMessage, type NoteHost, type Properties, type PropertyEdit, type Snapshot } from "./host";
+import { t } from "./i18n";
+import { errorMessage, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type NoteHost, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import { Comments, type CommentChange, type CommentSelection } from "./comments";
+import { calloutSource } from "./callouts";
+import { BlockControls } from "./block-controls";
+import { writeProperty } from "./bases";
+import { FormatBar, type FormatMark } from "./format-bar";
+import { useIsMobile } from "./mobile";
 import { PropertiesCard } from "./properties";
-import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, visible, webHref, type Inline, type Patch, type Unit } from "./units";
+import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, type Inline, type Patch, type Unit } from "./units";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
-import { BlockBody, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
+import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
@@ -97,6 +105,7 @@ const CONFLICT_CELL = "The note changed elsewhere. The latest version is shown; 
 const CONFLICT_STRUCTURE = "The note changed elsewhere. The latest version is shown; try the table change again if it still applies.";
 const CONFLICT_SAVE = "This part of the note changed elsewhere, so your edit was not saved. The latest version is shown; your text is below.";
 const highlightKey = new PluginKey<DecorationSet>("frostflakeHighlight");
+const commentsKey = new PluginKey<DecorationSet>("frostflakeComments");
 const CHANGED_ELSEWHERE = "This part of the note changed elsewhere. The latest version is shown; your text is below.";
 const RECOVERY = "Review the saved recovery versions before editing again.";
 
@@ -200,6 +209,10 @@ function indentFor(kind: string, level: number): string {
 }
 
 /** A text unit's node view: today's markup, with the content hole where the text goes. */
+function blockControlEvent(event: Event): boolean {
+  return event.target instanceof Element && event.target.closest(".block-controls") !== null;
+}
+
 class TextUnitView implements NodeView {
   readonly dom: HTMLElement;
   readonly contentDOM: HTMLElement;
@@ -289,7 +302,7 @@ class TextUnitView implements NodeView {
   }
 
   stopEvent(event: Event): boolean {
-    return this.box !== null && event.target === this.box;
+    return blockControlEvent(event) || (this.box !== null && event.target === this.box);
   }
 
   ignoreMutation(mutation: ViewMutationRecord): boolean {
@@ -340,6 +353,10 @@ class CodeUnitView implements NodeView {
   ignoreMutation(mutation: ViewMutationRecord): boolean {
     if (mutation.type === "selection") return false;
     return !this.contentDOM.contains(mutation.target);
+  }
+
+  stopEvent(event: Event): boolean {
+    return blockControlEvent(event);
   }
 }
 
@@ -399,6 +416,10 @@ class DisplayUnitView implements NodeView {
   ignoreMutation(): boolean {
     return true;
   }
+
+  stopEvent(event: Event): boolean {
+    return blockControlEvent(event);
+  }
 }
 
 /** What the atom views need from the note view: the latest units and source, and the write handlers. */
@@ -410,6 +431,11 @@ type ViewState = {
   unitAt: (pos: number | undefined) => Unit | null;
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   structure: (unit: Unit, op: TableOp) => void;
+  planTable: (unit: Unit, edit: TableEdit) => void;
+  recalculate: (unit: Unit) => void;
+  undo: () => void;
+  redo: () => void;
+  blockMounted: () => void;
 };
 
 const ViewContext = createContext<ViewState | null>(null);
@@ -417,6 +443,8 @@ const ViewContext = createContext<ViewState | null>(null);
 /** A block that is not text or code: a table, a diagram, raw HTML, and the rest. Read-only. */
 function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
+  const blockMounted = view?.blockMounted;
+  useLayoutEffect(() => { blockMounted?.(); }, [blockMounted]);
   const kind = String(node.attrs.kind);
   if (!view) return <NodeViewWrapper className={`unit k-${kind}`} data-unit={kind} />;
   // Definitions and $$ blocks are display-only synthetic kinds: the core still
@@ -433,8 +461,12 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       body = (
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
-          onStructure={view.canWrite ? view.structure : undefined} />
+          onStructure={view.canWrite ? view.structure : undefined}
+          onPlanEdit={view.canWrite ? view.planTable : undefined} onRecalculate={view.canWrite ? view.recalculate : undefined}
+          onUndo={view.undo} onRedo={view.redo} />
       );
+    } else if (kind === "callout") {
+      body = <CalloutBlock raw={text(unit.start, unit.end)} ctx={view.parts} />;
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
     } else {
@@ -511,7 +543,7 @@ class NoteController {
 
   constructor(env: Env) {
     this.env = env;
-    window.addEventListener("pkm-embed-imported", this.embedImported);
+    window.addEventListener("pkm-import-paths", this.importPaths);
     this.editor = new Editor({
       extensions: this.extensions(),
       editable: env.canWrite,
@@ -676,7 +708,20 @@ class NoteController {
         })];
       },
     });
-    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight];
+    const comments = Extension.create({
+      name: "frostflakeComments",
+      addProseMirrorPlugins() {
+        return [new Plugin<DecorationSet>({
+          key: commentsKey,
+          state: {
+            init: () => DecorationSet.empty,
+            apply: (tr, set) => (tr.getMeta(commentsKey) as DecorationSet | undefined) ?? set.map(tr.mapping, tr.doc),
+          },
+          props: { decorations: (state) => commentsKey.getState(state) ?? DecorationSet.empty },
+        })];
+      },
+    });
+    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments];
   }
 
   /** Rejects every user change that is not a plain inline edit inside one text or code unit. */
@@ -795,19 +840,32 @@ class NoteController {
     return true;
   }
 
-  /** Embeds imported by the desktop drop bridge land at the cursor. */
-  private embedImported = (event: Event) => {
-    const imported = (event as CustomEvent<{ embed: string }[]>).detail;
-    if (!imported?.length) return;
+  /** The native drop belongs to the editor under the pointer. */
+  private importPaths = async (event: Event) => {
+    const detail = (event as CustomEvent<{ paths: string[]; x: number; y: number; preview: Element }>).detail;
+    if (!detail?.paths.length || !this.base || !this.env.host.importPaths) return;
     const view = this.editor.view;
-    const sel = view.state.selection;
-    let at = sel.from;
-    for (const item of imported) {
-      view.dispatch(view.state.tr.insertText(item.embed, at, sel.to));
-      at += item.embed.length;
+    if (view.dom.closest(".preview") !== detail.preview) return;
+    if (!this.env.canWrite) {
+      this.env.onStatus(t("files.readOnlyDrop", "This vault is read-only, so the file was not imported."));
+      return;
     }
-    this.env.onFilesImported?.();
-    view.focus();
+    const { path } = this.base;
+    const before = view.state.doc;
+    const at = view.posAtCoords({ left: detail.x, top: detail.y })?.pos ?? view.state.selection.from;
+    try {
+      const imported = await this.env.host.importPaths({ paths: detail.paths, notePath: path });
+      this.env.onFilesImported?.();
+      if (!view.dom.isConnected || this.editor.isDestroyed || this.base?.path !== path || !this.env.canWrite) return;
+      if (!view.state.doc.eq(before)) {
+        this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
+        return;
+      }
+      view.dispatch(view.state.tr.insertText(imported.map((item) => item.embed).join(" "), at));
+      view.focus();
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+    }
   };
 
   /** Imports pasted/dropped files and inserts their embeds at `from..to`, one after another. */
@@ -974,6 +1032,174 @@ class NoteController {
     return this.entries[index]?.unit ?? null;
   }
 
+  /** Plans structure from the current revision after queued text edits settle. */
+  editBlockStructure(plan: BlockPlan): void {
+    if (!this.env.canWrite) return;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return;
+      const id = ({ start, end, hash }: BlockId): BlockId => ({ start, end, hash });
+      const request: BlockPlan = plan.op === "transform" ? { ...plan, unit: id(plan.unit) }
+        : plan.op === "move" ? { ...plan, units: plan.units.map(id), before: plan.before && id(plan.before) }
+          : { ...plan, units: plan.units.map(id) };
+      const steps = await this.env.host.planBlock(base.source, request);
+      if (steps.length && await this.commit(steps, t("block.conflict", "This block changed elsewhere. Review the latest version and try again."))) {
+        this.env.onStatus(t("editor.saved", "Saved."));
+      }
+    });
+  }
+
+  formatMark(name: FormatMark) {
+    const { state, view } = this.editor;
+    const { selection, schema } = state;
+    if (!this.env.canWrite || !this.inOneBlock(selection) || selection.$from.parent.type.name !== "textUnit") return;
+    const mark = schema.marks[name];
+    const marked = selection.empty
+      ? Boolean(mark.isInSet(state.storedMarks ?? selection.$from.marks()))
+      : state.doc.rangeHasMark(selection.from, selection.to, mark);
+    const tr = state.tr.setMeta("frostflake", "format");
+    if (selection.empty) {
+      if (marked) tr.removeStoredMark(mark);
+      else tr.addStoredMark(mark.create());
+    } else if (marked) {
+      tr.removeMark(selection.from, selection.to, mark);
+    } else {
+      tr.addMark(selection.from, selection.to, mark.create());
+    }
+    view.dispatch(tr);
+    view.focus();
+    if (!selection.empty) void this.flush();
+  }
+
+  commentSelection(): CommentSelection | null {
+    const base = this.base;
+    const selection = this.editor.state.selection;
+    if (!base || selection.empty || !this.inOneBlock(selection)) return null;
+    const map = this.entries[selection.$from.index(0)]?.map;
+    const start = map?.right[selection.$from.parentOffset];
+    const end = map?.left[selection.$to.parentOffset];
+    if (start === undefined || end === undefined || !Number.isInteger(start) || !Number.isInteger(end) || start >= end) return null;
+    return { start, end, revision: base.revision };
+  }
+
+  paintComments(items: Comment[], revision: string) {
+    const base = this.base;
+    if (!base || base.revision !== revision || this.editor.isDestroyed) return;
+    const { state, view } = this.editor;
+    const decorations = items.flatMap((item) => {
+      if (item.anchor_start_byte === null || item.anchor_end_byte === null) return [];
+      const start = positionAt(state.doc, this.entries, item.anchor_start_byte, base.bytes);
+      const end = positionAt(state.doc, this.entries, item.anchor_end_byte, base.bytes);
+      return start !== null && end !== null && start < end ? [Decoration.inline(start, end, { class: "comment-range" })] : [];
+    });
+    const current = commentsKey.getState(state)?.find() ?? [];
+    if (current.length === decorations.length &&
+      current.every((item, index) => item.from === decorations[index].from && item.to === decorations[index].to)) return;
+    const next = DecorationSet.create(state.doc, decorations);
+    view.dispatch(state.tr.setMeta(commentsKey, next).setMeta("frostflake", "local").setMeta("addToHistory", false));
+  }
+
+  changeComment(change: CommentChange): Promise<boolean> {
+    if (!this.env.canWrite) return Promise.resolve(false);
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      const revision = change.kind === "add" ? change.range.revision : change.revision;
+      if (!base || !this.env.canWrite || revision !== base.revision) {
+        this.env.onStatus(t("comments.changed", "The note changed. Select the current text before editing its comment."));
+        return false;
+      }
+      const { host } = this.env;
+      try {
+        const patch = change.kind === "add" ? await host.planCommentAdd?.(base.source, change.range.start, change.range.end, change.text)
+          : change.kind === "edit" ? await host.planCommentEdit?.(base.source, change.comment, change.text)
+            : await host.planCommentRemove?.(base.source, change.comment);
+        if (!patch) return false;
+        const saved = await host.editNote({ path: base.path, revision: base.revision, patches: [patch] });
+        this.history.record(base.source, saved.source, Date.now(), false);
+        try { await this.adopt(saved); } catch { this.env.onNote(saved); }
+        this.env.onStatus(t("editor.saved", "Saved."));
+        return true;
+      } catch (problem) {
+        const recoveryId = (problem as { recovery_id?: string })?.recovery_id;
+        if (recoveryId) this.env.onRecovery(recoveryId);
+        this.env.onStatus(errorMessage(problem));
+        return false;
+      }
+    }).then((result) => result ?? false);
+  }
+
+  formatBlock(kind: BlockKindTarget) {
+    const { selection, doc } = this.editor.state;
+    const unit = this.entries[selection.$from.index(0)]?.unit;
+    if (unit && selection.$from.pos <= doc.content.size) this.editBlockStructure({ op: "transform", unit, kind });
+  }
+
+  insertFormatted(source: string, block = false) {
+    const { view, state } = this.editor;
+    const { selection } = state;
+    if (!this.env.canWrite || !this.inOneBlock(selection)) return;
+    const next = block && selection.$from.parent.content.size > 0 ? `\n\n${source}\n\n` : source;
+    view.dispatch(state.tr.insertText(next, selection.from, selection.to));
+    view.focus();
+    void this.flush();
+  }
+
+  insertLink(address: string, embed: boolean) {
+    const { doc, selection } = this.editor.state;
+    const text = doc.textBetween(selection.from, selection.to, "", "").replace(/[\[\]\\]/g, "\\$&");
+    this.insertFormatted(embed ? `![[${address}]]` : `[${text || address}](${address})`);
+  }
+
+  attach(files: File[]) {
+    if (!files.length || !this.env.canWrite) return;
+    const { state, view } = this.editor;
+    const { selection } = state;
+    if (this.inOneBlock(selection)) void this.importFiles(view, files, selection.from, selection.to);
+  }
+
+  /** Writes only the edited source within the original unit. A stale unit keeps the open draft. */
+  editBlockSource(unit: Unit, raw: string, value: string): Promise<boolean> {
+    if (!this.env.canWrite) return Promise.resolve(false);
+    if (value === visible(raw)) return Promise.resolve(true);
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return false;
+      const current = base.units.find(({ start, end, hash }) => start === unit.start && end === unit.end && hash === unit.hash);
+      if (!current || visibleRaw(base.bytes, current.start, current.end) !== raw) {
+        this.env.onStatus(t("block.sourceConflict", "This block changed elsewhere. Your source draft is still open."));
+        return false;
+      }
+      const patch = sessionPatch(current.start, raw, value, lineEnding(raw, lineEnding(base.source)));
+      if (!patch) return true;
+      let saved: Snapshot;
+      try {
+        saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: [patch] });
+      } catch (error) {
+        const result = error as { kind?: string; recovery_id?: string } | null;
+        if (result?.kind === "conflict") {
+          try { await this.adopt(await this.env.host.readNote(base.path)); } catch { /* Keep the open draft if reloading also fails. */ }
+          this.env.onStatus(t("block.sourceConflict", "This block changed elsewhere. Your source draft is still open."));
+        } else {
+          if (result?.recovery_id) this.env.onRecovery(result.recovery_id);
+          this.env.onStatus(errorMessage(error));
+        }
+        return false;
+      }
+      this.history.record(base.source, saved.source, Date.now(), false);
+      try {
+        await this.adopt(saved);
+        this.env.onStatus(t("editor.saved", "Saved."));
+      } catch (error) {
+        this.env.onNote(saved);
+        this.env.onStatus(errorMessage(error));
+      }
+      return true;
+    }).then((result) => result ?? false);
+  }
+
   private highlightGeneration = 0;
 
   /** #18: colours code tokens as decorations; the editable text and bytes stay as they are. */
@@ -1002,6 +1228,12 @@ class NoteController {
   private build(unit: Unit, bytes: Uint8Array, displayMarker = ""): { node: PMNode; entry: Entry } | null {
     const schema = this.editor.schema;
     if (unit.kind === "bom" || unit.kind === "blank" || unit.kind === "frontmatter") return null;
+    if (unit.kind === "quote" && calloutSource(visibleOf(bytes, unit.start, unit.end))) {
+      return {
+        node: schema.nodes.atomUnit.create({ kind: "callout", hash: unit.hash }),
+        entry: { kind: "atom", unit, map: null, baseText: "", baseMarks: [] },
+      };
+    }
     // #26/#27: definitions and $$ blocks are read-only rendered atoms. Their
     // bytes stay in the note; only the view changes.
     if (unit.kind === "paragraph") {
@@ -1695,6 +1927,44 @@ class NoteController {
       ?? units.find((candidate) => candidate.kind === "table" && candidate.start === unit.start) ?? null;
   }
 
+  /** Applies a core-planned table operation against the captured table. */
+  planTable(unit: Unit, edit?: TableEdit): void {
+    if (!this.env.canWrite) return;
+    void this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return;
+      const current = base.units.find(({ start, end, hash }) => start === unit.start && end === unit.end && hash === unit.hash);
+      if (!current) {
+        this.env.onStatus(t("grid.changed", "The table changed. Review the current cells and try again."));
+        return;
+      }
+      const { host } = this.env;
+      const range = { start: current.start, end: current.end };
+      const patch = edit ? await host.planTableEdit(base.source, range, edit) : null;
+      const patches = edit ? (patch ? [patch] : []) : await host.recalculateTable(base.source, range);
+      if (!patches.length) {
+        this.env.onStatus(t("grid.unchanged", "The table is up to date."));
+        return;
+      }
+      try {
+        const note = await host.editNote({ path: base.path, revision: base.revision, patches });
+        this.history.record(base.source, note.source, Date.now(), false);
+        await this.adopt(note);
+        this.env.onStatus(t("editor.saved", "Saved."));
+      } catch (error) {
+        const result = error as { kind?: string; recovery_id?: string } | null;
+        if (result?.kind === "conflict") {
+          await this.adopt(await host.readNote(base.path));
+          this.env.onStatus(t("grid.changed", "The table changed. Review the current cells and try again."));
+        } else {
+          if (result?.recovery_id) this.env.onRecovery(result.recovery_id);
+          this.env.onStatus(errorMessage(error));
+        }
+      }
+    });
+  }
+
   /** Adds or removes a table row or column. */
   structure(unit: Unit, op: TableOp): void {
     if (!this.env.canWrite) return;
@@ -1797,12 +2067,12 @@ class NoteController {
   /** Caret in a new empty paragraph at the end (pending, saved when typed). */
   private placeCaretAtEnd(): boolean {
     if (this.hasPending()) {
-      queueMicrotask(() => this.focusPendingCaret());
+      this.focusPendingAfterClick();
       return true;
     }
     const last = this.entries[this.entries.length - 1];
     this.insertPendingAt(this.entries.length, last?.unit ?? last?.after ?? null);
-    queueMicrotask(() => this.focusPendingCaret());
+    this.focusPendingAfterClick();
     return true;
   }
 
@@ -1828,29 +2098,69 @@ class NoteController {
   clickBelow(event: { clientY: number; target: EventTarget | null }): void {
     const target = event.target;
     if (!(target instanceof Element)) return;
-    if (target.closest("button, a[href], input, [role=button], .banner")) return;
+    if (target.closest("button, a[href], input, [role=button], .banner, .block-controls, .block-source")) return;
     const last = this.editor.view.dom.lastElementChild;
     if (!last) return;
     if (event.clientY <= last.getBoundingClientRect().bottom + 2) return;
     if (!this.env.canWrite) return;
     if (this.hasPending()) {
-      queueMicrotask(() => this.focusPendingCaret());
+      this.focusPendingAfterClick();
       return;
     }
     const lastEntry = this.entries[this.entries.length - 1];
     this.insertPendingAt(this.entries.length, lastEntry?.unit ?? lastEntry?.after ?? null);
-    queueMicrotask(() => this.focusPendingCaret());
+    this.focusPendingAfterClick();
   }
 
-  /** Puts the caret in the pending node and focuses the editor view. */
+  /**
+   * A click's own default action (mousedown focusing the scroll container)
+   * runs after the pointerdown handler and the microtask, and would take the
+   * focus back from a synchronous focus. So the caret is placed in a
+   * microtask and re-asserted on the next frame if the click stole the focus.
+   */
+  private focusPendingAfterClick(): void {
+    queueMicrotask(() => this.focusPendingCaret());
+    const generation = this.syncGeneration;
+    requestAnimationFrame(() => {
+      if (generation !== this.syncGeneration || this.editor.isDestroyed || this.editor.view.hasFocus()) return;
+      this.focusPendingCaret();
+    });
+  }
+
+  /**
+   * Puts the caret in the pending node and focuses the editor view, both
+   * synchronously. editor.commands.focus() must not be used here: Tiptap
+   * focuses inside requestAnimationFrame, and every keystroke that arrives
+   * before that frame (a note typed into the moment it opens, on a busy
+   * machine) goes to no element and is lost -- CI's "created-empty" case saw
+   * "sh first line", "resh first line" and no text at all. A retry on the
+   * next frame (generation-guarded) covers a view that was not attached to
+   * the page yet.
+   */
   private focusPendingCaret(): void {
     const index = this.entries.findIndex((entry) => entry.kind === "pending");
     if (index < 0) return;
-    const pos = offsetOf(this.editor.state.doc, index) + 1;
-    // editor.commands.focus(pos) focuses and places the caret atomically;
-    // a manual setSelection-then-focus loses the selection when the view
-    // regains focus (ProseMirror restores its own last selection).
-    this.editor.commands.focus(pos);
+    const view = this.editor.view;
+    const place = () => {
+      const doc = view.state.doc;
+      const target = Math.min(offsetOf(doc, index) + 1, doc.content.size);
+      if (view.state.selection.from !== target || !view.state.selection.empty) {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, target))
+          .setMeta("frostflake", "local").scrollIntoView());
+      }
+      view.focus();
+    };
+    place();
+    if (view.hasFocus()) return;
+    const generation = this.syncGeneration;
+    requestAnimationFrame(() => {
+      if (generation !== this.syncGeneration || this.editor.isDestroyed || view.hasFocus()) return;
+      if (this.entries[index]?.kind === "pending") place();
+    });
+  }
+
+  focusReopenedNote(revision: string): void {
+    if (this.base?.revision === revision && isEmptyDocumentUnits(this.base.units)) this.ensureEmptyCaret();
   }
 
   /**
@@ -2274,7 +2584,7 @@ class NoteController {
 
   /** Saves what is open and drops the editor (after the queue is empty). */
   dispose(): void {
-    window.removeEventListener("pkm-embed-imported", this.embedImported);
+    window.removeEventListener("pkm-import-paths", this.importPaths);
     window.clearTimeout(this.timer);
     void this.flush().then(() => this.editor.destroy());
   }
@@ -2335,10 +2645,24 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
 /** The note editor: the Tiptap document, its writes, and the parts shared with the read-only views. */
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
-  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, onFilesImported } = props;
+  const phone = useIsMobile();
+  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh } = props;
   const [version, setVersion] = useState(0);
+  const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   const [lost, setLost] = useState<string | null>(null);
   const [properties, setProperties] = useState<Properties | null>(null);
+  const [comments, setComments] = useState<{ items: Comment[]; revision: string } | null>(null);
+  const [commentError, setCommentError] = useState("");
+  const [commentSelection, setCommentSelection] = useState<CommentSelection | null>(null);
+  const [blockDraft, setBlockDraft] = useState<{ unit: Unit; raw: string; value: string } | null>(null);
+  const pendingBlockSource = useRef(blockDraft);
+  pendingBlockSource.current = blockDraft;
+  const [blockSaving, setBlockSaving] = useState(false);
+  const [blockProblem, setBlockProblem] = useState(false);
+  const blockWrite = useRef<Promise<boolean> | null>(null);
+  const sourceTrigger = useRef<HTMLElement | null>(null);
+  const draggedBlock = useRef<Unit | null>(null);
+  const [blockDropAt, setBlockDropAt] = useState<Unit | null>(null);
   const root = useRef<HTMLDivElement>(null);
   /** The last jump shown, so later redraws (after edits) do not jump again. */
   const jumped = useRef<number | null>(null);
@@ -2359,6 +2683,27 @@ export default function RichEditor(props: PreviewProps) {
   };
   const [controller] = useState(() => new NoteController(env));
   controller.env = env;
+  const lastActivation = useRef(activation);
+  useLayoutEffect(() => {
+    if (activation !== lastActivation.current) {
+      lastActivation.current = activation;
+      controller.focusReopenedNote(note.revision);
+    }
+  }, [activation, controller, note.revision]);
+
+  function finishBlockSource() {
+    if (!blockDraft || blockWrite.current || !canWrite) return;
+    setBlockSaving(true);
+    setBlockProblem(false);
+    const write = controller.editBlockSource(blockDraft.unit, blockDraft.raw, blockDraft.value);
+    blockWrite.current = write;
+    void write.then((ok) => {
+      blockWrite.current = null;
+      setBlockSaving(false);
+      if (ok) { pendingBlockSource.current = null; setBlockDraft(null); }
+      else setBlockProblem(true);
+    });
+  }
 
   /** Follows a wikilink as the core resolves it: by name, path, heading, or block. */
   async function follow(target: string) {
@@ -2406,6 +2751,20 @@ export default function RichEditor(props: PreviewProps) {
     return () => { live = false; };
   }, [host, note.source, onStatus]);
 
+  useEffect(() => {
+    if (!host.listComments) return;
+    let active = true;
+    setCommentError("");
+    void host.listComments(note.source).then((items) => {
+      if (active) setComments({ items, revision: note.revision });
+    }, (error) => { if (active) setCommentError(errorMessage(error)); });
+    return () => { active = false; };
+  }, [host, note.source, note.revision]);
+
+  useEffect(() => {
+    if (comments) controller.paintComments(comments.items, comments.revision);
+  }, [controller, comments, version]);
+
   // Saves on close, reload, or switching away; the editor is dropped after its last save.
   useEffect(() => {
     const save = () => { void controller.flush(); };
@@ -2415,6 +2774,11 @@ export default function RichEditor(props: PreviewProps) {
     return () => {
       window.removeEventListener("beforeunload", save);
       document.removeEventListener("visibilitychange", hidden);
+      const draft = pendingBlockSource.current;
+      if (draft && draft.value !== visible(draft.raw)) {
+        const write = blockWrite.current ?? controller.editBlockSource(draft.unit, draft.raw, draft.value);
+        void write.then((ok) => { if (!ok) onAbandonedBlockDraft?.(note.path, draft.value); });
+      }
       controller.dispose();
     };
   }, [controller]);
@@ -2458,22 +2822,118 @@ export default function RichEditor(props: PreviewProps) {
       notePath: note.path,
       settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
       follow: (target) => void follow(target),
-      openPath: (path) => openPath(path),
+      openPath,
+      taskRefresh,
+      editBaseProperty: canWrite ? async (path, edit) => {
+        if (path === note.path) {
+          if (!(await controller.editProperties(edit))) throw new Error(t("bases.cellRefused", "The cell could not be saved."));
+        } else {
+          await writeProperty(host, path, edit);
+        }
+      } : undefined,
     },
     unitAt: (pos) => controller.unitAt(pos),
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
     structure: (unit, op) => controller.structure(unit, op),
+    planTable: (unit, edit) => controller.planTable(unit, edit),
+    recalculate: (unit) => controller.planTable(unit),
+    undo: () => { controller.undo(); },
+    redo: () => { controller.redo(); },
+    blockMounted,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath]);
+  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh]);
 
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
   // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.
   const showCard = base !== null && (hasFrontmatter || (properties !== null && !properties.present && canWrite));
+  const propertiesInSide = settings.propertyPlacement === "side" && props.propertiesTarget !== undefined;
+  const propertyCard = showCard && settings.propertyPlacement !== "hidden" && (
+    <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined}>
+      {properties && <PropertiesCard properties={properties} canWrite={canWrite} relativeDates={settings.relativeDates}
+        onEdit={(edit) => controller.editProperties(edit)} />}
+    </div>
+  );
+  const canComment = canWrite && !!host.planCommentAdd && !!host.planCommentEdit && !!host.planCommentRemove;
+  const commentPanel = host.listComments && <Comments items={comments?.revision === note.revision ? comments.items : null}
+    selection={commentSelection} revision={note.revision} error={commentError} canWrite={canComment}
+    closeSelection={() => setCommentSelection(null)} change={(command) => controller.changeComment(command)}
+    jump={(comment) => {
+      const position = comment.anchor_start_byte ?? comment.block_start_byte;
+      const element = controller.domAt(controller.indexAtByte(position));
+      element?.scrollIntoView({ block: "center" });
+      if (element) {
+        element.classList.add("anchored");
+        window.setTimeout(() => element.classList.remove("anchored"), 1600);
+      }
+    }} />;
   const empty = base !== null && base.units.every((unit) => unit.kind === "bom" || unit.kind === "blank")
     && !controller.hasPending();
 
+  const blocks = controller.entries.flatMap((entry, index) => {
+    const node = controller.domAt(index);
+    const element = node?.matches(".unit") ? node : node?.querySelector<HTMLElement>(".unit");
+    if (!entry.unit || !element) return [];
+    return [{ unit: entry.unit, element, source: entry.kind === "atom" || entry.unit.kind === "quote" }];
+  });
+  const draftBlock = blockDraft && blocks.find(({ unit }) =>
+    unit.start === blockDraft.unit.start && unit.hash === blockDraft.unit.hash);
+  const sourceInput = blockDraft && <form className="block-source" contentEditable={false} aria-label={t("block.source", "Block source")}
+    onSubmit={(event) => { event.preventDefault(); finishBlockSource(); }}
+    onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget) && !blockProblem) finishBlockSource(); }}
+    onKeyDown={(event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      finishBlockSource();
+    }}>
+    <textarea aria-label={t("block.sourceMarkdown", "Block Markdown")} autoFocus value={blockDraft.value}
+      readOnly={!canWrite || blockSaving} spellCheck={false} rows={Math.min(14, Math.max(3, blockDraft.value.split("\n").length))}
+      onChange={(event) => setBlockDraft({ ...blockDraft, value: event.currentTarget.value })} />
+    {blockProblem && <p role="alert">{t("block.keepSource", "The source could not be saved. You can copy or keep editing your draft.")}</p>}
+    <div className="actions">
+      <button type="submit" disabled={!canWrite || blockSaving}>{blockSaving ? t("block.saving", "Saving…") : t("block.done", "Done")}</button>
+      <button type="button" className="secondary" disabled={blockSaving} onClick={() => {
+        setBlockDraft(null);
+        setBlockProblem(false);
+        requestAnimationFrame(() => { if (sourceTrigger.current?.isConnected) sourceTrigger.current.focus(); });
+      }}>{t("common.cancel", "Cancel")}</button>
+    </div>
+  </form>;
+  const formatting = canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
+    insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
+    attach={host.importAttachment ? (files) => controller.attach(files) : undefined}
+    comment={canComment ? () => {
+      const selection = controller.commentSelection();
+      if (!selection) {
+        onStatus(t("comments.selectText", "Select text within a block to add a comment."));
+        return;
+      }
+      setCommentSelection(selection);
+      props.openComments?.();
+    } : undefined} />;
+
   return (
-    <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}>
+    <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}
+      onDragOver={(event) => {
+        if (!draggedBlock.current || !(event.target instanceof globalThis.Node)) return;
+        const target = blocks.find(({ element }) => element.contains(event.target as globalThis.Node));
+        if (!target || target.unit === draggedBlock.current) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setBlockDropAt(target.unit);
+      }} onDrop={(event) => {
+        const unit = draggedBlock.current;
+        draggedBlock.current = null;
+        setBlockDropAt(null);
+        if (!unit || !(event.target instanceof globalThis.Node)) return;
+        const target = blocks.find(({ element }) => element.contains(event.target as globalThis.Node));
+        if (!target || target.unit === unit) return;
+        event.preventDefault();
+        const rect = target.element.getBoundingClientRect();
+        const index = blocks.indexOf(target);
+        const before = event.clientY < rect.top + rect.height / 2 ? target.unit : blocks[index + 1]?.unit ?? null;
+        if (before !== unit) controller.editBlockStructure({ op: "move", units: [unit], before });
+      }}>
       {lost !== null && (
         <div className="banner" role="alert">
           <p>Your text was not saved:</p>
@@ -2488,17 +2948,39 @@ export default function RichEditor(props: PreviewProps) {
         </div>
       )}
       {base === null && <p className="instruction">Reading the note…</p>}
-      {showCard && (
-        <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined}>
-          {properties && (
-            <PropertiesCard properties={properties} canWrite={canWrite} relativeDates={settings.relativeDates}
-              onEdit={(edit) => controller.editProperties(edit)} />
-          )}
-        </div>
-      )}
+      {!phone && formatting}
+      {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null) : propertyCard}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
       </ViewContext.Provider>
+      {canWrite && blocks.map(({ element, unit, source }, index) => {
+        const active = draftBlock?.element === element;
+        return createPortal(<div className="block-controls" contentEditable={false}>
+          {unit === blockDropAt && <span className="block-drop-indicator" aria-hidden="true" />}
+          {active ? sourceInput : <BlockControls unit={unit} up={blocks[index - 1]?.unit}
+            down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
+            canTransform={TEXT_KINDS.has(unit.kind) || unit.kind === "fence"}
+            onStep={(plan) => controller.editBlockStructure(plan)}
+            onSource={source && !blockDraft && base ? () => {
+              const raw = visibleRaw(base.bytes, unit.start, unit.end);
+              sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+              setBlockProblem(false);
+              setBlockDraft({ unit, raw, value: visible(raw) });
+            } : undefined}
+            onDrag={(event) => {
+              draggedBlock.current = unit;
+              event.dataTransfer.effectAllowed = "move";
+              event.dataTransfer.setData("application/x-frostflake-block", unit.hash);
+            }} onDragEnd={() => {
+              draggedBlock.current = null;
+              setBlockDropAt(null);
+            }} />}
+        </div>, element, `${unit.start}:${unit.hash}`);
+      })}
+      {blockDraft && (!draftBlock || !canWrite) && sourceInput}
+      {commentPanel && (props.commentsTarget ? createPortal(commentPanel, props.commentsTarget)
+        : commentSelection || (!props.openComments && !!comments?.items.length) ? commentPanel : null)}
+      {phone && formatting}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
           onPick={(index) => controller.pickMenu(index)} />

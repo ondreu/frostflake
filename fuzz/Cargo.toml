@@ -12,6 +12,9 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 pkm-core = { path = "../crates/pkm-core" }
+pkm-formula = { path = "../crates/pkm-formula" }
+pkm-retrieval = { path = "../crates/pkm-retrieval" }
+pkm-syntax = { path = "../crates/pkm-syntax", features = ["test-support"] }
 pkm-mesh = { path = "../crates/pkm-mesh" }
 pkm-mesh-native = { path = "../crates/pkm-mesh-native" }
 pkm-pairing = { path = "../crates/pkm-pairing" }
@@ -64,6 +67,55 @@ bench = false
 [[bin]]
 name = "patch_apply"
 path = "fuzz_targets/patch_apply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "markdown_roundtrip"
+path = "fuzz_targets/markdown_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "frontmatter_edit"
+path = "fuzz_targets/frontmatter_edit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "canvas_patch"
+path = "fuzz_targets/canvas_patch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "move_planner"
+path = "fuzz_targets/move_planner.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tasks_query"
+path = "fuzz_targets/tasks_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bases_formula"
+path = "fuzz_targets/bases_formula.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sync_wire"
+path = "fuzz_targets/sync_wire.rs"
 test = false
 doc = false
 bench = false

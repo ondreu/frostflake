@@ -1414,7 +1414,9 @@ impl Server {
                 other => {
                     return Err(VaultError::Io(std::io::Error::new(
                         std::io::ErrorKind::InvalidInput,
-                        format!("unknown choice {other}"),
+                        format!(
+                            "unknown choice {other:?}; use keep_shown, keep_other, or keep_both"
+                        ),
                     )));
                 }
             };

@@ -140,10 +140,12 @@ impl Vault {
             .partition_point(|line| *line <= start)
             .saturating_sub(1);
         let last = line_starts
-            .partition_point(|line| *line < end.max(start + 1))
+            .partition_point(|line| *line < end.max(start.saturating_add(1)))
             .saturating_sub(1);
         let first = first.saturating_sub(context_lines);
-        let last = (last + context_lines).min(line_starts.len() - 1);
+        let last = last
+            .saturating_add(context_lines)
+            .min(line_starts.len() - 1);
         let range_start = line_starts[first];
         let range_end = line_starts.get(last + 1).copied().unwrap_or(source.len());
         let range = NoteRange {
@@ -253,6 +255,10 @@ mod tests {
         assert_eq!(range.text, "\u{feff}one\r\ntwo\r\nthree\r\n");
         let (_, range) = vault.read_range("a.md", 999, 2000, 0).unwrap();
         assert_eq!(range.text, "four\r\n");
+        // A context count at the top of the range saturates to the whole
+        // note instead of overflowing.
+        let (_, range) = vault.read_range("a.md", two, two, usize::MAX).unwrap();
+        assert_eq!(range.text, source);
     }
 
     fn walk(root: &std::path::Path) -> Vec<(String, Vec<u8>)> {

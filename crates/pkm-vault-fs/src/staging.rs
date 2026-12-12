@@ -73,6 +73,35 @@ impl<'dir> StagedFile<'dir> {
         result
     }
 
+    /// Stages `bytes` under a hidden name in `directory` and gives the
+    /// staged file `destination`, failing when the name is already taken.
+    /// Android denies the `linkat` commit of anonymous staging (see the
+    /// module note), so creating a file there goes through named staging
+    /// and a no-replace rename, like Windows; elsewhere the anonymous
+    /// temp file is hard-linked to its name, which is atomic and never
+    /// replaces. Every create-a-file write (seed, created bases and
+    /// notes) goes through here so no path keeps a linkat-only commit.
+    pub(crate) fn commit_created(
+        directory: &'dir Dir,
+        destination: &OsStr,
+        stage: &str,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        if use_named() {
+            let mut staged = Self::new_named(directory)?;
+            staged.write_all(bytes)?;
+            crate::durable::sync_file(staged.as_file(), "created_file")?;
+            staged.commit_new(destination)
+        } else {
+            let temp = cap_tempfile::TempDir::new_in(directory)?;
+            let mut staged = temp.create(stage)?;
+            staged.write_all(bytes)?;
+            crate::durable::sync_file(&staged, "created_file")?;
+            drop(staged);
+            temp.hard_link(stage, directory, destination)
+        }
+    }
+
     pub(crate) fn as_file(&self) -> &File {
         match self {
             Self::Anonymous(file) => file.as_file(),
@@ -223,6 +252,28 @@ mod tests {
         staged.replace("note.md").unwrap();
 
         assert_eq!(directory.read_to_string("note.md").unwrap(), "after");
+        assert_eq!(names(&directory), ["note.md"]);
+    }
+
+    #[test]
+    fn commit_created_under_named_staging_creates_and_refuses_existing() {
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = Dir::open_ambient_dir(fixture.path(), ambient_authority()).unwrap();
+        let _named = force_named_staging();
+
+        // Created files (seed, bases, notes) commit without linkat where
+        // named staging is forced, as on Android.
+        StagedFile::commit_created(&directory, "note.md".as_ref(), "seed-note.md", b"seeded")
+            .unwrap();
+        assert_eq!(directory.read_to_string("note.md").unwrap(), "seeded");
+        assert_eq!(names(&directory), ["note.md"]);
+
+        // A second create at the same name refuses and keeps the bytes.
+        let error =
+            StagedFile::commit_created(&directory, "note.md".as_ref(), "seed-note.md", b"other")
+                .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(directory.read_to_string("note.md").unwrap(), "seeded");
         assert_eq!(names(&directory), ["note.md"]);
     }
 

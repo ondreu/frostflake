@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { t } from "./i18n";
 
 // A full-screen view over the app: an artefact frame or a Markdown table.
 // It is a modal dialog: focus moves into it when it opens (to Close) and
@@ -8,22 +9,27 @@ import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode 
 // reach the note unit around the button that opened it (which would start
 // an edit).
 
-export function FullScreen({ title, onClose, children }: {
+export function FullScreen({ title, onClose, children, edgeToEdge = false }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  edgeToEdge?: boolean;
 }) {
   const close = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
+    const surface = dialog.current;
+    if (surface && !surface.open) surface.showModal();
     close.current?.focus();
     return () => {
+      if (surface?.open) surface.close();
       if (opener?.isConnected) opener.focus();
     };
   }, []);
 
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+  function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
     event.stopPropagation();
     if (event.key === "Escape") {
       event.preventDefault();
@@ -32,13 +38,14 @@ export function FullScreen({ title, onClose, children }: {
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={title} className="fullscreen"
+    <dialog ref={dialog} aria-modal="true" aria-label={title} className={edgeToEdge ? "fullscreen fullscreen-grid" : "fullscreen"}
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
       onKeyDown={onKeyDown} onClick={(event: MouseEvent) => event.stopPropagation()}>
       <header className="fullscreen-bar">
         <h2>{title}</h2>
-        <button ref={close} type="button" className="secondary" onClick={onClose}>Close</button>
+        <button ref={close} type="button" className="secondary" onClick={onClose}>{t("common.close", "Close")}</button>
       </header>
       <div className="fullscreen-body">{children}</div>
-    </div>
+    </dialog>
   );
 }

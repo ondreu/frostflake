@@ -20,7 +20,9 @@ proptest! {
             prop_assert!(source.get(link.range.clone()).is_some(), "{:?}", link.range);
             let raw = &source[link.range.clone()];
             prop_assert!(
-                raw.starts_with("[[") || raw.starts_with("![[") || raw.starts_with('[') || raw.starts_with("!["),
+                raw.starts_with("[[") || raw.starts_with("![[") || raw.starts_with('[') || raw.starts_with("![")
+                    // Autolinks (`<scheme:...>`, `<a@b.c>`) are Markdown links too.
+                    || raw.starts_with('<'),
                 "{raw:?}"
             );
         }
@@ -49,4 +51,15 @@ proptest! {
             prop_assert!(pair[0].end < pair[1].start, "{:?}", pair);
         }
     }
+}
+
+/// Found by the property above in CI (December 12): `<aA:>` is a URI
+/// autolink, so its link range starts with `<`, not `[`.
+#[test]
+fn autolink_ranges_are_slices_starting_with_an_angle_bracket() {
+    let source = "<aA:>";
+    let tree = parse(source);
+    let links = query::links(source, &tree);
+    assert_eq!(links.len(), 1);
+    assert_eq!(&source[links[0].range.clone()], "<aA:>");
 }

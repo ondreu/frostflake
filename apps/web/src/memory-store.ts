@@ -31,7 +31,7 @@ function notFound(path: string): Error {
 export function checkPath(path: string): string {
   const parts = path.split("/");
   if (parts.some((part) => part === "" || part === "." || part === "..")) {
-    throw new Error(`Invalid note path: ${path}`);
+    throw new Error("That path is not a vault-relative note path.");
   }
   return path;
 }
@@ -77,7 +77,7 @@ export class MemoryStore implements NoteStore {
 
   private check(path: string, expected: string | null | undefined) {
     if (this.current(path) !== (expected ?? null)) {
-      throw new Error(`${path} changed since sync read it (expected ${expected ?? "no file"})`);
+      throw new Error("The note changed since it was read; nothing was written.");
     }
   }
 

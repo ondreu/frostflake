@@ -489,3 +489,19 @@ fn an_approval_with_too_many_wraps_is_refused() {
         Err(StoreError::InvalidWraps)
     ));
 }
+
+#[test]
+fn client_supplied_sequences_past_i64_max_do_not_panic() {
+    let f = fixture();
+    // `?after=` and a checkpoint's `at_seq` come from the query string.
+    let heads = f.store.heads_page(f.vault, u64::MAX, 10).unwrap();
+    assert!(heads.heads.is_empty());
+    let page = f.store.changes(f.vault, u64::MAX, None, 10).unwrap();
+    assert!(page.versions.is_empty() && page.rewound);
+    let version = VersionId::random().unwrap();
+    let page = f
+        .store
+        .changes(f.vault, 0, Some((u64::MAX, version)), 10)
+        .unwrap();
+    assert!(page.versions.is_empty() && page.rewound);
+}

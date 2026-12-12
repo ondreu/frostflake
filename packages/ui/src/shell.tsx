@@ -1,77 +1,63 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { AgentDock } from "./agent-dock";
-import { Icon } from "./icons";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { AgentDock, aiLabel } from "./agent-dock";
+import { Icon, type IconName } from "./icons";
+import { t } from "./i18n";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
-import { SettingsProvider, useSettings, type SettingsSection } from "./settings";
+import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
 
 const LAYOUT_KEY = "pkm-layout";
+const LIMITS = { side: [180, 380], ctx: [200, 380], ai: [20, 80] } as const;
+type Size = keyof typeof LIMITS;
+type Layout = { side: number; ctx: number; ai: number; rail: boolean; context: boolean; aiOpen: boolean };
+const defaults: Layout = { side: 270, ctx: 300, ai: 47, rail: false, context: true, aiOpen: false };
 
-function stored<T>(key: string, fallback: T): T {
-  try {
-    const value = localStorage.getItem(key);
-    return value ? { ...fallback, ...JSON.parse(value) } : fallback;
-  } catch {
-    return fallback;
-  }
+function loadLayout(): Layout {
+  try { return { ...defaults, ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "null") }; }
+  catch { return defaults; }
 }
-
-type Layout = { side: number; ctx: number; rail: boolean; context: boolean };
-const LIMITS = { side: [200, 360], ctx: [240, 440] } as const;
 
 const clamp = (value: number, [low, high]: readonly [number, number]) => Math.min(high, Math.max(low, value));
 
 export type ShellProps = {
-  /** The sidebar header: the vault's mark, name, and state. */
   top: ReactNode;
-  /** The sidebar footer, before theme and settings: sync at a glance. */
   topRight?: ReactNode;
   sidebar: ReactNode;
-  /** The document panel's header row (tabs, actions). */
+  railActions?: ReactNode;
+  sidebarTop?: ReactNode;
+  sidebarBottom?: ReactNode;
+  titleBar?: ReactNode;
+  tabs?: (settingsOpen: boolean, closeSettings: () => void) => ReactNode;
+  tabPanelId?: string;
+  tabLabel?: string;
+  activeTab?: string;
   docHead?: ReactNode;
-  /** The document. */
   children: ReactNode;
-  /** The context panel; none hides it. */
   context?: ReactNode;
   contextTitle?: string;
-  /** The phone shell's title; the desktop shell uses `top` instead. */
+  contextHidden?: boolean;
+  contextRequest?: number;
+  onOpenAi?: () => void;
   mobileTitle?: string;
-  /** What the phone shell shows in the note view; null keeps the list. */
   mobileDocPath?: string | null;
-  /** Full-screen context views in the phone shell. */
   mobilePanels?: MobilePanel[];
-  /** Phone dock items besides Home and Agent (Inbox, Tasks, Daily); an item with `visible: false` is hidden. */
   mobileDock?: MobileDockItem[];
-  /** Entries for the phone note screen's more menu (Preview and Source, reload). */
   mobileMenu?: MobileMenuItem[];
-  /** The phone note screen's status line. */
   mobileStatus?: string;
-  /** A floating action on the phone's Home (New object). */
   mobileFab?: ReactNode;
-  /** Settings sections the app adds (Sync, ...). */
   settingsSections?: SettingsSection[];
-  /** Renders nothing visible; mounted inside the settings provider so it can read the settings (counts for the dock). */
+  initialSettings?: string;
+  vaultKey?: string;
   probe?: ReactNode;
 };
 
-/**
- * The shell of docs/ui-spec.md: sidebar (with the vault header), document,
- * and context with the agent dock under it, as separate rounded panels with
- * gaps and no top bar. The gaps resize the side panels (mouse
- * or arrow keys), the sidebar collapses to a rail, and the context panel
- * closes and reopens. The layout is kept on this device; the theme and
- * other settings live in the settings dialog (see settings.tsx).
- *
- * Below 820 px the phone shell replaces it: a bottom dock, a note screen
- * with a floating top pill and a toolbar, and history-backed navigation,
- * while this desktop layout stays exactly as it was above that width.
- */
 export function Shell(props: ShellProps) {
   const mobile = useIsMobile();
   return (
-    <SettingsProvider sections={props.settingsSections}>
+    <SettingsProvider sections={props.settingsSections} workspace={!mobile} initialSection={props.initialSettings} vaultKey={props.vaultKey}>
+      {props.titleBar}
       {mobile ? (
-        <MobileShell title={props.mobileTitle ?? "Frostflake"} docPath={props.mobileDocPath}
-          sidebar={props.sidebar} topRight={props.topRight}
+        <MobileShell title={props.mobileTitle ?? t("app.name", "Frostflake")} docPath={props.mobileDocPath}
+          sidebar={<>{props.sidebar}{props.sidebarBottom}</>} vault={props.top} topRight={props.topRight}
           panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
           status={props.mobileStatus} fab={props.mobileFab}>
           {props.children}
@@ -82,99 +68,169 @@ export function Shell(props: ShellProps) {
   );
 }
 
-function Frame({ top, topRight, sidebar, docHead, children, context, contextTitle = "Context" }: ShellProps) {
-  const { open: openSettings, update, settings } = useSettings();
-  const [layout, setLayout] = useState<Layout>(() =>
-    stored<Layout>(LAYOUT_KEY, { side: 246, ctx: 320, rail: false, context: true }));
-  const main = useRef<HTMLDivElement>(null);
+function ShellButton({ icon, label, onClick, expanded }: {
+  icon: IconName; label: string; onClick: () => void; expanded?: boolean;
+}) {
+  return <button type="button" className="icobtn" aria-label={label} title={label} aria-expanded={expanded} onClick={onClick}><Icon name={icon} /></button>;
+}
+
+function Frame({ top, topRight, sidebar, sidebarTop, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
+  tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
+  onOpenAi, settingsSections = [] }: ShellProps) {
+  const { open: openSettings, close: closeSettings, shown } = useSettings();
+  const [layout, setLayout] = useState(loadLayout);
+  const [width, setWidth] = useState(window.innerWidth);
+  const [narrowOpen, setNarrowOpen] = useState<"side" | "ctx" | null>(null);
+  const [dragging, setDragging] = useState<Size | null>(null);
+  const drag = useRef<{ pointer: number; position: number; initial: number; height: number } | null>(null);
+  const side = useRef<HTMLElement>(null);
+  const right = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const offsets = useRef(new Map<string, number>());
+  const settingsTrigger = useRef<HTMLElement | null>(null);
+  const documentArea = useRef<HTMLElement>(null);
+  const sideWidth = Math.min(layout.side, width <= 1050 ? 220 : LIMITS.side[1]);
+  const rightWidth = Math.min(layout.ctx, width <= 1050 ? 240 : LIMITS.ctx[1]);
+  const narrowContext = width < (layout.rail ? 64 : sideWidth) + rightWidth + 465;
+  const narrowSide = width < sideWidth + 48 + 560;
+  const showSide = narrowSide ? narrowOpen === "side" : !layout.rail;
+  const showContext = narrowContext ? narrowOpen === "ctx" : layout.context;
 
   useEffect(() => {
-    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* not kept */ }
+    const resize = () => setWidth(window.innerWidth);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  useEffect(() => {
+    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch { /* Device storage unavailable. */ }
   }, [layout]);
+  useEffect(() => {
+    if (!contextRequest) return;
+    setLayout((current) => ({ ...current, context: true }));
+    if (narrowContext) setNarrowOpen("ctx");
+  }, [contextRequest]);
+  useLayoutEffect(() => {
+    if (activeTab && scroll.current) scroll.current.scrollTop = offsets.current.get(activeTab) ?? 0;
+  }, [activeTab]);
+  useLayoutEffect(() => {
+    if (shown) {
+      settingsTrigger.current ??= document.activeElement as HTMLElement | null;
+      documentArea.current?.querySelector<HTMLElement>(".set-head h2")?.focus();
+    } else if (settingsTrigger.current) {
+      settingsTrigger.current.focus();
+      settingsTrigger.current = null;
+    }
+  }, [shown]);
 
-  function drag(which: "side" | "ctx", event: PointerEvent<HTMLButtonElement>) {
-    const box = main.current?.getBoundingClientRect();
-    if (!box) return;
-    event.preventDefault();
-    document.body.classList.add("col-resize");
-    const move = (moved: globalThis.PointerEvent) => {
-      const width = which === "side" ? moved.clientX - box.left : box.right - moved.clientX;
-      setLayout((current) => ({ ...current, [which]: clamp(Math.round(width), LIMITS[which]) }));
-    };
-    const stop = () => {
-      document.body.classList.remove("col-resize");
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
+  function toggleSide() {
+    if (narrowSide) setNarrowOpen(showSide ? null : "side");
+    else setLayout((current) => ({ ...current, rail: !current.rail }));
+    requestAnimationFrame(() => side.current?.querySelector<HTMLElement>(".side-control")?.focus());
+  }
+  function toggleContext(openAi = false) {
+    if (narrowContext) setNarrowOpen(!showContext || openAi ? "ctx" : null);
+    else setLayout((current) => ({ ...current, context: openAi || !current.context }));
+    if (openAi) setLayout((current) => ({ ...current, aiOpen: true }));
+    requestAnimationFrame(() => right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .right-rail .context-control button")?.focus());
   }
 
-  function nudge(which: "side" | "ctx", event: KeyboardEvent<HTMLButtonElement>) {
-    const step = event.shiftKey ? 40 : 10;
-    const grow = which === "side" ? "ArrowRight" : "ArrowLeft";
-    const shrink = which === "side" ? "ArrowLeft" : "ArrowRight";
-    if (event.key !== grow && event.key !== shrink) return;
-    event.preventDefault();
-    const delta = event.key === grow ? step : -step;
-    setLayout((current) => ({ ...current, [which]: clamp(current[which] + delta, LIMITS[which]) }));
+  function size(which: Size, value: number) {
+    setLayout((current) => ({ ...current, [which]: clamp(Math.round(value), LIMITS[which]),
+      ...(which === "ai" ? { aiOpen: true } : {}) }));
   }
 
-  const showContext = context !== undefined && layout.context;
-  const dark = settings.mode === "dark" ||
-    (settings.mode === "system" && typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches);
+  function nudge(which: Size, event: KeyboardEvent, current: number) {
+    const step = which === "ai" ? 5 : event.shiftKey ? 40 : 10;
+    const grow = which === "side" ? "ArrowRight" : which === "ctx" ? "ArrowLeft" : "ArrowUp";
+    const shrink = which === "side" ? "ArrowLeft" : which === "ctx" ? "ArrowRight" : "ArrowDown";
+    const value = event.key === grow ? current + step : event.key === shrink ? current - step
+      : event.key === "Home" ? LIMITS[which][0] : event.key === "End" ? LIMITS[which][1] : undefined;
+    if (value === undefined) return;
+    event.preventDefault();
+    size(which, value);
+  }
+
+  function grip(which: Size, label: string, value: number) {
+    const horizontal = which === "ai";
+    const position = (event: PointerEvent) => horizontal ? event.clientY : event.clientX;
+    const finish = (event: PointerEvent) => {
+      if (drag.current?.pointer !== event.pointerId) return;
+      drag.current = null;
+      setDragging(null);
+    };
+    return <div role="separator" tabIndex={0} className={horizontal ? "ai-grip" : "panel-grip"}
+      aria-orientation={horizontal ? "horizontal" : "vertical"} aria-label={label}
+      aria-valuemin={LIMITS[which][0]} aria-valuemax={LIMITS[which][1]} aria-valuenow={value}
+      onKeyDown={(event) => nudge(which, event, value)} onPointerDown={(event) => {
+        if (event.button !== 0 || drag.current) return;
+        event.preventDefault();
+        event.currentTarget.focus();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { pointer: event.pointerId, initial: value, position: position(event), height: right.current?.clientHeight || 1 };
+        setDragging(which);
+        if (horizontal) size(which, value);
+      }} onPointerMove={(event) => {
+        const start = drag.current;
+        if (start?.pointer !== event.pointerId) return;
+        const delta = position(event) - start.position;
+        size(which, start.initial + (horizontal ? -100 * delta / start.height : which === "side" ? delta : -delta));
+      }} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />;
+  }
+
+  const sidebarAction = showSide ? t("workspace.collapseSidebar", "Collapse sidebar") : t("workspace.expandSidebar", "Expand sidebar");
+  const contextAction = showContext ? t("workspace.closeContext", "Close context") : t("workspace.showContext", "Show context");
+  const settingsLabel = t("settings.title", "Settings");
+  const style = { "--side-w": `${sideWidth}px`, "--ctx-w": `${rightWidth}px`, "--ai-height": `${layout.ai}%` } as CSSProperties;
   return (
-    <div className="app" style={{ ["--side-w" as string]: `${layout.side}px`, ["--ctx-w" as string]: `${layout.ctx}px` }}>
-      <nav className={layout.rail ? "side panel rail" : "side panel"} aria-label="Vault">
+    <div className="app glacier-shell" data-resizing={dragging ?? undefined} style={style}>
+      <nav ref={side} className={`side panel${showSide ? "" : " rail"}`} aria-label={t("workspace.vaultNavigation", "Vault")}>
         <header className="vault-row">
           {top}
-          <button type="button" className="icobtn" aria-label={layout.rail ? "Expand sidebar" : "Collapse sidebar"}
-            aria-pressed={layout.rail} onClick={() => setLayout({ ...layout, rail: !layout.rail })}>
-            <Icon name="panel" />
-          </button>
+          <button type="button" className="icobtn side-control" aria-expanded={showSide}
+            title={sidebarAction} aria-label={sidebarAction} onClick={toggleSide}><Icon name="panel" /></button>
         </header>
-        <div className="side-scroll">{sidebar}</div>
+        <div className="side-top" hidden={!showSide}>{sidebarTop}</div>
+        <div className="side-scroll" hidden={!showSide}>{sidebar}</div>
+        <div className="side-bottom" hidden={!showSide}>{sidebarBottom}</div>
+        {!showSide && <div className="side-rail-actions">{railActions}</div>}
+        {!showSide && <button type="button" className="rail-space" aria-label={sidebarAction} onClick={toggleSide} />}
         <div className="side-foot">
-          {topRight}
-          <span className="grow" />
-          <button type="button" className="icobtn" aria-label={dark ? "Light theme" : "Dark theme"}
-            title={dark ? "Light theme" : "Dark theme"} onClick={() => update({ mode: dark ? "light" : "dark" })}>
-            <Icon name={dark ? "sun" : "moon"} />
-          </button>
-          <button type="button" className="icobtn" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
-            <Icon name="gear" />
-          </button>
+          <ShellButton icon="gear" label={settingsLabel} onClick={() => openSettings()} />
+          <span className="grow" />{topRight}
         </div>
-        <button type="button" className="grip" aria-label="Resize sidebar"
-          onPointerDown={(event) => drag("side", event)} onKeyDown={(event) => nudge("side", event)} />
+        {showSide && !narrowSide && grip("side", t("workspace.resizeSidebar", "Resize sidebar"), sideWidth)}
       </nav>
-      <main className="doc panel">
-        <div className="doc-head">
-          {docHead}
-          {context !== undefined && !layout.context && (
-            <button type="button" className="icobtn ctx-open" aria-label={`Show ${contextTitle.toLowerCase()}`}
-              title={contextTitle} onClick={() => setLayout({ ...layout, context: true })}>
-              <Icon name="sidebar" />
-            </button>
-          )}
+      <main className="doc panel" ref={documentArea} onKeyDown={(event) => {
+        if (shown && event.key === "Escape" && !event.defaultPrevented) closeSettings();
+      }}>
+        <div className="doc-head">{tabs?.(!!shown, closeSettings)}{!shown && docHead}</div>
+        <div className="doc-scroll" ref={scroll} hidden={!!shown} id={tabPanelId} role={tabPanelId ? "tabpanel" : undefined}
+          aria-label={tabLabel} tabIndex={tabPanelId ? 0 : undefined}
+          onScroll={(event) => { if (activeTab && !shown) offsets.current.set(activeTab, event.currentTarget.scrollTop); }}>
+          <div className="doc-inner">{children}</div>
         </div>
-        <div className="doc-scroll"><div className="doc-inner">{children}</div></div>
+        {shown && <div className="settings-tabpanel" id={`${tabPanelId}-settings`} role="tabpanel" aria-label={settingsLabel}>
+          <SettingsWorkspace key={shown} initial={shown} extra={settingsSections} />
+        </div>}
       </main>
-      {showContext && (
-        <div className="right-col">
-          <aside className="ctx panel" aria-label={contextTitle}>
-            <div className="ctx-head">
-              <h2>{contextTitle}</h2>
-              <button type="button" className="icobtn" aria-label={`Close ${contextTitle.toLowerCase()}`}
-                onClick={() => setLayout({ ...layout, context: false })}>
-                <Icon name="chevron" />
-              </button>
-            </div>
+      {context !== undefined && (
+        <div ref={right} hidden={contextHidden || !!shown} className={`right-col${showContext ? "" : " right-collapsed"}`}>
+          {showContext && !narrowContext && grip("ctx", t("workspace.resizeContext", "Resize context panel"), rightWidth)}
+          <aside className="ctx panel" aria-label={contextTitle} hidden={!showContext}>
+            <div className="ctx-head"><h2>{contextTitle}</h2><div className="context-control">
+              <ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded />
+            </div></div>
             <div className="ctx-scroll">{context}</div>
-            <button type="button" className="grip" aria-label="Resize context panel"
-              onPointerDown={(event) => drag("ctx", event)} onKeyDown={(event) => nudge("ctx", event)} />
           </aside>
-          <AgentDock />
+          {showContext ? <>
+            {grip("ai", t("workspace.resizeAi", "Resize AI panel"), layout.ai)}
+            <AgentDock open={layout.aiOpen} onToggle={() => setLayout((current) => ({ ...current, aiOpen: !current.aiOpen }))}
+              onExpand={() => onOpenAi?.()} />
+          </> : <aside className="right-rail panel" aria-label={contextTitle}>
+            <div className="context-control"><ShellButton icon="sidebar" label={contextAction} onClick={() => toggleContext()} expanded={false} /></div>
+            <ShellButton icon="chat" label={aiLabel} onClick={() => toggleContext(true)} />
+            <button type="button" className="rail-space" aria-label={contextAction} onClick={() => toggleContext()} />
+          </aside>}
         </div>
       )}
     </div>
