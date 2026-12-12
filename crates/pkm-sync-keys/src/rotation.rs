@@ -174,6 +174,7 @@ fn signed_publish(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn publish<H: Http, S: CheckpointStore>(
     transport: &ApiTransport<H>,
     wrapping: &WrappingKey,
@@ -371,6 +372,7 @@ async fn rotate_head<H: Http>(
 
 /// Publishes the checkpoint's epoch (or adopts the winner) and returns a
 /// ring whose current epoch is the checkpoint's.
+#[allow(clippy::too_many_arguments)]
 async fn open_ring<H: Http, S: CheckpointStore>(
     transport: &ApiTransport<H>,
     wrapping: &WrappingKey,
@@ -398,6 +400,7 @@ async fn open_ring<H: Http, S: CheckpointStore>(
 /// Publishes one new epoch and re-encrypts up to `max_heads` heads. Passing
 /// `None` finishes all heads. A second call resumes the same checkpoint and
 /// skips heads already under the new epoch.
+#[allow(clippy::too_many_arguments)]
 pub async fn rotate<H: Http, S: CheckpointStore>(
     transport: &ApiTransport<H>,
     vault: VaultId,
@@ -417,6 +420,7 @@ pub async fn rotate<H: Http, S: CheckpointStore>(
 
 /// Starts a new epoch even when the saved checkpoint is complete, as after a
 /// second device removal. An incomplete checkpoint still resumes.
+#[allow(clippy::too_many_arguments)]
 pub async fn rotate_fresh<H: Http, S: CheckpointStore>(
     transport: &ApiTransport<H>,
     vault: VaultId,
@@ -434,6 +438,7 @@ pub async fn rotate_fresh<H: Http, S: CheckpointStore>(
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn rotate_with<H: Http, S: CheckpointStore>(
     transport: &ApiTransport<H>,
     vault: VaultId,

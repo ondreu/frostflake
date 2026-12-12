@@ -6,9 +6,7 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use getrandom::Error;
-use pkm_sync::{
-    DeviceId, EpochInfo, Epochs, KeyEpoch, KeyRing, VaultId, VaultKey, engine::SyncError,
-};
+use pkm_sync::{DeviceId, Epochs, KeyEpoch, KeyRing, VaultId, VaultKey, engine::SyncError};
 
 use crate::chain_trust::PinnedTrust;
 use sha2::{Digest, Sha256};
@@ -213,6 +211,7 @@ pub fn wraps_for_new_device(
 /// parent links; forks resolve to the lowest child id, as the server
 /// does. Epochs without a wrap for this device are skipped; a wrapped
 /// key that does not open is an envelope error, never ignored.
+#[allow(clippy::too_many_arguments)]
 pub fn keyring_from_epochs(
     wrapping: &WrappingKey,
     initial: VaultKey,
@@ -263,6 +262,7 @@ pub fn keyring_from_epochs(
 /// clear error rather than silently serving only the initial epoch.
 /// The caller verifies publications against a root-seeded pin before
 /// trusting the list (see `keyring_from_epochs`).
+#[allow(clippy::too_many_arguments)]
 pub fn keyring_from_recovery(
     kit: &pkm_mesh::RecoveryKit,
     initial: VaultKey,

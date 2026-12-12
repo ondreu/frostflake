@@ -541,7 +541,12 @@ pub async fn list_pending(settings_json: String, host: SyncHost) -> Result<Strin
             );
             match transport.epochs().await {
                 Ok(epochs) => {
-                    match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                    match web_keyring(
+                        &device,
+                        wrapping,
+                        &epochs,
+                        &web_trust(&transport, &device).await,
+                    ) {
                         Ok(keys) => (keys, epochs.rotation_due),
                         Err(error) => {
                             return Ok(serde_json::to_string(&error_outcome(
@@ -624,7 +629,12 @@ pub async fn resolve_pending(
             );
             match transport.epochs().await {
                 Ok(epochs) => {
-                    match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                    match web_keyring(
+                        &device,
+                        wrapping,
+                        &epochs,
+                        &web_trust(&transport, &device).await,
+                    ) {
                         Ok(keys) => (keys, epochs.rotation_due),
                         Err(error) => {
                             return Ok(serde_json::to_string(&error_outcome(

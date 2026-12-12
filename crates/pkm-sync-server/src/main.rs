@@ -86,6 +86,26 @@ async fn main() -> ExitCode {
         }
     };
     let result = match (command.as_str(), rest) {
+        ("setup-code", []) => match store.setup_code() {
+            Ok(Some(code)) => {
+                println!("{code}");
+                Ok(())
+            }
+            Ok(None) => match store.ensure_setup_code() {
+                Ok(Some(code)) => {
+                    println!("{code}");
+                    Ok(())
+                }
+                Ok(None) => {
+                    eprintln!(
+                        "pkm-sync-server: this server is already set up; add devices from the app"
+                    );
+                    return ExitCode::FAILURE;
+                }
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        },
         ("revoke-device", [device]) => match device.parse::<DeviceId>() {
             Ok(device) => match store.revoke_device(device) {
                 Err(StoreError::NotFound) => {

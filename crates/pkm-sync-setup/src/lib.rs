@@ -12,7 +12,7 @@ pub use pkm_pairing::SessionGrant;
 use pkm_pairing::{
     JOINER, PairingSecrets, Pake, PakeHost, PakeJoiner, SystemRng, WRONG_CODE, new_code,
 };
-use pkm_sync::{ChainChange, ChainOp, DeviceId, VaultId, envelope::VaultKey};
+use pkm_sync::{ChainOp, DeviceId, VaultId, envelope::VaultKey};
 use rand_core::RngCore;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -325,7 +325,7 @@ struct Claim {
     name: String,
     key: [u8; 32],
     recovery_public: Option<String>,
-    chain: Option<ChainOp>,
+    chain: Option<Box<ChainOp>>,
 }
 
 struct Join {
@@ -551,7 +551,7 @@ impl SetupState {
                 name: name.to_owned(),
                 key,
                 recovery_public,
-                chain: Some(chain),
+                chain: Some(Box::new(chain)),
             }),
         })
     }
@@ -1346,7 +1346,7 @@ mod tests {
     fn dummy_genesis() -> ChainOp {
         ChainOp {
             parents: Vec::new(),
-            change: ChainChange::Create {
+            change: pkm_sync::ChainChange::Create {
                 root: "11".repeat(32),
                 device: "22".repeat(16).parse().unwrap(),
                 signing: "33".repeat(32),
