@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type F
 import { errorMessage, type Capabilities, type FileKind, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
-import { BaseView, type BaseTarget } from "./bases";
+import { BaseView, BasesNav, type BaseTarget } from "./bases";
 import { ContextPanel } from "./context-panel";
 import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type DailyInfo } from "./daily-view";
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
@@ -798,6 +798,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             </div>)}
             {pinError && <p className="notice" role="alert">{pinError}</p>}
           </section>}
+          <BasesNav host={host} current={base} refresh={filesVersion} onTarget={setBase} />
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
             onImported={(path) => { refreshFiles(); setStatus(t("files.imported", "Imported {path}.", { path })); }}
