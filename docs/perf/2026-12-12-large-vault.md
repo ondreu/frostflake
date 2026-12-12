@@ -148,6 +148,47 @@ scan cannot warm it. Mutation-checked: forcing the cache lookup to miss
 fails the guard ("repeat backlinks 36 ms > cold/4 82 ms"); restored, it
 passes in release on the bench desktop (0.54 s).
 
+## Follow-up 2 (same day): evaluator borrows cached rows; `query_tasks` through the parse cache
+
+The evaluator floor from the previous section is gone. `Row::new` used to
+clone every note's path and re-parse its frontmatter, tags and links from
+the full text on every Bases query (and the vault cloned the text into
+`NoteInput` first). The evaluator now reads `RowRef`s: on the vault path
+they borrow per-note derived data cached once per stamp in
+`NoteParseCache` (frontmatter properties as JSON, normalized tags, link
+targets — the same stamp as the source), built by one parse when the
+note is first read; on the JSON/WASM path they are parsed once per
+request from the note texts, as before. `Base::query` and
+`Base::automatic` keep their signatures and delegate to
+`query_with_rows` / `automatic_from_rows`; results are identical
+(equality-tested cached vs fresh, with edits/deletes/renames between
+calls).
+
+`Vault::query_tasks` no longer re-reads every note via `load_note` and
+re-parses the syntax tree for headings. The parse cache stores each
+note's headings once per stamp, and the nearest preceding heading per
+task line (under the vault's global filter) is computed once per stamp
+and served from the cache; task lines and revisions come from the same
+entry. A changed note (new stamp) recomputes; deletes and renames are
+seen exactly like the other scans.
+
+Re-measured on the same generated 10,000-note vault (release, bench
+desktop; the bench now also calls `query_tasks` twice):
+
+| Operation | Before (every call) | After, first call | After, repeat |
+|---|---|---|---|
+| Bases view (whole vault) | 456 ms | 57 ms | **56 ms** |
+| `query_tasks` (not done) | 611 ms | 288 ms | **29 ms** |
+
+Guard: `crates/pkm-vault-fs/tests/large_vault_scans.rs` now also asserts
+the Bases repeat ≤ cold/4 and the `query_tasks` repeat ≤ cold/4 (fresh
+vault per scan), equality of cached vs fresh results for both (Bases
+result string, task path/revision/text/heading), and that an external
+edit (new heading + task under the `#task` filter), a delete and a
+rename are seen by `query_tasks`. Mutation-checked: forcing the parse
+cache lookup to miss (`Stamp::NEVER`) fails the guard; restored, it
+passes.
+
 ## Other slow paths (follow-ups, not fixed here)
 
 These met no stated target on a 10,000-note vault and are listed for
@@ -159,9 +200,9 @@ later work, smallest first:
    cost per client.
 2. **Backlinks, tasks, Bases view.** Fixed by the shared parse cache
    (see the follow-up section above): repeat backlinks/tasks at 10,000
-   notes fell from ~390/~430 ms to ~50/~46 ms. Bases still pays its
-   evaluator (~440 ms); the remaining work there is feeding the
-   evaluator from cached arcs instead of cloning every note's text.
+   notes fell from ~390/~430 ms to ~50/~46 ms. Bases and `query_tasks`
+   are fixed by follow-up 2 (evaluator borrows cached rows; heading
+   paths cached per stamp): repeats 56 ms / 29 ms at 10,000 notes.
 3. **Rename ~2.0–2.3 s end to end** (503 linked notes). Preview plans by
    scanning the whole vault (~450–610 ms); apply re-plans (~450 ms) and
    then writes 503 notes one fsynced staged write at a time (~1.5 s).

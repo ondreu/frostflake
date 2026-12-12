@@ -73,6 +73,8 @@ Latest: December 12, `0ebc638`, CI gate green on all six jobs. `crates/pkm-vault
 
 Follow-up (same day, `iris/large-vault-scans`): backlinks, the tasks query and Bases views read through a shared stamp-keyed parse cache (`note_cache.rs`). `crates/pkm-vault-fs/tests/large_vault_scans.rs` passes: repeat backlinks/tasks at most a quarter of a fresh-vault cold call (Bases a half — evaluator floor), external edit/delete/rename seen, cached results equal a fresh vault's; mutation-checked on the bench desktop. At 10,000 notes repeat backlinks/tasks fell from ~390/~430 ms to ~50/~46 ms; Bases ~520 → ~440 ms (evaluator-bound). Local `check.sh`/`web_checks.sh` did not run (Bazzite Data disk at its 30 GB floor); the accepted gate is GitHub CI on the exact branch SHA.
 
+Follow-up 2 (same day, `iris/bases-speed`): the Bases evaluator borrows cached per-note properties/tags/link targets (`RowRef`/`CachedNote`, `Base::query_with_rows`) instead of cloning every note's text and re-parsing it per query, and `Vault::query_tasks` reads task lines and heading paths from the same stamp-keyed parse cache instead of `load_note` + a fresh syntax parse per note. The guard now also asserts repeat Bases ≤ cold/4 and repeat `query_tasks` ≤ cold/4, cached-vs-fresh equality for both, and edit/delete/rename freshness for `query_tasks`; mutation-checked. At 10,000 notes repeat Bases 56 ms and repeat `query_tasks` 29 ms (before: 456 ms / 611 ms every call; targets <150 ms met). Measurements: `docs/perf/2026-12-12-large-vault.md`.
+
 ## Sync step 2 (pending conflicts) and mesh B1 (churn convergence)
 
 Latest: December 12, `cb63dcb`, CI gate green on all six jobs. Sync step 2 is covered by:
