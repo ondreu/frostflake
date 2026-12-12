@@ -302,7 +302,16 @@ impl MeshService {
         }
         let named = state.device.roster.named();
         for version in &mut versions {
-            if let Some(name) = named.get(&version.device) {
+            // The replica reports the author label (device hex, plus an
+            // incarnation suffix); the roster names the device key.
+            let key_hex = version
+                .device
+                .split(" (incarnation ")
+                .next()
+                .unwrap_or(&version.device);
+            if let Some(member) = pkm_mesh::MemberKey::from_hex(key_hex)
+                && let Some(name) = named.get(&member)
+            {
                 version.device = name.clone();
             }
         }
