@@ -195,7 +195,10 @@ pub fn set_cell(
     let width = parse_row(source, all[0].clone()).segments.len();
     let line = match row {
         0 => all[0].clone(),
-        _ => all.get(row + 1).cloned().ok_or(TableError::OutOfRange)?,
+        _ => all
+            .get(row.checked_add(1).ok_or(TableError::OutOfRange)?)
+            .cloned()
+            .ok_or(TableError::OutOfRange)?,
     };
     if column >= width {
         return Err(TableError::OutOfRange);
@@ -1620,6 +1623,9 @@ mod tests {
         assert_eq!(edit(table, 1, 0, " Valve ").unwrap(), table);
         assert_eq!(edit(table, 3, 0, "x"), Err(TableError::OutOfRange));
         assert_eq!(edit(table, 1, 2, "x"), Err(TableError::OutOfRange));
+        // A row index at the top of the range (from host JSON) is out of
+        // range, never an overflowed lookup of the header row.
+        assert_eq!(edit(table, usize::MAX, 0, "x"), Err(TableError::OutOfRange));
     }
 
     #[test]
