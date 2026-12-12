@@ -441,7 +441,6 @@ fn add_session_main(arguments: &[String]) -> Result<(), String> {
     let wrapping = state.wrapping_key().map_err(|error| error.to_string())?;
     let transport = http_transport(&server, vault, &token, ca.as_deref())?;
     let signing = state.signing_key().map_err(|error| error.to_string())?;
-    let device_id = device_id;
     let signature = signing.sign_wrapping_registration(vault, device_id, &wrapping.public_hex());
     let reg = block_on(transport.register_wrapping(&wrapping.public_hex(), &signature));
     reg.map_err(|error| error.to_string())?;
