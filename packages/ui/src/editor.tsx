@@ -997,6 +997,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <>
               {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
                 aria-label={pinLabel} title={pinLabel} disabled={pinBusy} onClick={() => togglePin(note.path)}><Icon name="pin" /></button>}
+              <button type="button" className="icobtn reload-action" title="Reload latest version" aria-label="Reload latest version" disabled={busy}
+                onClick={() => void loadNote(note.path)}><Icon name="refresh" /><span className="visually-hidden">Reload latest version</span></button>
               <details className="editor-options" key={note.path} onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
               }} onKeyDown={(event) => {
