@@ -1858,4 +1858,5 @@ the six job names and the existing rust-cache workspaces are unchanged.
 | Check | Latest result |
 | --- | --- |
 | Red (fix reverted) | `check.yml` run 48998806975 on `iris/ci-android-check-red` (head `7daf027dc8`, `680828f` reverted): `desktop` failed with `error[E0599]: no method named set_decorations found for struct tauri::WebviewWindow<R>` at `src/lib.rs:3213`, exit 101, no other compile errors; the other five jobs were green. |
-| Green (fix merged) | Pending; final run id, six per-job conclusions and added step time are recorded after the gate completes. |
+| Green (fix merged) | `check.yml` run 49003352768 on tree `ca11ffbf57` (merged current `origin/main`, fix present): all six jobs green — `check`, `windows`, `docker`, `desktop`, `web`, `supply-chain`. This line is a docs-only follow-up; the same gate was dispatched again on the final SHA (run id in the task report). |
+| Added CI time | The new step took 109 s in that run (17:39:13–17:41:02 UTC) and 86 s in the earlier interim run; about 1.5–2 min added to the `desktop` job only. Job count and all other jobs are unchanged. |
