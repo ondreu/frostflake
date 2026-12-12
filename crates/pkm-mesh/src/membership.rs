@@ -180,7 +180,7 @@ impl RecoveryKit {
     /// mesh signing key and can be rotated independently later.
     pub fn server_content_key(&self, passphrase: &str) -> [u8; 32] {
         let seed = Zeroizing::new(self.0.to_seed(passphrase));
-        pkm_pairing::derive_server_content_key(&seed)
+        pkm_pairing::derive_server_content_key(&seed[..])
     }
 
     /// The deterministic X25519 secret for epoch recovery wraps. The public
@@ -188,7 +188,7 @@ impl RecoveryKit {
     /// private half from the words and opens every canonical epoch.
     pub fn recovery_wrapping_secret(&self, passphrase: &str) -> [u8; 32] {
         let seed = Zeroizing::new(self.0.to_seed(passphrase));
-        pkm_pairing::keys::derive_recovery_wrapping_secret(&seed)
+        pkm_pairing::keys::derive_recovery_wrapping_secret(&seed[..])
     }
 
     /// The vault owner (root) signing secret for the server key chain
@@ -196,7 +196,7 @@ impl RecoveryKit {
     /// Derived only when a restore or root change needs it.
     pub fn owner_signing_secret(&self, passphrase: &str) -> [u8; 32] {
         let seed = Zeroizing::new(self.0.to_seed(passphrase));
-        pkm_pairing::derive_owner_signing_secret(&seed)
+        pkm_pairing::derive_owner_signing_secret(&seed[..])
     }
 
     /// The public half of the recovery wrapping key, 64 lowercase hex digits.
