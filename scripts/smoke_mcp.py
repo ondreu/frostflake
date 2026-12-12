@@ -177,12 +177,19 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert task["path"] == note.name and task["status"] == "open", task_page
         assert task["text"] == "[[Research]] [x-import:: preserve]", task_page
         assert source.encode()[task["start_byte"]:task["end_byte"]] == "- [ ] [[Research]] [x-import:: preserve]".encode()
-        queried = (await client.tool("query_tasks", {
-            "source": "not done\ndescription includes Research",
-            "today": "2026-12-11",
-        }))["structuredContent"]
-        assert [hit["text"] for hit in queried["tasks"]] == ["[[Research]] [x-import:: preserve]"], queried
-        assert queried["tasks"][0]["path"] == note.name, queried
+        # query_tasks runs under the vault's global filter (#task), unlike
+        # list_tasks above with an explicit null.
+        query_note = root / "Query.md"
+        query_note.write_text("- [ ] Research the vault #task\n- [x] Done research #task\n")
+        try:
+            queried = (await client.tool("query_tasks", {
+                "source": "not done\ndescription includes Research",
+                "today": "2026-12-11",
+            }))["structuredContent"]
+            assert [hit["text"] for hit in queried["tasks"]] == ["Research the vault"], queried
+            assert queried["tasks"][0]["path"] == "Query.md", queried
+        finally:
+            query_note.unlink()
         bad_query = await client.call("tools/call", {"name": "query_tasks", "arguments": {
             "source": "frobnicate everything", "today": "2026-12-11"}})
         assert "frobnicate everything" in str(bad_query), bad_query
