@@ -606,3 +606,30 @@ fn a_remote_rename_onto_a_claimed_path_does_not_wedge() {
         "{texts:?}"
     );
 }
+
+/// SSS-09: a remote rename landing on a path held by an untracked local
+/// file must move the occupant aside and apply, not wedge the pull.
+#[test]
+fn a_remote_rename_onto_an_untracked_file_does_not_wedge() {
+    let world = World::new();
+    let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+    alpha.replica.put("Plan.md", "plan\n");
+    settle(&[&alpha, &beta]);
+
+    // Alpha renames Plan.md onto the path Beta holds untracked.
+    beta.replica.put("Target.md", "beta untracked\n");
+    let bytes = alpha.replica.files.borrow_mut().remove("Plan.md").unwrap();
+    alpha.replica.files.borrow_mut().insert("Target.md".into(), bytes);
+    alpha.sync();
+
+    settle(&[&alpha, &beta]);
+    let a = alpha.replica.snapshot();
+    let b = beta.replica.snapshot();
+    assert_eq!(a, b, "devices differ");
+    let texts: Vec<String> = a
+        .values()
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .collect();
+    assert!(texts.iter().any(|t| t == "plan\n"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "beta untracked\n"), "{texts:?}");
+}

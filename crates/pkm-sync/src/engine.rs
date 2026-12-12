@@ -1180,13 +1180,21 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     let pure_rename_race = in_flight.is_some()
                         && metadata.path != at
                         && metadata.revision == file.revision;
-                    let target_claimed = !pure_rename_race
-                        && metadata.path != at
-                        && state.files.iter().any(|(other_id, other)| {
+                    let occupant = if metadata.path != at {
+                        local.occupant(&path_key(&metadata.path))
+                    } else {
+                        None
+                    };
+                    let occupant_tracked = occupant.as_ref().is_some_and(|(path, _)| {
+                        state.files.iter().any(|(other_id, other)| {
                             *other_id != version.file_id
                                 && !other.deleted
-                                && path_key(&other.path) == path_key(&metadata.path)
-                        });
+                                && path_key(&other.path) == path_key(path)
+                        })
+                    });
+                    let target_claimed = !pure_rename_race
+                        && metadata.path != at
+                        && occupant_tracked;
                     let mut handled_collision = false;
                     if target_claimed && !blocked {
                         let placed: Vec<Placed> = state
@@ -1265,6 +1273,20 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                                 .await?;
                             local.renamed(&occupant, &sibling);
                         }
+                    }
+                    // An untracked (or deleted-file) occupant at the target
+                    // wedges the same way (SSS-09): move it aside under a
+                    // free sibling, exactly as the unknown-file branch does,
+                    // and let the scan push it as its own file.
+                    if !blocked
+                        && !handled_collision
+                        && let Some((occupant, occupant_rev)) = occupant.clone()
+                        && occupant != at
+                        && !occupant_tracked
+                    {
+                        let aside = free_numbered(&occupant, &local.taken());
+                        self.replica.rename(&occupant, &aside, &occupant_rev).await?;
+                        local.renamed(&occupant, &aside);
                     }
                     if blocked {
                         // Pend at the path the large file actually holds:
