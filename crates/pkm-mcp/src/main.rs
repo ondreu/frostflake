@@ -875,6 +875,16 @@ struct ListTasks {
     limit: Option<usize>,
 }
 
+/// Input of the `query_tasks` tool: one `tasks` query block.
+#[derive(Deserialize, JsonSchema)]
+struct QueryTasks {
+    /// The block source (the lines between the fences), one instruction per line.
+    source: String,
+    /// The date `today`, `tomorrow`, and period words resolve against,
+    /// `YYYY-MM-DD`. Omit for the vault's local date.
+    today: Option<String>,
+}
+
 /// The daily-notes settings of `daily_note` and `list_daily_notes`.
 #[derive(Deserialize, JsonSchema)]
 struct DailySettingsInput {
@@ -1658,7 +1668,24 @@ impl Server {
     }
 
     #[tool(
-        description = "The vault's global task filter: the tag that marks a checkbox as a task. The setting lives in `.frostflake/tasks.json` (`{\"filter\": \"#task\"}`); a vault without it uses \"#task\", and an empty filter makes every checkbox a task. list_tasks uses this value when global_filter is omitted.",
+        description = "Run one Obsidian Tasks query block (`source` is the block text between the fences, one instruction per line) over this vault's tasks with the shared core: filters (`done`, `not done`, due/scheduled/starts/created/done dates with before/after/on/on or before/on or after/in … YYYY-MM-DD, today/tomorrow/yesterday, this/last/next week|month|quarter|year, explicit ranges, `has`/`no` date, `path includes`, `tags include`, `description includes`, `priority is above|below|not`, `heading includes`, `is recurring`), boolean AND/OR/NOT/XOR with parentheses, `sort by due|scheduled|start|created|done|priority|path|folder|filename|description|heading|status|tags [asc|desc]`, `group by` the same fields plus recurrence, `limit N`, and `hide`/`show` lines returned as flags. Tasks are every state under the vault's global filter, with path, revision, line, byte range, status, display text, dates, priority, tags, and the nearest preceding heading. `today` (YYYY-MM-DD) is the date relative words resolve against; omit for the local date. An unsupported instruction is an `invalid_task_query` error naming the line; the block source is never modified.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn query_tasks(
+        &self,
+        Parameters(input): Parameters<QueryTasks>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.query_tasks(&input.source, input.today.as_deref())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Vault task query failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "The vault's global task filter: the tag that marks a checkbox as a task. The setting lives in `.frostflake/tasks.json` (`{\\\"filter\\\": \\\"#task\\\"}`); a vault without it uses \\\"#task\\\", and an empty filter makes every checkbox a task. list_tasks uses this value when global_filter is omitted.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn task_filter(&self) -> Result<CallToolResult, ErrorData> {
@@ -4123,6 +4150,9 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
                 value["expected_kind"] = expected_kind.into();
             }
             value
+        }
+        Err(VaultError::InvalidTaskQuery(message)) => {
+            json!({"error": "invalid_task_query", "message": message})
         }
         Err(error) => json!({"error": error.code()}),
     };

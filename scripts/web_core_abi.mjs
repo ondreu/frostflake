@@ -9,7 +9,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_pinned_plan", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs", "pkm_plan_block"]) {
+for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_pinned_plan", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs", "pkm_plan_block", "pkm_tasks", "pkm_tasks_query"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -430,3 +430,31 @@ assert.equal(moveStatus, 0);
 assert.equal(movePlan.text, '{\n  "pinned": [\n    "a.md",\n    "b.md"\n  ],\n  "owner": "ada"\n}\n');
 assert.equal(call("pkm_pinned_plan", { json: pinPlan.text, op: "move", path: "a.md" })[0], 5);
 console.log("Web core pinned notes passed: pin at a position, duplicate refused, unknown fields kept, unpin and move.");
+// Tasks query: the pure core over a host-supplied index, with errors
+// that name the offending line.
+const [queryStatus, queried] = call("pkm_tasks_query", {
+  source: "not done\nsort by due\nlimit 2",
+  today: "2026-12-11",
+  notes: [
+    {
+      path: "Work.md",
+      revision: "0".repeat(64),
+      tasks: [
+        { path: "Work.md", line: 1, start_byte: 0, end_byte: 10, status: "open", text: "Late", due: "2026-12-20", tags: [] },
+        { path: "Work.md", line: 2, start_byte: 11, end_byte: 21, status: "open", text: "Soon", due: "2026-12-11", tags: [] },
+        { path: "Work.md", line: 3, start_byte: 22, end_byte: 32, status: "done", text: "Done", tags: [] },
+      ],
+    },
+  ],
+});
+assert.equal(queryStatus, 0, JSON.stringify(queried));
+assert.deepEqual(queried.tasks.map((task) => task.text), ["Soon", "Late"]);
+const [badQueryStatus, badQuery] = call("pkm_tasks_query", {
+  source: "frobnicate everything",
+  today: "2026-12-11",
+  notes: [],
+});
+assert.equal(badQueryStatus, 5);
+assert.equal(badQuery.code, "invalid_task_query");
+assert.ok(badQuery.message.includes("frobnicate everything"), JSON.stringify(badQuery));
+console.log("Web core tasks query passed: filter, sort, limit and a typed invalid_task_query.");
