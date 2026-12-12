@@ -15,8 +15,9 @@
 //! whatever order the entries arrived in. For each path, the versions that
 //! no later version replaces (its heads) are merged with the three-way
 //! merge when they share one common ancestor and the merge is clean;
-//! otherwise the head with the lowest version ID keeps the path and each
-//! other head is shown as a conflict copy named after its version ID.
+//! otherwise the head with the lowest version ID keeps the path, and the
+//! conflict pends as a [`PendingConflict`] record (both versions in
+//! history; no copy file is ever shown).
 //!
 //! Decisions recorded in `docs/p2p.md`:
 //! - A path is a file's identity. A rename is a delete and a create, so an
@@ -46,7 +47,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 6;
+pub const MERGE_ALGORITHM: u16 = 7;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -178,11 +179,8 @@ pub enum SyncError {
     BadSignature { author: Author, seq: u64 },
 }
 
-/// Conflict copy paths, each with the version it shows and its note's path.
-type Copies = BTreeMap<String, (VersionId, String)>;
-
 /// A path's shown spelling, its bytes, and the heads shown as copies.
-type Resolved = (String, Vec<u8>, Vec<VersionId>);
+type Resolved = (String, Vec<u8>);
 
 /// One device's copy of the vault history and the files it shows.
 #[derive(Clone, Debug)]
@@ -553,8 +551,9 @@ impl Replica {
     }
 
     /// What `path` shows on its own: the spelling it is shown under (the
-    /// winning head's), merged content or the winning head's, and the
-    /// losing heads for conflict copies. `None` when deleted.
+    /// winning head's) and merged content or the winning head's. `None`
+    /// when deleted. A head that cannot merge is not shown as a copy: the
+    /// conflict pends in [`Replica::pending_conflict`].
     fn resolve(&self, path: &str) -> Option<Resolved> {
         let heads = self.heads(path);
         // An edit concurrent with a deletion wins.
@@ -570,12 +569,12 @@ impl Replica {
         let shown = self.spelling(&live);
         let content = |id: &VersionId| self.versions[id].content.as_deref().expect("live");
         if live.len() == 1 {
-            return Some((shown, content(&first).to_vec(), Vec::new()));
+            return Some((shown, content(&first).to_vec()));
         }
         if let Some(merged) = self.merge(&shown, &live) {
-            return Some((shown, merged, Vec::new()));
+            return Some((shown, merged));
         }
-        Some((shown, content(&first).to_vec(), live[1..].to_vec()))
+        Some((shown, content(&first).to_vec()))
     }
 
     /// The spelling a path is shown under when its live heads disagree: a
@@ -618,61 +617,144 @@ impl Replica {
         Some(merged.into_bytes())
     }
 
-    /// The files this replica shows: path to bytes, conflict copies
-    /// included. The same entries give the same view on every device.
+    /// The files this replica shows: path to bytes. The same entries give
+    /// the same view on every device. A conflicted path shows its
+    /// deterministic side (the lowest head's bytes); the other side pends
+    /// as a record ([`Replica::pending_conflict`]) and no copy file exists.
     pub fn view(&self) -> BTreeMap<String, Vec<u8>> {
-        self.view_with_copies().0
-    }
-
-    /// The view, and for each conflict copy path the version it shows and
-    /// the path it belongs to.
-    fn view_with_copies(&self) -> (BTreeMap<String, Vec<u8>>, Copies) {
         let mut files = BTreeMap::new();
-        let mut all_copies = Copies::new();
         for key in self.by_path.keys() {
-            let (shown, copies) = self.view_of_owner(key);
-            if let Some((path, content)) = shown {
+            if let Some((path, content)) = self.resolve(key) {
                 files.insert(path, content);
             }
-            for (name, (id, owner)) in copies {
-                files.insert(
-                    name.clone(),
-                    self.versions[&id].content.clone().expect("live"),
-                );
-                all_copies.insert(name, (id, owner));
+        }
+        files
+    }
+
+    /// The pending-conflict record at `path`, if its live heads cannot
+    /// merge: both versions, the overlapping ranges, the kind, and the
+    /// heads. The shown side is the lowest version id's bytes on every
+    /// device; the other side is history. `None` when clean or deleted.
+    pub fn pending_conflict(&self, path: &str) -> Option<pkm_core::merge::PendingConflict> {
+        let (shown_path, live) = self.conflict_live(path)?;
+        if live.len() < 2 {
+            return None;
+        }
+        let first = live[0];
+        let content = |id: &VersionId| self.versions[id].content.as_deref().expect("live");
+        let base_id = self.merge_base(&live);
+        let base_text = base_id
+            .and_then(|id| self.versions[&id].content.as_deref())
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .map(str::to_owned);
+        let (shown, other) = (content(&first).to_vec(), content(&live[1]).to_vec());
+        let heads: Vec<String> = live.iter().map(|id| id.hex()).collect();
+        // Binary follows the vault's file classification, not UTF-8
+        // validity alone: a `.png` (even with valid-UTF-8 toy bytes) or a
+        // NUL-bearing `.md` never text-merges, so its record is binary.
+        let binary = pkm_core::is_binary_content(&shown_path, &shown)
+            || pkm_core::is_binary_content(&shown_path, &other);
+        let info = match (
+            &base_text,
+            std::str::from_utf8(&shown),
+            std::str::from_utf8(&other),
+        ) {
+            (Some(base), Ok(s), Ok(o)) if !binary => pkm_core::merge::conflict_info(base, s, o),
+            _ => None,
+        };
+        let mut record = match info {
+            Some(info) => pkm_core::merge::PendingConflict::new(&shown_path, heads.clone(), info),
+            None => pkm_core::merge::PendingConflict {
+                path: shown_path.clone(),
+                base: base_text,
+                shown: String::from_utf8_lossy(&shown).into_owned(),
+                other: String::from_utf8_lossy(&other).into_owned(),
+                ranges: Vec::new(),
+                kind: if base_id.is_none() && !binary {
+                    pkm_core::merge::ConflictKindHead::NoBase
+                } else {
+                    pkm_core::merge::ConflictKindHead::BinaryOrKind
+                },
+                heads: heads.clone(),
+                binary,
+            },
+        };
+        if binary {
+            record.binary = true;
+            record.kind = pkm_core::merge::ConflictKindHead::BinaryOrKind;
+            record.ranges = Vec::new();
+        }
+        Some(record)
+    }
+
+    /// Every pending conflict in this replica, sorted by path.
+    pub fn pending_conflicts(&self) -> Vec<pkm_core::merge::PendingConflict> {
+        let mut out = Vec::new();
+        for key in self.by_path.keys() {
+            if let Some(record) = self.pending_conflict(key) {
+                out.push(record);
             }
         }
-        (files, all_copies)
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        out
+    }
+
+    /// The live, distinct-bytes heads at `path` when they cannot merge
+    /// cleanly: `(shown spelling, heads sorted)`.
+    fn conflict_live(&self, path: &str) -> Option<(String, Vec<VersionId>)> {
+        let mut live: Vec<VersionId> = self
+            .heads(path)
+            .into_iter()
+            .filter(|id| self.versions[id].content.is_some())
+            .collect();
+        let mut seen = BTreeSet::new();
+        live.retain(|id| seen.insert(self.versions[id].content.clone()));
+        if live.len() < 2 {
+            return None;
+        }
+        let shown = self.spelling(&live);
+        if self.merge(&shown, &live).is_some() {
+            return None;
+        }
+        Some((shown, live))
+    }
+
+    /// Answers the pending conflict at `path`: `KeepShown` records nothing
+    /// (the shown side is already there); `KeepOther`/`KeepBoth` append the
+    /// other side as a new version whose parents are all live heads, so the
+    /// shown side stays reachable in history on every device. Writing the
+    /// path any other way settles it the same way (the normal write path).
+    pub fn resolve_pending(&mut self, path: &str, choice: pkm_core::merge::ConflictChoice) -> bool {
+        use pkm_core::merge::ConflictChoice;
+        if choice == ConflictChoice::KeepShown {
+            return self.pending_conflict(path).is_some();
+        }
+        let Some((shown, live)) = self.conflict_live(path) else {
+            return false;
+        };
+        let other = self.versions[&live[1]].content.clone().expect("live");
+        let mut parents = live.clone();
+        parents.sort();
+        parents.dedup();
+        self.append(Version {
+            path: shown,
+            parents,
+            content: Some(other),
+        });
+        true
     }
 
     /// Records the user's write of `path` (`None` deletes it). A write
-    /// that leaves the view unchanged records nothing. Writing the path of
-    /// a conflict copy keeps that copy as a note of its own and settles
-    /// the conflict in favor of the shown winner; deleting a copy dismisses
-    /// it the same way. Writing a conflicted path settles it with the
-    /// written bytes.
+    /// that leaves the view unchanged records nothing. Writing a
+    /// conflicted path settles it with the written bytes.
     pub fn write(&mut self, path: &str, content: Option<Vec<u8>>) {
         // Only this path is looked at, so a write costs the same in a vault
         // of ten notes or ten thousand.
-        if let Some((shown, current, _)) = self.resolve(path) {
+        if let Some((shown, current)) = self.resolve(path) {
             // Writing another spelling of the path (`plan.md` for `Plan.md`)
             // renames it: on Windows and Android they are one file.
             if content.as_ref() != Some(&current) || (content.is_some() && shown != path) {
                 self.settle(path, content);
-            }
-            return;
-        }
-        if let Some((owner, copy)) = self.conflict_copy_at(path) {
-            if content.as_ref() == Some(&copy) {
-                return;
-            }
-            let winner = self.resolve(&owner).map(|(shown, bytes, _)| (shown, bytes));
-            match winner {
-                Some((shown, bytes)) => self.settle(&shown, Some(bytes)),
-                None => self.settle(&owner, None),
-            }
-            if let Some(content) = content {
-                self.settle(path, Some(content));
             }
             return;
         }
@@ -685,16 +767,6 @@ impl Replica {
     /// or for a conflict copy the version it shows. The base of an edit
     /// later made to that file on disk.
     pub fn shows(&self, path: &str) -> Vec<VersionId> {
-        if self.resolve(path).is_none()
-            && let Some((owner, _)) = self.conflict_copy_at(path)
-        {
-            let (_, copies) = self.view_of_owner(&owner);
-            return copies
-                .into_iter()
-                .filter(|(name, _)| path_key(name) == path_key(path))
-                .map(|(_, (id, _))| id)
-                .collect();
-        }
         self.heads(path)
     }
 
@@ -712,19 +784,12 @@ impl Replica {
         base: &[VersionId],
     ) -> Option<VersionId> {
         match self.resolve(path) {
-            Some((shown, current, _)) => {
+            Some((shown, current)) => {
                 if content.as_ref() == Some(&current) && shown == path {
                     return None;
                 }
             }
             None => {
-                if self.conflict_copy_at(path).is_some() {
-                    // Keeping or dismissing a conflict copy.
-                    let before = self.logs.get(&self.me).map_or(0, Vec::len);
-                    self.write(path, content);
-                    let log = self.logs.get(&self.me)?;
-                    return (log.len() > before).then(|| log[log.len() - 1].0.version.id());
-                }
                 content.as_ref()?;
             }
         }
@@ -746,55 +811,6 @@ impl Replica {
         let id = version.id();
         self.append(version);
         Some(id)
-    }
-
-    /// When `path` names a conflict copy (and no note of its own): the
-    /// note it belongs to and the bytes it shows.
-    fn conflict_copy_at(&self, path: &str) -> Option<(String, Vec<u8>)> {
-        let (folder, name) = match path.rfind('/') {
-            Some(index) => (&path[..=index], &path[index + 1..]),
-            None => ("", path),
-        };
-        let start = name.find(" (conflict ")?;
-        let rest = &name[start + " (conflict ".len()..];
-        let end = rest.find(')')?;
-        let tag = &rest[..end];
-        let owner = format!("{folder}{}{}", &name[..start], &rest[end + 1..]);
-        let (_, _, losers) = self.resolve(&owner)?;
-        let id = losers.into_iter().find(|id| id.hex().starts_with(tag))?;
-        // The name must be the one the view gives this copy (in any case or
-        // Unicode form); any other name is an ordinary new note.
-        let (_, copies) = self.view_of_owner(&owner);
-        let shown = copies.into_iter().find(|(_, (copy, _))| *copy == id)?;
-        (path_key(&shown.0) == path_key(path))
-            .then(|| (owner, self.versions[&id].content.clone().expect("live")))
-    }
-
-    /// One note as shown (its spelling and bytes) and its conflict copies,
-    /// named as in [`Replica::view`].
-    fn view_of_owner(&self, owner: &str) -> (Option<(String, Vec<u8>)>, Copies) {
-        let Some((shown, content, mut losers)) = self.resolve(owner) else {
-            return (None, Copies::new());
-        };
-        losers.sort();
-        let mut copies = Copies::new();
-        let mut taken = BTreeSet::new();
-        for id in losers {
-            let hex = id.hex();
-            let mut length = 8;
-            let name = loop {
-                let candidate = copy_name(&shown, &hex[..length]);
-                let used =
-                    self.resolve(&candidate).is_some() || taken.contains(&path_key(&candidate));
-                if !used || length == hex.len() {
-                    break candidate;
-                }
-                length += 4;
-            };
-            taken.insert(path_key(&name));
-            copies.insert(name, (id, shown.clone()));
-        }
-        (Some((shown, content)), copies)
     }
 
     fn settle(&mut self, path: &str, content: Option<Vec<u8>>) {

@@ -22,7 +22,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[derive(Deserialize, JsonSchema)]
 struct ReadNote {
@@ -1047,6 +1047,18 @@ enum Replica {
     Mesh(Arc<MeshService>),
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct ResolvePending {
+    /// The note whose conflict is answered.
+    path: String,
+    /// keep_shown, keep_other, or keep_both.
+    choice: String,
+}
+
+fn vault_error_value(error: &VaultError) -> serde_json::Value {
+    json!({"error": error.code(), "message": error.to_string()})
+}
+
 #[derive(Clone)]
 struct Server {
     vault: Arc<Vault>,
@@ -1083,7 +1095,7 @@ fn write_sync(status: &SyncStatus) -> serde_json::Value {
         .recent_conflicts
         .iter()
         .filter(|conflict| conflict.seconds_ago < 600)
-        .map(|conflict| json!({"note": conflict.note, "copy": conflict.copy}))
+        .map(|conflict| json!({"note": conflict.note, "kind": conflict.kind}))
         .collect();
     if !recent.is_empty() {
         value["recent_conflicts"] = recent.into();
@@ -1098,8 +1110,11 @@ impl Server {
         if sync.is_none() {
             tool_router.remove_route("sync_status");
             tool_router.remove_route("list_sync_conflicts");
+            tool_router.remove_route("list_pending_conflicts");
+            tool_router.remove_route("resolve_pending_conflict");
         }
         if !allow_write {
+            tool_router.remove_route("resolve_pending_conflict");
             tool_router.remove_route("edit_note");
             tool_router.remove_route("add_comment");
             tool_router.remove_route("edit_comment");
@@ -1190,19 +1205,122 @@ impl Server {
     }
 
     #[tool(
-        description = "List conflict copies in the readable part of the vault. When two devices changed the same note and the changes could not be merged, sync keeps one version in the note and the other in a copy named like `Note (conflict, DEVICE TIME).md` (with serverless sync, `Note (conflict 3f9edc47).md`). Each entry gives the copy and its revision, its note, whether the note still exists, and the note's revision; when the note is gone, moved_to names the one file that looks like it now (the note was probably renamed or moved, so restoring the copy would duplicate it). Copies already reviewed are in `Conflicts/Resolved/` and are not listed. Show the user both versions; do not merge or delete them without the user's decision. The user resolves a copy in the app (Settings → Sync), which keeps the version not chosen in `Conflicts/Resolved/`; to help, prepare a merged note with edit_note and let the user keep it there.",
+        description = "List conflicts in the readable part of the vault. `pending` holds one record per note whose two devices changed the same words (or the same frontmatter key, or both sides of a binary attachment): the note keeps one version at its path (shown_revision), the other version is kept in history (other_revision), and no conflict-copy file is written. Each entry gives the kind (same_words, syntax_touch, binary_or_kind, structure, no_base), the overlapping byte ranges, both revisions, and for text notes both texts (shortened) so the user can see the choice; binary previews say so. `copies` holds any legacy conflict copies already on disk (older sync), each with its note and revisions. Show the user the pending choice and ask; do not merge or delete without their decision. Answer with resolve_pending_conflict.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_sync_conflicts(&self) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
+        let sync = self.sync.clone();
         let result = tokio::task::spawn_blocking(move || {
-            vault
-                .conflict_copies()
-                .map(|conflicts| json!({"conflicts": conflicts}))
+            let copies = vault.conflict_copies()?;
+            let pending: Vec<serde_json::Value> = match &sync {
+                Some(Replica::Server(service)) => service
+                    .pending_conflicts()
+                    .into_iter()
+                    .filter(|record| vault.can_read_path(&record.path))
+                    .map(|record| {
+                        json!({
+                            "path": record.path,
+                            "kind": record.kind,
+                            "base_revision": record.base_revision,
+                            "shown_revision": record.shown_revision,
+                            "other_revision": record.other_revision,
+                            "ranges": record.ranges,
+                            "binary": record.binary,
+                        })
+                    })
+                    .collect(),
+                Some(Replica::Mesh(service)) => service
+                    .pending_conflicts()
+                    .into_iter()
+                    .filter(|record| vault.can_read_path(&record.path))
+                    .map(|record| {
+                        let text = |value: &str| -> Value {
+                            if value.chars().count() > 4000 {
+                                json!({"preview": value.chars().take(4000).collect::<String>(), "truncated": true})
+                            } else {
+                                json!({"text": value})
+                            }
+                        };
+                        json!({
+                            "path": record.path,
+                            "kind": serde_json::to_value(record.kind).unwrap_or(Value::Null),
+                            "base": record.base,
+                            "shown": text(&record.shown),
+                            "other": text(&record.other),
+                            "ranges": record.ranges,
+                            "heads": record.heads,
+                            "binary": record.binary,
+                        })
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
+            Ok::<_, VaultError>(json!({"conflicts": copies, "pending": pending}))
         })
         .await
         .map_err(|_| ErrorData::internal_error("Conflict list task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "List only the pending-conflict records (no legacy copies): one per note whose two versions cannot merge. Same shape as list_sync_conflicts' pending entries.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_pending_conflicts(&self) -> Result<CallToolResult, ErrorData> {
+        self.list_sync_conflicts().await
+    }
+
+    #[tool(
+        description = "Answer a pending conflict at `path`: `keep_shown` keeps the version already at the path (the other stays in history); `keep_other` writes the other version's bytes at the path, revision-checked against the shown version; `keep_both` also writes the other version at the path and keeps the shown version as its parent in history, so both texts survive one version apart and no copy file is made. Returns whether a conflict pended. Check the record with list_sync_conflicts/list_pending_conflicts first and confirm with the user.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn resolve_pending_conflict(
+        &self,
+        input: Parameters<ResolvePending>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let vault = Arc::clone(&self.vault);
+        let sync = self.sync.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            if !vault.can_write_path(&input.path) {
+                return Err(VaultError::OutOfScope);
+            }
+            let choice = match input.choice.as_str() {
+                "keep_shown" => pkm_core::merge::ConflictChoice::KeepShown,
+                "keep_other" => pkm_core::merge::ConflictChoice::KeepOther,
+                "keep_both" => pkm_core::merge::ConflictChoice::KeepBoth,
+                other => {
+                    return Err(VaultError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("unknown choice {other}"),
+                    )));
+                }
+            };
+            let done = match &sync {
+                Some(Replica::Server(service)) => service
+                    .resolve_pending(&input.path, choice)
+                    .map_err(|error| VaultError::Io(std::io::Error::other(error.to_string())))?,
+                Some(Replica::Mesh(service)) => service
+                    .resolve_pending(&input.path, choice)
+                    .map_err(|error| VaultError::Io(std::io::Error::other(error)))?,
+                None => false,
+            };
+            Ok::<_, VaultError>(
+                json!({"resolved": done, "path": input.path, "choice": input.choice}),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Conflict resolve task failed", None))?;
+        let (value, is_error) = match result {
+            Ok(value) => (value, false),
+            Err(error) => (vault_error_value(&error), true),
+        };
+        let mut call = CallToolResult::structured(value);
+        if is_error {
+            call.is_error = Some(true);
+        }
+        Ok(call)
     }
 
     #[tool(
