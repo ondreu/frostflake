@@ -481,9 +481,8 @@ try {
   await window.goTo(DAILY);
   await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   // The live preview opens first; rendering it writes nothing.
-  // >= 5, not === 5: the fresh-load trailing pending paragraph is also a
-  // rendered unit now, so the Daily note shows six.
-  await window.until("return document.querySelectorAll('.preview [data-unit]').length >= 5");
+  // The pending caret may add a paragraph beside the four persisted body units.
+  await window.until("return document.querySelectorAll('.doc .preview [data-unit]').length >= 4 && document.querySelectorAll('.properties-target [data-unit=frontmatter]').length === 1");
   assert.deepEqual(await files(vault), original);
 
   // Typing in the live preview (units from the core's note_blocks command)
