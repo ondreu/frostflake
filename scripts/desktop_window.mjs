@@ -915,7 +915,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   // No types: no New object button; the explorer still offers Objects.
   await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
-  assert.equal(await objectsWindow.run("return document.querySelector('button.new-obj') === null"), true, "no types, no New object");
+  assert.equal(await objectsWindow.run("return document.querySelector('button.new-obj[aria-label=\"New object\"]') === null"), true, "no types, no New object");
+  await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New note\"]') !== null");
   // Sets an input's value the way a user's typing does, for React.
   const setValue = async (selector, value) => {
     const element = await objectsWindow.css(selector);
@@ -966,8 +967,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
 
   // New object: from the sidebar button, with the type's properties.
-  await objectsWindow.until("return document.querySelector('button.new-obj') !== null");
-  await objectsWindow.click(await objectsWindow.css("button.new-obj"));
+  await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New object\"]') !== null");
+  await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
   await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
   await setValue("dialog.new-object input[type=text]:not([placeholder='Ada Example'])", "Analytical Engines");
@@ -986,7 +987,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
   assert.deepEqual(afterObject, objectsOriginal, "types, the object, and its base are the only changes");
   // A second one with the same title is refused in words; the explorer's Objects list opens the base.
-  await objectsWindow.click(await objectsWindow.css("button.new-obj"));
+  await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
   await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
