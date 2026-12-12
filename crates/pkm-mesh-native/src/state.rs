@@ -165,6 +165,12 @@ pub enum DeviceStatus {
     Member,
     /// Removed from the vault (shown in grey on the map).
     Removed,
+    /// This device itself was removed by the mesh (B3): it has learned
+    /// of its removal and shows itself as removed, never as an active
+    /// member. Only for this device when it is named in the roster and
+    /// no longer a member; a not-yet-approved joining device reads
+    /// `ThisDevice` instead.
+    RemovedSelf,
 }
 
 /// One device on the device map.
@@ -328,7 +334,9 @@ impl MeshState {
                 DeviceView {
                     key,
                     name: member.map_or(name, |member| member.name.clone()),
-                    status: if key == me {
+                    status: if key == me && member.is_none() {
+                        DeviceStatus::RemovedSelf
+                    } else if key == me {
                         DeviceStatus::ThisDevice
                     } else if member.is_some() {
                         DeviceStatus::Member

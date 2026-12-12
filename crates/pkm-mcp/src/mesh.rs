@@ -34,10 +34,13 @@ fn members(status: &MeshStatus) -> impl Iterator<Item = &DeviceView> {
 
 /// `sync_status` for the mesh.
 pub(crate) fn status(status: &MeshStatus, now: u64) -> Value {
-    let this = status
+    let this = status.devices.iter().find(|device| {
+        device.status == DeviceStatus::ThisDevice || device.status == DeviceStatus::RemovedSelf
+    });
+    let removed_self = status
         .devices
         .iter()
-        .find(|device| device.status == DeviceStatus::ThisDevice);
+        .any(|device| device.status == DeviceStatus::RemovedSelf);
     let members: Vec<Value> = members(status)
         .map(|device| {
             json!({
@@ -67,6 +70,7 @@ pub(crate) fn status(status: &MeshStatus, now: u64) -> Value {
         "mode": "mesh",
         "state": state,
         "as_of": status.as_of,
+        "removed_self": removed_self,
         "this_device": this.map(|device| json!({
             "name": device.name,
             "fingerprint": fingerprint(device),
@@ -75,11 +79,13 @@ pub(crate) fn status(status: &MeshStatus, now: u64) -> Value {
         "last_reconcile": last_reconcile,
         "next_attempt_in": status.next_round_at.map(|at| at.saturating_sub(now)),
         "recent_conflicts": conflicts(status, 0),
+        "pending_conflicts": status.pending_conflicts,
         "last_mesh_write_at": status.last_write_at(),
     })
 }
 
-/// Conflict copies the mesh wrote since `since`, newest last.
+/// Legacy conflict copies the mesh wrote since `since` (none any more:
+/// conflicts pend as records), newest last.
 fn conflicts(status: &MeshStatus, since: u64) -> Vec<Value> {
     status
         .recent_conflict_copies()
@@ -141,6 +147,9 @@ pub(crate) fn write(status: &MeshStatus, now: u64) -> Value {
     let recent = conflicts(status, since);
     if !recent.is_empty() {
         value["recent_conflicts"] = recent.into();
+    }
+    if !status.pending_conflicts.is_empty() {
+        value["pending_conflicts"] = json!(status.pending_conflicts);
     }
     value
 }

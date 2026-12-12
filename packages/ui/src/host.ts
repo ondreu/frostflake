@@ -233,7 +233,11 @@ export type TableEdit =
   | { op: "insert_column"; column: number; header?: string; values?: string[] }
   | { op: "delete_column"; column: number }
   | { op: "move_column"; from: number; to: number }
-  | { op: "sort"; column: number; direction?: "ascending" | "descending" };
+  | { op: "sort"; column: number; direction?: "ascending" | "descending" }
+  | { op: "fill_down"; column: number; from_row: number; to_row: number }
+  | { op: "duplicate_row"; row: number }
+  | { op: "duplicate_column"; column: number }
+  | { op: "set_alignment"; column: number; alignment: "left" | "center" | "right" | "none" };
 
 /** A sheet (CSV file) as a grid of text cells, or why it cannot be shown. */
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
@@ -611,6 +615,18 @@ export interface NoteHost {
    */
   resolveConflict(copy: string, copyRevision: string, keep: "note" | "copy" | "restore", noteRevision?: string):
     Promise<{ resolved_to?: string; note_revision: string }>;
+  /**
+   * Pending-conflict records held by this device sync (no copy files):
+   * one per note whose two versions cannot merge. Optional: a host
+   * without sync leaves it out, and the prompt is hidden.
+   */
+  listPendingConflicts?(): Promise<PendingConflict[]>;
+  /**
+   * Answers a pending conflict at `path` in one revision-checked write:
+   * keep_shown, keep_other, or keep_both (the other side at the path, the
+   * shown side as its parent in history). Optional like the list.
+   */
+  resolvePendingConflict?(path: string, choice: "keep_shown" | "keep_other" | "keep_both"): Promise<boolean>;
   /** How the file opens, classified by the shared core (extension and magic bytes). */
   fileKind(path: string): Promise<FileKind>;
   /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */
@@ -636,6 +652,22 @@ export interface NoteHost {
   /** Desktop only: shows the file in the system file manager; null when the host has none. */
   revealInFolder: ((path: string) => Promise<void>) | null;
 }
+
+/** One pending conflict held by sync: kind, ranges, both revisions, and
+ * for text both sides (preview). No copy file exists for it. */
+export type PendingConflict = {
+  path: string;
+  kind: string;
+  base_revision?: string | null;
+  shown_revision?: string;
+  other_revision?: string;
+  base?: string | null;
+  shown?: string;
+  other?: string;
+  ranges: { base: [number, number]; ours: [number, number]; theirs: [number, number] }[] | [number, number, number][];
+  heads?: string[];
+  binary: boolean;
+};
 
 /** A conflict copy and the note it belongs to. */
 /**

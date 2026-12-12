@@ -22,7 +22,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[derive(Deserialize, JsonSchema)]
 struct ReadNote {
@@ -480,6 +480,41 @@ enum EditTableOp {
         #[serde(default)]
         direction: pkm_core::table::SortDirection,
     },
+    /// Copy the cell at (`from_row`, `column`) into every body row
+    /// down to `to_row` (1-based): its value part and its trailing
+    /// formula comment. A relative A1 reference copies verbatim;
+    /// `[@Name]` follows each filled row.
+    FillDown {
+        /// Column to copy, from 0.
+        column: usize,
+        /// Body row holding the source cell, from 1.
+        from_row: usize,
+        /// Last body row the value is copied into, from `from_row`.
+        to_row: usize,
+    },
+    /// Insert a copy of body row `row` (1-based) right below it,
+    /// formula comments included; references of the surviving cells
+    /// are rewritten like an insert, the copy keeps the original's
+    /// formula text.
+    DuplicateRow {
+        /// Body row to duplicate, from 1.
+        row: usize,
+    },
+    /// Insert a copy of `column` (0-based) right of it: header (with
+    /// the next free numeric suffix appended), body cells, and the
+    /// delimiter segment copy; references rewrite like an insert.
+    DuplicateColumn {
+        /// Column to duplicate, from 0.
+        column: usize,
+    },
+    /// Set the alignment of `column` (0-based) by rewriting only its
+    /// delimiter segment (dash count and spacing stay).
+    SetAlignment {
+        /// Column whose delimiter segment is rewritten, from 0.
+        column: usize,
+        /// "left", "center", "right", or "none".
+        alignment: pkm_core::table::ColumnAlignment,
+    },
 }
 
 impl From<EditTableOp> for pkm_core::table::TableEdit {
@@ -501,6 +536,20 @@ impl From<EditTableOp> for pkm_core::table::TableEdit {
             EditTableOp::DeleteColumn { column } => Self::DeleteColumn { column },
             EditTableOp::MoveColumn { from, to } => Self::MoveColumn { from, to },
             EditTableOp::Sort { column, direction } => Self::Sort { column, direction },
+            EditTableOp::FillDown {
+                column,
+                from_row,
+                to_row,
+            } => Self::FillDown {
+                column,
+                from_row,
+                to_row,
+            },
+            EditTableOp::DuplicateRow { row } => Self::DuplicateRow { row },
+            EditTableOp::DuplicateColumn { column } => Self::DuplicateColumn { column },
+            EditTableOp::SetAlignment { column, alignment } => {
+                Self::SetAlignment { column, alignment }
+            }
         }
     }
 }
@@ -998,6 +1047,18 @@ enum Replica {
     Mesh(Arc<MeshService>),
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct ResolvePending {
+    /// The note whose conflict is answered.
+    path: String,
+    /// keep_shown, keep_other, or keep_both.
+    choice: String,
+}
+
+fn vault_error_value(error: &VaultError) -> serde_json::Value {
+    json!({"error": error.code(), "message": error.to_string()})
+}
+
 #[derive(Clone)]
 struct Server {
     vault: Arc<Vault>,
@@ -1034,7 +1095,7 @@ fn write_sync(status: &SyncStatus) -> serde_json::Value {
         .recent_conflicts
         .iter()
         .filter(|conflict| conflict.seconds_ago < 600)
-        .map(|conflict| json!({"note": conflict.note, "copy": conflict.copy}))
+        .map(|conflict| json!({"note": conflict.note, "kind": conflict.kind}))
         .collect();
     if !recent.is_empty() {
         value["recent_conflicts"] = recent.into();
@@ -1049,8 +1110,11 @@ impl Server {
         if sync.is_none() {
             tool_router.remove_route("sync_status");
             tool_router.remove_route("list_sync_conflicts");
+            tool_router.remove_route("list_pending_conflicts");
+            tool_router.remove_route("resolve_pending_conflict");
         }
         if !allow_write {
+            tool_router.remove_route("resolve_pending_conflict");
             tool_router.remove_route("edit_note");
             tool_router.remove_route("add_comment");
             tool_router.remove_route("edit_comment");
@@ -1141,19 +1205,122 @@ impl Server {
     }
 
     #[tool(
-        description = "List conflict copies in the readable part of the vault. When two devices changed the same note and the changes could not be merged, sync keeps one version in the note and the other in a copy named like `Note (conflict, DEVICE TIME).md` (with serverless sync, `Note (conflict 3f9edc47).md`). Each entry gives the copy and its revision, its note, whether the note still exists, and the note's revision; when the note is gone, moved_to names the one file that looks like it now (the note was probably renamed or moved, so restoring the copy would duplicate it). Copies already reviewed are in `Conflicts/Resolved/` and are not listed. Show the user both versions; do not merge or delete them without the user's decision. The user resolves a copy in the app (Settings → Sync), which keeps the version not chosen in `Conflicts/Resolved/`; to help, prepare a merged note with edit_note and let the user keep it there.",
+        description = "List conflicts in the readable part of the vault. `pending` holds one record per note whose two devices changed the same words (or the same frontmatter key, or both sides of a binary attachment): the note keeps one version at its path (shown_revision), the other version is kept in history (other_revision), and no conflict-copy file is written. Each entry gives the kind (same_words, syntax_touch, binary_or_kind, structure, no_base), the overlapping byte ranges, both revisions, and for text notes both texts (shortened) so the user can see the choice; binary previews say so. `copies` holds any legacy conflict copies already on disk (older sync), each with its note and revisions. Show the user the pending choice and ask; do not merge or delete without their decision. Answer with resolve_pending_conflict.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_sync_conflicts(&self) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
+        let sync = self.sync.clone();
         let result = tokio::task::spawn_blocking(move || {
-            vault
-                .conflict_copies()
-                .map(|conflicts| json!({"conflicts": conflicts}))
+            let copies = vault.conflict_copies()?;
+            let pending: Vec<serde_json::Value> = match &sync {
+                Some(Replica::Server(service)) => service
+                    .pending_conflicts()
+                    .into_iter()
+                    .filter(|record| vault.can_read_path(&record.path))
+                    .map(|record| {
+                        json!({
+                            "path": record.path,
+                            "kind": record.kind,
+                            "base_revision": record.base_revision,
+                            "shown_revision": record.shown_revision,
+                            "other_revision": record.other_revision,
+                            "ranges": record.ranges,
+                            "binary": record.binary,
+                        })
+                    })
+                    .collect(),
+                Some(Replica::Mesh(service)) => service
+                    .pending_conflicts()
+                    .into_iter()
+                    .filter(|record| vault.can_read_path(&record.path))
+                    .map(|record| {
+                        let text = |value: &str| -> Value {
+                            if value.chars().count() > 4000 {
+                                json!({"preview": value.chars().take(4000).collect::<String>(), "truncated": true})
+                            } else {
+                                json!({"text": value})
+                            }
+                        };
+                        json!({
+                            "path": record.path,
+                            "kind": serde_json::to_value(record.kind).unwrap_or(Value::Null),
+                            "base": record.base,
+                            "shown": text(&record.shown),
+                            "other": text(&record.other),
+                            "ranges": record.ranges,
+                            "heads": record.heads,
+                            "binary": record.binary,
+                        })
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
+            Ok::<_, VaultError>(json!({"conflicts": copies, "pending": pending}))
         })
         .await
         .map_err(|_| ErrorData::internal_error("Conflict list task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "List only the pending-conflict records (no legacy copies): one per note whose two versions cannot merge. Same shape as list_sync_conflicts' pending entries.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_pending_conflicts(&self) -> Result<CallToolResult, ErrorData> {
+        self.list_sync_conflicts().await
+    }
+
+    #[tool(
+        description = "Answer a pending conflict at `path`: `keep_shown` keeps the version already at the path (the other stays in history); `keep_other` writes the other version's bytes at the path, revision-checked against the shown version; `keep_both` also writes the other version at the path and keeps the shown version as its parent in history, so both texts survive one version apart and no copy file is made. Returns whether a conflict pended. Check the record with list_sync_conflicts/list_pending_conflicts first and confirm with the user.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn resolve_pending_conflict(
+        &self,
+        input: Parameters<ResolvePending>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let vault = Arc::clone(&self.vault);
+        let sync = self.sync.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            if !vault.can_write_path(&input.path) {
+                return Err(VaultError::OutOfScope);
+            }
+            let choice = match input.choice.as_str() {
+                "keep_shown" => pkm_core::merge::ConflictChoice::KeepShown,
+                "keep_other" => pkm_core::merge::ConflictChoice::KeepOther,
+                "keep_both" => pkm_core::merge::ConflictChoice::KeepBoth,
+                other => {
+                    return Err(VaultError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("unknown choice {other}"),
+                    )));
+                }
+            };
+            let done = match &sync {
+                Some(Replica::Server(service)) => service
+                    .resolve_pending(&input.path, choice)
+                    .map_err(|error| VaultError::Io(std::io::Error::other(error.to_string())))?,
+                Some(Replica::Mesh(service)) => service
+                    .resolve_pending(&input.path, choice)
+                    .map_err(|error| VaultError::Io(std::io::Error::other(error)))?,
+                None => false,
+            };
+            Ok::<_, VaultError>(
+                json!({"resolved": done, "path": input.path, "choice": input.choice}),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Conflict resolve task failed", None))?;
+        let (value, is_error) = match result {
+            Ok(value) => (value, false),
+            Err(error) => (vault_error_value(&error), true),
+        };
+        let mut call = CallToolResult::structured(value);
+        if is_error {
+            call.is_error = Some(true);
+        }
+        Ok(call)
     }
 
     #[tool(
@@ -2560,7 +2727,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), and sort (column, direction ascending or descending, stable, numeric-aware, empty cells last). Only the table's own lines change: padding, the alignment (delimiter) row, line endings (LF or CRLF), and every byte outside the table stay, and a formula comment (value %% =FORMULA %%) moves with its cell when its row or column moves; references inside formulas are not rewritten, so recalculate_table re-evaluates them afterwards. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
+        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), sort (column, direction ascending or descending, stable, numeric-aware, empty cells last), fill_down (column, from_row, to_row; copies the source cell's value and formula comment into the rows below, relative A1 references verbatim, [@Name] follows the row), duplicate_row (row from 1, copy inserted below with references rewritten like an insert), duplicate_column (column from 0, copy inserted right with a uniquely suffixed header), and set_alignment (column, alignment left, center, right, or none; rewrites only that delimiter segment). Only the table's own lines change: padding, line endings (LF or CRLF), and every byte outside the table stay; a formula comment (value %% =FORMULA %%) moves with its cell when its row or column moves, and structural edits (insert, delete, move, sort, duplicate) rewrite A1 references in the same patch so each keeps pointing at the same cell, while fill_down copies them verbatim. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -4788,6 +4955,10 @@ mod tests {
             "insert_row",
             "move_column",
             "sort",
+            "fill_down",
+            "duplicate_row",
+            "duplicate_column",
+            "set_alignment",
             "dry_run",
             "--allow-write",
             "conflict",
@@ -4799,7 +4970,17 @@ mod tests {
         assert_eq!(annotations.destructive_hint, Some(false));
         assert_eq!(annotations.open_world_hint, Some(false));
         let schema = serde_json::to_string(&tool.input_schema).unwrap();
-        for word in ["insert_row", "delete_column", "move_row", "ascending"] {
+        for word in [
+            "insert_row",
+            "delete_column",
+            "move_row",
+            "ascending",
+            "fill_down",
+            "duplicate_row",
+            "duplicate_column",
+            "set_alignment",
+            "center",
+        ] {
             assert!(schema.contains(word), "{word}: {schema}");
         }
     }
@@ -4918,6 +5099,22 @@ mod tests {
             ),
             (
                 json!({"op": "delete_column", "column": 9, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "fill_down", "column": 0, "from_row": 2, "to_row": 1, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "duplicate_row", "row": 9, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "duplicate_column", "column": 9, "table_index": 0}),
+                "out_of_range",
+            ),
+            (
+                json!({"op": "set_alignment", "column": 9, "alignment": "center", "table_index": 0}),
                 "out_of_range",
             ),
         ] {

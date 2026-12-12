@@ -340,8 +340,20 @@ struct Round {
 
 #[derive(Serialize)]
 struct Conflict {
-    copy: String,
     note: String,
+    kind: String,
+}
+
+/// One pending-conflict record, as JSON for the page.
+#[derive(Serialize)]
+struct PendingOut {
+    path: String,
+    kind: String,
+    base_revision: Option<String>,
+    shown_revision: String,
+    other_revision: String,
+    ranges: Vec<(u64, u64, u64)>,
+    binary: bool,
 }
 
 /// The outcome of a round: `{ok: Round}` or `{error: {kind, message}}`.
@@ -494,7 +506,7 @@ pub async fn sync_once(
                     conflicts: report
                         .conflicts
                         .into_iter()
-                        .map(|(copy, note)| Conflict { copy, note })
+                        .map(|(note, kind)| Conflict { note, kind })
                         .collect(),
                     renamed: report.renamed,
                     converged: report.converged,
@@ -509,6 +521,145 @@ pub async fn sync_once(
         Err(error) => error_outcome(error, &device.token),
     };
     serde_json::to_string(&outcome).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// Lists the pending-conflict records in the host's sync state (no copy
+/// files involved). Returns `{ok: [PendingOut]}` or `{error: {...}}`.
+#[wasm_bindgen(js_name = listPending)]
+pub async fn list_pending(settings_json: String, host: SyncHost) -> Result<String, JsError> {
+    let device = settings(&settings_json)?;
+    let (keys, _rotation_due) = match &device.wrapping {
+        Some(wrapping) => {
+            let transport = ApiTransport::new(
+                Fetch::new(&host),
+                &device.server,
+                device.vault,
+                &device.token,
+            );
+            match transport.epochs().await {
+                Ok(epochs) => {
+                    match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                        Ok(keys) => (keys, epochs.rotation_due),
+                        Err(error) => {
+                            return Ok(serde_json::to_string(&error_outcome(
+                                SyncError::Envelope(error.to_string()),
+                                &device.token,
+                            ))?);
+                        }
+                    }
+                }
+                Err(error) => {
+                    return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+                }
+            }
+        }
+        None => (KeyRing::single(device.key.clone()), false),
+    };
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
+    let replica = HostReplica(&host);
+    let store = HostState(&host);
+    let engine = Engine {
+        vault: device.vault,
+        keys: &keys,
+        device: device.device.clone(),
+        now_ms: 0,
+        transport: &transport,
+        replica: &replica,
+        store: &store,
+        lazy: device.lazy.then_some(lazy_attachment),
+    };
+    match engine.list_pending_conflicts().await {
+        Ok(records) => {
+            let out: Vec<PendingOut> = records
+                .into_iter()
+                .map(|record| PendingOut {
+                    path: record.path,
+                    kind: record.kind,
+                    base_revision: record.base_revision,
+                    shown_revision: record.shown_revision,
+                    other_revision: record.other_revision,
+                    ranges: record.ranges,
+                    binary: record.binary,
+                })
+                .collect();
+            Ok(serde_json::json!({"ok": out}).to_string())
+        }
+        Err(error) => Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+    }
+}
+
+/// Answers one pending conflict (`keep_shown` / `keep_other` / `keep_both`)
+/// as one revision-checked write. Returns `{ok: bool}` or `{error}`.
+#[wasm_bindgen(js_name = resolvePending)]
+pub async fn resolve_pending(
+    settings_json: String,
+    host: SyncHost,
+    path: String,
+    choice: String,
+) -> Result<String, JsError> {
+    let device = settings(&settings_json)?;
+    let choice = match choice.as_str() {
+        "keep_shown" => pkm_sync::engine::ConflictChoice::KeepShown,
+        "keep_other" => pkm_sync::engine::ConflictChoice::KeepOther,
+        "keep_both" => pkm_sync::engine::ConflictChoice::KeepBoth,
+        _ => {
+            return Ok(serde_json::json!({"ok": false, "code": "invalid_choice"}).to_string());
+        }
+    };
+    let (keys, _rotation_due) = match &device.wrapping {
+        Some(wrapping) => {
+            let transport = ApiTransport::new(
+                Fetch::new(&host),
+                &device.server,
+                device.vault,
+                &device.token,
+            );
+            match transport.epochs().await {
+                Ok(epochs) => {
+                    match wrapping::keyring_from_epochs(wrapping, device.key.clone(), &epochs) {
+                        Ok(keys) => (keys, epochs.rotation_due),
+                        Err(error) => {
+                            return Ok(serde_json::to_string(&error_outcome(
+                                SyncError::Envelope(error.to_string()),
+                                &device.token,
+                            ))?);
+                        }
+                    }
+                }
+                Err(error) => {
+                    return Ok(serde_json::to_string(&error_outcome(error, &device.token))?);
+                }
+            }
+        }
+        None => (KeyRing::single(device.key.clone()), false),
+    };
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
+    let replica = HostReplica(&host);
+    let store = HostState(&host);
+    let engine = Engine {
+        vault: device.vault,
+        keys: &keys,
+        device: device.device.clone(),
+        now_ms: 0,
+        transport: &transport,
+        replica: &replica,
+        store: &store,
+        lazy: device.lazy.then_some(lazy_attachment),
+    };
+    match engine.resolve_pending_conflict(&path, choice).await {
+        Ok(done) => Ok(serde_json::json!({"ok": done}).to_string()),
+        Err(error) => Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+    }
 }
 
 /// What a web session must hold in memory, from the heads' metadata only

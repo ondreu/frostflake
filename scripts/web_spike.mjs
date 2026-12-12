@@ -37,7 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [], renameDelete: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [], pendingLoss: [], renameDelete: [] };
 
 // Markdown rendering bugs, part 2: embeds, images, HTML, bases and Mermaid.
 // Each file is written as exact bytes and checked again after it was viewed.
@@ -142,7 +142,10 @@ async function exportStore(page) {
 }
 
 // Exports every stored file as exact bytes, without asking the store to
-// decode a binary attachment as UTF-8.
+// decode a binary attachment as UTF-8. A file the background revision
+// reads rewrote between the listing and the reads can vanish from one
+// export, so callers that need a just-imported file see it retried by
+// `until` below (`exportBytesUntil`); a plain export is one snapshot.
 async function exportBytes(page) {
   const entries = await page.evaluate(async () => {
     const { store } = window.pkmSpike;
@@ -151,6 +154,16 @@ async function exportBytes(page) {
     return result;
   });
   return Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)]));
+}
+
+async function exportBytesUntil(page, path, what) {
+  const end = Date.now() + 20_000;
+  for (;;) {
+    const all = await exportBytes(page);
+    if (all[path]) return all;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 async function putExternal(page, path, bytes) {
@@ -353,6 +366,104 @@ async function markdownStructure(page) {
       if (c.task) assert.equal(units[at].task, true, `${c.name} at ${position}: task box`);
     }
   }
+}
+
+// Clicks below the last block in the preview: the caret lands in a new empty
+// paragraph at the end (the pending path), ready for typing.
+async function clickBelowLastBlock(page) {
+  // Click just below the editor's last node. The last unit's own paragraph
+  // box may be zero-height for an empty pending node, so measure the unit
+  // wrapper instead; the click creates (or focuses) the pending paragraph.
+  const target = await page.evaluate(() => {
+    const editor = document.querySelector(".preview .ProseMirror");
+    if (!editor) return null;
+    const units = [...editor.querySelectorAll(".unit")];
+    // An empty pending paragraph may already sit at the end (zero height);
+    // measure the last non-empty unit so the click lands below real content.
+    const real = [...units].reverse().find((n) => n.textContent !== "");
+    const last = real ?? units[units.length - 1] ?? editor.lastElementChild;
+    if (!last) return null;
+    const rect = last.getBoundingClientRect();
+    const y = rect.bottom + 10;
+    const at = document.elementFromPoint(rect.left + rect.width / 2, y);
+    return { x: rect.left + rect.width / 2, y, at: at ? `${at.tagName}.${String(at.className).slice(0, 40)}` : "none" };
+  });
+  assert.ok(target, "editor is open for click-below");
+  await page.mouse.click(target.x, target.y);
+  await page.waitForTimeout(300);
+  const diag = await page.evaluate(() => {
+    const el = document.activeElement;
+    const sel = window.getSelection();
+    return {
+      active: el ? `${el.tagName}.${String(el.className).slice(0, 60)}` : "none",
+      inEditor: el?.closest(".ProseMirror") !== null,
+      units: document.querySelectorAll(".preview .ProseMirror .unit").length,
+      pending: [...document.querySelectorAll(".preview .ProseMirror .unit")].some((n) => n.textContent === ""),
+      emptyRects: [...document.querySelectorAll(".preview .ProseMirror .unit")].filter((n) => n.textContent === "").map((n) => { const r = n.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; }),
+
+      selAnchor: sel && sel.rangeCount ? String(sel.getRangeAt(0).startContainer.nodeName).slice(0, 30) : null,
+      selInEditor: sel && sel.rangeCount ? sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") !== null && sel.getRangeAt(0).startContainer.parentElement?.closest(".ProseMirror") !== undefined : null,
+      editorFocused: document.querySelector(".preview .ProseMirror")?.classList.contains("ProseMirror-focused") ?? null,
+    };
+  });
+  assert.ok(diag.inEditor || diag.selInEditor || diag.editorFocused,
+    `click below the last block focuses the editor (${JSON.stringify(diag)})`);
+}
+
+// WEB-02: a pending block typed with structure (a list item and its
+// continuation, a fence with body, a math block, an ordered item) must reach
+// the stored bytes on Escape, and still show in the live editor after the
+// save. Before the fix the save wrote the bytes but the rebase discarded
+// the node, and the reload after Escape lost the typed text for good.
+const PENDING_LOSS = "Data/Pending structure.md";
+async function pendingStructureLoss(page) {
+  const cases = [
+    { name: "bullet-list",
+      type: ["- typed item one", "Enter", "typed item two"],
+      expected: "# B2\n\nBase.\n\n- typed item one\ntyped item two\n" },
+    { name: "fence",
+      type: ["```js", "Enter", "const typed = 2;"],
+      expected: "# B2\n\nBase.\n\n```js\nconst typed = 2;\n" },
+    { name: "math",
+      type: ["$$", "Enter", "y2typed"],
+      expected: "# B2\n\nBase.\n\n$$\ny2typed\n" },
+    { name: "ordered",
+      type: ["1. typed first", "Enter", "typed second"],
+      expected: "# B2\n\nBase.\n\n1. typed first\ntyped second\n" },
+  ];
+  for (const c of cases) {
+    await putExternal(page, PENDING_LOSS, encode("# B2\n\nBase.\n"));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, PENDING_LOSS, "preview");
+    assert.equal(await page.getByRole("button", { name: "Add text" }).count(), 0,
+      `${c.name}: no Add text button (COMPONENTS: click anywhere and type)`);
+    await clickBelowLastBlock(page);
+    for (const part of c.type) {
+      if (part === "Enter") await page.keyboard.press("Enter");
+      else await page.keyboard.type(part);
+      await page.waitForTimeout(120);
+    }
+    await page.keyboard.press("Escape");
+    await waitForBytes(page, PENDING_LOSS, encode(c.expected));
+    const shown = await page.locator(".preview").textContent();
+    assert.ok(shown?.includes("B2") && shown?.includes("Base."), `${c.name}: base still shown`);
+    assert.equal(await page.getByText("Your text was not saved:").count(), 0,
+      `${c.name}: nothing typed may be reported lost`);
+    report.pendingLoss.push({ case: c.name, bytes: c.expected });
+  }
+  // Empty document: one empty paragraph with the caret, typing saves.
+  const EMPTY = "Data/Empty pending.md";
+  await putExternal(page, EMPTY, encode(""));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, EMPTY, "preview");
+  await page.keyboard.type("first line");
+  await page.keyboard.press("Escape");
+  await waitForBytes(page, EMPTY, encode("first line\n"));
+  assert.equal(await page.getByText("Your text was not saved:").count(), 0,
+    "empty: nothing typed may be reported lost");
+  report.pendingLoss.push({ case: "empty-document", bytes: "first line\n" });
 }
 
 // Slash menu: the query is replaced by exactly the item's Markdown through the
@@ -1119,7 +1230,7 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual((await exportStore(page))[DAILY], encode(current));
   await page.locator(".preview .unit", { hasText: "Then dinner." }).waitFor();
   await page.getByRole("button", { name: "Dismiss" }).click();
-  await page.getByRole("button", { name: "Add text" }).click();
+  await clickBelowLastBlock(page);
   await page.keyboard.type("Closing line.");
   await page.keyboard.press("Escape");
   current += "\r\nClosing line.\r\n";
@@ -2315,6 +2426,7 @@ async function scenario(kind, url, workspace) {
   await enterInsideMark(page);
   await pendingTypedDuringSave(page);
   await slice5(page);
+  await pendingStructureLoss(page);
   await page.waitForTimeout(200);
   assert.deepEqual(page.errors, []);
 
@@ -2432,8 +2544,10 @@ async function daily(kind, url) {
     assert.equal(stored[`Daily/${today.iso}.md`].length, 0, "no template: the note starts empty");
     assert.equal(Object.keys(stored).filter((path) => path.includes(today.iso)).length, 1, "one file for today");
 
-    // Typing into the day saves through the editor's normal path.
-    await editor.getByRole("button", { name: "Add text" }).click();
+    // Typing into the empty day saves through the editor's normal path:
+    // an empty note is one empty paragraph with the caret already in it.
+    await editor.locator(".preview .ProseMirror").click();
+    await page.waitForTimeout(200);
     await page.keyboard.type("Plan the day with Zoë");
     await page.keyboard.press("Escape");
     const typed = await waitForStored(page, `Daily/${today.iso}.md`, (text) => text.includes("Plan the day with Zoë"));
@@ -2800,7 +2914,7 @@ async function createImport(kind, url) {
         || new TextDecoder().decode(bytes).includes("[[Attachments/dropped.pdf]]");
     }, null, { timeout: 20000 }).then(() => true).catch(() => false);
     assert.equal(dropped, true, "dropped pdf imported and linked");
-    assert.equal((await exportBytes(page))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
+    assert.equal((await exportBytesUntil(page, "Attachments/dropped.pdf", "the dropped pdf export"))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
 
     // Drop a file onto an explorer folder: imported into that folder.
     // (Synthetic DragEvents lose `dataTransfer.files` in Chromium, so the

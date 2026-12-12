@@ -478,6 +478,11 @@ try {
           document.execCommand("insertText", false, "x");
           out.push(performance.now() - t0);
         }
+        // Remove the 30 x's in the same synchronous script, at the caret
+        // the loop left: no focus change or editor re-render can move the
+        // caret in between (a separate cleanup call left the x's in place
+        // on CI, December 11-12).
+        for (let i = 0; i < 30; i += 1) document.execCommand("delete", false, null);
         out.sort((a, b) => a - b);
         return out[Math.floor(out.length * 0.5)].toFixed(2) + "," + out[Math.floor(out.length * 0.95)].toFixed(2) + "," + out.length;
       })()`);
@@ -490,25 +495,6 @@ try {
       `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
-    // The latency loop inserted 30 x's at the caret; delete them by range
-    // so the editor state (and its element handles) stays exactly as the
-    // typed edit left it, and the save below writes only that edit.
-    await window.run(`
-      const editor = document.querySelector(".preview .ProseMirror");
-      const selection = window.getSelection();
-      if (selection.anchorNode) {
-        const anchor = selection.anchorNode.data ?? selection.anchorNode.textContent ?? "";
-        const at = anchor.lastIndexOf("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
-        if (at >= 0) {
-          const range = document.createRange();
-          range.setStart(selection.anchorNode, Math.min(at, anchor.length));
-          range.setEnd(selection.anchorNode, Math.min(at + 30, anchor.length));
-          selection.removeAllRanges();
-          selection.addRange(range);
-          document.execCommand("delete", false, null);
-        }
-      }
-    `);
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
@@ -765,6 +751,26 @@ try {
   // The view choice is kept on the device; leave it as found.
   await calendar.click(await calendar.button("Editor"));
   await calendar.until(dailyDay(today));
+
+  // WEB-02 desktop: typing into today's empty day saves exactly once, however
+  // many save cycles run, and never reports the text as lost. The empty note
+  // is one empty paragraph with the caret; there is no Add text button.
+  {
+    const todayPath = `Daily/${today}.md`;
+    assert.equal(await calendar.run("return document.querySelectorAll('button').length > 0 && ![...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Add text')"), true,
+      "no Add text button on desktop either (COMPONENTS: click anywhere and type)");
+    await calendar.until("return document.activeElement?.closest(\"[aria-label='Note text']\") != null || document.querySelector('.preview .ProseMirror') !== null");
+    const field = await calendar.css(".preview .ProseMirror");
+    await calendar.type(field, "Plan the day with Zoë");
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      await calendar.type(field, ESCAPE);
+      await calendar.until("return document.querySelector('p.status')?.textContent === 'Saved.'");
+    }
+    assert.equal(await readFile(join(dailyVault, todayPath), "utf8"), "Plan the day with Zoë\n",
+      "the typed pending text reaches the file exactly once");
+    assert.equal(await calendar.run("return document.querySelector('[role=alert]')?.textContent?.includes('Your text was not saved') ?? false"), false,
+      "saved text is never reported as lost");
+  }
 
   // Objects: a vault with a template note and no types.json. Settings -> Objects
   // adds the Person type (the core validates and writes .frostflake/types.json),

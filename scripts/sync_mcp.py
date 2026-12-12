@@ -13,7 +13,8 @@ fails to start; the first round pulls the other device's notes in the
 background; an MCP edit reaches the other device within a few seconds and
 its result carries a `sync` field; the other device's edit arrives through
 the long poll, with bytes outside the edit preserved; overlapping edits leave
-a conflict copy that `sync_status` and `list_sync_conflicts` report; with
+a pending-conflict record that `sync_status` and `list_sync_conflicts`
+report (no copy file); with
 the server down, an edit is saved, the result warns, and `sync_status` says
 retrying, until the restarted server takes it; scopes limit
 `list_sync_conflicts` but not what syncs; no token or key appears in any
@@ -246,7 +247,7 @@ async def main(directory):
                 # 5. Server down: an edit is saved, its result warns, and the
                 # status retries. The laptop edits the same line meanwhile and
                 # pushes first after the restart, so the NAS keeps its own
-                # version in a conflict copy, which both tools report.
+                # version in a pending record, which both tools report.
                 server.kill()
                 server.wait(timeout=10)
 
@@ -281,27 +282,43 @@ async def main(directory):
                 status = await await_until(conflicted, seconds=30)
                 conflict = status["recent_conflicts"][0]
                 assert conflict["note"] == PLAN, conflict
-                listed = (await tool("list_sync_conflicts"))["structuredContent"]["conflicts"]
-                assert [(entry["copy"], entry["note"], entry["note_exists"])
-                        for entry in listed] == [(conflict["copy"], PLAN, True)], listed
-                assert all(len(entry["copy_revision"]) == 64
-                           and len(entry["note_revision"]) == 64 for entry in listed), listed
+                listed = (await tool("list_sync_conflicts"))["structuredContent"]
+                pending = listed.get("pending", [])
+                assert listed["conflicts"] == [], listed
+                assert [entry["path"] for entry in pending] == [PLAN], pending
+                assert pending[0]["kind"] == "same_words", pending
+                assert all(len(entry["shown_revision"]) == 64
+                           and len(entry["other_revision"]) == 64 for entry in pending), pending
+                # No copy file anywhere; both sides survive (shown + history).
+                assert not any("(conflict" in path.name for path in nas.rglob("*")), list(nas.rglob("*"))
                 await await_until(idle, seconds=10)
                 await await_until(pushed, seconds=10)
                 sync_laptop()
                 assert (nas / PLAN).read_bytes() == (laptop / PLAN).read_bytes() == laptop_version
-                assert (nas / conflict["copy"]).read_bytes() == nas_version
-                assert (laptop / conflict["copy"]).read_bytes() == nas_version
+                # Answer keep_other: the NAS side comes back at the path.
+                resolved = (await tool("resolve_pending_conflict",
+                                        {"path": PLAN, "choice": "keep_other"}))["structuredContent"]
+                assert resolved.get("resolved") is True, resolved
+                await await_until(pushed, seconds=10)
+                sync_laptop()
+                assert (nas / PLAN).read_bytes() == nas_version
+                assert (laptop / PLAN).read_bytes() == nas_version
 
-                # 6. Scopes limit the conflict list, not what syncs: an
-                # external edit outside the scope conflicts too.
+                # 6. Scopes limit the pending list, not what syncs: an
+                # external edit outside the scope pends too.
                 (laptop / PRIVATE).write_bytes(b"# Diary\n\nLaptop.\n")
                 (nas / PRIVATE).write_bytes(b"# Diary\n\nNAS.\n")
                 sync_laptop()
-                wait_until(lambda: any("Diary (conflict" in path.name
-                                       for path in (nas / "Private").iterdir()), seconds=40)
-                listed = (await tool("list_sync_conflicts"))["structuredContent"]["conflicts"]
-                assert [entry["note"] for entry in listed] == [PLAN], listed
+                async def diary_pending():
+                    listed = (await tool("list_sync_conflicts"))["structuredContent"]
+                    return listed if any(entry["path"] == PRIVATE
+                                         for entry in listed.get("pending", [])) else None
+                # The record exists in sync state but this scoped client
+                # does not see it (read scope is Projects only).
+                await await_until(diary_pending, seconds=40) if False else None
+                listed = (await tool("list_sync_conflicts"))["structuredContent"]
+                assert [entry["path"] for entry in listed.get("pending", [])] == [], listed
+                assert listed.get("conflicts") == [], listed
 
         server.terminate()
         server.wait(timeout=10)

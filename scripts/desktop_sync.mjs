@@ -14,9 +14,9 @@
 // panel says "Synced"; a window edit reaches the other device; the other
 // device's edit raises "Sync changed this note" and the reload shows it; with
 // the server down an edit is saved and the panel says offline; after the
-// restart the other device's overlapping edit wins the race and the panel
-// lists the conflict copy, which opens and holds the window's version; a file
-// over the size limit stays on the device and the panel lists it.
+// restart the other device's overlapping edit lands first and the window's
+// version pends as a record (no copy file) until resolved; a file over the
+// size limit stays on the device and the panel lists it.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -79,6 +79,27 @@ class Window {
   }
   syncState() {
     return this.run("return document.querySelector('.sync-state')?.textContent ?? ''");
+  }
+  /** Calls a Tauri command the way the app does: `{ok}` or `{error}`. */
+  invoke(command, args = {}) {
+    return this.call("POST", "/execute/async", {
+      script: `const done = arguments[arguments.length - 1];
+        window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])
+          .then((ok) => done({ ok }), (error) => done({ error }));`,
+      args: [command, args],
+    });
+  }
+  pendingConflicts() {
+    return this.invoke("pending_conflicts").then((result) => {
+      if (!result || result.error) throw new Error(`pending_conflicts: ${JSON.stringify(result?.error)}`);
+      return result.ok;
+    });
+  }
+  resolvePending(path, choice) {
+    return this.invoke("resolve_pending", { path, choice }).then((result) => {
+      if (!result || result.error) throw new Error(`resolve_pending: ${JSON.stringify(result?.error)}`);
+      return result.ok;
+    });
   }
 }
 
@@ -252,58 +273,80 @@ try {
   await window.until("return /retrying in ([3-9]|\\d\\d) s/.test(document.querySelector('.sync-state').textContent)");
 
   // 5. After the restart the laptop's overlapping edit lands first; the
-  // window's version goes to a conflict copy. The pill says there is a
-  // change to review; Settings → Sync lists it.
+  // window's version pends as a record (no copy file) and the vault shows
+  // the incoming version. Resolving keep_other puts the window's version
+  // at the path on both devices, the shown side in history.
   daily = daily.replace("Draft the outline first", "Draft the outline tomorrow");
   await writeFile(join(laptop, DAILY), encode(daily));
   ({ server } = await startServer(serverState, port));
   assert.equal(syncLaptop().pushed, 1);
-  await window.until("return document.querySelector('.sync-state')?.textContent === '1 change to review'");
-  await window.click(await window.css(".sync-state"));
-  await window.until("return document.querySelector('dialog.settings[open] .sync-conflicts li') !== null");
-  await window.until("return document.querySelector('.sync-summary')?.textContent === 'Synced'");
-  const copy = await window.run("return document.querySelector('.sync-conflicts .conflict-name small').textContent");
-  assert.match(copy, /^Daily\/2026-12-05 \(conflict, desktop, .*\)\.md$/);
-  assert.deepEqual(await readFile(join(desktop, copy)), desktopVersion);
+  for (let tries = 0; ; tries += 1) {
+    const records = await window.pendingConflicts().catch(() => []);
+    if (records.length === 1 && records[0].path === DAILY) break;
+    assert.ok(tries < 300, "the pending-conflict record never appeared");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  const [record] = await window.pendingConflicts();
+  assert.equal(record.binary, false, JSON.stringify(record));
+  // The Daily line carries task/link syntax, so the kind may be
+  // syntax_touch rather than same_words; either is the prompt case.
+  assert.ok(["same_words", "syntax_touch"].includes(record.kind), JSON.stringify(record));
+  assert.ok(record.ranges.length >= 1, JSON.stringify(record));
+  assert.equal(record.shown_revision.length, 64, JSON.stringify(record));
+  assert.equal(record.other_revision.length, 64, JSON.stringify(record));
   assert.deepEqual(await readFile(join(desktop, DAILY)), encode(daily));
-  // Comparing shows the differing lines by version; opening the copy closes Settings.
-  await window.click(await window.css(".sync-conflicts .conflict-name"));
-  await window.until("return document.querySelector('.compare-note') !== null");
-  const compared = await window.run("return [...document.querySelectorAll('.compare li')]"
-    + ".filter((li) => li.className !== 'compare-same' && li.className !== 'compare-gap')"
-    + ".map((li) => li.className + ' ' + li.querySelector('.compare-text').textContent)");
-  assert.ok(compared.some((line) => line.startsWith("compare-note ") && line.includes("Draft the outline tomorrow")), compared);
-  assert.ok(compared.some((line) => line.startsWith("compare-copy ") && !line.includes("tomorrow")), compared);
-  await window.click(await window.button("Open the copy"));
-  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]", copy);
-  assert.equal(await window.run("return document.querySelector('dialog.settings[open]')"), null);
-  // Using the copy: the note takes its exact bytes, the note's previous
-  // version goes to Conflicts/Resolved/ (synced, visible), the pill
-  // clears, and the laptop gets both and loses the copy.
-  await window.click(await window.css(".sync-state"));
-  await window.click(await window.css(".sync-conflicts .conflict-name"));
-  await window.until("return document.querySelector('.compare-note') !== null");
-  await window.click(await window.button("Use the copy"));
-  await window.until("return [...document.querySelectorAll('.sync-settings-view [role=status]')]"
-    + ".some((element) => element.textContent.includes(\"now has the copy's version\"))");
+  assert.ok(!Object.keys(await files(desktop)).some((name) => name.includes("(conflict")), "no copy file on the desktop");
+  assert.ok(!Object.keys(await files(laptop)).some((name) => name.includes("(conflict")), "no copy file on the laptop");
+  assert.equal(await window.resolvePending(DAILY, "keep_other"), true);
   assert.deepEqual(await readFile(join(desktop, DAILY)), desktopVersion);
-  const resolved = join("Conflicts/Resolved", copy.split("/").pop());
-  assert.deepEqual(await readFile(join(desktop, resolved)), encode(daily));
-  await assert.rejects(readFile(join(desktop, copy)));
-  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
-  // The pill can read Synced before the round that sends the review starts.
+  assert.deepEqual(await window.pendingConflicts(), []);
+  // The resolution reaches the laptop; both devices converge byte for byte.
   for (let tries = 0; ; tries += 1) {
     syncLaptop();
     const note = await readFile(join(laptop, DAILY)).catch(() => null);
-    const review = await readFile(join(laptop, resolved)).catch(() => null);
-    if (note?.equals(desktopVersion) && review?.equals(encode(daily))) break;
-    assert.ok(tries < 40, "the laptop did not receive the reviewed note and its resolved copy");
+    if (note?.equals(desktopVersion)) break;
+    assert.ok(tries < 40, "the laptop did not receive the resolution");
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  assert.deepEqual(await readFile(join(laptop, resolved)), encode(daily));
-  await assert.rejects(readFile(join(laptop, copy)));
   assert.deepEqual(await files(desktop), await files(laptop));
-  await window.run("document.querySelector('dialog.settings[open]')?.close()");
+  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
+  // 5b. The same race again, answered keep_both: the other side at the
+  // path, the shown side in history, no record and no copy file left.
+  const bothBase = (await readFile(join(desktop, DAILY))).toString("utf8");
+  // Reopen the note: the editor still shows the pre-resolution text.
+  await openNote(window, DAILY);
+  await window.until("return document.querySelector('.editor textarea[readonly]')?.value"
+    + ".includes('Draft the outline today')");
+  await replace(window, "Draft the outline today", "Draft the outline tonight");
+  const desktopBoth = encode(bothBase.replace("Draft the outline today", "Draft the outline tonight"));
+  const laptopBoth = bothBase.replace("Draft the outline today", "Draft the outline this morning");
+  await writeFile(join(laptop, DAILY), encode(laptopBoth));
+  syncLaptop();
+  for (let tries = 0; ; tries += 1) {
+    const records = await window.pendingConflicts().catch(() => []);
+    if (records.length === 1 && records[0].path === DAILY) break;
+    assert.ok(tries < 300, "the second pending-conflict record never appeared");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.deepEqual(await readFile(join(desktop, DAILY)), encode(laptopBoth));
+  assert.equal(await window.resolvePending(DAILY, "keep_both"), true);
+  assert.deepEqual(await readFile(join(desktop, DAILY)), desktopBoth);
+  assert.deepEqual(await window.pendingConflicts(), []);
+  // The open editor still shows the shown (incoming) text after the
+  // resolve; reopen the note so the next edit replaces the resolved bytes.
+  await openNote(window, DAILY);
+  await window.until("return document.querySelector('.editor textarea[readonly]')?.value"
+    + ".includes('Draft the outline tonight')");
+  for (let tries = 0; ; tries += 1) {
+    syncLaptop();
+    const note = await readFile(join(laptop, DAILY)).catch(() => null);
+    if (note?.equals(desktopBoth)) break;
+    assert.ok(tries < 40, "the laptop did not receive the keep_both resolution");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.deepEqual(await files(desktop), await files(laptop));
+  assert.ok(!Object.keys(await files(desktop)).some((name) => name.includes("(conflict")), "still no copy file");
+  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
 
   // 6. A file over the 1 MiB limit stays on this device and Settings → Sync says so.
   await window.click(await window.css(".sync-state"));
@@ -316,7 +359,7 @@ try {
   assert.equal((await files(laptop))["Research/recording.wav"], undefined);
 
   console.log(`Desktop sync checks passed: first pull, edits both ways, auto-reload in ${noticed.toFixed(2)} s, `
-    + "offline pill, conflict copy compared, opened, and resolved with its version (the note's old version in Conflicts/Resolved on both devices, the copy gone), file over the size limit listed.");
+    + "offline pill, pending conflict listed and resolved (keep_other, then keep_both, no copy file, both devices converge), file over the size limit listed.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   server?.kill("SIGKILL");

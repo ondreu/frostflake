@@ -63,7 +63,7 @@ impl Default for Timing {
     }
 }
 
-/// How many recent conflict copies the status keeps.
+/// How many recently pended conflicts the status keeps.
 const RECENT_CONFLICTS: usize = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -83,10 +83,11 @@ pub enum Phase {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Conflict {
-    /// The conflict copy that holds this device's version.
-    pub copy: String,
-    /// The note it belongs to, which now holds the other version.
+    /// The note whose edit overlapped; it now shows the incoming version
+    /// and its own side pends as a record (no copy file exists).
     pub note: String,
+    /// The conflict kind (`same_words`, `binary_or_kind`, ...).
+    pub kind: String,
     pub seconds_ago: u64,
     #[serde(skip)]
     at: Instant,
@@ -124,7 +125,7 @@ pub struct SyncStatus {
     pub rounds: u64,
     pub pulled: u64,
     pub pushed: u64,
-    /// Conflict copies made since this process started, newest first.
+    /// Conflicts pended since this process started, newest first.
     pub recent_conflicts: Vec<Conflict>,
     /// Files over the size limit at the last round, which stay on this
     /// device.
@@ -177,6 +178,15 @@ struct Shared {
     timing: Timing,
     /// The clock the rotation schedule counts from: milliseconds since this.
     started: Instant,
+    /// Kept so list/resolve can run an engine call on demand; the rounds
+    /// mutex gates them against a round in progress. The round thread
+    /// holds it for the whole `engine.sync()` call, so an on-demand
+    /// resolve cannot interleave with a round's load-modify-save of the
+    /// same state file (which would lose the resolve entirely).
+    rounds_gate: Mutex<()>,
+    vault: Arc<Vault>,
+    config: SyncConfig,
+    store: FileStateStore,
 }
 
 impl Shared {
@@ -266,6 +276,10 @@ impl SyncService {
             token: config.token.clone(),
             timing,
             started: Instant::now(),
+            rounds_gate: Mutex::new(()),
+            vault: Arc::new(vault.view().expect("the vault has views")),
+            config: config.clone(),
+            store: store.clone_for_service(),
         });
         let poller = config.transport();
         let rounds = Arc::clone(&shared);
@@ -327,6 +341,75 @@ impl SyncService {
         inner.rotation_retry_at = None;
         drop(inner);
         self.shared.changed.notify_all();
+    }
+
+    /// The pending-conflict records in the sync state (paths sorted).
+    pub fn pending_conflicts(&self) -> Vec<pkm_sync::engine::PendingRecord> {
+        let _hold = self
+            .shared
+            .rounds_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (transport, keys, replica) = self.pending_parts();
+        let engine = self.pending_engine(&transport, &keys, &replica);
+        block_on(engine.list_pending_conflicts()).unwrap_or_default()
+    }
+
+    /// Answers a pending conflict (keep shown / other / both) as one
+    /// revision-checked write, then schedules a round to push it.
+    pub fn resolve_pending(
+        &self,
+        path: &str,
+        choice: pkm_core::merge::ConflictChoice,
+    ) -> Result<bool, pkm_sync::engine::SyncError> {
+        let _hold = self
+            .shared
+            .rounds_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (transport, keys, replica) = self.pending_parts();
+        let engine = self.pending_engine(&transport, &keys, &replica);
+        let done = block_on(engine.resolve_pending_conflict(path, choice))?;
+        if done {
+            self.notify_write();
+        }
+        Ok(done)
+    }
+
+    fn pending_engine<'a>(
+        &'a self,
+        transport: &'a HttpTransport,
+        keys: &'a KeyRing,
+        replica: &'a VaultReplica<'_>,
+    ) -> Engine<'a, HttpTransport, VaultReplica<'a>, FileStateStore> {
+        Engine {
+            vault: self.shared.config.vault_id,
+            keys,
+            device: self.shared.config.device.clone(),
+            now_ms: now_ms(),
+            transport,
+            replica,
+            store: &self.shared.store,
+            lazy: None,
+        }
+    }
+
+    fn pending_parts(&self) -> (HttpTransport, KeyRing, VaultReplica<'_>) {
+        let transport = self.shared.config.transport();
+        let keys = match self.shared.store.wrapping_key() {
+            Ok(wrapping) => match block_on(transport.epochs()) {
+                Ok(epochs) => crate::wrapping::keyring_from_epochs(
+                    &wrapping,
+                    self.shared.config.key.clone(),
+                    &epochs,
+                )
+                .unwrap_or_else(|_| KeyRing::single(self.shared.config.key.clone())),
+                Err(_) => KeyRing::single(self.shared.config.key.clone()),
+            },
+            Err(_) => KeyRing::single(self.shared.config.key.clone()),
+        };
+        let replica = VaultReplica::new(&self.shared.vault, self.shared.config.max_file_bytes);
+        (transport, keys, replica)
     }
 
     pub fn notify_write(&self) {
@@ -589,7 +672,15 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             store,
             lazy: None,
         };
+        // Hold the rounds gate for the whole round: list/resolve take the
+        // same gate, so their load-modify-save cannot interleave with
+        // this round's and lose either update.
+        let _round = shared
+            .rounds_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let result = block_on(engine.sync());
+        drop(_round);
         let state = block_on(store.load()).ok().flatten();
         last_round = Some(Instant::now());
         let mut inner = shared.lock();
@@ -655,10 +746,10 @@ fn record(inner: &mut Inner, report: &Report) {
     inner.rewound |= report.rewound;
     inner.too_large.clone_from(&report.skipped);
     let at = Instant::now();
-    for (copy, note) in &report.conflicts {
+    for (note, kind) in &report.conflicts {
         inner.conflicts.push_front(Conflict {
-            copy: copy.clone(),
             note: note.clone(),
+            kind: kind.clone(),
             seconds_ago: 0,
             at,
         });

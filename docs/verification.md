@@ -28,6 +28,20 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Sync step 2 (pending conflicts) and mesh B1 (churn convergence)
+
+Latest: December 12, `cb63dcb`, CI gate green on all six jobs. Sync step 2 is covered by:
+- the engine and server tests for pending records (resolve each way, survive a restart, resolved revision remembered until its push is accepted);
+- `simulation.rs` `binary_files_pend_the_same_way`;
+- `desktop_sync.mjs` section 5 (pending, keep_other and keep_both, both devices converge byte for byte);
+- `web_sync.mjs`.
+
+Mesh B1 is covered by `pkm-mesh/tests/session.rs` `dropped_long_transfers_still_converge` (red before chunking) and the churn proptest. Iris's scaled loopback churn (`scripts/stress/mesh_churn.py`, seed 42, 240 s, 1,106 ops, kill -9 restarts) converged 66 s into settle with zero divergences; all three `mesh.log` files were byte-identical (742,151,505 bytes).
+
+## Mesh removal safety (B3)
+
+Latest: December 12, `a76b99c`, CI gate green on all six jobs. Tests in `pkm-mesh` and `pkm-mesh-native` cover the stale-view cascade refused without signing, member self-removal refused, refused sessions still delivering the removal op, the CLI refusal, and `RemovedSelf` after restart. Iris also ran a real-process loopback probe with three synthetic vaults. She removed gamma from alpha (exit 0). Gamma's stale remove of alpha was refused (exit 1). Gamma then showed itself as removed. Alpha and beta kept syncing, and gamma received nothing new.
+
 ## Automated crypto checks (cargo-deny, KATs, fuzzing, properties)
 
 Branch `iris/crypto-automated`, December 11, 2026. Design and
@@ -121,6 +135,15 @@ gates run one after another on a clean tree at that commit).
 | --- | --- |
 | `cargo test -p pkm-vault-fs --test seed`, `-p pkm-objects --test templates` | 2026-12-11: red first (missing functions), 5/5 and 4/4 green |
 | `desktop_welcome.mjs`, `web_welcome.mjs`, `web_spike.mjs` seeded, `desktop_mesh_setup.mjs` | 2026-12-11: pass in CI on `e319354` (all six jobs) |
+
+## WEB-02 save path and table T2/T5 (merged `096d90a`, December 11)
+
+| Check | Latest result |
+| --- | --- |
+| `packages/ui` edit-map unit tests | 2026-12-11: 69 pass |
+| `web_spike.mjs` pending structures (bullet list, fence, math, ordered), click below last block | 2026-12-11: pass on OPFS and IndexedDB (CI web job, `096d90a`) |
+| `desktop_window.mjs` empty Daily note, Escape save cycles | 2026-12-11: pass (CI desktop job on rerun; first run timed out at line 512, latency x cleanup, flake) |
+| `cargo test -p pkm-core --test table_fill` | 2026-12-11: red first (67 compile errors), 30 pass |
 
 ## Heavy-job disk floors (`scripts/tests/run_heavy_floor.sh`, merged `c086dee`)
 
