@@ -1667,3 +1667,31 @@ yields them, kept as it was and pinned by test.
 | Green after the fix | 2026-12-10: `pkm-retrieval` backlink/graph tests, `pkm-vault-fs` backlink tests, shared UI tests, MCP smoke and web ABI context assertions pass. |
 | `scripts/check.sh` | 2026-12-10, `ba59219f` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
 | `scripts/web_checks.sh` | 2026-12-10, `ba59219f` through `scripts/run_heavy.sh --wait --exclusive` with `NODE_PATH=/var/home/ondreu/pkm-a2-tools/node_modules`: exit 0 (ABI with the new context fields, stores, preview, properties, server sync, welcome, mobile, rotation, large vault). |
+
+## Never lose a user's words — WEX-01/WEX-02 (December 12, 2026, branch `iris/editor-never-lose-text`)
+
+Typed text survives reloads, crashes and a stale second tab, on web and
+desktop. The note editor autosaves through the normal revision-checked
+byte-patch path after ~1 s without typing and on blur/Escape/switch/
+hide; every change also writes a persistent draft `{path, base revision,
+base text, draft text, time}` to a side store outside the vault (web: a
+dedicated IndexedDB database beside the vault store; desktop:
+`drafts/<vault-id>/` JSON files under the app data folder). On open, a
+draft whose base still matches is restored and saved; a refused save
+tries the core three-way merge (`pkm_core::merge::merge3`, WASM
+`pkm_merge_notes` / Tauri `merge_notes`) — clean merges save and say
+"Merged with changes made elsewhere.", overlaps keep the draft behind a
+banner (both versions, Keep mine / Keep theirs / Copy) that survives
+reloads. Drafts are deleted once saved; `beforeunload` asks only while
+a draft is unsaved.
+
+| Check | Result |
+| --- | --- |
+| Red first | `packages/ui/tests/draft-store.test.ts`: module missing (fail). `scripts/web_drafts.mjs`: reload loses the draft, two-tab overlap banner is in-memory only (fail). |
+| `packages/ui/tests/draft-store.test.ts` | pass (7 tests: restore / merged / conflict / saved decisions, draft-for-open, banner text). |
+| `scripts/web_drafts.mjs` | 4 cases: (1) type, reload without Escape -> present and saved; (2) two tabs, non-overlapping -> both kept, "Merged…" status; (3) two tabs, overlapping -> banner survives reload, Keep mine / Keep theirs byte-exact; (4) BOM/CRLF preserved with autosave. OPFS and IndexedDB. |
+| Desktop | `scripts/desktop_window.mjs` restart step: type, kill the app, relaunch -> draft restored and saved. |
+| `scripts/check.sh`, `scripts/web_checks.sh`, `scripts/desktop_checks.sh` | Not run locally: the Bazzite Data disk sits at its 30 GB floor (other tasks' targets), so `run_heavy.sh` refuses. GitHub CI on the final SHA is the gate (all 6 jobs); see the task report for the run id. |
+
+Code tree verified by CI: see the branch's final SHA in the report; this
+row is docs-only on top of it.
