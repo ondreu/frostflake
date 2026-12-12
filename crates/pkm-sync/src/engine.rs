@@ -1127,10 +1127,15 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 let mut final_path = metadata.path.clone();
                 if deleted {
                     if let Some(current) = &current {
-                        if edited {
+                        if edited || in_flight.is_some() {
                             // An edit concurrent with a delete wins: the file
                             // stays at its path (the next scan pushes it as a
-                            // new version); the delete stays in history.
+                            // new version); the delete stays in history. A
+                            // local rename that has not landed yet wins the
+                            // same way (SSS-02): the moved file stays at its
+                            // new name and the scan re-asserts it under the
+                            // tombstone head instead of deleting it.
+                            state_path_override = Some(at.clone());
                         } else {
                             self.replica.delete(&at, current).await?;
                             local.removed(&at);
@@ -1191,16 +1196,21 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         }
                     } else if in_flight.is_some()
                         && metadata.path != at
-                        && metadata.revision == file.revision
+                        && (metadata.revision == file.revision || edited)
                     {
                         // Rename versus rename (step 3): this device renamed
                         // locally to `at`, the incoming version renamed to
-                        // `metadata.path`. The smaller device name wins, on
-                        // every device, whatever order the server accepted
-                        // the pushes in: when ours is smaller the local name
+                        // `metadata.path` (purely, or with its own edit on
+                        // top). The smaller device name wins, on every
+                        // device, whatever order the server accepted the
+                        // pushes in: when ours is smaller the local name
                         // stands (and a scan rename or edit push follows it
                         // under the new head); otherwise the incoming name
-                        // takes the file.
+                        // takes the file, merging any local edit there
+                        // (SSS-04). A pure incoming rename against an
+                        // unedited local move still takes the revision
+                        // search above as the whole rule: the `edited` arm
+                        // only fires when this device also edited.
                         let mine_wins = match self.device.cmp(&metadata.device) {
                             std::cmp::Ordering::Less => true,
                             std::cmp::Ordering::Greater => false,
@@ -1302,6 +1312,15 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         if !deleted {
             self.store.save_base(&metadata.revision, &theirs).await?;
         }
+        // When the local file survived a tombstone (an edit or a rename
+        // beat the delete), the state keeps it alive at its path so the
+        // next scan re-asserts it under the tombstone head (SSS-02). The
+        // surviving path is recorded even when it equals the recorded one:
+        // without this the bytes would resurface as an unrelated create.
+        let survived_delete = deleted
+            && state_path_override
+                .as_ref()
+                .is_some_and(|path| local.get(path).is_some());
         state.files.insert(
             version.file_id,
             FileState {
@@ -1311,7 +1330,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 version: version.version_id,
                 revision: metadata.revision,
                 created: sequenced.file_created,
-                deleted,
+                deleted: deleted && !survived_delete,
                 pushed: false,
                 materialized: true,
                 size: metadata.size,
