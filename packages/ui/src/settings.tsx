@@ -31,7 +31,7 @@ export type Settings = {
   uiSize: 13 | 15 | 17;
   /** Show date links such as [[2026-12-05]] as Today, Yesterday, ... */
   relativeDates: boolean;
-  bodySize: 14 | 16 | 18;
+  bodySize: 14 | 15 | 16 | 18;
   lineWidth: number;
   propertyPlacement: "side" | "below" | "hidden";
   /** Load images and web embeds from the internet when a note or canvas is shown. */
@@ -62,7 +62,7 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
+  mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 15, lineWidth: 760,
   density: "comfortable", uiSize: 13, welcomeSnow: true, propertyPlacement: "side",
   desktopHome: "auto", phoneHome: "auto", hearthAmbient: true,
   loadRemote: true,
@@ -389,7 +389,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
               <>
                 <Row title="Text size" hint="The size of note text.">
                   <Choice label="Text size" value={settings.bodySize} onChange={(bodySize) => update({ bodySize })}
-                    options={[14, 16, 18].map((size) => ({ value: size as 14 | 16 | 18, label: String(size) }))} />
+                    options={[14, 15, 16, 18].map((size) => ({ value: size as 14 | 15 | 16 | 18, label: String(size) }))} />
                 </Row>
                 <Row title="Line width" hint="How wide the writing column may grow.">
                   <Choice label={t("editor.column", "Writing column")} value={lineMode} onChange={setLineMode} options={[
