@@ -22,9 +22,9 @@ use std::collections::BTreeSet;
 pub use pkm_pairing::Conn;
 
 use crate::{
+    Author, Device, Entry, Frontier, Hash, MERGE_ALGORITHM, SyncError,
     membership::{MemberKey, Op, OpId, RosterError, Signer},
-    store::{put_bytes, put_entry, put_op, Reader},
-    Author, Device, Entry, Frontier, Hash, SyncError, MERGE_ALGORITHM,
+    store::{Reader, put_bytes, put_entry, put_op},
 };
 
 /// Saving the device: called before sending history and after receiving.

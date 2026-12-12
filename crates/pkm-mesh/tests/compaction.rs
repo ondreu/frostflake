@@ -5,7 +5,7 @@
 //! pending conflict — both sides and their merge base — survives
 //! compaction on disk and in RAM.
 
-use pkm_mesh::{connect, Device, RecoveryKit};
+use pkm_mesh::{Device, RecoveryKit, connect};
 
 fn vault_pair() -> (Device, Device) {
     let kit = RecoveryKit::generate();
@@ -152,9 +152,10 @@ fn pending_conflicts_survive_compaction() {
     assert_eq!(reopened.replica.pending_conflicts(), pending_before);
 
     // Resolving after compaction still works and converges.
-    assert!(a
-        .replica
-        .resolve_pending("note.md", pkm_core::merge::ConflictChoice::KeepBoth));
+    assert!(
+        a.replica
+            .resolve_pending("note.md", pkm_core::merge::ConflictChoice::KeepBoth)
+    );
     a.compact(0).expect("compact after resolve");
     connect(&mut a, &mut b, None).expect("converge after resolve+compact");
     assert_eq!(a.replica.view(), b.replica.view());

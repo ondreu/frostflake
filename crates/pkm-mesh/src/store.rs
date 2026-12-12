@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    membership::{Change, MemberKey, Op, OpId},
     Author, Entry, Frontier, Hash, Version,
+    membership::{Change, MemberKey, Op, OpId},
 };
 
 const KIND_OP: u8 = 1;
