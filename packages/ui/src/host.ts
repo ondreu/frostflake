@@ -627,6 +627,30 @@ export interface NoteHost {
    * shown side as its parent in history). Optional like the list.
    */
   resolvePendingConflict?(path: string, choice: "keep_shown" | "keep_other" | "keep_both"): Promise<boolean>;
+  /**
+   * A note's retained versions in sync history, newest first: every
+   * version the sync source keeps, including both sides of a pending
+   * conflict. Throws `{kind: "failed", code}` (`no_history` on a vault
+   * with no sync source, `out_of_scope`, ...). Optional: a host without
+   * a history source leaves it out, and the history view is hidden.
+   */
+  listNoteVersions?(path: string): Promise<NoteVersion[]>;
+  /**
+   * One retained version's source text by its listing revision (or a
+   * revision an earlier `readNote` returned). Throws like
+   * `listNoteVersions`, plus `version_not_found`. Optional like the list.
+   * Restoring is an ordinary `editNote` of this source at the note's
+   * current revision.
+   */
+  readNoteVersion?(path: string, revision: string): Promise<Snapshot>;
+  /**
+   * Restores a retained version as the note's next version (T17):
+   * history only grows. Optional like `readNoteVersion`; a host may
+   * leave it out and let the caller restore through `editNote`.
+   * Throws `{kind: "failed", code}` (`read_only`, `no_history`,
+   * `version_not_found`, ...).
+   */
+  restoreNoteVersion?(path: string, revision: string): Promise<Snapshot>;
   /** How the file opens, classified by the shared core (extension and magic bytes). */
   fileKind(path: string): Promise<FileKind>;
   /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */
@@ -667,6 +691,17 @@ export type PendingConflict = {
   ranges: { base: [number, number]; ours: [number, number]; theirs: [number, number] }[] | [number, number, number][];
   heads?: string[];
   binary: boolean;
+};
+
+/** One retained version of a note in sync history (T17), newest first as
+ * listed: the revision `readNoteVersion` takes, the writing device's
+ * display clock (empty where the source keeps none), its name, and the
+ * byte length. */
+export type NoteVersion = {
+  revision: string;
+  time: string;
+  device: string;
+  size: number;
 };
 
 /** A conflict copy and the note it belongs to. */

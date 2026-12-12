@@ -116,8 +116,6 @@ fn encode_markdown(path: &str) -> String {
         match character {
             ' ' => encoded.push_str("%20"),
             '%' => encoded.push_str("%25"),
-            '(' => encoded.push_str("%28"),
-            ')' => encoded.push_str("%29"),
             '#' => encoded.push_str("%23"),
             '<' => encoded.push_str("%3C"),
             '>' => encoded.push_str("%3E"),
