@@ -3746,6 +3746,9 @@ fn vault_result(result: Result<impl Serialize, VaultError>) -> Result<CallToolRe
             }
             value
         }
+        Err(VaultError::InvalidTaskQuery(message)) => {
+            json!({"error": "invalid_task_query", "message": message})
+        }
         Err(error) => json!({"error": error.code()}),
     };
     Ok(CallToolResult::structured_error(error))
