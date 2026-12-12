@@ -84,7 +84,6 @@ impl std::error::Error for QueryError {}
 #[derive(Clone, Debug, PartialEq)]
 enum Term {
     Done,
-    NotDone,
     DateCmp {
         field: DateField,
         op: DateOp,
@@ -122,7 +121,7 @@ enum DateField {
 }
 
 impl DateField {
-    fn get<'a>(self, task: &'a QueryTask) -> Option<&'a str> {
+    fn get(self, task: &QueryTask) -> Option<&str> {
         match self {
             Self::Due => task.due.as_deref(),
             Self::Scheduled => task.scheduled.as_deref(),
@@ -356,7 +355,7 @@ fn strip_word<'a>(line: &'a str, word: &str) -> Option<&'a str> {
     Some(rest)
 }
 
-fn parse_sort<'a>(rest: &'a str, source: &str, line: &str) -> Result<(String, bool), QueryError> {
+fn parse_sort(rest: &str, source: &str, line: &str) -> Result<(String, bool), QueryError> {
     let mut words = rest.trim().to_lowercase();
     let mut descending = false;
     if let Some(stripped) = strip_word(&words.clone(), "desc") {
@@ -746,7 +745,7 @@ impl Parser {
         _source: &str,
         _line: &str,
     ) -> Result<Expr, QueryError> {
-        let (negated, rest) = self.take_includes()?;
+        let (negated, ()) = self.take_includes()?;
         let text = self.take_phrase()?;
         Ok(kind.to_term(text, negated))
     }
@@ -943,11 +942,9 @@ fn resolve_pair(a: &str, b: &str, today: (i32, u32, u32)) -> Option<(String, Str
     Some((start, end))
 }
 
-fn period_bounds(
-    today: (i32, u32, u32),
-    unit: &str,
-    shift: i64,
-) -> Option<((i32, u32, u32), (i32, u32, u32))> {
+type DateParts = (i32, u32, u32);
+
+fn period_bounds(today: DateParts, unit: &str, shift: i64) -> Option<(DateParts, DateParts)> {
     let base = day_number(today);
     match unit {
         "week" => {
@@ -1005,7 +1002,6 @@ fn priority_rank(priority: Option<&str>) -> i32 {
 fn eval(term: &Term, task: &QueryTask, today: (i32, u32, u32)) -> bool {
     match term {
         Term::Done => task.status == "done",
-        Term::NotDone => task.status != "done",
         Term::Not(inner) => !eval(inner, task, today),
         Term::And(left, right) => eval(left, task, today) && eval(right, task, today),
         Term::Or(left, right) => eval(left, task, today) || eval(right, task, today),

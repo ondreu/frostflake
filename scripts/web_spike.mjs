@@ -2681,7 +2681,7 @@ async function tasksQuery(kind, url) {
     await page.waitForFunction(() => window.pkmSpike);
     const result = await page.evaluate(async () =>
       window.pkmSpike.host.queryTasks("not done\nsort by due", "2026-12-11"));
-    assert.deepEqual(result.tasks.map((task) => task.text), ["Soon", "Repair pump"], JSON.stringify(result));
+    assert.deepEqual(result.tasks.map((task) => task.text), ["Soon", "Repair pump #ops"], JSON.stringify(result));
     assert.equal(result.tasks[1].priority, "high");
     assert.equal(result.tasks[1].path, "Query.md");
     const bad = await page.evaluate(async () => {
