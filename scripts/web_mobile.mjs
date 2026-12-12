@@ -307,7 +307,10 @@ try {
     "Home shows the floating button, not the sidebar's");
   const switcher = home.getByRole("group", { name: "Explorer mode" });
   assert.deepEqual(await switcher.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
-  assert.equal(await switcher.getByRole("button", { name: "Tags" }).isDisabled(), true, "Tags is a disabled placeholder");
+  await switcher.getByRole("button", { name: "Tags", exact: true }).tap();
+  const phoneTags = home.getByRole("navigation", { name: "Tags", exact: true });
+  await phoneTags.locator('[data-tag="task"]').waitFor();
+  assert.equal(await switcher.getByRole("button", { name: "Tags", exact: true }).getAttribute("aria-pressed"), "true");
   await switcher.getByRole("button", { name: "Objects" }).click();
   await home.locator('nav[aria-label="Objects"] button[data-base="People/Person.base"]').waitFor();
   await switcher.getByRole("button", { name: "Files" }).click();
