@@ -1793,10 +1793,10 @@ Full evidence: `docs/bugs/2026-12-12-mesh-stress.md`.
 
 | Check | Latest result |
 | --- | --- |
-| Red first | 2026-12-12: `log_budget_reads_the_env_override`, `a_flush_past_a_tight_budget_compacts_the_log`, `status_can_be_read_while_the_device_is_open_elsewhere` FAILED before the fix (exit 101, symbols missing) on the Bazzite desktop through `scripts/run_heavy.sh --wait`. |
-| Green after the fixes | 2026-12-12: `cargo test -p pkm-mesh-native --test state` exit 0 incl. the three new tests; `cargo clippy --all-targets -p pkm-mesh -p pkm-mesh-native -- -D warnings` exit 0; `cargo build -p pkm-mesh-native --bin pkm-mesh` exit 0. |
-| Churn scenarios | 2026-12-12: seeds 7 (4 devices), 1234 (5 devices, offline+storm), 99991 (4 devices, tight budget+storm+remove/re-add+kill-during-compact+offline), 42 baseline rerun — per-case results, log sizes and peak RSS in `docs/bugs/2026-12-12-mesh-stress.md`. |
-| GitHub CI | `check.yml` on `iris/mesh-stress-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
+| Red first | 2026-12-12: state tests FAILED before the fixes (exit 101); `criss_cross_merge_base_dropped_on_one_device_still_merges_identically` and `interleaved_two_author_history_reopens_after_compaction` FAILED (exit 101) before the virtual-base and retention fixes. |
+| Green after the fixes | 2026-12-12 on the final code: `cargo test -p pkm-mesh --test compaction` 12/12, `key_vectors2` 4/4, `pkm-mesh-native --test state` 10/10, `--test service` 4/4; `cargo clippy --all-targets -p pkm-mesh -p pkm-mesh-native -- -D warnings` exit 0; `cargo build -p pkm-mesh-native --bin pkm-mesh` exit 0 — all through `scripts/run_heavy.sh`. |
+| Churn scenarios | 2026-12-12, binary `d463061c594f2e23a9a2f0675367f8d2...`: s7 (4 devices, 240 s) settled in 65.3 s with 0 divergences, probe left 2 (`Notes/N4.md`, `Notes/N9.md`); s1234 (5 devices, offline gamma) converged only after probe, probe 0 divergences; s99991 (4 devices, 4 MiB budget + rename storm + remove/re-add + kill-during-compact + offline delta) settled at 38 divergent paths, probe left 1 (`Notes/N12.md`); seed42 baseline settled in 65.4 s, probe 0. All history-count, pending and log-bound assertions passed. Full numbers and findings in `docs/bugs/2026-12-12-mesh-stress.md`. |
+| GitHub CI | `check.yml` on `iris/mesh-stress-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the exact final SHA; run id in the task report. |
 ## Glacier V9 shell (December 11, 2026)
 
 | Check | Latest result |

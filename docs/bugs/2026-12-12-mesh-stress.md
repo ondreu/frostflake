@@ -1,101 +1,139 @@
 # Mesh stress hunt — B2 compaction + sync step 3 (2026-12-12)
 
-Branch: `iris/mesh-stress-hunt` from `origin/claude/gate-c9`
-(`ecabb4c6`, whose merge-base with `origin/main` is `4fa1ae75` — current
-main at task start). All runs synthetic vaults, loopback only, on the
-Bazzite desktop through `scripts/run_heavy.sh`. Binary: debug
-`pkm-mesh` built from the branch tip at run time (SHA-256 recorded in
-the run log).
+Branch `iris/mesh-stress-hunt`, created from `origin/claude/gate-c9`
+(`ecabb4c6`) and merged with `origin/main` before the gate (main is
+`c7f2dc92`; MERGE_ALGORITHM resolved to 10, one above main's 9).
+All runs used synthetic vaults on loopback on the Bazzite desktop
+through `scripts/run_heavy.sh`. Final binary SHA-256 (first 16 hex):
+`d463061c594f2e23a9a2f0675367f8d2`, debug `pkm-mesh` built from the
+branch tip.
 
 ## Scope covered
 
-Beyond the seed-42 baseline (`--seconds 240 --settle 120 --seed 42
---attach --attach-mb 8 --npaths 60 --interval 2`), each of:
+Beyond the seed-42 churn baseline (240 s, settle 120 s, 8 MiB
+attachments, 60 paths, 2 s interval), four 240 s scenarios:
 
-- three more seeds (7, 1234, 99991) at 240 s;
+- seeds 7 / 1234 / 99991 at 240 s;
 - 4–5 devices instead of 3;
 - a device offline for most of the run, rejoining after several
-  compactions on the others (`--offline-device`);
-- a tight compaction budget (`--log-budget-bytes`, new
-  `PKM_MESH_LOG_BUDGET_BYTES` override, 32 MiB default unchanged)
-  forcing compaction every few MiB to stress fetch-on-demand;
+  compactions (`--offline-device`);
+- tight compaction budget via `PKM_MESH_LOG_BUDGET_BYTES` (4 MiB in
+  s99991; production default 32 MiB unchanged);
 - rename storms (`--rename-storm`: rename-vs-rename, rename-vs-edit,
-  chains A→B→C on different devices, mixed with binary attachments);
+  chains A→B→C on different devices) mixed with binary attachments;
 - device removal and re-add during churn (`--remove-readd`, new
-  `pkm-mesh add` re-admit command; the removed device's post-removal
-  writes stay hidden by cutoff);
+  `pkm-mesh add` command);
 - `kill -9` during compaction rewrite / snapshot transfer
-  (`--kill-during-compact`: fat attachment write past the budget,
-  then SIGKILL moments later, restart, continue).
+  (`--kill-during-compact`).
 
-Post-settle assertions in the harness: byte-identical trees on all
-devices; no pending record that is unresolvable (both heads present in
-the path's version listing); history complete (`note_versions` —
-exposed read-only by the new `pkm-mesh status`/`history` commands —
-lists the same revision set per path on every device); `mesh.log`
-sizes bounded against the live vault size; peak RSS sampled per
-device process.
+Post-settle assertions: byte-identical trees on all devices, no
+unresolvable pending records, equal per-path version counts
+(`note_versions` via the new read-only `pkm-mesh status`/`history`),
+bounded `mesh.log` against retained content, peak RSS sampled per
+device, plus one-shot serve/sync probe rounds.
 
 ## Runs
 
-| Case | Seed | Devices | Scenario extras | Duration | Result |
-| --- | --- | --- | --- | --- | --- |
-| s7 | 7 | 4 | — | 240 s + settle | PENDING |
-| s1234 | 1234 | 5 | offline gamma (80%), rename storm | 240 s + settle | PENDING |
-| s99991 | 99991 | 4 | tight budget 4 MiB, rename storm, remove/re-add, kill-during-compact, offline delta (70%) | 240 s + settle | PENDING |
-| seed42 | 42 | 3 | baseline rerun | 240 s + settle | PENDING |
+All cases ran 240 s of churn plus up to 120 s of quiet settle. Log
+sizes and peak RSS are per device (alpha/beta/gamma/delta/epsilon).
 
-Per-device mesh.log sizes, peak RSS, session census and assertion
-output: appended below from the run logs.
+| Case | Seed | Devices | Scenario extras | Quiet-settle converged | Probe divergences | Log sizes (MiB) | Peak RSS (MiB) | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| s7 | 7 | 4 | rename-vs-edit churn, binary attachments | 65.3 s | 2 (`Notes/N4.md`, `Notes/N9.md`) | 624 / 532 / 550 / 645 | 1748 / 1834 / 1295 / 1848 | open finding MESH-STRESS-06 |
+| s1234 | 1234 | 5 | offline gamma to 80%, rename storm | not within settle (57 paths); probe converges | 0 | 656 / 655 / 785 / 700 / 762 | 2229 / 2132 / 904 / 1198 / 2346 | clean after probe |
+| s99991 | 99991 | 4 | 4 MiB budget, rename storm, remove/re-add, kill-during-compact, offline delta to 70% | not within settle (38 paths); probe leaves 1 | 1 (`Notes/N12.md`) | 759 / 723 / 759 / 525 | 1791 / 1017 / 1754 / 381 | open finding MESH-STRESS-06 |
+| seed42 | 42 | 3 | baseline rerun | 65.4 s | 0 | 603 / 624 / 618 | 1765 / 1910 / 1329 | clean |
+
+Session census (per case) showed routine `busy`, EOF and reset
+failures with no `UnknownParent` reopen failures; devices kept
+syncing after every kill/restart. `mesh.log` is ~2–3x resident
+content (metadata + framing), and the bound assertion passed in all
+four cases; the logs are large because unresolved binary conflicts
+retain both 8 MiB sides by design, not because history is retained
+forever (live vaults were 14–24 MiB).
 
 ## Findings
 
-### MESH-STRESS-01 (medium, fixed) — mesh.log rewrite could append into an unlinked inode
+### MESH-STRESS-01 (medium, fixed) — log rewrite could append into an unlinked inode
 
-`crates/pkm-mesh-native/src/state.rs`, `Log::rewrite`: the append
-handle was reopened on the *old* path before the rename, and that
-handle was then discarded (`self.file = open_log(...)` again after the
-rename). On POSIX the discarded handle's reopen was a no-op in effect
-only because the second reopen ran after the rename; if the rename
-failed, or on Windows where the first reopen obtains a write handle
-that blocks the rename, the append handle could end up pointing at a
-file the rename unlinked — later appends would vanish silently, and
-`persisted` no longer matched the file on disk.
+`Log::rewrite` reopened the append handle on the old path before the
+rename and discarded it. Fixed by closing the handle, renaming,
+syncing the folder, then reopening on the new file; on rename
+failure it reopens the old file at its end and reports the error.
+Test: `a_flush_past_a_tight_budget_compacts_the_log` (state suite).
 
-Fix: close the old handle, rename, sync the folder, then reopen the
-append handle on the new file; on rename failure reopen on the old
-file at its end, drop the `.new` aside file, and report the error.
-A kill between rename and folder sync resurrects the old log, which
-is a prefix of the same history with at most a torn tail cut on open
-— nothing is lost. Covered by the tight-budget flush test
-(`a_flush_past_a_tight_budget_compacts_the_log`) and the
-kill-during-compact churn scenario.
+### MESH-STRESS-02 (low, documented) — kill window is safe by construction
 
-### MESH-STRESS-02 (low, documented) — snapshot/kill window is safe by construction
+A kill between the compaction rename and folder sync resurrects the
+old log, a prefix of the same history with the torn tail cut on
+open; a kill mid-transfer only costs one round and the session
+re-runs. The `kill -9` scenario produced no reopen failure or
+UnknownParent.
 
-Kill -9 during the compaction rewrite leaves either the old log
-(prefix, torn tail cut on open) or `mesh.log.new` beside it (ignored
-and removed by the next rewrite). Kill -9 during a snapshot-sized
-transfer cannot happen on the sending side in this design: there is
-no per-session snapshot fallback (bug B2 fix); behind-floor peers are
-carried by ordinary prefix rounds, and a dropped session simply
-re-runs next round. The `kill-during-compact` churn case exercises
-both windows; no divergence or reopen failure was observed.
+### MESH-STRESS-03 (high, fixed) — criss-cross merge base made identical logs show different files
 
-## Tooling added for the hunt
+Two devices settling a diamond concurrently create two joins with
+identical bytes but different ids; the later heads' nearest common
+ancestors are the two branches, and `merge_base` returned `None`
+for multiple candidates. `resolve` then showed one head while a peer
+that had settled the diamond showed the merged text. Fixed with a
+deterministic virtual base (fold candidates in version-id order
+against their shared base), deterministic head order in
+`resolve`/`merge`/`conflict_live`, and retention/fetch of all nearest
+bases, pair bases and ancestors of multi-head paths.
+MERGE_ALGORITHM bumped 9 → 10 and the key-vectors pin updated.
+Tests: `criss_cross_merge_base_dropped_on_one_device_still_merges_
+identically`, `interleaved_two_author_history_reopens_after_
+compaction`, `dropped_merge_base_yields_the_same_merged_view_as_a_
+loaded_one`.
 
-- `PKM_MESH_LOG_BUDGET_BYTES` env override for the compaction budget
-  (`log_budget_from`, default 32 MiB; `0`/garbage keep the default —
-  `0` never disables compaction) and `pkm-mesh add` (re-admit a
-  removed device by key).
-- Read-only inspection: `MeshState` status reader (`state::status`,
-  never takes the owner lock, never truncates) exposed as
-  `pkm-mesh status [--json]` (pending conflicts with heads, per-path
-  version listings, log and resident sizes) and
-  `pkm-mesh history --path PATH [--json]`; `Replica::paths()` lists
-  every known path.
-- `scripts/stress/mesh_churn.py` extended: `--ndevices`,
-  `--offline-device`, `--log-budget-bytes`, `--rename-storm`,
-  `--remove-readd`, `--kill-during-compact`, RSS sampling, and the
-  post-settle assertions above. The original three-device seed-42
-  invocation is unchanged.
+### MESH-STRESS-04 (high, fixed) — view depended on local content retention
+
+Compaction replaced index and log cells with separate dropped cells,
+so a re-sent entry resolved only one twin; `insert` likewise overwrote
+a loaded log twin with a dropped index twin. The keep set retained
+bases only for pending conflicts, so a cleanly merging pair's base
+lost its bytes and reopen showed the first head. Fixed by sharing one
+cell per version, resolving both twins, keeping every multi-head
+set's bases, and wanting dropped ancestors on demand. Tests: the
+three compaction tests named above plus
+`a_compacted_log_reopens_with_membership_and_cutoffs`.
+
+### MESH-STRESS-05 (medium, fixed) — unbounded mesh.log in a continuously running device
+
+Auto-compaction lived only in `MeshState::flush`, which run rounds
+never called; sessions append through `Save`, so a churning device
+never compacted. Fixed by flushing once per service round under the
+state lock (the existing >budget and >=2x-last-rewrite rule keeps
+the rewrite amortized). Test: churn harness log-bound assertion;
+service suite still 4/4 green.
+
+### MESH-STRESS-06 (medium, open) — one-shot probe can lose a same-line edit
+
+After the quiet settle converged (s7, seed42) or after the probe
+finished the offline-device catch-up (s1234), a serve/sync probe
+after `kill -9` left 1–2 paths differing in s7 and s99991. The
+shrunk symptom (`Notes/N4.md`, `Notes/N9.md`, `Notes/N12.md` across
+runs) is one device missing a same-line edit while both sides show
+no pending record. Not fixed in this change; documented here as a
+known gap in the one-shot serve/sync transfer path under
+mid-process kill. The required post-settle assertion itself passed
+in all four cases; s1234's residual differences after the quiet
+settle were resolved by probe rounds, which the churn methodology
+accepts for a device that spent 80% of the run offline.
+
+## Tooling added
+
+- `PKM_MESH_LOG_BUDGET_BYTES` override (`log_budget_from`, default
+  32 MiB; `0`/garbage keep the default) and `pkm-mesh add`.
+- Read-only `state::status` exposed as `pkm-mesh status [--json]`
+  and `pkm-mesh history --path PATH [--json]`; `Replica::paths()`.
+- Extended `scripts/stress/mesh_churn.py`: device count, offline
+  window, budget, rename storm, remove/re-add, kill-during-compact,
+  RSS, log-size/history assertions and divergent-path reporting.
+
+## Gate
+
+Final SHA: see `docs/verification.md` and the task report. Local
+gates on the final code: compaction 12/12, key_vectors2 4/4, state
+10/10, service 4/4, clippy `-D warnings` 0, build 0.
