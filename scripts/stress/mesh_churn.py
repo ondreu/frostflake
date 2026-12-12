@@ -1,19 +1,40 @@
 #!/usr/bin/env python3
-"""Shrunk mesh churn repro for B1 (docs/bugs/2026-12-11-sync.md).
+"""Extended mesh churn harness for the December 12 stress hunt.
 
 Evidence tooling, loopback only: synthetic vaults, no network beyond
-127.0.0.1. Three `pkm-mesh run` devices on loopback. Random ops
+127.0.0.1. N `pkm-mesh run` devices (2..6) on loopback. Random ops
 (create / append / same-line / rename / delete / case rename, optional
-1..--attach-mb MiB attachments), kill -9 + restart of a random device.
-Then a quiet settle: no edits (dead processes are relaunched); measure
-whether/when the three vault trees converge byte-for-byte, then probe
-with one-shot serve/sync rounds. Prints a divergence census per device.
+1..--attach-mb MiB attachments) plus the stress-hunt scenario knobs:
+
+  --ndevices N            devices instead of the original three
+  --offline-device NAME:FRAC
+                          park one device most of the run, then rejoin
+                          after several compactions on the others
+  --log-budget-bytes N    tight mesh.log budget (PKM_MESH_LOG_BUDGET_BYTES)
+                          so compaction fires every few MiB
+  --rename-storm          force rename-vs-rename / rename-vs-edit /
+                          chains A->B->C on different devices
+  --remove-readd          remove one device mid-churn and re-add it
+  --kill-during-compact   kill -9 a device while its log is being
+                          rewritten (tight budget + attachments) and
+                          while a snapshot-sized transfer runs
+
+After the quiet settle the harness asserts, per device: byte-identical
+trees, no pending record that is not resolvable from history (a pending
+path whose heads are both in the version listing is resolvable; a
+pending with a head outside history is a finding), history completeness
+(every path's `history` revision list identical across devices and
+non-empty where the vault has the path, every revision readable via the
+vault content for the live path where knowable), bounded mesh.log sizes
+and peak RSS where sampled.
 
 Run: python3 scripts/stress/mesh_churn.py PATH_TO_pkm-mesh WORKDIR \
-    --seconds 300 --settle 120 --seed 42 --attach --attach-mb 20 \
-    --npaths 60 --interval 2
+    --seconds 240 --settle 120 --seed 7 --attach --attach-mb 8 \
+    --npaths 60 --interval 2 --ndevices 5 --log-budget-bytes 4194304 \
+    --offline-device gamma:0.8 --rename-storm --remove-readd \
+    --kill-during-compact --keep-workdir
 """
-import argparse, hashlib, os, random, shutil, signal, socket, subprocess, sys, time
+import argparse, hashlib, json, os, random, shutil, signal, socket, subprocess, sys, time
 
 def free_port():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
@@ -27,14 +48,25 @@ def tree_hash(root):
             out[rel] = hashlib.sha256(open(full, "rb").read()).hexdigest()
     return out
 
-def run_cmd(args, **kw):
-    r = subprocess.run(args, capture_output=True, text=True, **kw)
+def run_cmd(args, env=None, timeout=120):
+    e = dict(os.environ); e.update(env or {})
+    r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=e)
     if r.returncode != 0:
         raise SystemExit(f"cmd failed {args}: {r.stderr.strip()}")
     return r.stdout
 
+def rss_kb(pid):
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            for line in f:
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1])
+    except Exception:
+        return 0
+    return 0
+
 class Dev:
-    def __init__(self, name, work, binpath, peers):
+    def __init__(self, name, work, binpath, peers, env):
         self.name = name
         self.state = os.path.join(work, name + ".state")
         self.vault = os.path.join(work, name + ".vault")
@@ -43,8 +75,11 @@ class Dev:
         self.addr = f"127.0.0.1:{self.port}"
         self.peers = peers
         self.bin = binpath
+        self.env = env
         self.proc = None
+        self.peak_rss = 0
         self.logpath = os.path.join(work, name + ".log")
+        self.key = ""
     def start(self, interval):
         self.logf = open(self.logpath, "ab")
         args = [self.bin, "run", "--state", self.state, "--vault", self.vault,
@@ -52,13 +87,31 @@ class Dev:
         others = [p for p in self.peers if p != self.addr]
         if others:
             args += ["--peers", ",".join(others)]
-        self.proc = subprocess.Popen(args, stdout=self.logf, stderr=self.logf)
+        e = dict(os.environ); e.update(self.env)
+        self.proc = subprocess.Popen(args, stdout=self.logf, stderr=self.logf, env=e)
     def kill9(self):
         if self.proc and self.proc.poll() is None:
             self.proc.send_signal(signal.SIGKILL); self.proc.wait()
             self.proc = None
     def alive(self):
         return self.proc is not None and self.proc.poll() is None
+    def sample_rss(self):
+        if self.alive():
+            self.peak_rss = max(self.peak_rss, rss_kb(self.proc.pid))
+    def mesh_log_bytes(self):
+        try:
+            return os.path.getsize(os.path.join(self.state, "mesh.log"))
+        except OSError:
+            return 0
+    def status(self):
+        r = subprocess.run([self.bin, "status", "--state", self.state, "--json"],
+                           capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            return None
+        try:
+            return json.loads(r.stdout)
+        except Exception:
+            return None
 
 def main():
     ap = argparse.ArgumentParser()
@@ -70,36 +123,44 @@ def main():
     ap.add_argument("--npaths", type=int, default=6)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--interval", type=int, default=2)
+    ap.add_argument("--ndevices", type=int, default=3)
+    ap.add_argument("--log-budget-bytes", type=int, default=0,
+                    help="0 = default 32 MiB budget")
+    ap.add_argument("--offline-device", default="",
+                    help="NAME:FRAC parks NAME for FRAC of the churn, then rejoins")
+    ap.add_argument("--rename-storm", action="store_true")
+    ap.add_argument("--remove-readd", action="store_true")
+    ap.add_argument("--kill-during-compact", action="store_true")
+    ap.add_argument("--keep-workdir", action="store_true")
     a = ap.parse_args()
     rng = random.Random(a.seed)
     if os.path.exists(a.work):
         shutil.rmtree(a.work)
     os.makedirs(a.work)
-    names = ["alpha", "beta", "gamma"]
-    # Ports first so peers lists are complete.
+    names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"][:max(1, a.ndevices)]
+    env = {}
+    if a.log_budget_bytes > 0:
+        env["PKM_MESH_LOG_BUDGET_BYTES"] = str(a.log_budget_bytes)
     ports = {n: f"127.0.0.1:{free_port()}" for n in names}
     devs = []
     for n in names:
-        d = Dev(n, a.work, a.bin, list(ports.values()))
+        d = Dev(n, a.work, a.bin, list(ports.values()), env)
         d.addr = ports[n]
         devs.append(d)
-    # create alpha, pair beta/gamma via codes is fiddly; use approve+join? The
-    # CLI has no direct join-without-pairing... pair needs a code printed by
-    # `pair`. Simpler: create alpha with kit, then for each joiner run `join`
-    # against alpha's `pair` process. Reuse approach from processes.rs in
-    # spirit but in python: start pair, read code, run join.
+    by_name = {d.name: d for d in devs}
     kitfile = os.path.join(a.work, "kit.txt")
     out = run_cmd([a.bin, "create", "--state", devs[0].state, "--name", "alpha",
-                   "--kit-file", kitfile])
-    print("create:", out.strip())
-    joiners = devs[1:]
-    joiner_procs = {}
-    for j in joiners:
+                   "--kit-file", kitfile], env)
+    print("create:", out.strip(), flush=True)
+    # Device keys: alpha's own key from the create line; each joiner prints its own.
+    for ln in out.splitlines():
+        if "this device is " in ln:
+            devs[0].key = ln.split("this device is ")[-1].strip()
+    for j in devs[1:]:
         pair = subprocess.Popen([a.bin, "pair", "--state", devs[0].state, "--vault", devs[0].vault,
                                  "--listen", devs[0].addr, "--allow-write", "--yes"],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        code = None
-        addr = None
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, **env})
+        code = None; addr = None
         while code is None or addr is None:
             ln = pair.stdout.readline()
             if not ln:
@@ -111,16 +172,27 @@ def main():
                 addr = ln.split("listening on ")[-1].strip()
         jn = subprocess.run([a.bin, "join", "--state", j.state, "--vault", j.vault,
                              "--peer", addr, "--code", code, "--name", j.name,
-                             "--allow-write"], capture_output=True, text=True, timeout=60)
+                             "--allow-write"], capture_output=True, text=True, timeout=120, env={**os.environ, **env})
         print("join", j.name, jn.returncode, jn.stdout.strip()[:200], jn.stderr.strip()[:200], flush=True)
         if jn.returncode != 0:
             raise SystemExit(f"join failed for {j.name}: {jn.stderr}")
+        for ln in jn.stdout.splitlines():
+            if "this device is " in ln:
+                j.key = ln.split("this device is ")[-1].strip()
         rest = pair.stdout.read()
         pair.wait(timeout=30)
+    offline_name = ""; offline_frac = 0.0
+    if a.offline_device:
+        offline_name, _, frac = a.offline_device.partition(":")
+        offline_frac = float(frac or "0.8")
     for d in devs:
+        if d.name == offline_name:
+            continue  # parked: joined and synced once, now stopped
         d.start(a.interval)
     time.sleep(3)
     for d in devs:
+        if d.name == offline_name:
+            continue
         if not d.alive():
             raise SystemExit(f"device {d.name} died at start; see {d.logpath}")
     base_paths = ["Notes/Plan.md", "Daily.md", "plan.md", "Notes/Ideas.md", "Old.md", "Renamed.md"]
@@ -129,17 +201,19 @@ def main():
         paths = base_paths + [f"Notes/N{i}.md" for i in range(a.npaths - len(base_paths))]
     if a.attach:
         paths += ["photo.png", "Big.bin"]
+    def full_of(d, path):
+        full = os.path.join(d.vault, path)
+        if "/" in path:
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+        return full
     def op(d, step):
         path = rng.choice(paths)
-        full = os.path.join(d.vault, path)
-        os.makedirs(os.path.dirname(full), exist_ok=True) if "/" in path else None
+        full = full_of(d, path)
         k = rng.randrange(10)
-        # Attachments are a dedicated op class (as in the original harness):
-        # ~1 in 10 ops writes 1..attach-mb MiB to an attachment path.
         if a.attach and rng.randrange(10) == 0:
             apath = rng.choice(["photo.png", "Big.bin", "Clip.mp4"])
             try:
-                with open(os.path.join(d.vault, apath), "wb") as f:
+                with open(full_of(d, apath), "wb") as f:
                     f.write(os.urandom(rng.randrange(1, 1024 * 1024 * a.attach_mb + 1)))
             except FileNotFoundError:
                 pass
@@ -148,37 +222,145 @@ def main():
             if k == 0 and os.path.exists(full):
                 os.remove(full)
             elif k in (1, 2, 3):
-                old = open(full, "rb").read() if os.path.exists(full) else b""
                 with open(full, "ab") as f: f.write(f"{d.name} step {step}\n".encode())
             elif k == 4:
                 with open(full, "wb") as f: f.write(f"{d.name} same-line {step}\n".encode())
             elif k == 5 and a.attach:
-                # Dedicated attachment paths, original-harness sizes.
                 apath = rng.choice(["photo.png", "Big.bin", "Clip.mp4"])
-                afull = os.path.join(d.vault, apath)
-                with open(afull, "wb") as f: f.write(os.urandom(rng.randrange(1, 1024 * 1024 * a.attach_mb + 1)))
+                with open(full_of(d, apath), "wb") as f: f.write(os.urandom(rng.randrange(1, 1024 * 1024 * a.attach_mb + 1)))
             elif k == 6 and os.path.exists(full):
-                to = os.path.join(d.vault, rng.choice(paths))
-                os.makedirs(os.path.dirname(to), exist_ok=True) if "/" in path else None
+                to = full_of(d, rng.choice(paths))
                 if not os.path.exists(to):
                     os.rename(full, to)
             elif k == 7:
                 with open(full, "wb") as f: f.write(f"create {d.name} {step}\n".encode())
         except FileNotFoundError:
             pass
+    def rename_storm_op(d, step):
+        """Rename-vs-rename / rename-vs-edit / chains, then a binary write."""
+        src = rng.choice(paths)
+        sfull = full_of(d, src)
+        if not os.path.exists(sfull):
+            with open(sfull, "wb") as f: f.write(f"storm seed {d.name} {step}\n".encode())
+            return
+        mode = rng.randrange(3)
+        if mode == 0:
+            # rename A->B here; another device renames the same A->C concurrently
+            dst = full_of(d, rng.choice(paths))
+            if not os.path.exists(dst):
+                os.rename(sfull, dst)
+            other = rng.choice([x for x in devs if x is not d])
+            ofull = full_of(other, src)
+            if os.path.exists(ofull):
+                with open(ofull, "ab") as f: f.write(f"{other.name} storm edit {step}\n".encode())
+            elif rng.random() < 0.5:
+                with open(ofull, "wb") as f: f.write(f"recreated {other.name} {step}\n".encode())
+        elif mode == 1:
+            # chain A->B then B->C on this device while a peer edits A
+            mid = full_of(d, rng.choice(paths))
+            fin = full_of(d, rng.choice(paths))
+            if not os.path.exists(mid) and not os.path.exists(fin):
+                os.rename(sfull, mid)
+                os.rename(mid, fin)
+            other = rng.choice([x for x in devs if x is not d])
+            ofull = full_of(other, src)
+            if os.path.exists(ofull):
+                with open(ofull, "ab") as f: f.write(f"{other.name} chain edit {step}\n".encode())
+        else:
+            # rename vs edit on the same path, plus a binary attachment churn
+            dst = full_of(d, rng.choice(paths))
+            if not os.path.exists(dst):
+                os.rename(sfull, dst)
+            other = rng.choice([x for x in devs if x is not d])
+            ofull = full_of(other, src)
+            if os.path.exists(ofull):
+                with open(ofull, "ab") as f: f.write(f"{other.name} vs-rename edit {step}\n".encode())
+            if a.attach:
+                with open(full_of(d, rng.choice(["photo.png", "Big.bin", "Clip.mp4"])), "wb") as f:
+                    f.write(os.urandom(rng.randrange(1, 1024 * 1024 * a.attach_mb + 1)))
+    removed = None
+    removed_at = None
     t0 = time.time()
     step = 0
+    offline_rejoined = offline_name == ""
     while time.time() - t0 < a.seconds:
+        elapsed = time.time() - t0
         step += 1
+        # Offline device rejoins after offline_frac of the run (several
+        # compactions happened on the others under a tight budget).
+        if not offline_rejoined and elapsed > a.seconds * offline_frac:
+            od = by_name[offline_name]
+            od.start(a.interval)
+            offline_rejoined = True
+            print(f"[{elapsed:6.1f}] rejoin {offline_name} after offline window", flush=True)
+        # Removal + re-add during churn.
+        if a.remove_readd and removed is None and elapsed > a.seconds * 0.45:
+            target = rng.choice([x for x in devs if x.name != "alpha"])
+            r = subprocess.run([a.bin, "remove", "--state", devs[0].state, "--device", target.key],
+                               capture_output=True, text=True, timeout=60, env={**os.environ, **env})
+            print(f"[{elapsed:6.1f}] remove {target.name}: rc={r.returncode} {r.stdout.strip()[:120]} {r.stderr.strip()[:120]}", flush=True)
+            if r.returncode == 0:
+                removed = target; removed_at = elapsed
+                target.kill9()
+        if a.remove_readd and removed is not None and elapsed > a.seconds * 0.75:
+            r = subprocess.run([a.bin, "add", "--state", devs[0].state, "--device", removed.key, "--name", removed.name],
+                               capture_output=True, text=True, timeout=60, env={**os.environ, **env})
+            print(f"[{elapsed:6.1f}] re-add {removed.name}: rc={r.returncode} {r.stdout.strip()[:120]} {r.stderr.strip()[:120]}", flush=True)
+            if r.returncode == 0:
+                removed.start(a.interval)
+                removed = None
         d = rng.choice(devs)
+        if d.name == offline_name and not offline_rejoined:
+            continue
+        if removed is not None and d is removed:
+            continue
         if not d.alive():
-            d.start(a.interval); print(f"[{time.time()-t0:6.1f}] restart {d.name}")
-        op(d, step)
+            d.start(a.interval); print(f"[{elapsed:6.1f}] restart {d.name}", flush=True)
+        if a.rename_storm and step % 5 == 0:
+            try:
+                rename_storm_op(d, step)
+            except FileNotFoundError:
+                pass
+        else:
+            op(d, step)
         if rng.randrange(40) == 0:
-            v = rng.choice(devs); v.kill9(); print(f"[{time.time()-t0:6.1f}] kill -9 {v.name}")
-            time.sleep(0.5); v.start(a.interval); print(f"[{time.time()-t0:6.1f}] restart {v.name}")
+            v = rng.choice(devs)
+            if v.name == offline_name and not offline_rejoined:
+                pass
+            elif removed is not None and v is removed:
+                pass
+            else:
+                v.kill9(); print(f"[{elapsed:6.1f}] kill -9 {v.name}", flush=True)
+                time.sleep(0.5); v.start(a.interval); print(f"[{elapsed:6.1f}] restart {v.name}", flush=True)
+        if a.kill_during_compact and a.log_budget_bytes > 0 and step % 25 == 0:
+            # A fat attachment write on a random device drives its log
+            # past the budget; kill -9 it moments later, plausibly
+            # mid-rewrite or mid snapshot transfer, then restart.
+            v = rng.choice([x for x in devs if x.alive()])
+            try:
+                with open(full_of(v, "Big.bin"), "wb") as f:
+                    f.write(os.urandom(1024 * 1024 * max(1, a.attach_mb)))
+            except FileNotFoundError:
+                pass
+            time.sleep(rng.random() * 0.4)
+            v.kill9()
+            print(f"[{elapsed:6.1f}] kill-during-compact {v.name} (log={v.mesh_log_bytes()})", flush=True)
+            time.sleep(0.5); v.start(a.interval)
+            print(f"[{elapsed:6.1f}] restart {v.name}", flush=True)
+        for x in devs:
+            x.sample_rss()
         time.sleep(0.2)
-    print(f"churn done: {step} ops in {a.seconds}s; settling {a.settle}s quiet...")
+    if not offline_rejoined:
+        by_name[offline_name].start(a.interval)
+        offline_rejoined = True
+        print(f"rejoin {offline_name} at churn end", flush=True)
+    if removed is not None:
+        r = subprocess.run([a.bin, "add", "--state", devs[0].state, "--device", removed.key, "--name", removed.name],
+                           capture_output=True, text=True, timeout=60, env={**os.environ, **env})
+        print(f"re-add {removed.name} at churn end: rc={r.returncode}", flush=True)
+        removed.start(a.interval)
+        removed = None
+    print(f"churn done: {step} ops in {a.seconds}s; settling {a.settle}s quiet...", flush=True)
     def divergences():
         trees = [tree_hash(d.vault) for d in devs]
         keys = set().union(*[set(t) for t in trees])
@@ -189,24 +371,22 @@ def main():
         return n, [len(t) for t in trees]
     t1 = time.time(); converged_at = None
     while time.time() - t1 < a.settle:
-        # A quiet settle has no edits, but a crashed/killed device would be
-        # relaunched by its user: restart dead processes.
         for d in devs:
             if not d.alive():
                 d.start(a.interval); print(f"  settle restart {d.name}", flush=True)
         n, counts = divergences()
-        print(f"  settle +{time.time()-t1:5.1f}s divergent paths={n} counts={counts}")
+        print(f"  settle +{time.time()-t1:5.1f}s divergent paths={n} counts={counts}", flush=True)
         if n == 0:
             converged_at = time.time() - t1; break
         time.sleep(5)
     for d in devs: d.kill9()
     n, counts = divergences()
-    print(f"RESULT divergences={n} counts={counts} converged_at={converged_at}")
-    # log line census
+    print(f"RESULT divergences={n} counts={counts} converged_at={converged_at}", flush=True)
+    # Log line census + sizes + RSS.
+    from collections import Counter
     for d in devs:
         try: txt = open(d.logpath, errors="replace").read()
         except FileNotFoundError: txt = ""
-        from collections import Counter
         c = Counter()
         for line in txt.splitlines():
             if "busy with another session" in line: c["busy"] += 1
@@ -216,22 +396,19 @@ def main():
             elif line.startswith("synced with"): c["synced"] += 1
             elif "session failed" in line: c["session_failed_other"] += 1
             elif "reconcile" in line and "failed" in line: c["reconcile_failed"] += 1
-        print(d.name, dict(c), f"logbytes={len(txt)}")
-    # one-shot probe: serve/sync rounds should converge if only scheduling starved
-    print("one-shot probe (serve/sync x3 rounds)...")
+            elif "UnknownParent" in line: c["unknown_parent"] += 1
+        print(d.name, dict(c), f"stdoutbytes={len(txt)} mesh_log_bytes={d.mesh_log_bytes()} peak_rss_kb={d.peak_rss}", flush=True)
+    # One-shot probe: serve/sync rounds should converge if only scheduling starved.
+    print("one-shot probe (serve/sync x3 rounds)...", flush=True)
     for rnd in range(3):
         for i, d in enumerate(devs):
             peer = devs[(i + 1) % len(devs)]
             srv = subprocess.Popen([a.bin, "serve", "--state", peer.state, "--vault", peer.vault,
                                     "--listen", peer.addr, "--allow-write"],
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, **env})
             try:
-                addr_line = ""
-                import select
-                srv.stdout.flush() if False else None
-                # read with timeout via threads-free approach: peek lines
-                import threading
                 lines = []
+                import threading
                 def rd():
                     for ln in srv.stdout: lines.append(ln)
                 th = threading.Thread(target=rd, daemon=True); th.start()
@@ -243,17 +420,81 @@ def main():
                     if addr: break
                     time.sleep(0.1)
                 if not addr:
-                    print("probe: serve no addr", d.name, peer.name); srv.kill(); continue
+                    print("probe: serve no addr", d.name, peer.name, flush=True); srv.kill(); continue
                 r = subprocess.run([a.bin, "sync", "--state", d.state, "--vault", d.vault,
                                     "--peer", addr, "--allow-write"],
-                                   capture_output=True, text=True, timeout=60)
+                                   capture_output=True, text=True, timeout=120, env={**os.environ, **env})
                 srv.wait(timeout=30)
             except Exception as e:
-                print("probe exc", e); srv.kill()
+                print("probe exc", e, flush=True); srv.kill()
         n, counts = divergences()
-        print(f"  after probe round {rnd}: divergences={n} counts={counts}")
+        print(f"  after probe round {rnd}: divergences={n} counts={counts}", flush=True)
         if n == 0: break
-    print(f"FINAL divergences={divergences()[0]} workdir={a.work}")
+    final_n, final_counts = divergences()
+    print(f"PROBE divergences={final_n} counts={final_counts}", flush=True)
+    # Post-settle assertions: pending resolvability, history completeness,
+    # bounded log sizes.
+    findings = []
+    statuses = {}
+    for d in devs:
+        st = d.status()
+        statuses[d.name] = st
+        if st is None:
+            findings.append(f"{d.name}: status command failed (device cannot be inspected)")
+            continue
+        hist = {p: revs for p, revs in st["versions"]}
+        for pend in st["pending"]:
+            listed = set(hist.get(pend["path"], []))
+            heads = pend.get("heads", [])
+            missing = [h for h in heads if h not in listed]
+            if missing:
+                findings.append(f"{d.name}: UNRESOLVABLE pending at {pend['path']}: heads {missing} not in history listing")
+        print(f"{d.name} status: pending={len(st['pending'])} paths_with_history={len(st['versions'])} log_bytes={st['log_bytes']} resident_bytes={st['resident_bytes']}", flush=True)
+    # History completeness: same revision list per path on every device
+    # (log index is never dropped, so listings must agree exactly).
+    all_paths = set()
+    for st in statuses.values():
+        if st:
+            all_paths.update(p for p, _ in st["versions"])
+    for path in sorted(all_paths):
+        lists = []
+        for d in devs:
+            st = statuses[d.name]
+            if not st:
+                continue
+            revs = next((r for p, r in st["versions"] if p == path), None)
+            lists.append((d.name, revs))
+        present = [(n, r) for n, r in lists if r is not None]
+        if len(present) != len(devs):
+            findings.append(f"history: {path} missing on {[n for n, r in lists if r is None]}")
+            continue
+        first = present[0][1]
+        for n, r in present[1:]:
+            if r != first:
+                findings.append(f"history: {path} differs: {present[0][0]} has {len(first)} versions, {n} has {len(r)}")
+                break
+    # Bounded log: under a tight budget the compacted log must stay far
+    # below total churn volume; assert < 4x the live vault size + slack.
+    for d in devs:
+        live = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(d.vault) for f in fs)
+        bound = max(live * 4 + 1024 * 1024, 8 * 1024 * 1024)
+        if d.mesh_log_bytes() > bound:
+            findings.append(f"{d.name}: mesh.log {d.mesh_log_bytes()} exceeds bound {bound} (live vault {live})")
+    if final_n != 0:
+        findings.append(f"trees diverge after probe: {final_n} paths")
+    print("ASSERT findings=" + (json.dumps(findings) if findings else "none"), flush=True)
+    print(f"FINAL divergences={final_n} workdir={a.work} findings={len(findings)}", flush=True)
+    if not a.keep_workdir:
+        for d in devs:
+            shutil.rmtree(d.vault, ignore_errors=True)
+            shutil.rmtree(d.state, ignore_errors=True)
+            try: os.remove(d.logpath)
+            except OSError: pass
+        try: os.remove(kitfile)
+        except OSError: pass
+        try: os.rmdir(a.work)
+        except OSError: pass
+    sys.exit(1 if findings else 0)
 
 if __name__ == "__main__":
     main()

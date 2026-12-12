@@ -358,7 +358,7 @@ fn run() -> Result<(), String> {
                     serde_json::json!({ "path": path, "versions": entries[0] })
                 );
             } else {
-                for revision in entries[0] {
+                for revision in entries[0].iter() {
                     println!("{revision}");
                 }
             }

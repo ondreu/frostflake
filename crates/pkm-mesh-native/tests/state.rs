@@ -361,7 +361,7 @@ fn a_removed_device_shows_itself_as_removed_after_a_refused_session() {
 /// works while the device process is stopped (or even running).
 #[test]
 fn log_budget_reads_the_env_override() {
-    use pkm_mesh_native::state::{DEFAULT_LOG_BUDGET, log_budget};
+    use pkm_mesh_native::state::{DEFAULT_LOG_BUDGET, log_budget, log_budget_from};
     assert_eq!(DEFAULT_LOG_BUDGET, 32 * 1024 * 1024);
     assert_eq!(log_budget_from(None), DEFAULT_LOG_BUDGET);
     assert_eq!(log_budget_from(Some("0")), DEFAULT_LOG_BUDGET);
@@ -375,7 +375,6 @@ fn log_budget_reads_the_env_override() {
 /// churn scenarios rely on to force frequent compaction.
 #[test]
 fn a_flush_past_a_tight_budget_compacts_the_log() {
-    use pkm_mesh_native::state::log_budget_from;
     let dir = tempfile::tempdir().unwrap();
     let vault_dir = tempfile::tempdir().unwrap();
     std::env::set_var("PKM_MESH_LOG_BUDGET_BYTES", "4096");
@@ -393,7 +392,6 @@ fn a_flush_past_a_tight_budget_compacts_the_log() {
     state.flush().unwrap();
     let on_disk = fs::read(dir.path().join("mesh.log")).unwrap().len();
     std::env::remove_var("PKM_MESH_LOG_BUDGET_BYTES");
-    let _ = log_budget_from;
     assert!(
         on_disk < 100 * 1024,
         "log did not compact under a tight budget: {on_disk} bytes"
