@@ -290,3 +290,79 @@ fn derive_key(
     hash.update(epoch.as_bytes());
     hash.finalize().into()
 }
+
+#[cfg(test)]
+mod cmr_tests {
+    //! CMR-02 (2026-12-12 crypto/mesh review): a wrap whose ephemeral public
+    //! key is a low-order X25519 point must be refused at `unwrap`, never
+    //! opened. The attacker chooses the ephemeral point, so with the point
+    //! of order 1 the shared secret is the identity (all zero) for every
+    //! recipient key; the sealing key then depends only on attacker-known
+    //! values, and a wrap sealed under it decrypts under any recipient key
+    //! that also derives the same (all-zero) shared secret. `unwrap` must
+    //! reject such a point outright instead of feeding it into the KDF.
+    use super::*;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use chacha20poly1305::{
+        KeyInit, XChaCha20Poly1305, XNonce,
+        aead::{Aead, Payload},
+    };
+
+    /// Forges a wrap for `epoch_key` addressed to `recipient_public` with an
+    /// attacker-chosen ephemeral public point, exactly as a malicious server
+    /// or peer would craft one for storage: the KDF and AAD are the public
+    /// `derive_key`/`aad` construction, and for a low-order point the shared
+    /// secret is the all-zero value every recipient derives. The recipient's
+    /// public key is public (stored with the vault), so the attacker can
+    /// seal a wrap that opens under the victim's key.
+    fn forged_wrap(
+        ephemeral_public: [u8; 32],
+        recipient_public: [u8; 32],
+        epoch: KeyEpoch,
+        epoch_key: &[u8; 32],
+    ) -> String {
+        let shared = [0u8; 32];
+        let key = derive_key(&shared, &ephemeral_public, &recipient_public, epoch);
+        let cipher = XChaCha20Poly1305::new_from_slice(&key).unwrap();
+        let nonce = [7u8; 24];
+        let sealed = cipher
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: epoch_key,
+                    aad: &aad(epoch),
+                },
+            )
+            .unwrap();
+        let mut out = Vec::new();
+        out.extend_from_slice(&ephemeral_public);
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&sealed);
+        STANDARD.encode(out)
+    }
+
+    fn public_bytes(key: &WrappingKey) -> [u8; 32] {
+        PublicKey::from(&StaticSecret::from(key.secret))
+            .as_bytes()
+            .to_owned()
+    }
+
+    #[test]
+    fn an_order_one_ephemeral_point_is_refused_at_unwrap() {
+        // The X25519 all-zero point gives an all-zero shared secret for
+        // every (clamped) recipient secret, so the sealing key above
+        // depends only on attacker-known values.
+        let order_one = [[0u8; 32]];
+        let epoch = KeyEpoch::INITIAL;
+        let epoch_key = [0x42u8; 32];
+        let recipient = WrappingKey::generate().unwrap();
+        for point in order_one {
+            let sealed = forged_wrap(point, public_bytes(&recipient), epoch, &epoch_key);
+            assert!(
+                recipient.unwrap(&sealed, epoch).is_err(),
+                "unwrap must refuse a low-order ephemeral point instead of \
+                 opening a wrap sealed under an attacker-known key"
+            );
+        }
+    }
+}

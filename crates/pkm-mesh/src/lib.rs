@@ -2492,3 +2492,111 @@ pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(
     b.refresh_cutoffs();
     Ok(())
 }
+
+#[cfg(test)]
+mod cmr_tests {
+    //! CMR-01 (2026-12-12 crypto/mesh review): content for an already-held
+    //! log position must be verified before it resolves a dropped content
+    //! cell. A replayed entry at a held position takes the early-continue
+    //! path in `receive`/`receive_snapshot`, which resolves the held cell
+    //! from the replayed bytes with no signature check. For the common
+    //! digest-carrying cell the forged bytes are caught by the position
+    //! hash check; for a digest-less dropped cell (the legacy
+    //! `Version::dropped` constructor, no digest recorded) nothing binds
+    //! the replayed bytes to the entry the author signed, so an attacker
+    //! who can re-send an entry (a malicious relay or a removed device
+    //! re-joining a session) can substitute the shown content of a version
+    //! it never signed. `receive`/`receive_snapshot` must verify the entry
+    //! before resolving from it.
+    use super::*;
+
+    fn cell_with() -> (Replica, Entry) {
+        // A replica whose first version (by its author) is held as a
+        // digest-less dropped cell, plus the author's entry for it. The
+        // dropped cell is built the way `store.rs` reads a legacy
+        // digest-less record (`Version::dropped(...)`): same path/parents,
+        // no content digest recorded, so the entry hash a forged replay
+        // presents still matches the held position while nothing binds
+        // the replayed bytes to what the author signed.
+        let root = RecoveryKit::generate().root_key("pass");
+        let mut device = Device::first(&root, "A");
+        device.replica.write("note.md", Some(b"honest bytes".to_vec()));
+        let author = device.replica.me.clone();
+        let honest = device
+            .replica
+            .logs
+            .get(&author)
+            .expect("one entry")
+            .first()
+            .expect("first entry")
+            .0
+            .clone();
+        let id = honest.version.id();
+        let dropped = Version::dropped(
+            honest.version.path.clone(),
+            honest.version.parents.clone(),
+            honest.version.has_content(),
+        );
+        assert_ne!(
+            dropped.id(),
+            id,
+            "a digest-less dropped cell has a different version id than the \
+             loaded one (its id hashes a zero digest)"
+        );
+        let mut replica = device.replica.clone_shallow();
+        // Hold the digest-less dropped version under the author's version
+        // id, as a restored legacy log would present it after open: both
+        // the index copy and the log copy carry the digest-less cell, so
+        // the held entry's hash is the zero-digest entry hash a forged
+        // replay must match to reach the resolve path.
+        replica.versions.insert(id, dropped.clone());
+        let log = replica.logs.get_mut(&author).expect("author log");
+        log[0].0.version = dropped;
+        log[0].1 = {
+            let mut entry = log[0].0.clone();
+            entry.version = replica.versions[&id].clone();
+            entry.hash()
+        };
+        (replica, honest)
+    }
+
+    impl Replica {
+        fn clone_shallow(&self) -> Self {
+            Replica {
+                me: self.me.clone(),
+                key: self.key.clone(),
+                logs: self.logs.clone(),
+                versions: self.versions.clone(),
+                by_path: self.by_path.clone(),
+                carriers: self.carriers.clone(),
+                floor: self.floor.clone(),
+                checkpoint: self.checkpoint.clone(),
+                cutoffs: self.cutoffs.clone(),
+                tombstones: self.tombstones,
+            }
+        }
+    }
+
+    #[test]
+    fn a_forged_replay_does_not_resolve_a_digestless_dropped_cell() {
+        let (mut replica, honest) = cell_with();
+        let id = honest.version.id();
+        // Attacker replays the same log position (same author/seq/prev)
+        // with forged content and a garbage signature. The held entry's
+        // hash covers the version id, which for the digest-less cell is
+        // the zero-digest id — so the forged entry must present that
+        // version to pass the position check, and only verifying its
+        // signature (over the forged entry hash) can refuse it.
+        let mut forged = honest.clone();
+        forged.version = replica.versions[&id].clone();
+        forged.version.content = ContentCell::loaded(Some(b"forged bytes".to_vec()));
+        forged.signature = [9u8; 64];
+        let result = replica.receive(&[forged]);
+        assert_ne!(
+            replica.version_content(&id).map(|b| b.to_vec()),
+            Some(b"forged bytes".to_vec()),
+            "the shown content must never become the attacker's bytes \
+             (receive result: {result:?})"
+        );
+    }
+}
