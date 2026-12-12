@@ -202,7 +202,7 @@ export function CalloutBlock({ raw, ctx }: { raw: string; ctx: PartsContext }) {
   if (!callout) return <pre className="u-raw">{raw}</pre>;
   const defaultTitle = callout.name === "note" ? t("callout.note", "Note") : callout.name;
   const header = <><Icon name="file" /><span>{callout.title || defaultTitle}</span></>;
-  const content = parsed?.body === body ? <EmbeddedBlocks units={parsed.units} source={parsed.body} insideCallout
+  const content = parsed && parsed.body === callout.body ? <EmbeddedBlocks units={parsed.units} source={parsed.body} insideCallout
     ctx={{ ...ctx, editBaseProperty: undefined }} /> : failed ? <pre>{body}</pre>
     : body?.trim() ? <p role="status">{t("callout.loading", "Rendering callout…")}</p> : null;
   return callout.folding

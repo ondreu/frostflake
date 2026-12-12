@@ -149,6 +149,8 @@ Chunk F local verification (December 12): both app TypeScript checks, Vite, Snow
 
 **UI chunk I (December 12, in verification):** Comments use the V9 Context panel and dotted selection underline. Select text and use Comment on selection. List, edit, delete, and jump use the shared Obsidian comment planners and byte offsets. Phones show the comment panel in the note. Comment markers and text stay hidden in the rich document. No comment format changed. Both browser stores passed the exact-byte comment regression, and paired captures are under `test-results/ui-i-comments`.
 
+**UI chunk D (December 12, in verification):** Callouts render the core’s nested Markdown and support in-place block source editing. Quotes, inline code, tables, and inline Mermaid use the V9 treatment. The Mermaid options menu labels the visual diagram editor Planned. Mermaid source edits and diagnostics remain available. No format or host API changed.
+
 **Planned UI capabilities identified in chunk A (December 11):**
 
 - Tags shows Planned beside the explorer controls until the tag-tree and rename bindings reach the note hosts (T12).
