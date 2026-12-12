@@ -103,11 +103,19 @@ jobs:
           workspaces: |
             .
             apps/desktop/src-tauri
+      - name: Install WebKitGTK, its WebDriver, Xvfb, and tauri-driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
+          cargo install tauri-driver --locked
+      - name: Run the desktop window checks
+        run: scripts/desktop_checks.sh
       - name: Check the desktop crate builds for Android
-        # The nightly APK build is the only place that used to compile the
-        # mobile cfg, so a desktop-only method could break it unnoticed.
-        # cargo check needs no SDK, Gradle or signing key: the runner's
-        # preinstalled NDK clang is enough for C deps and linker config.
+        # The nightly APK build used to be the only place that compiled the
+        # mobile cfg, so a desktop-only method could break Android unnoticed.
+        # Run after the desktop checks, which build the frontendDist the
+        # tauri context macro needs. No SDK, Gradle or signing key is needed:
+        # the runner's preinstalled NDK tools are enough for a cargo check.
         working-directory: apps/desktop/src-tauri
         run: |
           set -euo pipefail
@@ -120,13 +128,6 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$ndk_bin/llvm-ar"
           export RANLIB_aarch64_linux_android="$ndk_bin/llvm-ranlib"
           cargo check --locked --lib --target aarch64-linux-android
-      - name: Install WebKitGTK, its WebDriver, Xvfb, and tauri-driver
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
-          cargo install tauri-driver --locked
-      - name: Run the desktop window checks
-        run: scripts/desktop_checks.sh
 
   web:
     # The web app in Chromium: storage and sync (scripts/web_checks.sh).
