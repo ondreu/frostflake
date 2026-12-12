@@ -1925,6 +1925,36 @@ impl Replica {
                     keep.insert(base);
                 }
             }
+            // Merge bases must be kept for EVERY live multi-head set,
+            // not only for conflicting ones (mesh stress hunt,
+            // interleaved_two_author_history_reopens_after_compaction):
+            // a cleanly merging pair still needs its base's bytes at
+            // view time. Compaction dropped the clean pair's base;
+            // after reopen `merge()` had no base bytes, returned None,
+            // and `resolve()` fell back to the first head — the same
+            // log showed a different file after restart. The conflict
+            // branch above kept conflicting bases only, which was the
+            // hole. Criss-cross: keep all candidates and their shared
+            // pair bases, as the virtual-base fold needs them too.
+            let live: Vec<VersionId> = heads
+                .iter()
+                .copied()
+                .filter(|id| self.versions[id].has_content())
+                .collect();
+            if live.len() >= 2 {
+                let bases = self.merge_bases(&live);
+                for base in &bases {
+                    keep.insert(*base);
+                }
+                for pair in bases.windows(2) {
+                    for pair_base in self.merge_bases(pair) {
+                        keep.insert(pair_base);
+                    }
+                }
+                if let Some(base) = self.merge_base(&live) {
+                    keep.insert(base);
+                }
+            }
             // Potential merge bases (see above): every ancestor of a
             // live head that is itself a join (≥2 parents), and every
             // direct parent of a live head. A future concurrent head
