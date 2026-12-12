@@ -11,6 +11,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+pkm-core = { path = "../crates/pkm-core" }
 pkm-mesh = { path = "../crates/pkm-mesh" }
 pkm-mesh-native = { path = "../crates/pkm-mesh-native" }
 pkm-pairing = { path = "../crates/pkm-pairing" }
@@ -56,6 +57,13 @@ bench = false
 [[bin]]
 name = "noise_framing"
 path = "fuzz_targets/noise_framing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "patch_apply"
+path = "fuzz_targets/patch_apply.rs"
 test = false
 doc = false
 bench = false
