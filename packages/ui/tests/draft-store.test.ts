@@ -157,3 +157,39 @@ test("tombstone: a draft predating the last clear is stale, a newer one is not",
   assert.equal(isTombstoned(draft, null), false, "never cleared: not tombstoned");
   assert.equal(isTombstoned(draft, undefined), false);
 });
+
+test("a post-clear draft landing after a slow clear is never tombstoned (desktop truncation)", async () => {
+  // The gate-nlt desktop failure: typing continues while the autosave's
+  // clear is queued behind slow Tauri IPC. The newest draft is enqueued
+  // after the clear (so its generation is current and it DOES land), but
+  // the tombstone is written when the clear executes - later than the
+  // draft's enqueue time. On restart the draft looks older than the
+  // tombstone and is discarded: the newest typed words are lost.
+  const q = new DraftQueue();
+  const draft: NoteDraft = {
+    path: "Data/Draft restart.md", baseRevision: "r1", baseText: BASE,
+    text: "Restart draft base. RESTART_DRAFT\n", time: Date.now(),
+  };
+  let tombstone = 0;
+  let landed: NoteDraft | null = null;
+  // The clear callback receives the clear's stamp in the fixed version;
+  // before the fix it gets nothing and stamps with Date.now() after a
+  // delay, which makes the newer draft look stale.
+  q.enqueueClear(async (clearedAt?: number) => {
+    await new Promise((done) => setTimeout(done, 30));
+    tombstone = clearedAt ?? Date.now();
+  });
+  q.enqueuePutAt(q.generationOf(draft), draft, async (d: NoteDraft) => { landed = d; });
+  await q.drain();
+  assert.ok(landed, "the post-clear put landed");
+  assert.equal(isTombstoned(landed, tombstone), false,
+    "a draft written after the save must never be discarded as stale");
+});
+
+test("logical stamps keep post-clear drafts newer than the tombstone within one millisecond", () => {
+  // Two operations in the same millisecond must still order strictly.
+  const q = new DraftQueue();
+  const first = q.nextStamp();
+  const second = q.nextStamp();
+  assert.ok(second > first, "each queued operation gets a strictly newer stamp");
+});
