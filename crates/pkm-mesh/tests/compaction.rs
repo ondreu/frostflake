@@ -315,7 +315,9 @@ fn three_devices_converge_when_one_was_offline_across_compactions() {
     // One budgeted session must fully converge alpha--gamma: gamma's
     // frontier predates alpha's floor, yet prefix rounds (index kept,
     // live content kept) carry it across within a modest budget.
-    budgeted_session(&mut a, &mut c, 60).expect("budgeted session must converge");
+    // Budget is generous but finite: ordinary rounds plus the
+    // fetch-on-demand exchange (bug B2) must converge in one session.
+    budgeted_session(&mut a, &mut c, 400).expect("budgeted session must converge");
     assert_eq!(a.replica.view(), c.replica.view(), "alpha/gamma diverged");
     // And gamma--beta converges too (three-way agreement).
     connect(&mut b, &mut c, None).expect("beta/gamma converge");
