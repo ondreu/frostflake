@@ -558,3 +558,46 @@ fn independent_creations_with_a_numbered_sibling_converge() {
         );
     }
 }
+
+/// SSS-08: a remote rename landing on a path this device claims with a
+/// different file must resolve as a path collision (settle), not wedge
+/// the pull with a replica error that repeats every round.
+#[test]
+fn a_remote_rename_onto_a_claimed_path_does_not_wedge() {
+    let world = World::new();
+    let (alpha, beta) = (world.device("Alpha"), world.device("Beta"));
+    alpha.replica.put("Plan.md", "plan\n");
+    alpha.replica.put("Other.md", "other\n");
+    settle(&[&alpha, &beta]);
+
+    // Beta replaces Other.md by renaming Plan.md onto it (delete the
+    // old Other, move Plan), then syncs.
+    beta.replica.remove("Other.md");
+    beta.replica.remove("Plan.md");
+    beta.replica.put("Other.md", "plan\n");
+    beta.sync();
+
+    // Alpha, offline meanwhile, deleted Other.md and created a fresh
+    // Other.md of its own; it syncs that first.
+    alpha.replica.remove("Other.md");
+    alpha.replica.put("Other.md", "alpha fresh other\n");
+    alpha.sync();
+
+    // Now Alpha pulls Beta's rename of Plan.md onto Other.md: the path
+    // is claimed by Alpha's fresh file. The pull must not error-loop;
+    // settle must place both files deterministically.
+    settle(&[&alpha, &beta]);
+    // Both byte sets survive somewhere, identically on both devices.
+    let a = alpha.replica.snapshot();
+    let b = beta.replica.snapshot();
+    assert_eq!(a, b, "devices differ");
+    let texts: Vec<String> = a
+        .values()
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .collect();
+    assert!(texts.iter().any(|t| t == "plan\n"), "{texts:?}");
+    assert!(
+        texts.iter().any(|t| t == "alpha fresh other\n"),
+        "{texts:?}"
+    );
+}
