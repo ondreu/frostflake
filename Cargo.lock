@@ -3954,6 +3954,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305 0.10.1",
+ "ed25519-dalek 2.2.0",
  "futures-executor",
  "getrandom 0.3.4",
  "pkm-core",
@@ -3968,6 +3969,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305 0.10.1",
+ "ed25519-dalek 2.2.0",
  "futures-executor",
  "getrandom 0.3.4",
  "pkm-mesh",
@@ -4025,6 +4027,7 @@ dependencies = [
  "pkm-core",
  "pkm-pairing",
  "pkm-sync",
+ "pkm-sync-keys",
  "rusqlite",
  "serde",
  "serde_json",
@@ -4041,6 +4044,7 @@ dependencies = [
  "base64 0.23.1",
  "pkm-pairing",
  "pkm-sync",
+ "pkm-sync-keys",
  "rand_core 0.6.4",
  "serde",
  "serde_json",

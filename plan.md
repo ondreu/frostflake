@@ -801,3 +801,24 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - The nightly release on e3f870e (run 48993153323) failed Android: V9's `set_decorations` does not exist on mobile (E0599), so publish was skipped. The fix is `cfg(not(mobile))` on `claude/gate-and2` 680828f. Once that is green, main fast-forwards and the nightly is dispatched again.
   - Iris is adding an Android compile check to check.yml (`frostflake-ci-android-check`), proven red on the broken commit.
   - The Android fix merged as a fast-forward to 680828f (green on all 6 jobs). Nightly run 48997746993 was dispatched on it.
+- December 12, 2026, 16:50 UTC: nightly 680828f published after one rerun of the android job, which had hit a Maven Central 429. It contains the V9 UI, the fresh-note keystroke fix and the Android decorations fix; assets for Android, web, Windows, AppImage and deb. The user tests the V9 UI on it.
+- December 12, 2026, combined gate c12 merged (0d8cc53 green on all 6 jobs; merged by hand over docs-only changes):
+  - **Crypto keychain** (crypto issue 1 closed). It adds a signed membership operation log, device signing keys and member-signed epoch publication. Clients refuse unsigned or forged material, non-member signers and rollbacks. The attacks are tested in `keychain_attacks.rs`. Main's newer server tests were ported to the new APIs.
+  - **V9 review fixes.**
+    - V9R-01 (high): a stale Source-view selection after a Preview save could write at old offsets. Test: browser scenario `sourceStaleSelection`.
+    - V9R-03 (medium): comment edit and remove now re-derive the comment from source bytes.
+    - V9R-02 (unload flush is fire-and-forget) goes to the never-lose-text work. V9R-04 to V9R-09 are low or accepted, see `docs/bugs/2026-12-12-v9-review.md`.
+  - Next: crypto issue 18 (the server withholds service, trims history for new devices, or replays within a consistent snapshot).
+- December 12, 2026, crypto and mesh security review (Iris, iris/crypto-mesh-review ead80a4, green on all 6 jobs alone; gating over main as `claude/gate-cmr` c2baa59). Findings are in `docs/security/2026-12-12-crypto-mesh-review.md`:
+  - CMR-02 (medium, fixed): low-order X25519 ephemeral points were accepted in unwrap, which would let a forged epoch wrap substitute vault keys. They are now refused; the test was red without the fix.
+  - CMR-01 (low, fixed): every mesh resolve now checks the entry signature.
+  - CMR-03 (medium): server rollback. It goes with crypto issue 18 to Iris (`frostflake-crypto-18`, device-signed monotonic checkpoints), together with CMR-05 (zeroize the key types on drop).
+  - CMR-06: two chacha20poly1305 versions, documented only.
+  - **Question for the user (morning, CMR-04):** recovery-kit derivations accept a passphrase, but every caller passes an empty one, so the 24 words are the only secret. Should the recovery kit offer an optional passphrase?
+- Codex started on the artifact runtime (branch `claude/artifacts-runtime-state` seen at 17:05 UTC).
+  - Gate `claude/gate-cmr` c2baa59 passed all 6 jobs and was merged; CMR-01 and CMR-02 are on main.
+
+### Status 2026-12-12 evening: CMR-04 decided; AppImage custom-profile report
+
+- CMR-04 decided (user): add an optional recovery passphrase. Queued for Iris after crypto-18.
+- The user's report: on nightly 680828f, creating a vault after moving the "Customize organization" sliders shows "The app could not finish that step. Try again." That message means a background task panicked. I could not reproduce it here: the extracted AppImage under xvfb and tauri-driver, with an isolated HOME, created and opened vaults for kepano 0/3, para 2/1 and 3/3, johnny_decimal 3/0 and 1/2, folders 3/2, and the defaults 0/0 and 3/3. Asked the user for the stderr panic line from a terminal launch.

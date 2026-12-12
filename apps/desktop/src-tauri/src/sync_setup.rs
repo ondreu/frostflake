@@ -261,6 +261,11 @@ fn server_config(files: &SyncFiles, meta: &ServerMeta) -> Result<SyncConfig, Com
         state,
         ca_pem: None,
         max_file_bytes: Some(pkm_sync_native::DEFAULT_MAX_FILE_BYTES),
+        device_id: meta
+            .device_id
+            .as_deref()
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| failed("config_failed", "The saved device id is missing."))?,
     })
 }
 
@@ -320,6 +325,44 @@ fn store_server_secrets(credentials: &ServerCredentials) -> Result<(), CommandEr
     Ok(())
 }
 
+fn store_signing_key(
+    files: &SyncFiles,
+    meta: &ServerMeta,
+    key: &pkm_sync_native::DeviceSigningKey,
+) -> Result<(), CommandError> {
+    let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The sync state could not be opened: {error}"),
+        )
+    })?;
+    store.save_signing_key(key).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The signing key could not be saved: {error}"),
+        )
+    })
+}
+
+fn store_trust(
+    files: &SyncFiles,
+    meta: &ServerMeta,
+    trust: &pkm_sync_native::PinnedTrust,
+) -> Result<(), CommandError> {
+    let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The sync state could not be opened: {error}"),
+        )
+    })?;
+    store.save_trust(trust).map_err(|error| {
+        failed(
+            "sync_state",
+            format!("The trust could not be saved: {error}"),
+        )
+    })
+}
+
 fn store_wrapping_key(
     files: &SyncFiles,
     meta: &ServerMeta,
@@ -366,41 +409,80 @@ pub async fn server_setup(
                 "This vault already has a server setup.",
             ));
         }
-        let (key, recovery_public) = match stored_server_key(&files.id)? {
-            Some(key) => (key, None),
-            None => {
-                let setup = lock(&open.setup);
-                let kit = setup.kit.as_ref().ok_or_else(|| {
-                    failed(
-                        "kit_required",
-                        "Create a recovery kit to use a sync server.",
-                    )
-                })?;
-                let confirmed = setup.saved
-                    || answers
-                        .as_ref()
-                        .is_some_and(|answers| kit.confirms(answers));
-                if !confirmed {
-                    return Err(failed(
-                        "kit_not_confirmed",
-                        "Those words do not match the recovery kit. Check them and try again.",
-                    ));
-                }
-                let key = kit.server_content_key();
-                let recovery_public = kit.recovery_public();
-                drop(setup);
-                save_server_key(&files.id, key)?;
-                (key, Some(recovery_public))
+        // The recovery kit derives both the content key and the owner
+        // signing key for the chained claim (docs 4.9), so claiming
+        // always needs the kit.
+        let (key, recovery_public, owner_secret) = {
+            let setup = lock(&open.setup);
+            let kit = setup.kit.as_ref().ok_or_else(|| {
+                failed(
+                    "kit_required",
+                    "Create a recovery kit to use a sync server.",
+                )
+            })?;
+            let confirmed = setup.saved
+                || answers
+                    .as_ref()
+                    .is_some_and(|answers| kit.confirms(answers));
+            if !confirmed {
+                return Err(failed(
+                    "kit_not_confirmed",
+                    "Those words do not match the recovery kit. Check them and try again.",
+                ));
             }
+            let key = kit.server_content_key();
+            let recovery_public = kit.recovery_public();
+            let owner_secret = kit.owner_signing_key();
+            drop(setup);
+            save_server_key(&files.id, key)?;
+            (key, Some(recovery_public), owner_secret)
         };
-        let credentials =
-            server_setup::first_device_with_key(&server, &setup_code, &name, key, recovery_public)
+        let credentials = {
+            let recovery = recovery_public.expect("kit recovery public");
+            let owner = pkm_sync_native::DeviceSigningKey::from_bytes(owner_secret);
+            let signing = pkm_sync_native::DeviceSigningKey::generate()
                 .map_err(|error| failed("server_setup_failed", error.to_string()))?;
+            let wrapping = pkm_sync_native::WrappingKey::generate()
+                .map_err(|error| failed("server_setup_failed", error.to_string()))?;
+            let device_id = pkm_sync::DeviceId::from_bytes({
+                let mut bytes = [0u8; 16];
+                getrandom::fill(&mut bytes)
+                    .map_err(|error| failed("server_setup_failed", format!("{error}")))?;
+                bytes
+            });
+            let genesis = owner.sign_create(
+                &owner.public_hex(),
+                device_id,
+                &signing.public_hex(),
+                &wrapping.public_hex(),
+            );
+            server_setup::first_device_genesis(
+                server_setup::ClaimParams {
+                    server,
+                    setup_code,
+                    device_name: name.clone(),
+                    key,
+                    recovery_public: Some(recovery),
+                },
+                genesis,
+                server_setup::ClaimKeys {
+                    wrapping,
+                    signing,
+                    device_id,
+                },
+                None,
+            )
+            .map_err(|error| failed("server_setup_failed", error.to_string()))?
+        };
         // `credentials.server` is the normalized URL (a typed bare address
         // gains its http:// scheme there); keep that form in the config.
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
         store_server_secrets(&credentials)?;
         store_wrapping_key(files, &meta, &credentials.wrapping_key)?;
+        store_signing_key(files, &meta, &credentials.signing_key)?;
+        if let Some(trust) = &credentials.trust {
+            store_trust(files, &meta, trust)?;
+        }
         files.save_server(&meta).map_err(|error| {
             failed(
                 "config_failed",
@@ -500,6 +582,10 @@ pub async fn server_join(
         let meta = server_meta(credentials.server.clone(), &credentials, &name);
         store_server_secrets(&credentials)?;
         store_wrapping_key(files, &meta, &credentials.wrapping_key)?;
+        store_signing_key(files, &meta, &credentials.signing_key)?;
+        if let Some(trust) = &credentials.trust {
+            store_trust(files, &meta, trust)?;
+        }
         files.save_server(&meta).map_err(|error| {
             failed(
                 "config_failed",
@@ -550,11 +636,30 @@ pub async fn server_add_device(
         }
         // The wrapping key lets this device wrap every epoch key for the new
         // device, so it can read a vault that has been rotated.
-        let wrapping = FileStateStore::open(files.dir.join(&meta.state))
-            .ok()
-            .and_then(|store| store.wrapping_key().ok());
-        let (host, _) = server_setup::open_pairing(&meta.server, vault, &token, &key, wrapping)
-            .map_err(|error| failed("pairing_failed", error.to_string()))?;
+        let state_dir = files.dir.join(&meta.state);
+        let store = FileStateStore::open(&state_dir).ok();
+        let wrapping = store.as_ref().and_then(|s| s.wrapping_key().ok());
+        let signing = store.as_ref().and_then(|s| s.signing_key().ok());
+        let trust = store.as_ref().and_then(|s| s.load_trust().ok().flatten());
+        let (Some(signing), Some(trust)) = (signing, trust) else {
+            return Err(failed(
+                "pairing_failed",
+                "This device has no pinned key chain; claim or pair it first.",
+            ));
+        };
+        let (host, _) = server_setup::open_pairing(
+            &meta.server,
+            vault,
+            &token,
+            &key,
+            server_setup::HostKeys {
+                wrapping,
+                signing,
+                trust,
+            },
+            None,
+        )
+        .map_err(|error| failed("pairing_failed", error.to_string()))?;
         let status = host.status();
         lock(&open.setup).server_pairing = Some(host);
         Ok(status)

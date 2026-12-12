@@ -30,7 +30,7 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Sync failures | `scripts/sync_fault_mcp.py` | fsync failures at 8 points |
 | Sync server | `scripts/smoke_sync_server.py` | Auth, blobs, compare-and-swap, replay, groups, paging, rewound history, long poll, SSE, prompt shutdown with open long polls and SSE, restart, CORS origin allowlist (preflight, allowed and refused origins). The unauthenticated source offer `GET /v1/about` (`tests/about_http.rs`, unclaimed server: 200, the four fields, no auth header) is checked by `cargo test` |
 | Two vaults | `scripts/sync_two_vaults.py` | Two client processes through a real server: notes and attachments (image, non-UTF-8 note, 5 MiB PDF) byte for byte, hidden files untouched, merge, pending-conflict records for a note and an attachment, a file over the size limit kept on its device and reported, rename, delete, latency |
-| MCP with sync | `scripts/sync_mcp.py` | `pkm-mcp --sync` with a server behind HTTPS with a private CA (a client without the CA refuses it) and a second device; tokens written by `add-device --token-file`, never printed; one owner per replica, background pull, edits both ways within seconds (long poll), server outage with warnings and retries, pending-conflict record in `sync_status` and `list_sync_conflicts`, scopes, no secrets in output, `sync` audit entries |
+| MCP with sync | `scripts/sync_mcp.py` | `pkm-mcp --sync` with a server behind HTTPS with a private CA (a client without the CA refuses it) and a second device; devices provisioned by claim/pairing (`pkm-sync-client claim`, `join`), never printing tokens; one owner per replica, background pull, edits both ways within seconds (long poll), server outage with warnings and retries, pending-conflict record in `sync_status` and `list_sync_conflicts`, scopes, no secrets in output, `sync` audit entries |
 | Power cut (kills) | `scripts/power_cut.py --cut kill` | The power-cut harness itself, with process kills |
 | Self-hosting image | `scripts/docker_sync_server.py` (CI job `docker`, not in `check.sh`) | The image: non-root private `/data`, admin through `docker exec`, no tokens in logs, allowed hosts, sync, prompt `docker stop`, restart; the Compose file with Caddy internal TLS for an IP address (no SNI), ports from `.env`, CA required, long poll through Caddy, the guide's backup and restore commands (private archive; devices send back what a restored server lost) |
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
@@ -45,6 +45,17 @@ Branch `iris/crypto-preauth-cap`, December 12, 2026. Both mesh transports (Noise
 | Red first | 2026-12-12, `174762ef`/`19143113`: `a_message_above_the_preauth_cap_is_refused_before_buffering` (Noise lib) FAILED with `WouldBlock` vs `InvalidData` (old code waited for the body); `a_preauth_announcement_above_the_cap_is_refused_without_waiting_for_the_body` (iroh lib) FAILED with a 5 s timeout waiting for the body. Both exit 101 on the Bazzite desktop through `scripts/run_heavy.sh --wait`. |
 | Green after the fix | 2026-12-12: `pkm-mesh-native --lib` ok (incl. both new pre-auth tests and `an_oversized_announcement_is_refused_before_buffering` now announcing `AUTH_CAP + 1`); `pkm-mesh-iroh --lib` ok (pre-auth refusal + post-auth acceptance); `pkm-mesh --test session` 6 passed; `pkm-mesh --test churn` 3 passed; `pkm-mesh-iroh --test iroh` 4 passed. Desktop through `scripts/run_heavy.sh --wait` on `ee2e67b3` (pre-merge); the merged+formatted SHA re-gates below. |
 | `scripts/check.sh` / `scripts/web_checks.sh` | Final SHA: see the gate row. |
+| Branch CI | Final SHA: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`, `supply-chain`) on the exact commit; run link in the task report. |
+
+## Crypto/mesh security review (2026-12-12)
+
+Branch `iris/crypto-mesh-review`, December 12, 2026. Findings CMR-01..06 in `docs/security/2026-12-12-crypto-mesh-review.md`. Fixes: CMR-02 (epoch wrap refused a low-order X25519 ephemeral point) and CMR-01 (entry signature verified before a held-position resolve; defense in depth — the position-hash check already refused forged content on current wire shapes).
+
+| Check | Latest result |
+| --- | --- |
+| Red first (CMR-02) | 2026-12-12, Bazzite desktop through `scripts/run_heavy.sh --wait`: `an_order_one_ephemeral_point_is_refused_at_unwrap` FAILED without the all-zero-shared-secret check (exit 101, "unwrap must refuse a low-order ephemeral point…"); passes with it (exit 0). |
+| CMR-01 | Test `a_forged_replay_does_not_resolve_a_digestless_dropped_cell` passes with the fix; without it also passes (position-hash check refuses first) — kept as an invariant pin, rated low. |
+| `scripts/check.sh` / `scripts/web_checks.sh` | Final SHA: see the gate row in the task report; CI on the exact commit. |
 | Branch CI | Final SHA: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`, `supply-chain`) on the exact commit; run link in the task report. |
 
 ## Write-path properties and patch fuzzing
@@ -78,6 +89,10 @@ Latest: December 12, `3434b7d`, CI gate green on all six jobs. Tests:
 ## Large-vault speed
 
 Latest: December 12, `0ebc638`, CI gate green on all six jobs. `crates/pkm-vault-fs/tests/large_vault_search.rs` (2,000-note temp vault) passes: a repeat search takes at most a quarter of the cold search, and an external edit or a delete is seen. Iris checked that the test fails with the cache disabled. Measurements on a 10,000-note vault are in `docs/perf/2026-12-12-large-vault.md`.
+
+## Device-signed key chain (crypto issue 1)
+
+Latest: December 12, branch `iris/crypto-keychain`. A malicious sync server can no longer substitute epoch or wrap keys: membership is a signed op log pinned at claim/pairing/restore, wrapping registrations and epoch publications are member-signed and verified by clients (`docs/crypto.md` 4.9, 7.1). Covered by `crates/pkm-sync-keys/tests/keychain_attacks.rs` (fake wrapping key for a fake device, server-chosen epoch key, replayed epoch, dropped signature, signing by a removed device — each refused with a typed `Untrusted` code; honest setup/pair/rotate/remove/restore flows end to end), the sync server/native/setup suites, and the smoke scripts above, which now provision by claim/pairing. Residual limits are listed in `docs/crypto.md` 7.1 (issue 18 stays open).
 
 Follow-up (same day, `iris/large-vault-scans`): backlinks, the tasks query and Bases views read through a shared stamp-keyed parse cache (`note_cache.rs`). `crates/pkm-vault-fs/tests/large_vault_scans.rs` passes: repeat backlinks/tasks at most a quarter of a fresh-vault cold call (Bases a half — evaluator floor), external edit/delete/rename seen, cached results equal a fresh vault's; mutation-checked on the bench desktop. At 10,000 notes repeat backlinks/tasks fell from ~390/~430 ms to ~50/~46 ms; Bases ~520 → ~440 ms (evaluator-bound). Local `check.sh`/`web_checks.sh` did not run (Bazzite Data disk at its 30 GB floor); the accepted gate is GitHub CI on the exact branch SHA.
 

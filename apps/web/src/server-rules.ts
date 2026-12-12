@@ -50,7 +50,7 @@ export type ServerState =
   | { kind: "pairing" }
   | { kind: "estimating" }
   | { kind: "too_large"; estimate: VaultEstimate; peak: number; budget: number }
-  | { kind: "bootstrapping"; received: number; expected: number }
+  | { kind: "bootstrapping"; received: number; expected: number; error?: string | null }
   | {
     kind: "ready"; expiresAt: number; secondsLeft: number; warning: 15 | 5 | null; save: SaveState;
     connection: "online" | "disconnected"; readOnly: boolean; searchReady: boolean; lastError: string | null;

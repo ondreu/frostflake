@@ -1,12 +1,7 @@
 //! `pkm-sync-server STATE COMMAND`: administers and serves a sync store.
 //!
 //! Commands:
-//!   create-vault                    prints a new vault id
 //!   setup-code                      prints the one-time first-device code
-//!   add-device VAULT NAME [--token-file FILE]
-//!                                   prints a device id and its token, once;
-//!                                   with --token-file the token goes to a new
-//!                                   private file (mode 0600) instead
 //!   revoke-device DEVICE
 //!   serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]...
 //!                 [--trusted-proxy IP]...
@@ -27,7 +22,7 @@ use std::{
     process::ExitCode,
 };
 
-use pkm_sync::{DeviceId, VaultId};
+use pkm_sync::DeviceId;
 use pkm_sync_server::{
     api::{PairingConfig, Server, router},
     store::{Store, StoreError},
@@ -35,24 +30,11 @@ use pkm_sync_server::{
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: pkm-sync-server STATE create-vault\n       \
-         pkm-sync-server STATE setup-code\n       \
-         pkm-sync-server STATE add-device VAULT NAME [--token-file FILE]\n       \
+        "usage: pkm-sync-server STATE setup-code\n       \
          pkm-sync-server STATE revoke-device DEVICE\n       \
          pkm-sync-server STATE serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]... [--trusted-proxy IP]..."
     );
     ExitCode::from(2)
-}
-
-/// A new file only the owner can read, for a token.
-fn new_private_file(path: &std::path::Path) -> Result<std::fs::File, String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(path)
-        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn private_state(path: &PathBuf) -> Result<(), String> {
@@ -93,7 +75,6 @@ async fn main() -> ExitCode {
         }
     };
     let result = match (command.as_str(), rest) {
-        ("create-vault", []) => store.create_vault().map(|vault| println!("{vault}")),
         ("setup-code", []) => match store.setup_code() {
             Ok(Some(code)) => {
                 println!("{code}");
@@ -114,36 +95,6 @@ async fn main() -> ExitCode {
             },
             Err(error) => Err(error),
         },
-        ("add-device", [vault, name, options @ ..]) => {
-            let token_file = match options {
-                [] => None,
-                [flag, path] if flag == "--token-file" => Some(PathBuf::from(path)),
-                _ => return usage(),
-            };
-            let Ok(vault) = vault.parse::<VaultId>() else {
-                return usage();
-            };
-            // Create the file first, so a bad path adds no device.
-            let file = match token_file.as_deref().map(new_private_file).transpose() {
-                Ok(file) => file,
-                Err(message) => {
-                    eprintln!("pkm-sync-server: {message}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            store.add_device(vault, name).and_then(|(device, token)| {
-                println!("device {device}");
-                match file {
-                    Some(mut file) => {
-                        use std::io::Write;
-                        file.write_all(format!("{token}\n").as_bytes())?;
-                        file.sync_all()?;
-                    }
-                    None => println!("token {token}"),
-                }
-                Ok(())
-            })
-        }
         ("revoke-device", [device]) => match device.parse::<DeviceId>() {
             Ok(device) => match store.revoke_device(device) {
                 Err(StoreError::NotFound) => {

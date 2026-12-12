@@ -6,7 +6,7 @@
 // Nothing here touches OPFS, IndexedDB, localStorage, or the Cache API.
 
 import init, {
-  SetupSession, deleteLazyOnce, estimateVault, materializeOnce, newWrappingKey, renameLazyOnce, wrappingPublic,
+  SetupSession, deleteLazyOnce, estimateVault, materializeOnce, newDeviceId, newSigningKey, newWrappingKey, renameLazyOnce, signingPublic, wrappingPublic,
 } from "./generated/pkm_sync_web.js";
 import { MemoryStore, MemorySyncState } from "./memory-store.ts";
 import { localRunner, syncHost, type SyncRunner } from "./sync.ts";
@@ -49,7 +49,7 @@ export type ServerWorkerMessage =
   | { id: number; error: string }
   | { event: "change"; path: string; kind: "write" | "remove" };
 
-type Secrets = { server: string; vault_id: string; device: string; token: string; key: string; wrapping: string; lazy: true };
+type Secrets = { server: string; vault_id: string; device: string; token: string; key: string; wrapping: string; signing?: string; device_id?: string; trust?: string; lazy: true };
 
 let ready: Promise<unknown> | null = null;
 let secrets: Secrets | null = null;
@@ -135,8 +135,9 @@ function requireVault(): MemoryStore {
 /** Pairs a new web-session device and returns its credentials; installs nothing. */
 async function pairing(address: string, code: string, name: string): Promise<{ secrets: Secrets; grant: SessionGrant }> {
   const wrapping = newWrappingKey();
-  remember(wrapping);
-  const session = SetupSession.joinSession(address, code, name, wrappingPublic(wrapping));
+  const signing = newSigningKey();
+  remember(wrapping, signing);
+  const session = SetupSession.joinSession(address, code, name, wrappingPublic(wrapping), signingPublic(signing));
   const server = address.includes("/v1/pairing/") ? address.slice(0, address.indexOf("/v1/pairing/")) : address;
   let done: Record<string, unknown>;
   try {
@@ -150,9 +151,13 @@ async function pairing(address: string, code: string, name: string): Promise<{ s
   }
   const grant = done.session as { device_id: string; expires_at: number; read_only: boolean; bootstrap: string | null } | null;
   if (done.kind !== "done" || !grant) throw new Error("The pairing did not finish.");
+  const rootPublic = typeof done.root_signing_public === "string" ? String(done.root_signing_public) : null;
   const credentials: Secrets = {
     server: String(done.server), vault_id: String(done.vault_id), device: DEVICE,
-    token: String(done.token), key: String(done.key), wrapping, lazy: true,
+    token: String(done.token), key: String(done.key), wrapping, signing,
+    device_id: grant.device_id,
+    ...(typeof done.trust === "string" ? { trust: done.trust } : rootPublic ? { trust: JSON.stringify({ root_public: rootPublic, op_ids: [], members: {} }) } : {}),
+    lazy: true,
   };
   remember(credentials.token, credentials.key);
   return {
@@ -167,7 +172,7 @@ async function pairing(address: string, code: string, name: string): Promise<{ s
 /** Makes these credentials the session's. The vault and the sync state are not touched. */
 function install(next: Secrets) {
   const [store, sync] = engine();
-  remember(next.token, next.key, next.wrapping);
+  remember(next.token, next.key, next.wrapping, ...(next.signing ? [next.signing] : []));
   secrets = next;
   settingsJson = JSON.stringify(next);
   // A web session never rotates keys: only durable browser devices may (they
