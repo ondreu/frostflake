@@ -345,6 +345,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     try {
       const created = await createDrawing(host, folder);
       setFilesVersion((version) => version + 1);
+      setBusy(false);
       await objectCreated(created.path, "Drawing created.");
     } catch (error) {
       setStatus(errorMessage(error));
