@@ -447,9 +447,9 @@ try {
   await window.call("POST", "/frame", { id: null });
   // Full screen opens the frame as a dialog; Escape closes it.
   await window.click(await window.find("xpath", "//figure[contains(@class, 'artefact')]//button[normalize-space()='Full screen']"));
-  await window.until("return document.querySelector('[role=dialog][aria-label=\"HTML embed\"]') !== null");
-  await window.type(await window.find("xpath", "//div[@role='dialog'][@aria-label='HTML embed']//button[normalize-space()='Close']"), ESCAPE);
-  await window.until("return document.querySelector('[role=dialog][aria-label=\"HTML embed\"]') === null");
+  await window.until("return document.querySelector('dialog[open][aria-label=\"HTML embed\"]') !== null");
+  await window.type(await window.find("xpath", "//dialog[@aria-label='HTML embed']//button[normalize-space()='Close']"), ESCAPE);
+  await window.until("return document.querySelector('dialog[open][aria-label=\"HTML embed\"]') === null");
   // A Markdown table's full screen: a read-only grid with its cells; Close shuts it.
   await window.click(await window.find("xpath", "//div[contains(@class, 'table-tools')]/button[normalize-space()='Full screen']"));
   await window.until("return document.querySelector('table[role=grid][aria-label=Table]') !== null");
