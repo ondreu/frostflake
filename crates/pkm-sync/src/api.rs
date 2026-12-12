@@ -4,8 +4,9 @@
 //! mapping here; each supplies only an [`Http`] that sends one request.
 
 use crate::{
-    BlobId, ChainOp, Changes, EpochPublish, EpochPublishResult, Epochs, FileId, FileVersions,
-    GcReport, Heads, KeyEpoch, Push, PushResult, Sequenced, VaultId, VersionId, WrappingKeys,
+    BlobId, ChainOp, Changes, Checkpoint, EpochPublish, EpochPublishResult, Epochs, FileId,
+    FileVersions, GcReport, Heads, KeyEpoch, Push, PushResult, Sequenced, VaultId, VersionId,
+    WrappingKeys,
     engine::{SyncError, Transport},
 };
 
@@ -156,6 +157,18 @@ impl<H: Http> ApiTransport<H> {
         self.post("/chain", op).await.map(|_| ())
     }
 
+    /// The latest member-signed history checkpoint from every signer.
+    pub async fn checkpoints(&self) -> Result<Vec<Checkpoint>, SyncError> {
+        let body = self.get("/checkpoints").await?;
+        let value: serde_json::Value = json(&body)?;
+        serde_json::from_value(value["checkpoints"].clone()).map_err(failed)
+    }
+
+    /// Publishes one signed history checkpoint after an accepted push.
+    pub async fn publish_checkpoint(&self, checkpoint: &Checkpoint) -> Result<(), SyncError> {
+        self.post("/checkpoints", checkpoint).await.map(|_| ())
+    }
+
     /// Waits up to `seconds` (the server caps it at 25) for versions after
     /// `after`, and tells whether there are any, or the server's history
     /// was rewound. A cheap way to learn when to sync.
@@ -279,6 +292,14 @@ impl<H: Http> Transport for ApiTransport<H> {
     async fn file_versions(&self, file: FileId) -> Result<Vec<Sequenced>, SyncError> {
         let page: FileVersions = json(&self.get(&format!("/files/{file}/versions")).await?)?;
         Ok(page.versions)
+    }
+
+    async fn checkpoints(&self) -> Result<Vec<Checkpoint>, SyncError> {
+        ApiTransport::checkpoints(self).await
+    }
+
+    async fn publish_checkpoint(&self, checkpoint: &Checkpoint) -> Result<(), SyncError> {
+        ApiTransport::publish_checkpoint(self, checkpoint).await
     }
 }
 

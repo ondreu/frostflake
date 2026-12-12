@@ -98,6 +98,14 @@ impl Transport for Direct<'_> {
             .map_err(server)?;
         Ok(versions)
     }
+    async fn checkpoints(&self) -> Result<Vec<pkm_sync::Checkpoint>, SyncError> {
+        self.store().checkpoints(self.vault).map_err(server)
+    }
+    async fn publish_checkpoint(&self, checkpoint: &pkm_sync::Checkpoint) -> Result<(), SyncError> {
+        self.store()
+            .publish_checkpoint(self.vault, checkpoint)
+            .map_err(server)
+    }
 }
 
 #[derive(Default)]
@@ -1648,6 +1656,12 @@ impl Transport for Counting<'_> {
         file: pkm_sync::FileId,
     ) -> Result<Vec<pkm_sync::Sequenced>, SyncError> {
         self.inner.file_versions(file).await
+    }
+    async fn checkpoints(&self) -> Result<Vec<pkm_sync::Checkpoint>, SyncError> {
+        self.inner.checkpoints().await
+    }
+    async fn publish_checkpoint(&self, checkpoint: &pkm_sync::Checkpoint) -> Result<(), SyncError> {
+        self.inner.publish_checkpoint(checkpoint).await
     }
 }
 

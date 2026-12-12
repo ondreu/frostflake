@@ -28,6 +28,7 @@ use std::{
 use futures_executor::block_on;
 use pkm_mesh::RecoveryKit;
 use pkm_sync::{KeyRing, VaultId, VaultKey, engine::Engine};
+use pkm_sync_keys::history_guard::DeviceHistory;
 use pkm_sync_native::{
     FileStateStore, VaultReplica,
     config::{parse_key, read_private},
@@ -673,6 +674,7 @@ fn main() -> ExitCode {
         }
     }
     loop {
+        let trust = load_trust(&transport, &state);
         let engine = Engine {
             vault: options.vault_id,
             keys: &keys,
@@ -685,7 +687,21 @@ fn main() -> ExitCode {
             store: &state,
             lazy: None,
         };
-        let result = block_on(engine.sync());
+        let result = match &trust {
+            Some(trust) => {
+                let guard = DeviceHistory::new(trust, Some(&signing));
+                block_on(engine.sync_with(&guard))
+            }
+            None => block_on(engine.sync()),
+        };
+        if let Some(trust) = &trust
+            && let Ok(Some(now)) = block_on(state.load())
+            && let Some(pin) = now.history_checkpoint
+        {
+            let mut next = trust.clone();
+            next.checkpoint = Some(pin);
+            let _ = state.save_trust(&next);
+        }
         let line = match &result {
             Ok(report) => serde_json::json!({
                 "pulled": report.pulled,

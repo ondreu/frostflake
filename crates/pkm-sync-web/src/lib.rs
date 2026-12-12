@@ -21,6 +21,7 @@ use pkm_sync::{
 use pkm_sync_keys::{
     chain_trust::PinnedTrust,
     due::DueRotations,
+    history_guard::DeviceHistory,
     rotation::{CheckpointStore, checkpoint_pending, rotate, rotate_fresh},
     signing::DeviceSigningKey,
     wrapping,
@@ -461,6 +462,7 @@ pub async fn sync_once(
     let replica = HostReplica(&host);
     let store = HostState(&host);
     let mut rotation_due = false;
+    let trust = web_trust(&transport, &device).await;
     let keys = match &device.wrapping {
         Some(wrapping) => {
             if let Err(error) = web_register(&transport, &device).await {
@@ -469,12 +471,7 @@ pub async fn sync_once(
             match transport.epochs().await {
                 Ok(epochs) => {
                     rotation_due = epochs.rotation_due;
-                    match web_keyring(
-                        &device,
-                        wrapping,
-                        &epochs,
-                        &web_trust(&transport, &device).await,
-                    ) {
+                    match web_keyring(&device, wrapping, &epochs, &trust) {
                         Ok(keys) => keys,
                         Err(error) => {
                             return Ok(serde_json::to_string(&error_outcome(
@@ -501,7 +498,13 @@ pub async fn sync_once(
         store: &store,
         lazy: device.lazy.then_some(lazy_attachment),
     };
-    let outcome = match engine.sync().await {
+    let outcome = match match &trust {
+        Some(trust) => {
+            let guard = DeviceHistory::new(trust, device.signing.as_ref());
+            engine.sync_with(&guard).await
+        }
+        None => engine.sync().await,
+    } {
         Ok(report) => match store.load().await {
             Ok(state) => {
                 let state = state.unwrap_or_default();

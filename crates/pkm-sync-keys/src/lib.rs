@@ -5,6 +5,7 @@
 
 pub mod chain_trust;
 pub mod due;
+pub mod history_guard;
 pub mod rotation;
 pub mod signing;
 pub mod wrapping;

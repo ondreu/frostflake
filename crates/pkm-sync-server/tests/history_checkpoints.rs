@@ -3,7 +3,9 @@
 //! fresh device, or replays a superseded checkpoint. Every refusal must be
 //! typed and must leave the local vault bytes untouched.
 
-use std::{cell::RefCell, collections::BTreeMap, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell, collections::BTreeMap, net::SocketAddr, rc::Rc, sync::Arc, time::Duration,
+};
 
 use futures_executor::block_on;
 use pkm_sync::{
@@ -11,7 +13,9 @@ use pkm_sync::{
     api::{ApiTransport, Http},
     engine::{Engine, Replica, Report, StateStore, SyncError, SyncState, revision_of},
 };
-use pkm_sync_keys::{chain_trust::PinnedTrust, signing::DeviceSigningKey};
+use pkm_sync_keys::{
+    chain_trust::PinnedTrust, history_guard::DeviceHistory, signing::DeviceSigningKey,
+};
 use pkm_sync_server::{
     api::{Server, router},
     store::Store,
@@ -47,19 +51,33 @@ fn wrapping(index: u8) -> String {
 #[derive(Clone)]
 struct Proxy {
     agent: Agent,
-    heads: Option<Vec<u8>>,
-    changes: Option<Vec<u8>>,
-    checkpoints: Option<Vec<u8>>,
+    heads: Rc<RefCell<Option<Vec<u8>>>>,
+    changes: Rc<RefCell<Option<Vec<u8>>>>,
+    checkpoints: Rc<RefCell<Option<Vec<u8>>>>,
 }
 
 impl Proxy {
     fn honest(agent: Agent) -> Self {
         Self {
             agent,
-            heads: None,
-            changes: None,
-            checkpoints: None,
+            heads: Rc::new(RefCell::new(None)),
+            changes: Rc::new(RefCell::new(None)),
+            checkpoints: Rc::new(RefCell::new(None)),
         }
+    }
+
+    /// Turns an honest device's own relay malicious mid-conversation, so
+    /// its pinned high-water mark and local bytes are those of a real
+    /// device rather than a fresh one.
+    fn attack(
+        &self,
+        heads: Option<Vec<u8>>,
+        changes: Option<Vec<u8>>,
+        checkpoints: Option<Vec<u8>>,
+    ) {
+        *self.heads.borrow_mut() = heads;
+        *self.changes.borrow_mut() = changes;
+        *self.checkpoints.borrow_mut() = checkpoints;
     }
 
     async fn raw(&self, method: &str, url: &str, token: &str, body: Option<&[u8]>) -> Vec<u8> {
@@ -83,14 +101,23 @@ impl Http for Proxy {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<(u16, Vec<u8>), SyncError> {
-        if method == "GET" && url.contains("/heads?") && let Some(bytes) = &self.heads {
-            return Ok((200, bytes.clone()));
+        if method == "GET"
+            && url.contains("/heads?")
+            && let Some(bytes) = self.heads.borrow().clone()
+        {
+            return Ok((200, bytes));
         }
-        if method == "GET" && url.contains("/changes?") && let Some(bytes) = &self.changes {
-            return Ok((200, bytes.clone()));
+        if method == "GET"
+            && url.contains("/changes?")
+            && let Some(bytes) = self.changes.borrow().clone()
+        {
+            return Ok((200, bytes));
         }
-        if method == "GET" && url.contains("/checkpoints") && let Some(bytes) = &self.checkpoints {
-            return Ok((200, bytes.clone()));
+        if method == "GET"
+            && url.contains("/checkpoints")
+            && let Some(bytes) = self.checkpoints.borrow().clone()
+        {
+            return Ok((200, bytes));
         }
         let mut request = ureq::http::Request::builder().method(method).uri(url);
         for (name, value) in headers {
@@ -232,8 +259,8 @@ struct Device<'a> {
 }
 
 impl Device<'_> {
-    /// RED wiring: the engine still syncs without a history guard. The
-    /// green change routes this through the shared guard in pkm-sync-keys.
+    /// Every device runs the same shared guard through the engine, on the
+    /// wire exactly as native, web and server-mode hosts do.
     fn round(&self) -> Result<Report, SyncError> {
         let engine = Engine {
             vault: self.trust_check_vault(),
@@ -245,7 +272,8 @@ impl Device<'_> {
             store: &self.state,
             lazy: None,
         };
-        block_on(engine.sync())
+        let guard = DeviceHistory::new(&self.trust, Some(&self.signing));
+        block_on(engine.sync_with(&guard))
     }
 
     fn trust_check_vault(&self) -> VaultId {
@@ -306,7 +334,8 @@ impl Harness {
         }))
         .unwrap();
         let mut response = agent.run(request.body(setup).unwrap()).unwrap();
-        let body: Value = serde_json::from_slice(&response.body_mut().read_to_vec().unwrap()).unwrap();
+        let body: Value =
+            serde_json::from_slice(&response.body_mut().read_to_vec().unwrap()).unwrap();
         let vault: VaultId = body["vault_id"].as_str().unwrap().parse().unwrap();
         let first_token = body["token"].as_str().unwrap().to_owned();
         assert_eq!(body["device_id"].as_str().unwrap(), device(0).to_string());
@@ -348,12 +377,7 @@ impl Harness {
     fn device(&self, index: usize, proxy: Proxy) -> Device<'_> {
         Device {
             name: if index == 0 { "Laptop" } else { "Phone" }.into(),
-            transport: ApiTransport::new(
-                proxy,
-                &self.base,
-                self.vault,
-                &self.tokens[index],
-            ),
+            transport: ApiTransport::new(proxy, &self.base, self.vault, &self.tokens[index]),
             replica: Memory::default(),
             state: MemoryState::default(),
             trust: self.trust.clone(),
@@ -415,7 +439,11 @@ async fn honest_two_devices_publish_and_honor_checkpoints() {
     assert_eq!(laptop.replica.snapshot(), phone.replica.snapshot());
     let checkpoints = listed(&h.checkpoints_bytes());
     assert_eq!(checkpoints.len(), 2);
-    assert!(checkpoints.iter().any(|checkpoint| checkpoint.sequence == 2));
+    assert!(
+        checkpoints
+            .iter()
+            .any(|checkpoint| checkpoint.sequence == 2)
+    );
     // A converged round adds no history and does not re-sign a checkpoint.
     assert_eq!(laptop.sync().pushed, 0);
     assert_eq!(phone.sync().pushed, 0);
@@ -433,13 +461,13 @@ async fn a_rollback_to_an_older_snapshot_is_refused_and_applies_nothing() {
     laptop.sync();
     let before = laptop.replica.snapshot();
 
-    let mut proxy = Proxy::honest(h.agent.clone());
-    proxy.heads = Some(old_heads);
-    proxy.changes = Some(old_changes);
-    let attacked = h.device(0, proxy);
-    let error = attacked.round().unwrap_err();
+    laptop
+        .transport
+        .http()
+        .attack(Some(old_heads), Some(old_changes), None);
+    let error = laptop.round().unwrap_err();
     assert_eq!(error, SyncError::Untrusted("history_rollback".into()));
-    assert_eq!(attacked.replica.snapshot(), before);
+    assert_eq!(laptop.replica.snapshot(), before);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -453,10 +481,11 @@ async fn a_trimmed_history_for_a_fresh_device_is_refused_and_applies_nothing() {
     laptop.replica.put(NOTE, SECOND);
     laptop.sync();
 
-    let mut proxy = Proxy::honest(h.agent.clone());
-    proxy.heads = Some(old_heads);
-    proxy.changes = Some(old_changes);
-    let fresh = h.device(1, proxy);
+    let fresh = h.honest(1);
+    fresh
+        .transport
+        .http()
+        .attack(Some(old_heads), Some(old_changes), None);
     let error = fresh.round().unwrap_err();
     assert_eq!(error, SyncError::Untrusted("history_trimmed".into()));
     assert!(fresh.replica.snapshot().is_empty());
@@ -473,10 +502,11 @@ async fn a_superseded_checkpoint_replay_is_refused_and_applies_nothing() {
     laptop.sync();
     let before = laptop.replica.snapshot();
 
-    let mut proxy = Proxy::honest(h.agent.clone());
-    proxy.checkpoints = Some(old_checkpoints);
-    let attacked = h.device(0, proxy);
-    let error = attacked.round().unwrap_err();
+    laptop
+        .transport
+        .http()
+        .attack(None, None, Some(old_checkpoints));
+    let error = laptop.round().unwrap_err();
     assert_eq!(error, SyncError::Untrusted("checkpoint_replay".into()));
-    assert_eq!(attacked.replica.snapshot(), before);
+    assert_eq!(laptop.replica.snapshot(), before);
 }

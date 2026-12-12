@@ -30,6 +30,7 @@ pub use pkm_sync_keys::wrapping;
 
 pub use config::SyncConfig;
 pub use pkm_sync_keys::chain_trust::PinnedTrust;
+pub use pkm_sync_keys::history_guard::DeviceHistory;
 pub use pkm_sync_keys::signing::DeviceSigningKey;
 pub use service::{SyncService, SyncStatus};
 pub use wrapping::WrappingKey;

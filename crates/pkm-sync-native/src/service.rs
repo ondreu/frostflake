@@ -19,6 +19,7 @@ use futures_executor::block_on;
 use pkm_sync::engine::{Engine, Report, StateStore, SyncError};
 use pkm_sync::{KeyEpoch, KeyRing};
 use pkm_sync_keys::due::{self, DueRotations};
+use pkm_sync_keys::history_guard::DeviceHistory;
 use pkm_vault_fs::Vault;
 use serde::Serialize;
 
@@ -729,7 +730,21 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             .rounds_gate
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let result = block_on(engine.sync());
+        let result = match &trust {
+            Some(trust) => {
+                let guard = DeviceHistory::new(trust, Some(&signing));
+                block_on(engine.sync_with(&guard))
+            }
+            None => block_on(engine.sync()),
+        };
+        if let Some(trust) = &trust
+            && let Ok(Some(now)) = block_on(store.load())
+            && let Some(pin) = now.history_checkpoint
+        {
+            let mut next = trust.clone();
+            next.checkpoint = Some(pin);
+            let _ = store.save_trust(&next);
+        }
         drop(_round);
         let state = block_on(store.load()).ok().flatten();
         last_round = Some(Instant::now());
