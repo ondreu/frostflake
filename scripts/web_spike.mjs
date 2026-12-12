@@ -3849,6 +3849,10 @@ async function graphWorkspace(kind, url) {
     assert.equal(await map.locator(".graph-edges line").count(), 1);
     await graph.getByRole("checkbox", { name: "Show similar notes" }).uncheck();
     assert.equal(await map.locator(".graph-similar line").count(), 0);
+    await map.getByRole("button", { name: "Open Ice", exact: true }).click();
+    const beside = page.getByRole("region", { name: "Open beside" });
+    await beside.getByRole("heading", { name: "Ice" }).waitFor();
+    await beside.getByRole("button", { name: "Close second editor", exact: true }).click();
     await graph.getByText("Graph relationships", { exact: true }).press("Enter");
     await graph.locator(".graph-relationships").getByRole("button", { name: "Ice", exact: true }).press("Enter");
     await page.getByRole("region", { name: "Open beside" }).getByRole("heading", { name: "Ice" }).waitFor();

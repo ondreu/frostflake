@@ -210,6 +210,8 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
             const isCurrent = node.id === current;
             const dim = hover !== null && hover !== index && !neighbours.has(index);
             const label = !many || isCurrent || hover === index || neighbours.has(index) || node.degree >= 4;
+            const nodeRadius = radius(node.degree);
+            const hitRadius = Math.max(19, nodeRadius);
             const classes = ["graph-node", node.ghost ? "ghost" : "", isCurrent ? "current" : "", dim ? "dim" : ""]
               .filter(Boolean).join(" ");
             return (
@@ -225,8 +227,10 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
                   if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpen(node.id); }
                 }}>
                 <title>{node.ghost ? `${node.name} (not created yet)` : node.id}</title>
-                <circle r={radius(node.degree)} />
-                {label && <text y={radius(node.degree) + 18} textAnchor="middle">{node.name}</text>}
+                {!node.ghost && <rect x={-hitRadius} y={-hitRadius} width={2 * hitRadius}
+                  height={hitRadius + (label ? nodeRadius + 23 : hitRadius)} fill="transparent" aria-hidden="true" />}
+                <circle r={nodeRadius} />
+                {label && <text y={nodeRadius + 18} textAnchor="middle">{node.name}</text>}
               </g>
             );
           })}
