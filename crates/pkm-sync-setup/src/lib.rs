@@ -1384,6 +1384,7 @@ mod tests {
             "Desk",
             [7; 32],
             None,
+            dummy_genesis(),
         )
         .unwrap();
         let request = state.build_request().unwrap();
@@ -1630,6 +1631,7 @@ mod tests {
             bootstrap: Some(r#"{"theme":"dark"}"#.into()),
             chain_add: None,
             root_signing_public: None,
+            trust: None,
         };
         add.approve_with(true, options).unwrap();
         let request = add.build_request().unwrap();

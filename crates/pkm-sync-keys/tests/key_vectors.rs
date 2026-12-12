@@ -198,7 +198,6 @@ fn epoch_numbers_increase_along_a_canonical_chain() {
         ],
         owner_signing_public: None,
         recovery_public: None,
-        owner_signing_public: None,
         rotation_due: false,
     };
     let pin = trust(&device.public_hex());
@@ -226,7 +225,6 @@ fn epoch_numbers_increase_along_a_canonical_chain() {
         ],
         owner_signing_public: None,
         recovery_public: None,
-        owner_signing_public: None,
         rotation_due: false,
     };
     let ring = keyring_from_epochs(
