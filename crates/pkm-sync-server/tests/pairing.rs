@@ -114,13 +114,25 @@ fn json(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes).unwrap()
 }
 
+fn genesis_op() -> Value {
+    let owner = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x21; 32]);
+    let member_signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+    serde_json::to_value(owner.sign_create(
+        &owner.public_hex(),
+        pkm_sync::DeviceId::from_bytes([0xD1; 16]),
+        &member_signer.public_hex(),
+        &"aa".repeat(32),
+    ))
+    .unwrap()
+}
+
 fn setup(h: &Harness) -> (String, String, String) {
     let (status, body) = call(
         &agent(),
         "POST",
         &format!("{}/v1/setup", h.base),
         None,
-        Some(json!({"setup_code": h.setup_code, "device_name": "Member"})),
+        Some(json!({"setup_code": h.setup_code, "device_name": "Member", "chain": genesis_op()})),
     );
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let value = json(&body);
@@ -694,7 +706,7 @@ async fn setup_code_is_single_use_and_leaves_no_code_or_key() {
         "POST",
         &format!("{}/v1/setup", h.base),
         None,
-        Some(json!({"setup_code": code, "device_name": "Again"})),
+        Some(json!({"setup_code": code, "device_name": "Again", "chain": genesis_op()})),
     );
     assert_eq!(status, 404);
     let (browser_token, _) = pair(&h, &vault, &token);
@@ -727,7 +739,7 @@ async fn slot_creation_and_setup_are_rate_limited() {
         "POST",
         &format!("{}/v1/setup", h.base),
         None,
-        Some(json!({"setup_code": h.setup_code, "device_name": "Again"})),
+        Some(json!({"setup_code": h.setup_code, "device_name": "Again", "chain": genesis_op()})),
     );
     assert_eq!(status, 429);
     let first = call(
@@ -878,7 +890,7 @@ fn attempt_setup(h: &Harness, forwarded: &str) -> u16 {
     post_with_headers(
         &format!("{}/v1/setup", h.base),
         &[("X-Forwarded-For", forwarded)],
-        json!({"setup_code": "wrong", "device_name": "Member"}),
+        json!({"setup_code": "wrong", "device_name": "Member", "chain": genesis_op()}),
     )
     .0
 }
