@@ -568,6 +568,18 @@ impl Replica {
         out
     }
 
+    /// Whether these bytes may be used to resolve a held entry: the entry
+    /// must verify (the author's signature over its hash) before its
+    /// content is trusted to fill a dropped cell. CMR-01: the held-position
+    /// early path in [`Replica::receive`]/[`Replica::receive_snapshot`]
+    /// previously resolved from replayed bytes with no signature check,
+    /// relying solely on the position-hash equality. Verifying here makes
+    /// the signature check apply on every path that consumes peer bytes,
+    /// not only on first placement.
+    fn verifies_before_resolve(entry: &Entry) -> bool {
+        entry.verify()
+    }
+
     /// Adopts snapshot entries: entries at or after our floor (or with
     /// unknown positions) merge normally; entries below the floor only
     /// fill dropped content cells and are otherwise ignored. Idempotent
@@ -579,8 +591,10 @@ impl Replica {
             let floor = self.floor.get(&entry.author).copied().unwrap_or(0);
             let held_len = self.logs.get(&entry.author).map_or(0, |log| log.len()) as u64;
             if entry.seq < floor && entry.seq < held_len {
-                // Already held below our floor: only resolve content.
-                if let Some(version) = self.versions.get(&id)
+                // Already held below our floor: only resolve content, and
+                // only from an entry that verifies (CMR-01).
+                if Self::verifies_before_resolve(entry)
+                    && let Some(version) = self.versions.get(&id)
                     && let Some(bytes) = entry.version.content.get()
                 {
                     version.content.resolve(bytes);
@@ -591,7 +605,9 @@ impl Replica {
             let log = self.logs.entry(entry.author.clone()).or_default();
             let position = entry.seq as usize;
             if position < log.len() {
-                if log[position].1 != entry.hash() {
+                if log[position].1 != entry.hash()
+                    || !Self::verifies_before_resolve(entry)
+                {
                     return Err(SyncError::Fork {
                         author: entry.author.clone(),
                         seq: entry.seq,
@@ -691,7 +707,9 @@ impl Replica {
             let log = self.logs.entry(entry.author.clone()).or_default();
             let position = entry.seq as usize;
             if position < log.len() {
-                if log[position].1 != entry.hash() {
+                if log[position].1 != entry.hash()
+                    || !Self::verifies_before_resolve(entry)
+                {
                     return Err(SyncError::Fork {
                         author: entry.author.clone(),
                         seq: entry.seq,
@@ -2587,10 +2605,36 @@ mod cmr_tests {
         // the zero-digest id — so the forged entry must present that
         // version to pass the position check, and only verifying its
         // signature (over the forged entry hash) can refuse it.
+        //
+        // Wire model: a peer's entry arrives through `store::Reader::entry`,
+        // which builds `Version::new(path, parents, Some(bytes))` — the
+        // loaded cell computes its digest from the bytes, so `Version::id`
+        // hashes SHA-256(forged bytes). That id cannot equal the held
+        // digest-less (zero-digest) id unless the forged bytes hash to the
+        // zero digest. The in-memory `ContentCell` below models exactly
+        // what the early-continue path consumes (`entry.version.content.get()`
+        // bytes + `entry.hash()` position check): a cell whose recorded
+        // digest is the held zero-digest (so `id()`/hash match the held
+        // position) but whose bytes are the attacker's. Before the fix,
+        // `receive` resolves the held cell from those bytes with no
+        // signature check; after the fix it verifies the entry first.
+        let held = replica.versions[&id].clone();
         let mut forged = honest.clone();
-        forged.version = replica.versions[&id].clone();
-        forged.version.content = ContentCell::loaded(Some(b"forged bytes".to_vec()));
+        forged.version = held.clone();
+        forged.version.content = ContentCell {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(Some(std::sync::Arc::from(
+                b"forged bytes".to_vec().into_boxed_slice(),
+            )))),
+            present: held.content.present,
+            digest: held.content.digest,
+        };
         forged.signature = [9u8; 64];
+        assert_eq!(
+            forged.hash(),
+            replica.logs[&forged.author][0].1,
+            "the forged replay must match the held position hash to reach \
+             the resolve path (digest-based version id)"
+        );
         let result = replica.receive(&[forged]);
         assert_ne!(
             replica.version_content(&id).map(|b| b.to_vec()),

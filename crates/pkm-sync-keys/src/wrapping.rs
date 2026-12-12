@@ -151,12 +151,22 @@ impl WrappingKey {
         let ephemeral_bytes: [u8; 32] = bytes[..32]
             .try_into()
             .map_err(|_| "invalid wrap".to_string())?;
-        let nonce: [u8; 24] = bytes[32..56]
-            .try_into()
-            .map_err(|_| "invalid wrap".to_string())?;
+        // CMR-02: refuse a low-order ephemeral point before the KDF. With
+        // such a point the shared secret is the all-zero value for every
+        // recipient secret, so the sealing key would depend only on
+        // attacker-known values (the ephemeral point and the recipient's
+        // public key are both public) and anyone could forge a wrap that
+        // opens under this device's key. x25519-dalek's `diffie_hellman`
+        // does not reject low-order points, so check the result here.
         let ephemeral = PublicKey::from(ephemeral_bytes);
         let secret = StaticSecret::from(self.secret);
         let shared = secret.diffie_hellman(&ephemeral);
+        if shared.as_bytes() == &[0u8; 32] {
+            return Err("invalid wrap".into());
+        }
+        let nonce: [u8; 24] = bytes[32..56]
+            .try_into()
+            .map_err(|_| "invalid wrap".to_string())?;
         let own_public = PublicKey::from(&secret);
         let key = derive_key(
             shared.as_bytes(),
