@@ -187,8 +187,12 @@ Internet path: the same session messages over one iroh QUIC stream. The binding 
 
 ### 4.9 Device-signed key chain (server path, issue 1)
 
-Status: design written before implementation (branch `iris/crypto-keychain`); §7 item 1
-moves to FIXED only with the implementation and its malicious-server tests.
+Status: implemented on `iris/crypto-keychain` with malicious-server tests
+(`crates/pkm-sync-keys/tests/keychain_attacks.rs`); §7 item 1 is FIXED subject to
+the residual limits listed there. No backward compatibility was kept (AGENTS.md:
+no migrations until real use starts): unsigned epochs, unsigned wrapping
+registrations, chain-less vaults and unchained pairing entry points are deleted,
+and every vault has a chain from setup on.
 
 **Problem (issue 1).** Epoch wraps are anonymous ephemeral-static boxes (`wrapping.rs:63-100`),
 device wrapping public keys are fetched from the server (`rotation.rs` `wraps()`), and the
@@ -324,7 +328,7 @@ rotate until it is claimed properly.
   - It cannot learn the pairing code from a transcript (SPAKE2).
   - It can refuse service, withhold, replay old versions, and see metadata (`docs/self-hosting.md:7-10`).
   - It can test one code guess per pairing it can intercept.
-  - **Epoch and key substitution (see 6 and 7):** wraps are anonymous (no sender authentication) and the wrap-key list comes from the server. The design does not claim to defend against this. The code has no check against it that I found.
+  - **Epoch and key substitution (see 6 and 7):** fixed by the device-signed key chain (4.9). The member set is pinned at claim/pairing/restore, not adopted from the server; wrapping registrations and epoch publications carry member signatures clients verify; unsigned, wrongly signed, or non-member-signed epochs and wrapping keys are refused with typed errors. The server can still withhold service, truncate history for new devices, and replay old versions within a consistent snapshot (issue 18 stays open).
 - **Network attacker, internet (server path).**
   - Depends on the reverse proxy TLS. Clients accept `http://` URLs, and an address with no scheme defaults to `http://` (`pkm-sync-setup/src/lib.rs:377-395`, `pkm-sync-native/src/setup.rs:186-194`).
   - Over plain HTTP the bearer token is exposed, but not content, keys or the pairing code (those travel only as AEAD or SPAKE2 messages).
@@ -374,7 +378,7 @@ rotate until it is claimed properly.
 8. **Downgrade and replay protection.**
    - Mesh: the merge algorithm is a version number checked at `Hello` and a mismatch is refused (`session.rs:96-105`). Noise pattern and session version are fixed (no negotiation). Replay of old session messages is prevented by the fresh challenges and binding.
    - Server: sealed objects are bound to epoch and version. There is no per-device signature or hash chain on the server's history. The server can serve old valid versions, serve a shorter history (the `rewound` flag is set by the server and the client rebuilds from heads, `engine.rs:455-465`) or omit versions. Observation, unverified: the server can roll a vault back to a consistent older state without a client-detectable error.
-   - Epoch list: the client trusts the order and content of `GET /epochs` (see 7, item 1).
+   - Epoch list: the client no longer trusts `GET /epochs` content (4.9): every publication is verified against the pinned member set (signature, wraps digest, membership), the walk follows signed parent links, and a persisted device refuses a served list whose head rolled back below its pinned head. A fresh/reset device still cannot distinguish a legitimate restore from a rollback (issue 18).
    - The mesh `merge` field is fixed at 5 and there is no cryptographic version negotiation.
 9. **Forward secrecy and post-compromise.**
    - Noise NN gives forward secrecy for LAN transport (ephemeral-ephemeral DH). The iroh path uses TLS 1.3 (not examined further).
@@ -428,10 +432,11 @@ Small fixes landed on this branch: (d) HTTP loopback gate in `pkm-sync-setup`, `
 
 All entries are observation, unverified unless stated.
 
-1. **Epoch and wrap key substitution by the server. [Break-it (a): confirmed by construction, proposal only, high.]**
+1. **Epoch and wrap key substitution by the server. [Break-it (a): FIXED on `iris/crypto-keychain` (see 4.9).]**
    `wrap_for` is an anonymous ephemeral-static box with no sender authentication (`wrapping.rs:63-100`). Device wrapping public keys come from the server (`rotation.rs` `wraps()`, `store.rs:528` `wrapping_keys`). The client picks the current epoch from the server-ordered list (`wrapping.rs` `keyring_from_epochs`). `publish_epoch_inner` (`store.rs:1000`) checks only that wraps cover the server's own active-device set, that `parent` is canonical, and size/uniqueness — not who created them.
    A malicious server could register its own wrapping key for a fake device (rotation would then wrap the new epoch key to it), or publish a fresh epoch wrapping a key it chose to every real public key it knows. Every honest client accepts both: there is no signature, fingerprint, or pinned-key check to fail.
-   Proposed fix (not implemented): sign each epoch publication (epoch id, parent, canonical wrap-list digest) with the publishing device key; pin the device-key set at pairing; accept a new canonical epoch only with a valid member signature, and require a device's own signature for `register_wrapping` changes.
+   **Fix as implemented:** every server-path device has a long-term Ed25519 signing key; the vault owner key derives from the recovery kit. Membership is a signed op log (Create/Add/Remove) pinned at claim, SPAKE2 pairing (root public sealed in the envelope), or kit restore, and only evolves by verified member/root ops. `register_wrapping` carries the device's own signature; epoch publications are signed over (epoch, parent, canonical wraps digest, publisher) and `GET /epochs` serves the full published wrap list so clients recompute the digest. Clients refuse unsigned (`unsigned_epoch`, `unsigned_wrapping_key`), wrongly signed (`bad_epoch_signature`, `bad_wrapping_signature`, `bad_chain_signature`), non-member-signed (`epoch_signer_not_member`, `chain_unknown_signer`), digest-mismatched (`wraps_digest_mismatch`), non-genesis (`chain_genesis_mismatch`), truncated-chain (`chain_rollback`) and rolled-back (`epoch_rollback`) material with typed `SyncError::Untrusted(code)` errors. Tests: `keychain_attacks.rs` drives a malicious server through all five attacks (fake wrapping key for a fake device, server-chosen epoch key, replayed epoch, dropped signature, removed-device signing) plus honest setup/pair/rotate/remove/restore flows. No compatibility paths remain: unsigned epochs/registrations, chain-less vaults, unchained pairing entry points and the server CLI `create-vault`/`add-device` commands are deleted.
+   Residual limits (honest): (i) a fresh or reset device cannot distinguish a legitimate restore from a server rollback — persisted devices detect chain truncation and epoch-head rollback, new devices cannot; (ii) the server can still withhold service, truncate history presented to new devices, and replay old versions within a consistent snapshot — issue 18 (signed monotonic vault checkpoint) stays open; (iii) trust bootstrap rests on the SPAKE2 code/member approval at pairing and on the recovery kit at restore — a member device that is itself compromised can sign Adds; (iv) web sessions verify epochs for their lease but are not members and cannot publish or take part in membership; (v) a removed device keeps every epoch key it ever held — rotation away stops future reads, it does not unread history.
 2. **Mesh bug B3 (`docs/bugs/2026-12-11-sync.md:127-170`), sequential mutual removal cascade. [Break-it (b): FIXED on `iris/mesh-b3`.]**
    Reported by Iris and not fixed. After alpha removes gamma, gamma (which has not received the removal) runs `pkm-mesh remove --device <alpha>`. The CLI calls `Device::remove_stolen` (`pkm-mesh-native/src/bin/pkm-mesh.rs:209-215`).
    `remove_stolen` removes the target and every device `admitted_by(target)` computed from the caller's local roster (`lib.rs:1039-1046,1062-1075`). Nothing excludes the caller from that list.
