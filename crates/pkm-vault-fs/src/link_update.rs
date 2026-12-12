@@ -32,7 +32,7 @@ pub use pkm_retrieval::link_update::{
 /// can show, so it is skipped without a problem, as a note that is not
 /// UTF-8 has no links.
 pub(crate) fn plan_canvas_updates(
-    canvases: &[(String, String)],
+    canvases: &[(&str, &str)],
     paths: &[String],
     from: &str,
     to: &str,
@@ -47,7 +47,7 @@ pub(crate) fn plan_canvas_updates(
     let before = CardResolver::new(paths.iter().cloned());
     let after = CardResolver::new(paths.iter().map(|path| moved(path)));
     let mut plan = LinkPlan::default();
-    for (path, source) in canvases {
+    for &(path, source) in canvases {
         let Ok(references) = canvas::file_references(source) else {
             continue;
         };
@@ -127,7 +127,10 @@ impl Vault {
     /// that names the moved file by path keeps naming its old path.
     pub fn plan_move_links(&self, from: &str, to: &str) -> Result<LinkPlan, VaultError> {
         // Notes and canvases read through the stamp-keyed parse cache
-        // (`cached_note`), exactly like backlinks/tasks/Bases: an
+        // (`cached_note_links`), which on a cache miss fills only the link
+        // fields the planner reads (the tags/properties/tasks/headings
+        // derivations stay lazy for a later scan), exactly like
+        // backlinks/tasks/Bases read through the same cache: an
         // unchanged file serves its cached source, an externally edited
         // file has a new stamp and is re-read, and a file changed while
         // being read is stored under `Stamp::NEVER` and never served
@@ -162,7 +165,9 @@ impl Vault {
                     .map(str::to_ascii_lowercase);
                 match extension.as_deref() {
                     Some("md") => {
-                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
+                        if let Some(parsed) =
+                            self.cached_note_links(directory, name.as_ref(), path)?
+                        {
                             notes.push((
                                 path.to_owned(),
                                 parsed.source.clone(),
@@ -173,7 +178,9 @@ impl Vault {
                     }
                     Some("canvas") => {
                         files.push(path.to_owned());
-                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
+                        if let Some(parsed) =
+                            self.cached_note_links(directory, name.as_ref(), path)?
+                        {
                             canvases.push((path.to_owned(), parsed.source.clone()));
                             visited.push(path.to_owned());
                         }
@@ -187,17 +194,21 @@ impl Vault {
             },
         )?;
         self.evict_note_cache(&visited)?;
-        let notes_owned: Vec<(String, String, Vec<pkm_retrieval::metadata::Link>)> = notes
+        // The planner borrows the cached sources and link slices directly:
+        // cloning every note's source and links into owned copies here
+        // cost ~300 ms of the cold preview on the 10,000-note vault on top
+        // of the read itself. Same plan, byte for byte, as the owned form.
+        let borrowed: Vec<(&str, &str, &[pkm_retrieval::metadata::Link])> = notes
             .iter()
-            .map(|(path, source, links)| (path.clone(), source.to_string(), links.to_vec()))
+            .map(|(path, source, links)| (path.as_str(), source.as_ref(), links.as_ref()))
             .collect();
-        let canvases_owned: Vec<(String, String)> = canvases
+        let canvases_borrowed: Vec<(&str, &str)> = canvases
             .iter()
-            .map(|(path, source)| (path.clone(), source.to_string()))
+            .map(|(path, source)| (path.as_str(), source.as_ref()))
             .collect();
         let mut plan =
-            pkm_retrieval::link_update::plan_link_updates_cached(&notes_owned, &files, from, to);
-        let cards = plan_canvas_updates(&canvases_owned, &paths, from, to);
+            pkm_retrieval::link_update::plan_link_updates_borrowed(&borrowed, &files, from, to);
+        let cards = plan_canvas_updates(&canvases_borrowed, &paths, from, to);
         plan.edits.extend(cards.edits);
         plan.problems.extend(cards.problems);
         if let Some((_, source, _)) = notes.iter().find(|(path, _, _)| path == from) {

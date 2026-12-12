@@ -230,8 +230,36 @@ pub fn plan_link_updates_cached(
     plan_link_updates_with_links(notes, files, from, to)
 }
 
+/// Like [`plan_link_updates_cached`], but borrows each note's path, source,
+/// and extracted movable links instead of taking owned copies, so a caller
+/// holding cached parsed notes (the stamp-keyed parse cache on the desktop
+/// host) plans without cloning every source into an owned `String` first.
+/// The plan is identical, byte for byte, to [`plan_link_updates_cached`]
+/// over the same notes.
+pub fn plan_link_updates_borrowed(
+    notes: &[(&str, &str, &[Link])],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    plan_link_updates_with_links_borrowed(notes, files, from, to)
+}
+
 fn plan_link_updates_with_links(
     notes: &[(String, String, Vec<Link>)],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    let borrowed: Vec<(&str, &str, &[Link])> = notes
+        .iter()
+        .map(|(path, source, links)| (path.as_str(), source.as_str(), links.as_slice()))
+        .collect();
+    plan_link_updates_with_links_borrowed(&borrowed, files, from, to)
+}
+
+fn plan_link_updates_with_links_borrowed(
+    notes: &[(&str, &str, &[Link])],
     files: &[String],
     from: &str,
     to: &str,
@@ -243,11 +271,16 @@ fn plan_link_updates_with_links(
             path.to_owned()
         }
     };
-    let paths = || notes.iter().map(|(path, _, _)| path).chain(files.iter());
-    let before = LinkResolver::new(paths().cloned());
-    let after = LinkResolver::new(paths().map(|path| moved(path)));
+    let paths = || {
+        notes
+            .iter()
+            .map(|(path, _, _)| *path)
+            .chain(files.iter().map(String::as_str))
+    };
+    let before = LinkResolver::new(paths().map(str::to_owned));
+    let after = LinkResolver::new(paths().map(moved));
     let mut plan = LinkPlan::default();
-    for (path, source, links) in notes {
+    for &(path, source, links) in notes {
         let new_path = moved(path);
         for link in links {
             let old_target = before.resolve(path, link);

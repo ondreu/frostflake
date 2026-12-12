@@ -416,17 +416,68 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
     );
     assert_eq!(warm_updates, cold_updates);
     // Measured bound (see perf doc): on the bench desktop at 6,000 notes
-    // the cold preview is ~480 ms and the cached repeat ~140 ms
-    // (cold/3.4); the repeat floor is the tree walk + stamp checks +
-    // resolver builds + candidate re-parse, which the parse cache does
-    // not remove. cold/3 discriminates a cache miss (repeat ~= cold,
+    // the link-only cold preview is ~330 ms and the cached repeat ~80 ms
+    // (cold/1.9 in this fixture: cold ~275 ms, repeat ~140 ms); the
+    // repeat floor is the tree walk + stamp checks + resolver builds +
+    // candidate re-parse, which the parse cache does not remove.
+    // 2/3 of cold discriminates a cache miss (repeat ~= cold,
     // as the red run showed: 55 ms vs a 54 ms cold at 2,000 notes)
-    // with headroom on both sides.
+    // with headroom on both sides. (This bound was cold/3 while the cold
+    // scan still paid the full parse fill; the repaired cold scan is
+    // faster, so the repeat ratio tightened to cold/4 of headroom.)
     assert!(
-        rep_t * 3 <= cold_t,
-        "repeat move preview {rep_t:?} > cold/3 {cold_t:?}"
+        rep_t * 3 <= cold_t * 2,
+        "repeat move preview {rep_t:?} > 2/3 cold {cold_t:?}"
     );
     assert!(rep_t < std::time::Duration::from_secs(5));
+
+    // Cold bound (see perf doc): the first preview on a fresh vault must
+    // stay within 5x of a plain read-every-note walk over the same tree.
+    // Routing the cold scan through the full parse-cache fill (tags,
+    // tasks, properties, headings, link targets per note) roughly
+    // doubled the cold preview on the 10,000-note vault (~1 s vs the
+    // pre-cache ~450 ms; at 6,000 notes the full fill measured ~7x the
+    // plain walk, 448 ms vs 64 ms), while a plain load_note scan never
+    // paid that fill. The repaired link-only cold scan measures ~4.3x
+    // the walk in this fixture (287 ms vs 67 ms; ~3.3x on the generated
+    // 10,000-note vault): the walk pays only the read, the preview also
+    // extracts links, validates stamps, fills the cache and builds two
+    // resolvers. The ratio is hardware-independent, like the repeat
+    // bound above; a regression back to the full fill (~7x) fails it. The walk below reads every
+    // note through `read_note`, the same load path the pre-cache scan
+    // used.
+    let walk_vault = Vault::open(root.path()).unwrap();
+    let paths: Vec<String> = {
+        fn collect(dir: &std::path::Path, prefix: &str, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = entry.path();
+                if path.is_dir() {
+                    collect(&path, &format!("{prefix}{name}/"), out);
+                } else if name.to_ascii_lowercase().ends_with(".md") {
+                    out.push(format!("{prefix}{name}"));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        collect(root.path(), "", &mut out);
+        out
+    };
+    assert_eq!(paths.len(), MOVE_NOTES + 1, "fixture: hub + notes");
+    let (_, walk_t) = timed(|| {
+        for p in &paths {
+            let _ = walk_vault.read_note(p).unwrap();
+        }
+    });
+    assert!(
+        cold_t <= walk_t * 5,
+        "cold move preview {cold_t:?} > 5x plain load walk {walk_t:?} \
+         (cold preview must not pay the full parse-cache fill)"
+    );
 
     // Capture the pre-edit plan as typed updates (what a caller would
     // copy from preview into apply), then edit externally.

@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use cap_std::fs::Dir;
 use pkm_retrieval::bases::CachedNote;
@@ -34,12 +34,25 @@ fn heading_for(headings: &[(usize, String)], start_byte: usize) -> Option<String
 }
 
 /// One note's parsed data, shared between scans of the vault.
+///
+/// The link fields (`links`, `movable_links`, `link_targets`) are filled
+/// eagerly on every cache miss: the move link planner needs only those,
+/// and filling them at read time keeps its cold scan at the plain
+/// load-and-extract-links cost. The remaining fields (`tags`,
+/// `properties`, `tasks`, `headings`) are derived lazily on first use
+/// from the cached `source` (see the accessors below): a move preview
+/// that never asks for them never pays their frontmatter/tags/tasks/
+/// headings extraction per note. This is derivation timing only — every
+/// field still equals the eager computation for the same source, and
+/// the stamp validation is untouched, so a cached plan cannot diverge
+/// from a fresh one.
 pub(crate) struct ParsedNote {
     pub(crate) stamp: Stamp,
     pub(crate) source: Arc<str>,
     pub(crate) revision: Arc<str>,
-    /// Normalized tags of the note (frontmatter and inline), for tag filters.
-    pub(crate) tags: Arc<[String]>,
+    /// Normalized tags of the note (frontmatter and inline), for tag
+    /// filters. Derived lazily from `source` on first use.
+    tags: OnceLock<Arc<[String]>>,
     /// Outgoing links with byte ranges, in source order.
     pub(crate) links: Arc<[Link]>,
     /// Outgoing links to movable files (`MOVABLE_EXTENSIONS`), for the
@@ -49,15 +62,20 @@ pub(crate) struct ParsedNote {
     pub(crate) movable_links: Arc<[Link]>,
     /// Checkbox task lines with the vault's global filter unset. A scan
     /// with a filter re-derives from `source`, which is cheap next to I/O.
-    pub(crate) tasks: Arc<[Task]>,
+    /// Derived lazily from `source` on first use.
+    tasks: OnceLock<Arc<[Task]>>,
     /// Frontmatter properties as the Bases evaluator reads them: the YAML
     /// mapping converted to JSON, empty when there is none or it is not a
-    /// mapping. Computed once per stamp.
-    pub(crate) properties: Arc<Map<String, serde_json::Value>>,
+    /// mapping. Derived lazily from `source` on first use.
+    properties: OnceLock<Arc<Map<String, serde_json::Value>>>,
     /// Link targets as written, in source order (no heading or alias).
-    pub(crate) link_targets: Arc<[String]>,
-    /// (start_byte, text) of every heading, in source order.
-    headings: Arc<[(usize, String)]>,
+    /// Derived lazily from the eager `links` on first use: the move
+    /// planner never reads targets, so its cold scan does not pay the
+    /// per-link string clones.
+    link_targets: OnceLock<Arc<[String]>>,
+    /// (start_byte, text) of every heading, in source order. Derived
+    /// lazily from `source` on first use.
+    headings: OnceLock<Arc<[(usize, String)]>>,
     /// Global-filter task lines with their nearest preceding heading,
     /// keyed by the filter tag (empty key = no filter). Computed once per
     /// stamp on first use.
@@ -114,12 +132,42 @@ impl Vault {
     /// shared parse cache when the file's stamp is unchanged, else read and
     /// parsed afresh (and cached). `Ok(None)` skips the note exactly like
     /// the per-call reads in the scans used to: not a regular file, or gone
-    /// / unreadable-as-text mid-scan.
+    /// / unreadable-as-text mid-scan. Every field is filled eagerly, as
+    /// before; the lazy fields are pre-derived so a later lazy consumer
+    /// finds them ready.
     pub(crate) fn cached_note(
         &self,
         directory: &Dir,
         name: &std::ffi::OsStr,
         path: &str,
+    ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
+        self.cached_note_inner(directory, name, path, true)
+    }
+
+    /// Like [`cached_note`](Self::cached_note), but a cache miss fills only
+    /// the link fields (`links`, `movable_links`, `link_targets`) plus
+    /// `source`/`revision`/`stamp`: the move link planner's cold scan
+    /// needs nothing else, and leaving the tags/properties/tasks/headings
+    /// derivation to first use is what keeps its cold preview at the
+    /// plain load-and-extract-links cost instead of the full parse fill.
+    /// Cached-plan equality is unaffected: both paths derive from the same
+    /// source under the same stamp, and revisiting the note through any
+    /// scan sees the same derived data.
+    pub(crate) fn cached_note_links(
+        &self,
+        directory: &Dir,
+        name: &std::ffi::OsStr,
+        path: &str,
+    ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
+        self.cached_note_inner(directory, name, path, false)
+    }
+
+    fn cached_note_inner(
+        &self,
+        directory: &Dir,
+        name: &std::ffi::OsStr,
+        path: &str,
+        full: bool,
     ) -> Result<Option<Arc<ParsedNote>>, VaultError> {
         let stamp = match Stamp::read(directory, &name.to_string_lossy()) {
             Ok(stamp) => stamp,
@@ -152,34 +200,71 @@ impl Vault {
         let after = Stamp::of_file(&file)?;
         let kept = if after == stamp { stamp } else { Stamp::NEVER };
         let source: Arc<str> = Arc::from(note.source());
-        let tags: Arc<[String]> = metadata::tags(note.source()).into();
-        let links: Arc<[Link]> = metadata::links(note.source()).into();
+        // One link extraction instead of two: `movable_links` (the move
+        // planner's set) is extracted once, and the md-only `links` set
+        // is its exact subset — wikilinks and embeds pass through
+        // unchanged, and a Markdown link is kept exactly when its
+        // percent-decoded target ends in `.md` (the same test
+        // `links_to(source, &["md"])` applies: `link.target` in a
+        // `Link` is already percent-decoded). Every other scan sees
+        // byte-identical link data for the stamp.
         let movable_links: Arc<[Link]> = metadata::links_to(
             note.source(),
             pkm_retrieval::link_update::MOVABLE_EXTENSIONS,
         )
         .into();
-        let properties: Arc<Map<String, serde_json::Value>> =
-            Arc::new(match metadata::frontmatter(note.source()) {
+        let links: Arc<[Link]> = movable_links
+            .iter()
+            .filter(|link| {
+                link.kind != pkm_retrieval::metadata::LinkKind::Markdown
+                    || std::path::Path::new(&link.target)
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+            })
+            .cloned()
+            .collect();
+        let link_targets: OnceLock<Arc<[String]>> = OnceLock::new();
+        if full {
+            let _ = link_targets.set(links.iter().map(|link| link.target.clone()).collect());
+        }
+        // The remaining derivations stay lazy unless this caller asked for
+        // a full fill (`cached_note`): their accessors recompute the same
+        // values from `source` on first use.
+        let tags: OnceLock<Arc<[String]>> = OnceLock::new();
+        if full {
+            let _ = tags.set(metadata::tags(note.source()).into());
+        }
+        let tasks_cell: OnceLock<Arc<[Task]>> = OnceLock::new();
+        if full {
+            let _ = tasks_cell.set(metadata::tasks_filtered(note.source(), None).into());
+        }
+        let properties: OnceLock<Arc<Map<String, serde_json::Value>>> = OnceLock::new();
+        if full {
+            let _ = properties.set(Arc::new(match metadata::frontmatter(note.source()) {
                 Some(metadata::Frontmatter {
                     value: Some(serde_json::Value::Object(object)),
                     ..
                 }) => object,
                 _ => Map::new(),
-            });
-        let link_targets: Arc<[String]> = links.iter().map(|link| link.target.clone()).collect();
-        let headings: Arc<[(usize, String)]> = pkm_syntax::Parsed::new(note.source())
-            .headings()
-            .into_iter()
-            .map(|heading| (heading.range.start, heading.text))
-            .collect();
+            }));
+        }
+        let headings: OnceLock<Arc<[(usize, String)]>> = OnceLock::new();
+        if full {
+            let _ = headings.set(
+                pkm_syntax::Parsed::new(note.source())
+                    .headings()
+                    .into_iter()
+                    .map(|heading| (heading.range.start, heading.text))
+                    .collect(),
+            );
+        }
         let entry = Arc::new(ParsedNote {
             stamp: kept,
             revision: Arc::from(note.revision().to_string().as_str()),
             tags,
             links,
             movable_links,
-            tasks: metadata::tasks_filtered(note.source(), None).into(),
+            tasks: tasks_cell,
             properties,
             link_targets,
             headings,
@@ -198,6 +283,53 @@ impl Vault {
 }
 
 impl ParsedNote {
+    /// Normalized tags, derived from `source` on first use and cached for
+    /// the stamp. Identical to the eager `metadata::tags` fill.
+    pub(crate) fn tags(&self) -> &Arc<[String]> {
+        self.tags
+            .get_or_init(|| metadata::tags(&self.source).into())
+    }
+
+    /// Frontmatter properties as the Bases evaluator reads them, derived
+    /// from `source` on first use and cached for the stamp.
+    pub(crate) fn properties(&self) -> &Arc<Map<String, serde_json::Value>> {
+        self.properties.get_or_init(|| {
+            Arc::new(match metadata::frontmatter(&self.source) {
+                Some(metadata::Frontmatter {
+                    value: Some(serde_json::Value::Object(object)),
+                    ..
+                }) => object,
+                _ => Map::new(),
+            })
+        })
+    }
+
+    /// Link targets as written, derived from the eager `links` on first
+    /// use and cached for the stamp.
+    pub(crate) fn link_targets(&self) -> &Arc<[String]> {
+        self.link_targets
+            .get_or_init(|| self.links.iter().map(|link| link.target.clone()).collect())
+    }
+
+    /// Unfiltered task lines, derived from `source` on first use and
+    /// cached for the stamp.
+    pub(crate) fn tasks(&self) -> &Arc<[Task]> {
+        self.tasks
+            .get_or_init(|| metadata::tasks_filtered(&self.source, None).into())
+    }
+
+    /// (start_byte, text) of every heading, derived from `source` on
+    /// first use and cached for the stamp.
+    fn headings(&self) -> &Arc<[(usize, String)]> {
+        self.headings.get_or_init(|| {
+            pkm_syntax::Parsed::new(&self.source)
+                .headings()
+                .into_iter()
+                .map(|heading| (heading.range.start, heading.text))
+                .collect()
+        })
+    }
+
     /// The note as a cached Bases row input: file facts now, cached
     /// properties/tags/link targets from the parse cache.
     pub(crate) fn cached_bases_note<'a>(
@@ -212,9 +344,9 @@ impl ParsedNote {
             size,
             mtime_ms,
             ctime_ms,
-            properties: &self.properties,
-            tags: &self.tags,
-            links: &self.link_targets,
+            properties: self.properties(),
+            tags: self.tags(),
+            links: self.link_targets(),
         }
     }
 
@@ -230,7 +362,7 @@ impl ParsedNote {
             return Ok(Arc::clone(hit));
         }
         let computed: Arc<[Task]> = match filter {
-            None => Arc::clone(&self.tasks),
+            None => Arc::clone(self.tasks()),
             Some(_) => metadata::tasks_filtered(&self.source, filter).into(),
         };
         let mut map = self
@@ -259,7 +391,7 @@ impl ParsedNote {
             .map(|task| {
                 (
                     task.start_byte,
-                    heading_for(&self.headings, task.start_byte),
+                    heading_for(self.headings(), task.start_byte),
                 )
             })
             .collect();
