@@ -185,10 +185,14 @@ async function typeAtEndOf(page, unitText, typed) {
 async function reloadWithoutEscape(page) {
   const path = "Data/Drafts reload.md";
   await putExternal(page, path, encode("Alpha line.\n\nBeta line.\n"));
+  traceErrors("c1a-setup", page);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
+  traceErrors("c1b-reload1", page);
   await openNote(page, path);
+  traceErrors("c1c-open", page);
   await typeAtEndOf(page, "Beta line.", " UNSAVED_MARKER_XYZ");
+  traceErrors("c1d-type", page);
   // No Escape, no blur: wait only for the draft write to land (the
   // persistent store is the point - a crash before it would lose the
   // keystrokes, exactly as any debounce does), then reload.
