@@ -1,11 +1,15 @@
 name: fuzz
 
-# Short libFuzzer runs over the untrusted parsers (fuzz/). Nightly
-# schedule plus manual dispatch only -- never on push or PR, so the
-# check gate stays fast. Each target runs at most 120 seconds.
+# Short libFuzzer runs over the untrusted parsers and write-path
+# planners (fuzz/). Nightly schedule plus manual dispatch only --
+# never on push or PR, so the check gate stays fast. Each target
+# runs at most 300 seconds. Actions are pinned by full SHA (the
+# supply-chain policy in check.yml pins by tracked ref; this file
+# goes one step further because it runs a fuzzer on untrusted
+# input).
 on:
   schedule:
-    - cron: '23 3 * * *'
+    - cron: '37 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -22,23 +26,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [sync_envelope, sync_responses, recovery_kit, mesh_frames, mesh_roster, noise_framing, patch_apply]
+        target: [sync_envelope, sync_responses, recovery_kit, mesh_frames, mesh_roster, noise_framing, patch_apply, markdown_roundtrip, frontmatter_edit, canvas_patch, move_planner, tasks_query, bases_formula, sync_wire]
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
         with:
           components: rustfmt
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2
         with:
           tool: cargo-fuzz@0.13.2
       - name: Seed corpus exists
         run: ls fuzz/corpus/${{ matrix.target }}/
-      - name: Fuzz ${{ matrix.target }} for 120 seconds
+      - name: Fuzz ${{ matrix.target }} for 300 seconds
         working-directory: fuzz
-        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=120 -timeout=25
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=300 -timeout=25
       - name: Upload crashes
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fuzz-crash-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}/
