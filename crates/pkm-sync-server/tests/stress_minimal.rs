@@ -87,9 +87,6 @@ impl Memory {
             .borrow_mut()
             .insert(path.into(), text.as_bytes().to_vec());
     }
-    fn put_bytes(&self, path: &str, bytes: Vec<u8>) {
-        self.files.borrow_mut().insert(path.into(), bytes);
-    }
     fn remove(&self, path: &str) {
         self.files.borrow_mut().remove(path);
     }
@@ -264,19 +261,6 @@ impl Device<'_> {
         };
         block_on(engine.list_note_versions(path)).unwrap()
     }
-    fn resolve(&self, path: &str, choice: pkm_sync::engine::ConflictChoice) -> bool {
-        let engine = Engine {
-            vault: self.transport.vault,
-            keys: self.key,
-            device: self.name.clone(),
-            now_ms: self.now_ms,
-            transport: &self.transport,
-            replica: &self.replica,
-            store: &self.state,
-            lazy: None,
-        };
-        block_on(engine.resolve_pending_conflict(path, choice)).unwrap()
-    }
 }
 
 struct World {
@@ -363,7 +347,7 @@ fn a_copied_file_does_not_resurrect_a_deleted_file() {
     // One file_id lives at B.md; A.md's history holds create+delete.
     // (Checked by file_versions length through either device.)
     let a_versions = alpha.versions("B.md");
-    assert!(a_versions.len() >= 1, "{a_versions:?}");
+    assert!(!a_versions.is_empty(), "{a_versions:?}");
 }
 
 /// SSS-02: rename on one device racing delete on the other, with the
