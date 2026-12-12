@@ -570,26 +570,26 @@ fn a_remote_rename_onto_a_claimed_path_does_not_wedge() {
     alpha.replica.put("Other.md", "other\n");
     settle(&[&alpha, &beta]);
 
-    // Beta replaces Other.md by renaming Plan.md onto it (delete the
-    // old Other, move Plan), then syncs.
+    // Beta first deletes Other.md and syncs, then renames Plan.md onto
+    // the now-free Other.md path and syncs: a true rename version whose
+    // path is Other.md for Plan's file id.
     beta.replica.remove("Other.md");
-    beta.replica.remove("Plan.md");
-    beta.replica.put("Other.md", "plan\n");
+    beta.sync();
+    let plan_bytes = beta.replica.files.borrow_mut().remove("Plan.md").unwrap();
+    beta.replica.files.borrow_mut().insert("Other.md".into(), plan_bytes);
     beta.sync();
 
     // Alpha, offline meanwhile, deleted Other.md and created a fresh
-    // Other.md of its own; it syncs that first.
+    // Other.md of its own (new file id), and syncs that first.
     alpha.replica.remove("Other.md");
     alpha.replica.put("Other.md", "alpha fresh other\n");
     alpha.sync();
 
     // Now Alpha pulls Beta's rename of Plan.md onto Other.md: the path
     // is claimed by Alpha's fresh file. The pull must not error-loop;
-    // settle must place both files deterministically.
-    eprintln!("after setup alpha={:?} beta={:?}", alpha.replica.snapshot(), beta.replica.snapshot());
+    // settle must place both files deterministically and keep both
+    // byte sets as files (a collision, not a conflict).
     settle(&[&alpha, &beta]);
-    eprintln!("after settle alpha={:?} beta={:?}", alpha.replica.snapshot(), beta.replica.snapshot());
-    // Both byte sets survive somewhere, identically on both devices.
     let a = alpha.replica.snapshot();
     let b = beta.replica.snapshot();
     assert_eq!(a, b, "devices differ");
