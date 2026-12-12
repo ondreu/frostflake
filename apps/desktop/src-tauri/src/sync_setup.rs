@@ -35,7 +35,7 @@ use pkm_sync_native::{
 use pkm_vault_fs::{FileAuditLog, Vault};
 use serde::{Deserialize, Serialize};
 
-use crate::{CommandError, Open, Session, failed, secret_store};
+use crate::{CommandError, Open, Session, failed, secret_store, worker_failed};
 
 /// How long a pairing window stays open.
 const PAIRING_LIFETIME: Duration = Duration::from_secs(10 * 60);
@@ -152,8 +152,8 @@ impl SyncFiles {
 
     fn read_server(&self) -> Result<ServerMeta, String> {
         let text = std::fs::read_to_string(self.server_settings())
-            .map_err(|error| format!("server settings: {error}"))?;
-        serde_json::from_str(&text).map_err(|error| format!("server settings: {error}"))
+            .map_err(|_| "The server settings could not be read.".to_string())?;
+        serde_json::from_str(&text).map_err(|_| "The server settings are not valid.".to_string())
     }
 
     fn save_server(&self, meta: &ServerMeta) -> Result<(), String> {
@@ -269,7 +269,7 @@ fn start_server(open: &Open, files: &SyncFiles, meta: &ServerMeta) -> Result<(),
     let store = FileStateStore::open_owned(&config.state).map_err(|error| {
         failed(
             "sync_state",
-            format!("The sync state could not be opened: {error}"),
+            "The sync state could not be opened. Check that the app's storage is writable, then try again.".to_string(),
         )
     })?;
     let mut replica = open.vault.view().map_err(CommandError::from)?;
@@ -328,13 +328,13 @@ fn store_wrapping_key(
     let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
         failed(
             "sync_state",
-            format!("The sync state could not be opened: {error}"),
+            "The sync state could not be opened. Check that the app's storage is writable, then try again.".to_string(),
         )
     })?;
     store.save_wrapping_key(key).map_err(|error| {
         failed(
             "sync_state",
-            format!("The wrapping key could not be saved: {error}"),
+            "The wrapping key could not be saved. Check that the app's storage is writable, then try again.".to_string(),
         )
     })
 }
@@ -404,7 +404,7 @@ pub async fn server_setup(
         files.save_server(&meta).map_err(|error| {
             failed(
                 "config_failed",
-                format!("The server settings could not be saved: {error}"),
+                "The server settings could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
         {
@@ -415,7 +415,7 @@ pub async fn server_setup(
         start_server(&open, files, &meta)
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))?
+    .map_err(|error| worker_failed())?
 }
 
 /// Runs blocking work (secret store, sockets, HTTP) off Tauri's main thread.
@@ -427,7 +427,7 @@ where
 {
     tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|error| failed("worker_failed", error.to_string()))?
+        .map_err(|error| worker_failed())?
 }
 
 /// Creates the recovery kit for a first server setup, including a legacy
@@ -503,13 +503,13 @@ pub async fn server_join(
         files.save_server(&meta).map_err(|error| {
             failed(
                 "config_failed",
-                format!("The server settings could not be saved: {error}"),
+                "The server settings could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
         start_server(&open, files, &meta)
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))?
+    .map_err(|error| worker_failed())?
 }
 
 fn server_configured(open: &Open) -> bool {
@@ -593,7 +593,7 @@ pub async fn server_pairing_cancel(session: tauri::State<'_, Session>) -> Result
     if let Some(host) = host {
         tauri::async_runtime::spawn_blocking(move || host.cancel())
             .await
-            .map_err(|error| failed("worker_failed", error.to_string()))?;
+            .map_err(|error| worker_failed())?;
     }
     Ok(())
 }
@@ -750,9 +750,10 @@ pub fn autostart(open: &Open) {
             start_server(open, files, &meta)
         })();
         if let Err(error) = started {
-            let message = format!("Sync could not start: {}", command_text(error));
-            eprintln!("pkm-desktop: server sync did not start: {message}");
-            lock(&open.setup).problem = Some(message);
+            let detail = command_text(error);
+            eprintln!("pkm-desktop: server sync did not start: {detail}");
+            lock(&open.setup).problem =
+                Some("Sync could not start. Check the settings, then try again.".into());
         }
         return;
     }
@@ -767,7 +768,7 @@ pub fn autostart(open: &Open) {
                 // between the two): write them again.
                 app_settings()
                     .save(&files.settings())
-                    .map_err(|error| format!("The sync settings could not be saved: {error}"))?;
+                    .map_err(|error| "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string())?;
                 MeshConfig::load(&files.settings())?
             }
         };
@@ -916,7 +917,7 @@ pub async fn mesh_save_kit(
                 });
             tauri::async_runtime::spawn_blocking(move || receiver.recv().ok().flatten())
                 .await
-                .map_err(|error| failed("worker_failed", error.to_string()))?
+                .map_err(|error| worker_failed())?
         }
     };
     let Some(picked) = picked else {
@@ -933,7 +934,8 @@ pub async fn mesh_save_kit(
             if error.kind() == std::io::ErrorKind::AlreadyExists {
                 "That file already exists. Save the kit as a new file.".to_owned()
             } else {
-                format!("The recovery kit could not be saved: {error}")
+                "The recovery kit could not be saved. Choose another folder, then try again."
+                    .to_string()
             },
         )
     })?;
@@ -1012,7 +1014,7 @@ pub async fn mesh_create_group(
         config.save(&files.settings()).map_err(|error| {
             failed(
                 "config_failed",
-                format!("The sync settings could not be saved: {error}"),
+                "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
         let config =
@@ -1020,7 +1022,7 @@ pub async fn mesh_create_group(
         let state = kit.create_group(&config.state, &name).map_err(|error| {
             failed(
                 "group_failed",
-                format!("The device group could not be created: {error}"),
+                "The device group could not be created. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
         if let Some(id) = &open.info().id {
@@ -1034,7 +1036,7 @@ pub async fn mesh_create_group(
         start_now(&open, &config, state)
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))?
+    .map_err(|error| worker_failed())?
 }
 
 /// Starts the mesh for a group just created or joined; a failure is kept
@@ -1113,7 +1115,8 @@ pub async fn mesh_add_device(
         .map_err(|error| {
             failed(
                 "pairing_failed",
-                format!("This device could not wait for the new one: {error}"),
+                "This device is not waiting for a new device. Open pairing again, then try again."
+                    .to_string(),
             )
         })?;
         let status = host.status();
@@ -1153,7 +1156,7 @@ pub async fn mesh_pairing_cancel(session: tauri::State<'_, Session>) -> Result<(
     if let Some(host) = host {
         tauri::async_runtime::spawn_blocking(move || host.cancel())
             .await
-            .map_err(|error| failed("worker_failed", error.to_string()))?;
+            .map_err(|error| worker_failed())?;
     }
     Ok(())
 }
@@ -1170,11 +1173,11 @@ pub async fn mesh_find_devices(
     };
     let found = tauri::async_runtime::spawn_blocking(move || setup::find_pairing(port, FIND_WAIT))
         .await
-        .map_err(|error| failed("worker_failed", error.to_string()))?
+        .map_err(|error| worker_failed())?
         .map_err(|error| {
             failed(
                 "find_failed",
-                format!("This device could not listen on the local network: {error}"),
+                "This device could not listen on the local network. Check the connection, then try again.".to_string(),
             )
         })?;
     Ok(found.iter().map(ToString::to_string).collect())
@@ -1234,7 +1237,7 @@ pub async fn mesh_join(
         config.save(&files.settings()).map_err(|error| {
             failed(
                 "config_failed",
-                format!("The sync settings could not be saved: {error}"),
+                "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string(),
             )
         })?;
         let config =
@@ -1243,7 +1246,7 @@ pub async fn mesh_join(
         start_now(&open, &config, state)
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))?
+    .map_err(|error| worker_failed())?
 }
 
 #[cfg(test)]
