@@ -1069,11 +1069,16 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // created from being mistaken for it.
                 let in_flight = match in_flight {
                     Some(found) => Some(found),
-                    // Only against an incoming edit at the old path: against
-                    // an incoming pure rename the revision search above is
-                    // the whole rule (a merely deleted file plus one new
-                    // note must never be read as a move).
-                    None if current.is_none() && !deleted && metadata.path == file.path => {
+                    // Only against an incoming version: against an incoming
+                    // pure rename the revision search above is the whole
+                    // rule (a merely deleted file plus one new note must
+                    // never be read as a move). Against an incoming
+                    // rename+edit the same trial merge attributes a
+                    // moved+edited local file (SSS-04); a brand-new note
+                    // still fails the clean-merge test whenever the
+                    // incoming edit overlaps it, and the single-candidate
+                    // rule keeps the attribution unambiguous.
+                    None if current.is_none() && !deleted => {
                         let claimed: BTreeSet<&str> = state
                             .files
                             .values()
