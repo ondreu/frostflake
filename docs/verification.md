@@ -28,6 +28,18 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Write-path properties and patch fuzzing
+
+Latest: December 12, gate `e425d68` green on all six jobs (run 48926230532). `crates/pkm-vault-fs/tests/write_path_props.rs` holds 7 properties:
+- bytes outside an edit are kept (BOM, CRLF, non-ASCII), both through `apply_batch` and through `Note::apply_edit`;
+- a stale revision conflicts and writes nothing;
+- an external change between read and write is kept;
+- batches are per-item, and a replay is idempotent;
+- a rename there and back restores the vault byte for byte;
+- a recovery record restores the displaced bytes.
+
+The new fuzz target `patch_apply` and the existing six targets each ran for 600 s with no crash. The nightly fuzz workflow now has seed corpora for `sync_responses` and `mesh_roster`.
+
 ## Tasks query blocks
 
 Latest: December 12, `9bafcc1`, CI gate green on all six jobs. The checks:
