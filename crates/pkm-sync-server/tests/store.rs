@@ -78,7 +78,18 @@ impl Fixture {
     }
 
     fn push(&self, versions: Vec<Version>) -> PushResult {
-        let device = self.store.add_device(self.vault, "test").unwrap().0;
+        let signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+        let device = self
+            .store
+            .add_device(
+                self.vault,
+                "test",
+                DeviceId::from_bytes([0xA1; 16]),
+                &signer.public_hex(),
+                &"aa".repeat(32),
+            )
+            .unwrap()
+            .0;
         self.store
             .push(self.vault, device, &Push::new(versions))
             .unwrap()
@@ -291,7 +302,16 @@ fn tokens_vaults_and_restart() {
     let (vault, token, device) = {
         let store = Store::open(root.path()).unwrap();
         let vault = store.create_vault().unwrap();
-        let (device, token) = store.add_device(vault, "X13").unwrap();
+        let signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+        let (device, token) = store
+            .add_device(
+                vault,
+                "X13",
+                DeviceId::from_bytes([0xA1; 16]),
+                &signer.public_hex(),
+                &"aa".repeat(32),
+            )
+            .unwrap();
         assert_eq!(store.authenticate(vault, &token).unwrap(), device);
         let other = store.create_vault().unwrap();
         // A token for one vault does not open another, and unknown vaults
@@ -325,7 +345,24 @@ fn tokens_vaults_and_restart() {
 #[test]
 fn wrapping_public_registers_once_and_is_cleared_on_revoke() {
     let fixture = fixture();
-    let (device, _) = fixture.store.add_device(fixture.vault, "A").unwrap();
+    let signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31; 32]);
+    let device_id = pkm_sync::DeviceId::from_bytes([0xD1; 16]);
+    let (device, _) = fixture
+        .store
+        .add_device(
+            fixture.vault,
+            "A",
+            device_id,
+            &signer.public_hex(),
+            &"aa".repeat(32),
+        )
+        .unwrap();
+    let register = |public: &str| {
+        let signature = signer.sign_wrapping_registration(fixture.vault, device, public);
+        fixture
+            .store
+            .set_wrapping_public(fixture.vault, device, public, &signature)
+    };
     assert_eq!(
         fixture
             .store
@@ -334,10 +371,7 @@ fn wrapping_public_registers_once_and_is_cleared_on_revoke() {
         None
     );
     let public = "ab".repeat(32);
-    fixture
-        .store
-        .set_wrapping_public(fixture.vault, device, &public)
-        .unwrap();
+    register(&public).unwrap();
     assert_eq!(
         fixture
             .store
@@ -345,12 +379,7 @@ fn wrapping_public_registers_once_and_is_cleared_on_revoke() {
             .unwrap(),
         Some(public)
     );
-    assert!(matches!(
-        fixture
-            .store
-            .set_wrapping_public(fixture.vault, device, "not-hex"),
-        Err(StoreError::InvalidEpoch)
-    ));
+    assert!(matches!(register("not-hex"), Err(StoreError::InvalidEpoch)));
     fixture.store.revoke_device(device).unwrap();
     assert_eq!(
         fixture

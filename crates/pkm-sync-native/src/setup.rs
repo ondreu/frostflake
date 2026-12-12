@@ -331,7 +331,7 @@ pub fn first_device_with_ca(
         &signing_key.public_hex(),
         &wrapping_key.public_hex(),
     );
-    first_device_chained(
+    first_device_genesis(
         server,
         setup_code,
         device_name,
@@ -345,21 +345,8 @@ pub fn first_device_with_ca(
     )
 }
 
-/// Like [`first_device`], for a caller that already holds the server content
-/// key (for example a device that joined earlier). `recovery_public` is the
-/// kit's X25519 recovery public key, if this setup has the kit.
-pub fn first_device_with_key(
-    server: &str,
-    setup_code: &str,
-    device_name: &str,
-    key: [u8; 32],
-    recovery_public: Option<String>,
-) -> Result<ServerCredentials, SetupError> {
-    first_device_with_key_ca(server, setup_code, device_name, key, recovery_public, None)
-}
-
 /// Claims with a caller-built genesis op (docs 4.9).
-pub fn first_device_chained(
+pub fn first_device_genesis(
     server: &str,
     setup_code: &str,
     device_name: &str,
@@ -372,7 +359,7 @@ pub fn first_device_chained(
     ca_pem: Option<&[u8]>,
 ) -> Result<ServerCredentials, SetupError> {
     let client = Client::new_with_ca(server, ca_pem)?;
-    let state = SetupState::claim_chained(server, setup_code, device_name, key, recovery_public, genesis.clone())
+    let state = SetupState::claim(server, setup_code, device_name, key, recovery_public, genesis.clone())
         .map_err(core_error)?;
     match drive(state, &client)? {
         SetupResult::Claimed(found) => {
@@ -394,28 +381,9 @@ pub fn first_device_chained(
     }
 }
 
-/// Like [`first_device_with_key`], trusting an additional private CA.
-pub fn first_device_with_key_ca(
-    server: &str,
-    setup_code: &str,
-    device_name: &str,
-    key: [u8; 32],
-    recovery_public: Option<String>,
-    ca_pem: Option<&[u8]>,
-) -> Result<ServerCredentials, SetupError> {
-    let client = Client::new_with_ca(server, ca_pem)?;
-    let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
-    let signing_key = crate::DeviceSigningKey::generate().map_err(|_| SetupError::Failed)?;
-    let state = SetupState::claim(server, setup_code, device_name, key, recovery_public)
-        .map_err(core_error)?;
-    match drive(state, &client)? {
-        SetupResult::Claimed(found) => Ok(credentials(client.base, found, wrapping_key, signing_key)),
-        _ => Err(SetupError::Protocol),
-    }
-}
-
-/// Opens a pairing slot and starts the member worker. The returned offer is
-/// also available from [`PairingHost::offer`].
+/// Opens a pairing slot as a chained member (docs 4.9): the host signs
+/// the joiner's `Add` op and seals the pinned root public key. The
+/// returned offer is also available from [`PairingHost::offer`].
 ///
 /// `wrapping` is this device's wrapping key: on approval the host wraps
 /// every epoch key it holds for the new device, so a device or web session
@@ -427,35 +395,9 @@ pub fn open_pairing(
     token: &str,
     key: &VaultKey,
     wrapping: Option<WrappingKey>,
-) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
-    open_pairing_with_ca(server, vault, token, key, wrapping, None)
-}
-
-/// Opens a pairing slot as a chained member (docs 4.9): the host signs
-/// the joiner's `Add` op and seals the pinned root public key.
-pub fn open_pairing_chained(
-    server: &str,
-    vault: VaultId,
-    token: &str,
-    key: &VaultKey,
-    wrapping: Option<WrappingKey>,
     signing: crate::DeviceSigningKey,
     trust: crate::PinnedTrust,
     device: DeviceId,
-    ca_pem: Option<&[u8]>,
-) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
-    open_pairing_full(server, vault, token, key, wrapping, Some(signing), Some(trust), Some(device), ca_pem)
-}
-
-fn open_pairing_full(
-    server: &str,
-    vault: VaultId,
-    token: &str,
-    key: &VaultKey,
-    wrapping: Option<WrappingKey>,
-    signing: Option<crate::DeviceSigningKey>,
-    trust: Option<crate::PinnedTrust>,
-    device: Option<DeviceId>,
     ca_pem: Option<&[u8]>,
 ) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
     let client = Client::new_with_ca(server, ca_pem)?;
@@ -480,27 +422,15 @@ fn open_pairing_full(
                 token.to_owned(),
                 vault,
                 wrapping,
-                signing,
-                trust,
-                device,
+                Some(signing),
+                Some(trust),
+                Some(device),
             );
             Ok((host, offer))
         }
         Next::Failed(error) => Err(core_error(error)),
         _ => Err(SetupError::Protocol),
     }
-}
-
-/// Like [`open_pairing`], trusting an additional private CA.
-pub fn open_pairing_with_ca(
-    server: &str,
-    vault: VaultId,
-    token: &str,
-    key: &VaultKey,
-    wrapping: Option<WrappingKey>,
-    ca_pem: Option<&[u8]>,
-) -> Result<(Arc<PairingHost>, PairingOffer), SetupError> {
-    open_pairing_full(server, vault, token, key, wrapping, None, None, None, ca_pem)
 }
 
 /// The member side of one pairing window.

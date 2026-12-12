@@ -590,18 +590,13 @@ fn register_signed(
     wrapping: &crate::WrappingKey,
     signing: &crate::DeviceSigningKey,
     vault_id: pkm_sync::VaultId,
-    device_id: Option<pkm_sync::DeviceId>,
+    device_id: pkm_sync::DeviceId,
 ) -> Result<(), pkm_sync::engine::SyncError> {
-    match device_id {
-        Some(device) => {
-            let signature =
-                signing.sign_wrapping_registration(vault_id, device, &wrapping.public_hex());
-            futures_executor::block_on(
-                transport.register_wrapping_signed(&wrapping.public_hex(), &signature),
-            )
-        }
-        None => futures_executor::block_on(transport.register_wrapping(&wrapping.public_hex())),
-    }
+    let signature =
+        signing.sign_wrapping_registration(vault_id, device_id, &wrapping.public_hex());
+    futures_executor::block_on(
+        transport.register_wrapping(&wrapping.public_hex(), &signature),
+    )
 }
 
 fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileStateStore) {
@@ -645,12 +640,18 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             if epochs.rotation_due && request_due_rotation(shared) {
                 shared.changed.notify_all();
             }
-            let ring_result = match (&trust, config.device_id) {
-                (Some(trust), Some(device)) => {
-                    keyring_from_epochs(&wrapping, config.key.clone(), &epochs, trust, config.vault_id, device)
-                }
-                _ if epochs.epochs.is_empty() => Ok(pkm_sync::KeyRing::single(config.key.clone())),
-                _ => Err(pkm_sync::engine::SyncError::Untrusted("chain_unavailable".into())),
+            let ring_result = match &trust {
+                Some(trust) => keyring_from_epochs(
+                    &wrapping,
+                    config.key.clone(),
+                    &epochs,
+                    trust,
+                    config.vault_id,
+                    config.device_id,
+                ),
+                None => Err(pkm_sync::engine::SyncError::State(
+                    "this device has no pinned key chain; claim or pair it first".into(),
+                )),
             };
             match ring_result {
                 Ok(next) => keys = next,
@@ -804,7 +805,7 @@ struct RotationSettings {
     key: pkm_sync::VaultKey,
     state: std::path::PathBuf,
     ca_pem: Option<Vec<u8>>,
-    device_id: Option<pkm_sync::DeviceId>,
+    device_id: pkm_sync::DeviceId,
 }
 
 impl RotationSettings {
@@ -958,8 +959,9 @@ fn run_rotations(shared: Arc<Shared>, settings: RotationSettings) {
             }
         };
         let trust_now = load_trust(&transport, &store, settings.vault_id);
-        let result = match (&trust_now, settings.device_id) {
-            (Some(trust), Some(device)) => {
+        let result = match &trust_now {
+            Some(trust) => {
+                let device = settings.device_id;
                 if force {
                     block_on(rotation::rotate_fresh(
                         &transport,
@@ -986,8 +988,8 @@ fn run_rotations(shared: Arc<Shared>, settings: RotationSettings) {
                     ))
                 }
             }
-            _ => Err(pkm_sync::engine::SyncError::Untrusted(
-                "chain_unavailable".into(),
+            None => Err(pkm_sync::engine::SyncError::State(
+                "this device has no pinned key chain; claim or pair it first".into(),
             )),
         };
         let mut inner = shared.lock();

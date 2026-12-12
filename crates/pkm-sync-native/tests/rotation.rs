@@ -65,7 +65,7 @@ impl Fixture {
             let signing = DeviceSigningKey::from_bytes([0x31 + index as u8; 32]);
             let wrapping = WrappingKey::from_bytes([0x41 + index as u8; 32]);
             let (_, token) = store
-                .add_chained_device(
+                .add_device(
                     vault,
                     name,
                     id,
@@ -515,10 +515,17 @@ async fn a_recovery_kit_reads_every_note_after_two_rotations() {
 
     // A fresh device has a token but no device wrap at all. The kit alone
     // must recover every canonical epoch and every note.
+    let recovered_signer = DeviceSigningKey::from_bytes([0x39; 32]);
     let (_, token) = fixture
         .server
         .store()
-        .add_device(fixture.vault, "Recovered")
+        .add_device(
+            fixture.vault,
+            "Recovered",
+            pkm_sync::DeviceId::from_bytes([0xB1; 16]),
+            &recovered_signer.public_hex(),
+            &"cc".repeat(32),
+        )
         .unwrap();
     let transport =
         pkm_sync_native::http_transport(&fixture.base, fixture.vault, &token, None).unwrap();

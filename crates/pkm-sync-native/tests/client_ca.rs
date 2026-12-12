@@ -194,7 +194,7 @@ async fn a_private_ca_is_added_to_the_public_roots() {
         setup::first_device_with_ca(&harness.base, &harness.code, "Desktop", &kit, Some(&ca_pem))
             .unwrap();
 
-    let (host, offer) = setup::open_pairing_chained(
+    let (host, offer) = setup::open_pairing(
         &harness.base,
         first.vault_id,
         &first.token,
@@ -219,7 +219,7 @@ async fn a_private_ca_is_added_to_the_public_roots() {
     );
     host.cancel();
 
-    let (host, offer) = setup::open_pairing_chained(
+    let (host, offer) = setup::open_pairing(
         &harness.base,
         first.vault_id,
         &first.token,
@@ -263,7 +263,7 @@ async fn ssl_cert_file_is_used_when_ca_file_is_absent() {
     let first =
         setup::first_device_with_ca(&harness.base, &harness.code, "Desktop", &kit, Some(&ca_pem))
             .unwrap();
-    let (host, offer) = setup::open_pairing_chained(
+    let (host, offer) = setup::open_pairing(
         &harness.base,
         first.vault_id,
         &first.token,

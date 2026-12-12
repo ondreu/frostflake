@@ -313,8 +313,8 @@ struct SetupRequest {
     #[serde(default)]
     recovery_public: Option<String>,
     /// The signed key-chain genesis op claiming this vault (docs 4.9).
-    #[serde(default)]
-    chain: Option<ChainOp>,
+    /// Required: every vault has a chain from setup on.
+    chain: ChainOp,
 }
 
 #[derive(Serialize)]
@@ -440,7 +440,7 @@ async fn setup(
     let recovery = request.recovery_public;
     let chain = request.chain;
     let result = blocking(&server, move |store| {
-        store.setup_vault_chained(&code, &name, recovery.as_deref(), chain.as_ref(), None)
+        store.setup_vault(&code, &name, recovery.as_deref(), &chain)
     })
     .await;
     match result {
@@ -751,9 +751,9 @@ async fn set_wrapping_public(
         let (vault, device) = authorize(&server, &vault, &headers).await?;
         let body: WrappingKeyBody = serde_json::from_slice(&body)
             .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
-        let signature = body.signature;
+        let signature = body.signature.unwrap_or_default();
         blocking(&server, move |store| {
-            store.set_wrapping_public_signed(vault, device, &body.public, signature.as_deref())
+            store.set_wrapping_public(vault, device, &body.public, &signature)
         })
         .await?;
         Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())

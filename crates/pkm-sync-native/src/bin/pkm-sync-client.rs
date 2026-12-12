@@ -2,7 +2,8 @@
 //!
 //!   pkm-sync-client new-key KEY_FILE
 //!   pkm-sync-client kit-key KIT_FILE
-//!   pkm-sync-client join ADDRESS CODE NAME [--ca-file PEM]
+//!   pkm-sync-client claim --state DIR --server URL --code CODE --name NAME [--ca-file PEM]
+//!   pkm-sync-client join ADDRESS CODE NAME [--state DIR] [--ca-file PEM]
 //!   pkm-sync-client rotate --state DIR --server URL --vault-id ID
 //!       --token-file FILE --key-file FILE [--ca-file PEM]
 //!   pkm-sync-client add-session --state DIR --server URL --vault-id ID
@@ -97,10 +98,7 @@ fn options(arguments: &[String]) -> Result<Options, String> {
         token: read_private(Path::new(&take("--token-file")?))?,
         key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
         device: take("--device")?,
-        device_id: match values.remove("--device-id") {
-            Some(text) => Some(text.parse().map_err(|_| "invalid --device-id")?),
-            None => None,
-        },
+        device_id: take("--device-id")?.parse().map_err(|_| "invalid --device-id")?,
         ca_pem: pkm_sync_native::ca_pem_from_path(
             values.remove("--ca-file").as_deref().map(Path::new),
         )?,
@@ -135,7 +133,7 @@ struct RotateOptions {
     token: String,
     key: VaultKey,
     ca_pem: Option<Vec<u8>>,
-    device_id: Option<pkm_sync::DeviceId>,
+    device_id: pkm_sync::DeviceId,
 }
 
 fn rotate_options(arguments: &[String]) -> Result<RotateOptions, String> {
@@ -157,10 +155,7 @@ fn rotate_options(arguments: &[String]) -> Result<RotateOptions, String> {
         ca_pem: pkm_sync_native::ca_pem_from_path(
             values.remove("--ca-file").as_deref().map(Path::new),
         )?,
-        device_id: match values.remove("--device-id") {
-            Some(text) => Some(text.parse().map_err(|_| "invalid --device-id")?),
-            None => None,
-        },
+        device_id: take("--device-id")?.parse().map_err(|_| "invalid --device-id")?,
     };
     if let Some(flag) = values.keys().next() {
         return Err(format!("unknown option {flag}"));
@@ -228,8 +223,8 @@ fn rotate_main(arguments: &[String]) -> ExitCode {
         }
     };
     let trust = load_trust(&transport, &state);
-    let result = match (&trust, options.device_id) {
-        (Some(trust), Some(device)) => futures_executor::block_on(
+    let result = match &trust {
+        Some(trust) => futures_executor::block_on(
             pkm_sync_native::rotation::rotate_fresh(
                 &transport,
                 options.vault_id,
@@ -242,8 +237,8 @@ fn rotate_main(arguments: &[String]) -> ExitCode {
                 None,
             ),
         ),
-        _ => Err(pkm_sync::engine::SyncError::Untrusted(
-            "chain_unavailable".into(),
+        _ => Err(pkm_sync::engine::SyncError::State(
+            "this device has no pinned key chain; claim or pair it first".into(),
         )),
     };
     match result {
@@ -274,10 +269,13 @@ fn flags(arguments: &[String]) -> Result<std::collections::BTreeMap<String, Stri
 fn join_main(arguments: &[String]) -> Result<(), String> {
     let mut positional = Vec::new();
     let mut ca_path = None;
+    let mut state_path = None;
     let mut rest = arguments.iter();
     while let Some(argument) = rest.next() {
         if argument == "--ca-file" {
             ca_path = Some(PathBuf::from(rest.next().ok_or("--ca-file needs a value")?));
+        } else if argument == "--state" {
+            state_path = Some(PathBuf::from(rest.next().ok_or("--state needs a value")?));
         } else if argument.starts_with("--") {
             return Err(format!("unknown option {argument}"));
         } else {
@@ -295,6 +293,26 @@ fn join_main(arguments: &[String]) -> Result<(), String> {
         ca.as_deref(),
     )
     .map_err(|error| error.to_string())?;
+    if let Some(dir) = &state_path {
+        let state = FileStateStore::open_owned(dir).map_err(|error| error.to_string())?;
+        state
+            .save_wrapping_key(&credentials.wrapping_key)
+            .map_err(|error| error.to_string())?;
+        state
+            .save_signing_key(&credentials.signing_key)
+            .map_err(|error| error.to_string())?;
+        if let Some(trust) = &credentials.trust {
+            state.save_trust(trust).map_err(|error| error.to_string())?;
+        }
+        write_private(&dir.join("token"), credentials.token.as_bytes())?;
+        let key_hex: String = credentials
+            .key
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        write_private(&dir.join("key"), format!("{key_hex}\n").as_bytes())?;
+    }
     let key: String = credentials
         .key
         .as_bytes()
@@ -303,8 +321,70 @@ fn join_main(arguments: &[String]) -> Result<(), String> {
         .collect();
     println!("server={}", credentials.server);
     println!("vault_id={}", credentials.vault_id);
+    if let Some(id) = credentials.device_id {
+        println!("device_id={id}");
+    }
     println!("token={}", credentials.token);
     println!("key={key}");
+    Ok(())
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
+        .open(path)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Claims a fresh vault as its first device: generates a recovery kit,
+/// signs the genesis op, and stores the device state under --state.
+/// Prints the kit words once (`kit=...`); scripts capture them.
+fn claim_main(arguments: &[String]) -> Result<(), String> {
+    let mut values = flags(arguments)?;
+    let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"))?;
+    let state_dir = PathBuf::from(take("--state")?);
+    let server = take("--server")?;
+    let code = take("--code")?;
+    let name = take("--name")?;
+    let ca = pkm_sync_native::ca_pem_from_path(values.remove("--ca-file").as_deref().map(Path::new))?;
+    if let Some(flag) = values.keys().next() {
+        return Err(format!("unknown option {flag}"));
+    }
+    let kit = RecoveryKit::generate();
+    let credentials =
+        pkm_sync_native::setup::first_device_with_ca(&server, &code, &name, &kit, ca.as_deref())
+            .map_err(|error| error.to_string())?;
+    let state = FileStateStore::open_owned(&state_dir).map_err(|error| error.to_string())?;
+    state
+        .save_wrapping_key(&credentials.wrapping_key)
+        .map_err(|error| error.to_string())?;
+    state
+        .save_signing_key(&credentials.signing_key)
+        .map_err(|error| error.to_string())?;
+    if let Some(trust) = &credentials.trust {
+        state.save_trust(trust).map_err(|error| error.to_string())?;
+    }
+    write_private(&state_dir.join("token"), credentials.token.as_bytes())?;
+    let key_hex: String = credentials
+        .key
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    write_private(&state_dir.join("key"), format!("{key_hex}\n").as_bytes())?;
+    println!("server={}", credentials.server);
+    println!("vault_id={}", credentials.vault_id);
+    if let Some(id) = credentials.device_id {
+        println!("device_id={id}");
+    }
+    println!("token={}", credentials.token);
+    println!("key={key_hex}");
+    println!("kit={}", kit.words().join(" "));
     Ok(())
 }
 
@@ -345,25 +425,27 @@ fn add_session_main(arguments: &[String]) -> Result<(), String> {
     let wrapping = state.wrapping_key().map_err(|error| error.to_string())?;
     let transport = http_transport(&server, vault, &token, ca.as_deref())?;
     let signing = state.signing_key().map_err(|error| error.to_string())?;
-    let device_id: Option<pkm_sync::DeviceId> = values
+    let device_id: pkm_sync::DeviceId = values
         .remove("--device-id")
-        .map(|text| text.parse())
-        .transpose()
+        .ok_or("missing --device-id")?
+        .parse()
         .map_err(|_| "invalid --device-id")?;
-    let reg = match device_id {
-        Some(device) => {
-            let signature = signing.sign_wrapping_registration(vault, device, &wrapping.public_hex());
-            block_on(transport.register_wrapping_signed(&wrapping.public_hex(), &signature))
-        }
-        None => block_on(transport.register_wrapping(&wrapping.public_hex())),
-    };
+    let signature = signing.sign_wrapping_registration(vault, device_id, &wrapping.public_hex());
+    let reg = block_on(transport.register_wrapping(&wrapping.public_hex(), &signature));
     reg.map_err(|error| error.to_string())?;
-    let (host, offer) = pkm_sync_native::setup::open_pairing_with_ca(
+    let trust = state
+        .load_trust()
+        .map_err(|error| error.to_string())?
+        .ok_or("this device has no pinned key chain; claim or pair it first")?;
+    let (host, offer) = pkm_sync_native::setup::open_pairing(
         &server,
         vault,
         &token,
         &key,
         Some(wrapping),
+        signing,
+        trust,
+        device_id,
         ca.as_deref(),
     )
     .map_err(|error| error.to_string())?;
@@ -440,6 +522,17 @@ fn main() -> ExitCode {
         && command == "rotate"
     {
         return rotate_main(rest);
+    }
+    if let Some((command, rest)) = arguments.split_first()
+        && command == "claim"
+    {
+        return match claim_main(rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("pkm-sync-client: {message}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if let Some((command, rest)) = arguments.split_first()
         && command == "join"
@@ -531,32 +624,32 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let signing = state.signing_key().ok();
-    let reg = match (&signing, options.device_id) {
-        (Some(signing), Some(device)) => {
-            let signature =
-                signing.sign_wrapping_registration(options.vault_id, device, &wrapping.public_hex());
-            block_on(transport.register_wrapping_signed(&wrapping.public_hex(), &signature))
+    let signing = match state.signing_key() {
+        Ok(key) => key,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {error}");
+            return ExitCode::FAILURE;
         }
-        _ => block_on(transport.register_wrapping(&wrapping.public_hex())),
     };
+    let signature =
+        signing.sign_wrapping_registration(options.vault_id, options.device_id, &wrapping.public_hex());
+    let reg = block_on(transport.register_wrapping(&wrapping.public_hex(), &signature));
     if let Err(error) = reg {
         eprintln!("pkm-sync-client: wrapping key registration: {error}");
     }
     if let Ok(epochs) = block_on(transport.epochs()) {
         let trust = load_trust(&transport, &state);
-        let result = match (&trust, options.device_id) {
-            (Some(trust), Some(device)) => pkm_sync_native::wrapping::keyring_from_epochs(
+        let result = match &trust {
+            Some(trust) => pkm_sync_native::wrapping::keyring_from_epochs(
                 &wrapping,
                 options.key.clone(),
                 &epochs,
                 trust,
                 options.vault_id,
-                device,
+                options.device_id,
             ),
-            _ if epochs.epochs.is_empty() => Ok(KeyRing::single(options.key.clone())),
-            _ => Err(pkm_sync::engine::SyncError::Untrusted(
-                "chain_unavailable".into(),
+            _ => Err(pkm_sync::engine::SyncError::State(
+                "this device has no pinned key chain; claim or pair it first".into(),
             )),
         };
         match result {

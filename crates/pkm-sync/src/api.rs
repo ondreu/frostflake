@@ -128,16 +128,13 @@ impl<H: Http> ApiTransport<H> {
 
     /// Registers this device's X25519 wrapping public key, signed by
     /// the device's signing key (docs 4.9). Repeating it is idempotent.
-    /// `signature_b64` is empty for chain-less vaults.
-    pub async fn register_wrapping_signed(
+    /// The signature is mandatory: unsigned registrations are refused.
+    pub async fn register_wrapping(
         &self,
         public_hex: &str,
         signature_b64: &str,
     ) -> Result<(), SyncError> {
-        let mut value = serde_json::json!({ "public": public_hex });
-        if !signature_b64.is_empty() {
-            value["signature"] = signature_b64.into();
-        }
+        let value = serde_json::json!({ "public": public_hex, "signature": signature_b64 });
         let body = serde_json::to_vec(&value).map_err(failed)?;
         self.call(
             "PUT",
@@ -147,11 +144,6 @@ impl<H: Http> ApiTransport<H> {
         )
         .await
         .map(|_| ())
-    }
-
-    /// Legacy registration without a signature (chain-less vaults).
-    pub async fn register_wrapping(&self, public_hex: &str) -> Result<(), SyncError> {
-        self.register_wrapping_signed(public_hex, "").await
     }
 
     /// The vault's stored key-chain ops and owner public key.

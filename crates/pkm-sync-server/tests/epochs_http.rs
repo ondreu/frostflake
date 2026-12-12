@@ -3,7 +3,45 @@
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
-use pkm_sync::{EpochPublish, EpochPublishResult, KeyEpoch, VaultId, WrappedKey};
+use pkm_sync::{DeviceId, EpochPublish, EpochPublishResult, KeyEpoch, VaultId, WrappedKey};
+use pkm_sync_keys::signing::DeviceSigningKey;
+
+fn owner() -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([0x21; 32])
+}
+fn signer1() -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([0x31; 32])
+}
+fn signer2() -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([0x32; 32])
+}
+fn device1() -> DeviceId {
+    DeviceId::from_bytes([0xD1; 16])
+}
+fn device2() -> DeviceId {
+    DeviceId::from_bytes([0xD2; 16])
+}
+
+fn signed(
+    vault: VaultId,
+    signer: &DeviceSigningKey,
+    epoch: KeyEpoch,
+    parent: Option<KeyEpoch>,
+    wraps: Vec<WrappedKey>,
+) -> EpochPublish {
+    let digest = pkm_sync::chain::wraps_digest_of(&wraps, None);
+    let publisher = signer.public_hex();
+    EpochPublish {
+        epoch,
+        parent,
+        wraps,
+        recovery: None,
+        vault,
+        wraps_digest: digest.clone(),
+        signature: signer.sign_epoch_publication(vault, epoch, parent, &digest, &publisher),
+        publisher,
+    }
+}
 use pkm_sync_server::{
     api::{Server, router},
     store::Store,
@@ -36,19 +74,36 @@ impl Harness {
             axum::serve(listener, app).await.unwrap();
         });
         let base = format!("http://{addr}");
+        let genesis = owner().sign_create(
+            &owner().public_hex(),
+            device1(),
+            &signer1().public_hex(),
+            &"aa".repeat(32),
+        );
         let (status, body) = call(
             &agent(),
             "POST",
             &format!("{base}/v1/setup"),
             None,
-            Some(json!({"setup_code": code, "device_name": "Laptop"})),
+            Some(json!({"setup_code": code, "device_name": "Laptop", "chain": genesis})),
         );
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
         let value = json(&body);
         let vault: VaultId = value["vault_id"].as_str().unwrap().parse().unwrap();
         let first = value["device_id"].as_str().unwrap().to_owned();
         let first_token = value["token"].as_str().unwrap().to_owned();
-        let (second_id, _) = server.store().add_device(vault, "Phone").unwrap();
+        assert_eq!(first, device1().to_string());
+        let (second_id, _) = server
+            .store()
+            .add_device(vault, "Phone", device2(), &signer2().public_hex(), &"bb".repeat(32))
+            .unwrap();
+        let add = signer1().sign_add(
+            vec![genesis.id()],
+            device2(),
+            &signer2().public_hex(),
+            &"bb".repeat(32),
+        );
+        server.store().append_chain_op(vault, &add).unwrap();
         Self {
             _root: root,
             server,
@@ -107,10 +162,12 @@ fn json(bytes: &[u8]) -> Value {
 async fn epoch_endpoints_publish_and_list_over_http() {
     let h = Harness::new().await;
     let epoch = KeyEpoch::from_bytes([7; 16]);
-    let body = EpochPublish {
+    let body = signed(
+        h.vault,
+        &signer1(),
         epoch,
-        parent: None,
-        wraps: vec![
+        None,
+        vec![
             WrappedKey {
                 device: h.first.parse().unwrap(),
                 sealed: "AQID".into(),
@@ -120,12 +177,7 @@ async fn epoch_endpoints_publish_and_list_over_http() {
                 sealed: "BAUG".into(),
             },
         ],
-        recovery: None,
-        vault: h.vault,
-        wraps_digest: String::new(),
-        signature: String::new(),
-        publisher: String::new(),
-    };
+    );
     let (status, bytes) = call(
         &agent(),
         "POST",
@@ -156,12 +208,13 @@ async fn epoch_endpoints_publish_and_list_over_http() {
 async fn a_device_registers_its_wrapping_public_key_over_http() {
     let h = Harness::new().await;
     let public = "cd".repeat(32);
+    let signature = signer1().sign_wrapping_registration(h.vault, device1(), &public);
     let (status, bytes) = call(
         &agent(),
         "PUT",
         &format!("{}/v1/vaults/{}/devices/self/wrapping-key", h.base, h.vault),
         Some(&h.first_token),
-        Some(json!({ "public": public })),
+        Some(json!({ "public": public, "signature": signature })),
     );
     assert_eq!(status, 204, "{}", String::from_utf8_lossy(&bytes));
     assert_eq!(
@@ -184,24 +237,23 @@ async fn a_device_registers_its_wrapping_public_key_over_http() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_epoch_publish_is_rate_limited() {
     let h = Harness::new().await;
-    let publish = |epoch: KeyEpoch| EpochPublish {
-        epoch,
-        parent: None,
-        wraps: vec![
-            WrappedKey {
-                device: h.first.parse().unwrap(),
-                sealed: "AQID".into(),
-            },
-            WrappedKey {
-                device: h.second.parse().unwrap(),
-                sealed: "BAUG".into(),
-            },
-        ],
-        recovery: None,
-        vault: h.vault,
-        wraps_digest: String::new(),
-        signature: String::new(),
-        publisher: String::new(),
+    let publish = |epoch: KeyEpoch| {
+        signed(
+            h.vault,
+            &signer1(),
+            epoch,
+            None,
+            vec![
+                WrappedKey {
+                    device: h.first.parse().unwrap(),
+                    sealed: "AQID".into(),
+                },
+                WrappedKey {
+                    device: h.second.parse().unwrap(),
+                    sealed: "BAUG".into(),
+                },
+            ],
+        )
     };
     let first = publish(KeyEpoch::from_bytes([13; 16]));
     let (status, bytes) = call(

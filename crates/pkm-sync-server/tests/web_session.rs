@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pkm_sync_keys::signing::DeviceSigningKey;
 use pkm_sync::{EpochPublish, KeyEpoch, VaultId, WrappedKey};
 use pkm_sync_server::{
     api::{Server, router},
@@ -55,11 +56,20 @@ impl Harness {
             axum::serve(listener, app).await.unwrap();
         });
         let base = format!("http://{addr}");
+        let owner = DeviceSigningKey::from_bytes([0x21; 32]);
+        let member_signer = DeviceSigningKey::from_bytes([0x31; 32]);
+        let member_device = pkm_sync::DeviceId::from_bytes([0xD1; 16]);
+        let genesis = owner.sign_create(
+            &owner.public_hex(),
+            member_device,
+            &member_signer.public_hex(),
+            &"aa".repeat(32),
+        );
         let (status, body) = call(
             "POST",
             &format!("{base}/v1/setup"),
             None,
-            Some(json!({"setup_code": code, "device_name": "Phone"})),
+            Some(json!({"setup_code": code, "device_name": "Phone", "chain": genesis})),
         );
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
         let value = json(&body);
@@ -160,21 +170,31 @@ impl Harness {
     }
 
     fn publish(&self, epoch: KeyEpoch, parent: Option<KeyEpoch>, devices: &[&str]) -> u16 {
+        let wraps: Vec<WrappedKey> = devices
+            .iter()
+            .map(|device| WrappedKey {
+                device: device.parse().unwrap(),
+                sealed: "AQID".into(),
+            })
+            .collect();
+        let signer = DeviceSigningKey::from_bytes([0x31; 32]);
+        let digest = pkm_sync::chain::wraps_digest_of(&wraps, None);
+        let publisher = signer.public_hex();
         let body = EpochPublish {
             epoch,
             parent,
-            wraps: devices
-                .iter()
-                .map(|device| WrappedKey {
-                    device: device.parse().unwrap(),
-                    sealed: "AQID".into(),
-                })
-                .collect(),
+            wraps,
             recovery: None,
             vault: self.vault,
-            wraps_digest: String::new(),
-            signature: String::new(),
-            publisher: String::new(),
+            wraps_digest: digest.clone(),
+            signature: signer.sign_epoch_publication(
+                self.vault,
+                epoch,
+                parent,
+                &digest,
+                &publisher,
+            ),
+            publisher,
         };
         call(
             "POST",

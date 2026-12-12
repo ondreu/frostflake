@@ -4,12 +4,27 @@ use pkm_sync::{
     BlobId, Content, DeviceId, EpochPublish, EpochPublishResult, FileId, KeyEpoch, KeyRing, Push,
     PushResult, VaultId, VaultKey, Version, VersionId, WrappedKey, protocol::seal_content,
 };
+use pkm_sync_keys::signing::DeviceSigningKey;
 use pkm_sync_server::store::Store;
+
+fn owner_key() -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([0x21; 32])
+}
+fn member_signing(seed: u8) -> DeviceSigningKey {
+    DeviceSigningKey::from_bytes([seed; 32])
+}
 
 struct World {
     _root: tempfile::TempDir,
     store: Store,
     vault: VaultId,
+    /// Chain tips in order (op ids, hex) for signing the next Add.
+    tips: std::cell::RefCell<Vec<String>>,
+    /// First member signing key, for signing Adds.
+    first_signing: DeviceSigningKey,
+    /// Per-device signing keys by device id.
+    signers: std::cell::RefCell<std::collections::HashMap<DeviceId, DeviceSigningKey>>,
+    counter: std::cell::Cell<u8>,
 }
 
 impl World {
@@ -17,15 +32,96 @@ impl World {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
         let vault = store.create_vault().unwrap();
+        store
+            .set_owner_signing_public(vault, &owner_key().public_hex())
+            .unwrap();
         Self {
             _root: root,
             store,
             vault,
+            tips: std::cell::RefCell::new(Vec::new()),
+            first_signing: member_signing(0x31),
+            signers: std::cell::RefCell::new(std::collections::HashMap::new()),
+            counter: std::cell::Cell::new(0),
         }
     }
 
+    /// Adds a chain member: device row plus a signed op (genesis for
+    /// the first, member Add for later ones).
     fn device(&self, name: &str) -> (DeviceId, String) {
-        self.store.add_device(self.vault, name).unwrap()
+        let n = self.counter.get();
+        self.counter.set(n + 1);
+        let id = DeviceId::from_bytes([0xA1 + n; 16]);
+        let signing = member_signing(0x31 + n);
+        let wrapping = format!("{:064x}", 0x41u8.wrapping_add(n) as u32);
+        let (actual_id, token) = self
+            .store
+            .add_device(self.vault, name, id, &signing.public_hex(), &wrapping)
+            .unwrap();
+        assert_eq!(actual_id, id);
+        let op = {
+            let mut tips = self.tips.borrow_mut();
+            if tips.is_empty() {
+                let op = owner_key().sign_create(
+                    &owner_key().public_hex(),
+                    id,
+                    &signing.public_hex(),
+                    &wrapping,
+                );
+                tips.push(op.id());
+                op
+            } else {
+                let op = self.first_signing.sign_add(
+                    tips.clone(),
+                    id,
+                    &signing.public_hex(),
+                    &wrapping,
+                );
+                *tips = vec![op.id()];
+                op
+            }
+        };
+        self.store.append_chain_op(self.vault, &op).unwrap();
+        self.signers.borrow_mut().insert(id, signing);
+        (id, token)
+    }
+
+    fn signer(&self, device: DeviceId) -> DeviceSigningKey {
+        self.signers
+            .borrow()
+            .get(&device)
+            .cloned()
+            .expect("member signer")
+    }
+
+    /// Builds a signed publish (docs 4.9) for `epoch`/`parent`.
+    fn signed(
+        &self,
+        device: DeviceId,
+        epoch: KeyEpoch,
+        parent: Option<KeyEpoch>,
+        wraps: Vec<WrappedKey>,
+        recovery: Option<String>,
+    ) -> EpochPublish {
+        let signer = self.signer(device);
+        let digest = pkm_sync::chain::wraps_digest_of(&wraps, recovery.as_deref());
+        let publisher = signer.public_hex();
+        EpochPublish {
+            epoch,
+            parent,
+            wraps,
+            recovery,
+            vault: self.vault,
+            wraps_digest: digest.clone(),
+            signature: signer.sign_epoch_publication(
+                self.vault,
+                epoch,
+                parent,
+                &digest,
+                &publisher,
+            ),
+            publisher,
+        }
     }
 }
 
@@ -50,16 +146,7 @@ fn publish(
         .publish_epoch(
             world.vault,
             device,
-            &EpochPublish {
-                epoch,
-                parent: None,
-                wraps,
-                recovery: None,
-                vault: world.vault,
-                wraps_digest: String::new(),
-                signature: String::new(),
-                publisher: String::new(),
-            },
+            &world.signed(device, epoch, None, wraps, None),
         )
         .unwrap()
 }
@@ -88,29 +175,16 @@ fn publish_settles_on_the_lowest_epoch_and_resumes_after_reopen() {
 
     // Reopen the same root and retry the winning publish: same row, same
     // wraps, no duplicate.
+    let retry_publish = world.signed(a, low, None, both.clone(), None);
     let World {
         _root: root,
         store,
         vault,
+        ..
     } = world;
     drop(store);
     let reopened = Store::open(root.path()).unwrap();
-    let retry = reopened
-        .publish_epoch(
-            vault,
-            a,
-            &EpochPublish {
-                epoch: low,
-                parent: None,
-                wraps: both,
-                recovery: None,
-                vault,
-                wraps_digest: String::new(),
-                signature: String::new(),
-                publisher: String::new(),
-            },
-        )
-        .unwrap();
+    let retry = reopened.publish_epoch(vault, a, &retry_publish).unwrap();
     assert_eq!(retry, EpochPublishResult::Accepted { epoch: low });
     assert_eq!(reopened.epochs_for(vault, a).unwrap().epochs.len(), 1);
 }
@@ -509,16 +583,13 @@ fn the_publish_interval_reads_the_store_clock() {
     let first = KeyEpoch::from_bytes([1; 16]);
     publish(&world, a, first, wraps(&[a]));
     clock.fetch_add(100, Ordering::SeqCst);
-    let second = EpochPublish {
-        epoch: KeyEpoch::from_bytes([2; 16]),
-        parent: Some(first),
-        wraps: wraps(&[a]),
-        recovery: None,
-        vault: world.vault,
-        wraps_digest: String::new(),
-        signature: String::new(),
-        publisher: String::new(),
-    };
+    let second = world.signed(
+        a,
+        KeyEpoch::from_bytes([2; 16]),
+        Some(first),
+        wraps(&[a]),
+        None,
+    );
     let refused = world.store.publish_epoch_limited(
         world.vault,
         a,

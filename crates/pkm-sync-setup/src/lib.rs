@@ -12,7 +12,7 @@ pub use pkm_pairing::SessionGrant;
 use pkm_pairing::{
     JOINER, PairingSecrets, Pake, PakeHost, PakeJoiner, SystemRng, WRONG_CODE, new_code,
 };
-use pkm_sync::{ChainOp, DeviceId, VaultId, envelope::VaultKey};
+use pkm_sync::{ChainChange, ChainOp, DeviceId, VaultId, envelope::VaultKey};
 use rand_core::RngCore;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -523,12 +523,17 @@ fn parse_message(value: &serde_json::Value) -> Result<(u64, Vec<u8>), SetupError
 }
 
 impl SetupState {
+    /// Claims a vault with a signed genesis op (docs 4.9): `chain` is
+    /// the `Create` op signed by the owner key over this device's
+    /// signing and wrapping keys. Every vault has a chain from setup
+    /// on; there is no chain-less claim.
     pub fn claim(
         server: &str,
         setup_code: &str,
         name: &str,
         key: [u8; 32],
         recovery_public: Option<String>,
+        chain: ChainOp,
     ) -> Result<Self, SetupError> {
         let code = setup_code.trim();
         if code.is_empty() {
@@ -546,26 +551,9 @@ impl SetupState {
                 name: name.to_owned(),
                 key,
                 recovery_public,
-                chain: None,
+                chain: Some(chain),
             }),
         })
-    }
-
-    /// Claims with a signed genesis op (docs 4.9): `chain` is the
-    /// `Create` op signed by the owner key over this device's keys.
-    pub fn claim_chained(
-        server: &str,
-        setup_code: &str,
-        name: &str,
-        key: [u8; 32],
-        recovery_public: Option<String>,
-        chain: ChainOp,
-    ) -> Result<Self, SetupError> {
-        let mut state = Self::claim(server, setup_code, name, key, recovery_public)?;
-        if let Inner::Claim(claim) = &mut state.inner {
-            claim.chain = Some(chain);
-        }
-        Ok(state)
     }
 
     pub fn join(input: &str, code: &str, name: &str) -> Result<Self, SetupError> {
@@ -1358,6 +1346,20 @@ mod tests {
         }
     }
 
+    fn dummy_genesis() -> ChainOp {
+        ChainOp {
+            parents: Vec::new(),
+            change: ChainChange::Create {
+                root: "11".repeat(32),
+                device: "22".repeat(16).parse().unwrap(),
+                signing: "33".repeat(32),
+                wrapping: "44".repeat(32),
+            },
+            signer: "11".repeat(32),
+            signature: STANDARD.encode([9u8; 64]),
+        }
+    }
+
     #[test]
     fn a_marker_secret_is_absent_from_debug_errors_and_requests() {
         let mut state = SetupState::claim(
@@ -1418,7 +1420,7 @@ mod tests {
         let vault: VaultId = "11111111111111111111111111111111".parse().unwrap();
 
         let mut claim =
-            SetupState::claim("https://server", "setup-code", "Desk", key, None).unwrap();
+            SetupState::claim("https://server", "setup-code", "Desk", key, None, dummy_genesis()).unwrap();
         assert_eq!(claim.build_request().unwrap().path, "/v1/setup");
         let claimed = claim.handle_response(200, &[], br#"{"vault_id":"11111111111111111111111111111111","device_id":"22222222222222222222222222222222","token":"claim-token"}"#);
         assert!(
@@ -1753,7 +1755,7 @@ mod tests {
         for host in ["http://sync.example.com", "sync.example.com:8080"] {
             assert!(
                 matches!(
-                    SetupState::claim(host, "code", "Desk", [7; 32], None),
+                    SetupState::claim(host, "code", "Desk", [7; 32], None, dummy_genesis()),
                     Err(SetupError::InvalidAddress)
                 ),
                 "claim {host}"
@@ -1796,10 +1798,10 @@ mod tests {
         // user, so it is not re-validated here; the constructors above
         // are the gate for typed addresses and links.
         assert!(
-            SetupState::claim("https://sync.example.com", "code", "Desk", [7; 32], None).is_ok()
+            SetupState::claim("https://sync.example.com", "code", "Desk", [7; 32], None, dummy_genesis()).is_ok()
         );
-        assert!(SetupState::claim("http://127.0.0.1:9", "code", "Desk", [7; 32], None).is_ok());
-        assert!(SetupState::claim("http://localhost:9", "code", "Desk", [7; 32], None).is_ok());
+        assert!(SetupState::claim("http://127.0.0.1:9", "code", "Desk", [7; 32], None, dummy_genesis()).is_ok());
+        assert!(SetupState::claim("http://localhost:9", "code", "Desk", [7; 32], None, dummy_genesis()).is_ok());
         assert!(SetupState::join("http://[::1]:9", "123456", "Phone").is_ok());
     }
 }

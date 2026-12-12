@@ -189,7 +189,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         const signing = newSigningKey();
         const deviceId = newDeviceId();
         const genesis = genesisFor(kit.ownerSigningKey(), signingPublic(signing), wrappingPublic(wrapping), deviceId);
-        const session = SetupSession.claimChained(request.server, request.code, request.name,
+        const session = SetupSession.claim(request.server, request.code, request.name,
           kit.serverKey(), kit.recoveryPublic(), genesis);
         const done = doneResult(await finish(session, request.server));
         const trust = JSON.stringify({
@@ -211,7 +211,7 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         const wrapping = newWrappingKey();
         const signing = newSigningKey();
         const deviceId = newDeviceId();
-        const session = SetupSession.joinChained(request.address, request.code, request.name, wrappingPublic(wrapping), signingPublic(signing), deviceId);
+        const session = SetupSession.join(request.address, request.code, request.name, wrappingPublic(wrapping), signingPublic(signing), deviceId);
         const base = request.address.includes("/v1/pairing/")
           ? request.address.slice(0, request.address.indexOf("/v1/pairing/"))
           : request.address;

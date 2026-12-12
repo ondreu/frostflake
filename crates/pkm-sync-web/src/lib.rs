@@ -396,10 +396,12 @@ async fn web_register(
             let signature =
                 signing.sign_wrapping_registration(device.vault, id, &wrapping.public_hex());
             transport
-                .register_wrapping_signed(&wrapping.public_hex(), &signature)
+                .register_wrapping(&wrapping.public_hex(), &signature)
                 .await
         }
-        _ => transport.register_wrapping(&wrapping.public_hex()).await,
+        _ => Err(SyncError::State(
+            "this device has no signing key; claim or pair it first".into(),
+        )),
     }
 }
 
@@ -430,8 +432,9 @@ fn web_keyring(
             device.vault,
             id,
         ),
-        _ if epochs.epochs.is_empty() => Ok(KeyRing::single(device.key.clone())),
-        _ => Err(SyncError::Untrusted("chain_unavailable".into())),
+        _ => Err(SyncError::State(
+            "this device has no pinned key chain; claim or pair it first".into(),
+        )),
     }
 }
 
@@ -990,7 +993,9 @@ pub async fn rotate_keys(
                 .await
             }
         }
-        _ => Err(SyncError::Untrusted("chain_unavailable".into())),
+        _ => Err(SyncError::State(
+            "this device has no pinned key chain; claim or pair it first".into(),
+        )),
     };
     Ok(match result {
         Ok(report) => serde_json::json!({"ok": {
@@ -1436,31 +1441,9 @@ pub struct SetupSession {
 
 #[wasm_bindgen]
 impl SetupSession {
+    /// Claims with a signed genesis op passed as JSON (docs 4.9).
     #[wasm_bindgen(js_name = claim)]
     pub fn claim(
-        server: &str,
-        setup_code: &str,
-        name: &str,
-        key: &str,
-        recovery_public: &str,
-        wrapping_public: &str,
-    ) -> Result<SetupSession, JsError> {
-        let key = parse_key(key).ok_or_else(|| JsError::new("the key must be 64 hex digits"))?;
-        let state = SetupState::claim(
-            server,
-            setup_code,
-            name,
-            *key.as_bytes(),
-            Some(recovery_public.to_owned()),
-        )
-        .map_err(|error| JsError::new(&error.to_string()))?;
-        let _ = wrapping_public;
-        Ok(Self { state: Some(state) })
-    }
-
-    /// Claims with a signed genesis op passed as JSON (docs 4.9).
-    #[wasm_bindgen(js_name = claimChained)]
-    pub fn claim_chained(
         server: &str,
         setup_code: &str,
         name: &str,
@@ -1471,7 +1454,7 @@ impl SetupSession {
         let key = parse_key(key).ok_or_else(|| JsError::new("the key must be 64 hex digits"))?;
         let genesis: pkm_sync::ChainOp = serde_json::from_str(genesis_json)
             .map_err(|_| JsError::new("invalid genesis op"))?;
-        let state = SetupState::claim_chained(
+        let state = SetupState::claim(
             server,
             setup_code,
             name,
@@ -1526,8 +1509,8 @@ impl SetupSession {
         serde_json::to_string(&op).map_err(|error| JsError::new(&error.to_string()))
     }
 
-    #[wasm_bindgen(js_name = joinChained)]
-    pub fn join_chained(
+    #[wasm_bindgen(js_name = join)]
+    pub fn join(
         address: &str,
         code: &str,
         name: &str,
@@ -1550,17 +1533,7 @@ impl SetupSession {
         Ok(Self { state: Some(state) })
     }
 
-    #[wasm_bindgen(js_name = join)]
-    pub fn join(
-        address: &str,
-        code: &str,
-        name: &str,
-        wrapping_public: &str,
-    ) -> Result<SetupSession, JsError> {
-        let state = SetupState::join_with_public(address, code, name, wrapping_public.to_owned())
-            .map_err(|error| JsError::new(&error.to_string()))?;
-        Ok(Self { state: Some(state) })
-    }
+
 
     /// Joins as a web session (web server mode). The result carries
     /// `session: {device_id, expires_at, read_only, bootstrap}`.
@@ -1598,19 +1571,6 @@ impl SetupSession {
         )
         .map_err(|error| JsError::new(&error.to_string()))?;
         Ok(Self { state: Some(state) })
-    }
-
-    /// Opens a pairing slot as a chained member seed: the worker (page)
-    /// signs the joiner's Add via `addOpFor` when approving (docs 4.9).
-    #[wasm_bindgen(js_name = pairingChained)]
-    pub fn pairing_chained(
-        server: &str,
-        vault_id: &str,
-        token: &str,
-        key: &str,
-        now: f64,
-    ) -> Result<SetupSession, JsError> {
-        Self::pairing(server, vault_id, token, key, now)
     }
 
     #[wasm_bindgen(js_name = devices)]

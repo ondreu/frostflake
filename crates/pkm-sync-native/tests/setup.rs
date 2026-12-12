@@ -144,7 +144,7 @@ fn add_device_as(
     let (host, offer) = match member {
         Some(member) => {
             let trust = trust_for(h, member);
-            setup::open_pairing_chained(
+            setup::open_pairing(
                 &h.base,
                 vault,
                 token,
@@ -214,7 +214,7 @@ async fn a_wrong_code_fails_and_consumes_the_slot() {
     let h = Harness::new(Duration::from_secs(300)).await;
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
-    let (host, offer) = setup::open_pairing_chained(
+    let (host, offer) = setup::open_pairing(
         &h.base,
         first.vault_id,
         &first.token,
@@ -244,7 +244,7 @@ async fn a_wrong_code_fails_and_consumes_the_slot() {
     ));
     assert!(matches!(joiner.join().unwrap(), Err(SetupError::WrongCode)));
     host.cancel();
-    let again = setup::open_pairing_chained(
+    let again = setup::open_pairing(
         &h.base,
         first.vault_id,
         &first.token,
@@ -263,7 +263,7 @@ async fn an_expired_slot_refuses_a_joiner() {
     let h = Harness::new(Duration::from_secs(1)).await;
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
-    let (host, offer) = setup::open_pairing_chained(
+    let (host, offer) = setup::open_pairing(
         &h.base,
         first.vault_id,
         &first.token,
@@ -308,7 +308,7 @@ async fn a_revoked_device_sync_stops_with_the_plain_error() {
         state,
         ca_pem: None,
         max_file_bytes: None,
-        device_id: None,
+        device_id: first.device_id.unwrap(),
     };
     let service = SyncService::start_with(
         replica,
@@ -390,11 +390,11 @@ async fn a_joiner_fetches_the_epoch_wrapped_for_it() {
         &first.wrapping_key.public_hex(),
     );
     store
-        .set_wrapping_public_signed(
+        .set_wrapping_public(
             first.vault_id,
             first.device_id.unwrap(),
             &first.wrapping_key.public_hex(),
-            Some(&registration),
+            &registration,
         )
         .unwrap();
     let devices = store.devices(first.vault_id).unwrap();
@@ -560,7 +560,7 @@ fn rotate_once(
         &credentials.wrapping_key.public_hex(),
     );
     futures_executor::block_on(
-        transport.register_wrapping_signed(&credentials.wrapping_key.public_hex(), &signature),
+        transport.register_wrapping(&credentials.wrapping_key.public_hex(), &signature),
     )
     .unwrap();
     let trust = trust_for(h, credentials);
@@ -592,7 +592,7 @@ async fn a_web_session_approved_after_a_rotation_gets_a_lease_and_every_epoch_ke
 
     // Without a wrapping key the member cannot hand the new epoch on, so the
     // approval stops instead of creating a device that cannot read.
-    let (host, offer) = setup::open_pairing_chained(
+    let (host, offer) = setup::open_pairing(
         &h.base,
         first.vault_id,
         &first.token,
@@ -631,7 +631,7 @@ async fn a_web_session_approved_after_a_rotation_gets_a_lease_and_every_epoch_ke
     assert!(joiner.join().unwrap().is_err());
     host.cancel();
 
-    let (host, offer) = setup::open_pairing_chained(
+    let (host, offer) = setup::open_pairing(
         &h.base,
         first.vault_id,
         &first.token,
@@ -719,7 +719,7 @@ async fn a_host_dropped_right_after_approval_still_lets_the_joiner_finish() {
     let kit = RecoveryKit::generate();
     let first = claim(&h, &kit);
     for round in 0..3 {
-        let (host, offer) = setup::open_pairing_chained(
+        let (host, offer) = setup::open_pairing(
             &h.base,
             first.vault_id,
             &first.token,

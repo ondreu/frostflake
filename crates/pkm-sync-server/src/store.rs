@@ -400,10 +400,10 @@ impl Store {
         Ok(found.flatten())
     }
 
-    /// Provisions a chained vault with one device row carrying its
-    /// pinned signing/wrapping keys (tests and CLI provisioning, docs 4.9).
-    /// Does not touch the chain; pair via `append_chain_op` first.
-    pub fn add_chained_device(
+    /// Provisions one device row carrying its pinned signing/wrapping
+    /// keys (docs 4.9). Does not touch the chain; admit the device
+    /// with a genesis/Add op via `setup_vault`/`append_chain_op`.
+    pub fn add_device(
         &self,
         vault: VaultId,
         name: &str,
@@ -424,16 +424,6 @@ impl Store {
         )?;
         transaction.commit()?;
         Ok(out)
-    }
-
-    /// Adds a device and returns its new token, shown once; only its digest
-    /// is stored.
-    pub fn add_device(&self, vault: VaultId, name: &str) -> Result<(DeviceId, String)> {
-        let mut database = self.database();
-        let transaction = database.transaction()?;
-        let device = insert_device(&transaction, vault, name, &NewDevice::durable(self.now()))?;
-        transaction.commit()?;
-        Ok(device)
     }
 
     /// The setup code is made once, when the store has no vaults. Only its
@@ -481,26 +471,18 @@ impl Store {
     /// Legacy form without a key chain (CLI provisioning): the caller
     /// supplies the device id via `setup_vault_with_chain` to claim
     /// trust; this form creates no chain and the device cannot rotate.
+    /// Uses a setup code once, claiming the vault's key chain: the
+    /// caller-supplied `Create` op is verified (root signer over the
+    /// device's pinned signing/wrapping keys) and stored atomically
+    /// with the vault, its first device and the owner public key.
+    /// Every vault has a chain from setup on (docs 4.9); there is no
+    /// chain-less setup.
     pub fn setup_vault(
         &self,
         code: &str,
         name: &str,
         recovery_public: Option<&str>,
-    ) -> Result<(VaultId, DeviceId, String)> {
-        self.setup_vault_chained(code, name, recovery_public, None, None)
-    }
-
-    /// Uses a setup code once, claiming the vault's key chain: the
-    /// caller-supplied `Create` op is verified (root signer over the
-    /// device's pinned signing/wrapping keys) and stored atomically
-    /// with the vault, its first device and the owner public key.
-    pub fn setup_vault_chained(
-        &self,
-        code: &str,
-        name: &str,
-        recovery_public: Option<&str>,
-        chain: Option<&ChainOp>,
-        _unused: Option<()>,
+        chain: &ChainOp,
     ) -> Result<(VaultId, DeviceId, String)> {
         if let Some(public) = recovery_public
             && (public.len() != 64 || !public.bytes().all(|byte| byte.is_ascii_hexdigit()))
@@ -521,31 +503,28 @@ impl Store {
             return Err(StoreError::NotFound);
         }
         let vault = VaultId::random().map_err(random_error)?;
-        let (chain_device, chain_signing, chain_wrapping, owner_public) = match chain {
-            Some(op) => {
-                let ChainChange::Create {
-                    root,
-                    device,
-                    signing,
-                    wrapping,
-                } = &op.change
-                else {
-                    return Err(StoreError::InvalidEpoch);
-                };
-                if op.signer != *root || !op.verifies() || !op.parents.is_empty() {
-                    return Err(StoreError::InvalidEpoch);
-                }
-                if !valid_hex_pub(root) || !valid_hex_pub(signing) || !valid_hex_pub(wrapping) {
-                    return Err(StoreError::InvalidEpoch);
-                }
-                (
-                    Some(*device),
-                    Some(signing.to_ascii_lowercase()),
-                    Some(wrapping.to_ascii_lowercase()),
-                    Some(root.to_ascii_lowercase()),
-                )
+        let (chain_device, chain_signing, chain_wrapping, owner_public) = {
+            let ChainChange::Create {
+                root,
+                device,
+                signing,
+                wrapping,
+            } = &chain.change
+            else {
+                return Err(StoreError::InvalidEpoch);
+            };
+            if chain.signer != *root || !chain.verifies() || !chain.parents.is_empty() {
+                return Err(StoreError::InvalidEpoch);
             }
-            None => (None, None, None, None),
+            if !valid_hex_pub(root) || !valid_hex_pub(signing) || !valid_hex_pub(wrapping) {
+                return Err(StoreError::InvalidEpoch);
+            }
+            (
+                Some(*device),
+                Some(signing.to_ascii_lowercase()),
+                Some(wrapping.to_ascii_lowercase()),
+                Some(root.to_ascii_lowercase()),
+            )
         };
         transaction.execute(
             "INSERT INTO vaults (vault_id, sequence, recovery_public, owner_signing_public) VALUES (?1, 0, ?2, ?3)",
@@ -555,20 +534,17 @@ impl Store {
                 owner_public
             ],
         )?;
-        let (device, token) = if let Some(expected) = chain_device {
-            insert_device_with_id(
-                &transaction,
-                vault,
-                expected,
-                name,
-                &NewDevice::durable(self.now()),
-                chain_signing.as_deref(),
-                chain_wrapping.as_deref(),
-            )?
-        } else {
-            insert_device(&transaction, vault, name, &NewDevice::durable(self.now()))?
-        };
-        if let Some(op) = chain {
+        let (device, token) = insert_device_with_id(
+            &transaction,
+            vault,
+            chain_device.expect("genesis names the first device"),
+            name,
+            &NewDevice::durable(self.now()),
+            chain_signing.as_deref(),
+            chain_wrapping.as_deref(),
+        )?;
+        {
+            let op = chain;
             transaction.execute(
                 "INSERT INTO chain_ops (vault_id, op_id, body, inserted) VALUES (?1, ?2, ?3, 0)",
                 params![
@@ -612,61 +588,39 @@ impl Store {
         Ok(())
     }
 
-    /// Registers the device's X25519 wrapping public key. The public key is
-    /// not a secret and is returned only in the internal device row.
-    /// The optional chained devices row supplies `signing_public` for
-    /// the signature check; `signature` is verified against the
-    /// device's pinned signing key when the vault has a chain.
+    /// Registers the device's X25519 wrapping public key, verified
+    /// against the device's own signing signature over the
+    /// registration (docs 4.9). Unsigned registrations are refused:
+    /// every vault has a chain, and every member device has a pinned
+    /// signing key. The public key is not a secret.
     pub fn set_wrapping_public(
         &self,
         vault: VaultId,
         device: DeviceId,
         public: &str,
-    ) -> Result<()> {
-        self.set_wrapping_public_signed(vault, device, public, None)
-    }
-
-    /// Like [`Self::set_wrapping_public`] but verifies the device's
-    /// signing-key signature over the registration (docs 4.9). A vault
-    /// with a chain refuses unsigned registrations; a chain-less vault
-    /// (CLI provisioning) accepts unsigned ones.
-    pub fn set_wrapping_public_signed(
-        &self,
-        vault: VaultId,
-        device: DeviceId,
-        public: &str,
-        signature: Option<&str>,
+        signature_b64: &str,
     ) -> Result<()> {
         if public.len() != 64 || !public.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(StoreError::InvalidEpoch);
         }
+        if signature_b64.trim().is_empty() {
+            return Err(StoreError::InvalidEpoch);
+        }
         {
             let database = self.database();
-            let chained: Option<i64> = database
+            let signing: Option<Option<String>> = database
                 .query_row(
-                    "SELECT 1 FROM vaults WHERE vault_id = ?1 AND owner_signing_public IS NOT NULL",
-                    [vault.to_string()],
+                    "SELECT signing_public FROM devices WHERE vault_id = ?1 AND device_id = ?2",
+                    params![vault.to_string(), device.to_string()],
                     |row| row.get(0),
                 )
                 .optional()?;
-            if chained.is_some() {
-                let Some(signature) = signature.filter(|text| !text.trim().is_empty()) else {
-                    return Err(StoreError::InvalidEpoch);
-                };
-                let signing: Option<Option<String>> = database
-                    .query_row(
-                        "SELECT signing_public FROM devices WHERE vault_id = ?1 AND device_id = ?2",
-                        params![vault.to_string(), device.to_string()],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                let Some(Some(signing)) = signing else {
-                    return Err(StoreError::InvalidEpoch);
-                };
-                let payload = chain::wrapping_payload(vault, device, public);
-                if !chain::verify_ed25519_hex(&signing, &payload, signature) {
-                    return Err(StoreError::InvalidEpoch);
-                }
+            let Some(Some(signing)) = signing else {
+                return Err(StoreError::InvalidEpoch);
+            };
+            let payload = chain::wrapping_payload(vault, device, public);
+            if !chain::verify_ed25519_hex(&signing, &payload, signature_b64) {
+                return Err(StoreError::InvalidEpoch);
             }
         }
         let changed = self.database().execute(
@@ -1113,17 +1067,11 @@ impl Store {
         if offered.len() != approval.wraps.len() || offered != canonical {
             return Err(StoreError::InvalidWraps);
         }
-        // Chained vaults: a durable approval must carry the member's
-        // signed Add op for exactly this device and wrapping key; the
-        // op is verified against the stored replay before minting.
-        let chained_vault: Option<i64> = transaction
-            .query_row(
-                "SELECT 1 FROM vaults WHERE vault_id = ?1 AND owner_signing_public IS NOT NULL",
-                [vault.to_string()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let chain_device = if chained_vault.is_some() && approval.lease_seconds.is_none() {
+        // Every vault has a chain: a durable approval must carry the
+        // member's signed Add op for exactly this device and wrapping
+        // key; the op is verified before minting. Web sessions are
+        // not members and carry no op.
+        let chain_device = if approval.lease_seconds.is_none() {
             let Some(op) = &approval.chain_add else {
                 return Err(StoreError::InvalidWraps);
             };
@@ -1185,17 +1133,15 @@ impl Store {
             )?,
             None => insert_device(&transaction, vault, name, &new_device)?,
         };
-        if let Some(op) = &approval.chain_add {
-            if chain_device.is_some() {
-                transaction.execute(
-                    "INSERT INTO chain_ops (vault_id, op_id, body, inserted) VALUES (?1, ?2, ?3, 1)",
-                    params![
-                        vault.to_string(),
-                        op.id(),
-                        serde_json::to_string(op).map_err(|_| StoreError::InvalidWraps)?
-                    ],
-                )?;
-            }
+        if let (Some(op), Some(_)) = (&approval.chain_add, chain_device) {
+            transaction.execute(
+                "INSERT INTO chain_ops (vault_id, op_id, body, inserted) VALUES (?1, ?2, ?3, 1)",
+                params![
+                    vault.to_string(),
+                    op.id(),
+                    serde_json::to_string(op).map_err(|_| StoreError::InvalidWraps)?
+                ],
+            )?;
         }
         for (epoch, sealed) in &approval.wraps {
             transaction.execute(
@@ -1290,9 +1236,9 @@ impl Store {
                 return Err(StoreError::InvalidEpoch);
             }
         }
-        // Chained vaults: verify the publication signature and that the
-        // publisher is a member with pinned keys (docs 4.9). Chain-less
-        // vaults (CLI provisioning) keep the coverage-only path.
+        // Every vault has a key chain (docs 4.9): verify the
+        // publication signature and that the publisher is a member
+        // with pinned keys. Unsigned epochs are refused.
         let mut database = self.database();
         let transaction = database.transaction()?;
         let chained_root: Option<String> = transaction
@@ -1303,17 +1249,21 @@ impl Store {
             )
             .optional()?
             .flatten();
-        if let Some(root) = &chained_root {
-            if chain::check_publication(publish).is_some() {
-                return Err(StoreError::InvalidEpoch);
-            }
-            let members = self.chain_members_in_tx(&transaction, vault, root)?;
-            let publisher_record = members
-                .values()
-                .find(|record| record.signing == publish.publisher)
-                .ok_or(StoreError::InvalidEpoch)?;
-            let _ = publisher_record;
-            // Coverage: every member wrapped, no unknown recipients.
+        let Some(root) = &chained_root else {
+            return Err(StoreError::InvalidEpoch);
+        };
+        if chain::check_publication(publish).is_some() {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let members = self.chain_members_in_tx(&transaction, vault, root)?;
+        if !members
+            .values()
+            .any(|record| record.signing == publish.publisher)
+        {
+            return Err(StoreError::InvalidEpoch);
+        }
+        // Coverage: every member wrapped, no unknown recipients.
+        {
             let member_ids: std::collections::BTreeSet<DeviceId> =
                 members.keys().copied().collect();
             let wrapped_ids: std::collections::BTreeSet<DeviceId> =
@@ -1333,33 +1283,6 @@ impl Store {
             .optional()?
             .flatten();
         if recovery_public.is_some() && publish.recovery.is_none() {
-            return Err(StoreError::InvalidEpoch);
-        }
-        let active: Vec<DeviceId> = {
-            let mut statement = transaction.prepare(&format!(
-                "SELECT device_id FROM devices WHERE vault_id = ?1 AND {}",
-                ACTIVE.replace("?now", "?2")
-            ))?;
-            let rows = statement
-                .query_map(params![vault.to_string(), to_sql(self.now())], |row| {
-                    row.get::<_, String>(0)
-                })?;
-            let mut devices = Vec::new();
-            for row in rows {
-                let text = row?;
-                if let Ok(id) = text.parse() {
-                    devices.push(id);
-                }
-            }
-            devices
-        };
-        let wrapped: std::collections::BTreeSet<DeviceId> =
-            publish.wraps.iter().map(|wrap| wrap.device).collect();
-        if chained_root.is_none()
-            && (active.is_empty()
-                || active.len() != wrapped.len()
-                || active.iter().any(|device| !wrapped.contains(device)))
-        {
             return Err(StoreError::InvalidEpoch);
         }
         if let Some(parent) = publish.parent {

@@ -274,7 +274,11 @@ fn server_config(files: &SyncFiles, meta: &ServerMeta) -> Result<SyncConfig, Com
         state,
         ca_pem: None,
         max_file_bytes: Some(pkm_sync_native::DEFAULT_MAX_FILE_BYTES),
-        device_id: meta.device_id.as_deref().and_then(|text| text.parse().ok()),
+        device_id: meta
+            .device_id
+            .as_deref()
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| failed("config_failed", "The saved device id is missing."))?,
     })
 }
 
@@ -418,75 +422,66 @@ pub async fn server_setup(
                 "This vault already has a server setup.",
             ));
         }
-        let (key, recovery_public) = match stored_server_key(&files.id)? {
-            Some(key) => (key, None),
-            None => {
-                let setup = lock(&open.setup);
-                let kit = setup.kit.as_ref().ok_or_else(|| {
-                    failed(
-                        "kit_required",
-                        "Create a recovery kit to use a sync server.",
-                    )
-                })?;
-                let confirmed = setup.saved
-                    || answers
-                        .as_ref()
-                        .is_some_and(|answers| kit.confirms(answers));
-                if !confirmed {
-                    return Err(failed(
-                        "kit_not_confirmed",
-                        "Those words do not match the recovery kit. Check them and try again.",
-                    ));
-                }
-                let key = kit.server_content_key();
-                let recovery_public = kit.recovery_public();
-                drop(setup);
-                save_server_key(&files.id, key)?;
-                (key, Some(recovery_public))
-            }
-        };
-        let credentials = match (recovery_public.as_deref(), {
+        // The recovery kit derives both the content key and the owner
+        // signing key for the chained claim (docs 4.9), so claiming
+        // always needs the kit.
+        let (key, recovery_public, owner_secret) = {
             let setup = lock(&open.setup);
-            setup.kit.as_ref().map(|kit| kit.owner_signing_key())
-        }) {
-            (Some(recovery), Some(owner_secret)) => {
-                let owner = pkm_sync_native::DeviceSigningKey::from_bytes(owner_secret);
-                let signing =
-                    pkm_sync_native::DeviceSigningKey::generate().map_err(|error| {
-                        failed("server_setup_failed", error.to_string())
-                    })?;
-                let wrapping = pkm_sync_native::WrappingKey::generate().map_err(|error| {
-                    failed("server_setup_failed", error.to_string())
-                })?;
-                let device_id = pkm_sync::DeviceId::from_bytes({
-                    let mut bytes = [0u8; 16];
-                    getrandom::fill(&mut bytes).map_err(|error| {
-                        failed("server_setup_failed", format!("{error}"))
-                    })?;
-                    bytes
-                });
-                let genesis = owner.sign_create(
-                    &owner.public_hex(),
-                    device_id,
-                    &signing.public_hex(),
-                    &wrapping.public_hex(),
-                );
-                server_setup::first_device_chained(
-                    &server,
-                    &setup_code,
-                    &name,
-                    key,
-                    Some(recovery.to_owned()),
-                    genesis,
-                    wrapping,
-                    signing,
-                    device_id,
-                    None,
+            let kit = setup.kit.as_ref().ok_or_else(|| {
+                failed(
+                    "kit_required",
+                    "Create a recovery kit to use a sync server.",
                 )
-                .map_err(|error| failed("server_setup_failed", error.to_string()))?
+            })?;
+            let confirmed = setup.saved
+                || answers
+                    .as_ref()
+                    .is_some_and(|answers| kit.confirms(answers));
+            if !confirmed {
+                return Err(failed(
+                    "kit_not_confirmed",
+                    "Those words do not match the recovery kit. Check them and try again.",
+                ));
             }
-            _ => server_setup::first_device_with_key(&server, &setup_code, &name, key, recovery_public)
-                .map_err(|error| failed("server_setup_failed", error.to_string()))?,
+            let key = kit.server_content_key();
+            let recovery_public = kit.recovery_public();
+            let owner_secret = kit.owner_signing_key();
+            drop(setup);
+            save_server_key(&files.id, key)?;
+            (key, Some(recovery_public), owner_secret)
+        };
+        let credentials = {
+            let recovery = recovery_public.expect("kit recovery public");
+            let owner = pkm_sync_native::DeviceSigningKey::from_bytes(owner_secret);
+            let signing = pkm_sync_native::DeviceSigningKey::generate()
+                .map_err(|error| failed("server_setup_failed", error.to_string()))?;
+            let wrapping = pkm_sync_native::WrappingKey::generate()
+                .map_err(|error| failed("server_setup_failed", error.to_string()))?;
+            let device_id = pkm_sync::DeviceId::from_bytes({
+                let mut bytes = [0u8; 16];
+                getrandom::fill(&mut bytes)
+                    .map_err(|error| failed("server_setup_failed", format!("{error}")))?;
+                bytes
+            });
+            let genesis = owner.sign_create(
+                &owner.public_hex(),
+                device_id,
+                &signing.public_hex(),
+                &wrapping.public_hex(),
+            );
+            server_setup::first_device_genesis(
+                &server,
+                &setup_code,
+                &name,
+                key,
+                Some(recovery),
+                genesis,
+                wrapping,
+                signing,
+                device_id,
+                None,
+            )
+            .map_err(|error| failed("server_setup_failed", error.to_string()))?
         };
         // `credentials.server` is the normalized URL (a typed bare address
         // gains its http:// scheme there); keep that form in the config.
@@ -659,22 +654,24 @@ pub async fn server_add_device(
             .device_id
             .as_deref()
             .and_then(|text| text.parse().ok());
-        let (host, _) = match (signing, trust, device_id) {
-            (Some(signing), Some(trust), Some(device)) => server_setup::open_pairing_chained(
-                &meta.server,
-                vault,
-                &token,
-                &key,
-                wrapping,
-                signing,
-                trust,
-                device,
-                None,
-            )
-            .map_err(|error| failed("pairing_failed", error.to_string()))?,
-            _ => server_setup::open_pairing(&meta.server, vault, &token, &key, wrapping)
-                .map_err(|error| failed("pairing_failed", error.to_string()))?,
+        let (Some(signing), Some(trust), Some(device)) = (signing, trust, device_id) else {
+            return Err(failed(
+                "pairing_failed",
+                "This device has no pinned key chain; claim or pair it first.",
+            ));
         };
+        let (host, _) = server_setup::open_pairing(
+            &meta.server,
+            vault,
+            &token,
+            &key,
+            wrapping,
+            signing,
+            trust,
+            device,
+            None,
+        )
+        .map_err(|error| failed("pairing_failed", error.to_string()))?;
         let status = host.status();
         lock(&open.setup).server_pairing = Some(host);
         Ok(status)
