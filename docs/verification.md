@@ -13,6 +13,18 @@ dated history, with the bugs each run found, is in `plan.md` under
 **Status**. Update the table below whenever a check is run on a new
 commit. Use synthetic vaults only.
 
+## Artifact state core (December 12, 2026)
+
+| Check | Result |
+| --- | --- |
+| `cargo test --locked -p pkm-core --test artifact_state` | Exit 101 on the initial stub, five failures. Exit 0 after implementation, five passes. Covers BOM and CRLF preservation, escaped markup, stale artifact and containing-file revisions, malformed records, tombstones, size caps, and ambiguous state markers. |
+| `cargo test --locked -p pkm-core` | Exit 0. |
+| `cargo clippy --locked -p pkm-core --all-targets -- -D warnings` | Exit 0. |
+| `scripts/run_heavy.sh -- scripts/check.sh` | Exit 75 before checks started. The cloud workspace could not meet the full build's disk-space floor. |
+| Runtime integration | Vault writes, sync union and pending conflicts, sandbox isolation and physical-phone checks are pending. |
+
+The branch requires the six-job GitHub gate on its exact commit before merging.
+
 ## Regression checks on every push
 
 `scripts/check.sh` runs every check that needs no root, display, or other
