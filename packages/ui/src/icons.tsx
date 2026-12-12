@@ -2,6 +2,10 @@
 // Decorative by default: give the button around an icon an accessible name.
 
 const paths = {
+  arrowUp: "M12 19V5 M6 11l6-6 6 6",
+  chat: "M4 5h16v12H9l-5 4z M8 10h8 M8 13h5",
+  minus: "M6 12h12",
+  square: "M6 6h12v12H6z",
   panel: "M4 5h16v14H4z M9 5v14",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20 20l-4-4",
   plus: "M12 5v14 M5 12h14",
@@ -30,7 +34,16 @@ const paths = {
   spark: "M12 3v4 M12 17v4 M3 12h4 M17 12h4 M6.3 6.3l2.8 2.8 M14.9 14.9l2.8 2.8 M17.7 6.3l-2.8 2.8 M9.1 14.9l-2.8 2.8",
   check: "M5 12.5l4.5 4.5L19 7.5",
   dots: "M5 12h.01 M12 12h.01 M19 12h.01",
+  pin: "M8 3h8l-1 6 3 3v2H6v-2l3-3-1-6z M12 14v7",
+  bold: "M7 4h6a4 4 0 0 1 0 8H7z M7 12h7a4 4 0 0 1 0 8H7z",
+  italic: "M13 4h6 M5 20h6 M15 4 9 20",
+  strike: "M4 12h16 M17 6a9 9 0 0 0-5-2c-4 0-6 2-6 4m12 7c0 3-2 5-6 5a8 8 0 0 1-6-2",
+  code: "M8 6 2 12l6 6m8-12 6 6-6 6m-2-15-4 18",
+  image: "M4 5h16v14H4z M4 16l5-5 4 4 3-2 4 4 M15.5 9h.01",
+  link: "M10 13.5l4-4 M8.7 15l-1 1a3 3 0 0 1-4.2-4.2l3-3a3 3 0 0 1 4.2 0 M15.3 9l1-1a3 3 0 0 1 4.2 4.2l-3 3a3 3 0 0 1-4.2 0",
+  comment: "M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
   refresh: "M20 11a8 8 0 0 0-14.3-4.9L4 8 M4 4v4h4 M4 13a8 8 0 0 0 14.3 4.9L20 16 M20 20v-4h-4",
+  history: "M4 5v5h5 M4.5 10a8 8 0 1 1 1.8 7.5 M12 8v5l3 2",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0",
   objects: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M15.5 13l4.5 3.5-4.5 3.5-4.5-3.5z",
 } as const;

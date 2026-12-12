@@ -239,7 +239,9 @@ impl Vault {
                     return Err(stale(None));
                 }
                 match self.root.create_dir(folder) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        crate::durable::sync_directory_after(&self.root, "types_folder")?;
+                    }
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(error) => return Err(error.into()),
                 }

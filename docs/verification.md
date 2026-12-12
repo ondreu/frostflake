@@ -1,5 +1,13 @@
 # Verification
 
+## V9 shell gate (December 12, 2026)
+
+GitHub Actions run 48906593678 passed check, web, desktop, docker, windows and supply-chain on `d5611f8be32db007eaccb2776345f4be9d0d9009`. The native run exercised citation search, batch and recovery access, and dropping a file into a second editor while preserving the original note. The latest shell rebase includes the mesh removal fix and requires a fresh exact-commit gate.
+
+## V9 Welcome and creation (December 12, 2026)
+
+The final local build passed `apps/web/node_modules/.bin/tsc -p apps/web`, `apps/desktop/node_modules/.bin/tsc -p apps/desktop`, `apps/web/node_modules/.bin/vite build --config apps/web/vite.config.ts --logLevel error apps/web`, `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` and `node scripts/check_snowbox.mjs` (all exit 0). Chromium passed `node scripts/web_welcome.mjs --screenshots`, `node scripts/web_mobile.mjs`, `node scripts/web_shell.mjs` and `WEB_SPIKE_ONLY=objects node scripts/web_spike.mjs` (all exit 0). Native and full integration checks run in the six-job branch gate.
+
 What is checked, how to run it, and the latest result of each check. The
 dated history, with the bugs each run found, is in `plan.md` under
 **Status**. Update the table below whenever a check is run on a new
@@ -1772,6 +1780,28 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
 | GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
 
+## Glacier V9 shell (December 11, 2026)
+
+| Check | Latest result |
+| --- | --- |
+| Web build | `npm --prefix apps/web run build` exited 0 on `b7251d2`. This builds the Rust WASM modules, runs TypeScript and creates the production bundle. |
+| Snowbox workspace | `node scripts/web_shell.mjs --screenshots` exited 0 on `b7251d2`. The 64 app and V9 PNGs are indexed in `docs/design/COVERAGE.md`. |
+| Existing browser harnesses | `node scripts/web_mobile.mjs`, `node scripts/web_welcome.mjs`, and `node scripts/web_embeds.mjs` each exited 0 on `b7251d2`. |
+| UI and browser unit tests | `node --experimental-strip-types --test packages/ui/tests/*.test.ts apps/web/tests/*.test.ts` exited 0 with 261 tests on `b7251d2`. |
+| Static checks | `node scripts/check_snowbox.mjs` and `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` exited 0 on `b7251d2`. |
+| Full local checks | `scripts/check.sh` stopped during Clippy with exit 130 when Cloud storage dropped below the 5 GB floor. The `scripts/desktop_checks.sh` invocation was refused by `run_heavy.sh` with exit 75 for the same floor. Native WebKitGTK and WebDriver are also unavailable in this Cloud checkout. The aggregate web and native suites are covered by the GitHub branch gate. |
+
+The first exact-commit branch gate (`9f7838b`, run `48874404302`) found two issues. The desktop harness looked for citation search before opening Deep search. The web harness caught Excalidraw's remote font fallback when the app restored a drawing tab. The follow-up exercises citation search through its new entry, uses bundled fonts with system fallback, and asserts that restoring a drawing requests no remote fonts. The production frontend bundle, `web_shell.mjs` and `web_mobile.mjs` exited 0 after the fixes.
+
+## Glacier V9 follow-up (December 12, 2026)
+
+| Check | Latest focused result |
+| --- | --- |
+| Browser and desktop types | `apps/web/node_modules/.bin/tsc -p apps/web` and `apps/desktop/node_modules/.bin/tsc -p apps/desktop` exited 0 in the focused checkouts. |
+| Editor and conflicts | `WEB_SPIKE_ONLY=pending node scripts/web_spike.mjs` and `WEB_SPIKE_ONLY=block-controls node scripts/web_spike.mjs` exited 0 on both browser stores. `cargo test --locked --offline -p pkm-sync a_pended_conflict_survives_a_restart_and_resolves_each_way` passed. `node scripts/web_sync.mjs /dev/shm/frostflake-sync-test/debug` and the same command with `--store indexeddb` exited 0, including vault rename, pending versions, and history restore. |
+| Tasks and comments | `WEB_SPIKE_ONLY=tasks-workspace`, `WEB_SPIKE_ONLY=tasksquery`, and `WEB_SPIKE_ONLY=comment-workspace` with `node scripts/web_spike.mjs` exited 0 in focused Chromium runs. The tests verify exact stored bytes and the phone List restriction. |
+| Rendering | `WEB_SPIKE_ONLY=rendering` and `WEB_SPIKE_ONLY=render` with `node scripts/web_spike.mjs` exited 0 on both stores. `node scripts/web_attachments.mjs` and `node scripts/web_embeds.mjs` exited 0. |
+| Visual evidence | Paired production web and V9 captures use a disposable Snowbox copy. See `docs/design/COVERAGE.md` for the capture commands and coverage. Native screenshots and physical phone interaction need separate checks. |
 ## Nightly fuzzing: parsers and write-path planners (branch `iris/nightly-fuzz`, 2026-12-12)
 
 `fuzz/` (cargo-fuzz/libFuzzer, outside the main workspace) gained seven

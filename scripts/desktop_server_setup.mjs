@@ -163,10 +163,10 @@ exec '${desktopBinary}' 2>>'${join(config + ".log")}'
 
 async function createVault(window, name) {
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.button("Create a vault"));
+  await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
   await window.fill("form.welcome-card input:not([type])", name);
   await window.click(await window.button("Choose a folder…"));
-  await window.until("return document.querySelector('.welcome-where code') !== null");
+  await window.until("return document.querySelector('.welcome-location') !== null");
   await window.click(await window.button("Create vault"));
   await window.until("return document.querySelector('header .subtitle')?.textContent === arguments[0]", name);
 }
@@ -180,8 +180,8 @@ async function openRecent(window, name) {
 
 async function openSync(window) {
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
-  await window.until("return document.querySelector('dialog.settings[open]') !== null");
-  await window.run(`[...document.querySelectorAll('dialog.settings .set-nav button')]
+  await window.until("return document.querySelector('.settings-workspace') !== null");
+  await window.run(`[...document.querySelectorAll('.settings-workspace .set-nav button')]
     .find((button) => button.textContent === 'Sync').click()`);
 }
 
@@ -316,7 +316,7 @@ try {
   secondSession = secondAgain.sessionId;
   await openRecent(secondAgain.window, "Second");
   await openSync(secondAgain.window);
-  await secondAgain.window.until("return document.querySelector('dialog.settings[open]')?.innerText.includes('removed from the vault')");
+  await secondAgain.window.until("return document.querySelector('.settings-workspace')?.innerText.includes('removed from the vault')");
 
   console.log("Desktop server setup checks passed: the first window claimed the server through the recovery-kit "
     + "screen, the second joined by link and code, notes crossed both ways byte for byte, and the second showed "

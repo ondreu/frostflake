@@ -6,6 +6,8 @@
 //! ratio, requires the cached plan to equal a fresh vault's plan, and
 //! requires an external edit between preview and apply to be refused with
 //! `links_changed` (never served from a stale cached source).
+//! The cold-preview bound is deterministic (fill counters), not a
+//! wall-clock ratio; see the guard body below.
 
 use std::fs;
 use std::io::Write;
@@ -392,7 +394,23 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
         fs::create_dir_all(state.path().join(name)).unwrap();
     }
     let cold_vault = Vault::open_with_batch_state(root.path(), state.path().join("cold")).unwrap();
+    let fills_before = pkm_vault_fs::fill_counts_for_tests();
     let (cold_updates, _) = preview_updates(&cold_vault, &hub_revision, "cold-move");
+    let fills_after_cold = pkm_vault_fs::fill_counts_for_tests();
+    // Deterministic cold guard (see below): the cold preview fills every
+    // note link-only and performs zero full fills.
+    assert_eq!(
+        fills_after_cold.0 - fills_before.0,
+        0,
+        "cold move preview performed {} full ParsedNote fills (must be link-only)",
+        fills_after_cold.0 - fills_before.0
+    );
+    assert!(
+        fills_after_cold.1 - fills_before.1 >= MOVE_NOTES as u64,
+        "cold move preview link-only fills {} < fixture notes {} (cache must be filled per note)",
+        fills_after_cold.1 - fills_before.1,
+        MOVE_NOTES
+    );
     assert_eq!(
         cold_updates.len(),
         MOVE_NOTES,
@@ -405,6 +423,7 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
 
     let vault = Vault::open_with_batch_state(root.path(), state.path().join("warm")).unwrap();
     let (warm_updates, _) = timed(|| preview_updates(&vault, &hub_revision, "warm-move")).0;
+    let fills_after_warm = pkm_vault_fs::fill_counts_for_tests();
     let (rep_updates, rep_t1) = timed(|| preview_updates(&vault, &hub_revision, "warm-move-2").0);
     let (_, rep_t2) = timed(|| {
         let _ = preview_updates(&vault, &hub_revision, "warm-move-3");
@@ -415,16 +434,34 @@ fn repeat_move_preview_and_apply_are_fast_and_fresh() {
         "cached move plan != fresh-vault plan"
     );
     assert_eq!(warm_updates, cold_updates);
+    // Repeat previews on the same Vault must not re-fill anything:
+    // every note is served from the stamp cache. (A cache miss here
+    // would show up as a new fill, deterministically, instead of a
+    // wall-clock ratio.)
+    let fills_after_repeat = pkm_vault_fs::fill_counts_for_tests();
+    assert_eq!(
+        fills_after_repeat,
+        fills_after_warm,
+        "repeat move previews performed new fills (full {}, link-only {}): \
+         the repeat call must be served entirely from the parse cache",
+        fills_after_repeat.0 - fills_after_warm.0,
+        fills_after_repeat.1.saturating_sub(fills_after_warm.1)
+    );
     // Measured bound (see perf doc): on the bench desktop at 6,000 notes
-    // the cold preview is ~480 ms and the cached repeat ~140 ms
-    // (cold/3.4); the repeat floor is the tree walk + stamp checks +
-    // resolver builds + candidate re-parse, which the parse cache does
-    // not remove. cold/3 discriminates a cache miss (repeat ~= cold,
+    // the link-only cold preview is ~330 ms and the cached repeat ~80 ms
+    // (cold/1.9 in this fixture: cold ~275 ms, repeat ~140 ms); the
+    // repeat floor is the tree walk + stamp checks + resolver builds +
+    // candidate re-parse, which the parse cache does not remove.
+    // 2/3 of cold discriminates a cache miss (repeat ~= cold,
     // as the red run showed: 55 ms vs a 54 ms cold at 2,000 notes)
-    // with headroom on both sides.
+    // with headroom on both sides. (This bound was cold/3 while the cold
+    // scan still paid the full parse fill; the repaired cold scan is
+    // faster; the fill counters below now guard the cache-miss case
+    // deterministically, and this ratio only needs to catch a repeat
+    // that silently stopped reusing the cache.)
     assert!(
-        rep_t * 3 <= cold_t,
-        "repeat move preview {rep_t:?} > cold/3 {cold_t:?}"
+        rep_t * 3 <= cold_t * 2,
+        "repeat move preview {rep_t:?} > 2/3 cold {cold_t:?}"
     );
     assert!(rep_t < std::time::Duration::from_secs(5));
 

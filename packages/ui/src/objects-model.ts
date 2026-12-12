@@ -276,8 +276,9 @@ export function objectErrorMessage(error: unknown): string {
     return message ? `${sentence} ${message}` : sentence.replace(/:$/, ".");
   }
   if (shaped?.message) return shaped.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  if (error instanceof Error) return error.message || "Something went wrong. Try again.";
+  if (typeof error === "string" && error) return error;
+  return "Something went wrong. Try again.";
 }
 
 /** Whether the error is the file-changed-on-disk conflict, which Settings answers with a Reload button. */

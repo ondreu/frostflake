@@ -148,17 +148,10 @@ impl Registry {
     }
 
     fn save(&self, vaults: &[KnownVault]) -> io::Result<()> {
-        fs::create_dir_all(&self.dir)?;
         let bytes = serde_json::to_vec_pretty(vaults).map_err(io::Error::other)?;
-        // Written beside, then renamed over: a crash leaves the old list.
-        let staged = self.dir.join(format!(".{FILE}.{}.tmp", std::process::id()));
-        fs::write(&staged, bytes)?;
-        // Opened for writing: Windows refuses to flush a read-only handle.
-        fs::OpenOptions::new()
-            .write(true)
-            .open(&staged)?
-            .sync_all()?;
-        fs::rename(&staged, self.dir.join(FILE))
+        // Written beside, synced, then renamed over: a crash leaves the old
+        // list, and a failed save leaves no staged file behind.
+        crate::durable_file::write_file_durably(&self.dir.join(FILE), &bytes, None)
     }
 }
 
@@ -306,6 +299,27 @@ mod tests {
             .unwrap();
         assert_eq!(created.id, opened.id);
         assert_eq!(registry.list().len(), 1);
+    }
+
+    #[test]
+    fn a_failed_save_leaves_no_staged_file_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        fs::create_dir_all(&config).unwrap();
+        // The rename target is a folder, so the rename fails; the staged
+        // bytes must not be left behind as a torn `.tmp` file.
+        fs::create_dir(config.join(FILE)).unwrap();
+        let registry = Registry::new(config.clone());
+        assert!(registry.save(&[]).is_err());
+        let leftovers: Vec<String> = fs::read_dir(&config)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "staged files left behind: {leftovers:?}"
+        );
     }
 
     #[test]

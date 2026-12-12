@@ -1,11 +1,14 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
 import { ArtefactFrame } from "./artefact-view";
-import { BaseView } from "./bases";
+import { BaseView, type BaseTarget } from "./bases";
 import { FullScreen } from "./fullscreen";
+import { MarkdownGrid } from "./markdown-grid";
+import { Icon } from "./icons";
+import { t } from "./i18n";
 import { AttachmentImage } from "./attachments";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
-import type { FileKind, NoteHost, Unit } from "./host";
+import type { FileKind, NoteHost, PropertyEdit, TableEdit, Unit } from "./host";
 import type { TableOp } from "./edit-map";
 import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
 import { fenceKind } from "./fence-info";
@@ -16,6 +19,9 @@ import { markdownImageEmbed, safeWebUrl, iframeEmbed } from "./web-embed-url";
 import { WebEmbed } from "./web-embed";
 import { DrawingEmbed } from "./drawing-embed";
 import { isDrawingPath } from "./drawing-model";
+import { TaskQueryBlock } from "./tasks-view";
+import type { Anchor } from "./preview";
+import { calloutSource } from "./callouts";
 
 /** The `found.mime` of a drawing embed (its file is not an image). */
 const DRAWING = "drawing";
@@ -27,7 +33,9 @@ export type PartsContext = {
   settings: { relativeDates: boolean; loadRemote: boolean };
   /** Follows a wikilink (Preview's `follow`). */
   follow: (target: string) => void;
-  openPath: (path: string) => void;
+  openPath: (path: string, anchor?: Anchor) => void;
+  editBaseProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
+  taskRefresh?: number;
 };
 
 /** Obsidian's `![alt|300](img.png)` and `![alt|300x200](img.png)` size suffix. */
@@ -149,12 +157,23 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
 }
 
 /** The read-only units of an embedded note, drawn with the same inline parts as the note itself. */
-function EmbeddedBlocks({ units, source, ctx }: { units: Unit[]; source: string; ctx: PartsContext }) {
+function EmbeddedBlocks({ units, source, ctx, insideCallout = false }: {
+  units: Unit[]; source: string; ctx: PartsContext; insideCallout?: boolean;
+}) {
   return <>{units.map((unit, index) => {
     if (unit.kind === "bom" || unit.kind === "frontmatter" || unit.kind === "blank") return null;
     if (unit.kind === "heading") {
       const Tag = `h${Math.min(6, Math.max(1, unit.level))}` as "h1";
       return <Tag key={index} className="embed-heading"><InlineView nodes={unit.inline} ctx={ctx} /></Tag>;
+    }
+    if (unit.kind === "quote" && calloutSource(sliceBytes(source, unit.start, unit.end))) {
+      return <CalloutBlock key={index} raw={sliceBytes(source, unit.start, unit.end)} ctx={ctx} />;
+    }
+    if (insideCallout && unit.kind === "quote") {
+      return <blockquote key={index}><InlineView nodes={unit.inline} ctx={ctx} /></blockquote>;
+    }
+    if (insideCallout && (unit.kind === "fence" || unit.kind === "rule" || unit.kind === "math_block")) {
+      return <BlockBody key={index} unit={unit} content={sliceBytes(source, unit.content_start, unit.content_end)} ctx={ctx} />;
     }
     if (unit.kind === "fence" || unit.kind === "indented_code") {
       return <pre key={index}><code>{sliceBytes(source, unit.start, unit.end)}</code></pre>;
@@ -165,6 +184,32 @@ function EmbeddedBlocks({ units, source, ctx }: { units: Unit[]; source: string;
     }
     return <p key={index} className="embed-line"><InlineView nodes={unit.inline} ctx={ctx} /></p>;
   })}</>;
+}
+
+export function CalloutBlock({ raw, ctx }: { raw: string; ctx: PartsContext }) {
+  const callout = calloutSource(raw);
+  const body = callout?.body;
+  const [parsed, setParsed] = useState<{ body: string; units: Unit[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const host = ctx.host;
+  useEffect(() => {
+    if (!body?.trim()) return;
+    let active = true;
+    setFailed(false);
+    void host.blocks(body).then((units) => { if (active) setParsed({ body, units }); }, () => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [body, host]);
+  if (!callout) return <pre className="u-raw">{raw}</pre>;
+  const defaultTitle = callout.name === "note" ? t("callout.note", "Note") : callout.name;
+  const header = <><Icon name="file" /><span>{callout.title || defaultTitle}</span></>;
+  const content = parsed && parsed.body === callout.body ? <EmbeddedBlocks units={parsed.units} source={parsed.body} insideCallout
+    ctx={{ ...ctx, editBaseProperty: undefined }} /> : failed ? <pre>{body}</pre>
+    : body?.trim() ? <p role="status">{t("callout.loading", "Rendering callout…")}</p> : null;
+  return callout.folding
+    ? <details className="glacier-callout" data-kind={callout.name} open={callout.folding === "open"}>
+      <summary>{header}</summary><div>{content}</div>
+    </details>
+    : <aside className="glacier-callout" data-kind={callout.name}><header>{header}</header><div>{content}</div></aside>;
 }
 
 /** `![[Note]]`, `![[Note#Heading]]` and `![[Note#^block]]`: read-only content and an Open link. */
@@ -203,9 +248,10 @@ export function NoteEmbed({ host, path, anchor, ctx }: {
   );
 }
 
-/** A `.base` file embedded in a note: the core's own evaluation, read-only. */
+/** A `.base` file embedded in a note with the same view and permission checks as the workspace. */
 export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; ctx: PartsContext }) {
   const [found, setFound] = useState<boolean | null>(null);
+  const [target, setTarget] = useState<BaseTarget>({ base: path, view: 0 });
   useEffect(() => {
     let live = true;
     setFound(null);
@@ -214,14 +260,16 @@ export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; c
   }, [host, path]);
   return (
     <article className="base-embed" data-base-embed="" data-base-path={path}>
-      <header className="embed-head">
-        <button type="button" className="embed-open" onClick={() => ctx.openPath(path)}>Open {path}</button>
-        <span>{path}</span>
+      <header className="embed-base-head">
+        <span>{path.split("/").pop()?.replace(/\.base$/i, "")}</span>
+        <button type="button" className="icobtn embed-open" title={path}
+          aria-label={t("bases.openNamed", "Open {path}", { path })} onClick={() => ctx.openPath(path)}><Icon name="square" /></button>
       </header>
-      {found === null ? <p className="att-pending">Loading {path}…</p>
-        : found === false ? <p className="att-missing">No file named “{path}” yet.</p>
-          : <BaseView host={host} target={{ base: path, view: 0 }} canWrite={false} refresh={0}
-            onOpen={ctx.openPath} onTarget={() => undefined} />}
+      {found === null ? <p className="att-pending" role="status">{t("bases.loadingNamed", "Loading {path}…", { path })}</p>
+        : found === false ? <p className="att-missing" role="status">{t("bases.missingNamed", "No file named {path} yet.", { path })}</p>
+          : <BaseView host={host} target={target.base === path ? target : { base: path, view: 0 }}
+            embedded canWrite={!!ctx.editBaseProperty} applyProperty={ctx.editBaseProperty} refresh={0}
+            onOpen={ctx.openPath} onTarget={setTarget} />}
     </article>
   );
 }
@@ -232,7 +280,7 @@ type FoundEmbed =
   | "missing" | "other" | null;
 
 /** An embed (`![[target]]`): an image, drawing, note or base inline; anything else stays a link. */
-export function EmbedSpan({ host, from, target, label, width, height, follow, open }: {
+export function EmbedSpan({ host, from, target, label, width, height, follow, open, editBaseProperty }: {
   host: NoteHost;
   from: string;
   target: string;
@@ -241,6 +289,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   height?: number;
   follow: (target: string) => void;
   open: (path: string) => void;
+  editBaseProperty?: PartsContext["editBaseProperty"];
 }) {
   const [found, setFound] = useState<FoundEmbed>(null);
   useEffect(() => {
@@ -310,7 +359,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     };
     return found.kind === "note"
       ? <NoteEmbed host={host} path={found.path} anchor={{ heading: found.heading, block: found.block }} ctx={ctx} />
-      : <BaseEmbed host={host} path={found.path} ctx={ctx} />;
+      : <BaseEmbed host={host} path={found.path} ctx={{ ...ctx, editBaseProperty }} />;
   }
   if (found !== null && typeof found === "object" && "mime" in found && found.mime === DRAWING) {
     return <DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} />;
@@ -323,49 +372,6 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   if (!("mime" in found)) return <span className="att-missing">{target}</span>;
   return <AttachmentImage host={host} path={found.path} mime={found.mime} alt={label} width={width} height={height}
     className="att-embed" onActivate={() => open(found.path)} />;
-}
-
-/**
- * A Markdown table's Full screen view: a scrollable grid with a sticky header
- * row, styled like the CSV grid (`sheet.tsx`). READ-ONLY for now: cells are
- * not editable here. Editing waits for the syntax tree, which will give each
- * cell's exact range for a cell patch.
- */
-export function FullScreenTable({ head, rows, align, render, tools }: {
-  head: Cell[];
-  rows: Cell[][];
-  align: ("center" | "right" | undefined)[];
-  render: (cell: Cell) => ReactNode;
-  /** Buttons shown before "Full screen" (table structure edits). */
-  tools?: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <div className="table-tools">
-        {tools}
-        <button type="button" className="secondary" onClick={() => setOpen(true)}>Full screen</button>
-      </div>
-      {open && (
-        <FullScreen title="Table" onClose={() => setOpen(false)}>
-          <div className="base-scroll fullscreen-table">
-            <table className="base-grid" role="grid" aria-label="Table" aria-readonly="true">
-              <thead>
-                <tr>{head.map((cell, i) => <th key={i} scope="col" style={{ textAlign: align[i] }}>{render(cell)}</th>)}</tr>
-              </thead>
-              <tbody>
-                {rows.map((row, r) => (
-                  <tr key={r}>
-                    {head.map((_, i) => <td key={i} style={{ textAlign: align[i] }}>{render(row[i] ?? "")}</td>)}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </FullScreen>
-      )}
-    </>
-  );
 }
 
 /** #26: a reference links down to its definition; the definition links back. */
@@ -445,7 +451,7 @@ export function InlineAtomView({ node, ctx }: { node: Inline; ctx: PartsContext 
     case "embed": return (
       <EmbedSpan host={ctx.host} from={ctx.notePath} target={node.target} label={node.label}
         width={node.width} height={node.height} follow={ctx.follow}
-        open={ctx.openPath} />
+        open={ctx.openPath} editBaseProperty={ctx.editBaseProperty} />
     );
     case "image": return (
       <MarkdownImage host={ctx.host} from={ctx.notePath} src={node.src} alt={node.alt}
@@ -496,15 +502,21 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure }: {
+export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, onPlanEdit, onRecalculate, onUndo, onRedo }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   /** Table structure edits (add or remove a row or column); shown only when given. */
   onStructure?: (unit: Unit, op: TableOp) => void;
+  onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
+  onRecalculate?: (unit: Unit) => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }): ReactNode {
   /** A table cell being edited in place: its table unit's start, row (0 is the header), and column. */
   const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
   const cellOpen = useRef(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [contextCell, setContextCell] = useState<{ row: number; column: number } | null>(null);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
     setCellState(next);
@@ -548,11 +560,17 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure }
           setCell({ start: unit.start, row, column, draft: raw });
         } : undefined}
         onKeyDown={editableCell ? (event) => {
+          if (onPlanEdit && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+            event.preventDefault();
+            setContextCell({ row, column });
+            return;
+          }
           if (event.key !== "Enter" && event.key !== "F2") return;
           event.preventDefault();
           event.stopPropagation();
           setCell({ start: unit.start, row, column, draft: raw });
-        } : undefined}>
+        } : undefined}
+        onContextMenu={editableCell && onPlanEdit ? (event) => { event.preventDefault(); setContextCell({ row, column }); } : undefined}>
         <InlineView nodes={cellData.inline} ctx={ctx} />
       </Tag>
     );
@@ -581,7 +599,31 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure }
     </>
   ) : undefined;
   return (
-    <>
+    <div className="note-table">
+      <div className="table-tools">
+        {tools}
+        <button type="button" className="icobtn" aria-label={t("grid.fullScreen", "Full screen")} title={t("grid.fullScreen", "Full screen")}
+          onClick={() => setFullscreen(true)}><Icon name="table" /></button>
+      </div>
+      {canWrite && onPlanEdit && contextCell && <div className="table-context-actions" role="group" aria-label={t("grid.actions", "Cell actions")}>
+        <button type="button" className="secondary" autoFocus onClick={() => {
+          onPlanEdit(unit, { op: "insert_row", row: Math.max(1, contextCell.row) }); setContextCell(null);
+        }}>{t("grid.rowAbove", "Insert row above")}</button>
+        <button type="button" className="secondary" onClick={() => {
+          onPlanEdit(unit, { op: "insert_row", row: contextCell.row + 1 }); setContextCell(null);
+        }}>{t("grid.rowBelow", "Insert row below")}</button>
+        {([["left", 0], ["right", 1]] as const).map(([side, shift]) => <button key={side} type="button" className="secondary"
+          onClick={() => { onPlanEdit(unit, { op: "insert_column", column: contextCell.column + shift }); setContextCell(null); }}>
+          {side === "left" ? t("grid.columnLeft", "Insert column left") : t("grid.columnRight", "Insert column right")}
+        </button>)}
+        <button type="button" className="secondary" disabled={contextCell.row === 0} onClick={() => {
+          onPlanEdit(unit, { op: "delete_row", row: contextCell.row }); setContextCell(null);
+        }}>{t("grid.removeRow", "Remove row")}</button>
+        <button type="button" className="secondary" disabled={head.length < 2} onClick={() => {
+          onPlanEdit(unit, { op: "delete_column", column: contextCell.column }); setContextCell(null);
+        }}>{t("grid.removeColumn", "Remove column")}</button>
+        <button type="button" className="secondary" onClick={() => setContextCell(null)}>{t("common.cancel", "Cancel")}</button>
+      </div>}
       <div className="u-table">
         <table>
           <thead><tr>{head.map((cell, i) => tableCell(unit, 0, i, cell, head.length, align[i]))}</tr></thead>
@@ -592,9 +634,18 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure }
           </tbody>
         </table>
       </div>
-      <FullScreenTable head={head} rows={rows.slice(1)} align={align} tools={tools}
-        render={(cell) => <InlineView nodes={cell.inline} ctx={ctx} />} />
-    </>
+      {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
+        <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
+          markdown={text(unit.start, unit.end)} canWrite={canWrite}
+          render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
+          edit={({ row, column }, value) => {
+            if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });
+            else void onCellEdit(unit, row, column, value);
+          }}
+          plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
+          recalculate={onRecalculate && (() => onRecalculate(unit))} undo={onUndo} redo={onRedo} />
+      </FullScreen>}
+    </div>
   );
 }
 
@@ -613,6 +664,8 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
       const kind = fenceKind(info);
       if (kind === "mermaid") return <MermaidDiagram code={code} id={String(unit.start)} />;
       if (kind === "artifact") return <ArtefactFrame html={code} id={String(unit.start)} />;
+      if (kind === "tasks") return <TaskQueryBlock host={ctx.host} source={code} refresh={ctx.taskRefresh}
+        open={(task) => ctx.openPath(task.path, { byte: task.start_byte })} />;
       if (kind === "base") {
         const path = code.trim().split("\n")[0]?.trim() ?? "";
         return path

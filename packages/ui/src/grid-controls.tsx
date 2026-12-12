@@ -1,0 +1,47 @@
+import { useState } from "react";
+import { columnName } from "./grid";
+import { t } from "./i18n";
+
+export type GridPosition = { row: number; column: number };
+
+export function gridAddress(at: GridPosition): string {
+  return `${columnName(at.column)}${at.row + 1}`;
+}
+
+export function csvText(rows: string[][]): string {
+  return rows.map((row) => row.map((field) => /[",\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field).join(",")).join("\r\n") + "\r\n";
+}
+
+export function downloadGrid(name: string, type: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function CellBar({ at, value, canWrite, formula, onCommit }: {
+  at: GridPosition; value: string; canWrite: boolean; formula?: boolean;
+  onCommit: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const label = formula ? t("grid.formula", "Formula bar") : t("grid.contents", "Cell contents");
+  function commit() {
+    if (draft !== null && draft !== value && canWrite) onCommit(draft);
+    setDraft(null);
+  }
+  return <form className="cell-bar" aria-label={label} onSubmit={(event) => {
+    event.preventDefault();
+    commit();
+  }}>
+    <output aria-label={t("grid.reference", "Cell reference")}>{gridAddress(at)}</output>
+    <input aria-label={label} value={draft ?? value} readOnly={!canWrite} onChange={(event) => setDraft(event.currentTarget.value)}
+      onBlur={commit} onKeyDown={(event) => {
+        if (event.key !== "Escape" || draft === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setDraft(null);
+      }} />
+  </form>;
+}

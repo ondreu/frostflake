@@ -143,12 +143,17 @@ function startServer(state, port = 0) {
 
 async function openNote(window, path) {
   // Through the quick switcher: the exact path ranks first.
-  await window.click(await window.css("button.switch-open"));
+  await window.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
+  await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
   await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]"
     + " && document.querySelector('p.status').textContent === 'Note loaded.'", path);
   // The byte-range tools live in the source view.
-  await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
+  if (!await window.run("return !!document.querySelector('.editor textarea[readonly]')")) {
+    const options = await window.run("return !!document.querySelector('.editor-options summary')");
+    if (options) await window.click(await window.css(".editor-options summary"));
+    await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
+  }
   await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
 }
 
@@ -238,9 +243,9 @@ try {
   await window.until("return document.querySelector('nav[aria-label=\"Files\"] button.tree-row[title=\"Tasks fixture.md\"]') !== null");
   // The device name and other details live in Settings → Sync, opened from the pill.
   await window.click(await window.css(".sync-state"));
-  await window.until("return document.querySelector('dialog.settings[open] .sync-details')?.textContent.includes('desktop')");
-  await window.click(await window.css("dialog.settings[open] button[aria-label='Close settings']"));
-  await window.until("return document.querySelector('dialog.settings[open]') === null");
+  await window.until("return document.querySelector('.settings-tabpanel .sync-details')?.textContent.includes('desktop')");
+  await window.click(await window.css(".settings-tabpanel button[aria-label='Close settings']"));
+  await window.until("return document.querySelector('.settings-tabpanel') === null");
 
   // 2. A window edit reaches the other device.
   await openNote(window, DAILY);
@@ -311,7 +316,13 @@ try {
   assert.deepEqual(await readFile(join(desktop, DAILY)), encode(daily));
   assert.ok(!Object.keys(await files(desktop)).some((name) => name.includes("(conflict")), "no copy file on the desktop");
   assert.ok(!Object.keys(await files(laptop)).some((name) => name.includes("(conflict")), "no copy file on the laptop");
-  assert.equal(await window.resolvePending(DAILY, "keep_other"), true);
+  await window.until("return document.querySelector('.sync-state')?.textContent === '1 change to review'");
+  await window.click(await window.css(".sync-state"));
+  await window.click(await window.css(`[aria-label="Compare ${DAILY}"]`));
+  await window.until("return document.querySelector('.pending-comparison')?.textContent.includes('tomorrow')");
+  await window.click(await window.button("Restore incoming version"));
+  await window.until("return [...document.querySelectorAll('.pending-conflicts [role=status]')].some((item) => item.textContent === 'Conflict resolved.')");
+  await window.click(await window.css(".settings-workspace button[aria-label='Close settings']"));
   assert.deepEqual(await readFile(join(desktop, DAILY)), desktopVersion);
   assert.deepEqual(await window.pendingConflicts(), []);
   // The resolution reaches the laptop; both devices converge byte for byte.
