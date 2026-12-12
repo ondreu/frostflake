@@ -28,6 +28,15 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
 
+## Tasks query blocks
+
+Latest: December 12, `9bafcc1`, CI gate green on all six jobs. The checks:
+- the corpus tests in `pkm-core` and `pkm-vault-fs`;
+- the `web_spike` tasks-query step and the `desktop_window` step;
+- the `query_tasks` assertions in `smoke_mcp.py` and the `pkm_tasks_query` assertions in `web_core_abi.mjs`.
+
+`pkm_web.wasm` is 528,852 bytes Brotli against the 570,000 cap.
+
 ## Note version history (T17)
 
 Latest: December 12, `3434b7d`, CI gate green on all six jobs. Tests:
