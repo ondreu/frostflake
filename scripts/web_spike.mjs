@@ -257,9 +257,12 @@ async function openNote(page, path, view = "source") {
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
   // A drawing's preview is its Excalidraw editor, named "Drawing" in the toggle.
   const previewName = isDrawingFile(path) ? "Drawing" : "Preview";
-  await page.getByLabel("View options", { exact: true }).click();
-  const toggle = page.getByRole("group", { name: "View" }).getByRole("button", { name: view === "source" ? "Source" : previewName });
-  await toggle.click();
+  const wanted = view === "source" ? "Source" : previewName;
+  const selected = page.locator('.editor-options .seg button[aria-pressed="true"]');
+  if ((await selected.textContent()) !== wanted) {
+    await page.getByLabel("View options", { exact: true }).click();
+    await page.getByRole("group", { name: "View" }).getByRole("button", { name: wanted }).click();
+  }
   if (view !== "preview") return;
   if (isDrawingFile(path)) await page.locator(".drawing-editor .excalidraw").waitFor();
   else await page.locator(".preview .unit, .preview .instruction").first().waitFor();
