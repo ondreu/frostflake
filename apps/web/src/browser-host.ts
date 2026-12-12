@@ -48,6 +48,30 @@ const TYPES_PATH = ".frostflake/types.json";
 const PINNED_PATH = ".frostflake/pinned.json";
 /** Where a Frostflake vault keeps its task-filter setting. */
 const TASKS_PATH = ".frostflake/tasks.json";
+
+/** The nearest heading above byte `at` in `source` (ATX or setext), or undefined. */
+function headingAbove(source: string, at: number): string | undefined {
+  let heading: string | undefined;
+  let offset = 0;
+  const lines = source.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].replace(/\r$/, "");
+    const lineStart = offset;
+    offset += lines[index].length + 1;
+    if (lineStart > at) break;
+    const atx = /^#{1,6}\s+(.*)$/.exec(line);
+    if (atx) {
+      heading = atx[1].replace(/\s+#+\s*$/, "").trim();
+      continue;
+    }
+    if (/^=+\s*$/.test(line) && index > 0) {
+      heading = lines[index - 1].replace(/\r$/, "").trim() || heading;
+    } else if (/^-+\s*$/.test(line) && index > 0 && lines[index - 1].trim()) {
+      heading = lines[index - 1].replace(/\r$/, "").trim();
+    }
+  }
+  return heading;
+}
 /** Where an external Obsidian vault keeps its settings; its `attachmentFolderPath` decides the import folder. */
 const APP_JSON_PATH = ".obsidian/app.json";
 /** The largest attachment a host imports, as the desktop caps it (64 MiB). */
@@ -865,6 +889,40 @@ export function browserHost(
       } catch (error) {
         const shaped = error as { code?: string; message?: string } | null;
         throw failed(shaped?.code ?? "invalid_task_settings", shaped?.message ?? describe(error));
+      }
+    },
+    async queryTasks(source, today) {
+      // The whole stored vault as the note index, then the pure core
+      // filters, sorts, limits, and groups it (the same index the task
+      // list reads), with headings from each note.
+      const filter = await this.taskFilter!();
+      const day = today ?? (() => {
+        const now = localNow();
+        return `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
+      })();
+      const notes = [];
+      for (const path of await store.list()) {
+        if (!/\.md$/i.test(path) || path.split("/").some((part) => part.startsWith("."))) continue;
+        const stored = await store.read(path).catch(() => null);
+        if (!stored) continue;
+        let text: string;
+        try {
+          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+        } catch {
+          continue;
+        }
+        const tasks = core.listTasks(text, filter).map((task) => ({
+          ...task,
+          path,
+          heading: headingAbove(text, task.start_byte),
+        }));
+        notes.push({ path, revision: stored.revision, tasks });
+      }
+      try {
+        return core.queryTasks({ source, today: day, globalFilter: filter, notes });
+      } catch (error) {
+        const shaped = error as { code?: string; message?: string } | null;
+        throw failed(shaped?.code ?? "invalid_task_query", shaped?.message ?? describe(error));
       }
     },
     async addTask(text, target) {

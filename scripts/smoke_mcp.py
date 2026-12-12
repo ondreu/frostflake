@@ -120,7 +120,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-            "similar_pairs", "edit_table", "list_pinned"}, tools
+            "similar_pairs", "edit_table", "list_pinned", "query_tasks"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
@@ -177,6 +177,22 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert task["path"] == note.name and task["status"] == "open", task_page
         assert task["text"] == "[[Research]] [x-import:: preserve]", task_page
         assert source.encode()[task["start_byte"]:task["end_byte"]] == "- [ ] [[Research]] [x-import:: preserve]".encode()
+        # query_tasks runs under the vault's global filter (#task), unlike
+        # list_tasks above with an explicit null.
+        query_note = root / "Query.md"
+        query_note.write_text("- [ ] Research the vault #task\n- [x] Done research #task\n")
+        try:
+            queried = (await client.tool("query_tasks", {
+                "source": "not done\ndescription includes Research",
+                "today": "2026-12-11",
+            }))["structuredContent"]
+            assert [hit["text"] for hit in queried["tasks"]] == ["Research the vault"], queried
+            assert queried["tasks"][0]["path"] == "Query.md", queried
+        finally:
+            query_note.unlink()
+        bad_query = await client.call("tools/call", {"name": "query_tasks", "arguments": {
+            "source": "frobnicate everything", "today": "2026-12-11"}})
+        assert "frobnicate everything" in str(bad_query), bad_query
         auto = (await client.tool("query_base", {}))["structuredContent"]
         assert auto["views"][0]["name"] == "All notes", auto
         assert note.name in [row["path"] for group in auto["groups"] for row in group["rows"]], auto
@@ -296,7 +312,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs",
-                    "list_pinned", "pin_note", "unpin_note"}
+                    "list_pinned", "pin_note", "unpin_note", "query_tasks"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
                              "create_drawing", "edit_drawing", "add_task"})

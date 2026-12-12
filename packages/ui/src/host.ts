@@ -304,6 +304,19 @@ export type VaultTask = {
 /** `globalFilter: null` lists every checkbox. */
 export type TaskFilter = { globalFilter: string | null };
 
+/** One `group by` bucket of a tasks query result. */
+export type TasksQueryGroup = { key: string; tasks: VaultTask[] };
+
+/** The outcome of one `tasks` query block, from the shared core. */
+export type TasksQueryResult = {
+  tasks: VaultTask[];
+  groups?: TasksQueryGroup[];
+  /** `hide` line arguments, in block order. */
+  hide?: string[];
+  /** `show` line arguments, in block order. */
+  show?: string[];
+};
+
 /** What to change on one task; the core plans it as a byte patch. */
 export type TaskEdit =
   | { kind: "status"; status: TaskStatus; today: string }
@@ -403,6 +416,16 @@ export interface NoteHost {
   planPropertyEdit(source: string, edit: PropertyEdit): Promise<Patch | null>;
   /** Every task in the notes this app may read, found by the shared core. Hosts without tasks leave it out, and the Tasks view is hidden. */
   listTasks?(filter: TaskFilter): Promise<VaultTask[]>;
+  /**
+   * Runs one `tasks` query block (the block source, without fences) over
+   * this vault's task index with the shared core: filters, sorting,
+   * limit, and groups, against `today` (`YYYY-MM-DD`; the host's local
+   * date when omitted). Throws `{kind: "failed", code:
+   * "invalid_task_query", message}` naming the offending line; the block
+   * source is never modified. Optional: a host without query blocks
+   * leaves it out.
+   */
+  queryTasks?(source: string, today?: string): Promise<TasksQueryResult>;
   /** The vault's global task filter, from `.frostflake/tasks.json` (`#task` by default). */
   taskFilter?(): Promise<string>;
   /** Appends one checkbox task to the target note, or today's daily note. */

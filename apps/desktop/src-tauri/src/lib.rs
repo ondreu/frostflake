@@ -21,7 +21,7 @@ use pkm_vault_fs::{
     AddTaskReceipt, BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest,
     BatchResult, Citation, CitationResult, ConflictCopy, Conventions, ListKind, ListPage,
     NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt, SearchPage, TagTree,
-    TaskHit, TaskQuery, TaskStateFilter, Vault, VaultError,
+    TaskHit, TaskQuery, TaskQueryResult, TaskStateFilter, Vault, VaultError,
 };
 use serde::Serialize;
 use vaults::{KnownVault, Registry, VaultKind};
@@ -1961,6 +1961,20 @@ async fn list_tasks(
     .await
 }
 
+/// Runs one `tasks` query block over the open vault with the shared
+/// core. `today` is `YYYY-MM-DD`; omitted uses the local date. An
+/// unsupported instruction is `invalid_task_query`, naming the line.
+#[tauri::command]
+async fn query_tasks(
+    session: tauri::State<'_, Session>,
+    source: String,
+    today: Option<String>,
+) -> Result<TaskQueryResult, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.query_tasks(&source, today.as_deref())).await
+}
+
 /// The vault's global task filter, from `.frostflake/tasks.json` or `#task`.
 #[tauri::command]
 async fn task_filter(session: tauri::State<'_, Session>) -> Result<String, CommandError> {
@@ -3001,6 +3015,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         plan_property_edit,
         plan_task_edit,
         task_filter,
+        query_tasks,
         add_task,
         list_tasks,
         sheet_grid,
