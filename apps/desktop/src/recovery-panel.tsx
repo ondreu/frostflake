@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { errorMessage } from "../../../packages/ui/src/host";
+import { t } from "../../../packages/ui/src/i18n";
 
 type Summary = {
   id: string;
@@ -32,7 +33,10 @@ type Prune = {
 const QUIET_DAYS = 7;
 const KEEP_PER_NOTE = 3;
 
-const statusLabel = { prepared: "Prepared", applied: "Applied", needs_review: "Needs review" };
+const statusLabel = () => ({
+  prepared: t("desktop.recovery.status.prepared"), applied: t("desktop.recovery.status.applied"),
+  needs_review: t("desktop.recovery.status.needs_review"),
+});
 
 function VersionView({ label, version }: { label: string; version: Version | null }) {
   return (
@@ -40,7 +44,7 @@ function VersionView({ label, version }: { label: string; version: Version | nul
       <summary>{label}</summary>
       {version?.status === "available" ? (
         <><code>{version.revision}</code><pre className="selection">{version.source}</pre></>
-      ) : <p>{version?.status === "unreadable" ? "Unavailable to read." : "No file available."}</p>}
+      ) : <p>{version?.status === "unreadable" ? t("desktop.recovery.unreadable") : t("desktop.recovery.noFile")}</p>}
     </details>
   );
 }
@@ -89,7 +93,7 @@ export function RecoveryPanel({ selected, select }: {
       });
       setReport(current);
       setRecords((list) => list.map((entry) => entry.id === current.id ? current : entry));
-      if (!current.acknowledged) setStatus("The versions changed. Review them again.");
+      if (!current.acknowledged) setStatus(t("desktop.recovery.changedAgain"));
     } catch (error) {
       setStatus(errorMessage(error));
     } finally {
@@ -106,12 +110,12 @@ export function RecoveryPanel({ selected, select }: {
       });
       if (dryRun) {
         setCleanup(result);
-        if (result.candidates.length === 0) setStatus("No old records to remove.");
+        if (result.candidates.length === 0) setStatus(t("desktop.recovery.noneToRemove"));
       } else {
         setCleanup(undefined);
-        setStatus(`Removed ${result.pruned.length} old records.`
-          + (result.changed.length ? ` Kept ${result.changed.length} that changed meanwhile.` : "")
-          + (result.held.length ? ` Kept ${result.held.length} that are held open; try again later.` : ""));
+        setStatus(t("desktop.recovery.removed", { count: result.pruned.length })
+          + (result.changed.length ? t("desktop.recovery.keptChanged", { count: result.changed.length }) : "")
+          + (result.held.length ? t("desktop.recovery.keptHeld", { count: result.held.length }) : ""));
         setRefresh((value) => value + 1);
       }
     } catch (error) {
@@ -125,28 +129,27 @@ export function RecoveryPanel({ selected, select }: {
 
   return (
     <section className="vault-panel" id="recovery">
-      <h2>Recovery records</h2>
+      <h2>{t("desktop.recovery.heading")}</h2>
       <button type="button" className="secondary" disabled={pending}
-        onClick={() => setRefresh((value) => value + 1)}>Refresh recovery records</button>
+        onClick={() => setRefresh((value) => value + 1)}>{t("desktop.recovery.refresh")}</button>
       <button type="button" className="secondary" disabled={pending} onClick={() => void prune(true)}>
-        Find old records
+        {t("desktop.recovery.findOld")}
       </button>
       {removable.length > 0 && (
         <div className="cleanup">
           <p>
-            {removable.length} records are older than {QUIET_DAYS} days and not among the newest
-            {" "}{KEEP_PER_NOTE} of their note. Notes are not changed.
+            {t("desktop.recovery.candidatesIntro", { count: removable.length, days: QUIET_DAYS, keep: KEEP_PER_NOTE })}
           </p>
           <ul className="batch-items">
             {removable.map((candidate) => (
               <li key={candidate.id}>
-                {candidate.path} · {statusLabel[candidate.status]}
-                {candidate.acknowledged ? " · Acknowledged" : ""} · {candidate.id}
+                {candidate.path} · {statusLabel()[candidate.status]}
+                {candidate.acknowledged ? t("desktop.recovery.acknowledgedSuffix") : ""} · {candidate.id}
               </li>
             ))}
           </ul>
           <button type="button" disabled={pending} onClick={() => void prune(false, removable.map((candidate) => candidate.id))}>
-            Remove {removable.length} old records
+            {t("desktop.recovery.removeOld", { count: removable.length })}
           </button>
         </div>
       )}
@@ -156,7 +159,7 @@ export function RecoveryPanel({ selected, select }: {
           {records.map((record) => (
             <li key={record.id}>
               <button type="button" className="secondary" disabled={pending} onClick={() => select(record.id)}>
-                {record.path} · {statusLabel[record.status]}{record.acknowledged ? " · Acknowledged" : ""} · {record.id}
+                {record.path} · {statusLabel()[record.status]}{record.acknowledged ? t("desktop.recovery.acknowledgedSuffix") : ""} · {record.id}
               </button>
             </li>
           ))}
@@ -164,12 +167,12 @@ export function RecoveryPanel({ selected, select }: {
       )}
       {report?.id === selected && (
         <>
-          <VersionView label="Live version" version={report.live} />
-          <VersionView label="Proposed version" version={{ ...report.proposed, status: "available" }} />
-          <VersionView label="Displaced version" version={report.displaced} />
-          {report.acknowledged ? <p>Acknowledged.</p> : (
+          <VersionView label={t("desktop.recovery.liveVersion")} version={report.live} />
+          <VersionView label={t("desktop.recovery.proposedVersion")} version={{ ...report.proposed, status: "available" }} />
+          <VersionView label={t("desktop.recovery.displacedVersion")} version={report.displaced} />
+          {report.acknowledged ? <p>{t("desktop.recovery.acknowledged")}</p> : (
             <button type="button" disabled={pending} onClick={() => void acknowledge(report)}>
-              Acknowledge reviewed versions
+              {t("desktop.recovery.acknowledgeAction")}
             </button>
           )}
         </>

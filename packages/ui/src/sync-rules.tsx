@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { errorMessage, type NoteHost } from "./host";
 import { Row, Toggle } from "./settings";
+import { t } from "./i18n";
 import {
   SYNC_CONFIG_PATH,
   formatSyncConfig,
@@ -56,7 +57,7 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
     } catch (error) {
       const kind = (error as { kind?: string } | null)?.kind;
       setMessage(kind === "conflict"
-        ? "The sync settings changed elsewhere. Reopen Settings to review them."
+        ? t("syncRules.conflict")
         : errorMessage(error));
     } finally {
       setSaving(false);
@@ -77,27 +78,27 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
 
   return (
     <div className="sync-rules">
-      <h3>Files to sync</h3>
-      <Row title="Sync Obsidian settings" hint="Obsidian's app.json and other settings files.">
-        <Toggle label="Sync Obsidian settings" on={config?.form.sync_obsidian ?? true}
+      <h3>{t("syncRules.title")}</h3>
+      <Row title={t("syncRules.obsidian.title")} hint={t("syncRules.obsidian.hint")}>
+        <Toggle label={t("syncRules.obsidian.title")} on={config?.form.sync_obsidian ?? true}
           onChange={() => toggle("sync_obsidian")} />
       </Row>
-      <Row title="Sync Obsidian plugins" hint="Plugins under .obsidian/plugins.">
-        <Toggle label="Sync Obsidian plugins" on={config?.form.sync_obsidian_plugins ?? true}
+      <Row title={t("syncRules.plugins.title")} hint={t("syncRules.plugins.hint")}>
+        <Toggle label={t("syncRules.plugins.title")} on={config?.form.sync_obsidian_plugins ?? true}
           onChange={() => toggle("sync_obsidian_plugins")} />
       </Row>
-      <Row title="Sync trash" hint="Deleted notes in .trash.">
-        <Toggle label="Sync trash" on={config?.form.sync_trash ?? true}
+      <Row title={t("syncRules.trash.title")} hint={t("syncRules.trash.hint")}>
+        <Toggle label={t("syncRules.trash.title")} on={config?.form.sync_trash ?? true}
           onChange={() => toggle("sync_trash")} />
       </Row>
-      <Row title="Extra exclude patterns" hint="One vault path or pattern per line. These files stay on this device.">
-        <textarea aria-label="Extra exclude patterns" rows={3} value={exclude} placeholder="Private/*.md"
+      <Row title={t("syncRules.exclude.title")} hint={t("syncRules.exclude.hint")}>
+        <textarea aria-label={t("syncRules.exclude.title")} rows={3} value={exclude} placeholder={t("syncRules.exclude.placeholder")}
           disabled={!canWrite || !config}
           onChange={(event) => setExclude(event.currentTarget.value)}
           onBlur={(event) => patterns("exclude", event.currentTarget.value)} />
       </Row>
-      <Row title="Extra include patterns" hint="One vault path or pattern per line. An include wins over an exclusion.">
-        <textarea aria-label="Extra include patterns" rows={3} value={include} placeholder="Notes/keep.md"
+      <Row title={t("syncRules.include.title")} hint={t("syncRules.include.hint")}>
+        <textarea aria-label={t("syncRules.include.title")} rows={3} value={include} placeholder={t("syncRules.include.placeholder")}
           disabled={!canWrite || !config}
           onChange={(event) => setInclude(event.currentTarget.value)}
           onBlur={(event) => patterns("include", event.currentTarget.value)} />

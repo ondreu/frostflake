@@ -3,6 +3,19 @@ import { Icon, type IconName } from "./icons";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
+import { t, type I18nKey } from "./i18n";
+
+const SCHEME_NAMES: Record<string, I18nKey> = {
+  default: "settings.scheme.name.default", catppuccin: "settings.scheme.name.catppuccin",
+  solarized: "settings.scheme.name.solarized",
+};
+const ACCENT_NAMES: Record<string, I18nKey> = {
+  frost: "settings.accent.name.frost", teal: "settings.accent.name.teal", moss: "settings.accent.name.moss",
+  sand: "settings.accent.name.sand", slate: "settings.accent.name.slate", clay: "settings.accent.name.clay",
+};
+const CANVAS_NAMES: Record<string, I18nKey> = {
+  dirty: "settings.canvas.name.dirty", paper: "settings.canvas.name.paper", gray: "settings.canvas.name.gray",
+};
 
 // App settings: kept on this device (app config), never in the vault.
 
@@ -177,21 +190,24 @@ export function Toggle({ label, on, onChange }: { label: string; on: boolean; on
   );
 }
 
-function Swatches({ label, value, options, dark, onChange }: {
+function Swatches({ label, value, options, dark, onChange, names }: {
   label: string; value: string; options: { id: string; name: string; light: string; dark: string }[];
-  dark: boolean; onChange: (value: string) => void;
+  dark: boolean; onChange: (value: string) => void; names: Record<string, I18nKey>;
 }) {
   const custom = HEX.test(value) ? value : null;
   return (
     <div className="swatches" role="radiogroup" aria-label={label}>
-      {options.map((option) => (
-        <button key={option.id} type="button" role="radio" aria-checked={value === option.id} title={option.name}
-          aria-label={option.name} className="swatch" style={{ background: dark ? option.dark : option.light }}
+      {options.map((option) => {
+        const name = names[option.id] ? t(names[option.id]) : option.name;
+        return (
+        <button key={option.id} type="button" role="radio" aria-checked={value === option.id} title={name}
+          aria-label={name} className="swatch" style={{ background: dark ? option.dark : option.light }}
           onClick={() => onChange(option.id)} />
-      ))}
-      <label className="swatch custom" title="Your own color" aria-checked={custom !== null} role="radio"
+        );
+      })}
+      <label className="swatch custom" title={t("settings.customColor")} aria-checked={custom !== null} role="radio"
         style={custom ? { background: custom } : undefined}>
-        <span className="visually-hidden">Your own color</span>
+        <span className="visually-hidden">{t("settings.customColor")}</span>
         <input type="color" value={custom ?? (dark ? options[0].dark : options[0].light)}
           onChange={(event) => onChange(event.currentTarget.value)} />
         {!custom && <Icon name="plus" />}
@@ -215,116 +231,116 @@ function SettingsDialog({ initial, extra, onClose }: {
   }, []);
 
   const sections: { id: string; name: string; icon: IconName }[] = [
-    { id: "appearance", name: "Appearance", icon: "palette" },
-    { id: "editor", name: "Editor", icon: "type" },
-    { id: "inbox", name: "Inbox", icon: "inbox" },
+    { id: "appearance", name: t("settings.section.appearance"), icon: "palette" },
+    { id: "editor", name: t("settings.section.editor"), icon: "type" },
+    { id: "inbox", name: t("settings.section.inbox"), icon: "inbox" },
     ...extra,
   ];
   const title = (sections.find((item) => item.id === section) ?? sections[0]).name;
   const added = extra.find((item) => item.id === section);
   return (
-    <dialog ref={dialog} className="settings" aria-label="Settings" onClose={onClose}
+    <dialog ref={dialog} className="settings" aria-label={t("settings.title")} onClose={onClose}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="settings-box">
-        <nav className="set-nav" aria-label="Settings sections">
-          <div className="set-title">Settings</div>
+        <nav className="set-nav" aria-label={t("settings.sections")}>
+          <div className="set-title">{t("settings.title")}</div>
           {sections.map((item) => (
             <button key={item.id} type="button" aria-current={section === item.id} onClick={() => setSection(item.id)}>
               <Icon name={item.icon} />{item.name}
             </button>
           ))}
           <span className="grow" />
-          <div className="set-foot"><span>Frostflake</span><span>Settings stay on this device</span></div>
+          <div className="set-foot"><span>{t("app.name")}</span><span>{t("settings.onDevice")}</span></div>
         </nav>
         <section className="set-body">
           <div className="set-head">
             <h2>{title}</h2>
-            <button type="button" className="icobtn" aria-label="Close settings" onClick={onClose}><Icon name="x" /></button>
+            <button type="button" className="icobtn" aria-label={t("settings.close")} onClick={onClose}><Icon name="x" /></button>
           </div>
           <div className="set-scroll">
             {added?.render()}
             {section === "appearance" && (
               <>
-                <Row title="Theme" hint="System follows your device's light or dark setting.">
-                  <Choice label="Theme" value={settings.mode} onChange={(mode) => update({ mode })} options={[
-                    { value: "system", label: "System" },
-                    { value: "light", label: <><Icon name="sun" />Light</> },
-                    { value: "dark", label: <><Icon name="moon" />Dark</> },
+                <Row title={t("settings.theme")} hint={t("settings.theme.hint")}>
+                  <Choice label={t("settings.theme")} value={settings.mode} onChange={(mode) => update({ mode })} options={[
+                    { value: "system", label: t("settings.theme.system") },
+                    { value: "light", label: <><Icon name="sun" />{t("settings.theme.light")}</> },
+                    { value: "dark", label: <><Icon name="moon" />{t("settings.theme.dark")}</> },
                   ]} />
                 </Row>
-                <Row title="Color scheme" hint="Colors for light and dark together. Accent and canvas below can still change.">
-                  <Choice label="Color scheme" value={settings.theme}
+                <Row title={t("settings.scheme")} hint={t("settings.scheme.hint")}>
+                  <Choice label={t("settings.scheme")} value={settings.theme}
                     onChange={(theme) => update({ theme, accent: "theme", canvas: "theme" })}
                     options={THEMES.map((theme) => ({
                       value: theme.id,
                       label: <><span className="scheme-dots" aria-hidden="true">
                         <i style={{ background: (dark ? theme.dark : theme.light).canvas }} />
                         <i style={{ background: (dark ? theme.dark : theme.light).accent }} />
-                      </span>{theme.name}</>,
+                      </span>{SCHEME_NAMES[theme.id] ? t(SCHEME_NAMES[theme.id]) : theme.name}</>,
                     }))} />
                 </Row>
-                <Row title="Accent" hint="Buttons, links, selection, and focus follow this color.">
-                  <Swatches label="Accent" value={settings.accent} options={ACCENTS} dark={dark}
+                <Row title={t("settings.accent")} hint={t("settings.accent.hint")}>
+                  <Swatches label={t("settings.accent")} value={settings.accent} options={ACCENTS} dark={dark} names={ACCENT_NAMES}
                     onChange={(accent) => update({ accent })} />
                 </Row>
-                <Row title="Canvas" hint="The color behind the panels; the panels are tinted from it.">
-                  <Swatches label="Canvas" value={settings.canvas} options={CANVASES} dark={dark}
+                <Row title={t("settings.canvas")} hint={t("settings.canvas.hint")}>
+                  <Swatches label={t("settings.canvas")} value={settings.canvas} options={CANVASES} dark={dark} names={CANVAS_NAMES}
                     onChange={(canvas) => update({ canvas })} />
                 </Row>
-                <Row title="Panel shadows" hint="Lift the panels off the canvas.">
-                  <Toggle label="Panel shadows" on={settings.shadows} onChange={(shadows) => update({ shadows })} />
+                <Row title={t("settings.shadows")} hint={t("settings.shadows.hint")}>
+                  <Toggle label={t("settings.shadows")} on={settings.shadows} onChange={(shadows) => update({ shadows })} />
                 </Row>
                 <div className="set-actions">
                   <button type="button" className="secondary" onClick={() => update({
                     theme: DEFAULT_SETTINGS.theme, accent: DEFAULT_SETTINGS.accent, canvas: DEFAULT_SETTINGS.canvas,
                     shadows: DEFAULT_SETTINGS.shadows,
-                  })}>Reset colors</button>
+                  })}>{t("settings.resetColors")}</button>
                 </div>
               </>
             )}
             {section === "editor" && (
               <>
-                <Row title="Text size" hint="The size of note text.">
-                  <Choice label="Text size" value={settings.bodySize} onChange={(bodySize) => update({ bodySize })}
+                <Row title={t("settings.textSize")} hint={t("settings.textSize.hint")}>
+                  <Choice label={t("settings.textSize")} value={settings.bodySize} onChange={(bodySize) => update({ bodySize })}
                     options={[14, 16, 18].map((size) => ({ value: size as 14 | 16 | 18, label: String(size) }))} />
                 </Row>
-                <Row title="Line width" hint="How wide the writing column may grow.">
-                  <input type="range" aria-label="Line width" min={560} max={960} step={20} value={settings.lineWidth}
+                <Row title={t("settings.lineWidth")} hint={t("settings.lineWidth.hint")}>
+                  <input type="range" aria-label={t("settings.lineWidth")} min={560} max={960} step={20} value={settings.lineWidth}
                     onChange={(event) => update({ lineWidth: Number(event.currentTarget.value) })} />
                 </Row>
-                <Row title="Relative dates" hint="Show date links such as [[2026-12-05]] as Today, Yesterday, or 3 days ago. The note keeps the date.">
-                  <Toggle label="Relative dates" on={settings.relativeDates}
+                <Row title={t("settings.relativeDates")} hint={t("settings.relativeDates.hint")}>
+                  <Toggle label={t("settings.relativeDates")} on={settings.relativeDates}
                     onChange={(relativeDates) => update({ relativeDates })} />
                 </Row>
-                <Row title="Excalidraw folder" hint="Where new drawings go. The Obsidian Excalidraw plugin's default is Excalidraw.">
-                  <input aria-label="Excalidraw folder" value={settings.excalidrawFolder}
+                <Row title={t("settings.excalidrawFolder")} hint={t("settings.excalidrawFolder.hint")}>
+                  <input aria-label={t("settings.excalidrawFolder")} value={settings.excalidrawFolder}
                     onChange={(event) => update({ excalidrawFolder: event.currentTarget.value })} />
                 </Row>
-                <Row title="Load remote content (images and web embeds)"
-                  hint="Images from the internet and embedded web pages load when a note or canvas is shown. Off: a link for images and a Load button for embeds.">
-                  <Toggle label="Load remote content (images and web embeds)" on={settings.loadRemote}
+                <Row title={t("settings.loadRemote")}
+                  hint={t("settings.loadRemote.hint")}>
+                  <Toggle label={t("settings.loadRemote")} on={settings.loadRemote}
                     onChange={(loadRemote) => update({ loadRemote })} />
                 </Row>
               </>
             )}
             {section === "inbox" && (
               <>
-                <Row title="Show the inbox"
-                  hint="Captures are notes with an inbox property (inbox: agent, inbox: mobile, ...) that are not processed yet.">
-                  <Toggle label="Show the inbox" on={settings.inboxEnabled}
+                <Row title={t("settings.inbox.show")}
+                  hint={t("settings.inbox.show.hint")}>
+                  <Toggle label={t("settings.inbox.show")} on={settings.inboxEnabled}
                     onChange={(inboxEnabled) => update({ inboxEnabled })} />
                 </Row>
-                <Row title="Processing a capture"
-                  hint="Flag adds processed: true and keeps the source. Replace sets inbox: processed. Move puts the note in the folder below.">
-                  <Choice label="Processing a capture" value={settings.inboxProcessing}
+                <Row title={t("settings.inbox.processing")}
+                  hint={t("settings.inbox.processing.hint")}>
+                  <Choice label={t("settings.inbox.processing")} value={settings.inboxProcessing}
                     onChange={(inboxProcessing) => update({ inboxProcessing })} options={[
-                      { value: "flag", label: "Flag" },
-                      { value: "replace", label: "Replace" },
-                      { value: "move", label: "Move" },
+                      { value: "flag", label: t("settings.inbox.processing.flag") },
+                      { value: "replace", label: t("settings.inbox.processing.replace") },
+                      { value: "move", label: t("settings.inbox.processing.move") },
                     ]} />
                 </Row>
-                <Row title="Move folder" hint="Where a processed capture goes when the mode above is Move.">
-                  <input aria-label="Move folder" value={settings.inboxFolder}
+                <Row title={t("settings.inbox.moveFolder")} hint={t("settings.inbox.moveFolder.hint")}>
+                  <input aria-label={t("settings.inbox.moveFolder")} value={settings.inboxFolder}
                     disabled={settings.inboxProcessing !== "move"}
                     onChange={(event) => update({ inboxFolder: event.currentTarget.value })} />
                 </Row>

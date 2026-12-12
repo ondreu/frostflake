@@ -11,6 +11,7 @@ import {
 import { useSettings } from "../../../packages/ui/src/settings";
 import { tauriHost } from "./tauri-host";
 import { tauriSyncSetup } from "./tauri-sync-setup";
+import { t } from "../../../packages/ui/src/i18n";
 
 /** Mirrors `pkm_sync_native::SyncStatus`. */
 export type SyncStatus = {
@@ -32,32 +33,32 @@ export type SyncStatus = {
 
 const POLL_MS = 2000;
 
-const stateLabel: Record<SyncStatus["state"], string> = {
-  starting: "Connecting",
-  syncing: "Syncing",
-  idle: "Synced",
-  retrying: "Offline, retrying",
-  stopped: "Sync stopped",
-};
+const stateLabel = (): Record<SyncStatus["state"], string> => ({
+  starting: t("desktop.sync.state.starting"),
+  syncing: t("desktop.sync.state.syncing"),
+  idle: t("desktop.sync.state.idle"),
+  retrying: t("desktop.sync.state.retrying"),
+  stopped: t("desktop.sync.state.stopped"),
+});
 
 /** One line that says whether this device's changes are on the server. */
 export function syncSummary(status: SyncStatus): string {
-  const label = status.removed ? "This device was removed" : stateLabel[status.state];
+  const label = status.removed ? t("desktop.sync.removed") : stateLabel()[status.state];
   if (status.state === "idle") {
-    return status.pending ? "Changes waiting to sync" : label;
+    return status.pending ? t("desktop.sync.changesWaiting") : label;
   }
   if (status.state === "retrying") {
-    const retry = status.retry_in_seconds === null ? "" : ` in ${status.retry_in_seconds} s`;
-    return `${label}${retry}${status.pending ? "; changes are saved on this device" : ""}`;
+    const retry = status.retry_in_seconds === null ? "" : t("desktop.sync.retryIn", { seconds: status.retry_in_seconds });
+    return `${label}${retry}${status.pending ? t("desktop.sync.savedOnDevice") : ""}`;
   }
   return label;
 }
 
 function ago(seconds: number | null): string {
-  if (seconds === null) return "not yet";
-  if (seconds < 60) return `${seconds} s ago`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
-  return `${Math.floor(seconds / 3600)} h ago`;
+  if (seconds === null) return t("desktop.sync.notYet");
+  if (seconds < 60) return t("desktop.sync.agoSeconds", { seconds });
+  if (seconds < 3600) return t("desktop.sync.agoMinutes", { minutes: Math.floor(seconds / 60) });
+  return t("desktop.sync.agoHours", { hours: Math.floor(seconds / 3600) });
 }
 
 type SyncView = { status: SyncStatus | null; mesh: DeviceMap | null; error: string };
@@ -185,16 +186,15 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
         <p className="sync-summary" role="status" data-state={mesh.state}>{meshSummary(mesh).label}</p>
         {mesh.state === "error" && (
           <p className="sync-warning">
-            The last sync round could not read or write the vault folder. Changes stay on this device until it works
-            again.
+            {t("desktop.sync.meshError")}
           </p>
         )}
         {error && <p className="sync-warning">{error}</p>}
         <DeviceMapView map={mesh} />
         <AddDevice host={tauriSyncSetup} />
         <details className="sync-server-setup">
-          <summary>Sync server</summary>
-          <ServerCreate host={tauriSyncSetup} suggested="This device"
+          <summary>{t("desktop.sync.serverSummary")}</summary>
+          <ServerCreate host={tauriSyncSetup} suggested={t("desktop.sync.suggestedDevice")}
             onDone={() => void store.refresh()} onBack={() => undefined} />
         </details>
         <ConflictReview host={tauriHost} store={conflicts} canWrite={canWrite} busy={busy}
@@ -225,30 +225,29 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles }: {
       <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />
       <p className="sync-summary" role="status" data-state={status.state}>{syncSummary(status)}</p>
       <dl className="sync-details">
-        <dt>This device</dt><dd>{status.device}</dd>
-        <dt>Last synced</dt><dd>{ago(status.last_success_seconds_ago)}</dd>
-        {(status.last_error || error) && <><dt>Problem</dt><dd>{status.last_error ?? error}</dd></>}
+        <dt>{t("desktop.sync.thisDevice")}</dt><dd>{status.device}</dd>
+        <dt>{t("desktop.sync.lastSynced")}</dt><dd>{ago(status.last_success_seconds_ago)}</dd>
+        {(status.last_error || error) && <><dt>{t("desktop.sync.problem")}</dt><dd>{status.last_error ?? error}</dd></>}
       </dl>
       {status.removed && (
         <p className="sync-warning">
-          This device was removed from the vault. It keeps the notes it already downloaded and the key it holds,
-          but it will not receive new changes. Ask an owner for a new pairing.
+          {t("desktop.sync.removedWarning")}
         </p>
       )}
       {status.state === "stopped" && !status.removed && (
         <p className="sync-warning">
-          Changes stay on this device until sync works again. Restart the app after fixing the problem above.
+          {t("desktop.sync.stoppedWarning")}
         </p>
       )}
       {status.rewound && (
         <p className="sync-warning">
-          The sync server was restored from an older backup. This device sent back what it had.
+          {t("desktop.sync.rewoundWarning")}
         </p>
       )}
       {status.too_large.length > 0 && (
         <details className="sync-too-large">
-          <summary>{status.too_large.length === 1 ? "1 file is" : `${status.too_large.length} files are`}{" "}
-            too large to sync and stay on this device</summary>
+          <summary>{status.too_large.length === 1 ? t("desktop.sync.tooLargeOne") : t("desktop.sync.tooLargeMany", { count: status.too_large.length })}{" "}
+            {t("desktop.sync.tooLargeSuffix")}</summary>
           <ul>{status.too_large.map((path) => <li key={path}>{path}</li>)}</ul>
         </details>
       )}

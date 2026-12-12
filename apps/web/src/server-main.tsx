@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SettingsProvider } from "../../../packages/ui/src/settings.tsx";
+import { t } from "../../../packages/ui/src/i18n.ts";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import "../../../packages/ui/src/highlight.css";
@@ -70,10 +71,10 @@ function Login({ problemText }: { problemText: string | null }) {
     }}>
       <h1>{COPY.loginTitle}</h1>
       <p>{COPY.loginBody}</p>
-      <label>Pairing link <input name="address" value={address} onChange={(event) => setAddress(event.target.value)}
+      <label>{t("server.login.pairingLink")}<input name="address" value={address} onChange={(event) => setAddress(event.target.value)}
         autoComplete="off" /></label>
       <p>{COPY.enterCode}</p>
-      <label>Code <input name="code" value={code} onChange={(event) => setCode(event.target.value)}
+      <label>{t("server.login.code")}<input name="code" value={code} onChange={(event) => setCode(event.target.value)}
         autoComplete="off" inputMode="numeric" /></label>
       <button type="submit">{COPY.loginAction}</button>
       {problemText && <p role="alert" data-testid="server-problem">{problemText}</p>}
@@ -90,13 +91,13 @@ function Ended({ title, pending }: { title: string; pending: string[] }) {
       {pending.length > 0 && (
         <>
           <ul data-testid="server-pending">{pending.map((path) => <li key={path}>{path}</li>)}</ul>
-          <p>Copying the changes puts them on the clipboard, which leaves this browser.</p>
+          <p>{t("server.ended.copyChangesWarning")}</p>
           <button onClick={async () => {
             await navigator.clipboard.writeText(await session.changesText());
             setCopied(true);
-          }}>Copy changes</button>
-          <button onClick={() => void session.discard()}>Discard and end</button>
-          {copied && <p>Copied.</p>}
+          }}>{t("server.ended.copyChanges")}</button>
+          <button onClick={() => void session.discard()}>{t("server.ended.discardAndEnd")}</button>
+          {copied && <p>{t("server.ended.copied")}</p>}
         </>
       )}
     </section>
@@ -117,14 +118,14 @@ function Ready({ state, host }: { state: Extract<ServerState, { kind: "ready" }>
       <header data-testid="server-bar">
         <span data-testid="server-save" data-state={state.save}>{save}</span>{" "}
         <Countdown secondsLeft={state.secondsLeft} />{" "}
-        {state.readOnly && <span>Read-only</span>}{" "}
+        {state.readOnly && <span>{t("server.bar.readOnly")}</span>}{" "}
         <span data-testid="server-search" data-ready={String(state.searchReady)}>
-          {state.searchReady ? "Search ready" : "Building search index…"}
+          {state.searchReady ? t("server.bar.searchReady") : t("server.bar.buildingSearch")}
         </span>{" "}
         <button data-testid="server-logout" onClick={async () => {
           const result = await session.logout(false);
           if (!result.ended) setConfirming(result.pending);
-        }}>End session</button>
+        }}>{t("server.bar.endSession")}</button>
       </header>
       {state.warning !== null && (
         <p role="status" data-testid="server-warning" data-minutes={state.warning}>
@@ -134,7 +135,7 @@ function Ready({ state, host }: { state: Extract<ServerState, { kind: "ready" }>
       {state.connection === "disconnected" && (
         <div role="alertdialog" data-testid="server-disconnected">
           <p>{COPY.disconnected}</p>
-          <button onClick={() => session.retryNow()}>Retry now</button>
+          <button onClick={() => session.retryNow()}>{t("server.disconnected.retryNow")}</button>
         </div>
       )}
       {confirming && (
@@ -142,21 +143,21 @@ function Ready({ state, host }: { state: Extract<ServerState, { kind: "ready" }>
           <p>{confirming.length ? COPY.logoutPending : COPY.logoutTitle}</p>
           {!confirming.length && <p>{COPY.logoutBody}</p>}
           {confirming.length > 0 && (
-            <button onClick={async () => navigator.clipboard.writeText(await session.changesText())}>Copy changes</button>
+            <button onClick={async () => navigator.clipboard.writeText(await session.changesText())}>{t("server.ended.copyChanges")}</button>
           )}
           <button onClick={() => void session.logout(true)}>
-            {confirming.length ? "End and lose changes" : "End session"}
+            {confirming.length ? t("server.logout.endAndLose") : t("server.bar.endSession")}
           </button>
-          <button onClick={() => setConfirming(null)}>Keep working</button>
+          <button onClick={() => setConfirming(null)}>{t("server.logout.keepWorking")}</button>
         </div>
       )}
-      <Editor host={host} subtitle="Web session"
+      <Editor host={host} subtitle={t("server.vault.webSession")}
         settings={() => [{
-          id: "vault", name: "Vault", icon: "folder" as const,
+          id: "vault", name: t("server.vault.name"), icon: "folder" as const,
           render: () => (
-            <section className="vault-settings-view" aria-label="Vault">
-              <h3>Web session</h3>
-              <p className="instruction">Nothing is kept on this computer.</p>
+            <section className="vault-settings-view" aria-label={t("server.vault.label")}>
+              <h3>{t("server.vault.webSession")}</h3>
+              <p className="instruction">{t("server.vault.nothingKept")}</p>
             </section>
           ),
         }]} />
@@ -176,7 +177,7 @@ function sessionHost(coreModule: Core, readOnly: boolean): NoteHost {
     },
     search: (query, criteria, cursor) => session.search(query, criteria ?? null, cursor ?? null),
     async writeConfig(path, text) {
-      if (readOnly) throw { kind: "failed", code: "read_only", message: "This session cannot change settings." };
+      if (readOnly) throw { kind: "failed", code: "read_only", message: t("server.writeConfig.readOnly") };
       await host.writeConfig(path, text);
     },
   };
@@ -190,7 +191,7 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [state.kind === "ready", readOnly]);
   useEffect(() => {
-    document.title = state.kind === "ready" ? "Web session – Frostflake" : "Frostflake";
+    document.title = state.kind === "ready" ? t("server.title.ready") : t("app.name");
   }, [state.kind]);
   useEffect(() => {
     // The signed-out page carries Clear-Site-Data from the session origin.
@@ -200,10 +201,10 @@ function App() {
     case "login": return <Login problemText={state.problem} />;
     case "pairing": return <p data-testid="server-pairing">{COPY.enterCode}</p>;
     case "extending": return <p data-testid="server-extending">{COPY.enterCode}</p>;
-    case "estimating": return <p data-testid="server-estimating">Checking the vault size…</p>;
+    case "estimating": return <p data-testid="server-estimating">{t("server.state.estimating")}</p>;
     case "too_large": return <p role="alert" data-testid="server-too-large">{COPY.tooLarge}</p>;
     case "bootstrapping":
-      return <p data-testid="server-bootstrapping">Opening the vault: {state.received} of {state.expected} files…</p>;
+      return <p data-testid="server-bootstrapping">{t("server.state.bootstrapping", { received: state.received, expected: state.expected })}</p>;
     case "ready": return host ? <Ready state={state} host={host} /> : null;
     case "expired": return <Ended title={state.pending.length ? COPY.expiredPending : COPY.expired} pending={state.pending} />;
     case "removed": return <Ended title={COPY.removed} pending={state.pending} />;

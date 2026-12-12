@@ -3,6 +3,7 @@ import { AgentDock } from "./agent-dock";
 import { Icon } from "./icons";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { SettingsProvider, useSettings, type SettingsSection } from "./settings";
+import { t } from "./i18n";
 
 const LAYOUT_KEY = "pkm-layout";
 
@@ -70,7 +71,7 @@ export function Shell(props: ShellProps) {
   return (
     <SettingsProvider sections={props.settingsSections}>
       {mobile ? (
-        <MobileShell title={props.mobileTitle ?? "Frostflake"} docPath={props.mobileDocPath}
+        <MobileShell title={props.mobileTitle ?? t("app.name")} docPath={props.mobileDocPath}
           sidebar={props.sidebar} topRight={props.topRight}
           panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
           status={props.mobileStatus} fab={props.mobileFab}>
@@ -82,7 +83,7 @@ export function Shell(props: ShellProps) {
   );
 }
 
-function Frame({ top, topRight, sidebar, docHead, children, context, contextTitle = "Context" }: ShellProps) {
+function Frame({ top, topRight, sidebar, docHead, children, context, contextTitle = t("shell.context.default") }: ShellProps) {
   const { open: openSettings, update, settings } = useSettings();
   const [layout, setLayout] = useState<Layout>(() =>
     stored<Layout>(LAYOUT_KEY, { side: 246, ctx: 320, rail: false, context: true }));
@@ -125,10 +126,10 @@ function Frame({ top, topRight, sidebar, docHead, children, context, contextTitl
     (settings.mode === "system" && typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches);
   return (
     <div className="app" style={{ ["--side-w" as string]: `${layout.side}px`, ["--ctx-w" as string]: `${layout.ctx}px` }}>
-      <nav className={layout.rail ? "side panel rail" : "side panel"} aria-label="Vault">
+      <nav className={layout.rail ? "side panel rail" : "side panel"} aria-label={t("shell.nav.vault")}>
         <header className="vault-row">
           {top}
-          <button type="button" className="icobtn" aria-label={layout.rail ? "Expand sidebar" : "Collapse sidebar"}
+          <button type="button" className="icobtn" aria-label={layout.rail ? t("shell.sidebar.expand") : t("shell.sidebar.collapse")}
             aria-pressed={layout.rail} onClick={() => setLayout({ ...layout, rail: !layout.rail })}>
             <Icon name="panel" />
           </button>
@@ -137,22 +138,22 @@ function Frame({ top, topRight, sidebar, docHead, children, context, contextTitl
         <div className="side-foot">
           {topRight}
           <span className="grow" />
-          <button type="button" className="icobtn" aria-label={dark ? "Light theme" : "Dark theme"}
-            title={dark ? "Light theme" : "Dark theme"} onClick={() => update({ mode: dark ? "light" : "dark" })}>
+          <button type="button" className="icobtn" aria-label={dark ? t("shell.theme.light") : t("shell.theme.dark")}
+            title={dark ? t("shell.theme.light") : t("shell.theme.dark")} onClick={() => update({ mode: dark ? "light" : "dark" })}>
             <Icon name={dark ? "sun" : "moon"} />
           </button>
-          <button type="button" className="icobtn" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
+          <button type="button" className="icobtn" aria-label={t("shell.settings")} title={t("shell.settings")} onClick={() => openSettings()}>
             <Icon name="gear" />
           </button>
         </div>
-        <button type="button" className="grip" aria-label="Resize sidebar"
+        <button type="button" className="grip" aria-label={t("shell.resize.sidebar")}
           onPointerDown={(event) => drag("side", event)} onKeyDown={(event) => nudge("side", event)} />
       </nav>
       <main className="doc panel">
         <div className="doc-head">
           {docHead}
           {context !== undefined && !layout.context && (
-            <button type="button" className="icobtn ctx-open" aria-label={`Show ${contextTitle.toLowerCase()}`}
+            <button type="button" className="icobtn ctx-open" aria-label={t("shell.context.show", { title: contextTitle.toLowerCase() })}
               title={contextTitle} onClick={() => setLayout({ ...layout, context: true })}>
               <Icon name="sidebar" />
             </button>
@@ -165,13 +166,13 @@ function Frame({ top, topRight, sidebar, docHead, children, context, contextTitl
           <aside className="ctx panel" aria-label={contextTitle}>
             <div className="ctx-head">
               <h2>{contextTitle}</h2>
-              <button type="button" className="icobtn" aria-label={`Close ${contextTitle.toLowerCase()}`}
+              <button type="button" className="icobtn" aria-label={t("shell.context.close", { title: contextTitle.toLowerCase() })}
                 onClick={() => setLayout({ ...layout, context: false })}>
                 <Icon name="chevron" />
               </button>
             </div>
             <div className="ctx-scroll">{context}</div>
-            <button type="button" className="grip" aria-label="Resize context panel"
+            <button type="button" className="grip" aria-label={t("shell.resize.context")}
               onPointerDown={(event) => drag("ctx", event)} onKeyDown={(event) => nudge("ctx", event)} />
           </aside>
           <AgentDock />

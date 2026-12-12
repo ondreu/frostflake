@@ -3,6 +3,7 @@
 // runs it; the view is in `conflict-review.tsx`.
 
 import type { ComparedLine, ConflictCopy } from "./host";
+import { t } from "./i18n";
 
 /** The list of copies for the pill and Settings, refreshed when asked. */
 export function conflictStore(load: () => Promise<ConflictCopy[]>) {
@@ -30,7 +31,7 @@ export type ConflictStore = ReturnType<typeof conflictStore>;
 
 /** "1 change to review", "3 changes to review". */
 export function reviewLabel(count: number): string {
-  return `${count === 1 ? "1 change" : `${count} changes`} to review`;
+  return count === 1 ? t("conflict.review.one") : t("conflict.review.many", { count });
 }
 
 export type Row = { kind: "line"; line: ComparedLine } | { kind: "gap"; count: number };

@@ -9,6 +9,7 @@ import { listenForSharedText } from "./share";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, closeVault, currentVault, mobileVaults, tauriVaults, type VaultInfo } from "./tauri-vaults";
 import { BatchPanel, SearchPanel } from "./vault-panel";
+import { t } from "../../../packages/ui/src/i18n";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import "../../../packages/ui/src/highlight.css";
@@ -19,19 +20,19 @@ const root = createRoot(document.getElementById("root")!);
 /** Settings → Vault: where the open vault is, and a way to another one. */
 function VaultSettings({ vault }: { vault: VaultInfo }) {
   return (
-    <section className="vault-settings-view" aria-label="Vault">
+    <section className="vault-settings-view" aria-label={t("desktop.vault.label")}>
       <h3>{vault.name}</h3>
       <p className="instruction"><code>{vault.path}</code></p>
       <p className="instruction">
         {vault.writable
-          ? "Notes in this vault can be edited here."
-          : "This folder comes from another app, so it opens read-only."}
+          ? t("desktop.vault.writable")
+          : t("desktop.vault.readOnlyFolder")}
       </p>
       <button type="button" className="secondary"
         onClick={() => void closeVault().then(() => window.location.reload())}>
-        Switch vault…
+        {t("desktop.vault.switch")}
       </button>
-      <p className="instruction">Sync for this vault stops until you open it again.</p>
+      <p className="instruction">{t("desktop.vault.syncStops")}</p>
     </section>
   );
 }
@@ -40,16 +41,16 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
 function App({ vault }: { vault: VaultInfo }) {
   const syncChanges = useSyncChanges();
   return (
-  <Editor host={tauriHost} subtitle={vault.writable ? vault.name : `${vault.name} · read-only`}
+  <Editor host={tauriHost} subtitle={vault.writable ? vault.name : `${vault.name}${t("desktop.vault.readOnlySuffix")}`}
     syncChanges={syncChanges}
     status={(context) => <SyncStatusPill note={context.note} open={context.openPath} />}
     onShare={listenForSharedText}
     onFileDrop={listenForFileDrop}
     settings={(context) => [{
-      id: "vault", name: "Vault", icon: "folder",
+      id: "vault", name: t("desktop.settings.vault.name"), icon: "folder",
       render: () => <VaultSettings vault={vault} />,
     }, {
-      id: "sync", name: "Sync", icon: "sync",
+      id: "sync", name: t("desktop.settings.sync.name"), icon: "sync",
       render: () => <SyncSettings open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
         refreshFiles={context.refreshFiles} />,
     }]}

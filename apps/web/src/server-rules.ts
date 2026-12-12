@@ -2,41 +2,36 @@
 // the typed session states, the memory budget, and what a sync error means.
 // server-session.ts applies them; tests import them directly.
 
-/** Design section 5 copy, as plain strings for the redesign to place. */
+import { t } from "../../../packages/ui/src/i18n.ts";
+
+/** Design section 5 copy, routed through the i18n catalogue (packages/ui/src/i18n.ts).
+ * Getters so a locale registered after import still applies at render time. */
 export const COPY = {
-  loginTitle: "Open a vault for one session",
-  loginBody: "This computer will not keep a copy. The vault stays in this tab and is erased when you close it, " +
-    "end the session, or after 8 hours. You need your phone to approve access. This mode protects a shared " +
-    "browser profile, not a compromised computer, browser extension, or screenshot.",
-  loginAction: "Start a session",
-  enterCode: "Enter the 6-digit code shown on your phone.",
-  waiting: (phone: string) => `Waiting for approval on ${phone}…`,
-  loginHelp: "Use a private window if this computer is shared. Do not save the code in a password manager.",
-  wrongCode: "That code is wrong or has expired. Ask your phone for a new one.",
-  privateProblem: "This browser cannot open a private session. Close other tabs of this app and try again.",
-  tooLarge: "This vault is too large for no-trace mode on this browser. Open it in the installed app on your own " +
-    "computer, or use a machine with more memory.",
-  warning15: "Your session ends in 15 minutes. Send your changes before then. After that, this tab locks and " +
-    "you'll need your phone to open it again.",
-  warning5: "Your session ends in 5 minutes. Any changes that are not sent will stay in this tab only until it closes.",
-  expired: "Session ended. Nothing was left on this computer. Start again from your phone.",
-  expiredPending: "Session ended — some changes were not sent. Copy them before closing this tab, or reconnect " +
-    "from your phone. They are not saved on the server.",
-  logoutTitle: "End this session?",
-  logoutBody: "This tab will erase the vault and its key. Anything not sent to the server will be lost. You'll " +
-    "need your phone to open it again.",
-  logoutPending: "End this session and lose the changes? These changes have not reached the server. You can copy them first.",
-  loggedOut: "Session ended. This tab no longer has your vault. You can close it.",
-  disconnected: "Not connected. Your changes are still in this tab, but they are not saved to the server. Keep " +
-    "this tab open and reconnect.",
-  removed: "This session was ended from another device. The vault was erased from this tab. Start again from " +
-    "your phone if you still need access.",
-  extendAction: "Extend session",
-  extendBody: "Approve a new session on your phone. Changes not yet sent stay in this tab and are sent once it is approved.",
-  saving: "Saving…",
-  saved: "Saved",
-  notSaved: "Not saved",
-} as const;
+  get loginTitle() { return t("server.copy.loginTitle"); },
+  get loginBody() { return t("server.copy.loginBody"); },
+  get loginAction() { return t("server.copy.loginAction"); },
+  get enterCode() { return t("server.copy.enterCode"); },
+  waiting: (phone: string) => t("server.copy.waiting", { phone }),
+  get loginHelp() { return t("server.copy.loginHelp"); },
+  get wrongCode() { return t("server.copy.wrongCode"); },
+  get privateProblem() { return t("server.copy.privateProblem"); },
+  get tooLarge() { return t("server.copy.tooLarge"); },
+  get warning15() { return t("server.copy.warning15"); },
+  get warning5() { return t("server.copy.warning5"); },
+  get expired() { return t("server.copy.expired"); },
+  get expiredPending() { return t("server.copy.expiredPending"); },
+  get logoutTitle() { return t("server.copy.logoutTitle"); },
+  get logoutBody() { return t("server.copy.logoutBody"); },
+  get logoutPending() { return t("server.copy.logoutPending"); },
+  get loggedOut() { return t("server.copy.loggedOut"); },
+  get disconnected() { return t("server.copy.disconnected"); },
+  get removed() { return t("server.copy.removed"); },
+  get extendAction() { return t("server.copy.extendAction"); },
+  get extendBody() { return t("server.copy.extendBody"); },
+  get saving() { return t("server.copy.saving"); },
+  get saved() { return t("server.copy.saved"); },
+  get notSaved() { return t("server.copy.notSaved"); },
+};
 
 export type VaultEstimate = {
   files: number; notes: number; note_bytes: number; attachments: number; attachment_bytes: number; largest: number;

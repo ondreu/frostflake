@@ -11,6 +11,7 @@ import { SearchIndexWorker } from "./search-index.ts";
 import { readIndexNotes } from "./index-batch.ts";
 import type { SessionGrant, ServerWorkerMessage, ServerWorkerRequest } from "./server-worker.ts";
 import type { SearchCriteria, SearchPage } from "../../../packages/ui/src/host.ts";
+import { t } from "../../../packages/ui/src/i18n.ts";
 import {
   COPY, canExtend, classifyError, estimatePeak, memoryBudget, type SaveState, type ServerState, type VaultEstimate,
 } from "./server-rules.ts";
@@ -42,7 +43,7 @@ class WorkerClient {
 
   call<T>(request: DistributiveOmit<ServerWorkerRequest, "id">): Promise<T> {
     // After the wipe nothing answers: fail at once instead of never.
-    if (this.terminated) return Promise.reject(new Error("The session ended."));
+    if (this.terminated) return Promise.reject(new Error(t("server.session.ended")));
     const id = ++this.next;
     return new Promise<T>((resolve, reject) => {
       this.waiting.set(id, { resolve: resolve as (value: unknown) => void, reject });
@@ -53,7 +54,7 @@ class WorkerClient {
   terminate() {
     this.terminated = true;
     this.worker.terminate();
-    for (const call of this.waiting.values()) call.reject(new Error("The session ended."));
+    for (const call of this.waiting.values()) call.reject(new Error(t("server.session.ended")));
     this.waiting.clear();
   }
 }
@@ -69,7 +70,7 @@ class RemoteStore implements NoteStore {
     private readOnly: () => boolean) {}
 
   private writable() {
-    if (this.readOnly()) throw new Error("This session is read-only.");
+    if (this.readOnly()) throw new Error(t("server.session.readOnly"));
   }
 
   async list() {
@@ -131,7 +132,7 @@ class RemoteStore implements NoteStore {
 
   async edit(request: EditRequest): Promise<EditResult> {
     this.writable();
-    if (!this.core) throw new Error("This store has no core to apply edits.");
+    if (!this.core) throw new Error(t("server.session.noCore"));
     const current = await this.read(request.path);
     const result = this.core.applyPatches(
       current.bytes, request.expectedRevision, request.patches,
@@ -147,7 +148,7 @@ export class AttachmentTooLargeError extends Error {
   readonly code = "too_large";
 
   constructor() {
-    super("This file is too large to open in this session.");
+    super(t("server.session.tooLarge"));
     this.name = "AttachmentTooLargeError";
   }
 }
@@ -223,8 +224,8 @@ export class ServerSession {
   }
 
   /** Pairs with the code from the phone, checks the size, and bootstraps. */
-  async start(address: string, code: string, name = "Web session"): Promise<void> {
-    if (this.ended) throw new Error("This session has ended; reload the page to start again.");
+  async start(address: string, code: string, name = t("server.vault.webSession")): Promise<void> {
+    if (this.ended) throw new Error(t("server.session.endedReload"));
     this.set({ kind: "pairing" });
     try {
       this.grant = await this.client.call<SessionGrant>({ op: "pair", address, code, name });
@@ -270,7 +271,7 @@ export class ServerSession {
     };
     // WebSync needs only the public part; the worker holds the token and key.
     this.sync = new WebSync(
-      { server: grant.server, vault_id: grant.vault_id, device: "Web session", token: "", key: "" },
+      { server: grant.server, vault_id: grant.vault_id, device: t("server.vault.webSession"), token: "", key: "" },
       runner, this.options.timing ?? TIMING,
     );
     this.sync.subscribe(() => this.syncChanged());
@@ -283,10 +284,10 @@ export class ServerSession {
    * edits are held. The old device stops syncing before the first await and is
    * then revoked; a failed approval leaves the session as it was.
    */
-  async extend(address: string, code: string, name = "Web session"): Promise<{ ok: true } | { ok: false; problem: string }> {
+  async extend(address: string, code: string, name = t("server.vault.webSession")): Promise<{ ok: true } | { ok: false; problem: string }> {
     const from = this.state;
     if (!canExtend(from, !this.wiped())) {
-      return { ok: false, problem: "This session cannot be extended now." };
+      return { ok: false, problem: t("server.session.cannotExtend") };
     }
     const pending = this.pending();
     this.sync?.stop();

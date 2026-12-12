@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { errorMessage } from "./host";
+import { t } from "./i18n";
 
 // The first screen when no vault is open: recent vaults, create a vault
 // (where, its name, and how notes are organized), or open a folder from
@@ -48,8 +49,8 @@ export interface VaultHost {
   join(parent: string, name: string): string;
 }
 
-const NESTING = ["Flat", "A few folders", "Folders by type", "Deep folders by type and date"];
-const STRUCTURE = ["Plain notes", "Light templates", "Templates with properties", "Required properties"];
+const NESTING = () => [t("welcome.nesting.flat"), t("welcome.nesting.few"), t("welcome.nesting.byType"), t("welcome.nesting.deep")];
+const STRUCTURE = () => [t("welcome.structure.plain"), t("welcome.structure.light"), t("welcome.structure.properties"), t("welcome.structure.required")];
 
 function Slider({ label, value, max, names, onChange }: {
   label: string; value: number; max: number; names: string[]; onChange: (value: number) => void;
@@ -65,7 +66,7 @@ function Slider({ label, value, max, names, onChange }: {
 
 function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: () => void; onDone: () => void }) {
   const [parent, setParent] = useState<string | null>(null);
-  const [name, setName] = useState("Notes");
+  const [name, setName] = useState(t("welcome.defaultVaultName"));
   const [choices, setChoices] = useState<{ presets: PresetChoice[]; max: number } | null>(null);
   const [profile, setProfile] = useState<ProfileChoice | null>(null);
   const [message, setMessage] = useState("");
@@ -83,7 +84,7 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
   const folder = !picker ? (name.trim() || null) : parent && name.trim() ? host.join(parent, name.trim()) : null;
 
   async function choose() {
-    const picked = await picker?.("Where should the new vault go?");
+    const picked = await picker?.(t("welcome.create.pickTitle"));
     if (picked) setParent(picked);
   }
 
@@ -103,27 +104,27 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
 
   return (
     <form className="welcome-card" onSubmit={(event) => void submit(event)} aria-labelledby="create-heading">
-      <h2 id="create-heading">Create a vault</h2>
+      <h2 id="create-heading">{t("welcome.create.heading")}</h2>
       <label>
-        Name
+        {t("welcome.create.name")}
         <input value={name} onChange={(event) => setName(event.target.value)} required />
       </label>
       {picker ? (
         <div className="welcome-where">
-          <span className="welcome-label">Where</span>
+          <span className="welcome-label">{t("welcome.create.where")}</span>
           <button type="button" className="secondary" onClick={() => void choose()}>
-            {parent ? "Choose another folder…" : "Choose a folder…"}
+            {parent ? t("welcome.create.chooseAnotherFolder") : t("welcome.create.chooseFolder")}
           </button>
-          {folder && <p className="instruction">The vault will be the new folder <code>{folder}</code>.</p>}
+          {folder && <p className="instruction">{t("welcome.create.willBeFolder")}<code>{folder}</code>.</p>}
         </div>
       ) : (
-        <p className="instruction">The vault is kept in this app's private storage, on this device only until you set up sync.</p>
+        <p className="instruction">{t("welcome.create.privateStorage")}</p>
       )}
       {choices && profile && (
         <fieldset className="welcome-profile">
-          <legend>How do you organize notes?</legend>
+          <legend>{t("welcome.create.organize")}</legend>
           <label>
-            Start from
+            {t("welcome.create.startFrom")}
             <select value={profile.preset} onChange={(event) => {
               const chosen = choices.presets.find((choice) => choice.preset === event.target.value);
               if (chosen) setProfile({ preset: chosen.preset, nesting: chosen.nesting, structure: chosen.structure });
@@ -131,17 +132,17 @@ function CreateVault({ host, onCancel, onDone }: { host: VaultHost; onCancel: ()
               {choices.presets.map((choice) => <option key={choice.preset} value={choice.preset}>{choice.label}</option>)}
             </select>
           </label>
-          <Slider label="Folders" value={profile.nesting} max={choices.max} names={NESTING}
+          <Slider label={t("welcome.create.folders")} value={profile.nesting} max={choices.max} names={NESTING()}
             onChange={(nesting) => setProfile({ ...profile, nesting })} />
-          <Slider label="Structure" value={profile.structure} max={choices.max} names={STRUCTURE}
+          <Slider label={t("welcome.create.structure")} value={profile.structure} max={choices.max} names={STRUCTURE()}
             onChange={(structure) => setProfile({ ...profile, structure })} />
-          <p className="instruction">You can change this later in Settings. Changing it never moves your notes.</p>
+          <p className="instruction">{t("welcome.create.changeLater")}</p>
         </fieldset>
       )}
       {message && <p role="alert">{message}</p>}
       <div className="welcome-actions">
-        <button type="submit" disabled={!folder || !profile || working}>Create vault</button>
-        <button type="button" className="ghost" onClick={onCancel} disabled={working}>Back</button>
+        <button type="submit" disabled={!folder || !profile || working}>{t("welcome.create.submit")}</button>
+        <button type="button" className="ghost" onClick={onCancel} disabled={working}>{t("welcome.create.back")}</button>
       </div>
     </form>
   );
@@ -173,7 +174,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
   const [deleting, setDeleting] = useState<KnownVault | null>(null);
 
   async function openOther() {
-    const picked = await picker?.("Open a folder of notes");
+    const picked = await picker?.(t("welcome.open.pickTitle"));
     if (picked) await open(picked);
   }
 
@@ -194,25 +195,25 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
   return (
     <main className="welcome">
       <header className="welcome-head">
-        <h1>Frostflake</h1>
-        <p>Your notes, in plain files you own.</p>
+        <h1>{t("app.name")}</h1>
+        <p>{t("welcome.tagline")}</p>
       </header>
       {creating ? (
         <CreateVault host={host} onCancel={() => setCreating(false)} onDone={onOpened} />
       ) : (
-        <section className="welcome-card" aria-label="Vaults">
+        <section className="welcome-card" aria-label={t("welcome.vaults.label")}>
           {vaults && vaults.length > 0 && (
             <>
-              <h2>Recent vaults</h2>
+              <h2>{t("welcome.recent")}</h2>
               <ul className="welcome-vaults">
                 {vaults.map((vault) => deleting?.id === vault.id ? (
-                  <li key={vault.id} className="welcome-confirm" role="group" aria-label={`Delete ${vault.name}`}>
-                    <span>Delete {vault.name} and all its notes from this app? This cannot be undone.</span>
+                  <li key={vault.id} className="welcome-confirm" role="group" aria-label={t("welcome.deleteVaultNamed", { name: vault.name })}>
+                    <span>{t("welcome.deleteConfirm", { name: vault.name })}</span>
                     <button type="button" className="danger" disabled={working} onClick={() => void forget(vault)}>
-                      Delete
+                      {t("welcome.deleteVault")}
                     </button>
                     <button type="button" className="ghost" disabled={working} onClick={() => setDeleting(null)}>
-                      Keep
+                      {t("welcome.keep")}
                     </button>
                   </li>
                 ) : (
@@ -221,21 +222,21 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
                       onClick={() => void open(vault.location)}>
                       <span className="welcome-vault-name">
                         {vault.name}
-                        {!vault.writable && <span className="welcome-badge">Read-only</span>}
+                        {!vault.writable && <span className="welcome-badge">{t("welcome.readOnly")}</span>}
                       </span>
                       {picker && <small>{vault.location}</small>}
                     </button>
                     {host.forgetDeletes ? (
-                      <button type="button" className="ghost" aria-label={`Delete ${vault.name}`}
-                        title="Delete this vault and its notes from this browser" disabled={working}
+                      <button type="button" className="ghost" aria-label={t("welcome.deleteVaultNamed", { name: vault.name })}
+                        title={t("welcome.deleteTitle")} disabled={working}
                         onClick={() => setDeleting(vault)}>
-                        Delete
+                        {t("welcome.deleteVault")}
                       </button>
                     ) : (
-                      <button type="button" className="ghost" aria-label={`Remove ${vault.name} from this list`}
-                        title="Remove from this list (the folder stays)" disabled={working}
+                      <button type="button" className="ghost" aria-label={t("welcome.removeNamed", { name: vault.name })}
+                        title={t("welcome.removeTitle")} disabled={working}
                         onClick={() => void forget(vault)}>
-                        Remove
+                        {t("welcome.remove")}
                       </button>
                     )}
                   </li>
@@ -244,16 +245,16 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: () => v
             </>
           )}
           <div className="welcome-actions">
-            <button type="button" onClick={() => setCreating(true)} disabled={working}>Create a vault</button>
+            <button type="button" onClick={() => setCreating(true)} disabled={working}>{t("welcome.create.open")}</button>
             {picker && (
               <button type="button" className="secondary" onClick={() => void openOther()} disabled={working}>
-                Open a folder…
+                {t("welcome.open.other")}
               </button>
             )}
           </div>
           {picker && (
             <p className="instruction">
-              A folder from another app, such as Obsidian, opens read-only, so the two apps never write the same notes.
+              {t("welcome.open.readOnlyNote")}
             </p>
           )}
           {message && <p role="alert">{message}</p>}
