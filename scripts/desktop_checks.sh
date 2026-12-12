@@ -36,6 +36,8 @@ tauri-driver >/dev/null 2>&1 &
 driver=$!
 sleep 2
 
+step "desktop panic log unit tests"
+cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --lib --test panic_log_hook
 step "desktop window"
 node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
 step "desktop attachments"
@@ -46,6 +48,10 @@ step "desktop sync"
 node scripts/desktop_sync.mjs "$desktop" target/debug
 step "desktop welcome"
 node scripts/desktop_welcome.mjs "$desktop"
+step "desktop panic log"
+node scripts/desktop_panic_log.mjs "$desktop"
+step "desktop create vault"
+node scripts/desktop_create_vault.mjs "$desktop" EXTRA=1
 step "desktop mesh"
 node scripts/desktop_mesh.mjs "$desktop" target/debug
 step "desktop mesh setup"

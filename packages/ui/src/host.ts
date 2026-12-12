@@ -1,6 +1,9 @@
 // The note host connects the shared editor to its platform: Tauri commands on
 // desktop and mobile, browser storage on the web.
 
+import { t } from "./i18n";
+import { workerFailedMessage } from "./worker-failed";
+
 import type { FileKind, FolderPage } from "./tree";
 import type { Patch, Step, Unit } from "./units";
 
@@ -183,7 +186,8 @@ export type DailySettings = { folder: string; format: string; template: string |
 export type CommandError =
   | { kind: "conflict"; current_revision: string }
   | { kind: "recovery_required"; recovery_id: string }
-  | { kind: "failed"; code: string; message: string };
+  | { kind: "failed"; code: string; message: string }
+  | { kind: "worker_failed"; code: "worker_failed"; step?: string; message: string };
 
 /**
  * What a vault already uses, exactly as `pkm_core::conventions::Conventions`
@@ -945,7 +949,13 @@ const FALLBACK_ERROR = "Something went wrong. Try again.";
  */
 export function errorMessage(error: unknown): string {
   const result = error as CommandError | null;
+  if (result?.kind === "worker_failed") return workerFailedMessage(t, result.step);
   if (result?.kind === "failed") {
+    // Older builds sent worker failures as typed failures without a step.
+    if (result.code === "worker_failed") {
+      const step = (result as { step?: unknown }).step;
+      return workerFailedMessage(t, typeof step === "string" ? step : undefined);
+    }
     if (result.code === "cursor_expired") return "The results have changed. Search again.";
     if (result.code === "storage_full") {
       return "The disk is full. Nothing was changed. Free some space and try again.";

@@ -9,7 +9,7 @@ use pkm_vault_fs::{Vault, VaultError};
 use serde::Serialize;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{CommandError, Session, failed, vault_task};
+use crate::{CommandError, Session, failed, vault_task, worker_failed};
 
 /// The largest attachment read as bytes (`read_attachment`, `decode_image`).
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -124,7 +124,7 @@ pub async fn decode_image(
         pkm_image::to_png(&bytes, pkm_image::MAX_SIDE).map_err(image_error)
     })
     .await
-    .map_err(|error| failed("worker_failed", error.to_string()))??;
+    .map_err(|error| worker_failed("attachment_thumbnail", &error))??;
     Ok(tauri::ipc::Response::new(png))
 }
 
