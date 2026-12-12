@@ -1695,6 +1695,67 @@ yields them, kept as it was and pinned by test.
 | `scripts/check.sh` | 2026-12-10, `ba59219f` on the Bazzite desktop through `scripts/run_heavy.sh --wait`: exit 0, `All checks passed.` |
 | `scripts/web_checks.sh` | 2026-12-10, `ba59219f` through `scripts/run_heavy.sh --wait --exclusive` with `NODE_PATH=/var/home/ondreu/pkm-a2-tools/node_modules`: exit 0 (ABI with the new context fields, stores, preview, properties, server sync, welcome, mobile, rotation, large vault). |
 
+## Never lose a user's words — WEX-01/WEX-02 (December 12, 2026, branch `iris/editor-never-lose-text`)
+
+Typed text survives reloads, crashes and a stale second tab, on web and
+desktop. The note editor autosaves through the normal revision-checked
+byte-patch path after ~1 s without typing and on blur/Escape/switch/
+hide; every change also writes a persistent draft `{path, base revision,
+base text, draft text, time}` to a side store outside the vault (web: a
+dedicated IndexedDB database beside the vault store; desktop:
+`drafts/<vault-id>/` JSON files under the app data folder). On open, a
+draft whose base still matches is restored and saved; a refused save
+tries the core three-way merge (`pkm_core::merge::merge3`, WASM
+`pkm_merge_notes` / Tauri `merge_notes`) — clean merges save and say
+"Merged with changes made elsewhere.", overlaps keep the draft behind a
+banner (both versions, Keep mine / Keep theirs / Copy) that survives
+reloads. Drafts are deleted once saved; `beforeunload` asks only while
+a draft is unsaved.
+
+| Check | Result |
+| --- | --- |
+| Red first | `packages/ui/tests/draft-store.test.ts`: module missing (fail). `scripts/web_drafts.mjs`: reload loses the draft, two-tab overlap banner is in-memory only (fail). |
+| `packages/ui/tests/draft-store.test.ts` | pass (7 tests: restore / merged / conflict / saved decisions, draft-for-open, banner text). |
+| `scripts/web_drafts.mjs` | 4 cases: (1) type, reload without Escape -> present and saved; (2) two tabs, non-overlapping -> both kept, "Merged…" status; (3) two tabs, overlapping -> banner survives reload, Keep mine / Keep theirs byte-exact; (4) BOM/CRLF preserved with autosave. OPFS and IndexedDB. |
+| Desktop | `scripts/desktop_window.mjs` restart step: type, kill the app, relaunch -> draft restored and saved. |
+| `scripts/check.sh`, `scripts/web_checks.sh`, `scripts/desktop_checks.sh` | Not run locally: the Bazzite Data disk sits at its 30 GB floor (other tasks' targets), so `run_heavy.sh` refuses. GitHub CI on the final SHA is the gate (all 6 jobs); see the task report for the run id. |
+
+Code tree verified by CI: see the branch's final SHA in the report; this
+row is docs-only on top of it.
+=======
+## Bughunt A2/A3 (December 12, 2026, branch `iris/bughunt-a2-a3`)
+
+A2: a wikilink keeps the form it was written in — a path-styled link
+stays path-styled through renames of either end, a bare link stays
+bare unless it would become ambiguous or resolve elsewhere, then
+the shortest unambiguous path; rename-then-rename-back is
+byte-identical (one documented exemption: a bare link the outward
+trip itself had to escalate to a path in the moved note comes back
+in that path form). A3: delete reports every canvas file card it
+breaks, symmetric with move planning.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12 on the Bazzite desktop through `scripts/run_heavy.sh --wait`: `pkm-retrieval --test bughunt_link_props`: 8 passed / 1 failed (`delete_reports_canvas_file_cards_pure_planner` returned `[Daily/A.md Target]` without the two canvas entries); `bare_link_escalates_to_shortest_unambiguous_path` failed with `[[Archive/2026/Sub/Kit]]` where `[[Sub/Kit]]` was expected; `pkm-vault-fs --test bughunt_moves delete_of_canvas_shown_note_reports_the_canvas_card` failed (no canvas entry in the preview). The strengthened round-trip property passed its 256 cases before the fix outside the documented collapse. |
+| Green after the fixes | 2026-12-12: `bughunt_link_props` 10/10, `link_update` 4/4, `bughunt_moves` 3/3, `pkm-web` tests pass. |
+| `scripts/check.sh` | 2026-12-12 on the final commit through `scripts/run_heavy.sh --wait` on the Bazzite desktop. |
+| `scripts/web_checks.sh` | 2026-12-12 on the final commit through `scripts/run_heavy.sh --wait --exclusive` on the Bazzite desktop. |
+| GitHub CI | `check.yml` on `iris/bughunt-a2-a3`: all six jobs (check, web, desktop, docker, windows, supply-chain) green on the final SHA; run id in the task report. |
+
+## Sync B4: batched initial push (branch `iris/sync-b4-push`, 2026-12-12)
+
+Bug: server-path initial push saved the full sync state per file and pushed one
+version per request (~40× slower than mesh; see `docs/bugs/2026-12-11-sync.md`
+B4). Fix: the engine batches one scan's changes into server groups of up to 64
+versions (`crates/pkm-sync/src/engine.rs`); the pending/outbox protocol and the
+wire formats are unchanged, and a crash mid-push replays the same version ids.
+
+| Check | Latest result |
+| --- | --- |
+| Bench guard | 2026-12-12: `initial_push_batches_versions_and_state_saves` (`crates/pkm-sync-server/tests/engine.rs`, 200 synthetic notes): before 200 pushes / 501 saves / 60,000 billed file-records / 683 ms; after 4 pushes (max 64 versions) / 13 saves / 1,768 billed / 408–441 ms. Red without the fix (exit 101, per-file saves), green with it. |
+| Crash resume | 2026-12-12: `crash_mid_initial_push_resumes_without_loss_or_duplicates`: kill after the server accepts the first batch, restart replays idempotently, peer byte-identical, server sequence exactly one per note. Passes before (correctness unchanged) and after the fix. |
+| Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native -p pkm-sync-web` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait`; workspace `cargo clippy -- -D warnings` and `cargo fmt --check` exit 0. |
+
 ## Bughunt A2/A3 (December 12, 2026, branch `iris/bughunt-a2-a3`)
 
 A2: a wikilink keeps the form it was written in — a path-styled link

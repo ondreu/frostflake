@@ -147,6 +147,15 @@ Done earlier: Finish retrieval in the product. Done: Rust BM25 and the z-score h
 
 ## Status
 
+- December 12, never lose a user's words (branch `iris/editor-never-lose-text`): WEX-01/WEX-02 fixed on web and desktop - ~1 s debounced autosave plus blur/hide/switch saves through the revision-checked byte-patch path, a persistent draft store outside the vault (web side IndexedDB, desktop app-data JSON), restore-or-merge on open, the core three-way merge on a refused save ("Merged with changes made elsewhere."), and a both-versions banner (Keep mine / Keep theirs / Copy) that survives reloads. Tests red-first: `packages/ui/tests/draft-store.test.ts`, `scripts/web_drafts.mjs` (reload, two-tab merge, banner across reload, BOM/CRLF), desktop restart step in `scripts/desktop_window.mjs`. Local gates blocked by the Data-disk floor; GitHub CI on the final SHA is the gate.
+=======
+- December 12, combined merge of six Iris branches (`e83206b`, one combined CI gate green on all six jobs; Iris's own branch runs were green too).
+  - Empty-note first keystroke (`ddfa658`). The pending paragraph is built inside sync with the caret set in the same transaction. Typing straight into an empty or new note no longer drops characters, tested 20 times per store. Dropped attachments retry names and build the embed from the path that actually landed; the harness skips OPFS `.crswap` files.
+  - Sync B4 (`3ff36b6`). The initial push goes in groups of up to 64 versions, persisted once per batch and replay-safe after a crash. For 200 notes, state saves fell from 501 to 13. Guard and crash-resume tests are in `pkm-sync-server/tests/engine.rs`.
+  - Crypto issue 4 (`faa4c5d`). Messages are capped at 64 KiB until the peer's proof verifies, then at 128 MiB (was 4 GiB) on Noise and iroh, and iroh no longer pre-allocates the announced length.
+  - Large-vault parse cache (`6df10c4`). Repeat backlinks and tasks scans on 10,000 notes take about 50 ms, down from 400 ms. Bases views stay near 440 ms because the evaluator clones every note: that is the follow-up.
+  - Bug hunt A2/A3 (`f3ba3f8`). A path-styled wikilink keeps its path, so rename-then-rename-back is byte-identical; delete reports broken canvas cards.
+  - T17 cleanup (`0543d0b`). The fallback to the changes feed for older servers is removed.
 - December 12, combined merge of six Iris branches (`e83206b`, one combined CI gate green on all six jobs; Iris's own branch runs were green too).
   - Empty-note first keystroke (`ddfa658`). The pending paragraph is built inside sync with the caret set in the same transaction. Typing straight into an empty or new note no longer drops characters, tested 20 times per store. Dropped attachments retry names and build the embed from the path that actually landed; the harness skips OPFS `.crswap` files.
   - Sync B4 (`3ff36b6`). The initial push goes in groups of up to 64 versions, persisted once per batch and replay-safe after a crash. For 200 notes, state saves fell from 501 to 13. Guard and crash-resume tests are in `pkm-sync-server/tests/engine.rs`.
