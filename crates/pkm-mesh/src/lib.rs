@@ -612,9 +612,7 @@ impl Replica {
     /// `None` when this replica holds no version of `path` with that
     /// revision. A deletion version reads back as empty bytes.
     pub fn read_note_version(&self, path: &str, revision: &str) -> Option<Vec<u8>> {
-        let Some(ids) = self.by_path.get(&path_key(path)) else {
-            return None;
-        };
+        let ids = self.by_path.get(&path_key(path))?;
         for id in ids {
             if self.hidden(*id) {
                 continue;
