@@ -86,48 +86,59 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, rec
   ];
 
   return <div className="markdown-grid">
-    <div className="grid-toolbar">
-      {canWrite && undo && <button type="button" className="secondary" onClick={undo}>{t("grid.undo", "Undo")}</button>}
-      {canWrite && redo && <button type="button" className="secondary" onClick={redo}>{t("grid.redo", "Redo")}</button>}
-      {canWrite && marks.map(({ marker, icon, label }) => <button key={icon} type="button" className="icobtn"
-        aria-label={label} title={label} disabled={!input || !!parsed} onClick={() => {
-          const wrapped = input.startsWith(marker) && input.endsWith(marker) && input.length > 2 * marker.length;
-          edit(active, wrapped ? input.slice(marker.length, -marker.length) : `${marker}${input}${marker}`);
-        }}><Icon name={icon} /></button>)}
-      {canWrite && plan && <details ref={actions} className="grid-actions">
-        <summary>{t("grid.actions", "Cell actions")}</summary>
-        <div className="grid-action-menu">
-          {items.map((item) => <button key={item.label} type="button" className="secondary" disabled={item.disabled} onClick={() => {
-            if (actions.current) { actions.current.open = false; actions.current.querySelector("summary")?.focus(); }
-            plan(item.edit);
-          }}>{item.label}</button>)}
-          <label>{t("grid.alignment", "Column alignment")}
-            <select aria-label={t("grid.alignment", "Column alignment")} value="" onChange={(event) => {
-              const alignment = event.currentTarget.value as "left" | "center" | "right" | "none";
-              plan({ op: "set_alignment", column, alignment });
-            }}>
-              <option value="" disabled>{t("grid.alignment", "Column alignment")}</option>
-              <option value="none">{t("grid.unsetAlignment", "Default")}</option>
-              <option value="left">{t("grid.left", "Left")}</option>
-              <option value="center">{t("grid.center", "Center")}</option>
-              <option value="right">{t("grid.right", "Right")}</option>
-            </select>
-          </label>
-        </div>
-      </details>}
-      {canWrite && recalculate && <button type="button" className="icobtn" aria-label={t("grid.recalculate", "Recalculate")}
-        title={t("grid.recalculate", "Recalculate")} onClick={recalculate}><Icon name="refresh" /></button>}
-      <details className="grid-actions">
-        <summary>{t("grid.export", "Export")}</summary>
-        <div className="grid-action-menu">
-          <button type="button" className="secondary" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells, rowIndex) =>
-            cells.map((cell) => (rowIndex > 0 ? formulaPattern.exec(cell)?.[1] ?? cell : cell).replace(/\\\|/g, "|")))))}>
-            {t("grid.exportCsv", "Export CSV")}
-          </button>
-          <button type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>{t("grid.exportMarkdown", "Export Markdown")}</button>
-          <button type="button" className="secondary" disabled>{t("grid.xlsxPlanned", "XLSX export · Planned")}</button>
-        </div>
-      </details>
+    <div className="grid-toolbar" role="toolbar" aria-label={t("grid.toolbar", "Grid formatting")}>
+      <div className="toolgroup">
+        {canWrite && undo && <button type="button" className="icobtn" aria-label={t("grid.undo", "Undo")} title={t("grid.undo", "Undo")} onClick={undo}><Icon name="undo" /></button>}
+        {canWrite && redo && <button type="button" className="icobtn" aria-label={t("grid.redo", "Redo")} title={t("grid.redo", "Redo")} onClick={redo}><Icon name="redo" /></button>}
+      </div>
+      <span className="tool-divider" aria-hidden="true" />
+      <div className="toolgroup">
+        {canWrite && marks.map(({ marker, icon, label }) => <button key={icon} type="button" className="icobtn"
+          aria-label={label} title={label} disabled={!input || !!parsed} onClick={() => {
+            const wrapped = input.startsWith(marker) && input.endsWith(marker) && input.length > 2 * marker.length;
+            edit(active, wrapped ? input.slice(marker.length, -marker.length) : `${marker}${input}${marker}`);
+          }}><Icon name={icon} /></button>)}
+      </div>
+      <span className="tool-divider" aria-hidden="true" />
+      <div className="toolgroup">
+        {canWrite && plan && <details ref={actions} className="grid-actions">
+          <summary className="icobtn" aria-label={t("grid.actions", "Cell actions")} title={t("grid.actions", "Cell actions")}><Icon name="dots" /></summary>
+          <div className="grid-action-menu">
+            {items.map((item) => <button key={item.label} type="button" className="secondary" disabled={item.disabled} onClick={() => {
+              if (actions.current) { actions.current.open = false; actions.current.querySelector("summary")?.focus(); }
+              plan(item.edit);
+            }}>{item.label}</button>)}
+            <label>{t("grid.alignment", "Column alignment")}
+              <select aria-label={t("grid.alignment", "Column alignment")} value="" onChange={(event) => {
+                const alignment = event.currentTarget.value as "left" | "center" | "right" | "none";
+                plan({ op: "set_alignment", column, alignment });
+              }}>
+                <option value="" disabled>{t("grid.alignment", "Column alignment")}</option>
+                <option value="none">{t("grid.unsetAlignment", "Default")}</option>
+                <option value="left">{t("grid.left", "Left")}</option>
+                <option value="center">{t("grid.center", "Center")}</option>
+                <option value="right">{t("grid.right", "Right")}</option>
+              </select>
+            </label>
+          </div>
+        </details>}
+        {canWrite && recalculate && <button type="button" className="icobtn" aria-label={t("grid.recalculate", "Recalculate")}
+          title={t("grid.recalculate", "Recalculate")} onClick={recalculate}><Icon name="refresh" /></button>}
+      </div>
+      <span className="tool-divider" aria-hidden="true" />
+      <div className="toolgroup">
+        <details className="grid-actions">
+          <summary className="icobtn" aria-label={t("grid.export", "Export")} title={t("grid.export", "Export")}><Icon name="file" /></summary>
+          <div className="grid-action-menu">
+            <button type="button" className="secondary" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells, rowIndex) =>
+              cells.map((cell) => (rowIndex > 0 ? formulaPattern.exec(cell)?.[1] ?? cell : cell).replace(/\\\|/g, "|")))))}>
+              {t("grid.exportCsv", "Export CSV")}
+            </button>
+            <button type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>{t("grid.exportMarkdown", "Export Markdown")}</button>
+            <button type="button" className="secondary" disabled>{t("grid.xlsxPlanned", "XLSX export · Planned")}</button>
+          </div>
+        </details>
+      </div>
     </div>
     <CellBar key={gridAddress(active)} at={active} value={input} canWrite={canWrite} formula onCommit={write} />
     <div className="base-scroll fullscreen-table">

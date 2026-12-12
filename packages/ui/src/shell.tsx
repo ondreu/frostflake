@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { AgentDock, aiLabel } from "./agent-dock";
+import { AppContextMenu } from "./context-menu";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
@@ -233,6 +234,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarBottom, railActions,
           </aside>}
         </div>
       )}
+      <AppContextMenu />
     </div>
   );
 }

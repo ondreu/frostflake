@@ -362,6 +362,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     selectTab(tab);
   }
 
+  /** Navigation replaces the current tab; a new tab comes from + or a middle click. */
+  function openFileTab(tab: Tab) {
+    setWorkspace((current) => {
+      if (current.tabs.some((entry) => entry.id === tab.id)) return activateTab(current, tab);
+      const index = current.tabs.findIndex((entry) => entry.id === current.active);
+      if (index < 0) return activateTab(current, tab);
+      const tabs = [...current.tabs];
+      tabs[index] = tab;
+      return { tabs, active: tab.id };
+    });
+  }
+
   function setBase(target: BaseTarget) {
     selectView(target.base ? fileTab(target.base, "table", target.view) : {
       id: "bases", label: t("workspace.views", "Views"), icon: "table", baseView: target.view,
@@ -427,7 +439,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       }
       if (options) {
         setNoteActivation(id);
-        selectTab(fileTab(current.path, isSheet(current.path) ? "table" : isCanvas(current.path) ? "canvas" :
+        openFileTab(fileTab(current.path, isSheet(current.path) ? "table" : isCanvas(current.path) ? "canvas" :
           isDrawingPath(current.path) ? "drawing" : "file"));
         setAnchor(options.anchor ? { ...options.anchor, nonce: Date.now() } : undefined);
       }
@@ -451,12 +463,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const id = ++request.current;
     const basePath = /\.base$/i.test(nextPath);
     if (basePath) {
-      selectTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "table", 0));
+      openFileTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "table", 0));
       setBusy(false);
       return;
     }
     if (nextPath === note?.path && at && !attachment) {
-      selectTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "file"));
+      openFileTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "file"));
       setAnchor({ ...at, nonce: Date.now() });
       setView("preview");
       setBusy(false);
@@ -474,7 +486,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setAttachment({ path: nextPath, kind });
       setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
       setStatus("");
-      selectTab(fileTab(nextPath, "file"));
+      openFileTab(fileTab(nextPath, "file"));
     } catch (error) {
       if (id === request.current) setStatus(errorMessage(error));
     } finally {
