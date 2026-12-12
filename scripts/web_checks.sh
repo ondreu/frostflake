@@ -17,6 +17,9 @@ node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
 node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
 node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_web.wasm
 node scripts/web_spike.mjs target/debug/pkm-mcp "$@"
+# Deterministic fresh-note first-keystroke repro (CPU-throttled, sync held
+# open): typing that starts before the editor is ready must never be lost.
+node scripts/web_fresh_typing.mjs --iterations 3 "$@"
 node scripts/web_sync.mjs target/debug "$@"
 node scripts/web_sync.mjs target/debug --store indexeddb "$@"
 node scripts/web_welcome.mjs "$@"
