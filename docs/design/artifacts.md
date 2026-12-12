@@ -956,10 +956,10 @@ with no-sidecar homes; Phase 3 wording should be updated once decided.
 
 ## Open questions for the user
 
-1. **Caps:** 2 MB inline HTML, ~5 s CPU watchdog, and an 8 KB fence-body
+1. **Caps (decided December 12: accepted):** 2 MB inline HTML, ~5 s CPU watchdog, and an 8 KB fence-body
    threshold above which artifacts move to files — confirm or
    tighten/loosen? (Affects `create_artifact` validation errors agents see.)
-2. **Trust granularity:** per-artifact click-to-run forever, or a
+2. **Trust granularity (decided December 12: remembered per-artifact permissions, Android-style, listed and revocable in Settings; an optional setting, off by default, asks again when the content changes):** per-artifact click-to-run forever, or a
    per-folder/per-file "always run" grant after first approval (hash-keyed,
    revocable)? The design's recommendation is hash-keyed per-file, but it
    is a user-facing default worth deciding explicitly.
@@ -979,7 +979,7 @@ with no-sidecar homes; Phase 3 wording should be updated once decided.
 6. **State:** user wants state without sidecar files if possible; five
    homes compared in "Stateful data without sidecar files" above.
    Recommendation there is OPEN; replaces the Phase 3 sidecar proposal.
-7. **Defaults for remote agents:** when Hermes (or any remote MCP client)
+7. **Defaults for remote agents (decided December 12: the artifact shows in chat with Save, which makes a standalone artifact; an agent may also embed it in a note under the AI write mode, confirm before apply by default):** when Hermes (or any remote MCP client)
    creates an artifact, should the sink default to "chat card in the
    user's other clients + file on Save", or may it write the file directly
    (still preview-confirmed in its own session)? This decides whether
