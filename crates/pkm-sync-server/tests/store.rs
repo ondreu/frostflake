@@ -363,12 +363,14 @@ fn wrapping_public_registers_once_and_is_cleared_on_revoke() {
             .store
             .set_wrapping_public(fixture.vault, device, public, &signature)
     };
+    // Provisioning stores the announced wrapping key; registration
+    // replaces it once, under the device's signature.
     assert_eq!(
         fixture
             .store
             .wrapping_public(fixture.vault, device)
             .unwrap(),
-        None
+        Some("aa".repeat(32))
     );
     let public = "ab".repeat(32);
     register(&public).unwrap();
