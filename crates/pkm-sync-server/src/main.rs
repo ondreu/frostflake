@@ -22,7 +22,7 @@ use std::{
     process::ExitCode,
 };
 
-use pkm_sync::{DeviceId, VaultId};
+use pkm_sync::DeviceId;
 use pkm_sync_server::{
     api::{PairingConfig, Server, router},
     store::{Store, StoreError},
@@ -35,17 +35,6 @@ fn usage() -> ExitCode {
          pkm-sync-server STATE serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]... [--trusted-proxy IP]..."
     );
     ExitCode::from(2)
-}
-
-/// A new file only the owner can read, for a token.
-fn new_private_file(path: &std::path::Path) -> Result<std::fs::File, String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(path)
-        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn private_state(path: &PathBuf) -> Result<(), String> {
