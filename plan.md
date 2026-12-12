@@ -844,3 +844,22 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - iris/ci-android-check bb94fd8: the `desktop` job runs `cargo check --target aarch64-linux-android`. Shown red on a revert of 680828f (E0599) and green on the fix.
 - The Bazzite desktop was never down. It moved by DHCP from .6 to .15, and a short-timeout scan missed it. Iris is adding `ssh bazzite` with a verified finder script (frostflake-bazzite-alias).
 - Iris is checking the X13 logs for the user's AppImage panic (frostflake-x13-appimage-log).
+
+### Status 2026-12-12 evening: gate-rt merged
+
+- Merged gate-rt 0c27331. All six CI jobs passed on run 49014761541. The gate contains:
+  - **Codex artifacts runtime** (claude/artifacts-runtime-gate):
+    - a QuickJS VM worker sandbox
+    - the vendored Preact+htm profile
+    - remembered per-artifact permissions
+    - network access per approval
+    - in-artifact NDJSON state with a record-union merge in `merge3`; notes without state sections take the unchanged path
+    - the chat card with Save
+    - `.html` as a note-path extension
+
+    Conflicts with main in `tauri-host.ts` (drafts) and `sync-worker.ts` were resolved by keeping both sides.
+  - **iris/crypto-18 3a6e38f**:
+    - CMR-03: signed history checkpoints, with server storage and endpoints. A pinned high-water mark refuses rollback and trimming. Eight attack tests, failing first.
+    - CMR-05: key zeroize on drop.
+    - Remaining work: the sync clients still have to call `sign_checkpoint` on push and `check_history_listing` on pull. Queued.
+- Iris's bazzite alias is only half done: the `~/.ssh/config` write was refused at the consent gate. The guard and NAS build wrapper are moving to an explicit `ssh-bazzite` wrapper (frostflake-bazzite-alias-fix).
