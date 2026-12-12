@@ -862,4 +862,5 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
     - CMR-03: signed history checkpoints, with server storage and endpoints. A pinned high-water mark refuses rollback and trimming. Eight attack tests, failing first.
     - CMR-05: key zeroize on drop.
     - Remaining work: the sync clients still have to call `sign_checkpoint` on push and `check_history_listing` on pull. Queued.
+  - **2026-12-12 / iris/checkpoint-wiring**: CMR-03 closed end to end. Shared engine signs and POSTs a checkpoint after each accepted push and gates every pull before applying anything; native service/CLI and the web worker use the same Rust guard. Wire-level attack tests against a real server (rollback, trim, replay) plus an honest two-device round trip; primitive tests stay in `pkm-sync-keys`.
 - Iris's bazzite alias is only half done: the `~/.ssh/config` write was refused at the consent gate. The guard and NAS build wrapper are moving to an explicit `ssh-bazzite` wrapper (frostflake-bazzite-alias-fix).

@@ -1973,3 +1973,35 @@ the six job names and the existing rust-cache workspaces are unchanged.
   CMR-05: `wrapping_key_wipes_its_secret_on_drop` (unit test in
   `wrapping.rs`). No heavy local jobs: the checkout's cargo shim refuses
   builds (exit 77), so `check.yml` is the gate for all six jobs.
+
+## Checkpoint wiring end to end (issue 18 / CMR-03, branch `iris/checkpoint-wiring`)
+
+- RED: `6eae17a443` (`RED: end-to-end history checkpoint attack tests (CMR-03)`),
+  targeted `cargo test -p pkm-sync-server --test history_checkpoints` on the
+  Bazzite desktop through `scripts/run_heavy.sh`: 0 passed, 4 failed, exit 101.
+  The three attack cases failed on `unwrap_err()` receiving `Ok(Report)` —
+  the engine ignored the served checkpoints; the honest case failed with
+  `left: 0, right: 1` because no checkpoint was published.
+- GREEN: `c2bfdacab2` (`GREEN: wire CMR-03 checkpoints through shared engine,
+  native, web and server mode`) and the later formatting/test-harness fixups
+  on the same commit line. Same targeted run: 4 passed, 0 failed, exit 0.
+  Additional targeted runs on the final code SHA: `cargo test -p pkm-sync-keys
+  --lib` 12 passed (includes the two `history_guard::tests`), `cargo test -p
+  pkm-sync --lib` 25 passed, `cargo test -p pkm-sync-server --test engine`
+  27 passed — all exit 0.
+- Tests added: `history_checkpoints.rs` (wire-level, real `pkm-sync-server`
+  over HTTP) — `honest_two_devices_publish_and_honor_checkpoints`,
+  `a_rollback_to_an_older_snapshot_is_refused_and_applies_nothing`,
+  `a_trimmed_history_for_a_fresh_device_is_refused_and_applies_nothing`,
+  `a_superseded_checkpoint_replay_is_refused_and_applies_nothing`.
+  `pkm-sync-keys/src/history_guard.rs` unit tests cover the same-signer
+  replay rule, membership refusal and the listing high-water rule.
+- Hosts: `Engine::sync_with(HistoryGuard)` checks before the first local
+  view is built and signs/POSTs after each accepted push; native service,
+  sync CLI and web `syncOnce` (ordinary and server mode) use the shared
+  `DeviceHistory` guard. The high-water mark lives in
+  `SyncState.history_checkpoint` and is copied to native `trust.json`.
+- Residual: a server that withholds checkpoints entirely stays
+  detectable-only for a fresh device; no migration/compatibility path was
+  added (no real users yet). The final CI run id and per-job results are in
+  the task report; `headSha` must equal the pushed tip of the branch.

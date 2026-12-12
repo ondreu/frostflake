@@ -27,7 +27,10 @@ use std::{
 
 use futures_executor::block_on;
 use pkm_mesh::RecoveryKit;
-use pkm_sync::{KeyRing, VaultId, VaultKey, engine::Engine};
+use pkm_sync::{
+    KeyRing, VaultId, VaultKey,
+    engine::{Engine, StateStore},
+};
 use pkm_sync_keys::history_guard::DeviceHistory;
 use pkm_sync_native::{
     FileStateStore, VaultReplica,
