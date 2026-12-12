@@ -202,7 +202,9 @@ async def main(directory):
         (laptop / PLAN).write_bytes(PLAN_TEXT.encode())
         (laptop / PRIVATE).write_bytes(b"# Diary\n\nSecret plans.\n")
         # Without the private CA, HTTPS refuses the server.
-        untrusting = subprocess.run(laptop_sync[:-2], capture_output=True, text=True, timeout=60)
+        untrusting_args = [arg for i, arg in enumerate(laptop_sync)
+                           if arg != "--ca-file" and (i == 0 or laptop_sync[i - 1] != "--ca-file")]
+        untrusting = subprocess.run(untrusting_args, capture_output=True, text=True, timeout=60)
         assert untrusting.returncode != 0 and "certificate" in untrusting.stdout.lower(), \
             (untrusting.stdout, untrusting.stderr)
         assert sync_laptop()["pushed"] == 2
