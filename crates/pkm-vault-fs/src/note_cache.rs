@@ -41,12 +41,6 @@ pub(crate) struct ParsedNote {
 #[derive(Default)]
 pub(crate) struct NoteParseCache(Mutex<HashMap<String, Arc<ParsedNote>>>);
 
-/// Why a cache lookup misses: the note is not cached, or its stamp changed.
-enum Slot {
-    Hit(Arc<ParsedNote>),
-    Miss,
-}
-
 impl NoteParseCache {
     fn get(&self, path: &str, stamp: Stamp) -> Option<Arc<ParsedNote>> {
         let map = self.0.lock().ok()?;
