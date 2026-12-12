@@ -991,8 +991,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 /* Excalidraw fills the central panel, edge to edge, in the app's theme. */
 .glacier-shell .doc-scroll:has(.drawing-editor) { padding: 0; overflow: hidden; }
 .glacier-shell .doc-inner:has(.drawing-editor) { max-width: 100%; height: calc(100dvh - 96px); }
-.glacier-shell .drawing-editor { height: 100%; min-height: 0; gap: 0; }
-.glacier-shell .drawing-canvas { min-height: 0; height: 100%; border-radius: 0; background: var(--color-canvas); }
+.glacier-shell .drawing-editor { height: 100%; min-height: 60vh; gap: 0; }
+.glacier-shell .drawing-canvas { min-height: 60vh; height: 100%; border-radius: 0; background: var(--color-canvas); }
 .drawing-canvas .excalidraw { --color-surface-low: var(--color-surface-2); }
 .drawing-conflict { margin: var(--space-2); }
 

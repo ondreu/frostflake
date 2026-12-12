@@ -248,9 +248,9 @@ try {
   await window.until("return document.body.innerText.toLowerCase().includes('search the vault')");
   await window.goTo(DAILY);
   await window.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
-  for (const text of ["Batch changes", "Recovery records"]) {
-    await window.until("return document.body.innerText.toLowerCase().includes(arguments[0].toLowerCase())", text);
-  }
+  // The context panel is the note's: backlinks, links, similar notes and comments.
+  // Batch and recovery are no longer permanent panels there.
+  await window.until("return document.querySelector('.ctx .ctx-section') !== null");
 
   // Conventions: the shared read-only detection reports an Obsidian config the
   // fixture does not have by default. The call writes nothing; after removing
@@ -294,7 +294,7 @@ try {
 
   // Bases: the automatic view, evaluated by the core's query_base command,
   // lists every note; reading it writes nothing.
-  await window.click(await window.find("xpath", "//nav[@aria-labelledby='bases-heading']//button[normalize-space()='All notes']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Bases']//button[normalize-space()='Bases']"));
   // The window's vault: the four notes, and the three Markdown drawings (Pump, Agent, Drawing embeds).
   await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 7");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),
