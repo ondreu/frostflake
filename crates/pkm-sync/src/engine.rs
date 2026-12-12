@@ -1156,6 +1156,18 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         path_key(large) == path_key(&at)
                             || path_key(large) == path_key(&metadata.path)
                     });
+                    // A different live file already claims the incoming
+                    // target path (a remote rename onto a claimed path,
+                    // SSS-08): renaming or writing onto it would fail in
+                    // the vault and wedge every later round on the same
+                    // version. Record the version and let `settle` place
+                    // both files deterministically instead.
+                    let target_claimed = metadata.path != at
+                        && state.files.iter().any(|(other_id, other)| {
+                            *other_id != version.file_id
+                                && !other.deleted
+                                && path_key(&other.path) == path_key(&metadata.path)
+                        });
                     if blocked {
                         // Pend at the path the large file actually holds:
                         // the incoming target when the rename landed on it,
@@ -1171,6 +1183,20 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         };
                         self.pend_oversized(state, version.file_id, held, &theirs, report)
                             .await?;
+                    } else if target_claimed {
+                        // Record only (the base is saved by the tail
+                        // below): `settle` after this page moves the
+                        // loser to its deterministic sibling and puts the
+                        // winner's bytes at the path. A local edit to this
+                        // file is kept in the replica at `at`; settle's
+                        // winner-path arm pends it if the bytes differ.
+                        if edited {
+                            if let Some(current_rev) = &current {
+                                if let Ok(bytes) = self.replica.read(&at).await {
+                                    self.store.save_base(current_rev, &bytes).await?;
+                                }
+                            }
+                        }
                     } else if in_flight.is_some() && metadata.path == file.path {
                         // Rename (ours, unpushed) versus an incoming edit at
                         // the old path: the edit lands at our new name. The
