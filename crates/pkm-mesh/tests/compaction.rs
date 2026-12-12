@@ -89,14 +89,6 @@ fn a_device_offline_across_a_compaction_still_converges() {
         "b must start behind"
     );
     connect(&mut a, &mut b, None).expect("offline device must converge");
-    eprintln!(
-        "DBG offline: b heads note={:?} b view keys={:?} b frontier={:?} a floor={:?} b floor={:?}",
-        b.replica.heads("note.md"),
-        b.replica.view().keys().collect::<Vec<_>>(),
-        b.replica.frontier(),
-        a.replica.floor(),
-        b.replica.floor()
-    );
     assert_eq!(a.replica.view(), b.replica.view());
     assert!(b.replica.view().contains_key("note.md"));
     assert!(a.replica.view().contains_key("from-b.md"));
@@ -105,14 +97,8 @@ fn a_device_offline_across_a_compaction_still_converges() {
     a.compact(0).expect("compact a again");
     {
         let snap = a.replica.snapshot_for(&b.replica.frontier());
-        eprintln!("DBG pre-second: snap len={} seqs={:?} behind={} a-frontier={:?} b-frontier={:?}",
-            snap.len(), snap.iter().map(|e| e.seq).collect::<Vec<_>>(),
-            !a.replica.frontier_at_or_after_floor(&b.replica.frontier()),
-            a.replica.frontier(), b.replica.frontier());
     }
     connect(&mut a, &mut b, None).expect("second converge");
-    eprintln!("DBG second: b heads note={:?} b view keys={:?} a heads={:?}",
-        b.replica.heads("note.md"), b.replica.view().keys().collect::<Vec<_>>(), a.replica.heads("note.md"));
     assert_eq!(a.replica.view(), b.replica.view());
     assert_eq!(
         b.replica
@@ -164,14 +150,6 @@ fn pending_conflicts_survive_compaction() {
     let key = std::sync::Arc::clone(&a.key);
     let bytes = a.bytes().to_vec();
     let (reopened, kept) = Device::open(key, &bytes).expect("reopen compacted device");
-    eprintln!(
-        "DBG pending reopen: heads note={:?} view keys={:?} pending={:?} frontier={:?} floor={:?}",
-        reopened.replica.heads("note.md"),
-        reopened.replica.view().keys().collect::<Vec<_>>(),
-        reopened.replica.pending_conflicts().len(),
-        reopened.replica.frontier(),
-        reopened.replica.floor()
-    );
     assert_eq!(kept, bytes.len());
     assert_eq!(reopened.replica.view(), view_before);
     assert_eq!(reopened.replica.pending_conflicts(), pending_before);

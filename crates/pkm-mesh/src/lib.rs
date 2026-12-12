@@ -1979,16 +1979,18 @@ pub fn connect(a: &mut Device, b: &mut Device, limit: Option<usize>) -> Result<(
     // compaction floor cannot be fed by prefix rounds; hand it the
     // full-state snapshot (kept versions with content) instead, then
     // run the normal rounds for everything after the floor.
+    // `a_behind` reads "b is behind a's floor" (see
+    // `frontier_at_or_after_floor`): that side receives a's snapshot.
     let a_behind = !a.replica.frontier_at_or_after_floor(&b.replica.frontier());
     let b_behind = !b.replica.frontier_at_or_after_floor(&a.replica.frontier());
     if a_behind || b_behind {
-        if b_behind {
+        if a_behind {
             let snap = a.replica.snapshot_for(&b.replica.frontier());
             b.replica
                 .receive_snapshot(&snap)
                 .map_err(ConnectError::Sync)?;
         }
-        if a_behind {
+        if b_behind {
             let snap = b.replica.snapshot_for(&a.replica.frontier());
             a.replica
                 .receive_snapshot(&snap)
