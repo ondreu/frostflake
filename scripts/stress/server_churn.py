@@ -72,9 +72,20 @@ def tree_hash(root):
     out = {}
     for dirpath, _dirs, files in os.walk(root):
         for name in files:
+            # Vault staging residue (.pkm-staging-*.tmp) is crash debris
+            # the sync never lists; a kill -9 can leave it behind.
+            # Excluding it keeps the census about synced content.
+            if name.startswith(".pkm-staging-"):
+                continue
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root)
-            out[rel] = hashlib.sha256(open(full, "rb").read()).hexdigest()
+            # Watchers may rename between walk and open during settle;
+            # a vanishing file is transient, never a crash.
+            try:
+                with open(full, "rb") as f:
+                    out[rel] = hashlib.sha256(f.read()).hexdigest()
+            except FileNotFoundError:
+                continue
     return out
 
 
@@ -402,6 +413,7 @@ def main():
 
     t1 = time.time()
     converged_at = None
+    clean_reads = 0
     while time.time() - t1 < a.settle:
         for d in devs:
             if not d.alive():
@@ -410,9 +422,15 @@ def main():
         copies = any_conflict_copy(trees)
         print(f"  settle +{time.time()-t1:5.1f}s divergent={len(bad)} "
               f"counts={counts} copies={copies}", flush=True)
+        # Watchers are live during settle: one clean census can still be
+        # a mid-rename snapshot. Require two consecutive clean reads.
         if not bad and not copies:
-            converged_at = time.time() - t1
-            break
+            clean_reads += 1
+            if clean_reads >= 2:
+                converged_at = time.time() - t1
+                break
+        else:
+            clean_reads = 0
         time.sleep(2)
     # One-shot probe rounds (watchers down) until each device reports
     # converged with no work, up to 6 rounds total per device.
