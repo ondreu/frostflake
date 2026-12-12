@@ -626,10 +626,10 @@ try {
   {
     const draftPath = "Data/Draft restart.md";
     await mkdir(join(vault, "Data"), { recursive: true });
-    await writeFile(join(vault, draftPath), encode("Restart draft base.\n"));
+    await writeFile(join(vault, draftPath), encode("Restart draft base.\n\nSecond paragraph stays.\n"));
     await window.goTo(draftPath);
     await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
-    await window.until("return document.querySelectorAll('.preview [data-unit]').length === 1");
+    await window.until("return document.querySelectorAll('.preview [data-unit]').length === 2");
     await window.click(await window.find("xpath", "//div[@data-unit='paragraph']"));
     await window.run(`
       const range = document.createRange();
@@ -653,7 +653,7 @@ try {
     await restarted.goTo(draftPath);
     await restarted.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
     const stored = await readFile(join(vault, draftPath), "utf8");
-    assert.equal(stored, "Restart draft base. RESTART_DRAFT\n",
+    assert.equal(stored, "Restart draft base. RESTART_DRAFT\n\nSecond paragraph stays.\n",
       "the draft survived the app restart and was saved");
     await restarted.until(`return document.querySelector('.preview')?.textContent.includes('RESTART_DRAFT')`);
     console.log("wex02 desktop restart: draft restored and saved");

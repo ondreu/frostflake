@@ -1747,10 +1747,15 @@ class NoteController {
     }
   }
 
-  /** Re-reads the note after a conflict, relocates the open edits, and saves once more when they all followed. */
+  /**
+   * Re-reads the note after a conflict, relocates the open edits, and saves once more when they all followed.
+   * The held edits are captured before the relocate, because after it the
+   * discarded nodes no longer hold their text (WEX-01).
+   */
   private async reload(options: SaveOptions, attempt: number, discard: Set<Entry>): Promise<void> {
     const base = this.base;
     if (!base) return;
+    const heldBefore = this.heldText();
     let latest: Snapshot;
     let next: Unit[];
     try {
@@ -1769,10 +1774,10 @@ class NoteController {
       // typed against, mine = the held text, theirs = the latest file);
       // a clean merge saves both, an overlap keeps the whole held draft
       // in the persistent store behind the banner.
-      if (await this.mergeHeld(base, latest)) return;
+      if (heldBefore !== null && await this.mergeHeldText(base, latest, heldBefore)) return;
       this.env.lost(lost.join("\n\n"));
       this.env.onStatus(CONFLICT_SAVE);
-      this.keepHeldDraft(base, latest);
+      this.keepHeldDraftText(base, latest, heldBefore);
       return;
     }
     if (attempt === 0) await this.save(options, attempt + 1);
@@ -1785,11 +1790,9 @@ class NoteController {
    * as one revision-checked whole-note edit and announced; an overlap
    * (or a host without the merge) returns false and the caller banners.
    */
-  private async mergeHeld(base: Base, latest: Snapshot): Promise<boolean> {
+  private async mergeHeldText(base: Base, latest: Snapshot, held: string): Promise<boolean> {
     const host = this.env.host;
-    if (!host.mergeNotes) return false;
-    const held = this.heldText();
-    if (held === null || held === base.source) return false;
+    if (!host.mergeNotes || held === base.source) return false;
     let merged: { clean: true; text: string } | { clean: false };
     try {
       merged = await host.mergeNotes(base.source, held, latest.source);
@@ -1815,8 +1818,7 @@ class NoteController {
   }
 
   /** Keeps the held text as the note's persistent draft behind the conflict banner. */
-  private keepHeldDraft(base: Base, latest: Snapshot): void {
-    const held = this.heldText();
+  private keepHeldDraftText(base: Base, latest: Snapshot, held: string | null): void {
     if (held === null || held === base.source) return;
     this.draft = {
       path: base.path, baseRevision: base.revision, baseText: base.source, text: held, time: Date.now(),
