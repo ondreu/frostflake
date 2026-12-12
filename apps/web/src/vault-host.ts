@@ -30,12 +30,12 @@ export function webVaultHost(
     async presets() {
       return presets();
     },
-    async createVault(_folder, name, profile: ProfileChoice, intent) {
+    async createVault(_folder, name, profile: ProfileChoice, options) {
       const vault = list.create(name, opfsUnavailableReason() ? "indexeddb" : "opfs", profile);
       // Seed a new vault from the shared core plan; the host only writes
       // bytes through the store. A store that was already used is refused
       // by the empty check, as on desktop, and the vault is not listed.
-      if (core && intent !== "join" && starterContent) {
+      if (core && options?.intent !== "join" && options?.starterContent !== false) {
         const { store } = await openStore(core, vault.store, vault.location);
         if ((await store.list()).length > 0) {
           list.forget(vault.id);
@@ -48,7 +48,7 @@ export function webVaultHost(
           await store.writeIf(file.path, encoder.encode(file.source), null);
         }
       }
-      go(`${vaultUrl(vault)}${intent === "join" ? "&setup=join" : ""}`);
+      go(`${vaultUrl(vault)}${options?.intent === "join" ? "&setup=join" : ""}`);
     },
     async openFolder(location) {
       const vault = byLocation(location);

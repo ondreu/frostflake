@@ -125,13 +125,13 @@ export function NewNoteDialog({ host, onClose, onCreated }: {
         <details>
           <summary>{t("note.creationOptions", "Folder and template")}</summary>
           <label>{t("note.folder", "Folder")}
-            <select value={folder} disabled={saving} onChange={(event) => setFolder(event.currentTarget.value)}>
+            <select aria-label={t("note.folder", "Folder")} value={folder} disabled={saving} onChange={(event) => setFolder(event.currentTarget.value)}>
               <option value="">{t("note.vaultRoot", "Vault root")}</option>
               {folders.map((path) => <option key={path}>{path}</option>)}
             </select>
           </label>
           <label>{t("note.template", "Template")}
-            <select value={template} disabled={saving} onChange={(event) => setTemplate(event.currentTarget.value)}>
+            <select aria-label={t("note.template", "Template")} value={template} disabled={saving} onChange={(event) => setTemplate(event.currentTarget.value)}>
               <option value="">{t("note.noTemplate", "None")}</option>
               {paths.filter((path) => path.toLowerCase().endsWith(".md")).map((path) => <option key={path}>{path}</option>)}
             </select>

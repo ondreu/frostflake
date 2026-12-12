@@ -365,11 +365,13 @@ summary.tag-row { list-style: none; cursor: pointer; }
   overflow: clip;
   background: var(--color-canvas);
 }
-.quiet-welcome-content { z-index: 1; width: min(100%, 410px); display: grid; gap: var(--space-4); }
+.quiet-welcome-content { z-index: 1; width: min(100%, 360px); display: grid; gap: var(--space-4); }
+#root:has(> .native-titlebar + .quiet-welcome) { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+.native-titlebar + .quiet-welcome { min-height: 0; overflow-y: auto; }
 .quiet-welcome .welcome-head { display: grid; justify-items: center; gap: var(--space-3); }
 .quiet-welcome .welcome-head h1 { font-size: clamp(32px, 6vw, 46px); }
 .quiet-welcome .welcome-head p { margin: 0; font-size: var(--type-subheading); color: var(--color-text-secondary); }
-.welcome-mark svg { display: block; width: clamp(72px, 15dvh, 124px); height: auto; }
+.welcome-mark svg { display: block; width: clamp(64px, 12dvh, 88px); height: auto; }
 .welcome-mark svg > g path { animation: welcome-facet 350ms backwards; animation-delay: calc(var(--facet, 0ms) + var(--blade, 0ms)); }
 .welcome-mark svg > g:nth-of-type(2) { --blade: 85ms; }
 .welcome-mark svg > g:nth-of-type(3) { --blade: 170ms; }
@@ -394,7 +396,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
   from { transform: translate(-12px, -100dvh); }
   to { transform: translate(20px, 100dvh); }
 }
-.quiet-welcome .welcome-motion { position: relative; z-index: 1; font-size: var(--type-meta); }
+.quiet-welcome .welcome-motion { position: absolute; z-index: 1; inset: auto var(--space-3) var(--space-3) auto; font-size: var(--type-meta); }
 .quiet-welcome .welcome-motion[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .welcome-choices { display: grid; gap: var(--space-3); }
 .welcome-choices .welcome-choice {
@@ -422,9 +424,50 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .quiet-recent .welcome-vault { min-width: 0; min-height: 44px; }
 .quiet-recent .welcome-vault-name { min-width: 0; overflow-wrap: anywhere; }
 .quiet-welcome footer { text-align: center; padding-bottom: var(--space-3); }
-.quiet-welcome .welcome-card { width: 100%; box-shadow: var(--elevation-panel); }
+.onboarding-welcome { padding: 0; align-content: stretch; }
+.onboarding-welcome .quiet-welcome-content { width: 100%; }
+.welcome-onboarding {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  overflow: clip;
+  background: var(--color-canvas);
+}
+.welcome-art {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: clamp(24px, 4vw, 48px);
+  background: var(--color-canvas);
+  border-inline-end: 1px solid var(--color-border);
+}
+.welcome-art h2, .quiet-welcome .welcome-card h1 { margin: 0; font-size: clamp(22px, 3vw, 30px); line-height: 1.15; }
+.welcome-art p { margin: var(--space-3) 0 0; color: var(--color-text-secondary); }
+.quiet-welcome .welcome-card {
+  min-width: 0;
+  align-self: center;
+  width: 100%;
+  max-width: 680px;
+  padding: clamp(20px, 4vw, 48px);
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+.welcome-back { justify-self: start; padding-inline-start: 0; }
+.welcome-back .icon { transform: rotate(180deg); }
 .quiet-welcome .welcome-options summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
 .quiet-welcome .welcome-profile { min-width: 0; }
+.quiet-welcome label.welcome-starter { display: flex; flex-direction: row; align-items: center; gap: var(--space-3); min-height: 44px; }
+.quiet-welcome .welcome-starter input { flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; accent-color: var(--color-accent-ink); }
+@media (max-width: 620px) {
+  .welcome-onboarding { grid-template-columns: 1fr; grid-template-rows: minmax(74px, 24dvh) 1fr; }
+  .welcome-art { flex-direction: row; align-items: center; justify-content: flex-start; padding: var(--space-4); border-inline-end: 0; border-block-end: 1px solid var(--color-border); }
+  .welcome-art .welcome-mark svg { width: 42px; }
+  .welcome-art h2 { font-size: var(--type-subheading); }
+  .welcome-art p { display: none; }
+}
 @media (prefers-reduced-motion: reduce) { .welcome-snow { display: none; } }
 .vault-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .vault-conventions { margin-block-start: var(--space-4); }

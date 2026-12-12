@@ -189,7 +189,7 @@ async function createVault(window, name) {
   await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
   await window.fill("form.welcome-card input:not([type])", name);
   await window.click(await window.button("Choose a folder…"));
-  await window.until("return document.querySelector('.welcome-where code') !== null");
+  await window.until("return document.querySelector('.welcome-location') !== null");
   await window.click(await window.button("Create vault"));
   await window.until("return document.querySelector('header .subtitle')?.textContent === arguments[0]", name);
 }

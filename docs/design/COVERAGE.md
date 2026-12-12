@@ -46,6 +46,12 @@ The tables describe current capabilities and gaps, not a requirement to retain t
 
 Host-specific entry points, complete behavior paths, exhaustive cross-document consistency and real UI screenshots still need verification. Static source inspection cannot establish functional completion. Keep existing focused regression suites and use the Snowbox manifest for additional scenarios.
 
+## Chunk B evidence (December 12, 2026)
+
+The shared Welcome screen uses the official Quiet Crystal mark, equal choices and reduced-motion behavior. Recent vaults retain reopen and remove or delete. Create keeps the profile settings and offers the shared starter plan. Join opens an empty local copy before showing real sync setup. New object opens the compact type picker and keeps the existing typed form and validation. New note can use an existing vault template and folder. Native external vaults still open read-only and use an explicit confirmation to allow or revoke editing. Browser and Android external folder access, browser LAN pairing, template generation from custom fields, and applying detected conventions are marked Planned where the host cannot do them.
+
+`web_welcome.mjs` covers the registry, seed files, isolation, duplicate refusal, template bytes, starter opt-out, and entry to server pairing. The native welcome and setup harnesses cover persisted permissions and the empty destination for pairing. The Welcome and Create captures are stored under `test-results/ui-b-welcome`.
+
 ## Preparation evidence (December 11)
 
 See [QA](QA.md): 12 standalone rendering checks passed; Snowbox manifest, wikilink targets, JSON and canvas references were checked against the remote branch. This does not verify production capabilities, newly added isolated interaction states or native UI.

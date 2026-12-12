@@ -1191,6 +1191,7 @@ async fn create_vault(
     preset: pkm_profile::Preset,
     nesting: u8,
     structure: u8,
+    starter_content: Option<bool>,
 ) -> Result<VaultInfo, CommandError> {
     let profile = pkm_profile::Profile {
         preset,
@@ -1224,8 +1225,8 @@ async fn create_vault(
     // Seed the new vault from the shared core plan (T6): the same bytes
     // the web app writes through its store. `prepare_new` already refused
     // a non-empty folder; `seed` refuses again before writing anything.
-    // An external vault opened from disk is never seeded.
-    {
+    // Joining sync and creating with starter content disabled both start empty.
+    if starter_content.unwrap_or(true) {
         let seeded_path = path.clone();
         tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
             let vault = Vault::open(&seeded_path)

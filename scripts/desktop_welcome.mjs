@@ -126,7 +126,7 @@ try {
   await window.type(name, "Field notes");
   await window.click(await window.button("Choose a folder…"));
   const target = join(places, "Field notes");
-  await window.until("return document.querySelector('.welcome-where code')?.textContent === arguments[0]", target);
+  await window.until("return document.querySelector('.welcome-location')?.textContent === `The vault will be the new folder ${arguments[0]}.`", target);
   await window.click(await window.css(".welcome-options summary"));
   await window.run(`const select = document.querySelector('.welcome-profile select');
     select.value = 'para'; select.dispatchEvent(new Event('change', { bubbles: true }));`);
@@ -188,7 +188,7 @@ try {
   await window.clear(again);
   await window.type(again, "Obsidian vault");
   await window.click(await window.button("Choose a folder…"));
-  await window.until("return document.querySelector('.welcome-where code') !== null");
+  await window.until("return document.querySelector('.welcome-location') !== null");
   await window.click(await window.button("Create vault"));
   await window.until("return document.querySelector('[role=alert]')?.textContent.includes('this folder is not empty')");
   assert.deepEqual(await files(obsidian), before);
@@ -309,6 +309,19 @@ try {
   known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
   assert.deepEqual(known.filter((vault) => vault.name === "Obsidian vault").map((vault) => [vault.kind, vault.writable]),
     [["external", false]]);
+
+  // 6. Join enters real sync setup with an empty folder for incoming files.
+  window = await launch(places);
+  await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
+  await window.click(await window.css('button.welcome-choice[aria-label="Join a synced vault"]'));
+  const localName = await window.css("form.welcome-card input:not([type])");
+  await window.clear(localName);
+  await window.type(localName, "Paired notes");
+  await window.click(await window.button("Choose a folder…"));
+  await window.until("return document.querySelector('.welcome-location') !== null");
+  await window.click(await window.button("Create local copy"));
+  await window.until("return document.querySelector('.sync-setup[aria-label=\"Join a synced vault\"]') !== null");
+  assert.deepEqual(await files(join(places, "Paired notes")), {});
 
   console.log("Desktop welcome checks passed: a vault created with a preset and a slider (folder, profile in app config, "
     + "writable entry), reopened from Recent vaults after a restart; a non-empty folder refused with nothing written; "

@@ -39,7 +39,8 @@ export interface VaultHost {
    */
   pickFolder?(title: string): Promise<string | null>;
   /** Creates a vault in `folder` (missing or empty; the name without a picker) and opens it. */
-  createVault(folder: string, name: string, profile: ProfileChoice, intent?: VaultIntent): Promise<void>;
+  createVault(folder: string, name: string, profile: ProfileChoice,
+    options?: { intent: VaultIntent; starterContent: boolean }): Promise<void>;
   /** Opens a known vault, or any other folder read-only. */
   openFolder(location: string): Promise<void>;
   /** Removes a vault from the list; see `forgetDeletes`. */
@@ -53,8 +54,14 @@ export interface VaultHost {
   join(parent: string, name: string): string;
 }
 
-const NESTING = ["Flat", "A few folders", "Folders by type", "Deep folders by type and date"];
-const STRUCTURE = ["Plain notes", "Light templates", "Templates with properties", "Required properties"];
+const NESTING = [
+  t("profile.nesting.flat", "Flat"), t("profile.nesting.few", "A few folders"),
+  t("profile.nesting.type", "Folders by type"), t("profile.nesting.deep", "Deep folders by type and date"),
+];
+const STRUCTURE = [
+  t("profile.structure.plain", "Plain notes"), t("profile.structure.light", "Light templates"),
+  t("profile.structure.properties", "Templates with properties"), t("profile.structure.required", "Required properties"),
+];
 
 function Slider({ label, value, max, names, onChange }: {
   label: string; value: number; max: number; names: string[]; onChange: (value: number) => void;
@@ -77,6 +84,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
   const [name, setName] = useState(t("welcome.defaultName", "Notes"));
   const [choices, setChoices] = useState<{ presets: PresetChoice[]; max: number } | null>(null);
   const [profile, setProfile] = useState<ProfileChoice | null>(null);
+  const [starterContent, setStarterContent] = useState(true);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
 
@@ -106,7 +114,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
     setWorking(true);
     setMessage("");
     try {
-      await host.createVault(folder, name.trim(), profile, intent);
+      await host.createVault(folder, name.trim(), profile, { intent, starterContent: !joining && starterContent });
       onDone();
     } catch (error) {
       setMessage(errorMessage(error));
@@ -116,30 +124,35 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
 
   return (
     <form className="welcome-card" onSubmit={(event) => void submit(event)} aria-labelledby="create-heading">
-      <h2 id="create-heading">{joining ? joinLabel : createLabel}</h2>
-      {joining && <p className="instruction">{t("welcome.joinLocal", "Create a local copy for your notes, then pair it in Sync.")}</p>}
+      <button type="button" className="ghost welcome-back" onClick={onCancel} disabled={working}>
+        <Icon name="chevron" />{t("common.back", "Back")}
+      </button>
+      <h1 id="create-heading">{joining ? joinLabel : createLabel}</h1>
+      <p className="instruction">{joining ? t("welcome.joinLocal", "Create a local copy for your notes, then pair it in Sync.")
+        : t("welcome.createIntro", "Start with a folder for your Markdown files.")}</p>
       <label>
-        Name
+        {t("welcome.vaultName", "Name")}
         <input value={name} autoFocus onChange={(event) => setName(event.target.value)} required />
       </label>
       {picker ? (
         <div className="welcome-where">
-          <span className="welcome-label">Where</span>
+          <span className="welcome-label">{t("welcome.where", "Where")}</span>
           <button type="button" className="secondary" onClick={() => void choose()}>
-            {parent ? "Choose another folder…" : "Choose a folder…"}
+            {parent ? t("welcome.chooseDifferentFolder", "Choose another folder…") : t("welcome.chooseFolder", "Choose a folder…")}
           </button>
-          {folder && <p className="instruction">The vault will be the new folder <code>{folder}</code>.</p>}
+          {folder && <p className="instruction welcome-location">{t("welcome.newPath", "The vault will be the new folder {path}.", { path: folder })}</p>}
+          {!parent && !joining && <p className="planned-feature">{t("welcome.defaultLocationPlanned", "Default folder · Planned")}</p>}
         </div>
       ) : (
-        <p className="instruction">The vault is kept in this app's private storage, on this device only until you set up sync.</p>
+        <p className="instruction">{t("welcome.privateStorage", "The vault is kept in this app’s private storage, on this device only until you set up sync.")}</p>
       )}
       {choices && profile && !joining && (
         <details className="welcome-options">
           <summary>{t("welcome.customize", "Customize organization")}</summary>
           <fieldset className="welcome-profile">
-          <legend>How do you organize notes?</legend>
+          <legend>{t("welcome.organization", "How do you organize notes?")}</legend>
           <label>
-            Start from
+            {t("welcome.startFrom", "Start from")}
             <select value={profile.preset} onChange={(event) => {
               const chosen = choices.presets.find((choice) => choice.preset === event.target.value);
               if (chosen) setProfile({ preset: chosen.preset, nesting: chosen.nesting, structure: chosen.structure });
@@ -147,22 +160,24 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
               {choices.presets.map((choice) => <option key={choice.preset} value={choice.preset}>{choice.label}</option>)}
             </select>
           </label>
-          <Slider label="Folders" value={profile.nesting} max={choices.max} names={NESTING}
+          <Slider label={t("profile.folders", "Folders")} value={profile.nesting} max={choices.max} names={NESTING}
             onChange={(nesting) => setProfile({ ...profile, nesting })} />
-          <Slider label="Structure" value={profile.structure} max={choices.max} names={STRUCTURE}
+          <Slider label={t("profile.structure", "Structure")} value={profile.structure} max={choices.max} names={STRUCTURE}
             onChange={(structure) => setProfile({ ...profile, structure })} />
-          <p className="instruction">You can change this later in Settings. Changing it never moves your notes.</p>
+          <p className="instruction">{t("welcome.changeOrganization", "You can change this later in Settings. Changing it never moves your notes.")}</p>
           </fieldset>
         </details>
       )}
-      {!joining && <p className="planned-feature">{t("welcome.starterNotesPlanned", "Starter notes and built-in templates · Planned")}</p>}
+      {!joining && <label className="welcome-starter">
+        <input type="checkbox" checked={starterContent} disabled={working} onChange={(event) => setStarterContent(event.currentTarget.checked)} />
+        {t("welcome.includeStarterContent", "Include starter notes, types, and templates")}
+      </label>}
       {!choices && !message && <p role="status">{t("welcome.loadingProfiles", "Loading vault profiles…")}</p>}
       {message && <p role="alert">{message}</p>}
       <div className="welcome-actions">
         <button type="submit" disabled={!folder || !profile || working}>
           {joining ? t("welcome.createLocalCopy", "Create local copy") : t("welcome.createSubmit", "Create vault")}
         </button>
-        <button type="button" className="ghost" onClick={onCancel} disabled={working}>Back</button>
       </div>
     </form>
   );
@@ -238,18 +253,28 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   }
 
   return (
-    <main className="welcome quiet-welcome" data-snow={settings.welcomeSnow}>
+    <main className={`welcome quiet-welcome${intent ? " onboarding-welcome" : ""}`} data-snow={settings.welcomeSnow}>
       <div className="welcome-snow" aria-hidden="true">{snow.map((style, index) => <i key={index} style={style} />)}</div>
       <div className="quiet-welcome-content" ref={content}>
-        <header className="welcome-head">
+        {!intent && <header className="welcome-head">
           <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
           <h1>{t("app.name", "Frostflake")}</h1>
           <p>{t("welcome.slogan.first", "Preserve your thoughts.")}<br />{t("welcome.slogan.second", "Crystallize your knowledge.")}</p>
-        </header>
-        {intent ? <CreateVault host={host} intent={intent} onCancel={() => {
+        </header>}
+        {intent ? <div className="welcome-onboarding">
+          <aside className="welcome-art">
+            <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
+            <div>
+              <h2>{intent === "join" ? t("welcome.pairHeading", "Your knowledge, on your devices.")
+                : t("welcome.createHeading", "Make space for your thoughts.")}</h2>
+              <p>{t("welcome.localMarkdown", "Plain Markdown files. Local by default.")}</p>
+            </div>
+          </aside>
+          <CreateVault host={host} intent={intent} onCancel={() => {
           setIntent(null);
           requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
-        }} onDone={() => onOpened(intent)} /> : <>
+        }} onDone={() => onOpened(intent)} />
+        </div> : <>
           <div className="welcome-choices">
             <WelcomeChoice icon="plus" label={createLabel} description={t("welcome.createDescription", "Start with a new Frostflake vault")}
               disabled={working} onClick={() => setIntent("create")} />
@@ -292,8 +317,8 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
           <footer>{t("welcome.footer", "Markdown · Private · Open source")}</footer>
         </>}
       </div>
-      <button type="button" className="secondary welcome-motion" aria-pressed={settings.welcomeSnow}
-        onClick={() => update({ welcomeSnow: !settings.welcomeSnow })}>{t("welcome.snowfall", "Snowfall")}</button>
+      {!intent && <button type="button" className="secondary welcome-motion" aria-pressed={settings.welcomeSnow}
+        onClick={() => update({ welcomeSnow: !settings.welcomeSnow })}>{t("welcome.snowfall", "Snowfall")}</button>}
     </main>
   );
 }

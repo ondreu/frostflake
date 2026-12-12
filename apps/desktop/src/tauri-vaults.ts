@@ -24,8 +24,8 @@ export const tauriVaults: VaultHost = {
     return { presets, max };
   },
   pickFolder: (title) => invoke<string | null>("pick_folder", { title }),
-  async createVault(folder, name, profile) {
-    await invoke("create_vault", { folder, name, ...profile });
+  async createVault(folder, name, profile, options) {
+    await invoke("create_vault", { folder, name, ...profile, starterContent: options?.starterContent });
   },
   async openFolder(location) {
     await invoke("open_vault", { folder: location });
@@ -40,7 +40,7 @@ export const tauriVaults: VaultHost = {
 /**
  * Mobile vaults live in the app's own storage; there is no folder picker
  * (Android's storage access framework is a separate task), so the shared
- * welcome screen hides "Open a folder". Removing a vault deletes its folder,
+ * welcome screen marks "Open a folder" as planned. Removing a vault deletes its folder,
  * because the user cannot reach it any other way.
  */
 export const mobileVaults: VaultHost = {
