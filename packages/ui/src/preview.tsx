@@ -16,6 +16,7 @@ export type PreviewProps = {
   activation?: number;
   /** Files were imported into the vault (paste/drop): refresh the explorer. */
   onFilesImported?: () => void;
+  taskRefresh?: number;
   /** Side panel destination on wide workspaces, or undefined for the inline phone layout. */
   propertiesTarget?: HTMLElement | null;
   onAbandonedBlockDraft?: (path: string, text: string) => void;

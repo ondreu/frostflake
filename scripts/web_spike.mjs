@@ -2938,6 +2938,26 @@ async function tasksQuery(kind, url) {
     });
     assert.equal(bad.code, "invalid_task_query", JSON.stringify(bad));
     assert.ok(bad.message.includes("frobnicate everything"), JSON.stringify(bad));
+    const queryPath = "Rendered task queries.md";
+    const querySource = "```tasks\nnot done\nsort by due\ngroup by filename\nhide due date\n```\n\n"
+      + "```tasks\npath includes absent.md\n```\n\n"
+      + "```tasks\nfrobnicate everything\n```\n";
+    await putExternal(page, queryPath, encode(querySource));
+    await page.reload();
+    await openNote(page, queryPath, "preview");
+    const queries = page.getByRole("region", { name: "Task query", exact: true });
+    const live = queries.nth(0);
+    await live.getByRole("button", { name: "Soon", exact: true }).waitFor();
+    assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Soon", "Repair pump #ops"]);
+    assert.equal(await live.locator("h4").count(), 1);
+    assert.doesNotMatch(await live.textContent(), /Due 2026/);
+    await queries.nth(1).getByText("No tasks match this query.").waitFor();
+    assert.match(await queries.nth(2).getByRole("alert").textContent(), /frobnicate everything/);
+    await live.getByRole("button", { name: "Refresh task query" }).click();
+    await live.getByRole("button", { name: "Soon", exact: true }).click();
+    await page.getByRole("tab", { name: "Query", selected: true }).waitFor();
+    assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
+    assert.deepEqual((await exportStore(page))["Query.md"], encode(source));
     report.tasksQuery = report.tasksQuery ?? [];
     report.tasksQuery.push({ requested: kind, store: page.store.kind });
     await context.close();

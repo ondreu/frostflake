@@ -2528,7 +2528,7 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
   const phone = useIsMobile();
-  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft } = props;
+  const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh } = props;
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
   const [lost, setLost] = useState<string | null>(null);
@@ -2687,7 +2687,8 @@ export default function RichEditor(props: PreviewProps) {
       notePath: note.path,
       settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
       follow: (target) => void follow(target),
-      openPath: (path) => openPath(path),
+      openPath,
+      taskRefresh,
       editBaseProperty: canWrite ? async (path, edit) => {
         if (path === note.path) {
           if (!(await controller.editProperties(edit))) throw new Error(t("bases.cellRefused", "The cell could not be saved."));
@@ -2705,7 +2706,7 @@ export default function RichEditor(props: PreviewProps) {
     redo: () => { controller.redo(); },
     blockMounted,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath]);
+  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh]);
 
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
   // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.

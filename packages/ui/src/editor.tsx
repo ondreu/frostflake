@@ -789,6 +789,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                   setBeside((current) => current?.path === saved.path ? { path: saved.path, note: saved } : current);
                   setNote((current) => current?.path === saved.path ? saved : current);
                 }} onStatus={setStatus} onRecovery={setRecoveryId} onFilesImported={refreshFiles} onAbandonedBlockDraft={keepBlockDraft}
+                taskRefresh={filesVersion}
                 openPath={(next) => void openBeside(next, true)} />
               : <p role="status">{t("workspace.noteLoading", "Opening note…")}</p>}
           </section>}
@@ -951,7 +952,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing && (
             <Preview key={note.path} host={host} note={note} canWrite={canWrite}
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
-              propertiesTarget={mobile || beside ? undefined : propertiesTarget}
+              propertiesTarget={mobile || beside ? undefined : propertiesTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} openPath={(next, at) => void openPath(next, at)} />
           )}

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { errorMessage, type NoteHost, type TaskEdit, type VaultTask } from "./host";
+import { errorMessage, type NoteHost, type TaskEdit, type TasksQueryResult, type VaultTask } from "./host";
 import { Icon } from "./icons";
 import { useIsMobile } from "./mobile";
 import { t } from "./i18n";
@@ -148,7 +148,7 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
       <input value={draft ?? ""} readOnly={!canWrite || draft === null || busy} onChange={(event) => setDraft(event.currentTarget.value)} />
     </label>
     <p className="instruction">{t("tasks.globalFilterHint", "Leave this empty to include every checkbox.")}</p>
-    <p className="planned-feature">{t("tasks.queriesPlanned", "Rendered task queries · Planned")}</p>
+    {!host.queryTasks && <p className="planned-feature">{t("tasks.queriesPlanned", "Rendered task queries · Planned")}</p>}
     {canWrite && <button type="submit" className="secondary" disabled={draft === null || busy}>{t("tasks.saveFilter", "Save task filter")}</button>}
     {status && <p role="status">{status}</p>}
   </form>;
@@ -156,7 +156,7 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
 
 /** The status mark: a box, half-filled while in progress, ticked when done, struck when cancelled. */
 function Check({ task, canWrite, busy, onToggle }: {
-  task: VaultTask; canWrite: boolean; busy: boolean; onToggle: () => void;
+  task: VaultTask; canWrite: boolean; busy?: boolean; onToggle?: () => void;
 }) {
   const kind = isDone(task) ? "done" : isCancelled(task) ? "cancelled" : task.status === "in_progress" ? "progress" : "open";
   const label = { done: "Done", cancelled: "Cancelled", progress: "In progress", open: "Open" }[kind];
@@ -166,7 +166,7 @@ function Check({ task, canWrite, busy, onToggle }: {
   return (
     <button type="button" className={`tcheck ${kind}`} role="checkbox" aria-checked={kind === "done"}
       aria-label={`${task.text}: ${label}`} disabled={busy}
-      onClick={(event) => { event.stopPropagation(); onToggle(); }} />
+      onClick={(event) => { event.stopPropagation(); onToggle?.(); }} />
   );
 }
 
@@ -188,6 +188,66 @@ function DueChip({ task, today }: { task: VaultTask; today: string }) {
   if (!task.due) return null;
   const late = isOpen(task) && (daysFrom(today, task.due) ?? 0) < 0;
   return <span className={late ? "tdue late" : "tdue"} title={task.due}>{dateLabel(task.due, today)}</span>;
+}
+
+export function TaskQueryBlock({ host, source, refresh, open }: {
+  host: NoteHost;
+  source: string;
+  refresh?: number;
+  open: (task: VaultTask) => void;
+}) {
+  const [result, setResult] = useState<TasksQueryResult | null>(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    if (!host.queryTasks) return;
+    let active = true;
+    setResult(null);
+    setError("");
+    void host.queryTasks(source).then(
+      (value) => { if (active) setResult(value); },
+      (failure) => { if (active) setError(errorMessage(failure)); },
+    );
+    return () => { active = false; };
+  }, [host, source, refresh, retry]);
+
+  const label = t("tasks.query", "Task query");
+  if (!host.queryTasks) return <p className="planned-feature">{t("tasks.queriesPlanned", "Rendered task queries · Planned")}</p>;
+  const visible = (field: string) => result?.show?.includes(field) || !result?.hide?.includes(field);
+  const groups = result?.groups ?? (result ? [{ key: "", tasks: result.tasks }] : []);
+  function metadata(task: VaultTask) {
+    return [
+      { field: "due date", value: task.due, label: t("tasks.field.due", "Due") },
+      { field: "scheduled date", value: task.scheduled, label: t("tasks.field.scheduled", "Scheduled") },
+      { field: "start date", value: task.start, label: t("tasks.field.start", "Start") },
+      { field: "created date", value: task.created, label: t("tasks.field.created", "Created") },
+      { field: "done date", value: task.completion, label: t("tasks.field.completed", "Completed") },
+      { field: "priority", value: task.priority && PRIORITY_LABEL[task.priority], label: t("tasks.field.priority", "Priority") },
+      { field: "recurrence rule", value: task.repeat, label: t("tasks.field.repeat", "Repeat") },
+      { field: "tags", value: task.tags.join(" "), label: t("tasks.field.tags", "Tags") },
+    ].filter(({ field, value }) => value && visible(field));
+  }
+  return <section className="task-query" aria-label={label} aria-busy={!result && !error}>
+    <header>
+      <h3>{label}</h3>
+      <button type="button" className="icobtn" aria-label={t("tasks.refreshQuery", "Refresh task query")}
+        onClick={() => setRetry((current) => current + 1)}><Icon name="refresh" /></button>
+    </header>
+    {error ? <p role="alert">{error}</p> : !result ? <p role="status">{t("tasks.queryLoading", "Loading tasks…")}</p>
+      : result.tasks.length === 0 && <p>{t("tasks.queryEmpty", "No tasks match this query.")}</p>}
+    {groups.map(({ key, tasks }) => <div key={key}>
+      {result?.groups && visible("group headings") && <h4>{key || t("tasks.queryNoGroup", "Unspecified")}</h4>}
+      <ul className="tlist">
+        {tasks.map((task) => <li className="task-query-row" key={taskKey(task)}>
+          <Check task={task} canWrite={false} />
+          <button type="button" className="ttl" onClick={() => open(task)}>{task.text}</button>
+          {metadata(task).map(({ field, label: name, value }) => <span className="tprio" key={field}>{name} {value}</span>)}
+          {visible("backlink") && <span className="tsrc">{noteName(task.path)}</span>}
+        </li>)}
+      </ul>
+    </div>)}
+    {!!result?.tasks.length && visible("task count") && <small>{t("tasks.queryCount", "Tasks: {count}", { count: result.tasks.length })}</small>}
+  </section>;
 }
 
 function Row({ task, today, canWrite, selected, busy, onSelect, onToggle, onOpen }: {

@@ -19,6 +19,8 @@ import { markdownImageEmbed, safeWebUrl, iframeEmbed } from "./web-embed-url";
 import { WebEmbed } from "./web-embed";
 import { DrawingEmbed } from "./drawing-embed";
 import { isDrawingPath } from "./drawing-model";
+import { TaskQueryBlock } from "./tasks-view";
+import type { Anchor } from "./preview";
 
 /** The `found.mime` of a drawing embed (its file is not an image). */
 const DRAWING = "drawing";
@@ -30,8 +32,9 @@ export type PartsContext = {
   settings: { relativeDates: boolean; loadRemote: boolean };
   /** Follows a wikilink (Preview's `follow`). */
   follow: (target: string) => void;
-  openPath: (path: string) => void;
+  openPath: (path: string, anchor?: Anchor) => void;
   editBaseProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
+  taskRefresh?: number;
 };
 
 /** Obsidian's `![alt|300](img.png)` and `![alt|300x200](img.png)` size suffix. */
@@ -623,6 +626,8 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
       const kind = fenceKind(info);
       if (kind === "mermaid") return <MermaidDiagram code={code} id={String(unit.start)} />;
       if (kind === "artifact") return <ArtefactFrame html={code} id={String(unit.start)} />;
+      if (kind === "tasks") return <TaskQueryBlock host={ctx.host} source={code} refresh={ctx.taskRefresh}
+        open={(task) => ctx.openPath(task.path, { byte: task.start_byte })} />;
       if (kind === "base") {
         const path = code.trim().split("\n")[0]?.trim() ?? "";
         return path
