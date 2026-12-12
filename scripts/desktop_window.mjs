@@ -598,9 +598,13 @@ try {
   // Search shows the ranking and each hit's title, headings, date, and archive flag.
   const beforeSearch = await files(vault);
   await window.click(await window.css(".deep-open"));
-  await window.click(await window.css(".search-extra summary"));
-  await window.type(await window.find("xpath", "//label[contains(., 'Search the vault')]/input"), "survey interviews");
-  await window.click(await window.find("xpath", "//form[.//label[contains(., 'Search the vault')]]//button"));
+  await window.until("return document.querySelector('.search-extra')?.getClientRects().length > 0");
+  if (!(await window.run("return document.querySelector('.search-extra').open"))) {
+    await window.click(await window.css(".search-extra summary"));
+  }
+  await window.until("return document.querySelector('.search-extra[open] input')?.getClientRects().length > 0");
+  await window.type(await window.css(".search-extra input"), "survey interviews");
+  await window.click(await window.css(".search-extra form button"));
   const results = await window.until(`
     const items = [...document.querySelectorAll('.search-results li')];
     return items.length > 0 && {

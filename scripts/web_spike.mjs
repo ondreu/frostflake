@@ -3221,7 +3221,9 @@ async function objects(kind, url) {
     const explorer = page.getByRole("group", { name: "Explorer mode" });
     assert.deepEqual(await explorer.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
     assert.equal(await explorer.getByRole("button", { name: "Tags" }).isDisabled(), true);
-    assert.equal(await explorer.getByRole("button", { name: "Tags" }).getAttribute("title"), "Coming later");
+    const plannedTags = page.getByText("Tag explorer · Planned", { exact: true });
+    await plannedTags.waitFor();
+    assert.equal(await explorer.getByRole("button", { name: "Tags" }).getAttribute("aria-describedby"), await plannedTags.getAttribute("id"));
     await explorer.getByRole("button", { name: "Objects" }).click();
     const objectsNav = page.getByRole("navigation", { name: "Objects" });
     await objectsNav.getByRole("button", { name: "Person" }).click();
@@ -3230,7 +3232,7 @@ async function objects(kind, url) {
     await page.locator('nav[aria-label="Files"]').waitFor();
 
     // New object from the sidebar: the type's properties, the created note's bytes, and the base.
-    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "New object" });
     assert.equal(await dialog.getByLabel("Type").inputValue(), "Person");
     assert.equal(await dialog.getByLabel("active", { exact: true }).isChecked(), true, "the type's default");
@@ -3268,7 +3270,7 @@ async function objects(kind, url) {
 
     // A title that exists, or that differs only by capitals, is refused with a sentence; nothing is written.
     const before = await exportStore(page);
-    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
     await dialog.getByLabel("Title").fill("Ada Example");
     await dialog.getByRole("button", { name: "Create" }).click();
     await dialog.getByRole("alert").waitFor();
@@ -3294,7 +3296,7 @@ async function objects(kind, url) {
     // A hand-edited base is never overwritten: the object is created and the status says so.
     const edited = Buffer.from(baseText + "# my own note\n");
     await putExternal(page, "People/Person.base", edited);
-    await page.getByRole("button", { name: "New object", exact: true }).click();
+    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
     await dialog.getByLabel("Title").fill("Grace Example");
     await dialog.getByRole("button", { name: "Create" }).click();
     await page.locator('.note-header[data-path="People/Grace Example.md"]').waitFor({ state: "attached" });
