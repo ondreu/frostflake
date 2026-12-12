@@ -248,8 +248,7 @@ impl Vault {
                 for task in metadata::tasks_filtered(note.source(), filter) {
                     let heading = headings
                         .iter()
-                        .filter(|heading| heading.range.start <= task.start_byte)
-                        .last()
+                        .rfind(|heading| heading.range.start <= task.start_byte)
                         .map(|heading| heading.text.clone());
                     revisions.push(revision.clone());
                     tasks.push(pkm_core::tasks_query::QueryTask {

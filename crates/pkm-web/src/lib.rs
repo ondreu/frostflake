@@ -389,16 +389,12 @@ struct TasksQueryRequest {
     source: String,
     today: String,
     #[serde(default)]
-    global_filter: Option<String>,
-    #[serde(default)]
     notes: Vec<TasksQueryNote>,
 }
 
 #[derive(serde::Deserialize)]
 struct TasksQueryNote {
     path: String,
-    #[serde(default)]
-    revision: String,
     #[serde(default)]
     tasks: Vec<pkm_core::tasks_query::QueryTask>,
 }
