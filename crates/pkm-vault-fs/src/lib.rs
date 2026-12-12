@@ -37,6 +37,7 @@ mod linux_metadata;
 mod listing;
 mod mermaids;
 mod moves;
+mod note_cache;
 mod note_info;
 mod objects;
 mod pinned;
@@ -453,6 +454,8 @@ pub struct Vault {
     sync_hashes: Arc<sync_replica::HashCache>,
     /// Each note's tags by size and times, for the tag tree.
     tag_cache: Arc<tag_tree::TagCache>,
+    /// Parsed notes by path under file stamps, shared by whole-vault scans.
+    note_cache: Arc<note_cache::NoteParseCache>,
     /// The vault profile for typed creates; see [`Vault::set_profile`].
     profile: Arc<pkm_profile::Profile>,
     #[cfg(any(target_os = "linux", windows))]
@@ -479,6 +482,7 @@ impl Vault {
             audit: self.audit.clone(),
             sync_hashes: Arc::clone(&self.sync_hashes),
             tag_cache: Arc::clone(&self.tag_cache),
+            note_cache: Arc::clone(&self.note_cache),
             profile: Arc::clone(&self.profile),
             #[cfg(any(target_os = "linux", windows))]
             recovery: self
@@ -524,6 +528,7 @@ impl Vault {
             audit: None,
             sync_hashes: Arc::default(),
             tag_cache: Arc::default(),
+            note_cache: Arc::default(),
             profile: Arc::new(typed::default_profile()),
             #[cfg(any(target_os = "linux", windows))]
             recovery: None,
