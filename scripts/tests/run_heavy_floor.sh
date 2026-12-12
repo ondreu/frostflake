@@ -52,8 +52,11 @@ else
   echo "OK home-floor: exit 75: $out"
 fi
 
-# 3. Data floor absurdly high -> exit 75 naming the Data disk.
+# 3. Data floor absurdly high while home holds only its bare floor -> exit 75
+# naming the Data disk (placement: Data cannot hold floor + job and /var/home
+# cannot hold floor + job either, so refuse as before).
 out=$(common_env PKM_HEAVY_MIN_HOME_GB=0 PKM_HEAVY_MIN_DATA_GB=999999 \
+  PKM_HEAVY_JOB_EST_GB=999999 \
   "$run_heavy" -- true 2>&1); code=$?
 if [ "$code" -ne 75 ]; then
   echo "FAIL data-floor: expected exit 75, got $code (out: $out)"; fail=1

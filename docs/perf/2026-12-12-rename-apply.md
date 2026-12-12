@@ -1,7 +1,7 @@
 # Rename/move apply time on the 10,000-note vault — breakdown and options
 
-December 12, 2026. Report only: no write-path code was changed for this
-document.
+December 12, 2026. Option A implemented the same day (see
+"Implemented" below); no fsync, journal, or write-ordering change.
 
 This note answers follow-up 3 of
 `docs/perf/2026-12-12-large-vault.md` ("Rename ~2.0–2.3 s end to end
@@ -319,6 +319,57 @@ A + C on this vault: ≈106 ms (499 directory fsyncs instead of 503).
 On a host where each fsync costs ~3 ms (the December 12 note's
 regime), A + C would take the write phase from ~3.0 s to ~1.5 s
 and the scan from ~0.45 s to ~0.05 s.
+
+## Implemented: option A (December 12, 2026, `iris/rename-apply-cache`)
+
+`Vault::plan_move_links` (`crates/pkm-vault-fs/src/link_update.rs`) now
+reads notes and canvases through the stamp-keyed `NoteParseCache`
+(`cached_note`), exactly like backlinks/tasks/Bases, and the pure
+planner gained `plan_link_updates_cached`
+(`crates/pkm-retrieval/src/link_update.rs`), which consumes each note's
+movable links (`metadata::links_to(source, MOVABLE_EXTENSIONS)`)
+already extracted once per stamp and stored on `ParsedNote`
+(`movable_links` in `note_cache.rs`). The original
+`plan_link_updates` signature and semantics are unchanged (it now
+delegates to the shared core); the web host's `plan_move_links` ABI is
+untouched. No fsync count, journal entry, write ordering, or the
+`links_changed` re-plan equality check changed: the planner still sees
+every note's current source (a stamp mismatch re-reads), and an
+external edit between preview and apply is still refused with
+`links_changed`. Byte preservation outside edited ranges is unchanged.
+
+Measured on the Bazzite bench desktop (Ryzen 5 5500, 31 GiB), release
+builds through `scripts/run_heavy.sh`, generated 10,000-note vault
+(`--notes 10000 --seed 42`), hub `Alpha/Overview/0/Note 00000.md` with
+503 link updates, isolated probe (fresh vault copy per run):
+
+| Operation | Before (every call) | After, cold | After, repeat |
+|---|---|---|---|
+| Move preview (`preview_batch` scan) | ~454 ms | ~1,026 ms | **~128 ms** |
+| Move apply (`apply_batch`, incl. re-plan) | ~470 ms median | — | **~179 ms** |
+
+The cold "after" number is higher than the old every-call number
+because the first scan also builds the parse cache (source, tags,
+links, movable links, tasks, headings, properties per note); every
+later preview/apply re-plan in the same client is ~128 ms (the
+remaining cost is the tree walk, stamp checks, resolver builds, and
+the candidate re-parse for the 503 edited links). End-to-end rename
+(preview + apply) fell from ~920 ms to ~310 ms in this isolated
+shape. The fsync count is unchanged at 1,012 for the 503-link apply.
+
+Guard: `repeat_move_preview_and_apply_are_fast_and_fresh` in
+`crates/pkm-vault-fs/tests/large_vault_scans.rs` builds a 6,000-note
+temp vault and checks that a repeat preview takes at most cold/3
+(measured pair on the bench desktop: cold ~480 ms, repeat ~140 ms;
+at 2,000 notes the planner's fixed costs keep the ratio near cold/3
+and cannot clear cold/4, hence the larger fixture and the measured
+bound), that the cached plan equals a fresh vault's plan, and that an
+external edit to a linking note between preview and apply is refused
+with `links_changed` while a re-preview sees the new link. Red first:
+before the fix the guard failed with
+"repeat move preview 55 ms > cold/4 54 ms" at 2,000 notes (repeat
+~= cold). Options C (directory-fsync batching) and E (preview-plan
+reuse) remain later, separate decisions and were not built here.
 
 ## Caveats
 
