@@ -701,3 +701,12 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   7. Chat: artifacts show in chat with a Save option that makes a standalone artifact, and agents may also embed them in a note (subject to the AI write mode).
 
   Iris is updating `docs/design/artifacts.md` with these answers and the research for 4–6 (run_a5e3bbcc).
+- December 12, 2026, ~13:00 UTC:
+  - Codex reported the V9 UI refactor as nine stacked branches. The cumulative tip `claude/ui-d-rendering` 7cba407 is 83 files and +5.8k lines over 144f872, with main moved only in plan.md since.
+    - Before the latest rebase, CI was green on the shell, welcome, grid and bases chunks.
+    - The native screenshot matrices and physical phone interaction are unverified.
+    - Missing capabilities are marked Planned. Canvas keeps its Source view, because removing it needs author approval.
+    - The coding session watches CI on the tip and will merge the whole stack once all six jobs pass. Iris reviews the stack for data safety and security (`frostflake-v9-review`). The core change is in `read_note_version`, which now reads pending conflict sides from the local bases store, checked by revision.
+  - Never-lose-text (iris/editor-never-lose-text 4679605, green alone): a draft queue with save generations and tombstones on both hosts. A pre-save draft can no longer be restored over a reset base. Gating on `claude/gate-nlt` 0841b5a.
+  - Crypto keychain (iris/crypto-keychain 4ffbbc4, green alone) closes crypto issue 1. It uses signed membership operations and signed epoch publication; the attacks are tested in `keychain_attacks.rs`. It is 185 commits behind main, and main's newer server tests do not compile against its APIs, so Iris is porting them (run_d536d905).
+  - Sync-server stress found five high-severity findings, SSS-02/04/08/09/10, each fixed with a minimal test. Seed 2 is unresolved, and the task continues (run_5765c634).
