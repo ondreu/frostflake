@@ -1294,7 +1294,7 @@ impl Store {
                     ],
                     |row| row.get::<_, String>(0),
                 )?;
-                rows.filter_map(Result::ok)
+                rows.filter_map(|row| row.ok())
                     .filter_map(|text| text.parse().ok())
                     .collect()
             };
