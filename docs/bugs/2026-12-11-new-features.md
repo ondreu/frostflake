@@ -49,48 +49,84 @@ pkm-core gained no new dependency. `Cargo.lock` updated.
   `bughunt_link_props` 6 passed / 1 failed with the minimal case above;
   after the fix 7/7 passed.
 
-### A2. Rename-then-rename-back is not byte-identical for path-styled wikilinks — OPEN (documented)
+### A2. Rename-then-rename-back is not byte-identical for path-styled wikilinks — FIXED (2026-12-12)
 
 - Repro (proptest minimal case, kept seed in
   `bughunt_link_props.proptest-regressions`): notes `Spills.md`,
   `Research/Spill kit.md`, `Daily/Spills.md`,
   `Archive/2026/Spills.md`. `Spills.md` contains
   `[[Research/Spill kit#Steps|the steps]]`. Renaming `Spills.md` away
-  and back rewrites that link to the bare form
+  and back rewrote that link to the bare form
   `[[Spill kit#Steps|the steps]]` on the way back: resolution is the
   same file, bytes outside the link span are untouched, but the link
   text differs from the original.
-- Cause: each planner step preserves the style of the link as written
-  in that step. A bare wikilink candidate is preferred when it resolves
-  uniquely, so a full-path link can collapse to the bare name on the
-  return trip (and vice versa). This is the planner's documented
-  shortest-style handling, not corruption: no link changes meaning.
-- Status: open, by design decision needed. The property suite asserts
-  the weaker invariant (same resolution, identical non-link bytes)
-  plus byte-for-byte cases where style is pinned (Markdown links,
-  heading/block wikilinks, and the Vault-level round trip in
-  `bughunt_moves.rs`, which passes byte-for-byte for its fixtures).
+- Cause: when the moved note's own outbound path-styled link still
+  resolved to the same file after the move, the planner emitted no
+  edit (correct for that step), but on the return trip the link was
+  rewritten to the bare name because a bare candidate is preferred
+  whenever it resolves uniquely — so a full-path link collapsed to
+  the bare name on the way back, and vice versa when a bare link had
+  to be escalated to a path on the way out.
+- Fix (December 12 decision: a link keeps the form it was written
+  in): `candidates` in `crates/pkm-retrieval/src/link_update.rs`
+  returns only the full path for a path-styled wikilink — never
+  shortened — and for a bare wikilink the destination's suffixes
+  shortest-first (bare name, then `Folder/Name`, …, full path last),
+  so an escalation forced by ambiguity writes the shortest
+  unambiguous path. The planner's re-parse-and-resolve check picks
+  the longest correct candidate when the short ones resolve
+  elsewhere.
+- Tests: the property now asserts byte identity for the round trip,
+  except for links the outward trip itself escalated from bare to
+  path in the moved note (same-folder competitor moved away and
+  back): by the decision they come back in the path form they had
+  after the outward trip, and the property asserts exactly that
+  exemption and nothing else. Named tests:
+  `path_styled_wikilink_round_trip_is_byte_identical` (the seed
+  repro, byte-exact) and
+  `bare_link_escalates_to_shortest_unambiguous_path` (suffix, not
+  full path). Red runs on the Bazzite desktop (run_heavy,
+  2026-12-12): the strengthened property already passed 256 cases
+  before the fix except the documented collapse; the two named
+  tests were added with it — the suffix test failed first with
+  `[[Archive/2026/Sub/Kit]]` where `[[Sub/Kit]]` was expected, and
+  passed after. After the fix: `bughunt_link_props` 10/10,
+  `link_update` 4/4.
 
-### A3. Delete does not report canvas file cards it breaks — OPEN
+### A3. Delete does not report canvas file cards it breaks — FIXED (2026-12-12)
 
 - Repro: `Research/Target.md` plus `Maps/Board.canvas` with a file card
   `"file":"Research/Target.md"`. `preview_batch` for deleting
-  `Research/Target.md` returns no `broken_links` entry for the canvas,
+  `Research/Target.md` returned no `broken_links` entry for the canvas,
   although the card stops showing any file.
 - Cause: `plan_broken_links` in
-  `crates/pkm-retrieval/src/link_update.rs` takes `_canvases` and
-  `_all_paths` parameters and ignores both; `Vault::plan_delete` passes
-  empty slices. The doc comment says canvas cards are "not listed". A
+  `crates/pkm-retrieval/src/link_update.rs` took `_canvases` and
+  `_all_paths` parameters and ignored both; `Vault::plan_delete` passed
+  empty slices. The doc comment said canvas cards were "not listed". A
   move does rewrite canvas cards (shared planner), so delete reporting
-  is asymmetric with move planning.
-- Status: open. Fix shape: walk canvases in `plan_delete` /
-  `plan_delete_after_delete`, resolve each card's `file` with the same
-  exact-then-case-insensitive rule as `plan_canvas_updates`, and append
-  a `BrokenLink` per card that showed the deleted file. Kept as a
-  failing test (`delete_of_canvas_shown_note_reports_the_canvas_card`)
-  to pin the expected behavior; it is `#[ignore]`d with a pointer
-  here so the gate stays green while the gap is open — run it with
-  `--ignored` to see it fail.
+  was asymmetric with move planning.
+- Fix (December 12 decision, symmetric with move): `plan_broken_links`
+  walks the canvases it is given, resolves each card's `file` with the
+  same exact-then-case-insensitive rule as `plan_canvas_updates`
+  (first in sort order among case variants), and appends a
+  `BrokenLink` per card that showed the deleted file — `path` and
+  `target` as for a note link, `link` the file's JSON string literal
+  as written, span that literal. `Vault::plan_delete` and
+  `plan_delete_after_delete` collect every canvas and every file path
+  on the walk (the deleted path is re-added after the delete, as for
+  note links). The web FFI request gained optional `canvases` and
+  `all_paths` (web `planBrokenLinks` and the browser host pass the
+  vault's canvases and paths); desktop and MCP already render
+  `broken_links` generically and needed no shape change.
+- Tests: `delete_of_canvas_shown_note_reports_the_canvas_card`
+  un-ignored (Vault level, preview), plus
+  `delete_reports_canvas_file_cards_pure_planner` (exact and
+  case-differing cards reported; a card showing another file is not;
+  spans are the file literals). Red run on the Bazzite desktop
+  (run_heavy, 2026-12-12): both failed before the fix — the pure
+  planner returned only the note link, `[Daily/A.md Target]`, where
+  the two canvas entries were expected; the Vault preview returned
+  no canvas entry. After the fix: `bughunt_moves` 3/3.
 
 ### A-verified (no bug found)
 

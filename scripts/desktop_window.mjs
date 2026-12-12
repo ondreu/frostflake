@@ -29,6 +29,9 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const TEMPLATE = "Templates/Person.md";
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
   "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
+// The empty-note step below (in the LAST window's vault) opens this file:
+// written before that app starts, so the switcher lists it.
+const EMPTY_DESKTOP = "Data/Empty desktop.md";
 const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
 const fixture = Object.fromEntries(Object.entries(
   JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
@@ -203,6 +206,7 @@ try {
     await mkdir(dirname(join(vault, path)), { recursive: true });
     await writeFile(join(vault, path), encode(text));
   }
+
   await mkdir(state, { mode: 0o700 });
   await chmod(state, 0o700);
   const wrapper = join(workspace, "pkm-desktop-test");
@@ -454,7 +458,9 @@ try {
   await window.goTo(DAILY);
   await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   // The live preview opens first; rendering it writes nothing.
-  await window.until("return document.querySelectorAll('.preview [data-unit]').length === 5");
+  // >= 5, not === 5: the fresh-load trailing pending paragraph is also a
+  // rendered unit now, so the Daily note shows six.
+  await window.until("return document.querySelectorAll('.preview [data-unit]').length >= 5");
   assert.deepEqual(await files(vault), original);
 
   // Typing in the live preview (units from the core's note_blocks command)
@@ -507,6 +513,7 @@ try {
       `desktop latency stats present (p50=${p50Text}, p95=${p95Text}, n=${nText})`);
     console.log(`slice5 desktop keystroke->rendered p50 ${p50.toFixed(2)} ms p95 ${p95.toFixed(2)} ms (n=${n})`);
     assert.ok(p95 < 16, `desktop DOM echo p95 ${p95} ms`);
+
     await window.until("return !document.querySelector('.preview .ProseMirror')?.textContent.includes('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')");
   }
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
@@ -628,6 +635,7 @@ try {
     await mkdir(dirname(join(moveVault, path)), { recursive: true });
     await writeFile(join(moveVault, path), encode(text));
   }
+
   await mkdir(batchState, { mode: 0o700 });
   const moveWrapper = join(workspace, "pkm-desktop-move");
   // A vault profile outside the vault, for the typed-note check below.
@@ -646,6 +654,7 @@ try {
   })).sessionId;
   const mover = new Window(session);
   await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
+
   await mover.goTo(SOURCES);
   await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   await sourceView(mover);
@@ -708,6 +717,65 @@ try {
   delete afterConfig[meetingPath];
   assert.deepEqual(afterConfig, moved, "a settings change touches no note");
 
+  // An empty note opened and typed into at once: the first keystroke must
+  // land (the deferred empty-caret focus dropped it on web, run 48896262800;
+  // the desktop host shares the same RichEditor). Its own window and vault:
+  // the file exists before the app starts, so the switcher lists it, and no
+  // other step's counts or file sets change. No click, no wait for focus:
+  // open, wait only for the loaded status, type.
+  const emptyVault = join(workspace, "empty-vault");
+  const emptyState = join(workspace, "empty-recovery");
+  for (const [path, text] of Object.entries(fixture)) {
+    await mkdir(dirname(join(emptyVault, path)), { recursive: true });
+    await writeFile(join(emptyVault, path), encode(text));
+  }
+  await mkdir(join(emptyVault, "Data"), { recursive: true });
+  await writeFile(join(emptyVault, EMPTY_DESKTOP), encode(""));
+  await mkdir(emptyState, { mode: 0o700 });
+  await chmod(emptyState, 0o700);
+  const emptyWrapper = join(workspace, "pkm-desktop-empty");
+  await writeFile(emptyWrapper, `#!/bin/sh
+export PKM_TEST_RECOVERY_STATE='${emptyState}'
+exec '${desktopBinary}' '${emptyVault}' --allow-write
+`);
+  await chmod(emptyWrapper, 0o755);
+  // Free the previous window's slot first: tauri-driver allows one active
+  // session, and the move window above is still open at this point.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: emptyWrapper } } },
+  })).sessionId;
+  const emptyWindow = new Window(session);
+  await emptyWindow.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+  await emptyWindow.until("return document.querySelector('button.switch-open') !== null");
+  await emptyWindow.until("return [...document.querySelectorAll(\"nav[aria-label='Files'] button\")].some((button) => button.title === 'Data')");
+  // Open exactly like the other notes in this file: goTo (switcher click
+  // via WebDriver, exact path + Enter), wait for the loaded status, then
+  // wait for the editor element itself before find()ing it. Earlier
+  // variants (scripted .click(), a synthetic Ctrl+K dispatch) failed to
+  // open the dialog in this freshly started window (runs 48920483077,
+  // 48923043456, 48923686064) -- the dialog field find raced the render.
+  await emptyWindow.goTo(EMPTY_DESKTOP);
+  await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null");
+  const emptyField = await emptyWindow.css(".preview .ProseMirror");
+  await emptyWindow.type(emptyField, "desktop first line");
+  await emptyWindow.type(emptyField, ESCAPE);
+  {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      if ((await readFile(join(emptyVault, EMPTY_DESKTOP), "utf8")) === "desktop first line\n") break;
+      if (Date.now() >= deadline) {
+        throw new Error(`${EMPTY_DESKTOP} has ${JSON.stringify(await readFile(join(emptyVault, EMPTY_DESKTOP), "utf8"))}, wanted "desktop first line\\n"`);
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  await emptyWindow.until("return !document.body.innerText.includes('Your text was not saved:')");
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+
   // Daily: opening it from the sidebar creates today's note in the vault through
   // the core's `daily_note` command, once; previous / Today / next move between
   // days (the day before is created when it is opened); the outliner lists the
@@ -720,6 +788,7 @@ try {
     await mkdir(dirname(join(dailyVault, path)), { recursive: true });
     await writeFile(join(dailyVault, path), encode(text));
   }
+
   await mkdir(dailyState, { mode: 0o700 });
   await chmod(dailyState, 0o700);
   const dailyWrapper = join(workspace, "pkm-desktop-daily");
@@ -731,6 +800,7 @@ try {
   })).sessionId;
   const calendar = new Window(session);
   await calendar.until("return document.querySelector('header p')?.textContent === 'Test writes enabled'");
+
   const [today, yesterday] = await calendar.run(`
     const pad = (value) => String(value).padStart(2, "0");
     const iso = (date) => date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());

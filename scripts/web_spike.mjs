@@ -142,15 +142,52 @@ async function exportStore(page) {
 }
 
 // Exports every stored file as exact bytes, without asking the store to
-// decode a binary attachment as UTF-8. A file the background revision
-// reads rewrote between the listing and the reads can vanish from one
-// export, so callers that need a just-imported file see it retried by
-// `until` below (`exportBytesUntil`); a plain export is one snapshot.
+// decode a binary attachment as UTF-8. A path that vanishes between list()
+// and readBytes() (a save in flight on the same store, or a rename landing
+// mid-walk) is retried until it reads back: a file caught mid-write must
+// never be exported as MISSING, which read as "the attachment is gone"
+// (the dropped-PDF race, CI run 48900185510) when it was only unwritten by
+// this snapshot. The retry is bounded; on expiry the error names the path
+// instead of a missing key. Callers that need one just-imported file can
+// also use exportBytesUntil below.
 async function exportBytes(page) {
   const entries = await page.evaluate(async () => {
     const { store } = window.pkmSpike;
     const result = {};
-    for (const path of await store.list()) result[path] = Array.from(await store.readBytes(path) ?? []);
+    // OPFS writes stage a `.crswap` swap file beside its target and rename
+    // it away on close: list() can catch one mid-write. It is not a vault
+    // file (and it vanished under the read in run 48910783002): skip it.
+    // The listing itself is taken as a snapshot: a directory walk can miss
+    // a file whose rename lands mid-walk (run 48917558507: the drop loop's
+    // own landing check saw the PDF, this export did not). Re-list up to
+    // three times, unioning paths, so a straggler rename is caught; a path
+    // that is still unreadable after its retries is an error, never a
+    // silently missing key.
+    const paths = new Set();
+    for (let round = 0; round < 3; round += 1) {
+      for (const path of await store.list()) {
+        if (!path.endsWith(".crswap")) paths.add(path);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    for (const path of paths) {
+      let bytes = null;
+      let lastError = null;
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        try {
+          bytes = await store.readBytes(path);
+        } catch (error) {
+          lastError = error;
+          bytes = null;
+        }
+        if (bytes !== null) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      if (bytes === null) {
+        throw new Error(`exportBytes: ${path} vanished while reading (${lastError ? String(lastError) : "null"})`);
+      }
+      result[path] = Array.from(bytes);
+    }
     return result;
   });
   return Object.fromEntries(Object.entries(entries).map(([path, bytes]) => [path, Buffer.from(bytes)]));
@@ -452,18 +489,40 @@ async function pendingStructureLoss(page) {
       `${c.name}: nothing typed may be reported lost`);
     report.pendingLoss.push({ case: c.name, bytes: c.expected });
   }
-  // Empty document: one empty paragraph with the caret, typing saves.
-  const EMPTY = "Data/Empty pending.md";
-  await putExternal(page, EMPTY, encode(""));
+  // A newly created note, typed into at once: the first keystroke must land.
+  // Bodyless createNote writes "# <title>\n" (no trailing blank line): typing
+  // into the pending paragraph below the heading appends after it, so the
+  // saved bytes are the heading, a blank line, and the typed line.
+  const created = await page.evaluate(async () =>
+    window.pkmSpike.host.createNote({ title: "Second fresh note" }).then((note) => note.path));
+  assert.equal(created, "Second fresh note.md", "created note path");
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await openNote(page, EMPTY, "preview");
-  await page.keyboard.type("first line");
+  await openNote(page, created, "preview");
+  await page.keyboard.type("fresh first line");
   await page.keyboard.press("Escape");
-  await waitForBytes(page, EMPTY, encode("first line\n"));
+  await waitForBytes(page, created, encode("# Second fresh note\n\nfresh first line\n"));
   assert.equal(await page.getByText("Your text was not saved:").count(), 0,
-    "empty: nothing typed may be reported lost");
-  report.pendingLoss.push({ case: "empty-document", bytes: "first line\n" });
+    "created-empty: nothing typed may be reported lost");
+  report.pendingLoss.push({ case: "created-empty", bytes: "# Second fresh note\n\nfresh first line\n", iterations: 1 });
+
+  // Empty document: one empty paragraph with the caret, typing saves. No wait
+  // and no click between open and typing, twenty times: a keystroke that
+  // arrives before the pending paragraph has focus must never be dropped
+  // (CI run 48896262800 lost the "f" here exactly once).
+  const EMPTY = "Data/Empty pending.md";
+  for (let attempt = 1; attempt <= 20; attempt += 1) {
+    await putExternal(page, EMPTY, encode(""));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, EMPTY, "preview");
+    await page.keyboard.type("first line");
+    await page.keyboard.press("Escape");
+    await waitForBytes(page, EMPTY, encode("first line\n"));
+    assert.equal(await page.getByText("Your text was not saved:").count(), 0,
+      `empty attempt ${attempt}: nothing typed may be reported lost`);
+  }
+  report.pendingLoss.push({ case: "empty-document", bytes: "first line\n", iterations: 20 });
 }
 
 // Slash menu: the query is replaced by exactly the item's Markdown through the
@@ -1806,7 +1865,8 @@ async function scenario(kind, url, workspace) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   assert.deepEqual(drawingRefused, [], "no Content Security Policy violation in the drawing checks");
-  assert.equal(page.errors.length, errorsBefore, "no page error in the drawing checks");
+  assert.equal(page.errors.length, errorsBefore,
+    `no page error in the drawing checks: ${page.errors.slice(errorsBefore).map((e) => String(e?.stack ?? e)).join(" | ")}`);
   page.off("console", watchDrawingCsp);
   // Mermaid diagrams are drawn by Pele as SVG, in the theme's colors and
   // without a CSP violation (its style attributes go through the CSSOM);
@@ -2951,6 +3011,46 @@ async function createImport(kind, url) {
     }, null, { timeout: 20000 }).then(() => true).catch(() => false);
     assert.equal(dropped, true, "dropped pdf imported and linked");
     assert.equal((await exportBytesUntil(page, "Attachments/dropped.pdf", "the dropped pdf export"))["Attachments/dropped.pdf"].toString("utf8"), "%PDF-1.7 synthetic\n");
+    // The same drop, looped: an imported attachment must never vanish
+    // between the link landing and the next read (CI run 48900185510 lost
+    // it exactly here, once). Each pass uses a fresh name and checks the
+    // bytes through the store directly as well as through exportBytes.
+    for (let attempt = 1; attempt <= 10; attempt += 1) {
+      const name = `loop${attempt}.pdf`;
+      const path = `Attachments/${name}`;
+      await page.evaluate(async (fileName) => {
+        const file = new File(["%PDF-1.7 synthetic\n"], fileName, { type: "application/pdf" });
+        const data = new DataTransfer();
+        data.items.add(file);
+        const view = document.querySelectorAll(".preview .ProseMirror")[0];
+        const rect = view.getBoundingClientRect();
+        const ev = new DragEvent("drop", {
+          bubbles: true, cancelable: true,
+          clientX: rect.left + 20, clientY: rect.top + 20,
+        });
+        Object.defineProperty(ev, "dataTransfer", { value: data });
+        view.dispatchEvent(ev);
+      }, name);
+      const landed = await page.waitForFunction(async (want) => {
+        const store = window.pkmSpike.store;
+        const all = await store.list();
+        if (!all.includes(want)) return false;
+        const bytes = await store.readBytes(want);
+        return bytes !== null && new TextDecoder().decode(bytes) === "%PDF-1.7 synthetic\n";
+      }, path, { timeout: 20000 }).then(() => true).catch(() => false);
+      assert.equal(landed, true, `drop loop ${attempt}: ${path} stored with exact bytes`);
+      assert.equal((await exportBytes(page))[path].toString("utf8"), "%PDF-1.7 synthetic\n",
+        `drop loop ${attempt}: ${path} still present at export`);
+      // The note's save after the drop is debounced (700 ms) and queued
+      // behind the import: wait for the link to land, as the single-drop
+      // step above does, instead of reading the note once.
+      const linked = await page.waitForFunction(async (want) => {
+        const bytes = await window.pkmSpike.store.readBytes("Web plain note.md");
+        return bytes !== null && new TextDecoder().decode(bytes).includes(`![[${want}]]`);
+      }, path, { timeout: 20000 }).then(() => true).catch(() => false);
+      assert.equal(linked, true, `drop loop ${attempt}: note links ${path}`);
+    }
+
 
     // Drop a file onto an explorer folder: imported into that folder.
     // (Synthetic DragEvents lose `dataTransfer.files` in Chromium, so the
