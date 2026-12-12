@@ -130,12 +130,25 @@ async fn wraps<H: Http>(
     let devices = transport.wrapping_keys().await?;
     let mut wraps = Vec::new();
     for device in devices.devices {
-        // With a pinned chain, wrap only to members, at their pinned
+        // With a pinned chain, wrap to members at their pinned
         // wrapping public — never to a server-served key (docs 4.9).
+        // Active web sessions are not members, but they registered
+        // their wrapping key under their own signature (verified by
+        // the server against the signing key pinned at approval), so
+        // a rotation wrap for them keeps web server mode readable
+        // across rotations; the signature covers the whole list.
         let public = match trust {
             Some(pin) => match pin.members().get(&device.device) {
                 Some(record) => record.wrapping.clone(),
-                None => continue,
+                None => {
+                    let Some(public) = device.public.clone() else {
+                        continue;
+                    };
+                    if device.signing.is_none() {
+                        continue;
+                    }
+                    public
+                }
             },
             None => device.public.ok_or_else(|| {
                 SyncError::Invalid("a remaining device has no wrapping key".into())

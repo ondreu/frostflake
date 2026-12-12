@@ -717,7 +717,7 @@ fn test_sync_config(fixture: &Fixture, state: &std::path::Path) -> pkm_sync_nati
         state: state.to_path_buf(),
         ca_pem: None,
         max_file_bytes: None,
-        device_id: fixture.a.id.unwrap(),
+        device_id: fixture.a.id,
     }
 }
 
