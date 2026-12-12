@@ -3,7 +3,7 @@ import { AgentDock } from "./agent-dock";
 import { Icon } from "./icons";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { SettingsProvider, useSettings, type SettingsSection } from "./settings";
-import { t } from "./i18n";
+import { t } from "./i18n.ts";
 
 const LAYOUT_KEY = "pkm-layout";
 
