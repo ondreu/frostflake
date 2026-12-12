@@ -775,3 +775,8 @@ If crates.io requires a custom trusted CA, pass `--secret id=cargo_ca,src=/path/
   - The opencode workers share the same quota.
 
   Until the reset, the coding session works the priority data-loss bugs with its own subagents, starting with the fresh-note first-keystroke loss on `claude/fresh-note-keystrokes`. After the reset: continue each failed Iris topic, one at a time, and check the desktop for leftover run_heavy jobs from the failed runs. The rate limit was flagged to the user.
+- December 12, 2026, user decision on the home page: it lives in `.frostflake/`, not in a `Home.md` note, as a grid layout so several artifact cards can sit side by side. One big artifact holding everything was rejected because it loses modularity. Proposed shape:
+  - `.frostflake/home/layout.json` holds the grid (card id, position, size, per breakpoint and phone).
+  - Each card is its own artifact file under `.frostflake/home/cards/`, keeping its state inside the artifact.
+  - The folder syncs like `.frostflake/chats/`. MCP reaches it through dedicated home tools, because generic tools refuse hidden folders.
+  - The rest of the artifacts proposal (state inside the artifact, prebuilt cards, "Add card with AI", read/act bridges under named permissions) is accepted.
