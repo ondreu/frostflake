@@ -148,7 +148,7 @@ class Server:
 
 class Dev:
     def __init__(self, name, work, client_bin, server_url, vault_id, key,
-                 token_path=None):
+                 token_path=None, device_id=None):
         self.name = name
         self.vault = os.path.join(work, name + ".vault")
         self.state = os.path.join(work, name + ".sync")
@@ -165,7 +165,8 @@ class Dev:
         self.token = token_path or os.path.join(work, name + ".token")
         self.args_base = [client_bin, self.vault, "--state", self.state,
                           "--server", server_url, "--vault-id", vault_id,
-                          "--token-file", self.token, "--key-file", key]
+                          "--token-file", self.token, "--key-file", key,
+                          "--device", name, "--device-id", device_id]
 
     def start(self):
         self.logf = open(self.logpath, "ab")
@@ -272,7 +273,8 @@ def main():
         state = os.path.join(a.work, name + ".sync")
         devs.append(Dev(name, a.work, client_bin, server.url, vault_id,
                         os.path.join(state, "key"),
-                        token_path=os.path.join(state, "token")))
+                        token_path=os.path.join(state, "token"),
+                        device_id=info[name]["device_id"]))
 
     def op(d, step):
         vault = d.vault
