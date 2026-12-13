@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use pkm_retrieval::metadata;
 use pkm_template::{
-    DateFormatError, DatePart, LocalTime, Vars, date_parts, format_date as moment_date,
-    format_parts, parse_date, parse_parts, render_keeping_unknown,
+    DateFormatError, DatePart, LocalTime, RenderedTemplate, Vars, date_parts,
+    format_date as moment_date, format_parts, parse_date, parse_parts, render_keeping_unknown,
+    render_note_template,
 };
 
 /// Where daily notes live when the settings name no folder.
@@ -61,17 +62,27 @@ pub enum DailyError {
     TemplateFolderMissing(String),
     /// The template file is not in the vault.
     TemplateFileMissing(String),
+    /// A template insert range is outside the note or not on a char boundary.
+    InvalidRange(String),
+    /// The target note's frontmatter cannot be merged into.
+    InvalidFrontmatter(String),
+    /// The template's own frontmatter cannot be read for a merge.
+    InvalidTemplate(String),
 }
 
 impl DailyError {
     /// The error code the hosts return: `invalid_settings`, `invalid_date`,
-    /// `template_folder_missing`, or `template_missing`.
+    /// `template_folder_missing`, `template_missing`, `invalid_range`,
+    /// `invalid_frontmatter`, or `invalid_template`.
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidSettings(_) => "invalid_settings",
             Self::InvalidDate(_) => "invalid_date",
             Self::TemplateFolderMissing(_) => "template_folder_missing",
             Self::TemplateFileMissing(_) => "template_missing",
+            Self::InvalidRange(_) => "invalid_range",
+            Self::InvalidFrontmatter(_) => "invalid_frontmatter",
+            Self::InvalidTemplate(_) => "invalid_template",
         }
     }
 }
@@ -95,6 +106,9 @@ impl std::fmt::Display for DailyError {
             Self::TemplateFileMissing(path) => {
                 write!(formatter, "the template note {path:?} is not in the vault")
             }
+            Self::InvalidRange(message)
+            | Self::InvalidFrontmatter(message)
+            | Self::InvalidTemplate(message) => formatter.write_str(message),
         }
     }
 }
@@ -241,6 +255,278 @@ pub fn render_template(
             other => DailyError::InvalidSettings(other.to_string()),
         },
     )
+}
+
+/// Renders a plain note template for a *new* note (create-from-template):
+/// every built-in variable (`title`, `type`, `date`, `year`, `month`,
+/// `day`, `time` as HH:MM, `datetime`), `{{date:FORMAT}}`, and `{{cursor}}`
+/// (removed; its byte offset in the rendered text is kept). Unknown
+/// variables stay as written. The caller appends its `body` after the
+/// rendered text (with the usual blank-line join) and creates frontmatter
+/// exactly as the template wrote it.
+pub fn render_note(
+    template: &str,
+    title: &str,
+    kind: &str,
+    time: &str,
+    date: &str,
+) -> Result<RenderedTemplate, DailyError> {
+    let Some((year, month, day)) = parse_date(date) else {
+        return Err(DailyError::InvalidDate(date.to_owned()));
+    };
+    let vars = Vars::new(
+        title,
+        kind,
+        LocalTime {
+            year: u16::try_from(year).unwrap_or(0),
+            month: month as u8,
+            day: day as u8,
+            hour: 0,
+            minute: 0,
+        },
+    )
+    .with_time(time);
+    render_note_template(template, &vars).map_err(|error| match error {
+        pkm_template::TemplateError::InvalidFormat(message) => {
+            DailyError::InvalidSettings(message)
+        }
+        other => DailyError::InvalidSettings(other.to_string()),
+    })
+}
+
+/// One byte patch of a note (`start_byte..end_byte` replaced), in the
+/// transaction shape every host already writes with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct InsertPatch {
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub replacement: String,
+}
+
+/// What an insert-template plan makes: the patches for the target note and
+/// the final byte offset of `{{cursor}}` (or of the insertion point).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InsertPlan {
+    pub patches: Vec<InsertPatch>,
+    pub cursor_byte: usize,
+}
+
+/// Lines of a note with their byte ranges (`\n` endings kept, `\r` stays).
+fn line_ranges(source: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    for (index, byte) in source.bytes().enumerate() {
+        if byte == b'\n' {
+            ranges.push((start, index + 1));
+            start = index + 1;
+        }
+    }
+    if start < source.len() {
+        ranges.push((start, source.len()));
+    }
+    ranges
+}
+
+fn line_text<'a>(source: &'a str, range: (usize, usize)) -> &'a str {
+    source[range.0..range.1].trim_end_matches(['\r', '\n'])
+}
+
+/// The frontmatter block of a note that *starts* with `---`: the byte range
+/// of the whole block (both delimiter lines) and of its body lines. A note
+/// whose first line is `---` but has no closing `---` line is refused.
+fn frontmatter_range(source: &str) -> Result<Option<(usize, usize, usize, usize)>, DailyError> {
+    let lines = line_ranges(source);
+    let Some(first) = lines.first() else {
+        return Ok(None);
+    };
+    let bom = source.starts_with('\u{feff}') as usize * 3;
+    // With a BOM the first line still reads `---` (the BOM is not text).
+    let first_text = line_text(source, *first)
+        .strip_prefix('\u{feff}')
+        .unwrap_or_else(|| line_text(source, *first));
+    if first_text != "---" {
+        return Ok(None);
+    }
+    for (index, range) in lines.iter().enumerate().skip(1) {
+        if line_text(source, *range) == "---" {
+            let body_start = first.1;
+            let body_end = range.0;
+            let end = lines.get(index + 1).map_or(source.len(), |line| line.0);
+            return Ok(Some((bom, body_start, body_end, end)));
+        }
+    }
+    Err(DailyError::InvalidFrontmatter(
+        "the note's frontmatter has no closing --- line".into(),
+    ))
+}
+
+/// The top-level keys of a YAML block, in order, with the byte span of each
+/// key's lines (continuation lines included). Invalid YAML is refused.
+fn yaml_key_spans(block: &str) -> Result<Vec<(String, usize, usize)>, DailyError> {
+    let lines = line_ranges(block);
+    let mut spans: Vec<(String, usize, usize)> = Vec::new();
+    for (start, end) in lines {
+        let text = line_text(block, (start, end));
+        let key = text
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim();
+        let plain = !key.is_empty()
+            && !text.starts_with([' ', '\t', '-', '#'])
+            && key
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        if plain {
+            spans.push((key.to_owned(), start, end));
+        } else if let Some(last) = spans.last_mut() {
+            last.2 = end;
+        }
+    }
+    Ok(spans)
+}
+
+/// Plans inserting a rendered template into `target` at `at_byte`
+/// (replacing `at_byte..at_byte + replace_len`): the template's
+/// frontmatter keys merge into the target's without duplicating or
+/// overwriting, and the template body lands at the insertion point. Every
+/// byte outside those two ranges is kept. Patches use original-note
+/// coordinates. A range inside the target's frontmatter clamps to just
+/// after it. `{{cursor}}` in frontmatter falls back to the insertion point.
+pub fn plan_insert_template(
+    target: &str,
+    rendered: &RenderedTemplate,
+    at_byte: usize,
+    replace_len: usize,
+) -> Result<InsertPlan, DailyError> {
+    if target.get(at_byte..at_byte + replace_len).is_none() {
+        return Err(DailyError::InvalidRange(format!(
+            "the insert range {at_byte}..{} is not in the note",
+            at_byte + replace_len
+        )));
+    }
+    let bom = target.starts_with('\u{feff}') as usize * 3;
+    let (has_frontmatter, body_end, front_end) = match frontmatter_range(target)? {
+        Some((_, _, body_end, front_end)) => (true, body_end, front_end),
+        None => (false, 0, 0),
+    };
+    // The template's own block and body, sliced once.
+    let (template_block, template_body, template_front_end) =
+        match frontmatter_range(&rendered.text) {
+            Ok(Some((_, t_body_start, t_body_end, t_end))) => (
+                rendered.text[t_body_start..t_body_end].to_owned(),
+                rendered.text[t_end..].to_owned(),
+                t_end,
+            ),
+            Ok(None) => (String::new(), rendered.text.clone(), 0),
+            Err(DailyError::InvalidFrontmatter(message)) => {
+                return Err(DailyError::InvalidTemplate(message));
+            }
+            Err(error) => return Err(error),
+        };
+    let has_template_frontmatter = template_front_end > 0;
+    let template_keys = if has_template_frontmatter {
+        yaml_key_spans(&template_block).map_err(|error| match error {
+            DailyError::InvalidFrontmatter(message) => DailyError::InvalidTemplate(message),
+            other => other,
+        })?
+    } else {
+        Vec::new()
+    };
+    let insert_at = if has_frontmatter && at_byte < front_end {
+        front_end
+    } else {
+        at_byte
+    };
+    let insert_end = at_byte + replace_len;
+    let (frontmatter_shift, frontmatter_patch): (usize, Option<InsertPatch>) =
+        if template_keys.is_empty() {
+            (0, None)
+        } else if has_frontmatter {
+            let target_block = &target[bom + 4..body_end];
+            let existing: Vec<String> = yaml_key_spans(target_block)
+                .map(|spans| spans.into_iter().map(|(key, _, _)| key).collect())
+                .unwrap_or_default();
+            let eol = if target[..front_end].contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            let mut merged = String::new();
+            let mut seen = std::collections::BTreeSet::new();
+            for (key, start, end) in &template_keys {
+                if existing.contains(key) || !seen.insert(key.clone()) {
+                    continue;
+                }
+                merged.push_str(template_block[*start..*end].trim_end_matches(['\r', '\n']));
+                merged.push_str(eol);
+            }
+            let shift = merged.len();
+            let patch = if merged.is_empty() {
+                None
+            } else {
+                Some(InsertPatch {
+                    start_byte: body_end,
+                    end_byte: body_end,
+                    replacement: merged,
+                })
+            };
+            (shift, patch)
+        } else {
+            let eol = if template_block.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            let mut block = String::from("---");
+            block.push_str(eol);
+            let mut seen = std::collections::BTreeSet::new();
+            for (key, start, end) in &template_keys {
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                block.push_str(template_block[*start..*end].trim_end_matches(['\r', '\n']));
+                block.push_str(eol);
+            }
+            block.push_str("---");
+            block.push_str(eol);
+            let shift = block.len();
+            (
+                shift,
+                Some(InsertPatch {
+                    start_byte: bom,
+                    end_byte: bom,
+                    replacement: block,
+                }),
+            )
+        };
+    let mut patches: Vec<InsertPatch> = frontmatter_patch.clone().into_iter().collect();
+    patches.push(InsertPatch {
+        start_byte: insert_at,
+        end_byte: insert_end,
+        replacement: template_body,
+    });
+    patches.sort_by_key(|patch| patch.start_byte);
+    // Final caret byte: insertion point, plus the merge shift when the
+    // frontmatter patch is written before it, plus the in-body marker offset.
+    let shift_before = if frontmatter_patch
+        .as_ref()
+        .is_some_and(|patch| patch.start_byte <= insert_at)
+    {
+        frontmatter_shift
+    } else {
+        0
+    };
+    let cursor_byte = match rendered.cursor_byte {
+        Some(byte) if byte >= template_front_end => {
+            insert_at + shift_before + (byte - template_front_end)
+        }
+        _ => insert_at + shift_before,
+    };
+    Ok(InsertPlan {
+        patches,
+        cursor_byte,
+    })
 }
 
 /// The plan for the daily note of `date`: its path, its source (the template
@@ -577,5 +863,118 @@ mod tests {
             carry_over: true,
             ..DailySettings::default()
         }
+    }
+
+    fn applied(target: &str, plan: &InsertPlan) -> String {
+        let mut out = target.to_owned();
+        for patch in plan.patches.iter().rev() {
+            out.replace_range(patch.start_byte..patch.end_byte, &patch.replacement);
+        }
+        out
+    }
+
+    #[test]
+    fn insert_merges_frontmatter_without_duplicating_and_keeps_every_other_byte() {
+        let rendered = render_note(
+            "---\ntags: [person]\ncompany: Acme\n---\n\n# {{title}}\n\n{{cursor}}Body.\n",
+            "Ada",
+            "",
+            "09:05",
+            "2026-12-09",
+        )
+        .unwrap();
+        let target = "---\ntags: [work]\n---\n\n# Ada\n\nTail.\n";
+        let at = target.find("Tail.").unwrap();
+        let plan = plan_insert_template(target, &rendered, at, 0).unwrap();
+        assert_eq!(
+            applied(target, &plan),
+            "---\ntags: [work]\ncompany: Acme\n---\n\n# Ada\n\n# Ada\n\nBody.Tail.\n"
+        );
+        // `{{cursor}}` sat at the body start, so the caret lands there,
+        // shifted by the one merged frontmatter line.
+        let expected = applied(target, &plan).find("Body.").unwrap();
+        assert_eq!(plan.cursor_byte, expected);
+    }
+
+    #[test]
+    fn insert_into_a_note_without_frontmatter_creates_the_block() {
+        let rendered = render_note(
+            "---\ntags: [person]\n---\n\nText.\n",
+            "Ada",
+            "",
+            "09:05",
+            "2026-12-09",
+        )
+        .unwrap();
+        let target = "# Ada\n";
+        let plan = plan_insert_template(target, &rendered, target.len(), 0).unwrap();
+        assert_eq!(
+            applied(target, &plan),
+            "---\ntags: [person]\n---\n# Ada\n\nText.\n"
+        );
+    }
+
+    #[test]
+    fn insert_refuses_bad_ranges_and_unclosed_frontmatter_without_writing() {
+        let rendered = render_note("Body.\n", "Ada", "", "09:05", "2026-12-09").unwrap();
+        assert_eq!(
+            plan_insert_template("abc", &rendered, 99, 0)
+                .unwrap_err()
+                .code(),
+            "invalid_range"
+        );
+        // A range that splits a character is out of bounds.
+        assert_eq!(
+            plan_insert_template("café", &rendered, 4, 0)
+                .unwrap_err()
+                .code(),
+            "invalid_range"
+        );
+        assert_eq!(
+            plan_insert_template("---\ntags: [a]\n# no close\n", &rendered, 0, 0)
+                .unwrap_err()
+                .code(),
+            "invalid_frontmatter"
+        );
+        let broken = pkm_template::RenderedTemplate {
+            text: "---\ntags: [a]\nno close\n".into(),
+            cursor_byte: None,
+        };
+        assert_eq!(
+            plan_insert_template("# A\n", &broken, 0, 0)
+                .unwrap_err()
+                .code(),
+            "invalid_template"
+        );
+    }
+
+    #[test]
+    fn insert_clamps_a_range_inside_frontmatter_and_replaces_a_selection() {
+        let rendered = render_note("X\n", "Ada", "", "09:05", "2026-12-09").unwrap();
+        let target = "---\ntags: [a]\n---\n\nKeep me.\n";
+        let plan = plan_insert_template(target, &rendered, 6, 0).unwrap();
+        assert_eq!(applied(target, &plan), "---\ntags: [a]\n---\n\nX\nKeep me.\n");
+        let target = "Before OLD after\n";
+        let plan = plan_insert_template(target, &rendered, 7, 3).unwrap();
+        assert_eq!(applied(target, &plan), "Before X\n after\n");
+    }
+
+    #[test]
+    fn insert_keeps_bom_and_crlf_bytes_outside_the_edits() {
+        let rendered = render_note(
+            "---\ncompany: Acme\n---\n\nBody.\n",
+            "Ada",
+            "",
+            "09:05",
+            "2026-12-09",
+        )
+        .unwrap();
+        let target = "\u{feff}---\r\ntags: [work]\r\n---\r\n\r\nTail.\r\n";
+        let at = target.find("Tail.").unwrap();
+        let plan = plan_insert_template(target, &rendered, at, 0).unwrap();
+        assert_eq!(
+            applied(target, &plan),
+            "\u{feff}---\r\ntags: [work]\r\ncompany: Acme\r\n---\r\n\r\nBody.\nTail.\r\n"
+        );
     }
 }
