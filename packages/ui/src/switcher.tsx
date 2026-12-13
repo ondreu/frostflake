@@ -24,7 +24,7 @@ export function matchCommands(commands: SwitcherCommand[], query: string): Switc
   return commands.filter((command) => words.every((word) => command.label.toLowerCase().includes(word)));
 }
 
-export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, actions, refresh = 0 }: {
+export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, actions, refresh = 0, anchored = false }: {
   host: NoteHost;
   recent: string[];
   commands?: SwitcherCommand[];
@@ -32,6 +32,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   onClose?: () => void;
   actions?: ReactNode;
   refresh?: number;
+  anchored?: boolean;
 }) {
   const id = useId();
   const mark = new URL("../../../assets/brand/frostflake.svg", import.meta.url).href;
@@ -39,8 +40,11 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   const [paths, setPaths] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const showResults = !anchored || expanded;
   const [active, setActive] = useState(0);
   const [bodyHits, setBodyHits] = useState<SearchHit[]>([]);
+  const [bodyError, setBodyError] = useState("");
 
   useEffect(() => {
     const element = dialog.current;
@@ -59,19 +63,24 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
 
   useEffect(() => {
     const term = query.trim();
+    setBodyError("");
     if (!term) { setBodyHits([]); return; }
     let live = true;
     const timer = window.setTimeout(() => {
-      void host.search(term).then((page) => { if (live) setBodyHits(page.hits); }, () => { if (live) setBodyHits([]); });
+      void host.search(term).then((page) => { if (live) setBodyHits(page.hits); }, (failure) => {
+        if (!live) return;
+        setBodyHits([]);
+        if (anchored) setBodyError(errorMessage(failure) || t("quick.searchFailed", "Could not search note contents."));
+      });
     }, 150);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [host, query]);
+  }, [host, query, anchored]);
 
   const names = !onClose && !query.trim() ? recent.filter((path) => paths?.includes(path)) : paths;
   const merged = names ? mergeBodyHits(rankPaths(names, query, recent), bodyHits as BodyHit[]) : [];
   const files: Item[] = merged.map((entry) => ({ kind: "file", path: entry.path, excerpt: entry.excerpt }));
   const commandMode = query.startsWith("/");
-  const found: Item[] = (!onClose && !query ? [] : matchCommands(commands, commandMode ? query.slice(1) : query)).map((command) => ({ kind: "command", command }));
+  const found: Item[] = (!onClose && !anchored && !query ? [] : matchCommands(commands, commandMode ? query.slice(1) : query)).map((command) => ({ kind: "command", command }));
   // Typing "new ..." asks for a command; otherwise files come first.
   const items = commandMode ? found : /^new\b/i.test(query.trim()) ? [...found, ...files] : [...files, ...found];
   const index = Math.min(Math.max(0, active), items.length - 1);
@@ -86,31 +95,39 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   function run(item: Item | undefined) {
     if (!item) return;
     onClose?.();
+    if (anchored) setExpanded(false);
     if (!onClose) { setQuery(""); setActive(0); }
     if (item.kind === "file") onOpen(item.path);
     else item.command.run();
   }
 
   const content = (
-      <div className="switcher-box">
-        {!onClose && <><img className="quick-mark" src={mark} alt="" /><h1>{t("workspace.quick", "Quick access")}</h1></>}
+      <div className={anchored ? "switcher-box switcher-anchored" : "switcher-box"}
+        onBlur={(event) => { if (anchored && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false); }}>
+        {!onClose && !anchored && <><img className="quick-mark" src={mark} alt="" /><h1>{t("workspace.quick", "Quick access")}</h1></>}
         <label className="switcher-field">
           <Icon name="search" />
-          <input autoFocus={!!onClose} role="combobox" aria-label={onClose ? "File name" : t("quick.field", "Find a note or command")} aria-expanded="true"
-            aria-controls={id} aria-activedescendant={chosen ? `${id}-${index}` : undefined}
+          <input autoFocus={!!onClose} role="combobox" aria-label={onClose ? "File name" : t("quick.field", "Find a note or command")} aria-expanded={showResults}
+            aria-controls={id} aria-activedescendant={showResults && chosen ? `${id}-${index}` : undefined}
             placeholder={onClose ? "Type a file name" : t("quick.placeholder", "Find a note or type / for commands…")} value={query}
-            onChange={(event) => { setQuery(event.currentTarget.value); setActive(0); }}
+            onFocus={() => { if (anchored) setExpanded(true); }}
+            onChange={(event) => { if (anchored) setExpanded(true); setQuery(event.currentTarget.value); setActive(0); }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (anchored && event.key === "Escape" && expanded) { event.stopPropagation(); setExpanded(false); return; }
+              if (anchored && !expanded && (event.key === "ArrowDown" || event.key === "Enter")) {
+                event.preventDefault(); setExpanded(true); return;
+              }
               if (event.key === "ArrowDown") { event.preventDefault(); step(1); }
               if (event.key === "ArrowUp") { event.preventDefault(); step(-1); }
               if (event.key === "Enter") { event.preventDefault(); run(chosen); }
             }} />
-          {!onClose && <kbd>Ctrl K</kbd>}
+          {!onClose && !anchored && <kbd>Ctrl K</kbd>}
         </label>
         {actions}
-        {!onClose && <h2>{query ? t("quick.results", "Results") : t("quick.recent", "Recent")}</h2>}
-        <div className="switcher-results">
-        {error && <p className="notice" role="alert">{error}</p>}
+        {!onClose && !anchored && <h2>{query ? t("quick.results", "Results") : t("quick.recent", "Recent")}</h2>}
+        <div className="switcher-results" hidden={!showResults} onMouseDown={(event) => { if (anchored) event.preventDefault(); }}>
+        {(error || bodyError) && <p className="notice" role="alert">{error || bodyError}</p>}
         <ul id={id} role="listbox" aria-label="Files" className="switcher-list">
           {items.map((item, at) => {
             if (item.kind === "command") {
@@ -143,6 +160,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
         </div>
       </div>
   );
+  if (anchored) return content;
   return onClose ? <dialog ref={dialog} className="switcher" aria-label="Go to file" onClose={onClose}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>{content}</dialog>
     : <section className="quick-access" aria-label={t("workspace.quick", "Quick access")}>{content}</section>;

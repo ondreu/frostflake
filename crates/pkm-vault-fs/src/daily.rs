@@ -295,27 +295,36 @@ impl Vault {
         }
     }
 
-    /// The daily-notes settings of this vault itself: the detected
-    /// convention (`.obsidian/daily-notes.json`, the Periodic Notes
-    /// plugin, or the date-named notes this vault already has) when one
-    /// was found, else the defaults. This is the reading MCP
-    /// `daily_note`/`list_daily_notes` use when the caller omits
-    /// settings, and the one `add_task` targets when no settings are
-    /// passed explicitly: an external vault keeps its own daily setup,
-    /// and no MCP surface ever invents a foreign `Daily/` folder for it.
-    /// The app UI never relies on this fallback — it always passes the
-    /// settings the Daily view uses (the device's, or the vault
-    /// convention only after the user chose "Use them") — so a UI task
-    /// lands in the same file the Daily view shows.
+    /// The daily-notes settings a caller who passes none gets: the
+    /// defaults (`Daily/`, `YYYY-MM-DD`), never the detected convention.
+    /// A detected vault convention (`.obsidian/daily-notes.json`, the
+    /// Periodic Notes plugin, or the date-named notes this vault already
+    /// has) is adopted only by an explicit choice — the desktop's
+    /// "Use them" action or a caller passing settings — because creating
+    /// a note under a convention nobody chose would invent a note the
+    /// user never asked for. The one exception is MCP, which resolves
+    /// the detected convention itself when its caller omits settings
+    /// (the documented behaviour for following an external vault's own
+    /// structure); it never goes through this fallback.
     pub fn daily_settings(&self) -> DailySettings {
-        match self.detect_conventions().daily {
-            Some(detected) => DailySettings {
+        DailySettings::default()
+    }
+
+    /// The detected daily convention as settings (folder, format,
+    /// template; never carry-over), when this vault has one. Only MCP
+    /// resolves omitted settings through this — the documented
+    /// behaviour for following an external vault's own structure. The
+    /// app UI never does: it passes its effective settings, or adopts
+    /// the convention only after the user chose "Use them".
+    #[doc(hidden)]
+    pub fn detected_daily_settings(&self) -> Option<DailySettings> {
+        self.detect_conventions()
+            .daily
+            .map(|detected| DailySettings {
                 folder: detected.folder,
                 format: detected.date_format,
                 template: detected.template,
                 carry_over: false,
-            },
-            None => DailySettings::default(),
-        }
+            })
     }
 }

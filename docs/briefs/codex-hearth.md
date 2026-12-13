@@ -1,10 +1,10 @@
 # Codex task: Hearth (home page)
 
-Read first: `AGENTS.md`, `docs/design/WORKFLOW.md`, `docs/design/COVERAGE.md`, the Home page section of `docs/design/artifacts.md`, and `plan.md` (December 12 Hearth decisions). Hearth cards are artifacts. They depend on the artifact runtime (merged December 12). Build the layout and shell first, then switch the cards to real artifacts once the runtime has merged.
+Read first: `AGENTS.md`, `docs/design/WORKFLOW.md`, `docs/design/COVERAGE.md`, the Home page section of `docs/design/artifacts.md`, and `plan.md` (December 12 Hearth decisions). Hearth cards are artifacts. The artifact runtime merged December 12. Build the layout and shell first, then connect real artifacts through dedicated Hearth host operations.
 
 ## Look
 
-Hearth should feel as calm and subtle as the current Quick access view, but warm and cozy rather than snowy and cold: fireplace-like. Use shared semantic tokens. It works in both themes and both density modes, on desktop and phone. Respect reduced motion. Design it first and get approval as `WORKFLOW.md` describes.
+Follow the owner-approved [Hearth design handoff](../design/hearth.md) for visual and layout behavior. Keep the existing Glacier shell and scope the warmth to the Hearth workspace. Use shared semantic tokens, both themes and densities, responsive desktop and phone layouts, and reduced motion.
 
 ## Behaviour (decided)
 
@@ -12,8 +12,8 @@ Hearth should feel as calm and subtle as the current Quick access view, but warm
 - The layout and cards sync with the vault. Concurrent edits never drop a card.
 - An edit mode lets the user add, move, resize and remove cards.
 - Card actions (tick a task, append to the daily note) apply on the click and can be undone.
-- A new vault starts with Today's tasks, Recent notes, Quick capture, a card that displays a chosen note, and a quick access bar (it can reuse today's quick access).
-- Hearth is the start screen by default. A setting changes this, and phone and desktop may differ.
+- A new Frostflake vault starts with Tasks, Notes, Quick capture and Daily note. Search is part of the shared Hearth header. A chosen-note card remains available as a template.
+- Hearth is the default home for new Frostflake vaults. Workspace settings offer Quick access as an alternative, with separate desktop and phone choices. Preserve existing choices and workspace restoration.
 - In an external vault before editing is confirmed, Hearth runs session-only and writes nothing.
 - "Add card with AI" opens the AI chat with a card-making skill. The result is inserted under the AI write mode (confirm before apply by default). Until the chat exists, show it as Planned.
 - Sharing: copy a card to another vault as a self-contained artifact file, and Export. Public sharing is Planned.

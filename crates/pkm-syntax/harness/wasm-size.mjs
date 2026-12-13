@@ -25,6 +25,12 @@ import { brotliCompressSync, constants } from "node:zlib";
 // User decision, December 9, 2026: with daily notes and task fields the module
 // measured 542,445; the cap is that plus 5% (570,000, rounded down). The
 // per-keystroke latency budget stays the guard against a slower parser.
+// Headroom restored December 13, 2026 (iris/wasm-headroom): Bases, daily
+// notes/planners, object types, conventions, tags, graph/similar,
+// conflicts, and table recalculation moved out to the lazily loaded
+// pkm_workflows module, bringing pkm_web back under 545,000 Brotli bytes
+// on the same measurement. The 570,000 cap above is unchanged (user
+// decision); the workflows module carries its own cap below.
 // The cap stays 570,000 (user decision, December 9, 2026). The task
 // completion planner and the natural-date/recurrence rules live in the
 // lazily loaded pkm-tasks-web module instead of raising this cap.
@@ -76,11 +82,41 @@ const SHEETS_BROTLI_CAP = 104_000;
 // plus ~5%, mirroring the other modules. Most of the mass is the shared
 // retrieval metadata code the planner sits on, not the planner itself.
 const TASKS_BROTLI_CAP = 190_000;
+// The workflows module is lazily loaded like Mermaid (fetched only when a
+// Bases view, daily note, object type, tag tree, graph, conflict, or table
+// recalculation is used). Measured after the split from pkm_web
+// (December 13, 2026): 1,615,799 raw / 411,183 Brotli bytes on the Bazzite
+// desktop and 1,615,663 raw / 409,062 Brotli bytes in CI, zero imports.
+// The cap is that measurement plus about 10%.
+const WORKFLOWS_BROTLI_CAP = 450_000;
+// The template-insert module is lazily loaded like Mermaid (fetched only
+// when a template is inserted into a note). Measured on the Bazzite
+// desktop: see the CI size step; the cap is that plus ~5%.
+const TEMPLATE_BROTLI_CAP = 80_000;
+// The Hearth module is lazily loaded like Mermaid and Sheets (fetched by
+// apps/web only when a Hearth layout is read or written). Measured on the
+// Bazzite desktop (December 13, 2026, release wasm profile): 177,788 raw
+// / 54,561 Brotli bytes with zero imports. The cap is that plus ~5%,
+// mirroring the other modules.
+const HEARTH_BROTLI_CAP = 57_500;
+// The attachments module is lazily loaded like Mermaid and Sheets: the two
+// import planners moved here (December 13) rather than raising the main
+// module's cap, which the folder merge had pushed 757 bytes over 570,000.
+// Measured on the Bazzite desktop (opt-level "z", with the locked
+// lockfile): 256,750 raw / 90,386 Brotli bytes with zero imports. The cap
+// is that plus ~5%, mirroring the other modules.
+const ATTACHMENTS_BROTLI_CAP = 95_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
   "pkm_sheets_web.wasm": SHEETS_BROTLI_CAP,
   "pkm_tasks_web.wasm": TASKS_BROTLI_CAP,
+  "pkm_workflows_web.wasm": WORKFLOWS_BROTLI_CAP,
+  "pkm_workflows.wasm": WORKFLOWS_BROTLI_CAP,
+  "pkm_hearth_web.wasm": HEARTH_BROTLI_CAP,
+  "pkm_template_web.wasm": TEMPLATE_BROTLI_CAP,
+  "pkm_template.wasm": TEMPLATE_BROTLI_CAP,
+  "pkm_attachments_web.wasm": ATTACHMENTS_BROTLI_CAP,
 };
 // The public/ copies carry short names (pkm_mermaid.wasm, pkm_tasks.wasm);
 // enforce the same caps on them so web_checks.sh is not a silent pass.

@@ -156,7 +156,7 @@ try {
   await page.waitForFunction(() => window.pkmSpike?.store);
   // A vault created here is seeded from the shared core plan (T6): the
   // store holds the plan's files plus the synthetic note written above.
-  const planNow = await page.evaluate(() => window.pkmSpike.core.seedPlan(
+  const planNow = await page.evaluate(async () => await window.pkmSpike.core.seedPlan(
     (() => { const d = new Date(); const pad = (v) => String(v).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })()));
   const expected = [...planNow.map((file) => file.path), "Inbox/Synthetic.md"].sort();
   assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), expected);
@@ -269,7 +269,7 @@ try {
   await note.waitFor({ state: "detached" });
   await sidebar.getByRole("button", { name: "New note", exact: true }).click();
   await note.getByLabel("Title", { exact: true }).fill("From template");
-  await note.getByText("Folder and template", { exact: true }).click();
+  await note.locator("details > summary").click();
   await note.getByLabel("Folder", { exact: true }).selectOption("Templates");
   await note.getByLabel("Template", { exact: true }).selectOption("Templates/Entry.md");
   await note.getByRole("button", { name: "Create note" }).click();

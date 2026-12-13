@@ -6,6 +6,7 @@ import { workerFailedMessage } from "./worker-failed";
 
 import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
+import type { HearthLayout, HearthSnapshot } from "./hearth-types";
 import type { Patch, Step, Unit } from "./units";
 import type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
 
@@ -176,8 +177,28 @@ export type CreateObjectRequest = { type: string; title: string; properties?: Re
 /** What `createNote` asks for: the title, an optional vault folder ("" or absent: the type's folder), an optional body, and an optional template note to render. */
 export type CreateNoteRequest = { title: string; folder?: string; body?: string; templatePath?: string };
 
-/** A created plain note: its vault path. */
-export type NoteReceipt = { path: string; revision?: string };
+/** A created plain note: its vault path, revision, and the `{{cursor}}` byte offset when its template wrote one. */
+export type NoteReceipt = { path: string; revision?: string; cursor_byte?: number };
+
+/** One template note of the vault's templates folder. */
+export type TemplateEntry = { path: string; name: string };
+
+/** The vault's templates: the detected folder (null when none is configured) and its notes. */
+export type TemplateList = { templates_folder: string | null; templates: TemplateEntry[] };
+
+/** What inserting a template into the open note writes, at the caret/selection. */
+export type InsertTemplateRequest = {
+  path: string;
+  revision: string;
+  /** UTF-8 byte offset in the note where the template body lands. */
+  atByte: number;
+  /** Bytes to replace from `atByte` (the current selection, usually 0). */
+  replaceLen?: number;
+  templatePath: string;
+};
+
+/** What an insert reports: the new revision and the final caret byte. */
+export type InsertTemplateReceipt = { path: string; revision: string; cursor_byte: number };
 
 /** What `captureNote` asks for: the capture's folder, title, body, source, and tags. */
 export type CaptureNoteRequest = { folder?: string; title: string; body: string; source: string; tags?: string[] };
@@ -420,6 +441,13 @@ export interface NoteHost {
   readArtifact?(path: string, selection: ArtifactSelection): Promise<ArtifactSnapshot>;
   writeArtifactState?(path: string, selection: ArtifactSelection, fileRevision: string,
     edit: ArtifactStateEdit): Promise<ArtifactSnapshot>;
+  /** Hearth persistence is a dedicated, ID-only API; no generic hidden path is exposed. */
+  hearthRead?(): Promise<HearthSnapshot | null>;
+  hearthWrite?(layout: HearthLayout, expectedRevision: string | null): Promise<HearthSnapshot>;
+  hearthCardRead?(id: string): Promise<Snapshot>;
+  hearthCardWrite?(id: string, source: string, expectedRevision: string | null): Promise<Snapshot>;
+  hearthArtifactRead?(id: string): Promise<ArtifactSnapshot>;
+  hearthArtifactWrite?(id: string, fileRevision: string, edit: ArtifactStateEdit): Promise<ArtifactSnapshot>;
   /**
    * The conventions the open vault already uses, detected by the shared core.
    * Read-only: this never creates, changes, or deletes a vault file, and it
@@ -656,6 +684,24 @@ export interface NoteHost {
    */
   createNote?(request: CreateNoteRequest): Promise<NoteReceipt>;
   /**
+   * The vault's templates: the detected templates folder (Obsidian core
+   * Templates, then Templater, else a root `Templates/`) and the notes
+   * directly in it. Optional: a host without templates leaves it out, and
+   * the template pickers stay hidden.
+   */
+  listTemplates?(): Promise<TemplateList>;
+  /**
+   * Inserts one vault template into the open note at a byte range: the
+   * template renders with the note's title/type and the host's local time,
+   * its frontmatter keys merge into the note's (existing keys win, nothing
+   * is duplicated), and its body replaces `atByte..atByte+replaceLen` — one
+   * revision-checked write. Throws `{kind: "failed", code}`:
+   * template_missing, template_folder_missing, invalid_template,
+   * invalid_frontmatter, invalid_range, read_only; a stale revision
+   * throws `{kind: "conflict"}`. Optional like `listTemplates`.
+   */
+  insertTemplate?(request: InsertTemplateRequest): Promise<InsertTemplateReceipt>;
+  /**
    * Imports one external file's exact bytes into the vault (any file type):
    * the core picks the folder (an explicit `folder`, else the vault's
    * Obsidian `attachmentFolderPath`, else `Attachments/`) and a unique name
@@ -674,6 +720,16 @@ export interface NoteHost {
    * read_only.
    */
   importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
+  /**
+   * Imports a whole folder's files, keeping the shape: each `[path, bytes]`
+   * is a path relative to the chosen folder, planned by the shared core, so
+   * nothing is ever overwritten and hidden entries are skipped. Returns the
+   * final vault paths that landed and the `[source, reason]` skips
+   * (`hidden`, `invalid_path`, `too_large`). Optional: a host without a
+   * folder picker leaves it out and the import-folder flow hides.
+   * Throws `{kind: "failed", code}`: read_only, too_large is per-file.
+   */
+  importFolder?(files: [string, Uint8Array][]): Promise<{ copied: string[]; skipped: [string, string][] }>;
   /**
    * The raw `.frostflake/types.json` and its revision; both null when the
    * vault has none. Optional, with `saveObjectTypes`: a host without them

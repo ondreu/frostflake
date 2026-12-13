@@ -3,11 +3,13 @@ import { SLASH_GROUPS, filterItems, filterLanguages, type SlashItem } from "./sl
 
 /** What the editor tells the card to draw. Positions are viewport pixels. */
 export type SlashMenuState = {
-  kind: "items" | "languages";
+  kind: "items" | "languages" | "templates";
   query: string;
   selected: number;
   x: number;
   y: number;
+  /** Template choices for the templates picker (path + display name). */
+  templates?: { path: string; name: string }[];
 };
 
 type Props = {
@@ -51,10 +53,13 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
     </button>
   );
   const picker = state.kind === "languages";
+  const templatePicker = state.kind === "templates";
   return (
-    <div className="slash-menu" role="listbox" aria-label={picker ? "Code language" : "Insert block"}
+    <div className="slash-menu" role="listbox" aria-label={picker ? "Code language" : templatePicker ? "Insert template" : "Insert block"}
       data-slash-kind={state.kind} style={{ left, top }}>
-      {picker
+      {templatePicker
+        ? (state.templates ?? []).map((template, index) => row(index, "file", template.name, template.path, template.path))
+        : picker
         ? languages.map((language, index) => row(index, "file", language, "Code fence language", language))
         : SLASH_GROUPS.flatMap((group) => {
           const inGroup = items.filter((item: SlashItem) => item.group === group);
@@ -65,7 +70,8 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
           ];
         })}
       {picker && languages.length === 0 && <p className="slash-empty">No matching language.</p>}
-      {!picker && items.length === 0 && <p className="slash-empty">No matching block.</p>}
+      {templatePicker && (state.templates ?? []).length === 0 && <p className="slash-empty">No templates yet.</p>}
+      {!picker && !templatePicker && items.length === 0 && <p className="slash-empty">No matching block.</p>}
     </div>
   );
 }

@@ -62,3 +62,30 @@ test("network grants accept only a single exact host", () => {
     else delete (globalThis as { localStorage?: Storage }).localStorage;
   }
 });
+
+test("Hearth bridge permissions are individually named and revocable", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  } });
+  try {
+    const vault = `hearth-permission-test-${Date.now()}`;
+    const hash = "d".repeat(64);
+    const grants = [
+      "vault:query:frequent-notes", "vault:query:pinned-notes", "vault:query:selected-note", "vault:query:daily-note",
+      "vault:action:open-note", "vault:action:open-daily", "vault:action:create-daily", "vault:action:capture-inbox", "vault:action:open-tasks",
+    ] as const;
+    for (const capability of grants) {
+      assert.equal(grantArtifactPermission(vault, "home:card-1", capability, hash), true);
+      assert.equal(hasArtifactPermission(vault, "home:card-1", capability, hash), true);
+    }
+    assert.equal(listArtifactPermissions(vault).length, grants.length);
+    assert.equal(revokeArtifactPermission(vault, "home:card-1", "vault:action:capture-inbox"), true);
+    assert.equal(hasArtifactPermission(vault, "home:card-1", "vault:action:capture-inbox", hash), false);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete (globalThis as { localStorage?: Storage }).localStorage;
+  }
+});

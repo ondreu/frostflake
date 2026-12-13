@@ -542,6 +542,88 @@ async fn save_shared_text(
         })
 }
 
+/// Saves files shared by another Android app (ACTION_SEND / SEND_MULTIPLE
+/// with a stream) as attachments, then opens a note that links them — the
+/// same landing a paste gives. Each file is base64 from the bridge; the
+/// vault write path plans the folder and unique names and never overwrites.
+#[tauri::command]
+async fn save_shared_files(
+    session: tauri::State<'_, Session>,
+    files: Vec<ImportFolderFile>,
+) -> Result<String, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    if files.is_empty() {
+        return Err(CommandError::Failed {
+            code: "empty_share",
+            message: "There is no file to save.".into(),
+        });
+    }
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(files.len());
+    for file in files {
+        let bytes = decode_base64(&file.bytes_base64)?;
+        // The bridge hands over a display name; the vault planner refuses
+        // anything that is not one plain name, like every other import.
+        let name = file
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&file.path)
+            .to_owned();
+        decoded.push((name, bytes));
+    }
+    let vault = Arc::clone(&session.vault);
+    let receipts = vault_task(move || {
+        let mut receipts = Vec::with_capacity(decoded.len());
+        for (name, bytes) in &decoded {
+            receipts.push(vault.import_attachment_limited(
+                bytes,
+                name,
+                None,
+                None,
+                64 * 1024 * 1024,
+            )?);
+        }
+        Ok::<_, VaultError>(receipts)
+    })
+    .await?;
+    session.wrote();
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|time| time.as_millis())
+        .unwrap_or(0);
+    let path = format!("Shared {stamp}.md");
+    let body: Vec<String> = receipts
+        .iter()
+        .map(|receipt| receipt.embed.clone())
+        .collect();
+    let request = BatchRequest {
+        batch_id: format!("share-files-{stamp}"),
+        items: vec![BatchItem {
+            item_id: "share".into(),
+            path: path.clone(),
+            operation: BatchOperation::Create {
+                source: format!("{}\n", body.join("\n\n")),
+                create_folders: false,
+            },
+        }],
+        reason: Some("Shared into the app".into()),
+        now: None,
+        time_zone: None,
+    };
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.apply_batch(request)).await?;
+    session.wrote();
+    result
+        .items
+        .first()
+        .map(|item| item.path.clone())
+        .ok_or_else(|| CommandError::Failed {
+            code: "share_failed",
+            message: "The shared note was not created.".into(),
+        })
+}
+
 /// The daily note of `date` (YYYY-MM-DD), opened or created through the shared
 /// write path with the UI's daily-notes settings (the defaults when none).
 #[tauri::command]
@@ -980,15 +1062,108 @@ async fn create_note(
     let now = pkm_vault_fs::resolve_now(None, None)?;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
+        if let Some(template_path) = request.template_path.as_deref() {
+            vault
+                .create_from_template(
+                    &request.title,
+                    request.folder.as_deref(),
+                    &request.body,
+                    template_path,
+                    &now,
+                )
+                .map(|receipt| {
+                    let mut value = serde_json::json!({
+                        "path": receipt.path,
+                        "revision": receipt.revision,
+                    });
+                    if let Some(byte) = receipt.cursor_byte {
+                        value["cursor_byte"] = serde_json::json!(byte);
+                    }
+                    value
+                })
+        } else {
+            vault
+                .create_note(
+                    &request.title,
+                    request.folder.as_deref(),
+                    &request.body,
+                    None,
+                    &now,
+                )
+                .map(|receipt| serde_json::json!({"path": receipt.path, "revision": receipt.revision}))
+        }
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `insert_template` takes: the target note, its revision, the byte
+/// range to replace, and the template note path.
+#[derive(serde::Deserialize)]
+struct InsertTemplateRequest {
+    path: String,
+    revision: String,
+    at_byte: usize,
+    #[serde(default, rename = "replaceLen")]
+    replace_len: usize,
+    template_path: String,
+}
+
+/// Lists the vault's templates (the detected folder and its notes), for
+/// the shared pickers. Read-only like `detect_conventions`.
+#[tauri::command]
+async fn list_templates(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
         vault
-            .create_note(
-                &request.title,
-                request.folder.as_deref(),
-                &request.body,
-                request.template_path.as_deref(),
-                &now,
-            )
-            .map(|receipt| serde_json::json!({"path": receipt.path, "revision": receipt.revision}))
+            .list_templates()
+            .map(|list| serde_json::to_value(list).expect("a template list serializes"))
+    })
+    .await
+}
+
+/// Inserts one template into a note as one revision-checked write through
+/// the shared core (existing frontmatter keys win; nothing is duplicated).
+#[tauri::command]
+async fn insert_template(
+    session: tauri::State<'_, Session>,
+    request: InsertTemplateRequest,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let revision = request
+        .revision
+        .parse::<Revision>()
+        .map_err(|error| CommandError::Failed {
+            code: "invalid_revision",
+            message: error.to_string(),
+        })?;
+    let now = pkm_vault_fs::resolve_now(None, None)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .insert_template(pkm_vault_fs::TemplateInsert {
+                path: &request.path,
+                template_path: &request.template_path,
+                expected_revision: revision,
+                at_byte: request.at_byte,
+                replace_len: request.replace_len,
+                now: &now,
+                reason: None,
+            })
+            .map(|receipt| {
+                serde_json::json!({
+                    "path": receipt.path,
+                    "revision": receipt.revision,
+                    "cursor_byte": receipt.cursor_byte,
+                })
+            })
     })
     .await;
     if result.is_ok() {
@@ -1050,6 +1225,7 @@ fn decode_base64(text: &str) -> Result<Vec<u8>, CommandError> {
 async fn import_attachment(
     session: tauri::State<'_, Session>,
     request: ImportAttachmentRequest,
+    device_setting: Option<String>,
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
@@ -1057,15 +1233,50 @@ async fn import_attachment(
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
-            .import_attachment(
+            .import_attachment_with_setting(
                 &data,
                 &request.name,
                 request.folder.as_deref(),
                 request.note_path.as_deref(),
+                64 * 1024 * 1024,
+                device_setting.as_deref(),
             )
             .map(|receipt| serde_json::json!({"path": receipt.path, "embed": receipt.embed}))
     })
     .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `import_folder` takes: one folder's files as `[path, bytes]`
+/// (source-relative paths, base64 bytes), the "bring my notes over" flow.
+#[derive(serde::Deserialize)]
+struct ImportFolderFile {
+    path: String,
+    #[serde(rename = "bytesBase64")]
+    bytes_base64: String,
+}
+
+/// Imports a whole folder's files into the vault, keeping the shape: the
+/// shared core plans every final path (never overwriting, hidden entries
+/// skipped), and each file is written through the attachment write path.
+/// Returns `{copied, skipped}` with every source path accounted for.
+#[tauri::command]
+async fn import_folder(
+    session: tauri::State<'_, Session>,
+    files: Vec<ImportFolderFile>,
+) -> Result<pkm_vault_fs::FolderImportReport, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(files.len());
+    for file in files {
+        let bytes = decode_base64(&file.bytes_base64)?;
+        decoded.push((file.path, bytes));
+    }
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.import_folder(&decoded, 64 * 1024 * 1024)).await;
     if result.is_ok() {
         session.wrote();
     }
@@ -3255,6 +3466,198 @@ fn artifact_state_read(
     })
 }
 
+#[tauri::command]
+fn hearth_read(
+    session: tauri::State<'_, Session>,
+) -> Result<Option<pkm_vault_fs::VaultHearthSnapshot>, CommandError> {
+    let session = session.current()?;
+    Ok(session.vault.read_hearth_layout()?)
+}
+
+#[tauri::command]
+fn hearth_write(
+    session: tauri::State<'_, Session>,
+    layout: pkm_core::hearth::HearthLayout,
+    expected_revision: Option<String>,
+) -> Result<pkm_vault_fs::VaultHearthSnapshot, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let expected = expected_revision
+        .map(|revision| revision.parse::<Revision>())
+        .transpose()
+        .map_err(|error| failed("invalid_revision", error.to_string()))?;
+    let result = session.vault.write_hearth_layout(&layout, expected)?;
+    session.wrote();
+    Ok(result)
+}
+
+#[tauri::command]
+fn hearth_card_read(
+    session: tauri::State<'_, Session>,
+    id: String,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    pkm_core::hearth::card_path(&id)
+        .ok_or_else(|| failed("unsafe_card_id", "That Hearth card ID is invalid."))?;
+    Ok(Snapshot::new(
+        format!("hearth:{id}"),
+        session.vault.read_hearth_card(&id)?,
+    ))
+}
+
+#[tauri::command]
+fn hearth_card_write(
+    session: tauri::State<'_, Session>,
+    id: String,
+    source: String,
+    expected_revision: Option<String>,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    pkm_core::hearth::card_path(&id)
+        .ok_or_else(|| failed("unsafe_card_id", "That Hearth card ID is invalid."))?;
+    let expected = expected_revision
+        .map(|revision| revision.parse::<Revision>())
+        .transpose()
+        .map_err(|error| failed("invalid_revision", error.to_string()))?;
+    let note = session.vault.write_hearth_card(&id, &source, expected)?;
+    session.wrote();
+    Ok(Snapshot::new(format!("hearth:{id}"), note))
+}
+
+#[tauri::command]
+fn hearth_artifact_read(
+    session: tauri::State<'_, Session>,
+    id: String,
+) -> Result<ArtifactReadSnapshot, CommandError> {
+    let session = session.current()?;
+    let (note, artifact) = session.vault.read_hearth_artifact(&id)?;
+    Ok(ArtifactReadSnapshot {
+        artifact,
+        file_revision: note.revision().to_string(),
+    })
+}
+
+#[tauri::command]
+fn hearth_artifact_write(
+    session: tauri::State<'_, Session>,
+    id: String,
+    file_revision: String,
+    edit: pkm_core::artifact::StateEdit,
+) -> Result<ArtifactReadSnapshot, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let revision = file_revision
+        .parse::<Revision>()
+        .map_err(|error| failed("invalid_revision", error.to_string()))?;
+    let (note, artifact) = session.vault.write_hearth_artifact(&id, revision, &edit)?;
+    session.wrote();
+    Ok(ArtifactReadSnapshot {
+        artifact,
+        file_revision: note.revision().to_string(),
+    })
+}
+
+fn valid_hearth_export_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".artifact.html") else {
+        return false;
+    };
+    let mut chars = stem.chars();
+    chars.next().is_some_and(char::is_alphanumeric)
+        && stem.chars().count() <= 81
+        && stem
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '_' | '-'))
+}
+
+/// Copies one self-contained Hearth card into a known, writable app-owned
+/// vault as a visible artifact file. Creation is revision-safe and refuses an
+/// existing name; targets and source paths are resolved only from safe IDs.
+#[tauri::command]
+async fn hearth_export_to_vault(
+    session: tauri::State<'_, Session>,
+    config: tauri::State<'_, AppConfig>,
+    card_id: String,
+    target_id: String,
+    file_name: String,
+) -> Result<(), CommandError> {
+    let current = session.current()?;
+    if !valid_hearth_export_name(&file_name) {
+        return Err(failed(
+            "invalid_artifact_name",
+            "Use a plain file name ending in .artifact.html.",
+        ));
+    }
+    let target = config
+        .registry
+        .list()
+        .into_iter()
+        .find(|vault| vault.id == target_id && vault.kind == VaultKind::App && vault.writable)
+        .ok_or_else(|| {
+            failed(
+                "invalid_target_vault",
+                "Choose a writable Frostflake vault.",
+            )
+        })?;
+    let current_id = current
+        .info
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .id
+        .clone();
+    let same_path =
+        std::fs::canonicalize(&current.path).ok() == std::fs::canonicalize(&target.location).ok();
+    if current_id.as_deref() == Some(target_id.as_str()) || same_path {
+        return Err(failed("same_vault", "Choose another Frostflake vault."));
+    }
+    let source_vault = Arc::clone(&current.vault);
+    let app_data = config.data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = source_vault.read_hearth_card(&card_id)?;
+        let (target_vault, _audit) =
+            open_vault_at(&target.location, true, None, Some(&app_data), &target.id).map_err(
+                |error| {
+                    failed(
+                        "target_open_failed",
+                        format!("The target vault could not be opened: {error}"),
+                    )
+                },
+            )?;
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|time| time.as_nanos())
+            .unwrap_or(0);
+        let request = BatchRequest {
+            batch_id: format!("hearth-export-{}-{stamp}", target.id),
+            items: vec![BatchItem {
+                item_id: "export-card".into(),
+                path: file_name.clone(),
+                operation: BatchOperation::Create {
+                    source: source.into_source(),
+                    create_folders: false,
+                },
+            }],
+            reason: Some("Copy Hearth artifact to another vault".into()),
+            now: None,
+            time_zone: None,
+        };
+        let result = target_vault.apply_batch(request)?;
+        match result.items.first().map(|item| &item.outcome) {
+            Some(BatchOutcome::Applied { .. }) => Ok::<(), CommandError>(()),
+            Some(BatchOutcome::Rejected { reason, .. }) => Err(failed(
+                "hearth_export_failed",
+                format!("The artifact was not copied ({reason})."),
+            )),
+            _ => Err(failed(
+                "hearth_export_failed",
+                "The artifact was not copied.",
+            )),
+        }
+    })
+    .await
+    .map_err(|error| worker_failed("hearth_export", &error))?
+}
+
 /// Writes only the artifact data-section patch, under both the full-file
 /// revision and (for replacements) the state-section revision.
 #[tauri::command]
@@ -3591,6 +3994,13 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         edit_note,
         artifact_state_read,
         artifact_state_write,
+        hearth_read,
+        hearth_write,
+        hearth_card_read,
+        hearth_card_write,
+        hearth_artifact_read,
+        hearth_artifact_write,
+        hearth_export_to_vault,
         plan_artifact_daily_append,
         write_config,
         plan_transaction,
@@ -3599,6 +4009,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         resolve_citation,
         preview_batch,
         save_shared_text,
+        save_shared_files,
         apply_batch,
         daily_note,
         list_daily_notes,
@@ -3618,7 +4029,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         create_object,
         ensure_object_base,
         create_note,
+        list_templates,
+        insert_template,
         import_attachment,
+        import_folder,
         import_paths,
         note_blocks,
         note_comments,

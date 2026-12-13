@@ -269,6 +269,10 @@ const DOM_SHIM = String.raw`
       tasks: args => request("query.tasks", [args || {}]),
       search: args => request("query.search", [args || {}]),
       recentNotes: args => request("query.recent-notes", [args || {}]),
+      frequentNotes: args => request("query.frequent-notes", [args || {}]),
+      pinnedNotes: args => request("query.pinned-notes", [args || {}]),
+      selectedNote: args => request("query.selected-note", [args || {}]),
+      dailyNote: args => request("query.daily-note", [args || {}]),
       frontmatter: args => request("query.frontmatter", [args || {}]),
       base: args => request("query.base", [args || {}]),
     },
@@ -276,6 +280,11 @@ const DOM_SHIM = String.raw`
       appendDaily: args => request("action.append-daily", [args]),
       toggleTask: args => request("action.toggle-task", [args]),
       createFromTemplate: args => request("action.create-from-template", [args]),
+      openNote: args => request("action.open-note", [args]),
+      openDaily: args => request("action.open-daily", [args || {}]),
+      createDaily: args => request("action.create-daily", [args || {}]),
+      captureInbox: args => request("action.capture-inbox", [args]),
+      openTasks: args => request("action.open-tasks", [args || {}]),
     },
   };
 })();

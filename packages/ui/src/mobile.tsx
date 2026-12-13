@@ -61,6 +61,7 @@ const HOME: Nav = { view: "list", panel: null, tab: "home" };
 type MobileShellProps = {
   title: string;
   docPath?: string | null;
+  home?: MobileDockItem["render"];
   /** Home's explorer. */
   sidebar: ReactNode;
   vault?: ReactNode;
@@ -85,7 +86,7 @@ type MobileShellProps = {
  * Android's back button and the browser's history go back to the screen you
  * came from (a panel to its note, a note to the tab that opened it).
  */
-export function MobileShell({ title, docPath, sidebar, vault, children, topRight, panels = [], dock = [], menu = [], status, fab }: MobileShellProps) {
+export function MobileShell({ title, docPath, sidebar, vault, children, topRight, home, panels = [], dock = [], menu = [], status, fab }: MobileShellProps) {
   const { open: openSettings } = useSettings();
   const [nav, setNav] = useState<Nav>(HOME);
   // The latest nav, readable in the same tick as a change (opening a note
@@ -127,6 +128,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
 
   const items = dockItems<MobileDockItem>([
     { id: "home", label: "Home", icon: "home", render: () => null },
+    ...(home ? [{ id: "files", label: t("workspace.explorer", "Explorer"), icon: "folder" as const, render: () => null }] : []),
     ...dock,
     { id: "agent", label: aiLabel, icon: "spark", render: () => <AgentScreen /> },
   ]);
@@ -156,6 +158,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
     apply(next);
   }
 
+  const explorer = tab === (home ? "files" : "home");
   const current = items.find((item) => item.id === tab) ?? items[0];
   const activePanel = panels.find((item) => item.id === nav.panel);
   const back = () => history.back();
@@ -171,7 +174,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
         </header>
       )}
       <div className="phone-main">
-        {nav.view === "list" && tab === "home" && (
+        {nav.view === "list" && explorer && (
           <nav className="phone-list" aria-label="Notes"
             onClick={(event) => {
               const target = event.target as HTMLElement;
@@ -181,6 +184,8 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
             <header className="phone-home">
               <div className="phone-vault"><h1>{t("workspace.explorer", "Explorer")}</h1>{vault}</div>
               <div className="phone-actions">
+                {panels.some(({ id }) => id === "hearth") && <button type="button" className="phone-icon"
+                  aria-label={t("workspace.hearth", "Hearth")} onClick={() => showPanel("hearth")}><Icon name="home" /></button>}
                 {panels.some(({ id }) => id === "quick") && <button type="button" className="phone-icon"
                   aria-label={t("workspace.quick", "Quick access")} onClick={() => showPanel("quick")}><Icon name="spark" /></button>}
                 <button type="button" className="phone-icon" aria-label={t("search.submit", "Search")} onClick={() => showPanel("search")}>
@@ -195,9 +200,9 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
             {sidebar}
           </nav>
         )}
-        {nav.view === "list" && tab !== "home" && (
+        {nav.view === "list" && !explorer && (
           <section className="phone-tab" aria-label={current.label}>
-            {current.render({ showNote })}
+            {tab === "home" && home ? home({ showNote }) : current.render({ showNote })}
           </section>
         )}
         {nav.view === "note" && (
@@ -228,7 +233,7 @@ export function MobileShell({ title, docPath, sidebar, vault, children, topRight
           </section>
         )}
       </div>
-      {nav.view === "list" && tab === "home" && fab}
+      {nav.view === "list" && explorer && fab}
       {nav.view === "list" && items.length > 1 && (
         <nav className="phone-dock" aria-label="Main">
           {items.map((item) => (

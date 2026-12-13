@@ -49,7 +49,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 12;
+pub const MERGE_ALGORITHM: u16 = 13;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1243,7 +1243,10 @@ impl Replica {
     }
 
     fn merge(&self, path: &str, live: &[VersionId]) -> Option<Vec<u8>> {
-        if !path_key(path).ends_with(".md") {
+        if !path_key(path).ends_with(".md")
+            && path != pkm_core::hearth::LAYOUT_PATH
+            && !pkm_core::hearth::is_card_path(path)
+        {
             return None;
         }
         // Deterministic fold order (mesh stress hunt): `live` arrives in
@@ -1286,7 +1289,8 @@ impl Replica {
                                     .and_then(|id| self.versions[id].content_bytes())
                                     .and_then(|b| std::str::from_utf8(&b).ok().map(str::to_owned));
                                 match pair_base {
-                                    Some(ref base) => match pkm_core::merge::merge3(
+                                    Some(ref base) => match pkm_core::hearth::merge3_for_path(
+                                        path,
                                         base,
                                         &current,
                                         &candidate_text,
@@ -1311,7 +1315,7 @@ impl Replica {
         for head in &ordered[1..] {
             let theirs_bytes = self.versions[head].content_bytes()?;
             let theirs = std::str::from_utf8(&theirs_bytes).ok()?;
-            match pkm_core::merge::merge3(base, &merged, theirs) {
+            match pkm_core::hearth::merge3_for_path(path, base, &merged, theirs) {
                 pkm_core::merge::Merge::Clean(text) => merged = text,
                 pkm_core::merge::Merge::Conflict => return None,
             }
@@ -1589,10 +1593,12 @@ impl Replica {
             let theirs = std::str::from_utf8(side).ok()?;
             merged = Some(match merged {
                 None => theirs.to_owned(),
-                Some(ours) => match pkm_core::merge::merge3(base, &ours, theirs) {
-                    pkm_core::merge::Merge::Clean(text) => text,
-                    pkm_core::merge::Merge::Conflict => return None,
-                },
+                Some(ours) => {
+                    match pkm_core::hearth::merge3_for_path(&link.winner, base, &ours, theirs) {
+                        pkm_core::merge::Merge::Clean(text) => text,
+                        pkm_core::merge::Merge::Conflict => return None,
+                    }
+                }
             });
         }
         Some(Some(merged?.into_bytes()))
@@ -1679,7 +1685,9 @@ impl Replica {
             std::str::from_utf8(&shown),
             std::str::from_utf8(&other),
         ) {
-            (Some(base), Ok(s), Ok(o)) if !binary => pkm_core::merge::conflict_info(base, s, o),
+            (Some(base), Ok(s), Ok(o)) if !binary => {
+                pkm_core::hearth::conflict_info_for_path(&shown_path, base, s, o)
+            }
             _ => None,
         };
         let mut record = match info {

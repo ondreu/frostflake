@@ -13,6 +13,13 @@ cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native
 npm --prefix apps/web run build
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_web.wasm
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_mermaid.wasm
+node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_workflows.wasm
+node scripts/web_workflows_abi.mjs apps/web/public/pkm_workflows.wasm
+node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_hearth.wasm
+node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_attachments.wasm
+node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
+node scripts/web_hearth_abi.mjs apps/web/public/pkm_hearth.wasm
+node scripts/web_attachments_abi.mjs apps/web/public/pkm_attachments.wasm
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_tasks.wasm
 node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
 node scripts/web_tasks_abi.mjs apps/web/public/pkm_tasks.wasm
@@ -31,6 +38,7 @@ node scripts/web_shell.mjs "$@"
 node scripts/web_tags_search.mjs "$@"
 node scripts/web_attachments.mjs "$@"
 node scripts/web_embeds.mjs "$@"
+node scripts/web_hearth.mjs "$@"
 node scripts/web_headers.mjs
 node scripts/web_server_keys.mjs
 node scripts/web_server_setup.mjs target/debug "$@"

@@ -47,6 +47,8 @@ export interface VaultHost {
   /** Creates a vault in `folder` (missing or empty; the name without a picker) and opens it. */
   createVault(folder: string, name: string, profile: ProfileChoice,
     options?: { intent: VaultIntent; starterContent: boolean }): Promise<void>;
+  /** Copies an explicitly selected Hearth card into another known app vault. */
+  copyHearthArtifact?(cardId: string, targetId: string, fileName: string): Promise<void>;
   /** Opens a known vault, or any other folder read-only. */
   openFolder(location: string): Promise<void>;
   /** Removes a vault from the list; see `forgetDeletes`. */

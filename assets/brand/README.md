@@ -11,7 +11,11 @@ ice tone `#C9E6F0`.
   App Icon Preview.
 - `preview.png`: the mark on light and dark backgrounds.
 
-Where the exports live:
+Flamefold identifies Hearth. `flamefold.svg` is the supplied color master and
+`flamefold-symbolic.svg` is the monochrome navigation mark. Use Hexafold
+for application and launcher branding.
+
+Where the Hexafold exports live:
 
 | Target | Files |
 | --- | --- |

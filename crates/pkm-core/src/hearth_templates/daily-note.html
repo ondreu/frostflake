@@ -1,0 +1,37 @@
+<!doctype html><meta charset="utf-8"><main><h2>Daily note</h2><p id="status">Choose refresh to check today’s note.</p><div id="preview"></div><div id="actions"></div><button id="refresh" type="button">Check today</button></main><script>
+const $ = id => document.getElementById(id);
+const make = (tag, text, attrs = {}) => {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const button = (parent, text, handler, attrs = {}) => {
+  const node = make("button", text, attrs);
+  parent.appendChild(node);
+  if (handler) node.addEventListener("click", handler);
+  return node;
+};
+const line = (parent, text) => parent.appendChild(make("p", text));
+const clear = node => { node.textContent = ""; };
+const fail = (node, error) => { node.textContent = error && error.message ? error.message : "Unable to load this card."; };
+
+
+const status = $("status"), preview = $("preview"), actions = $("actions");
+async function load() {
+  clear(preview); clear(actions); status.textContent = "Loading today’s note…";
+  try {
+    const note = await frostflake.query.dailyNote({});
+    status.textContent = note.exists ? "" : "Today’s note has not been created.";
+    if (note.preview) line(preview, note.preview);
+    if (note.exists) button(actions, "Open today’s note", () => frostflake.action.openDaily({}));
+    else button(actions, "Create today’s note", async () => {
+      try { await frostflake.action.createDaily({}); await load(); }
+      catch (error) { fail(status, error); }
+    });
+  } catch (error) { fail(status, error); }
+}
+$("refresh").addEventListener("click", load);
+</script>
+<script type="application/json" data-frostflake-state="ndjson">
+</script>

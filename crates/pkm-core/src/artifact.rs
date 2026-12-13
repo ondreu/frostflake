@@ -11,6 +11,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Maximum stored source of one HTML artifact, including host-managed state.
+pub const MAX_ARTIFACT_BYTES: usize = 2 * 1024 * 1024;
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Selection {
@@ -62,6 +65,7 @@ pub enum ArtifactError {
     InvalidHtml,
     State(StateError),
     InvalidLine,
+    TooLarge,
 }
 
 impl ArtifactError {
@@ -70,6 +74,7 @@ impl ArtifactError {
             Self::NotFound => "artifact_not_found",
             Self::InvalidFence | Self::InvalidHtml => "invalid_artifact",
             Self::InvalidLine => "invalid_daily_line",
+            Self::TooLarge => "too_large",
             Self::State(StateError::InvalidSection) => "invalid_state_section",
             Self::State(StateError::InvalidRecord) => "invalid_record",
             Self::State(StateError::DuplicateId) => "duplicate_record_id",
@@ -201,6 +206,9 @@ pub fn snapshot(source: &str, selection: &Selection) -> Result<Snapshot, Artifac
     let range = selected_range(source, selection)?;
     let html = &source[range];
     let byte_len = html.len();
+    if byte_len > MAX_ARTIFACT_BYTES {
+        return Err(ArtifactError::TooLarge);
+    }
     let section = artifact_state::Section::parse(html)?;
     let (content, state_revision, records) = match section {
         Some(section) => (
@@ -219,6 +227,17 @@ pub fn snapshot(source: &str, selection: &Selection) -> Result<Snapshot, Artifac
     })
 }
 
+/// Validates the selected artifact's size and host-managed state section.
+pub fn validate_source(source: &str, selection: &Selection) -> Result<usize, ArtifactError> {
+    let range = selected_range(source, selection)?;
+    let html = &source[range];
+    if html.len() > MAX_ARTIFACT_BYTES {
+        return Err(ArtifactError::TooLarge);
+    }
+    artifact_state::Section::parse(html)?;
+    Ok(html.len())
+}
+
 /// Plan one appended state record. The patch offsets address `source`.
 pub fn append_state(
     source: &str,
@@ -231,6 +250,7 @@ pub fn append_state(
     let mut patch = section.append(record)?;
     patch.start_byte += range.start;
     patch.end_byte += range.start;
+    validate_patch(source, selection, &patch)?;
     Ok(patch)
 }
 
@@ -248,7 +268,29 @@ pub fn replace_state(
     let mut patch = section.replace(expected, records)?;
     patch.start_byte += range.start;
     patch.end_byte += range.start;
+    validate_patch(source, selection, &patch)?;
     Ok(patch)
+}
+
+/// Ensures a planned state patch remains inside its selected artifact and
+/// does not grow the stored source past the artifact size cap.
+pub fn validate_patch(
+    source: &str,
+    selection: &Selection,
+    patch: &Patch,
+) -> Result<(), ArtifactError> {
+    let range = selected_range(source, selection)?;
+    if patch.start_byte < range.start
+        || patch.end_byte > range.end
+        || patch.start_byte > patch.end_byte
+    {
+        return Err(ArtifactError::InvalidHtml);
+    }
+    let result_len = range.len() - (patch.end_byte - patch.start_byte) + patch.replacement.len();
+    if result_len > MAX_ARTIFACT_BYTES {
+        return Err(ArtifactError::TooLarge);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

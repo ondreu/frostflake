@@ -1,6 +1,8 @@
 // Calls the built pkm-web module the way apps/web/src/core.ts does, with
 // no imports: a typed note from a profile, the plain default, an error
-// code, the type list, and the edit units (identical to native). Usage: node scripts/web_core_abi.mjs WASM_FILE
+// code, the type list, and the edit units (identical to native). The
+// Bases/daily/objects/conventions/tags/graph/conflicts/table-recalc
+// checks live in scripts/web_workflows_abi.mjs (lazy module). Usage: node scripts/web_core_abi.mjs WASM_FILE
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
@@ -9,7 +11,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_web.wasm");
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_blocks", "pkm_object_types", "pkm_config_path", "pkm_pinned_plan", "pkm_detect_conventions", "pkm_graph", "pkm_similar_pairs", "pkm_plan_block", "pkm_tasks", "pkm_tasks_query", "pkm_merge_notes", "pkm_tag_notes", "pkm_tag_rename_plan"]) {
+for (const name of ["pkm_blocks", "pkm_config_path", "pkm_pinned_plan", "pkm_plan_block", "pkm_tasks", "pkm_tasks_query", "pkm_merge_notes"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -129,7 +131,10 @@ assert.deepEqual(callRaw("pkm_frontmatter_edit", propNote, JSON.stringify({ set:
 // Sheets: the grid and a cell edit planned as one patch, quoted as needed.
 // Formula evaluation and XLSX export live in pkm_sheets.wasm, loaded on
 // first use (scripts/web_sheets_abi.mjs checks that module).
+// Attachment planning lives in pkm_attachments.wasm, loaded on first use
+// (scripts/web_attachments_abi.mjs checks that module).
 // Base view edits live in pkm_sheets.wasm, loaded on first use.
+// Table formula recalculation lives in pkm_workflows.wasm, loaded on first use.
 // Markdown tables: a cell edit inside the table unit, pipes escaped.
 const md = "| a | b |\n|---|---|\n| x |  |\n";
 const [tableCode, tablePlan] = callRaw("pkm_table_cell_edit", md,
@@ -137,20 +142,6 @@ const [tableCode, tablePlan] = callRaw("pkm_table_cell_edit", md,
 assert.deepEqual([tableCode, tablePlan], [0, { start_byte: 25, end_byte: 27, replacement: " c\\|d " }]);
 assert.deepEqual(callRaw("pkm_table_cell_edit", md, JSON.stringify({ start: 0, end: md.length, row: 5, column: 0, value: "x" })),
   [0, { error: "That cell is outside the table." }]);
-// Table formulas: the golden fixture gives the native patches byte for byte.
-const recalcGolden = JSON.parse(readFileSync(new URL("../crates/pkm-core/tests/fixtures/table_recalc.json", import.meta.url), "utf8"));
-const recalcNote = readFileSync(new URL("../crates/pkm-core/tests/fixtures/table_recalc.md", import.meta.url), "utf8");
-const recalcRequest = JSON.stringify({ start: recalcGolden.start, end: recalcGolden.end });
-assert.deepEqual(callText("pkm_table_recalculate", recalcNote, recalcRequest), [0, recalcGolden.result],
-  "WASM table recalculation differs from the native golden JSON");
-// An inline LF table: one stale formula cell, one patch on its value only.
-const inlineTable = "| A | B |\n|---|---|\n| 2 | 0 %% =A2*2 %% |\n";
-assert.deepEqual(callRaw("pkm_table_recalculate", inlineTable, JSON.stringify({ start: 0, end: inlineTable.length })),
-  [0, { patches: [{ start_byte: 26, end_byte: 27, replacement: "4" }] }]);
-const [recalcErrorCode, recalcError] = callRaw("pkm_table_recalculate", "just text\n", JSON.stringify({ start: 0, end: 10 }));
-assert.equal(recalcErrorCode, 0);
-assert.equal(typeof recalcError.error, "string");
-assert.deepEqual(callRaw("pkm_table_recalculate", recalcNote, "{}"), [5, { code: "invalid_request" }]);
 // Canvas card edits: only the changed values, errors by code.
 const board = '{"nodes":[{"id":"a","type":"text","text":"t","x":0,"y":5,"width":9,"height":9}]}';
 assert.deepEqual(callRaw("pkm_canvas_edit", board, JSON.stringify({ id: "a", x: 40, y: -2 })),
@@ -189,124 +180,6 @@ assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["A/Spills.
 assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["Data/Parts.csv"], source: "x.md", target: "Data/Parts.csv#^b1" })),
   [0, { path: "Data/Parts.csv", block: "b1" }]);
 assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: [], source: "x.md", target: "Nope" })), [0, null]);
-// Conflict copies by name (server sync and mesh), never in hidden folders.
-assert.deepEqual(callRaw("pkm_conflicts", JSON.stringify([
-  "Daily/Plan.md", "Daily/Plan (conflict, X13 2026-12-06 14.03).md", "Gone (conflict 3f9edc47).md",
-  "Meeting (conflict resolution).md", ".trash/Plan (conflict, X13 2026-12-06 14.03).md",
-  "Conflicts/Resolved/Plan (conflict 3f9edc47).md",
-])), [0, [
-  { copy: "Daily/Plan (conflict, X13 2026-12-06 14.03).md", note: "Daily/Plan.md", note_exists: true },
-  { copy: "Gone (conflict 3f9edc47).md", note: "Gone.md", note_exists: false },
-]]);
-assert.equal(callRaw("pkm_conflicts", "{}")[0], 5);
-// A note and its copy line by line; line endings and the BOM are not differences.
-assert.deepEqual(callRaw("pkm_compare", "﻿# Plan\r\nCheck the pump.\r\n", "# Plan\nCheck the valve.\n"), [0, { lines: [
-  { side: "same", text: "# Plan" }, { side: "note", text: "Check the pump." }, { side: "copy", text: "Check the valve." },
-] }]);
-const pump = "# Pump\n\nCheck the seal.\nOrder filters.\nCall Ana.\n";
-const pumpCopy = "# Pump\n\nCheck the seal and valve.\nOrder filters.\nCall Ana.\n";
-const garden = "# Garden\n\nWater the beans.\nCut the hedge.\nBuy seeds.\n";
-assert.ok(callRaw("pkm_compare", garden, pumpCopy)[1].unrelated);
-assert.deepEqual(callRaw("pkm_kinship", garden, pumpCopy), [0, { kinship: "unrelated" }]);
-assert.deepEqual(callRaw("pkm_kinship", pump, pumpCopy), [0, { kinship: "related" }]);
-assert.deepEqual(callRaw("pkm_kinship", "a", "b"), [0, { kinship: "unknown" }]);
-// An orphan copy's note found under its new name, by the shared rule.
-const movedHeader = (candidates) => JSON.stringify({ copy: "Pump (conflict 3f9edc47).md", copy_len: new TextEncoder().encode(pumpCopy).length,
-  candidates: candidates.map(([path, text]) => [path, new TextEncoder().encode(text).length]) });
-const movedCase = [["Garden.md", garden], ["Work/Pump service.md", pump], ["Conflicts/Resolved/Pump.md", pump]];
-assert.deepEqual(callRaw("pkm_moved_note", movedHeader(movedCase), pumpCopy + movedCase.map(([, text]) => text).join("")),
-  [0, { moved_to: "Work/Pump service.md" }]);
-assert.deepEqual(callRaw("pkm_moved_note", movedHeader([["Garden.md", garden]]), pumpCopy + garden), [0, { moved_to: null }]);
-assert.equal(callRaw("pkm_moved_note", movedHeader([["Garden.md", garden]]), pumpCopy)[0], 5);
-// The note graph: a resolved link, a ghost, and the JSON shape native tests check.
-assert.deepEqual(callRaw("pkm_graph", JSON.stringify({ notes: [{ path: "A.md", text: "[[B]] [[C]]" }, { path: "C.md", text: "" }] })),
-  [0, {
-    nodes: [
-      { id: "A.md", name: "A", ghost: false, tags: [], degree: 2 },
-      { id: "C.md", name: "C", ghost: false, tags: [], degree: 1 },
-      { id: "B", name: "B", ghost: true, tags: [], degree: 1 },
-    ],
-    edges: [
-      { source: 0, target: 2, context: { context: "[[B]] [[C]]", highlight: { utf16_start: 0, utf16_end: 5, byte_start: 0, byte_end: 5 }, block_start_byte: 0, block_end_byte: 11 } },
-      { source: 0, target: 1, context: { context: "[[B]] [[C]]", highlight: { utf16_start: 6, utf16_end: 11, byte_start: 6, byte_end: 11 }, block_start_byte: 0, block_end_byte: 11 } },
-    ],
-    total: 3,
-  }]);
-assert.equal(callRaw("pkm_graph", "{}")[0], 5);
-// The same context fields over Czech diacritics and an emoji: UTF-16 and
-// byte highlights differ, and both cut the link out of the context.
-const [graphStatus, graph] = callRaw("pkm_graph", JSON.stringify({
-  notes: [
-    { path: "A.md", text: "Příliš [[Cíl]] 👩 text." },
-    { path: "Cíl.md", text: "" },
-  ],
-}));
-assert.equal(graphStatus, 0, JSON.stringify(graph));
-const [edge] = graph.edges;
-assert.equal(edge.context.context, "Příliš [[Cíl]] 👩 text.");
-assert.equal(edge.context.highlight.utf16_start, 7);
-assert.equal(edge.context.highlight.utf16_end, 14);
-assert.equal(edge.context.highlight.byte_start, 10);
-assert.equal(edge.context.highlight.byte_end, 18);
-assert.equal(edge.context.context.slice(edge.context.highlight.utf16_start, edge.context.highlight.utf16_end), "[[Cíl]]");
-assert.equal(new TextEncoder().encode(edge.context.context).subarray(edge.context.highlight.byte_start, edge.context.highlight.byte_end).length,
-  new TextEncoder().encode("[[Cíl]]").length);
-// Similar-note pairs: identical notes score 1.0, an unrelated note pairs
-// with nothing, and an empty vault answers []. No imports (checked above).
-const simNotes = [
-  { path: "Dup A.md", text: "# duphead\n\nb00 b01 b02 b03 b04 b05 b06 b07 b08 b09\n" },
-  { path: "Dup B.md", text: "# duphead\n\nb00 b01 b02 b03 b04 b05 b06 b07 b08 b09\n" },
-  { path: "Other.md", text: "# otherhead\n\nu00 u01 u02 u03 u04 u05 u06 u07 u08 u09\n" },
-];
-assert.deepEqual(callRaw("pkm_similar_pairs", JSON.stringify({ notes: simNotes })),
-  [0, [{ a: "Dup A.md", b: "Dup B.md", score: 1 }]]);
-assert.deepEqual(callRaw("pkm_similar_pairs", JSON.stringify({ notes: [] })), [0, []]);
-assert.equal(callRaw("pkm_similar_pairs", "{}")[0], 5);
-// The tag tree: the same JSON as the native build for the golden notes, with and without a prefix.
-const tagGolden = JSON.parse(readFileSync(new URL("./fixtures/tag_tree_golden.json", import.meta.url), "utf8"));
-assert.deepEqual(callRaw("pkm_tag_tree", JSON.stringify({ notes: tagGolden.notes })), [0, tagGolden.expected]);
-assert.deepEqual(callRaw("pkm_tag_tree", JSON.stringify({ notes: tagGolden.notes, prefix: "project" })),
-  [0, tagGolden.expected_project]);
-assert.equal(callRaw("pkm_tag_tree", "{}")[0], 5);
-// A tag list uses the same descendant rule as the tree counts.
-const [taggedCode, tagged] = callRaw("pkm_tag_notes", JSON.stringify({
-  notes: [
-    { path: "A.md", source: "---\ntags: [research/source]\n---\n" },
-    { path: "B.md", source: "research is a word but not a tag\n" },
-  ], tag: "research",
-}));
-assert.equal(taggedCode, 0, JSON.stringify(tagged));
-assert.deepEqual(tagged.paths, ["A.md"]);
-assert.equal(callRaw("pkm_tag_notes", "{}")[0], 5);
-// A rename plan is byte-exact and carries the plan hash for a safe resend.
-const [renameCode, renamePlan] = callRaw("pkm_tag_rename_plan", JSON.stringify({
-  notes: [{ path: "A.md", source: "---\ntags: [project/alpha]\n---\n#project/design\n", revision: "r1" }],
-  from: "project", to: "work",
-}));
-assert.equal(renameCode, 0, JSON.stringify(renamePlan));
-assert.equal(renamePlan.updates.length, 2, JSON.stringify(renamePlan));
-assert.match(renamePlan.plan, /^[0-9a-f]{32}$/);
-assert.equal(callRaw("pkm_tag_rename_plan", "{}")[0], 5);
-// Bases: the golden requests give the same JSON as the native build.
-const baseRequests = JSON.parse(readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases_requests.json", import.meta.url), "utf8"));
-const baseResults = baseRequests.map((request) => {
-  const [baseCode, result] = callRaw("pkm_query_base", JSON.stringify(request));
-  assert.equal(baseCode, 0, JSON.stringify(result));
-  return JSON.stringify(result);
-});
-assert.equal(`${baseResults.join("\n")}\n`,
-  readFileSync(new URL("../crates/pkm-retrieval/tests/golden/bases.json", import.meta.url), "utf8"),
-  "WASM base results differ from the native golden JSON");
-assert.deepEqual(callRaw("pkm_query_base", JSON.stringify({ base: "filters: [\n", now_ms: 0, notes: [] }))[0], 5);
-// A saved base's path gives `this` its file: this.file.folder is "Views".
-const [thisCode, thisResult] = callRaw("pkm_query_base", JSON.stringify({
-  base: "formulas:\n  folder: 'this.file.folder'\nviews:\n  - type: table\n    name: T\n    order: [formula.folder]\n",
-  path: "Views/Projects.base",
-  now_ms: 0,
-  notes: [{ path: "Views/Kanban.md", size: 0, mtime_ms: null, text: "" }],
-}));
-assert.equal(thisCode, 0, JSON.stringify(thisResult));
-assert.equal(thisResult.groups[0].rows[0].cells[0], "Views");
 // The presets a new vault starts from, as the desktop offers them.
 wasm.pkm_profile_presets();
 const presets = JSON.parse(new TextDecoder().decode(
@@ -363,67 +236,8 @@ assert.ok(Array.isArray(blockPlan.steps) && blockPlan.steps.length > 0, JSON.str
 assert.deepEqual(callRaw("pkm_plan_block", blockSource, "{}")[1], { error: "invalid_request" });
 
 console.log("Web core transactions passed: the shared fixture's steps plan its patches, which apply to its expected bytes and SHA-256; a stale revision conflicts and overlapping patches are refused.");
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, table cell edits, table formula recalculation as native, the note graph, similar-note pairs, the tag tree as native (with a prefix too), the vault presets; no imports");
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, table cell edits, the vault presets; no imports");
 
-
-// Daily notes: the same path, template, and carry-over as the native core.
-let [dailyPathStatus, dailyPath] = call("pkm_daily_path", {
-  date: "2026-12-09",
-  settings: { folder: "Daily", format: "YYYY-MM-DD", carryOver: false },
-});
-assert.equal(dailyPathStatus, 0, JSON.stringify(dailyPath));
-assert.equal(dailyPath.path, "Daily/2026-12-09.md");
-
-const [dailyPlanStatus, dailyPlan] = call("pkm_daily_plan", {
-  date: "2026-12-09",
-  time: "08:15",
-  settings: { folder: "Daily", format: "YYYY-MM-DD", carryOver: true },
-  template: "# {{title}}\n\n{{time}}\n",
-  earlier: [{
-    path: "Daily/2026-12-08.md",
-    source: "\uFEFF---\r\ntags: [daily]\r\n---\r\n\r\n- [ ] Pump check\r\n- [x] Done\r\n- [/] Working\r\n",
-  }],
-});
-assert.equal(dailyPlanStatus, 0, JSON.stringify(dailyPlan));
-assert.equal(dailyPlan.path, "Daily/2026-12-09.md");
-assert.equal(dailyPlan.source, "# 2026-12-09\n\n08:15\n\n## Carried over\n\n- [ ] Pump check\n- [/] Working\n");
-assert.equal(dailyPlan.carried, 2);
-
-const [dailyDatesStatus, dailyDates] = call("pkm_daily_dates", {
-  settings: { folder: "Daily", format: "YYYY-MM-DD" },
-  paths: ["Daily/2026-12-09.md", "Daily/notes.md", "Daily/2026-12-07.md", "Other/2026-12-08.md"],
-});
-assert.equal(dailyDatesStatus, 0);
-assert.deepEqual(dailyDates.notes, [
-  { date: "2026-12-09", path: "Daily/2026-12-09.md" },
-  { date: "2026-12-07", path: "Daily/2026-12-07.md" },
-]);
-
-const [dailyBadStatus, dailyBad] = call("pkm_daily_path", { date: "2026-02-30", settings: {} });
-assert.equal(dailyBadStatus, 9);
-assert.equal(dailyBad.code, "invalid_date");
-
-console.log("Web core daily notes passed: path formatting, template and carry-over from a BOM/CRLF note, daily dates, and a typed invalid_date.");
-
-// Convention detection: the same shared rules over files the browser read.
-const [conventionsStatus, conventions] = call("pkm_detect_conventions", {
-  files: [
-    [".obsidian/daily-notes.json", '{"folder":"Diary","format":"YYYY-MM-DD"}'],
-    ["Diary/2026-03-07.md", "- [ ] water the plants 📅 2026-03-08\n"],
-  ],
-});
-assert.equal(conventionsStatus, 0, JSON.stringify(conventions));
-assert.equal(conventions.daily.folder, "Diary");
-assert.equal(conventions.daily.date_format, "YYYY-MM-DD");
-assert.equal(conventions.daily.confidence, "configured");
-assert.equal(conventions.tasks.tasks_plugin, 1);
-assert.deepEqual(conventions.object_candidates, []);
-
-const [badConventionsStatus, badConventions] = call("pkm_detect_conventions", { files: "not a list" });
-assert.equal(badConventionsStatus, 5);
-assert.equal(badConventions.code, "invalid_request");
-
-console.log("Web core conventions passed: configured daily notes, task counts and a typed invalid_request over host-read files.");
 
 // Pinned notes: the same planner as native — pin at a position, duplicates
 // refused, unknown fields kept, byte-stable formatting, and a typed error.

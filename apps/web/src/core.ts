@@ -1,4 +1,5 @@
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "../../../packages/ui/src/artifact-types.ts";
+import type { HearthLayout } from "../../../packages/ui/src/hearth-types.ts";
 // Loads the pkm-web WebAssembly module and wraps its linear-memory ABI.
 
 type Exports = {
@@ -40,7 +41,6 @@ type Exports = {
   pkm_comment_add(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_comment_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_comment_remove(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_query_base(ptr: number, len: number): number;
   pkm_search(ptr: number, len: number): number;
   pkm_index_clear(): number;
   pkm_index_upsert(ptr: number, len: number): number;
@@ -49,7 +49,6 @@ type Exports = {
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_table_recalculate(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_canvas_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_canvas_changes(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_drawing_read(pathPtr: number, pathLen: number, sourcePtr: number, sourceLen: number): number;
@@ -58,25 +57,9 @@ type Exports = {
   pkm_resolve_link(ptr: number, len: number): number;
   pkm_plan_move_links(ptr: number, len: number): number;
   pkm_plan_broken_links(ptr: number, len: number): number;
-  pkm_graph(ptr: number, len: number): number;
-  pkm_similar_pairs(ptr: number, len: number): number;
-  pkm_tag_tree(ptr: number, len: number): number;
-  pkm_tag_notes(ptr: number, len: number): number;
-  pkm_tag_rename_plan(ptr: number, len: number): number;
-  pkm_conflicts(ptr: number, len: number): number;
-  pkm_compare(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
-  pkm_kinship(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
-  pkm_moved_note(headerPtr: number, headerLen: number, bytesPtr: number, bytesLen: number): number;
   pkm_file_kind(pathPtr: number, pathLen: number, headPtr: number, headLen: number): number;
-  pkm_daily_path(ptr: number, len: number): number;
-  pkm_daily_plan(ptr: number, len: number): number;
-  pkm_daily_dates(ptr: number, len: number): number;
-  pkm_object_types(ptr: number, len: number): number;
-  pkm_create_object(ptr: number, len: number): number;
   pkm_pinned_plan(ptr: number, len: number): number;
   pkm_config_path(ptr: number, len: number): number;
-  pkm_detect_conventions(ptr: number, len: number): number;
-  pkm_seed_plan(ptr: number, len: number): number;
 };
 
 export type EditResult =
@@ -115,8 +98,8 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
-/** A note rendered from a vault template (T5): its path and source. */
-export type TemplateNote = { path: string; source: string };
+/** A note rendered from a vault template (T5): its path and source, and the `{{cursor}}` byte offset when written. */
+export type TemplateNote = { path: string; source: string; cursor_byte?: number };
 
 /** What `planNote` asks for: the title, folder, body, the template text, and the caller's local time. */
 export type TemplateNoteRequest = {
@@ -125,7 +108,27 @@ export type TemplateNoteRequest = {
   body?: string;
   template: string;
   now: NewNoteRequest["now"];
+  /** The `{{type}}` value (empty for a plain new note). */
+  kind?: string;
 };
+
+
+/** The insert plan: byte patches for the target and the final caret byte. */
+
+/** What `planTemplateInsert` asks for: the target and template texts and the caller's local date/time. */
+export type TemplateInsertRequest = {
+  target: string;
+  template: string;
+  title: string;
+  kind?: string;
+  date: string;
+  time: string;
+  at_byte: number;
+  replace_len?: number;
+};
+
+/** The insert plan: byte patches for the target and the final caret byte. */
+export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
 import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
@@ -151,6 +154,10 @@ export type Core = {
   artifactSnapshot(source: string, selection: ArtifactSelection): Omit<ArtifactSnapshot, "fileRevision">;
   planArtifactState(source: string, selection: ArtifactSelection, edit: ArtifactStateEdit): Patch;
   planArtifactDailyAppend(source: string, line: string): Patch;
+  validateHearthLayout(source: string): Promise<HearthLayout>;
+  serializeHearthLayout(layout: HearthLayout): Promise<string>;
+  hearthCardPath(id: string): Promise<string>;
+  defaultHearthLayout(): Promise<HearthLayout>;
   /** Applies every patch or none, against `expectedRevision`. */
   applyPatches(bytes: Uint8Array, expectedRevision: string, patches: Patch[]): EditResult;
   /**
@@ -166,6 +173,8 @@ export type Core = {
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
   /** Renders one vault template into a plain note; throws `{code, message}`. */
   planNote(request: TemplateNoteRequest): TemplateNote;
+  /** Plans inserting a template into a note (lazy module); throws `{code, message}`. */
+  planTemplateInsert(request: TemplateInsertRequest): Promise<TemplateInsertPlan>;
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
   /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
   presets(): { presets: PresetChoice[]; max: number };
@@ -234,13 +243,13 @@ export type Core = {
    * Evaluates a base (`.base` text, or null for the automatic base); `nowMs`
    * is the local wall-clock time. Throws `{message}` in words.
    */
-  queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[], path?: string): BaseResult;
+  queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[], path?: string): Promise<BaseResult>;
   /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a structural Markdown table edit in the unit at `start..end`; throws `{message}`. */
   planTableEdit(source: string, start: number, end: number, edit: TableEdit): Patch | null;
   /** The byte patches that recalculate the table unit at `start..end`; throws `{message}`. */
-  recalculateTable(source: string, start: number, end: number): Patch[];
+  recalculateTable(source: string, start: number, end: number): Promise<Patch[]>;
   planCanvasEdit(source: string, edit: CanvasCardEdit): Patch | null;
   /** One byte patch for a list of canvas changes, or null when nothing changes; throws `{message}`. */
   planCanvasChanges(source: string, changes: CanvasChange[]): Patch | null;
@@ -270,29 +279,38 @@ export type Core = {
    */
   planBrokenLinks(notes: { path: string; source: string }[], files: string[], deleted: string, canvases?: { path: string; source: string }[], allPaths?: string[]): BrokenLink[];
   /** The note graph over `notes`; throws `{message}`. */
-  graph(notes: { path: string; text: string }[], center: string | null, depth: number): GraphData;
+  graph(notes: { path: string; text: string }[], center: string | null, depth: number): Promise<GraphData>;
   /** The top similar-note pairs over `notes` (score at least 0.30, bounded); throws `{message}`. */
-  similarPairs(notes: { path: string; text: string }[], perNote?: number, maxPairs?: number): SimilarPair[];
-  tagTree(notes: { path: string; source: string }[]): import("../../../packages/ui/src/host").VaultTags;
+  similarPairs(notes: { path: string; text: string }[], perNote?: number, maxPairs?: number): Promise<SimilarPair[]>;
+  tagTree(notes: { path: string; source: string }[]): Promise<import("../../../packages/ui/src/host").VaultTags>;
   /** Paths of notes carrying a tag or one of its descendants, with the shared rules. */
-  tagNotes(notes: { path: string; source: string }[], tag: string): string[];
+  tagNotes(notes: { path: string; source: string }[], tag: string): Promise<string[]>;
   /** Plans a tag subtree rename over these notes with the shared core; writes nothing. Throws `{message}`. */
-  tagRenamePlan(notes: { path: string; source: string; revision: string }[], from: string, to: string): import("../../../packages/ui/src/tag-actions.ts").TagRenamePreview;
+  tagRenamePlan(notes: { path: string; source: string; revision: string }[], from: string, to: string): Promise<import("../../../packages/ui/src/tag-actions.ts").TagRenamePreview>;
   /** The conflict copies among `paths`, by the same naming rule as native devices. */
-  conflicts(paths: string[]): ConflictCopy[];
+  conflicts(paths: string[]): Promise<ConflictCopy[]>;
   /**
    * The lines of a note and its conflict copy, marked by version (null when
    * too long), and whether they share too little to be one note.
    */
-  compare(note: string, copy: string): { lines: ComparedLine[] | null; unrelated: boolean };
+  compare(note: string, copy: string): Promise<{ lines: ComparedLine[] | null; unrelated: boolean }>;
   /** Whether a note and its copy look like one note, by the shared rule. */
-  kinship(note: Uint8Array, copy: Uint8Array): "related" | "unrelated" | "unknown";
+  kinship(note: Uint8Array, copy: Uint8Array): Promise<"related" | "unrelated" | "unknown">;
   /** Among `candidates`, the note an orphan copy's note was probably renamed to. */
-  movedNote(copy: string, bytes: Uint8Array, candidates: [string, Uint8Array][]): string | null;
+  movedNote(copy: string, bytes: Uint8Array, candidates: [string, Uint8Array][]): Promise<string | null>;
   /** The kind of a vault file from its path and its first bytes (at most 512 are used). */
   fileKind(path: string, head: Uint8Array): FileKind;
+  /** Where one imported attachment goes and what the note inserts, planned by the shared core. Loads the attachments module on first use. Throws `{code, message}`. */
+  planAttachment(request: {
+    name: string; size: number; limit?: number; appJson?: string | null;
+    folder?: string; notePath?: string; taken: string[];
+  }): Promise<{ path: string; embed: string }>;
+  /** Where a whole imported folder lands: final paths and per-file skips, planned by the shared core. Loads the attachments module on first use. */
+  planFolderImport(taken: string[], sources: string[]): Promise<{
+    copied: string[]; skipped: [string, string][];
+  }>;
   /** The vault path of the daily note for `date` (YYYY-MM-DD); throws `{code, message}`. */
-  dailyPath(date: string, settings: DailySettings): string;
+  dailyPath(date: string, settings: DailySettings): Promise<string>;
   /**
    * The daily note to write: its path, source (template with `time`, then the
    * unfinished tasks of the latest earlier note when carry-over is on), and
@@ -301,15 +319,15 @@ export type Core = {
   dailyPlan(request: {
     date: string; time: string; settings: DailySettings;
     template: string | null; earlier: { path: string; source: string }[];
-  }): { path: string; source: string; carried: number };
+  }): Promise<{ path: string; source: string; carried: number }>;
   /** The daily notes among `paths`, in order; other files are skipped. Throws `{code, message}`. */
-  dailyDates(settings: DailySettings, paths: string[]): { date: string; path: string }[];
+  dailyDates(settings: DailySettings, paths: string[]): Promise<{ date: string; path: string }[]>;
   /**
    * The vault's object types from the `.frostflake/types.json` text (`null`
    * when the vault has none). Throws `{code, message}`: invalid_json,
    * unsupported_version, invalid_type.
    */
-  objectTypes(typesJson: string | null): ObjectTypes;
+  objectTypes(typesJson: string | null): Promise<ObjectTypes>;
   /**
    * The object to write: its path and source, and the type's base path and
    * source, planned from the types text, the template note's source, and the
@@ -320,7 +338,7 @@ export type Core = {
   createObject(request: {
     types: string; type: string; title: string; properties?: Record<string, string>;
     template: string; now: NewNoteRequest["now"];
-  }): { path: string; source: string; base: { path: string; source: string } };
+  }): Promise<{ path: string; source: string; base: { path: string; source: string } }>;
   /** Refuses a host config path outside `.frostflake/`; throws `{code, message}`. */
   configPath(path: string): void;
   /**
@@ -336,13 +354,15 @@ export type Core = {
    * Applies the shared convention rules to files the host read itself.
    * Read-only: no storage access and no writes. Throws `{code, message}`.
    */
-  detectConventions(request: DetectionRequest): Conventions;
+  detectConventions(request: DetectionRequest): Promise<Conventions>;
   /**
    * The files a new vault starts with for `today` (YYYY-MM-DD): the same
-   * plan the native core writes. The host writes each file through its
-   * store; nothing is written here. Throws `{code, message}`.
+   * plan the native core writes (object seed from the main module, Hearth
+   * starter files from the lazily loaded Hearth module). The host writes
+   * each file through its store; nothing is written here. Throws
+   * `{code, message}`.
    */
-  seedPlan(today: string): { path: string; source: string }[];
+  seedPlan(today: string): Promise<{ path: string; source: string }[]>;
 };
 
 /** The local wall-clock fields of a date, for `NewNoteRequest.now`. */
@@ -516,6 +536,245 @@ export function loadTasks(url = `${import.meta.env.BASE_URL}pkm_tasks.wasm`): Pr
   }));
 }
 
+/** The lazily loaded template-insert module: the planner kept out of the size-capped main module. */
+type TemplateExports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_plan_template_insert(ptr: number, len: number): number;
+};
+
+let templateModule: Promise<TemplateExports> | null = null;
+
+/**
+ * Loads `pkm_template.wasm` on first insert (see `loadSheets`). The result
+ * is text JSON, like the main module.
+ */
+export function loadTemplateInsert(url = `${import.meta.env.BASE_URL}pkm_template.wasm`): Promise<{
+  plan(request: TemplateInsertRequest): TemplateInsertPlan;
+}> {
+  templateModule ??= (async () => {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+    return instance.exports as unknown as TemplateExports;
+  })();
+  return templateModule.then((twasm) => ({
+    plan(request) {
+      const input = new TextEncoder().encode(JSON.stringify({
+        target: request.target, template: request.template, title: request.title,
+        kind: request.kind ?? "", date: request.date, time: request.time,
+        at_byte: request.at_byte, replace_len: request.replace_len ?? 0,
+      }));
+      const ptr = twasm.pkm_alloc(input.length);
+      new Uint8Array(twasm.memory.buffer, ptr, input.length).set(input);
+      let status: number;
+      try {
+        status = twasm.pkm_plan_template_insert(ptr, input.length);
+      } finally {
+        twasm.pkm_free(ptr, input.length);
+      }
+      const output = JSON.parse(new TextDecoder().decode(
+        new Uint8Array(twasm.memory.buffer, twasm.pkm_result_ptr(), twasm.pkm_result_len()).slice(),
+      )) as TemplateInsertPlan | NoteTypeError;
+      if (status !== 0) throw output as NoteTypeError;
+      return output as TemplateInsertPlan;
+    },
+  }));
+}
+
+/** The lazily loaded workflows module: Bases, daily notes, object types,
+ * conventions, the seed plan, tags, the graph, similar pairs, conflicts,
+ * and table formula recalculation (see `loadWorkflows`). */
+export type WorkflowsLoadError = { code: "workflows_unavailable"; message: string };
+
+type WorkflowsExports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_query_base(ptr: number, len: number): number;
+  pkm_table_recalculate(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_graph(ptr: number, len: number): number;
+  pkm_similar_pairs(ptr: number, len: number): number;
+  pkm_tag_tree(ptr: number, len: number): number;
+  pkm_tag_notes(ptr: number, len: number): number;
+  pkm_tag_rename_plan(ptr: number, len: number): number;
+  pkm_conflicts(ptr: number, len: number): number;
+  pkm_compare(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
+  pkm_kinship(notePtr: number, noteLen: number, copyPtr: number, copyLen: number): number;
+  pkm_moved_note(headerPtr: number, headerLen: number, bytesPtr: number, bytesLen: number): number;
+  pkm_daily_path(ptr: number, len: number): number;
+  pkm_daily_plan(ptr: number, len: number): number;
+  pkm_daily_dates(ptr: number, len: number): number;
+  pkm_object_types(ptr: number, len: number): number;
+  pkm_create_object(ptr: number, len: number): number;
+  pkm_detect_conventions(ptr: number, len: number): number;
+  pkm_seed_plan(ptr: number, len: number): number;
+};
+
+let workflowsModule: Promise<WorkflowsExports> | null = null;
+
+/**
+ * Loads `pkm_workflows.wasm` on first use, keeping the workflow cores out
+ * of the size-capped main module. A load or instantiation failure rejects
+ * with a typed `{code: "workflows_unavailable", message}` so callers show
+ * an error instead of a blank UI; a later call retries the load.
+ */
+export function loadWorkflows(url = `${import.meta.env.BASE_URL}pkm_workflows.wasm`): Promise<{
+  call(name: keyof WorkflowsExports & string, inputs: Uint8Array[]): [number, string];
+}> {
+  workflowsModule ??= (async () => {
+    try {
+      const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+      return instance.exports as unknown as WorkflowsExports;
+    } catch (error) {
+      workflowsModule = null;
+      throw {
+        code: "workflows_unavailable",
+        message: `The workflows module could not be loaded: ${error instanceof Error ? error.message : String(error)}`,
+      } satisfies WorkflowsLoadError;
+    }
+  })();
+  return workflowsModule.then((wwasm) => ({
+    call(name, inputs) {
+      const allocations = inputs.map((bytes) => {
+        const ptr = wwasm.pkm_alloc(bytes.length);
+        new Uint8Array(wwasm.memory.buffer, ptr, bytes.length).set(bytes);
+        return [ptr, bytes.length] as const;
+      });
+      let status: number;
+      const args = allocations.flat();
+      try {
+        const fn = wwasm[name] as (...a: number[]) => number;
+        status = fn(...args);
+      } finally {
+        for (const [ptr, len] of allocations) wwasm.pkm_free(ptr, len);
+      }
+      const output = new TextDecoder().decode(
+        new Uint8Array(wwasm.memory.buffer, wwasm.pkm_result_ptr(), wwasm.pkm_result_len()).slice(),
+      );
+      return [status, output];
+    },
+  }));
+}
+
+/** The lazily loaded Hearth module: layout validation, serialization,
+ * card paths, the default layout and the Hearth seed files. */
+type HearthExports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_hearth_layout_validate(ptr: number, len: number): number;
+  pkm_hearth_layout_serialize(ptr: number, len: number): number;
+  pkm_hearth_card_path(ptr: number, len: number): number;
+  pkm_hearth_default_layout(): number;
+  pkm_hearth_seed_files(ptr: number, len: number): number;
+};
+
+let hearthModule: Promise<HearthExports> | null = null;
+
+/**
+ * Loads `pkm_hearth.wasm` on first use, keeping the Hearth core (layout
+ * validation and the starter card sources) out of the size-capped main
+ * module. The ABI matches `loadSheets`: the result stays bytes.
+ */
+export function loadHearth(url = `${import.meta.env.BASE_URL}pkm_hearth.wasm`): Promise<{
+  call(name: "pkm_hearth_layout_validate" | "pkm_hearth_layout_serialize" | "pkm_hearth_card_path" | "pkm_hearth_seed_files", inputs: Uint8Array[]): [number, Uint8Array];
+  defaultLayout(): [number, Uint8Array];
+}> {
+  hearthModule ??= (async () => {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+    return instance.exports as unknown as HearthExports;
+  })();
+  return hearthModule.then((hwasm) => ({
+    call(name, inputs) {
+      const allocations = inputs.map((bytes) => {
+        const ptr = hwasm.pkm_alloc(bytes.length);
+        new Uint8Array(hwasm.memory.buffer, ptr, bytes.length).set(bytes);
+        return [ptr, bytes.length] as const;
+      });
+      let status: number;
+      const args = allocations.flat();
+      try {
+        status = name === "pkm_hearth_layout_validate"
+          ? hwasm.pkm_hearth_layout_validate(args[0], args[1])
+          : name === "pkm_hearth_layout_serialize"
+            ? hwasm.pkm_hearth_layout_serialize(args[0], args[1])
+            : name === "pkm_hearth_card_path"
+              ? hwasm.pkm_hearth_card_path(args[0], args[1])
+              : hwasm.pkm_hearth_seed_files(args[0], args[1]);
+      } finally {
+        for (const [ptr, len] of allocations) hwasm.pkm_free(ptr, len);
+      }
+      const output = new Uint8Array(
+        hwasm.memory.buffer, hwasm.pkm_result_ptr(), hwasm.pkm_result_len(),
+      ).slice();
+      return [status, output];
+    },
+    defaultLayout() {
+      const status = hwasm.pkm_hearth_default_layout();
+      const output = new Uint8Array(
+        hwasm.memory.buffer, hwasm.pkm_result_ptr(), hwasm.pkm_result_len(),
+      ).slice();
+      return [status, output];
+    },
+  }));
+}
+
+/** The lazily loaded attachments module: the two import planners only. */
+type AttachmentsExports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_plan_attachment(ptr: number, len: number): number;
+  pkm_plan_folder_import(ptr: number, len: number): number;
+};
+
+let attachmentsModule: Promise<AttachmentsExports> | null = null;
+
+/**
+ * Loads `pkm_attachments.wasm` on first use, keeping the attachment
+ * planners (and the folder rules they alone pull into the main module)
+ * out of the size-capped `pkm_web.wasm`. The plain byte result matches
+ * `loadSheets`; both planners speak JSON in and out.
+ */
+export function loadAttachments(url = `${import.meta.env.BASE_URL}pkm_attachments.wasm`): Promise<{
+  call(name: "pkm_plan_attachment" | "pkm_plan_folder_import", inputs: Uint8Array[]): [number, Uint8Array];
+}> {
+  attachmentsModule ??= (async () => {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+    return instance.exports as unknown as AttachmentsExports;
+  })();
+  return attachmentsModule.then((awasm) => ({
+    call(name, inputs) {
+      const allocations = inputs.map((bytes) => {
+        const ptr = awasm.pkm_alloc(bytes.length);
+        new Uint8Array(awasm.memory.buffer, ptr, bytes.length).set(bytes);
+        return [ptr, bytes.length] as const;
+      });
+      let status: number;
+      const args = allocations.flat();
+      try {
+        status = name === "pkm_plan_attachment"
+          ? awasm.pkm_plan_attachment(args[0], args[1])
+          : awasm.pkm_plan_folder_import(args[0], args[1]);
+      } finally {
+        for (const [ptr, len] of allocations) awasm.pkm_free(ptr, len);
+      }
+      const output = new Uint8Array(
+        awasm.memory.buffer, awasm.pkm_result_ptr(), awasm.pkm_result_len(),
+      ).slice();
+      return [status, output];
+    },
+  }));
+}
+
 export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`): Promise<Core> {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
   const wasm = instance.exports as unknown as Exports;
@@ -591,6 +850,39 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       artifactResult(wasm.pkm_artifact_state_patch, source, JSON.stringify({ selection, edit })),
     planArtifactDailyAppend: (source, line) =>
       artifactResult(wasm.pkm_daily_append_line, source, JSON.stringify({ line })),
+    async validateHearthLayout(source) {
+      const hearth = await loadHearth();
+      const [status, bytes] = hearth.call("pkm_hearth_layout_validate", [new TextEncoder().encode(source)]);
+      const output = JSON.parse(ascii.decode(bytes)) as HearthLayout | { code: string; message?: string };
+      if (status !== 0) throw { code: (output as { code?: string }).code ?? "invalid_hearth_layout", message: (output as { message?: string }).message ?? "The Hearth layout is invalid." };
+      return output as HearthLayout;
+    },
+    async serializeHearthLayout(layout) {
+      const hearth = await loadHearth();
+      const [status, bytes] = hearth.call("pkm_hearth_layout_serialize", [new TextEncoder().encode(JSON.stringify(layout))]);
+      const output = ascii.decode(bytes);
+      if (status !== 0) {
+        const error = JSON.parse(output) as { code?: string; message?: string };
+        throw { code: error.code ?? "invalid_hearth_layout", message: error.message ?? "The Hearth layout is invalid." };
+      }
+      return output;
+    },
+    async hearthCardPath(id) {
+      const hearth = await loadHearth();
+      const [status, bytes] = hearth.call("pkm_hearth_card_path", [new TextEncoder().encode(id)]);
+      const output = ascii.decode(bytes);
+      if (status !== 0) {
+        const error = JSON.parse(output) as { code?: string };
+        throw { code: error.code ?? "unsafe_card_id" };
+      }
+      return output;
+    },
+    async defaultHearthLayout() {
+      const hearth = await loadHearth();
+      const [status, bytes] = hearth.defaultLayout();
+      if (status !== 0) throw { code: "invalid_hearth_layout" };
+      return JSON.parse(ascii.decode(bytes)) as HearthLayout;
+    },
     revision(bytes) {
       const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_revision(ptr, len));
       if (status !== 0) throw new Error("The note is not valid UTF-8.");
@@ -633,12 +925,15 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
     planNote(request) {
       const input = new TextEncoder().encode(JSON.stringify({
         title: request.title, folder: request.folder ?? null, body: request.body ?? "",
-        template: request.template, now: request.now,
+        template: request.template, now: request.now, kind: request.kind ?? "",
       }));
       const status = withInputs([input], ([ptr, len]) => wasm.pkm_plan_note(ptr, len));
       const output = JSON.parse(new TextDecoder().decode(result())) as TemplateNote | NoteTypeError;
       if (status !== 0) throw output as NoteTypeError;
       return output as TemplateNote;
+    },
+    async planTemplateInsert(request) {
+      return (await loadTemplateInsert()).plan(request);
     },
     newNote(request) {
       const input = new TextEncoder().encode(JSON.stringify(request));
@@ -862,49 +1157,55 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const request = new TextEncoder().encode(JSON.stringify(body));
       return toPage(withInputs([request], ([ptr, len]) => wasm.pkm_index_search(ptr, len)));
     },
-    queryBase(base, view, nowMs, notes, path) {
+    async queryBase(base, view, nowMs, notes, path) {
       // `path` is the saved base's vault path, which `this` refers to; the
       // automatic view has none and sends none.
       const body = path === undefined ? { base, view, now_ms: nowMs, notes } : { base, path, view, now_ms: nowMs, notes };
       const request = new TextEncoder().encode(JSON.stringify(body));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_query_base(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_query_base", [request]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The base could not be evaluated." };
       return output as BaseResult;
     },
-    graph(notes, center, depth) {
+    async graph(notes, center, depth) {
       const request = new TextEncoder().encode(JSON.stringify({ notes, center, depth }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_graph(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_graph", [request]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The graph could not be built." };
       return output as GraphData;
     },
-    similarPairs(notes, perNote, maxPairs) {
+    async similarPairs(notes, perNote, maxPairs) {
       const options = perNote === undefined && maxPairs === undefined ? {} : { per_note: perNote, max_pairs: maxPairs };
       const request = new TextEncoder().encode(JSON.stringify({ notes, options }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_similar_pairs(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_similar_pairs", [request]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The similar pairs could not be built." };
       return output as SimilarPair[];
     },
-    tagTree(notes) {
+    async tagTree(notes) {
       const request = new TextEncoder().encode(JSON.stringify({ notes }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_tag_tree(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_tag_tree", [request]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The tag tree could not be loaded." };
       return output;
     },
-    tagNotes(notes, tag) {
+    async tagNotes(notes, tag) {
       const request = new TextEncoder().encode(JSON.stringify({ notes, tag }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_tag_notes(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_tag_notes", [request]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The tagged notes could not be listed." };
       return output.paths;
     },
-    tagRenamePlan(notes, from, to) {
+    async tagRenamePlan(notes, from, to) {
       const request = new TextEncoder().encode(JSON.stringify({ notes, from, to }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_tag_rename_plan(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_tag_rename_plan", [request]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The tag rename could not be planned." };
       return output;
     },
@@ -924,11 +1225,12 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0 || output?.error) throw { message: output?.error ?? "The table could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
-    recalculateTable(source, start, end) {
+    async recalculateTable(source, start, end) {
       const request = JSON.stringify({ start, end });
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
-      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_table_recalculate(sp, sl, rp, rl));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_table_recalculate", inputs);
+      const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? output?.error ?? "The table could not be recalculated." };
       if (output?.error) throw { message: output.error };
       return (output?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
@@ -956,25 +1258,28 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw { message: "The broken links could not be planned." };
       return output as BrokenLink[];
     },
-    conflicts(paths) {
+    async conflicts(paths) {
       const request = new TextEncoder().encode(JSON.stringify(paths));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_conflicts(ptr, len));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_conflicts", [request]);
       if (status !== 0) throw { message: "The conflict copies could not be listed." };
-      return JSON.parse(new TextDecoder().decode(result())) as ConflictCopy[];
+      return JSON.parse(text) as ConflictCopy[];
     },
-    compare(note, copy) {
+    async compare(note, copy) {
       const inputs = [new TextEncoder().encode(note), new TextEncoder().encode(copy)];
-      const status = withInputs(inputs, ([np, nl, cp, cl]) => wasm.pkm_compare(np, nl, cp, cl));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_compare", inputs);
       if (status !== 0) throw { message: "The versions could not be compared." };
-      const output = JSON.parse(new TextDecoder().decode(result())) as { lines?: ComparedLine[]; unrelated?: boolean };
+      const output = JSON.parse(text) as { lines?: ComparedLine[]; unrelated?: boolean };
       return { lines: output.lines ?? null, unrelated: output.unrelated === true };
     },
-    kinship(note, copy) {
-      const status = withInputs([note, copy], ([np, nl, cp, cl]) => wasm.pkm_kinship(np, nl, cp, cl));
+    async kinship(note, copy) {
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_kinship", [note, copy]);
       if (status !== 0) throw { message: "The versions could not be compared." };
-      return (JSON.parse(new TextDecoder().decode(result())) as { kinship: "related" | "unrelated" | "unknown" }).kinship;
+      return (JSON.parse(text) as { kinship: "related" | "unrelated" | "unknown" }).kinship;
     },
-    movedNote(copy, bytes, candidates) {
+    async movedNote(copy, bytes, candidates) {
       const header = new TextEncoder().encode(JSON.stringify({
         copy, copy_len: bytes.length, candidates: candidates.map(([path, data]) => [path, data.length]),
       }));
@@ -985,9 +1290,10 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
         joined.set(data, at);
         at += data.length;
       }
-      const status = withInputs([header, joined], ([hp, hl, bp, bl]) => wasm.pkm_moved_note(hp, hl, bp, bl));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_moved_note", [header, joined]);
       if (status !== 0) throw { message: "The conflict copies could not be listed." };
-      return (JSON.parse(new TextDecoder().decode(result())) as { moved_to: string | null }).moved_to;
+      return (JSON.parse(text) as { moved_to: string | null }).moved_to;
     },
     planCanvasEdit(source, edit) {
       const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(edit))];
@@ -1061,38 +1367,66 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw new Error("The path is not valid UTF-8.");
       return JSON.parse(ascii.decode(result())) as FileKind;
     },
-    dailyPath(date, settings) {
+    async planAttachment(request) {
+      const body = new TextEncoder().encode(JSON.stringify({
+        name: request.name, size: request.size, limit: request.limit ?? 64 * 1024 * 1024,
+        app_json: request.appJson ?? null, folder: request.folder ?? null,
+        note_path: request.notePath ?? null, taken: request.taken,
+      }));
+      // Loaded on first use: the planners live outside the size-capped
+      // module (see loadAttachments).
+      const attachments = await loadAttachments();
+      const [status, bytes] = attachments.call("pkm_plan_attachment", [body]);
+      const output = JSON.parse(ascii.decode(bytes));
+      if (status !== 0 || output?.error) {
+        throw { code: output?.error ?? "invalid_request", message: output?.message ?? "The import path could not be planned." };
+      }
+      return output as { path: string; embed: string };
+    },
+    async planFolderImport(taken, sources) {
+      const body = new TextEncoder().encode(JSON.stringify({ taken, sources }));
+      const attachments = await loadAttachments();
+      const [status, bytes] = attachments.call("pkm_plan_folder_import", [body]);
+      if (status !== 0) throw new Error("The folder import could not be planned.");
+      return JSON.parse(ascii.decode(bytes)) as { copied: string[]; skipped: [string, string][] };
+    },
+    async dailyPath(date, settings) {
       const request = new TextEncoder().encode(JSON.stringify({ date, settings }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_daily_path(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_daily_path", [request]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily note path could not be made." };
       return output.path as string;
     },
-    dailyPlan(request) {
+    async dailyPlan(request) {
       const body = new TextEncoder().encode(JSON.stringify(request));
-      const status = withInputs([body], ([ptr, len]) => wasm.pkm_daily_plan(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_daily_plan", [body]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily note could not be planned." };
       return output as { path: string; source: string; carried: number };
     },
-    dailyDates(settings, paths) {
+    async dailyDates(settings, paths) {
       const request = new TextEncoder().encode(JSON.stringify({ settings, paths }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_daily_dates(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_daily_dates", [request]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { code: output?.code ?? "daily_failed", message: output?.message ?? "The daily notes could not be listed." };
       return output.notes as { date: string; path: string }[];
     },
-    objectTypes(typesJson) {
+    async objectTypes(typesJson) {
       const request = new TextEncoder().encode(JSON.stringify({ json: typesJson }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_object_types(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_object_types", [request]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { code: output?.code ?? "invalid_json", message: output?.message ?? "The object types could not be read." };
       return output as ObjectTypes;
     },
-    createObject(request) {
+    async createObject(request) {
       const input = new TextEncoder().encode(JSON.stringify(request));
-      const status = withInputs([input], ([ptr, len]) => wasm.pkm_create_object(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_create_object", [input]);
+      const output = JSON.parse(text);
       if (status !== 0) throw { code: output?.code ?? "invalid_template", message: output?.message ?? "The object could not be planned." };
       return output as { path: string; source: string; base: { path: string; source: string } };
     },
@@ -1111,19 +1445,27 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw { code: output?.code ?? "invalid_pinned", message: output?.message ?? "The pin list could not be read." };
       return (output.text ?? null) as string | null;
     },
-    seedPlan(today) {
+    async seedPlan(today) {
       const bytes = new TextEncoder().encode(JSON.stringify({ today }));
-      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_seed_plan(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result())) as { files?: { path: string; source: string }[]; code?: string; message?: string };
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_seed_plan", [bytes]);
+      const output = JSON.parse(text) as { files?: { path: string; source: string }[]; code?: string; message?: string };
       if (status !== 0) {
         throw { code: output.code ?? "invalid_request", message: output.message ?? "The seed plan could not be made." };
       }
-      return output.files ?? [];
+      const hearth = await loadHearth();
+      const [hearthStatus, hearthBytes] = hearth.call("pkm_hearth_seed_files", [new TextEncoder().encode(today)]);
+      const hearthOutput = JSON.parse(ascii.decode(hearthBytes)) as { files?: { path: string; source: string }[]; code?: string };
+      if (hearthStatus !== 0) {
+        throw { code: hearthOutput.code ?? "invalid_hearth", message: "The Hearth seed files could not be made." };
+      }
+      return [...(output.files ?? []), ...(hearthOutput.files ?? [])];
     },
-    detectConventions(request) {
+    async detectConventions(request) {
       const bytes = new TextEncoder().encode(JSON.stringify(request));
-      const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_detect_conventions(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result())) as { code?: string; message?: string };
+      const { call } = await loadWorkflows();
+      const [status, text] = call("pkm_detect_conventions", [bytes]);
+      const output = JSON.parse(text) as { code?: string; message?: string };
       if (status !== 0) {
         throw { code: output.code ?? "invalid_request", message: output.message ?? "The conventions could not be detected." };
       }
