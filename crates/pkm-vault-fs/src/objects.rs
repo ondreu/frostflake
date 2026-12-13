@@ -478,12 +478,12 @@ impl Vault {
                     receipt.notes_skipped.push(format!("{path}: a note already stands at {target}"));
                     continue;
                 }
-                let Ok((directory, file_name)) = self.movable_location(Path::new(path)) else {
+                if ensure_parent_dir(self, &format!("{target}.keep")).is_err() {
+                    receipt.notes_skipped.push(format!("{path}: the new folder could not be created"));
                     continue;
-                };
-                let _ = (directory, file_name);
+                }
                 let Ok(note) = self.read_note(path) else { continue };
-                let request = BatchRequest {
+                let move_batch = BatchRequest {
                     batch_id: format!("{batch_id}-move"),
                     items: vec![BatchItem {
                         item_id: "move".into(),
@@ -492,6 +492,25 @@ impl Vault {
                             expected_revision: note.revision().to_string(),
                             new_path: target.clone(),
                             link_updates: Vec::new(),
+                        },
+                    }],
+                    reason: Some(format!("move {from} notes with the renamed type")),
+                    now: None,
+                    time_zone: None,
+                };
+                let link_updates = match self.preview_batch(&move_batch) {
+                    Ok(preview) => preview_link_updates(&preview),
+                    Err(_) => Vec::new(),
+                };
+                let request = BatchRequest {
+                    batch_id: format!("{batch_id}-move"),
+                    items: vec![BatchItem {
+                        item_id: "move".into(),
+                        path: path.clone(),
+                        operation: BatchOperation::Move {
+                            expected_revision: note.revision().to_string(),
+                            new_path: target.clone(),
+                            link_updates,
                         },
                     }],
                     reason: Some(format!("move {from} notes with the renamed type")),
@@ -1341,6 +1360,16 @@ pub(crate) fn sync_base_after_rename(vault: &Vault, before: &ObjectType, next: &
             let _ = vault.ensure_type_base(next);
         }
     }
+}
+
+pub(crate) fn preview_link_updates(preview: &crate::batch::BatchPreview) -> Vec<crate::moves::LinkUpdate> {
+    let mut out = Vec::new();
+    for item in &preview.items {
+        if let crate::batch::PreviewOutcome::WouldApply { link_updates, .. } = &item.outcome {
+            out.extend(link_updates.iter().cloned());
+        }
+    }
+    out
 }
 
 pub const PROPERTY_TYPE_KINDS: [&str; 8] = [

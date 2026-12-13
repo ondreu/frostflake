@@ -13,6 +13,7 @@ pub const SYNC_POINTS: &[&str] = &[
     // Before the change is visible.
     "staged_file",
     "created_file",
+    "replaced_file",
     "property_types",
     "base",
     "template",
