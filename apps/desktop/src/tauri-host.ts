@@ -193,8 +193,8 @@ export const tauriHost: NoteHost = {
   listInbox: () => invoke<InboxGroup[]>("list_inbox"),
   processInboxNote: (path, revision, mode, folder) =>
     invoke<ProcessedReceipt>("process_inbox_note", { request: { path, revision, mode, folder: folder ?? null } }),
-  turnCaptureIntoTask: (path, revision, target) =>
-    invoke<ProcessedReceipt>("turn_capture_into_task", { request: { path, revision, target: target ?? null, now: null } }),
+  turnCaptureIntoTask: (path, revision, target, dailySettings) =>
+    invoke<ProcessedReceipt>("turn_capture_into_task", { request: { path, revision, target: target ?? null, now: null, dailySettings: dailySettings ?? null } }),
   moveCaptureIntoNote: (path, revision, targetPath) =>
     invoke<ProcessedReceipt>("move_capture_into_note", { request: { path, revision, targetPath } }),
   objectTypes: () => invoke<ObjectTypes>("object_types"),
@@ -543,8 +543,8 @@ export const tauriHost: NoteHost = {
       show: raw.show ?? [],
     } satisfies TasksQueryResult;
   },
-  addTask: (text, target) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
-    "add_task", { request: { text, target: target ?? null } }),
+  addTask: (text, target, dailySettings) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
+    "add_task", { request: { text, target: target ?? null, dailySettings: dailySettings ?? null } }),
   async listComments(source) {
     return JSON.parse(await invoke<string>("note_comments", { source })) as Comment[];
   },

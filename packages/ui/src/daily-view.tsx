@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  OUTLINER_PAGE, addDays, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel, isDay, mergeDailyPage,
-  todayString, wordCount,
+  OUTLINER_PAGE, addDays, adoptedDailySettings, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel, isDay,
+  mergeDailyPage, shouldOpenDailyNote, todayString, wordCount, type DetectedDailyConvention,
 } from "./daily-model";
 import { errorMessage, type DailyNoteEntry, type DailySettings, type NoteHost, type Snapshot } from "./host";
 import { Icon } from "./icons";
@@ -268,30 +268,32 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
   const [jump, setJump] = useState("");
   const [jumpError, setJumpError] = useState("");
 
-  // An external vault's own daily convention, offered before the first
-  // create under the device defaults would invent a foreign folder.
-  const [convention, setConvention] = useState<{ folder: string; format: string; template: string | null } | null>(null);
+  // An external vault's own daily convention, offered before the day is
+  // opened: under either convention a missing note would be created, so
+  // nothing opens (and nothing is created) until the user picks one.
+  const [convention, setConvention] = useState<DetectedDailyConvention | null>(null);
   const [conventionDone, setConventionDone] = useState(false);
+  const [conventionChecked, setConventionChecked] = useState(false);
   useEffect(() => {
     let live = true;
     void host.detectConventions().then((found) => {
-      if (!live || !found.daily) return;
+      if (!live) return;
+      setConventionChecked(true);
       const detected = found.daily;
-      const differs = detected.folder !== settings.folder || detected.date_format !== settings.format;
-      if (differs) setConvention({ folder: detected.folder, format: detected.date_format, template: detected.template });
-    }, () => {});
+      if (!detected) return;
+      const candidate: DetectedDailyConvention =
+        { folder: detected.folder, format: detected.date_format, template: detected.template };
+      if (!shouldOpenDailyNote(settings, candidate)) setConvention(candidate);
+    }, () => { if (live) setConventionChecked(true); });
     return () => { live = false; };
     // Detection runs once per mount; the device settings are the baseline.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host]);
+  const awaitingChoice = !conventionDone && (!conventionChecked || convention !== null);
 
   function useConvention() {
     if (!convention) return;
-    update({
-      dailyFolder: convention.folder,
-      dailyFormat: convention.format,
-      dailyTemplate: convention.template ?? "",
-    });
+    update(adoptedDailySettings(app, convention));
     setConventionDone(true);
     setConvention(null);
   }
@@ -347,10 +349,14 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
         </form>
       )}
       <div className="daily-body">
-        {outliner
-          ? <Outliner host={host} canWrite={canWrite} settings={settings} today={today} {...shown} />
-          : <DayEditor key={day} host={host} canWrite={canWrite} day={day} settings={settings} today={today}
-            onInfo={onInfo} {...shown} />}
+        {awaitingChoice
+          ? (convention
+            ? null
+            : <p className="instruction" role="status">Checking this vault's daily notes…</p>)
+          : outliner
+            ? <Outliner host={host} canWrite={canWrite} settings={settings} today={today} {...shown} />
+            : <DayEditor key={day} host={host} canWrite={canWrite} day={day} settings={settings} today={today}
+              onInfo={onInfo} {...shown} />}
       </div>
     </section>
   );

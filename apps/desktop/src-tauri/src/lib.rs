@@ -742,7 +742,8 @@ async fn process_inbox_note(
 }
 
 /// What `turn_capture_into_task` takes: the capture, its task target
-/// (today's daily note when omitted), and the local time.
+/// (today's daily note when omitted), the local time, and the UI's
+/// effective daily settings.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TurnCaptureRequest {
@@ -750,6 +751,7 @@ struct TurnCaptureRequest {
     revision: String,
     target: Option<String>,
     now: Option<String>,
+    daily_settings: Option<pkm_vault_fs::DailySettings>,
 }
 
 /// Turns one capture into a task (its first body line appended through
@@ -770,6 +772,7 @@ async fn turn_capture_into_task(
             request.target.as_deref(),
             request.now.as_deref(),
             writable,
+            request.daily_settings.as_ref(),
         )
     })
     .await;
@@ -2510,11 +2513,16 @@ async fn task_filter(session: tauri::State<'_, Session>) -> Result<String, Comma
     vault_task(move || vault.task_filter()).await
 }
 
-/// What `add_task` takes: its text and an optional vault-relative note path.
+/// What `add_task` takes: its text, an optional vault-relative note path,
+/// and the UI's effective daily settings (today's note when no target).
+/// The UI always passes its settings; the defaults apply only when none
+/// are given — never the vault's detected convention silently.
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct AddTaskRequest {
     text: String,
     target: Option<String>,
+    daily_settings: Option<pkm_vault_fs::DailySettings>,
 }
 
 /// Appends a task to today's daily note (or `target`) through the shared
@@ -2528,9 +2536,16 @@ async fn add_task(
     let session = session.current()?;
     require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
-    let result =
-        vault_task(move || vault.add_task(&request.text, request.target.as_deref(), None, true))
-            .await;
+    let result = vault_task(move || {
+        vault.add_task(
+            &request.text,
+            request.target.as_deref(),
+            None,
+            true,
+            request.daily_settings.as_ref(),
+        )
+    })
+    .await;
     if result.is_ok() {
         session.wrote();
     }

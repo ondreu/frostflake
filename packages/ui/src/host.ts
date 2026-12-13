@@ -546,8 +546,15 @@ export interface NoteHost {
   queryTasks?(source: string, today?: string): Promise<TasksQueryResult>;
   /** The vault's global task filter, from `.frostflake/tasks.json` (`#task` by default). */
   taskFilter?(): Promise<string>;
-  /** Appends one checkbox task to the target note, or today's daily note. */
-  addTask?(text: string, target?: string): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
+  /**
+   * Appends one checkbox task to the target note, or today's daily note.
+   * `dailySettings` is the caller's effective settings (the settings the
+   * Daily view uses); with a target it is unused. It must always be
+   * passed by UI callers — a UI write never falls back to the vault's
+   * detected convention silently. The detected-convention fallback
+   * belongs to MCP only.
+   */
+  addTask?(text: string, target?: string, dailySettings?: DailySettings): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
   /**
    * The byte patch for a task edit, planned by the shared core against
    * `source` (the note at the task's revision); null when nothing changes.
@@ -626,9 +633,10 @@ export interface NoteHost {
    * Turns one capture into a task (its first body line appended to
    * `target`, or today's daily note), then flags it processed. A
    * capture with no usable line refuses with `empty_capture_body`.
+   * `dailySettings` is the caller's effective settings (see `addTask`).
    * Optional like `captureNote`.
    */
-  turnCaptureIntoTask?(path: string, revision: string, target?: string): Promise<ProcessedReceipt>;
+  turnCaptureIntoTask?(path: string, revision: string, target?: string, dailySettings?: DailySettings): Promise<ProcessedReceipt>;
   /**
    * Moves one capture's body into an existing note (one append patch),
    * then flags it processed. Optional like `captureNote`.
