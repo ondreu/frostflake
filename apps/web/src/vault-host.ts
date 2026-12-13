@@ -3,6 +3,7 @@
 // `VaultList`. Opening a vault loads the page at `?vault=<id>`.
 
 import type { KnownVault, PresetChoice, ProfileChoice, VaultHost } from "../../../packages/ui/src/welcome.tsx";
+import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-history.ts";
 import type { Core } from "./core.ts";
 import { deleteStore, opfsUnavailableReason, openStore } from "./storage.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
@@ -20,6 +21,7 @@ export function webVaultHost(
   presets: () => { presets: PresetChoice[]; max: number },
   go: (url: string) => void = (url) => location.assign(url),
   core?: Core,
+  currentVault?: BrowserVault,
 ): VaultHost {
   function byLocation(location: string): BrowserVault {
     const vault = list.list().find((item) => item.location === location);
@@ -51,8 +53,24 @@ export function webVaultHost(
           await store.writeIf(file.path, encoder.encode(file.source), null);
         }
       }
+      if (options?.intent !== "join") initializeHearthOnDevice(vault.id, Boolean(core && options?.starterContent !== false));
       go(`${vaultUrl(vault)}${options?.intent === "join" ? "&setup=join" : ""}`);
     },
+    ...(core && currentVault ? {
+      async copyHearthArtifact(cardId: string, targetId: string, fileName: string) {
+        const source = list.list().find((entry) => entry.id === currentVault.id && entry.kind === "app");
+        const target = list.list().find((entry) => entry.id === targetId && entry.kind === "app" && entry.writable);
+        if (!source || !target || source.id === target.id) throw new Error("Choose another writable Frostflake vault.");
+        if (!/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,80}\.artifact\.html$/u.test(fileName)) throw new Error("Invalid artifact file name.");
+        const sourceStore = (await openStore(core, source.store, source.location)).store;
+        const bytes = await sourceStore.readBytes(core.hearthCardPath(cardId));
+        if (!bytes || bytes.length > 2 * 1024 * 1024) throw new Error("The source artifact is unavailable or too large.");
+        const html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        core.artifactSnapshot(html, { kind: "file" });
+        const targetStore = (await openStore(core, target.store, target.location)).store;
+        await targetStore.writeIf(fileName, bytes, null);
+      },
+    } : {}),
     async openFolder(location) {
       if (directoryById(location)) {
         go(`?dir=${encodeURIComponent(location)}`);

@@ -29,6 +29,7 @@ node scripts/web_shell.mjs "$@"
 node scripts/web_tags_search.mjs "$@"
 node scripts/web_attachments.mjs "$@"
 node scripts/web_embeds.mjs "$@"
+node scripts/web_hearth.mjs "$@"
 node scripts/web_headers.mjs
 node scripts/web_server_keys.mjs
 node scripts/web_server_setup.mjs target/debug "$@"

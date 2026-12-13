@@ -193,6 +193,8 @@ Done earlier: Finish retrieval in the product. Done: Rust BM25 and the z-score h
 
 ## Status
 
+- December 13, 2026, Hearth UI candidate. The shared workspace has a two-by-two desktop starter layout, independent phone ordering, anchored Quick access search, a settings and layout editor, and an artifact library with import, export and copy. App vaults with starter content seed four canonical artifacts. Hidden card files and layout writes use dedicated ID-based operations, and sync merges concurrent additions conservatively. Create with AI and public sharing are marked Planned. Verification is tracked in `docs/verification.md`.
+
 - December 13, 2026, Hearth handoff prepared. [The Hearth design](docs/design/hearth.md) reconciles the owner’s references with the brief and runtime contracts, records the four-card seed and shared search, and maps the first UI slice to the current shell. The Flamefold assets match the supplied originals. Shell implementation and production verification are pending.
 
 - December 13, 2026, artifact runtime verification. The runtime landed through the all-green combined gate `0c27331145a8e3d148fa35228a90b463cc653599` (run 49014761541). The separate gate `b37dcc9eb03c6cac11ae6eb6eb597d583b83254c` (run 49012093041) also passed all six checks, including Linux WebKitGTK and the Android cross-compile. Chromium verified concurrent writes from an editor draft and an artifact in one note. Physical Android and WebView2 artifact interaction are pending. Hearth remains at the design checkpoint.

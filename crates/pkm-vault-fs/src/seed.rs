@@ -16,7 +16,27 @@ use cap_fs_ext::DirExt;
 
 use crate::{Vault, VaultError};
 
-pub use pkm_objects::seed::{SeedFile, seed_plan};
+pub use pkm_objects::seed::SeedFile;
+
+/// The same starter notes and bases plus the checked-in, shared Hearth
+/// templates. Hearth is seeded only by this new-vault plan; opening an
+/// existing or external vault never creates these files.
+pub fn seed_plan(today: &str) -> Vec<SeedFile> {
+    let mut files = pkm_objects::seed::seed_plan(today);
+    for (id, source) in pkm_core::hearth::default_card_sources() {
+        files.push(SeedFile {
+            path: pkm_core::hearth::card_path(id).expect("fixed starter card id is safe"),
+            bytes: source.as_bytes().to_vec(),
+        });
+    }
+    let layout = pkm_core::hearth::serialize_layout(&pkm_core::hearth::default_layout())
+        .expect("default Hearth layout serializes");
+    files.push(SeedFile {
+        path: pkm_core::hearth::LAYOUT_PATH.to_owned(),
+        bytes: layout.into_bytes(),
+    });
+    files
+}
 
 /// The error seeding a vault that already holds files.
 fn not_empty() -> VaultError {

@@ -41,6 +41,7 @@ export type ShellProps = {
   mobileDocPath?: string | null;
   mobilePanels?: MobilePanel[];
   mobileDock?: MobileDockItem[];
+  mobileHome?: MobileDockItem["render"];
   mobileMenu?: MobileMenuItem[];
   mobileStatus?: string;
   mobileFab?: ReactNode;
@@ -58,7 +59,7 @@ export function Shell(props: ShellProps) {
       {mobile ? (
         <MobileShell title={props.mobileTitle ?? t("app.name", "Frostflake")} docPath={props.mobileDocPath}
           sidebar={<>{props.sidebar}{props.sidebarBottom}</>} vault={props.top} topRight={props.topRight}
-          panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
+          home={props.mobileHome} panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
           status={props.mobileStatus} fab={props.mobileFab}>
           {props.children}
         </MobileShell>

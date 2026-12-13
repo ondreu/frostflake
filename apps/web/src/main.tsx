@@ -377,8 +377,8 @@ async function start() {
   void syncStart.start();
   root.render(
     <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? `spike-${store.kind}`}
-      vaultLocation={directory ? directory.name : vault?.location}
-      vaultSwitcher={vault ? webVaultHost(vaults, () => core.presets()) : undefined}
+      externalVault={!!directory} vaultLocation={directory ? directory.name : vault?.location}
+      vaultSwitcher={vault ? webVaultHost(vaults, () => core.presets(), undefined, core, vault) : undefined}
       sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
       status={(context) => (
         <WebSyncPill host={host} note={context.note} open={context.openPath} conflicts={conflicts} />

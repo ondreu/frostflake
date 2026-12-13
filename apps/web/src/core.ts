@@ -1,4 +1,5 @@
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "../../../packages/ui/src/artifact-types.ts";
+import type { HearthLayout } from "../../../packages/ui/src/hearth-types.ts";
 // Loads the pkm-web WebAssembly module and wraps its linear-memory ABI.
 
 type Exports = {
@@ -22,6 +23,10 @@ type Exports = {
   pkm_artifact_snapshot(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_artifact_state_patch(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_daily_append_line(sourcePtr: number, sourceLen: number, linePtr: number, lineLen: number): number;
+  pkm_hearth_layout_validate(ptr: number, len: number): number;
+  pkm_hearth_layout_serialize(ptr: number, len: number): number;
+  pkm_hearth_card_path(ptr: number, len: number): number;
+  pkm_hearth_default_layout(): number;
   pkm_plan_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_new_note(ptr: number, len: number): number;
   pkm_plan_note(ptr: number, len: number): number;
@@ -151,6 +156,10 @@ export type Core = {
   artifactSnapshot(source: string, selection: ArtifactSelection): Omit<ArtifactSnapshot, "fileRevision">;
   planArtifactState(source: string, selection: ArtifactSelection, edit: ArtifactStateEdit): Patch;
   planArtifactDailyAppend(source: string, line: string): Patch;
+  validateHearthLayout(source: string): HearthLayout;
+  serializeHearthLayout(layout: HearthLayout): string;
+  hearthCardPath(id: string): string;
+  defaultHearthLayout(): HearthLayout;
   /** Applies every patch or none, against `expectedRevision`. */
   applyPatches(bytes: Uint8Array, expectedRevision: string, patches: Patch[]): EditResult;
   /**
@@ -540,6 +549,38 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       artifactResult(wasm.pkm_artifact_state_patch, source, JSON.stringify({ selection, edit })),
     planArtifactDailyAppend: (source, line) =>
       artifactResult(wasm.pkm_daily_append_line, source, JSON.stringify({ line })),
+    validateHearthLayout(source) {
+      const request = new TextEncoder().encode(source);
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_hearth_layout_validate(ptr, len));
+      const output = JSON.parse(ascii.decode(result())) as HearthLayout | { code: string; message?: string };
+      if (status !== 0) throw { code: (output as { code?: string }).code ?? "invalid_hearth_layout", message: (output as { message?: string }).message ?? "The Hearth layout is invalid." };
+      return output as HearthLayout;
+    },
+    serializeHearthLayout(layout) {
+      const request = new TextEncoder().encode(JSON.stringify(layout));
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_hearth_layout_serialize(ptr, len));
+      const output = ascii.decode(result());
+      if (status !== 0) {
+        const error = JSON.parse(output) as { code?: string; message?: string };
+        throw { code: error.code ?? "invalid_hearth_layout", message: error.message ?? "The Hearth layout is invalid." };
+      }
+      return output;
+    },
+    hearthCardPath(id) {
+      const request = new TextEncoder().encode(id);
+      const status = withInputs([request], ([ptr, len]) => wasm.pkm_hearth_card_path(ptr, len));
+      const output = ascii.decode(result());
+      if (status !== 0) {
+        const error = JSON.parse(output) as { code?: string };
+        throw { code: error.code ?? "unsafe_card_id" };
+      }
+      return output;
+    },
+    defaultHearthLayout() {
+      const status = wasm.pkm_hearth_default_layout();
+      if (status !== 0) throw { code: "invalid_hearth_layout" };
+      return JSON.parse(ascii.decode(result())) as HearthLayout;
+    },
     revision(bytes) {
       const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_revision(ptr, len));
       if (status !== 0) throw new Error("The note is not valid UTF-8.");

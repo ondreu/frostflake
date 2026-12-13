@@ -103,3 +103,153 @@ test("hidden notes cannot be surfaced by recent-note or search queries", async (
   assert.equal(result.ok, true);
   if (result.ok) assert.deepEqual(result.data, [{ token: (result.data as { token: string }[])[0].token, title: "Visible", excerpt: "visible" }]);
 });
+
+test("Hearth note lists return opaque tokens and only host-selected visible notes", async () => {
+  const bridge = createArtifactBridge(options({
+    listPinned: async () => [
+      { path: "Notes/Pinned.md", missing: false }, { path: ".private/Hidden.md", missing: false },
+      { path: "Notes/Gone.md", missing: true },
+    ],
+    listPaths: async () => ["Notes/Pinned.md", "Notes/Recent.md", "Notes/Frequent.md", "Notes/Selected.md"],
+  }, {
+    recentNotes: async () => [{ path: "Notes/Recent.md", title: "Recent" }],
+    frequentNotes: ["Notes/Frequent.md"],
+    selectedNotePath: "Notes/Selected.md",
+  }));
+  const pinned = await bridge.dispatch({ type: "query", name: "pinned-notes" }, { trustedGesture: false });
+  const frequent = await bridge.dispatch({ type: "query", name: "frequent-notes" }, { trustedGesture: false });
+  const selected = await bridge.dispatch({ type: "query", name: "selected-note" }, { trustedGesture: false });
+  for (const result of [pinned, frequent, selected]) assert.equal(result.ok, true);
+  assert.deepEqual(((pinned as { ok: true; data: { title: string; token: string }[] }).data).map((row) => row.title), ["Pinned"]);
+  const [frequentRow] = (frequent as { ok: true; data: { title: string; token: string }[] }).data;
+  const selectedRow = (selected as { ok: true; data: { title: string; token: string } }).data;
+  assert.equal(frequentRow.title, "Frequent");
+  assert.equal(selectedRow.title, "Selected");
+  for (const row of [frequentRow, selectedRow]) {
+    assert.ok(row.token);
+    assert.equal("path" in row, false);
+  }
+});
+
+test("opening a queried note needs a trusted gesture and follows only its host token", async () => {
+  const opened: string[] = [];
+  let selectedGrant = true;
+  const bridge = createArtifactBridge(options({
+    readNote: async (path) => ({ path, source: "note", revision: "r1" }),
+    listPaths: async () => ["Notes/Selected.md"],
+  }, {
+    hasPermission: (capability: ArtifactCapability) => capability !== "vault:query:selected-note" || selectedGrant,
+    selectedNotePath: "Notes/Selected.md",
+    openNote: async (path: string) => { opened.push(path); },
+  }));
+  const selected = await bridge.dispatch({ type: "query", name: "selected-note" }, { trustedGesture: false });
+  if (!selected.ok) throw new Error("selected-note query failed");
+  const token = (selected.data as { token: string }).token;
+  const denied = await bridge.dispatch({ type: "action", name: "open-note", args: { token } }, { trustedGesture: false });
+  assert.equal(denied.ok, false);
+  assert.deepEqual(opened, []);
+  selectedGrant = false;
+  const revoked = await bridge.dispatch({ type: "action", name: "open-note", args: { token } }, { trustedGesture: true });
+  assert.equal(revoked.ok, false);
+  assert.deepEqual(opened, []);
+  selectedGrant = true;
+  const result = await bridge.dispatch({ type: "action", name: "open-note", args: { token } }, { trustedGesture: true });
+  assert.equal(result.ok, true);
+  assert.deepEqual(opened, ["Notes/Selected.md"]);
+  if (result.ok) assert.deepEqual(result.data, { opened: true, title: "Selected" });
+});
+
+test("Inbox capture uses a create-only note plus revision-checked Inbox metadata and conditional undo", async () => {
+  let editedRevision: string | null = null;
+  let deleted: { path: string; expectedRevision: string } | null = null;
+  let undo: (() => Promise<unknown>) | undefined;
+  const host: Partial<NoteHost> = {
+    capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
+    createNote: async ({ title, body }) => {
+      assert.match(title, /^Capture /);
+      assert.equal(body, "Remember this\nSecond line");
+      return { path: "Notes/Capture.md", revision: "r1" };
+    },
+    readNote: async (path) => ({ path, source: "# Capture\n\nRemember this\nSecond line\n", revision: "r1" }),
+    planPropertyEdit: async (_source, edit) => {
+      assert.deepEqual(edit.set, { inbox: "hearth", created: edit.set?.created });
+      return { startByte: 0, endByte: 0, replacement: "---\ninbox: hearth\n---\n" };
+    },
+    editNote: async ({ path, revision }) => {
+      assert.equal(revision, "r1");
+      editedRevision = "r2";
+      return { path, source: "---\ninbox: hearth\n---\n", revision: editedRevision };
+    },
+    deleteNote: async ({ path, expectedRevision }) => {
+      deleted = { path, expectedRevision };
+      return { brokenLinks: [] };
+    },
+  };
+  const bridge = createArtifactBridge(options(host, { onUndoAvailable: (action: () => Promise<unknown>) => { undo = action; } }));
+  const result = await bridge.dispatch({ type: "action", name: "capture-inbox", args: { text: "Remember this\nSecond line" } }, { trustedGesture: true });
+  assert.equal(result.ok, true);
+  assert.equal(editedRevision, "r2");
+  if (!result.ok) return;
+  assert.deepEqual(result.data, {
+    captured: true, inboxFiled: true, token: (result.data as { token: string }).token, title: "Capture", undoAvailable: true,
+  });
+  assert.equal(typeof undo, "function");
+  await undo!();
+  assert.deepEqual(deleted, { path: "Notes/Capture.md", expectedRevision: "r2" });
+});
+
+test("a failed Inbox metadata step rolls back by revision, or reports a retained partial capture without retrying it", async () => {
+  let deleted = 0;
+  const host: Partial<NoteHost> = {
+    capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
+    createNote: async () => ({ path: "Notes/Capture.md", revision: "r1" }),
+    readNote: async (path) => ({ path, source: "# Capture\n\nText\n", revision: "r1" }),
+    planPropertyEdit: async () => { throw new Error("property planner failed"); },
+    deleteNote: async ({ expectedRevision }) => {
+      assert.equal(expectedRevision, "r1");
+      deleted++;
+      throw { kind: "conflict" };
+    },
+  };
+  let refreshed = 0;
+  const bridge = createArtifactBridge(options(host, { onVaultChanged: () => { refreshed++; } }));
+  const result = await bridge.dispatch({ type: "action", name: "capture-inbox", args: { text: "Text" } }, { trustedGesture: true });
+  assert.equal(result.ok, true);
+  assert.equal(deleted, 1);
+  assert.equal(refreshed, 1);
+  if (result.ok) {
+    const data = result.data as { captured: boolean; inboxFiled: boolean; token: string; warning: string };
+    assert.equal(data.captured, true);
+    assert.equal(data.inboxFiled, false);
+    assert.ok(data.token);
+    assert.match(data.warning, /changed while Inbox/);
+    assert.equal("path" in data, false);
+  }
+});
+
+test("Tasks navigation delegates to a bounded route only from a trusted gesture", async () => {
+  let opened = 0;
+  const bridge = createArtifactBridge(options({}, { onOpenTasks: () => { opened++; } }));
+  const denied = await bridge.dispatch({ type: "action", name: "open-tasks" }, { trustedGesture: false });
+  assert.equal(denied.ok, false);
+  const openedResult = await bridge.dispatch({ type: "action", name: "open-tasks" }, { trustedGesture: true });
+  assert.equal(openedResult.ok, true);
+  assert.equal(opened, 1);
+});
+
+test("daily preview uses configured notes and exposes only a token with short text", async () => {
+  const bridge = createArtifactBridge(options({
+    listDailyNotes: async () => ({ notes: [{ date: "2026-12-13", path: "Daily/2026-12-13.md" }] }),
+    listPaths: async () => ["Daily/2026-12-13.md"],
+    readNote: async (path) => ({ path, source: "---\nprivate: true\n---\nToday I will write a short note.\n".repeat(10), revision: "r1" }),
+  }, { today: () => "2026-12-13", dailySettings: () => ({ folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false }) }));
+  const result = await bridge.dispatch({ type: "query", name: "daily-note" }, { trustedGesture: false });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const value = result.data as { exists: boolean; token: string; title: string; preview: string };
+  assert.equal(value.exists, true);
+  assert.equal(value.title, "2026-12-13");
+  assert.equal(value.preview, "Today I will write a short note.");
+  assert.ok(value.token);
+  assert.equal("path" in value, false);
+});

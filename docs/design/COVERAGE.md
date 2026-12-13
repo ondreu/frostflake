@@ -25,6 +25,10 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 
 Reviewed the handoff contact sheet and mapped its 20 reference states to the [Hearth design and verification scope](hearth.md#acceptance-coverage). The Flamefold SVGs match the supplied source assets byte for byte. Solid reference colors passed text and control contrast for the checked pairs, with the input boundary at 3.67:1 dark and 4.27:1 light. Composited contrast, live interactions and production captures are pending.
 
+## Hearth implementation evidence
+
+The shared surface covers populated and empty Hearth, anchored Quick access search, local home preferences, fixed and scrolling grid projection, keyboard layout controls, phone order, artifact permissions, and the library's templates, saved definitions and import preview. `scripts/web_hearth.mjs --screenshots` uses a synthetic vault and writes captures to `test-results/hearth/`. `scripts/desktop_create_vault.mjs` verifies the native seed files and opens the default home in the real window. The production verification record tracks executed checks and remaining device coverage.
+
 ## Tag and search connection evidence
 
 The four `Planned` placeholders in `packages/ui/src` are gone. The Tags explorer lists nested tags with descendant note counts, opens the notes of a tag through `host.tagNotes`, filtered by the same shared descendant rule the tree counts, and previews a subtree rename before applying it. Desktop plans and applies rename as one standalone native batch item, so the plan hash, revision checks, journal and recovery id are the core's; the browser plans through the same `pkm-retrieval` core in WASM, journals the plan locally and applies revision-checked byte edits. Notes outside the read scope stay untouched, and read-only vaults see a browse-only tag tree.

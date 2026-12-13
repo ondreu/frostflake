@@ -240,6 +240,7 @@ pub enum VaultError {
     /// An artifact selector or state operation was refused by the core.
     Artifact(pkm_core::artifact::ArtifactError),
     ArtifactPlan(String),
+    Hearth(String),
     /// An attachment larger than the caller's limit (`size` is the file's
     /// size, or the bytes seen when it grew while being read).
     TooLarge {
@@ -348,6 +349,7 @@ impl fmt::Display for VaultError {
             Self::Comment(error) => fmt::Display::fmt(error, formatter),
             Self::Artifact(error) => write!(formatter, "{error:?}"),
             Self::ArtifactPlan(message) => formatter.write_str(message),
+            Self::Hearth(message) => formatter.write_str(message),
             Self::ReadOnly => formatter.write_str("the vault is open in read-only mode"),
             Self::Daily(error) => fmt::Display::fmt(error, formatter),
             Self::DailyRejected(reason) => {
@@ -498,6 +500,8 @@ impl VaultError {
             Self::Comment(error) => error.code(),
             Self::Artifact(error) => error.code(),
             Self::ArtifactPlan(_) => "invalid_artifact",
+            Self::Hearth(message) if message == "state_conflict" => "state_conflict",
+            Self::Hearth(_) => "invalid_hearth",
             Self::Edit(EditError::StaleRevision { .. }) => "conflict",
             Self::Edit(EditError::InvalidRange) => "invalid_byte_range",
             Self::Edit(EditError::OverlappingPatches) => "overlapping_patches",
@@ -531,6 +535,14 @@ impl From<EditError> for VaultError {
 pub struct EditReceipt {
     pub note: Note,
     pub recovery_id: Option<String>,
+}
+
+/// A validated saved Hearth layout and its full-file revision.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultHearthSnapshot {
+    pub layout: pkm_core::hearth::HearthLayout,
+    pub revision: String,
 }
 
 pub struct Vault {
@@ -664,6 +676,133 @@ impl Vault {
             .transpose()
     }
 
+    /// Reads the single Hearth layout file, validating its schema while
+    /// retaining unknown fields. No file is created when the layout is absent.
+    pub fn read_hearth_layout(&self) -> Result<Option<VaultHearthSnapshot>, VaultError> {
+        let Some(source) = self.read_config(pkm_core::hearth::LAYOUT_PATH)? else {
+            return Ok(None);
+        };
+        let layout = pkm_core::hearth::validate_layout(&source)
+            .map_err(|error| VaultError::Hearth(error.to_string()))?;
+        Ok(Some(VaultHearthSnapshot {
+            revision: Revision::of(source.as_bytes()).to_string(),
+            layout,
+        }))
+    }
+
+    /// Validates and writes Hearth's fixed layout path with a full-file CAS.
+    /// Existing cards are deliberately left in place when the layout drops
+    /// their IDs, so removal and reset remain recoverable.
+    pub fn write_hearth_layout(
+        &self,
+        layout: &pkm_core::hearth::HearthLayout,
+        expected: Option<Revision>,
+    ) -> Result<VaultHearthSnapshot, VaultError> {
+        let source = pkm_core::hearth::serialize_layout(layout)
+            .map_err(|error| VaultError::Hearth(error.to_string()))?;
+        let layout = pkm_core::hearth::validate_layout(&source)
+            .map_err(|error| VaultError::Hearth(error.to_string()))?;
+        if source.len() as u64 > pkm_sync::excludes::MAX_SETTINGS_BYTES {
+            return Err(VaultError::TooLarge {
+                size: source.len() as u64,
+                limit: pkm_sync::excludes::MAX_SETTINGS_BYTES,
+            });
+        }
+        self.write_config(pkm_core::hearth::LAYOUT_PATH, expected, &source)?;
+        Ok(VaultHearthSnapshot {
+            layout,
+            revision: Revision::of(source.as_bytes()).to_string(),
+        })
+    }
+
+    /// Reads a standalone Hearth artifact by card ID. Its private storage path
+    /// is constructed from the shared validator and never accepted from callers.
+    pub fn read_hearth_card(&self, id: &str) -> Result<Note, VaultError> {
+        let path = pkm_core::hearth::card_path(id)
+            .ok_or_else(|| VaultError::Hearth("unsafe_card_id".into()))?;
+        let bytes = self
+            .read_vault_file(&path, pkm_core::artifact::MAX_ARTIFACT_BYTES as u64)?
+            .ok_or_else(|| VaultError::Io(io::Error::from(io::ErrorKind::NotFound)))?;
+        let source = String::from_utf8(bytes).map_err(|_| VaultError::NotText)?;
+        pkm_core::artifact::validate_source(&source, &pkm_core::artifact::Selection::File)
+            .map_err(VaultError::Artifact)?;
+        Ok(Note::from_source(source))
+    }
+
+    /// Creates or replaces one Hearth card with an exact ID and revision CAS.
+    /// This operation cannot address arbitrary files inside `.frostflake/`.
+    pub fn write_hearth_card(
+        &self,
+        id: &str,
+        source: &str,
+        expected: Option<Revision>,
+    ) -> Result<Note, VaultError> {
+        let path = pkm_core::hearth::card_path(id)
+            .ok_or_else(|| VaultError::Hearth("unsafe_card_id".into()))?;
+        pkm_core::artifact::validate_source(source, &pkm_core::artifact::Selection::File)
+            .map_err(VaultError::Artifact)?;
+        self.write_config_limited(
+            &path,
+            expected,
+            source,
+            pkm_core::artifact::MAX_ARTIFACT_BYTES as u64,
+        )?;
+        Ok(Note::from_source(source.to_owned()))
+    }
+
+    /// Reads a Hearth card's public artifact snapshot, with the exact source
+    /// revision retained separately for the later host CAS.
+    pub fn read_hearth_artifact(
+        &self,
+        id: &str,
+    ) -> Result<(Note, pkm_core::artifact::Snapshot), VaultError> {
+        let note = self.read_hearth_card(id)?;
+        let artifact =
+            pkm_core::artifact::snapshot(note.source(), &pkm_core::artifact::Selection::File)
+                .map_err(VaultError::Artifact)?;
+        Ok((note, artifact))
+    }
+
+    /// Writes only the state-section patch of a Hearth card, guarded by both
+    /// the card's full revision and (for replacements) the state revision.
+    pub fn write_hearth_artifact(
+        &self,
+        id: &str,
+        file_revision: Revision,
+        edit: &pkm_core::artifact::StateEdit,
+    ) -> Result<(Note, pkm_core::artifact::Snapshot), VaultError> {
+        let current = self.read_hearth_card(id)?;
+        if current.revision() != file_revision {
+            return Err(EditError::StaleRevision {
+                actual: current.revision(),
+            }
+            .into());
+        }
+        let selection = pkm_core::artifact::Selection::File;
+        let patch = match edit {
+            pkm_core::artifact::StateEdit::Append { record } => {
+                pkm_core::artifact::append_state(current.source(), &selection, record)
+            }
+            pkm_core::artifact::StateEdit::Replace {
+                expected_state_revision,
+                records,
+            } => {
+                let expected = expected_state_revision
+                    .parse::<Revision>()
+                    .map_err(|_| VaultError::ArtifactPlan("invalid_state_revision".into()))?;
+                pkm_core::artifact::replace_state(current.source(), &selection, expected, records)
+            }
+        }
+        .map_err(VaultError::Artifact)?;
+        pkm_core::artifact::validate_patch(current.source(), &selection, &patch)
+            .map_err(VaultError::Artifact)?;
+        let updated = current.apply_patches(file_revision, &[patch])?;
+        let updated = self.write_hearth_card(id, updated.source(), Some(file_revision))?;
+        let artifact = pkm_core::artifact::snapshot(updated.source(), &selection)
+            .map_err(VaultError::Artifact)?;
+        Ok((updated, artifact))
+    }
+
     /// Writes a vault config file atomically, only if it still has `expected`
     /// (`None`: it must not exist). Bytes are stored exactly as given; a
     /// stale revision writes nothing and returns the `conflict` code.
@@ -687,17 +826,62 @@ impl Vault {
         expected: Option<Revision>,
         text: &str,
     ) -> Result<(), VaultError> {
-        let (directory, name) = self.config_location(path)?;
-        let current = self.config_revision(path)?;
+        self.write_config_locked_limited(
+            path,
+            expected,
+            text,
+            pkm_sync::excludes::MAX_SETTINGS_BYTES,
+        )
+    }
+
+    fn write_config_limited(
+        &self,
+        path: &str,
+        expected: Option<Revision>,
+        text: &str,
+        limit: u64,
+    ) -> Result<(), VaultError> {
+        let _guard = SAVE_LOCK
+            .lock()
+            .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        self.write_config_locked_limited(path, expected, text, limit)
+    }
+
+    fn write_config_locked_limited(
+        &self,
+        path: &str,
+        expected: Option<Revision>,
+        text: &str,
+        limit: u64,
+    ) -> Result<(), VaultError> {
+        if !pkm_core::paths::is_config_path(path) {
+            return Err(VaultError::InvalidConfigPath);
+        }
+        let current = self
+            .read_vault_file(path, limit)?
+            .map(|bytes| Revision::of(&bytes));
         if current != expected {
             return Err(EditError::StaleRevision {
                 actual: current.unwrap_or_else(|| Revision::of(&[])),
             }
             .into());
         }
+        let (directory, name) = self.config_location(path)?;
         let mut staged = StagedFile::new(&directory)?;
         staged.write_all(text.as_bytes())?;
         durable::sync_file(staged.as_file(), "staged_file")?;
+        // Close the read/stage window for an editor outside this process.
+        // The atomic rename remains the commit point; if bytes changed while
+        // the replacement was prepared, discard it and report the new hash.
+        let latest = self
+            .read_vault_file(path, limit)?
+            .map(|bytes| Revision::of(&bytes));
+        if latest != expected {
+            return Err(EditError::StaleRevision {
+                actual: latest.unwrap_or_else(|| Revision::of(&[])),
+            }
+            .into());
+        }
         staged.replace(&name)?;
         durable::sync_directory_after(&directory, "config_directory")?;
         Ok(())
