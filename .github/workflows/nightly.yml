@@ -51,6 +51,11 @@ jobs:
         run: |
           set -euo pipefail
           sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq '.sha')
+          # A forced dispatch is a test run of the dispatched ref. Without this,
+          # a branch dispatch would check out main and never exercise the change.
+          if [ "$FORCE" = true ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            sha=$GITHUB_SHA
+          fi
           short=${sha:0:7}
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "short=$short" >> "$GITHUB_OUTPUT"
@@ -189,7 +194,7 @@ jobs:
           ref: ${{ needs.decide.outputs.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android, x86_64-linux-android
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -251,33 +256,48 @@ jobs:
           } > apps/desktop/src-tauri/gen/android/keystore.properties
           chmod 600 apps/desktop/src-tauri/gen/android/keystore.properties
           bash scripts/android_nightly_sign.sh
-      - name: Build the signed aarch64 APK
-        run: |
-          set -uo pipefail
-          for attempt in 1 2; do
-            if (cd apps/desktop && npx tauri android build --target aarch64 --apk); then
-              exit 0
-            fi
-            [ "$attempt" -eq 2 ] && exit 1
-            # Maven Central occasionally answers Kotlin artifact requests with 429.
-            echo "Android build failed on attempt $attempt; retrying once after 30s"
-            sleep 30
-          done
-      - name: Verify and stage the APK
+      - name: Build and stage the signed aarch64 and x86_64 APKs
         env:
           SHA: ${{ needs.decide.outputs.short }}
         run: |
           set -euo pipefail
-          echo 'APK candidates:'
-          find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print
-          apk=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -type f \
-            -name 'app-*-release.apk' ! -name '*-unsigned.apk' | sort | head -n 1)
-          [ -n "$apk" ] || { echo 'No signed release APK produced' >&2; exit 1; }
-          echo "Verifying $apk"
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
+          outputs=apps/desktop/src-tauri/gen/android/app/build/outputs/apk
           mkdir -p dist-nightly
-          cp "$apk" "dist-nightly/frostflake-nightly-${SHA}-aarch64.apk"
+          for target in aarch64 x86_64; do
+            built=0
+            for attempt in 1 2; do
+              if (cd apps/desktop && npx tauri android build --target "$target" --apk); then
+                built=1
+                break
+              fi
+              [ "$attempt" -eq 2 ] && break
+              # Maven Central occasionally answers Kotlin artifact requests with 429.
+              echo "Android $target build failed on attempt $attempt; retrying once after 30s"
+              sleep 30
+            done
+            [ "$built" = 1 ] || { echo "Android $target build failed" >&2; exit 1; }
+            # Tauri 2 writes both targets to the same universal/release path.
+            # Stage each one before the next build overwrites it.
+            apk=$(find "$outputs" -type f -name 'app-*-release.apk' \
+              ! -name '*-unsigned.apk' | sort | head -n 1)
+            [ -n "$apk" ] || { echo "No signed release APK for $target" >&2; exit 1; }
+            abi=arm64-v8a
+            [ "$target" = x86_64 ] && abi=x86_64
+            listing=$(unzip -l "$apk")
+            printf '%s\n' "$listing" | grep -q "lib/$abi/" \
+              || { echo "$apk does not contain lib/$abi/" >&2; exit 1; }
+            echo "Verifying $target $apk"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
+            cp "$apk" "dist-nightly/frostflake-nightly-${SHA}-${target}.apk"
+            rm -f "$apk"
+          done
           ls -l dist-nightly
+      - name: Verify the staged Android assets
+        run: |
+          set -euo pipefail
+          for apk in dist-nightly/*.apk; do
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: android

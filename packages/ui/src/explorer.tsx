@@ -243,22 +243,50 @@ function loadMode(): ExplorerMode {
   } catch { return "files"; }
 }
 
-/** The object types, each opening its base (or saying there is none yet). */
+/** The object types, each opening its base; a type with no base yet can create its list. */
 function ObjectsList({ host, types, current, open, refresh }: {
   host: NoteHost; types: ObjectType[]; current?: string; open: (path: string) => void; refresh: number;
 }) {
-  const [missing, setMissing] = useState("");
+  const [missing, setMissing] = useState<ObjectType | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [problem, setProblem] = useState("");
   async function choose(type: ObjectType) {
+    setProblem("");
     try {
       if (!(await host.listPaths()).includes(type.base)) {
-        setMissing(`${type.name} has no base yet. It is created with the first object.`);
+        setMissing(type);
         return;
       }
     } catch { /* open it and let the base view say what is wrong */ }
-    setMissing("");
+    setMissing(null);
     open(type.base);
   }
-  useEffect(() => setMissing(""), [refresh]);
+  async function createList(type: ObjectType) {
+    if (!host.ensureObjectBase || creating) return;
+    setCreating(true);
+    setProblem("");
+    try {
+      const base = await host.ensureObjectBase(type.name);
+      setCreating(false);
+      if (base.status === "failed") {
+        setMissing(type);
+        setProblem(base.message ?? t("objects.baseFailed", "The list could not be created."));
+        return;
+      }
+      setMissing(null);
+      if (base.status === "base_modified") {
+        setProblem(t("objects.baseHandEdited", "{name}'s list was edited by hand, so it was left as it is.", { name: type.name }));
+        open(type.base);
+        return;
+      }
+      open(type.base);
+    } catch (error) {
+      setCreating(false);
+      setMissing(type);
+      setProblem(errorMessage(error));
+    }
+  }
+  useEffect(() => { setMissing(null); setProblem(""); }, [refresh]);
   return (
     <nav aria-label="Objects">
       {types.length === 0 && <p className="tree-note">No object types yet. Add one in Settings → Objects.</p>}
@@ -272,7 +300,15 @@ function ObjectsList({ host, types, current, open, refresh }: {
           </li>
         ))}
       </ul>
-      {missing && <p className="tree-note" role="status">{missing}</p>}
+      {missing && <p className="tree-note" role="status">
+        {t("objects.noBaseYet", "{name} has no list yet.", { name: missing.name })}
+        {host.ensureObjectBase && <> <button type="button" className="secondary" disabled={creating}
+          onClick={() => void createList(missing)}>
+          {creating ? t("objects.creatingList", "Creating…") : t("objects.createList", "Create the {name} list", { name: missing.name })}
+        </button></>}
+        {!host.ensureObjectBase && <span> {t("objects.baseWithFirstObject", "It is created with the first object.")}</span>}
+      </p>}
+      {problem && <p className="tree-note" role="alert">{problem}</p>}
     </nav>
   );
 }

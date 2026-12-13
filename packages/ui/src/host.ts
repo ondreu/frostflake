@@ -674,6 +674,14 @@ export interface NoteHost {
    */
   saveObjectTypes?(source: string, revision: string | null): Promise<{ revision: string }>;
   /**
+   * Writes the named type's `.base` when it is missing, reporting the same
+   * outcomes as `createObject`'s base: `created`, `unchanged`, or
+   * `base_modified` (a hand-edited base is reported, never overwritten).
+   * The Objects list offers this when a type has no base yet. Optional: a
+   * host without it just explains that the base arrives with the first object.
+   */
+  ensureObjectBase?(typeName: string): Promise<ObjectBase>;
+  /**
    * The pinned notes from `.frostflake/pinned.json`, in order, each marked
    * missing when the note is gone. A missing file lists none. Optional: a
    * host without pins leaves it out, and the sidebar Pinned section is
