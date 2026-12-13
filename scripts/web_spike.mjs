@@ -2008,7 +2008,7 @@ async function scenario(kind, url, workspace) {
   await page.locator(".table-handle-menu[role=menu]").getByRole("menuitem", { name: "Insert row below", exact: true }).click();
   await page.waitForTimeout(300);
   console.log("TABLE STATUS:", await page.locator(".status").first().textContent().catch(() => "(none)"));
-  slice = slice.replace("| Valve | 5 |\r\n", "| Valve | 5 |\r\n|   |   |\r\n");
+  slice = slice.replace("| Valve | 5 |\r\n", "| Valve | 5 |\r\n| | |\r\n");
   await waitForBytes(page, SLICE, encode(slice));
   assert.equal(await page.locator(".preview textarea").count(), 0, "no Markdown text field");
   await page.evaluate((path) => window.pkmSpike.store.remove(path), SLICE);
