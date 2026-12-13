@@ -1236,8 +1236,9 @@ impl Vault {
                         Err(error) => item.failure(error),
                     })
                 }
-                // A delete interrupted after its remove: the file is gone,
-                // so the item applied; report the broken links it planned.
+                // A delete interrupted after its move: the file left its
+                // path for the trash, so the item applied; report the
+                // broken links it planned and where the file waits.
                 Some(Entry::Pending {
                     after_revision,
                     broken_links,
@@ -1258,6 +1259,15 @@ impl Vault {
                         },
                         None => Vec::new(),
                     };
+                    let trash_path = self
+                        .list_trash()
+                        .ok()
+                        .and_then(|entries| {
+                            entries
+                                .into_iter()
+                                .find(|entry| entry.original_path == item.path)
+                                .map(|entry| entry.trash_path)
+                        });
                     Some(BatchOutcome::Applied {
                         revision: after_revision.clone(),
                         recovery_id: None,
@@ -1265,7 +1275,7 @@ impl Vault {
                         tag_conflicts: Vec::new(),
                         skipped_notes: Vec::new(),
                         broken_links: broken_links.clone(),
-                        trash_path: None,
+                        trash_path,
                     })
                 }
                 // A tag rename finishes the notes still due.
