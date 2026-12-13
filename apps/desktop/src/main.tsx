@@ -66,6 +66,7 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
       <div className="vault-settings-actions">
         {external && vault.id && <button type="button" className="secondary" onClick={() => setConfirming(true)}>{settingLabel}</button>}
         <button type="button" className="secondary" onClick={() => void closeVault().then(() => {
+          sessionStorage.setItem("pkm-welcome", "1");
           const next = new URL(location.href);
           next.searchParams.set("welcome", "1");
           location.assign(next);
@@ -140,7 +141,8 @@ function App({ vault, mobile, joining }: { vault: VaultInfo; mobile: boolean; jo
 // app-storage host (no folder picker); desktop keeps the system picker.
 const url = new URL(location.href);
 const joining = url.searchParams.get("setup") === "join";
-const welcomeRequested = url.searchParams.get("welcome") === "1";
+const welcomeRequested = url.searchParams.get("welcome") === "1" || sessionStorage.getItem("pkm-welcome") === "1";
+if (welcomeRequested) sessionStorage.removeItem("pkm-welcome");
 if (joining || welcomeRequested) {
   url.searchParams.delete("setup");
   url.searchParams.delete("welcome");
