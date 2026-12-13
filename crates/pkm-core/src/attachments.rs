@@ -656,7 +656,7 @@ mod tests {
         // ` 1`, ` 2`, … like an attachment; another file in the same import
         // that would land on it is planned after it, so two planned files
         // never share a path either.
-        let taken = ["Notes/a.md".to_owned(), "Notes/a 1.md".to_owned()];
+        let taken = ["a.md".to_owned(), "a 1.md".to_owned()];
         let plan = plan_folder_import(
             &taken,
             &[
@@ -667,7 +667,7 @@ mod tests {
                 "deep/deeper/c.md".to_owned(),
             ],
         );
-        assert_eq!(plan.copied, vec!["Notes/a 2.md", "Notes/sub/b.png", "Notes/deep/deeper/c.md"]);
+        assert_eq!(plan.copied, vec!["a 2.md", "sub/b.png", "deep/deeper/c.md"]);
         assert_eq!(
             plan.skipped,
             vec![
