@@ -147,6 +147,8 @@
 .glacier-shell .rail-space:hover { background: var(--color-surface-2); }
 .glacier-shell .doc { display: flex; flex: 1; flex-direction: column; overflow: hidden; }
 .glacier-shell .doc-head {
+  position: relative;
+  z-index: 9;
   display: flex;
   flex-wrap: wrap;
   flex: none;
