@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import { ArtifactRunner } from "./artifact-runner";
-import { createArtifactBridge } from "./artifact-bridge";
+import { createArtifactBridgeGuard } from "./hearth-bridge-guard";
 import { artifactNetworkUrl, fetchArtifactText } from "./artifact-network";
 import {
   grantArtifactPermission, hasArtifactPermission, subscribeArtifactPermissions,
@@ -114,7 +114,7 @@ function artifactStateRecords(source: string): ArtifactRecord[] {
 
 export function ArtifactView({ host, path, selection, fence, fallbackSource = "", hearthId, visible = true,
   templateId, allowTemplateAutorun = false, frequentNotes, selectedNotePath, onOpenNote, onOpenTasks,
-  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride }: {
+  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride, onHeartbeat, onWatchdogTick }: {
   host: NoteHost;
   path?: string;
   selection?: ArtifactSelection;
@@ -132,6 +132,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   onTemplateAutorun?: () => void;
   /** Keep grants in memory for externally opened read-only cards. */
   ephemeralPermissions?: boolean;
+  onHeartbeat?: () => void;
+  onWatchdogTick?: () => void;
   embedded?: boolean;
   sessionOnly?: boolean;
   titleOverride?: string;
@@ -223,12 +225,11 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     return () => { live = false; };
   }, [host, path, target, hearthId, fallbackSource, sessionOnly, refresh]);
 
-  const bridge = useMemo(() => createArtifactBridge({
+  const bridge = useMemo(() => createArtifactBridgeGuard({
     host,
     artifactId: instance,
-    contentHash: hash ?? "",
+    contentHash: () => hash ?? "",
     vaultKey: vaultKey ?? "",
-    canWrite: () => true,
     hasPermission: (capability) => permitted(capability),
     approveAction: async (capability, summary) => {
       if (!hash || !permitted("run") || !writeAllowed(instance, title, capability, summary)) return false;
@@ -391,6 +392,12 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   }
 
   const remembered = permitted("run");
+  const guardReason = bridge.reason();
+  const guardMessage = guardReason === "revoked"
+    ? t("artifact.revoked", "Stopped: this card's permission was revoked.")
+    : guardReason === "flooded"
+      ? t("artifact.flooded", "Stopped: this card was paused for flooding the bridge.")
+      : null;
   const canLoad = hearthId ? Boolean(host.hearthArtifactRead || fallbackSource) : Boolean(host.readArtifact && path);
   const runner = !snapshot && canLoad
     ? <p role="status">{message ?? t("artifact.loading", "Loading artifact…")}</p>
@@ -405,6 +412,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     title={title}
     className={full ? "artefact-full-frame" : "artefact-frame"}
     autoRun={remembered || hearthTemplateMayAutorun(profile, templateTrusted, allowTemplateAutorun)}
+    onHeartbeat={onHeartbeat}
+    onWatchdogTick={onWatchdogTick}
     onRun={() => {
       if (!hash) return false;
       if (!permissionVaultKey) {
@@ -418,6 +427,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   />;
   if (embedded) return <div className="artifact-view-embedded">
     {message && snapshot && <p role="status">{message}</p>}
+    {guardMessage && <p className="hearth-card-status" role="alert">{guardMessage}</p>}
     {undo && <button type="button" className="secondary" onClick={() => {
       setUndo(null);
       void undo().catch((error) => setMessage(errorMessage(error)));

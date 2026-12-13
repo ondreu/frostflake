@@ -37,7 +37,6 @@ export function createCardWatchdog(options: {
       entry.state = "stopped";
       options.onStop?.(id, "watchdog");
     }, timeoutMs);
-    entry.timer.unref?.();
   }
 
   function disarm(entry: { timer?: ReturnType<typeof setTimeout> }) {
