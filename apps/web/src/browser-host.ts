@@ -6,8 +6,12 @@ import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions.ts";
+import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types.ts";
 
 const RENAME_KEY = (plan: string) => `pkm-tag-rename-${plan}`;
+
+const HEARTH_LAYOUT_PATH = ".frostflake/home/layout.json";
+const MAX_HEARTH_LAYOUT_BYTES = 1024 * 1024;
 
 const messages = {
   invalid_range: "The selection must start and end at character boundaries.",
@@ -431,6 +435,85 @@ export function browserHost(
       const patch = core.planArtifactState(note.source, selection, edit);
       const saved = await this.editNote({ path, revision: fileRevision, patches: [patch] });
       return { ...core.artifactSnapshot(saved.source, selection), fileRevision: saved.revision };
+    },
+    async hearthRead(): Promise<HearthSnapshot | null> {
+      const bytes = await store.readBytes(HEARTH_LAYOUT_PATH);
+      if (bytes === null) return null;
+      if (bytes.byteLength > MAX_HEARTH_LAYOUT_BYTES) throw failed("too_large", "The saved Hearth layout is too large.");
+      let source: string;
+      try { source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+      catch { throw failed("invalid_hearth_layout", "The saved Hearth layout is not valid UTF-8."); }
+      try {
+        return { layout: await core.validateHearthLayout(source), revision: core.revision(bytes) };
+      } catch (error) {
+        const shaped = error as { code?: string; message?: string };
+        throw failed(shaped.code ?? "invalid_hearth_layout", shaped.message ?? "The saved Hearth layout is invalid.");
+      }
+    },
+    async hearthWrite(layout: HearthLayout, expectedRevision: string | null): Promise<HearthSnapshot> {
+      if (readOnly) throw failed("read_only", "This vault is read-only.");
+      let validated: HearthLayout;
+      try { validated = await core.validateHearthLayout(JSON.stringify(layout)); }
+      catch (error) {
+        const shaped = error as { code?: string; message?: string };
+        throw failed(shaped.code ?? "invalid_hearth_layout", shaped.message ?? "The Hearth layout is invalid.");
+      }
+      const bytes = new TextEncoder().encode(await core.serializeHearthLayout(validated));
+      if (bytes.byteLength > MAX_HEARTH_LAYOUT_BYTES) throw failed("too_large", "The Hearth layout is too large.");
+      const current = await store.readBytes(HEARTH_LAYOUT_PATH);
+      const currentRevision = current === null ? null : core.revision(current);
+      if (currentRevision !== expectedRevision) {
+        throw { kind: "conflict", current_revision: currentRevision ?? core.revision(new Uint8Array()) };
+      }
+      try { await store.writeIf(HEARTH_LAYOUT_PATH, bytes, expectedRevision); }
+      catch {
+        const now = await store.readBytes(HEARTH_LAYOUT_PATH);
+        throw { kind: "conflict", current_revision: now === null ? core.revision(new Uint8Array()) : core.revision(now) };
+      }
+      onWrite();
+      return { layout: validated, revision: core.revision(bytes) };
+    },
+    async hearthCardRead(id) {
+      const path = await core.hearthCardPath(id);
+      const stored = await store.read(path);
+      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+      core.artifactSnapshot(source, { kind: "file" });
+      return snapshot(`hearth:${id}`, stored.bytes, stored.revision);
+    },
+    async hearthCardWrite(id, source, expectedRevision) {
+      if (readOnly) throw failed("read_only", "This vault is read-only.");
+      const path = await core.hearthCardPath(id);
+      core.artifactSnapshot(source, { kind: "file" });
+      const bytes = new TextEncoder().encode(source);
+      try { await store.writeIf(path, bytes, expectedRevision); }
+      catch {
+        const current = await store.readBytes(path);
+        throw { kind: "conflict", current_revision: current === null ? core.revision(new Uint8Array()) : core.revision(current) };
+      }
+      onWrite();
+      return snapshot(`hearth:${id}`, bytes, core.revision(bytes));
+    },
+    async hearthArtifactRead(id) {
+      const path = await core.hearthCardPath(id);
+      const stored = await store.read(path);
+      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+      return { ...core.artifactSnapshot(source, { kind: "file" }), fileRevision: stored.revision };
+    },
+    async hearthArtifactWrite(id, fileRevision, edit) {
+      if (readOnly) throw failed("read_only", "This vault is read-only.");
+      const path = await core.hearthCardPath(id);
+      const stored = await store.read(path);
+      if (stored.revision !== fileRevision) throw { kind: "conflict", current_revision: stored.revision };
+      const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
+      const patch = core.planArtifactState(source, { kind: "file" }, edit);
+      const result = await store.edit({ path, expectedRevision: fileRevision, patches: [patch] });
+      if (!result.ok) {
+        if (result.error === "conflict") throw { kind: "conflict", current_revision: result.current_revision };
+        throw failed(result.error, messages[result.error] ?? "The Hearth artifact could not be updated.");
+      }
+      onWrite();
+      const updated = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.bytes);
+      return { ...core.artifactSnapshot(updated, { kind: "file" }), fileRevision: result.revision };
     },
     async planArtifactDailyAppend(source, line) {
       return core.planArtifactDailyAppend(source, line);
