@@ -2602,6 +2602,22 @@ class NoteController {
   }
 
   /**
+   * A deferred focus retry may only re-assert the caret while the user has not
+   * claimed focus elsewhere. Opening a control (View options, a dialog) right
+   * after a note loads otherwise gets its focus stolen a frame later; that
+   * control's blur handler then closes the menu the user just opened.
+   */
+  private focusStillWanted(): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active) return true;
+    // Only a control that closes on blur must keep focus once the user has
+    // opened it (the View options details, a dialog, the slash menu). Focus
+    // on a navigation button is fine to take: opening that note is exactly
+    // when the caret must be ready for typing.
+    return !active.closest("details[open], dialog[open], [role='dialog'][open], .slash-menu");
+  }
+
+  /**
    * A click's own default action (mousedown focusing the scroll container)
    * runs after the pointerdown handler and the microtask, and would take the
    * focus back from a synchronous focus. So the caret is placed in a
@@ -2611,7 +2627,7 @@ class NoteController {
     queueMicrotask(() => this.focusPendingCaret());
     const generation = this.syncGeneration;
     requestAnimationFrame(() => {
-      if (generation !== this.syncGeneration || this.editor.isDestroyed || this.editor.view.hasFocus()) return;
+      if (generation !== this.syncGeneration || this.editor.isDestroyed || this.editor.view.hasFocus() || !this.focusStillWanted()) return;
       this.focusPendingCaret();
     });
   }
@@ -2643,7 +2659,7 @@ class NoteController {
     if (view.hasFocus()) return;
     const generation = this.syncGeneration;
     requestAnimationFrame(() => {
-      if (generation !== this.syncGeneration || this.editor.isDestroyed || view.hasFocus()) return;
+      if (generation !== this.syncGeneration || this.editor.isDestroyed || view.hasFocus() || !this.focusStillWanted()) return;
       if (this.entries[index]?.kind === "pending") place();
     });
   }
@@ -2681,17 +2697,17 @@ class NoteController {
           const view = this.editor.view;
           view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
             .setMeta("frostflake", "local"));
-          view.focus();
+          if (this.focusStillWanted()) view.focus();
           const generation = this.syncGeneration;
           requestAnimationFrame(() => {
-            if (generation !== this.syncGeneration || this.editor.isDestroyed) return;
+            if (generation !== this.syncGeneration || this.editor.isDestroyed || !this.focusStillWanted()) return;
             if (!view.hasFocus()) {
               view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
                 .setMeta("frostflake", "local"));
               view.focus();
             }
           });
-        } else if (!this.editor.view.hasFocus()) {
+        } else if (!this.editor.view.hasFocus() && this.focusStillWanted()) {
           this.focusPendingCaret();
         }
       }
@@ -2701,7 +2717,7 @@ class NoteController {
     if (this.entries.length > 0 && !onlyBlank) return;
     this.entries = [];
     this.insertPendingAt(0, null);
-    this.focusPendingCaret();
+    if (this.focusStillWanted()) this.focusPendingCaret();
   }
 
   /** Kept for tests that drive the pending path directly. */
