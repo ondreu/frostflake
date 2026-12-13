@@ -934,3 +934,9 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
 - The Tauri/WASM host wiring for the digest planners is deferred (`docs/mcp-http.md`).
 - Nightly 50d8583 is published with the TYP-01 typing fix.
 - UI connect tasks running: tags/search, tasks, mermaid, sheets/bases. Queued: vault features, local network sync UI.
+
+### Status — December 13, ~01:10 UTC
+
+- gate-st merged (`fa5edaa`, all six jobs green, run 49047216474): Iris's sync-server stress fixes (SSS-02, 04, 08, 09, 10, 11) and mesh stress fixes (MESH-01, 03, 04, 05) with `MERGE_ALGORITHM` 11 (artifact state union plus criss-cross virtual merge base); the stress transport now serves checkpoints. Open: MESH-STRESS-06 (kill -9 probe divergence).
+- gate-cmr04 re-gated over `fa5edaa` as `e482fe1` (CMR-04 optional Argon2id passphrase; confirmed restore re-baseline in Settings → Sync, MCP `confirm_sync_restore`, CLI `--confirm-restore`); one test fixed for the new `revive` field. Follow-up: passphrase input on the restore screens and in the kit-restore CLI/MCP tools.
+- Iris: sheets task restarted (must keep `WEB_BROTLI_CAP = 570_000`); local network sync UI started; tags/search, tasks, mermaid, vault still running.
