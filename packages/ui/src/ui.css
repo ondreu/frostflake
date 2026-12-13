@@ -736,6 +736,8 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .sync-setup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .sync-setup .sync-setup-choice { display: flex; align-items: center; gap: 8px; }
 .kit-words { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 16px; margin: 0; padding-left: 28px; font-family: var(--mono); }
+.restore-kit textarea { min-height: 72px; max-height: 30vh; overflow-wrap: anywhere; }
+.restore-kit .instruction { color: var(--faint); font-size: 12px; }
 .pairing-code { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
 .pairing-address { font-family: var(--mono); user-select: all; }
 .add-device { margin-top: 16px; }

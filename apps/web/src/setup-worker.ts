@@ -14,6 +14,7 @@ type Request =
   | { id: number; op: "status" }
   | { id: number; op: "kitNeeds"; stateKey: string }
   | { id: number; op: "kitNew"; passphrase?: string }
+  | { id: number; op: "kitRestore"; words: string; passphrase: string }
   | { id: number; op: "kitDiscard" }
   | { id: number; op: "devices"; stateKey: string; server: string; vault_id: string }
   | { id: number; op: "remove"; stateKey: string; server: string; vault_id: string; device: string };
@@ -310,6 +311,19 @@ self.onmessage = async (event: MessageEvent<Request>) => {
           ? SetupKit.newWithPassphrase(request.passphrase)
           : new SetupKit();
         value = { words: kit.words(), challenge: kit.challenge() };
+        break;
+      }
+      case "kitRestore": {
+        // A wrong passphrase cannot be told from wrong words: both derive
+        // different keys, which the vault refuses. One plain answer either way.
+        try {
+          kit = request.passphrase
+            ? SetupKit.fromWordsWithPassphrase(request.words, request.passphrase)
+            : SetupKit.fromWords(request.words);
+        } catch {
+          throw new Error("The words or passphrase do not match. Check both and try again.");
+        }
+        value = { restored: true };
         break;
       }
       case "kitDiscard":

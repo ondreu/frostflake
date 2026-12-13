@@ -1,5 +1,29 @@
 # Verification
 
+## CMR-04 follow-up: passphrase on every kit restore (December 13, 2026)
+
+The restore screen in Settings → Sync and in first-run "Join a synced vault"
+asks for the 24 recovery words and, when the kit was made with one, an
+optional passphrase. A refusal is always "The words or passphrase do not
+match. Check both and try again." — no hint about which part was wrong.
+
+- Core: `crates/pkm-mesh/tests/recovery_passphrase.rs` and the new
+  `KitDraft` tests in `crates/pkm-mesh-native/src/setup.rs` round-trip a kit
+  with and without a passphrase and show that a wrong or missing passphrase
+  derives different keys.
+- CLI: `pkm-sync-client kit-key` takes the passphrase from a 0600 file
+  (`--passphrase-file`, or `PKM_KIT_PASSPHRASE_FILE`) or piped stdin, never
+  from a flag value. With the vault's public 16-hex fingerprint
+  (`--expect-fingerprint`) a wrong passphrase is refused. Covered by
+  `crates/pkm-sync-native/tests/kit_restore.rs`.
+- MCP: `restore_kit` takes `passphrase_file` and an optional
+  `expected_fingerprint`, and returns only a public fingerprint.
+- Desktop and web: `scripts/desktop_server_setup.mjs` and
+  `scripts/web_server_setup.mjs` create a synthetic passphrase kit, restore
+  it in a new vault through the window, and assert that neither the words
+  nor the passphrase reach logs, status or browser storage. Screenshots are
+  written with `PKM_SCREENSHOT_DIR` when set.
+
 ## CMR-04 passphrase and confirmed restore (December 12, 2026)
 
 Branch `iris/cmr04-restore` from `origin/iris/checkpoint-wiring` (`8ffc5e2`),

@@ -18,7 +18,7 @@ export const tauriSyncSetup: SyncSetupHost = {
   join: (address, code, name) => invoke("mesh_join", { address, code, name }),
   serverNeedsKit: () => invoke<boolean>("server_needs_kit"),
   serverNewKit: (passphrase = "") => invoke<KitView>("server_new_kit", { passphrase }),
-  serverSetup: (address, setupCode, name, answers) => invoke("server_setup", { server: address, setupCode, name, answers }),
+  serverSetup: (address, setupCode, name, answers, restore) => invoke("server_setup", { server: address, setupCode, name, answers, restore }),
   serverJoin: (address, code, name) => invoke("server_join", { address, code, name }),
   serverConfigured: () => invoke<boolean>("server_is_configured"),
   serverAddDevice: () => invoke<ServerPairingStatus>("server_add_device"),

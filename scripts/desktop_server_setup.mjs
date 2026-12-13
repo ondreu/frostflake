@@ -18,6 +18,14 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const secondPort = 4500 + (process.pid % 1000);
 const secondDriverUrl = process.env.TAURI_DRIVER_URL_SECOND ?? `http://127.0.0.1:${secondPort}`;
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
+const KIT_PASSPHRASE = "a desktop kit passphrase for the synthetic restore";
+const screenshotDir = process.env.PKM_SCREENSHOT_DIR;
+async function snap(window, name) {
+  if (!screenshotDir) return;
+  await mkdir(screenshotDir, { recursive: true });
+  const png = await window.call("GET", "/screenshot");
+  await writeFile(join(screenshotDir, `${name}.png`), Buffer.from(png, "base64"));
+}
 let secondDriverProcess;
 
 function webdriver(method, path, body, base = driver) {
@@ -127,6 +135,7 @@ const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-server-setup-"));
 const children = [];
 let firstSession;
 let secondSession;
+let restoreSession;
 let proxy;
 
 async function startSecondDriver() {
@@ -187,7 +196,8 @@ async function openSync(window) {
 
 async function setInput(window, selector, value) {
   await window.run(`const input = document.querySelector(arguments[0]);
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, arguments[1]);
+    const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(input, arguments[1]);
     input.dispatchEvent(new Event('input', { bubbles: true }));`, selector, value);
 }
 
@@ -229,7 +239,8 @@ try {
   await first.window.click(await first.window.button("Set up this server"));
   await first.window.fill("form[aria-label='Set up this server'] input[placeholder]", proxy.address);
   await first.window.fill("form[aria-label='Set up this server'] input[autocomplete=off]", setupCode.stdout.trim());
-  await first.window.fill("form[aria-label='Set up this server'] label:last-of-type input", "Desktop");
+  await first.window.fill("form[aria-label='Set up this server'] label:nth-of-type(3) input", "Desktop");
+  await first.window.fill("form[aria-label='Set up this server'] input[type=password]", KIT_PASSPHRASE);
   await first.window.click(await first.window.button("Set up"));
   await first.window.until("return document.querySelectorAll('.kit-words li').length === 24");
   const words = await first.window.run("return [...document.querySelectorAll('.kit-words li')].map((li) => li.textContent)");
@@ -317,6 +328,57 @@ try {
   await openRecent(secondAgain.window, "Second");
   await openSync(secondAgain.window);
   await secondAgain.window.until("return document.querySelector('.settings-workspace')?.innerText.includes('removed from the vault')");
+  // The driver allows one active window per application; release both
+  // existing sessions before opening the restore window.
+  await webdriver("DELETE", `/session/${secondSession}`, null, secondDriverUrl).catch(() => {});
+  secondSession = undefined;
+  await webdriver("DELETE", `/session/${firstSession}`).catch(() => {});
+  firstSession = undefined;
+
+  // 6. First-run restore: a new vault restores the synthetic kit from its
+  // words and passphrase through Settings → Sync → Restore from recovery kit.
+  // A server issues only one setup code, so the restore claims a second,
+  // separate server with its own code.
+  const restoreServerState = join(workspace, "restore-server-state");
+  await mkdir(restoreServerState, { mode: 0o700 });
+  const restoreCode = spawnSync(serverBinary, [restoreServerState, "setup-code"], { encoding: "utf8" });
+  assert.equal(restoreCode.status, 0, restoreCode.stderr);
+  const restoreProcess = spawn(serverBinary, [restoreServerState, "serve", "127.0.0.1:0"], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  children.push(restoreProcess);
+  const restoreAddress = await new Promise((resolveLine, reject) => {
+    let buffered = "";
+    restoreProcess.stderr.on("data", (chunk) => {
+      buffered += chunk;
+      const line = buffered.split("\n").slice(0, -1).find((part) => part.includes("listening on "));
+      if (line) resolveLine(line.match(/listening on (\S+)/)[1]);
+    });
+    restoreProcess.once("exit", (code) => reject(new Error(`restore server exited with ${code}`)));
+  });
+  const restoreConfig = join(workspace, "restore-config");
+  const restorePlaces = join(workspace, "Restore");
+  await mkdir(restorePlaces);
+  const restored = await launch(restoreConfig, restorePlaces);
+  restoreSession = restored.sessionId;
+  await createVault(restored.window, "Restore");
+  await openSync(restored.window);
+  await restored.window.click(await restored.window.button("Restore from recovery kit"));
+  const kitForm = "form[aria-label='Restore from recovery kit']";
+  await restored.window.until(`return document.querySelector("${kitForm}") !== null`);
+  await setInput(restored.window, `${kitForm} label:nth-of-type(1) input`, "Restored desktop");
+  await setInput(restored.window, `${kitForm} label:nth-of-type(2) input`, `http://${restoreAddress}`);
+  await setInput(restored.window, `${kitForm} label:nth-of-type(3) input`, restoreCode.stdout.trim());
+  await setInput(restored.window, `${kitForm} textarea`, words.join(" "));
+  await setInput(restored.window, `${kitForm} input[type=password]`, KIT_PASSPHRASE);
+  await snap(restored.window, "desktop-restore-from-kit");
+  await restored.window.click(await restored.window.button("Restore this vault"));
+  await restored.window.until("return document.querySelector(\"section[aria-label='Add a server device'] button\")?.textContent === 'Add a device'");
+  await snap(restored.window, "desktop-restore-from-kit-done");
+  const restoreLog = await readFile(`${restoreConfig}.log`, "utf8").catch(() => "");
+  assert.ok(!restoreLog.includes(KIT_PASSPHRASE) && !restoreLog.includes(words.join(" ")),
+    "the restore wrote a kit secret to the app log");
+  console.log("restore: a new vault restored the passphrase kit through the window without leaking its secrets");
 
   console.log("Desktop server setup checks passed: the first window claimed the server through the recovery-kit "
     + "screen, the second joined by link and code, notes crossed both ways byte for byte, and the second showed "
@@ -324,6 +386,7 @@ try {
 } finally {
   if (firstSession) await webdriver("DELETE", `/session/${firstSession}`).catch(() => {});
   if (secondSession) await webdriver("DELETE", `/session/${secondSession}`).catch(() => {});
+  if (restoreSession) await webdriver("DELETE", `/session/${restoreSession}`).catch(() => {});
   for (const child of children) child.kill("SIGKILL");
   secondDriverProcess?.kill("SIGKILL");
   proxy?.server.close();

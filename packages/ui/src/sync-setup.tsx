@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "./host";
+import { KIT_RESTORE_WRONG_KEY, kitRestoreError, submitRestoreKit, type KitRestore } from "./kit-restore";
 import { t } from "./i18n";
+
+export type { KitRestore } from "./kit-restore";
 
 // Settings → Sync when sync is off: set up sync between the user's own
 // devices without settings files. The first device creates the group and
@@ -60,8 +63,9 @@ export interface SyncSetupHost {
   serverNeedsKit(): Promise<boolean>;
   /** Creates the recovery kit for a first server setup. */
   serverNewKit(passphrase?: string): Promise<KitView>;
-  /** Claims a server with its one-time setup code. */
-  serverSetup(address: string, setupCode: string, name: string, answers: string[] | null): Promise<void>;
+  /** Claims a server with its one-time setup code. `restore` rebuilds an
+   *  existing kit from typed words and an optional passphrase. */
+  serverSetup(address: string, setupCode: string, name: string, answers: string[] | null, restore?: KitRestore): Promise<void>;
   /** Joins a server vault by link or bare address. */
   serverJoin(address: string, code: string, name: string): Promise<void>;
   serverConfigured(): Promise<boolean>;
@@ -198,6 +202,75 @@ function PassphraseField({ value, onChange }: {
           "Leave this empty to use only the 24 words. If you forget a passphrase you set here, the kit is useless: the words alone cannot restore your notes or add devices.")}
       </span>
     </label>
+  );
+}
+
+/** Settings → Sync and first-run: restore an existing kit by typing its
+ *  words and, when it was made with one, its passphrase. */
+function RestoreKit({ host, suggested, onDone, onBack }: {
+  host: SyncSetupHost; suggested: string; onDone: () => void; onBack: () => void;
+}) {
+  const [name, setName] = useState(suggested);
+  const [address, setAddress] = useState("");
+  const [code, setCode] = useState("");
+  const [words, setWords] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+  const [message, setMessage] = useState("");
+  const [working, setWorking] = useState(false);
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setWorking(true);
+    setMessage("");
+    // The words and passphrase go to the host only, never to a log, status
+    // or a page URL. Any kit refusal gets the same plain answer.
+    void submitRestoreKit(host, { name, address, code, words, passphrase }).then(onDone, () => setMessage(t(KIT_RESTORE_WRONG_KEY, kitRestoreError)))
+      .finally(() => setWorking(false));
+  };
+
+  return (
+    <form className="sync-setup restore-kit" aria-label={t("sync.restore.heading", "Restore from recovery kit")} onSubmit={submit}>
+      <h3>{t("sync.restore.heading", "Restore from recovery kit")}</h3>
+      <p className="instruction">
+        {t("sync.restore.intro",
+          "Type the 24 words from your recovery kit. If you protected the kit with a passphrase, type it too; leave the passphrase empty if you did not set one. Keep the words private: anyone who has them can read your notes.")}
+      </p>
+      <DeviceName value={name} onChange={setName} />
+      <label>
+        {t("sync.restore.address", "Sync server address")}
+        <input value={address} required onChange={(event) => setAddress(event.target.value)} />
+      </label>
+      <label>
+        {t("sync.restore.code", "One-time setup code")}
+        <input value={code} required onChange={(event) => setCode(event.target.value)} />
+      </label>
+      <label>
+        {t("sync.restore.words", "Recovery words")}
+        <textarea value={words} rows={4} required autoComplete="off" spellCheck={false}
+          onChange={(event) => setWords(event.target.value)} />
+        <span className="instruction">
+          {t("sync.restore.words.hint", "All 24 words, separated by spaces, in the order you saved them.")}
+        </span>
+      </label>
+      <label>
+        {t("sync.restore.passphrase", "Recovery passphrase (optional)")}
+        <input type="password" autoComplete="off" value={passphrase}
+          onChange={(event) => setPassphrase(event.target.value)} />
+        <span className="instruction">
+          {t("sync.restore.passphrase.hint",
+            "Only fill this in if you set a passphrase when you made the kit. Without it, the words alone cannot restore your notes.")}
+        </span>
+      </label>
+      {message && <p role="alert">{message}</p>}
+      <div className="sync-setup-actions">
+        <button type="submit" disabled={working || !name.trim() || !address.trim() || !code.trim() || !words.trim()}>
+          {t("sync.restore.submit", "Restore this vault")}
+        </button>
+        <button type="button" className="ghost" onClick={onBack} disabled={working}>
+          {t("common.back", "Back")}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -616,7 +689,7 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
   host: SyncSetupHost; onStarted: () => void; joining?: boolean; peerAvailable?: boolean;
 }) {
   const [state, setState] = useState<SetupState | null>(null);
-  const [step, setStep] = useState<"choose" | "choose-join" | "create" | "join" | "server-create" | "server-join">(
+  const [step, setStep] = useState<"choose" | "choose-join" | "create" | "join" | "restore" | "server-create" | "server-join">(
     joining ? (peerAvailable ? "choose-join" : "server-join") : "choose",
   );
   const [message, setMessage] = useState("");
@@ -638,6 +711,7 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
       <div className="sync-setup-actions">
         <button type="button" className="secondary" onClick={() => setStep("join")}>{t("sync.joinOtherDevice", "Join my other device")}</button>
         <button type="button" className="secondary" onClick={() => setStep("server-join")}>{t("sync.joinServerVault", "Join a server vault")}</button>
+        <button type="button" className="secondary" onClick={() => setStep("restore")}>{t("sync.restore.heading", "Restore from recovery kit")}</button>
         <button type="button" className="ghost" onClick={() => setStep("choose")}>{t("common.back", "Back")}</button>
       </div>
     </section>
@@ -647,6 +721,9 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
   }
   if (step === "join") {
     return <JoinGroup host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose")} />;
+  }
+  if (step === "restore") {
+    return <RestoreKit host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep(joining ? "choose-join" : "choose")} />;
   }
   if (step === "server-create") {
     return <ServerCreate host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose")} />;
@@ -672,6 +749,9 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
       <div className="sync-setup-actions">
         <button type="button" className="secondary" onClick={() => setStep("server-create")}>Set up this server</button>
         <button type="button" className="secondary" onClick={() => setStep("server-join")}>Join a server vault</button>
+        <button type="button" className="secondary" onClick={() => setStep("restore")}>
+          {t("sync.restore.heading", "Restore from recovery kit")}
+        </button>
       </div>
     </section>
   );

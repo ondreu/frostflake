@@ -21,7 +21,7 @@ use std::{
 };
 
 use pkm_mesh::{
-    MemberKey, RecoveryKit,
+    InvalidKit, MemberKey, RecoveryKit,
     pairing::{self, PairError},
 };
 use pkm_vault_fs::Vault;
@@ -68,6 +68,22 @@ impl KitDraft {
             kit: RecoveryKit::generate(),
             challenge: random_challenge(),
         }
+    }
+
+    /// Restores an existing kit from its words and optional passphrase.
+    /// The derived keys are exactly the ones the kit was made with; a wrong
+    /// passphrase derives different ones and the vault refuses them, so no
+    /// local check can tell a wrong passphrase from a different kit.
+    pub fn restore(words: &str, passphrase: &str) -> Result<Self, InvalidKit> {
+        let kit = if passphrase.is_empty() {
+            RecoveryKit::from_words(words)?
+        } else {
+            RecoveryKit::from_words_with_passphrase(words, passphrase)?
+        };
+        Ok(Self {
+            kit,
+            challenge: random_challenge(),
+        })
     }
 
     /// A draft whose keys need the words and this passphrase. An empty
@@ -683,6 +699,34 @@ mod tests {
     fn a_concrete_host_is_shown_as_written() {
         assert_eq!(addresses_for("127.0.0.1", 7421), vec!["127.0.0.1:7421"]);
         assert_eq!(addresses_for("::1", 7421), vec!["[::1]:7421"]);
+    }
+
+    #[test]
+    fn restoring_a_kit_round_trips_its_derived_keys() {
+        let made = KitDraft::new_with_passphrase("a private phrase");
+        let words = made.words().join(" ");
+        let restored = KitDraft::restore(&words, "a private phrase").expect("the kit restores");
+        assert_eq!(restored.server_content_key(), made.server_content_key());
+        assert_eq!(restored.recovery_public(), made.recovery_public());
+        assert_eq!(restored.owner_signing_key(), made.owner_signing_key());
+
+        let plain = KitDraft::new();
+        let plain_words = plain.words().join(" ");
+        let restored =
+            KitDraft::restore(&plain_words, "").expect("a kit without a passphrase restores");
+        assert_eq!(restored.server_content_key(), plain.server_content_key());
+        assert_eq!(restored.recovery_public(), plain.recovery_public());
+    }
+
+    #[test]
+    fn a_wrong_or_missing_passphrase_derives_different_keys() {
+        let made = KitDraft::new_with_passphrase("a private phrase");
+        let words = made.words().join(" ");
+        let wrong = KitDraft::restore(&words, "another phrase").expect("the words still parse");
+        assert_ne!(wrong.recovery_public(), made.recovery_public());
+        assert_ne!(wrong.server_content_key(), made.server_content_key());
+        let missing = KitDraft::restore(&words, "").expect("the words still parse");
+        assert_ne!(missing.recovery_public(), made.recovery_public());
     }
 
     #[test]
