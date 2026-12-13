@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { columnName } from "./grid";
-import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress, type GridPosition } from "./grid-controls";
+import { CellBar, csvText, downloadBytes, gridAddress, type GridPosition } from "./grid-controls";
 import type { TableEdit } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
