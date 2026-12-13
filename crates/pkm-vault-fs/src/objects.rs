@@ -168,6 +168,13 @@ impl Vault {
                 .into_type(path, &[])
                 .map_err(|message| object_error("invalid_type", message))?;
             kind.template_body = Some(body);
+            if kind.view.columns.is_empty() {
+                kind.view.columns = kind
+                    .properties
+                    .iter()
+                    .map(|property| property.key.clone())
+                    .collect();
+            }
             types.push(kind);
         }
         validate_type_set(&types)?;
