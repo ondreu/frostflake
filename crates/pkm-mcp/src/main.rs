@@ -2378,12 +2378,13 @@ impl Server {
         let note_path = input.note_path.clone();
         let name = input.name.clone();
         let result = tokio::task::spawn_blocking(move || {
-            vault.import_attachment_limited(
+            vault.import_attachment_with_setting(
                 &bytes,
                 &name,
                 folder.as_deref(),
                 note_path.as_deref(),
                 64 * 1024 * 1024,
+                None,
             )
         })
         .await

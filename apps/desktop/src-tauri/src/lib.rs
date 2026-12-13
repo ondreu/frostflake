@@ -942,6 +942,7 @@ fn decode_base64(text: &str) -> Result<Vec<u8>, CommandError> {
 async fn import_attachment(
     session: tauri::State<'_, Session>,
     request: ImportAttachmentRequest,
+    device_setting: Option<String>,
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
@@ -949,11 +950,13 @@ async fn import_attachment(
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
-            .import_attachment(
+            .import_attachment_with_setting(
                 &data,
                 &request.name,
                 request.folder.as_deref(),
                 request.note_path.as_deref(),
+                64 * 1024 * 1024,
+                device_setting.as_deref(),
             )
             .map(|receipt| serde_json::json!({"path": receipt.path, "embed": receipt.embed}))
     })

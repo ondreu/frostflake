@@ -195,7 +195,24 @@ impl Vault {
         note_path: Option<&str>,
         limit: u64,
     ) -> Result<AttachmentReceipt, VaultError> {
-        self.plan_and_write_attachment(bytes, name, folder, note_path, limit)
+        self.plan_and_write_attachment(bytes, name, folder, note_path, limit, None)
+    }
+
+    /// Like [`Vault::import_attachment_limited`] with the device's
+    /// attachment-folder setting (Settings → Editor, in the Obsidian
+    /// spellings): it names the folder only in our own vaults, exactly as
+    /// the web host plans it, so an external vault's own
+    /// `attachmentFolderPath` still wins on every host.
+    pub fn import_attachment_with_setting(
+        &self,
+        bytes: &[u8],
+        name: &str,
+        folder: Option<&str>,
+        note_path: Option<&str>,
+        limit: u64,
+        device_setting: Option<&str>,
+    ) -> Result<AttachmentReceipt, VaultError> {
+        self.plan_and_write_attachment(bytes, name, folder, note_path, limit, device_setting)
     }
 
     fn plan_and_write_attachment(
@@ -205,6 +222,7 @@ impl Vault {
         folder: Option<&str>,
         note_path: Option<&str>,
         limit: u64,
+        device_setting: Option<&str>,
     ) -> Result<AttachmentReceipt, VaultError> {
         pkm_core::attachments::check_attachment_name(name)
             .map_err(|error| attachment_error(error.code(), error.to_string()))?;
@@ -227,9 +245,20 @@ impl Vault {
                 .map_err(|error| attachment_error(error.code(), error.to_string()))?,
             None => None,
         };
-        let target_folder =
-            pkm_core::attachments::attachment_folder(folder, obsidian.as_deref(), note_path)
+        let target_folder = if let Some(explicit) = folder {
+            pkm_core::attachments::attachment_folder(Some(explicit), None, note_path)
+        } else if let Some(obsidian_folder) = obsidian.as_deref() {
+            pkm_core::attachments::attachment_folder(None, Some(obsidian_folder), note_path)
+        } else if let Some(setting) = device_setting {
+            // Our own vaults: the device setting names the folder, planned
+            // by the same core rule the web host uses.
+            let parsed = pkm_core::attachments::folder_setting(Some(setting))
                 .map_err(|error| attachment_error(error.code(), error.to_string()))?;
+            pkm_core::attachments::resolve_folder_setting(&parsed, note_path)
+        } else {
+            pkm_core::attachments::attachment_folder(None, None, note_path)
+        }
+        .map_err(|error| attachment_error(error.code(), error.to_string()))?;
         self.check_write(Path::new(&target_folder))?;
         // Names already in use in the target folder, so the planned name
         // is free: a file, a folder, or a link at the candidate path all
@@ -356,7 +385,7 @@ impl Vault {
         // file is never held whole just to be described; the size counts
         // the same bytes, so a file that grew meanwhile is described as
         // read here.
-        let mut digest = <sha2::Sha256 as sha2::Digest>::new();
+        let mut digest: sha2::Sha256 = sha2::Digest::new();
         sha2::Digest::update(&mut digest, &head);
         let mut total = head.len() as u64;
         let mut rest = [0u8; 8192];
@@ -703,6 +732,49 @@ mod tests {
             report.skipped,
             vec![("big.bin".to_owned(), "too_large".to_owned())]
         );
+    }
+
+    #[test]
+    fn a_device_setting_names_the_folder_only_in_our_own_vaults() {
+        // Our vault: the device setting applies (beside the note).
+        let root = fixture();
+        let vault = Vault::open(root.path()).unwrap();
+        let receipt = vault
+            .import_attachment_with_setting(
+                b"bytes",
+                "pic.png",
+                None,
+                Some("Note.md"),
+                1024,
+                Some("./"),
+            )
+            .unwrap();
+        assert_eq!(receipt.path, "pic.png");
+        assert_eq!(receipt.embed, "![[pic.png]]");
+        // An invalid device setting is refused, never silently replaced.
+        assert!(vault
+            .import_attachment_with_setting(b"b", "x.png", None, Some("Note.md"), 1024, Some("../x"))
+            .is_err());
+        // An external Obsidian vault's own setting wins over the device's.
+        let root = fixture();
+        fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+        fs::write(
+            root.path().join(".obsidian/app.json"),
+            "{\"attachmentFolderPath\": \"Assets\"}",
+        )
+        .unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        let receipt = vault
+            .import_attachment_with_setting(
+                b"bytes",
+                "pic.png",
+                None,
+                Some("Note.md"),
+                1024,
+                Some("./"),
+            )
+            .unwrap();
+        assert_eq!(receipt.path, "Assets/pic.png");
     }
 
     #[test]

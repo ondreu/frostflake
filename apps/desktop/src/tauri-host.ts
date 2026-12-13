@@ -212,11 +212,22 @@ export const tauriHost: NoteHost = {
     for (let at = 0; at < request.bytes.length; at += chunk) {
       binary += String.fromCharCode(...request.bytes.subarray(at, at + chunk));
     }
+    // The device's attachment-folder setting (Settings → Editor), read
+    // fresh so a change applies at once. The vault layer uses it only in
+    // our own vaults; an external vault's own setting still wins.
+    let deviceSetting: string | null = null;
+    try {
+      const saved = JSON.parse(localStorage.getItem("pkm-settings") ?? "null") as
+        { attachmentFolder?: unknown } | null;
+      const folder = typeof saved?.attachmentFolder === "string" ? saved.attachmentFolder.trim() : "";
+      deviceSetting = folder === "" ? null : folder;
+    } catch { /* unreadable settings: the default folder */ }
     return invoke<ImportedAttachment>("import_attachment", {
       request: {
         name: request.name, folder: request.folder ?? null, notePath: request.notePath ?? null,
         bytesBase64: btoa(binary),
       },
+      deviceSetting,
     });
   },
   importPaths: (request) => invoke<ImportedAttachment[]>("import_paths", { request }),
