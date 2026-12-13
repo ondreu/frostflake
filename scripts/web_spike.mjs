@@ -3843,7 +3843,7 @@ async function mermaidEditor(kind, url) {
     await waitForBytes(page, path, encode(renamed.replace(added[0], "")));
 
     // An edit made outside the app is picked up by Reload, not overwritten.
-    const outside = renamed.replace(added[0], "").replace("A[Order]", "A[Captured]");
+    const outside = renamed.replace(added[0], "").replace("D[Order]", "D[Captured]");
     await putExternal(page, path, encode(outside));
     await editor.locator("[data-mermaid-reload]").click();
     await editor.locator('[data-mermaid-node="D"] title').filter({ hasText: "Captured" }).waitFor({ state: "attached" });
