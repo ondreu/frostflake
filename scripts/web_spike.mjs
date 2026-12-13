@@ -574,8 +574,8 @@ async function bytesOf(page, path) {
 }
 
 async function slashMenu(page) {
-  const task = await slashInsert(page, "/task", "- [ ] \n");
-  assert.equal(task, "- [ ] \n", "task replaces the whole /query, leaving the note's line ending");
+  const task = await slashInsert(page, "/task", "- [ ] #task \n");
+  assert.equal(task, "- [ ] #task \n", "a slash Task carries the vault filter tag so the Tasks view lists it");
   const code = await slashInsert(page, "/code", "```rust\n\n```\n", "rust");
   assert.equal(code, "```rust\n\n```\n", "the chosen language is written after the backticks");
   await slashStart(page);
