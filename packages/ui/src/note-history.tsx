@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { diffLines, foldUnchanged } from "./conflicts";
 import { FullScreen } from "./fullscreen";
 import { errorMessage, type NoteHost, type NoteVersion, type Snapshot } from "./host";
 import { t } from "./i18n";
@@ -14,9 +15,11 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   const [versions, setVersions] = useState<NoteVersion[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [comparison, setComparison] = useState<{ current: Snapshot; previous: Snapshot } | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [loadRetry, setLoadRetry] = useState(0);
   useEffect(() => {
     let active = true;
     void host.listNoteVersions?.(path).then((value) => {
@@ -27,7 +30,7 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
       else setError(errorMessage(failure));
     });
     return () => { active = false; };
-  }, [host, path]);
+  }, [host, path, loadRetry]);
 
   useEffect(() => {
     if (!selected || !host.readNoteVersion) return;
@@ -37,6 +40,12 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
     }, (failure) => { if (active) setError(errorMessage(failure)); });
     return () => { active = false; };
   }, [host, path, selected, retry]);
+
+  const lines = useMemo(
+    () => comparison ? diffLines(comparison.current.source, comparison.previous.source) : null,
+    [comparison],
+  );
+  const changed = lines !== null && lines.some((line) => line.side !== "same");
 
   async function restore() {
     if (!canWrite || !comparison || saving) return;
@@ -50,6 +59,7 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
     } catch (failure) {
       if ((failure as { kind?: string } | null)?.kind === "conflict") {
         setComparison(null);
+        setConfirming(false);
         setRetry((count) => count + 1);
         setError(t("history.changed", "The note changed. Review the updated comparison before restoring."));
       } else {
@@ -63,15 +73,18 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   const title = t("history.title", "Version history");
   return <FullScreen title={title} onClose={() => { if (!saving) onClose(); }}>
     <div className="note-history">
-      {error && <p role="alert">{error}</p>}
+      <p className="instruction">{t("history.intro", "Earlier versions saved by sync. Pick one to see what changed, then restore it as a new version — nothing is overwritten.")}</p>
+      {error && <p role="alert">{error} <button type="button" className="secondary" disabled={saving}
+        onClick={() => { setError(""); setLoadRetry((count) => count + 1); }}>{t("history.retry", "Try again")}</button></p>}
       {!versions && !error && <p role="status">{t("history.loading", "Loading versions…")}</p>}
-      {versions?.length === 0 && <p>{t("history.empty", "This vault has no retained versions for this note.")}</p>}
+      {versions?.length === 0 && <p>{t("history.empty", "This vault has no retained versions for this note yet. Versions appear here after the note syncs. Turning on sync keeps earlier versions of every note.")}</p>}
       {!!versions?.length && <ul aria-label={t("history.retained", "Retained versions")}>
         {versions.map((version) => <li key={version.revision}><button type="button" className="secondary"
           data-revision={version.revision} aria-pressed={version.revision === selected} disabled={saving}
           onClick={() => {
             if (version.revision === selected) return;
             setComparison(null);
+            setConfirming(false);
             setError("");
             setSelected(version.revision);
           }}>
@@ -82,15 +95,37 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
       </ul>}
       {selected && !comparison && !error && <p role="status">{t("history.comparing", "Loading comparison…")}</p>}
       {comparison && <div className="history-comparison">
-        <div className="pending-comparison">
-          <section aria-label={t("history.current", "Current note")}><h3>{t("history.current", "Current note")}</h3>
-            <pre>{comparison.current.source}</pre></section>
-          <section aria-label={t("history.selected", "Selected version")}><h3>{t("history.selected", "Selected version")}</h3>
-            <pre>{comparison.previous.source}</pre></section>
-        </div>
-        {canWrite && comparison.previous.source !== comparison.current.source &&
-          <button type="button" disabled={saving} onClick={() => void restore()}>{saving
+        {lines === null
+          ? <div className="pending-comparison">
+            <section aria-label={t("history.current", "Current note")}><h3>{t("history.current", "Current note")}</h3>
+              <pre>{comparison.current.source}</pre></section>
+            <section aria-label={t("history.selected", "Selected version")}><h3>{t("history.selected", "Selected version")}</h3>
+              <pre>{comparison.previous.source}</pre></section>
+          </div>
+          : !changed
+            ? <p className="instruction">{t("history.same", "This version has the same text as the note now.")}</p>
+            : <ol className="compare" aria-label={t("history.differences", "Differences")}>
+              {foldUnchanged(lines).map((row, index) => row.kind === "gap" ? (
+                <li key={index} className="compare-gap">{row.count === 1 ? t("history.oneUnchanged", "1 unchanged line") : t("history.unchanged", "{count} unchanged lines", { count: row.count })}</li>
+              ) : (
+                <li key={index} className={`compare-${row.line.side}`}>
+                  {row.line.side !== "same" && (
+                    <span className="compare-side">{row.line.side === "note" ? t("history.currentShort", "Now") : t("history.selectedShort", "Then")}</span>
+                  )}
+                  <span className="compare-text">{row.line.text || " "}</span>
+                </li>
+              ))}
+            </ol>}
+        {canWrite && comparison.previous.source !== comparison.current.source && !confirming &&
+          <button type="button" disabled={saving} onClick={() => setConfirming(true)}>{saving
             ? t("history.restoring", "Restoring…") : t("history.restore", "Restore as new version")}</button>}
+        {canWrite && confirming && <div className="conflict-actions">
+          <p className="instruction">{t("history.confirmRestore", "Replace the note now with this version? The current text stays in history, so this can be undone.")}</p>
+          <button type="button" disabled={saving} onClick={() => void restore()}>{saving
+            ? t("history.restoring", "Restoring…") : t("history.confirm", "Yes, restore this version")}</button>
+          <button type="button" className="secondary" disabled={saving} onClick={() => setConfirming(false)}>{t("history.cancel", "Cancel")}</button>
+        </div>}
+        {!canWrite && <p className="instruction">{t("history.readOnly", "This app opened the vault read-only, so this version cannot be restored here.")}</p>}
       </div>}
     </div>
   </FullScreen>;

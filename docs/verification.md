@@ -275,7 +275,7 @@ Latest: December 12, `a76b99c`, CI gate green on all six jobs. Tests in `pkm-mes
 
 ## No-lost-edit properties
 
-Latest: December 13, gate `a7a90af` green on all six jobs. `tests/no_lost_edit_props.rs` in `pkm-sync`, `pkm-sync-server` and `pkm-mesh`: random interleavings of edits, offline periods and syncs end with every edit either in the merged text or in a visible conflict record. No production bug. Known gap: the server's pending-conflict record exists only on the device that lost the compare-and-swap.
+Latest: December 13, gate `3af2550` green on all six jobs (oracle fix: a killed pull no longer counts as synced; shrunk case Edit → KillPull → own Delete pinned as a deliberate discard; it had failed CI at random). First run: gate `a7a90af`. `tests/no_lost_edit_props.rs` in `pkm-sync`, `pkm-sync-server` and `pkm-mesh`: random interleavings of edits, offline periods and syncs end with every edit either in the merged text or in a visible conflict record. No production bug. Known gap: the server's pending-conflict record exists only on the device that lost the compare-and-swap.
 
 ## Automated crypto checks (cargo-deny, KATs, fuzzing, properties)
 

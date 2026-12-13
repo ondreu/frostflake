@@ -129,3 +129,30 @@ fn history_outside_the_read_scope_is_refused() {
     drop(scoped);
     drop(root);
 }
+
+#[test]
+fn compare_note_versions_lines_up_the_current_and_the_selected_version() {
+    let (_root, vault) = vault();
+    let listed = vault.note_versions(&TwoVersions, "Plan.md").unwrap();
+    let compared = vault
+        .compare_note_version(&TwoVersions, "Plan.md", &listed[1].revision)
+        .unwrap();
+    // FIRST is the older version; SECOND is the note now at the path.
+    assert_eq!(compared.revision, listed[1].revision);
+    let sides: Vec<(&str, &str)> = compared
+        .lines
+        .as_deref()
+        .unwrap()
+        .iter()
+        .map(|line| (line.side.as_str(), line.text.as_str()))
+        .collect();
+    assert_eq!(
+        sides,
+        [
+            ("same", "# Plan"),
+            ("same", ""),
+            ("note", "second"),
+            ("copy", "first"),
+        ]
+    );
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { conflictStore, foldUnchanged, reviewLabel } from "../src/conflicts.ts";
+import { conflictStore, diffLines, foldUnchanged, reviewLabel, type ComparedLine } from "../src/conflicts.ts";
 
 const same = (text: string) => ({ side: "same" as const, text });
 
@@ -47,4 +47,21 @@ test("the conflict store shares one load and keeps the last list on failure", as
   fail = true;
   await store.refresh();
   assert.equal(store.get().length, 1);
+});
+
+test("diffLines marks changed lines by side and ignores line endings", () => {
+  const shown = (lines: ComparedLine[] | null) => lines?.map((line) => `${line.side}:${line.text}`).join("|");
+  assert.equal(
+    shown(diffLines("# Plan\r\n\r\npump\r\n", "# Plan\n\nvalve\n")),
+    "same:# Plan|same:|note:pump|copy:valve",
+  );
+  assert.deepEqual(diffLines("", ""), []);
+  assert.equal(shown(diffLines("a\n", "")), "note:a");
+  assert.equal(shown(diffLines("", "a\n")), "copy:a");
+});
+
+test("diffLines returns null past the line cap instead of guessing", () => {
+  const big = `${"x\n".repeat(20_001)}`;
+  assert.equal(diffLines(big, "y\n"), null);
+  assert.equal(diffLines("y\n", big), null);
 });
