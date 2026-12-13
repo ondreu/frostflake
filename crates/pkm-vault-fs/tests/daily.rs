@@ -137,7 +137,7 @@ fn carry_over_copies_unfinished_tasks_and_keeps_the_earlier_note() -> Result<()>
     assert!(receipt.created);
     assert_eq!(
         String::from_utf8(read(&root, &receipt.path)?)?,
-        "## Carried over\n\n- [ ] Pump check\n- [/] Working\n"
+        "## Carried over\n\n- [ ] Pump check\n- [/] Working\n- [ ] Seventh task\n"
     );
     assert_eq!(read(&root, "Daily/2026-12-08.md")?, eighth.as_bytes());
     assert_eq!(read(&root, "Daily/2026-12-07.md")?, seventh.as_bytes());
@@ -270,7 +270,7 @@ fn capture_creates_the_mcp_bytes_and_never_overwrites() -> Result<()> {
     assert_eq!(second.path, "In/Pump check 2.md");
     let bytes = String::from_utf8(read(&root, "In/Pump check.md")?)?;
     assert!(bytes.contains("inbox: mobile"), "{bytes}");
-    assert!(bytes.contains("created: 2026-12-09T08:15:00+01:00"), "{bytes}");
+    assert!(bytes.contains("created: \"2026-12-09T08:15:00+01:00\""), "{bytes}");
     // The first note is untouched by the second capture.
     assert!(String::from_utf8(read(&root, "In/Pump check.md")?)?.contains("Photograph it."));
     Ok(())
