@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { errorMessage, type NoteHost, type SearchCriteria, type SearchHit } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { semanticFallback } from "./tag-actions";
 
 const title = t("workspace.deepSearch", "Deep search");
 const dates = [
@@ -13,12 +14,13 @@ const dates = [
 
 type Query = { text: string; criteria: SearchCriteria };
 
-export function DeepSearch({ host, open, semantic }: { host: NoteHost; open: (path: string) => void; semantic: boolean }) {
+export function DeepSearch({ host, open }: { host: NoteHost; open: (path: string) => void }) {
   const [mode, setMode] = useState<"bm25" | "hybrid">("bm25");
   const [query, setQuery] = useState<Query | null>(null);
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [ranking, setRanking] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
 
@@ -30,6 +32,7 @@ export function DeepSearch({ host, open, semantic }: { host: NoteHost; open: (pa
     try {
       const page = await host.search(next.text, next.criteria, after);
       if (id !== request.current) return;
+      setRanking(page.ranking);
       setHits((current) => after ? [...(current ?? []), ...page.hits] : page.hits);
       setCursor(page.next_cursor ?? null);
     } catch (problem) {
@@ -75,11 +78,13 @@ export function DeepSearch({ host, open, semantic }: { host: NoteHost; open: (pa
         <div className="deep-search-mode">
           <div className="seg" role="group" aria-label={t("search.mode", "Search mode")}>
             <button type="button" aria-pressed={mode === "bm25"} onClick={() => setMode("bm25")}>{t("search.text", "Text")}</button>
-            <button type="button" aria-pressed={mode === "hybrid"} disabled={!semantic} onClick={() => setMode("hybrid")}>
-              {semantic ? t("search.semantic", "Semantic") : t("search.semanticPlanned", "Semantic · Planned")}
+            <button type="button" aria-pressed={mode === "hybrid"} onClick={() => setMode("hybrid")}>
+              {t("search.semantic", "Semantic")}
             </button>
           </div>
-          <small>{mode === "hybrid" && t("search.semanticHint", "Uses the local model when available.")}</small>
+          <small role="status">{mode === "hybrid" && (semanticFallback(ranking, "hybrid")
+            ? t("search.semanticFallback", "No local model here. Showing keyword results instead.")
+            : t("search.semanticHint", "Uses the local model when available."))}</small>
         </div>
         <details>
           <summary>{t("search.filters", "Filters")}</summary>

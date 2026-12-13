@@ -137,7 +137,7 @@ export function GraphView({ host, current, refresh, onOpen, onSummary }: {
             }} />{t("graph.ghosts", "Show ghost nodes")}</label>
             <label><input type="checkbox" checked={showSimilar && !!host.similarPairs} disabled={!host.similarPairs}
               onChange={(event) => setShowSimilar(event.currentTarget.checked)} />
-              {host.similarPairs ? t("graph.similar", "Show similar notes") : t("graph.similarPlanned", "Similar notes · Planned")}
+              {host.similarPairs ? t("graph.similar", "Show similar notes") : t("graph.similarUnavailable", "Similar notes unavailable on this host")}
             </label>
           </div>
         </details>

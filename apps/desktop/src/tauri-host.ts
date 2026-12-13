@@ -2,6 +2,7 @@ import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { invoke } from "@tauri-apps/api/core";
 import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult, BaseViewEdit, SheetFormulas } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
+import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
 import { appPlatform } from "./tauri-vaults";
 
 /** Whether the running build is Android; known once the platform is read (at start, before the editor). */
@@ -162,12 +163,63 @@ export const tauriHost: NoteHost = {
   },
   listPaths: () => invoke<string[]>("list_paths"),
   tagTree: () => invoke("tag_tree", { prefix: null }),
+  tagNotes: (tag) => invoke<string[]>("tag_notes", { tag }),
+  async planTagRename(from, to) {
+    // The native tag rename is one standalone batch item. The preview lists
+    // every byte update and returns the plan hash the apply must carry.
+    const batch_id = requestId();
+    const item_id = requestId();
+    const request = (plan: string) => ({
+      batch_id, items: [{ ...item("", { kind: "rename_tag" as const, from, to, plan }), item_id }],
+    });
+    type Outcome = {
+      status: string; reason?: string; plan?: string;
+      tag_updates?: { path: string; expected_revision: string; start_byte: number; end_byte: number; replacement: string }[];
+      skipped_notes?: { path: string; reason: string }[];
+    };
+    const preview = await invoke<{ items: Outcome[] }>("preview_batch", { request: request("") });
+    const outcome = preview.items[0];
+    if (!outcome || outcome.status !== "would_apply" || !outcome.plan) {
+      throw { kind: "failed", code: outcome?.reason ?? "rename_refused",
+        message: `The tag could not be renamed.${outcome?.reason ? ` (${outcome.reason})` : ""}` };
+    }
+    return { from, to, batch_id, item_id, plan: outcome.plan,
+      updates: (outcome.tag_updates ?? []).map((update) => ({ ...update })),
+      skipped: (outcome.skipped_notes ?? []).map((note) => ({ path: note.path, reason: note.reason })),
+    } satisfies TagRenamePreview;
+  },
+  async applyTagRename(preview) {
+    const request = {
+      batch_id: preview.batch_id,
+      items: [{ ...item("", { kind: "rename_tag" as const,
+        from: preview.from, to: preview.to, plan: preview.plan }), item_id: preview.item_id ?? requestId() }],
+    };
+    type Outcome = { status: string; reason?: string; tag_conflicts?: string[]; skipped_notes?: { path: string; reason: string }[] };
+    const result = await invoke<{ items: Outcome[] }>("apply_batch", { request });
+    const outcome = result.items[0];
+    if (!outcome || outcome.status !== "applied") {
+      throw { kind: "failed", code: outcome?.reason ?? "rename_refused",
+        message: `The tag was not renamed.${outcome?.reason ? ` (${outcome.reason})` : ""}` };
+    }
+    return { batch_id: preview.batch_id,
+      updated: [...new Set(preview.updates.map((update) => update.path))],
+      conflicts: outcome.tag_conflicts ?? [],
+    } satisfies TagRenameReceipt;
+  },
   async search(query, criteria, cursor) {
-    const page = await invoke<{ hits: { citation: { path: string }; title: string; excerpt: string }[]; next_cursor?: string | null }>(
+    const page = await invoke<{ hits: { citation: { path: string }; title: string; excerpt: string }[]; next_cursor?: string | null; ranking?: string }>(
       "search", { query, criteria: criteria ?? null, cursor: cursor ?? null });
-    return { hits: page.hits.map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })), next_cursor: page.next_cursor ?? null } satisfies SearchPage;
+    return { hits: page.hits.map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })), next_cursor: page.next_cursor ?? null, ranking: page.ranking } satisfies SearchPage;
   },
   graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
+  async similar(path, limit) {
+    const pairs = await tauriHost.similarPairs!(Math.max(limit, 5), 2000);
+    return pairs
+      .filter((pair) => pair.a === path || pair.b === path)
+      .map((pair) => ({ path: pair.a === path ? pair.b : pair.a, score: pair.score }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
+  },
   similarPairs: (perNote, maxPairs) => invoke<SimilarPair[]>("note_similar_pairs", { perNote: perNote ?? null, maxPairs: maxPairs ?? null }),
   async dailyNote(date, settings) {
     return invoke<DailyNote>("daily_note", { date, settings: settings ?? null });

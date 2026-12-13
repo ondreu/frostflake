@@ -7,6 +7,9 @@ import { workerFailedMessage } from "./worker-failed";
 import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import type { Patch, Step, Unit } from "./units";
+import type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
+
+export type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
 
 export type { FileKind, FolderEntry, FolderPage } from "./tree";
 export { folderPage, kindFromName } from "./tree";
@@ -85,7 +88,12 @@ export type Capabilities = { write: boolean; batch: boolean; recover: boolean; s
 
 /** One full-text search result: the note, its title, and the matching line. */
 export type SearchHit = { path: string; title: string; excerpt: string };
-export type SearchPage = { hits: SearchHit[]; next_cursor?: string | null };
+export type SearchPage = {
+  hits: SearchHit[];
+  next_cursor?: string | null;
+  /** The ranking the core actually used (`bm25-…` or `hybrid-…`). */
+  ranking?: string;
+};
 
 export type VaultTag = { name: string; segment: string; direct_notes: number; total_notes: number; children: VaultTag[] };
 export type VaultTags = { tags: VaultTag[]; tagged_notes: number };
@@ -526,6 +534,16 @@ export interface NoteHost {
   listPaths(): Promise<string[]>;
   /** Tags and distinct note counts in the readable part of the vault. */
   tagTree?(): Promise<VaultTags>;
+  /** Vault paths of notes carrying this tag or one of its descendants. */
+  tagNotes?(tag: string): Promise<string[]>;
+  /**
+   * Previews a tag subtree rename as one batch: the exact byte updates by
+   * note, the notes skipped, and a plan hash. Writes nothing. Optional: a
+   * host without it shows tags read-only.
+   */
+  planTagRename?(from: string, to: string): Promise<TagRenamePreview>;
+  /** Applies the previewed plan as one revision-checked batch; its receipt carries the recovery id. */
+  applyTagRename?(preview: TagRenamePreview): Promise<TagRenameReceipt>;
   /** Full-text search, by note title and body, like the desktop's search panel. */
   search(query: string, criteria?: SearchCriteria | null, cursor?: string | null): Promise<SearchPage>;
   /**

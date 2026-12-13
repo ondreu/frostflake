@@ -398,6 +398,18 @@ async fn tag_tree(
     vault_task(move || vault.tag_tree(prefix.as_deref())).await
 }
 
+/// The paths of notes carrying a tag or one of its descendants, with the
+/// shared core rules and only the notes this session may read.
+#[tauri::command]
+async fn tag_notes(
+    session: tauri::State<'_, Session>,
+    tag: String,
+) -> Result<Vec<String>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.tag_notes(&tag)).await
+}
+
 #[derive(serde::Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct SearchCriteriaInput {
@@ -3270,6 +3282,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         open_url,
         current_vault,
         tag_tree,
+        tag_notes,
         platform_info,
         known_vaults,
         default_vault_folder,
