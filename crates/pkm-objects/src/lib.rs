@@ -712,6 +712,11 @@ fn assemble(
     let mut keys = frontmatter_keys(frontmatter)?;
     let mut kept = String::new();
     let mut in_definition = false;
+    let declared: std::collections::BTreeSet<&str> = kind
+        .properties
+        .iter()
+        .map(|property| property.key.as_str())
+        .collect();
     for (start, end) in line_spans(frontmatter) {
         let line = &frontmatter[start..end];
         let content = line.trim_end_matches(['\r', '\n']);
@@ -725,6 +730,17 @@ fn assemble(
         in_definition = false;
         if is_key_line(content, "type") {
             continue;
+        }
+        // A caller-supplied value wins over the template's line for a
+        // declared property (the preset is a default, the variable is
+        // prompted); the caller's line is written below with the rest.
+        if declared.iter().any(|key| is_key_line(content, key)) {
+            if let Some(key) = declared.iter().find(|key| is_key_line(content, key)) {
+                if checked.contains_key(*key) {
+                    in_definition = false;
+                    continue;
+                }
+            }
         }
         kept.push_str(line);
     }

@@ -488,7 +488,7 @@ impl Vault {
                 }
                 let Ok(note) = self.read_note(path) else { continue };
                 let move_batch = BatchRequest {
-                    batch_id: format!("{batch_id}-move"),
+                    batch_id: format!("{batch_id}-move-{}", target.replace('/', "-")),
                     items: vec![BatchItem {
                         item_id: "move".into(),
                         path: path.clone(),
@@ -507,7 +507,7 @@ impl Vault {
                     Err(_) => Vec::new(),
                 };
                 let request = BatchRequest {
-                    batch_id: format!("{batch_id}-move"),
+                    batch_id: format!("{batch_id}-move-{}", target.replace('/', "-")),
                     items: vec![BatchItem {
                         item_id: "move".into(),
                         path: path.clone(),
@@ -1295,7 +1295,25 @@ pub(crate) fn dir_and_name(vault: &Vault, path: &str) -> Result<(cap_std::fs::Di
     Ok((directory, std::ffi::OsString::from(name)))
 }
 
-pub(crate) fn sync_base_columns(vault: &Vault, before: &ObjectType, next: &ObjectType) {
+pub(crate) fn sync_base_columns(vault: &Vault, before: &ObjectType, mut next_owned: &ObjectType) {
+    // Resolve the columns the way TypeSet::parse does: an empty list means
+    // every declared property.
+    let resolved;
+    let next: &ObjectType = if next_owned.view.columns.is_empty() {
+        resolved = {
+            let mut owned = next_owned.clone();
+            owned.view.columns = owned
+                .properties
+                .iter()
+                .map(|property| property.key.clone())
+                .collect();
+            owned
+        };
+        &resolved
+    } else {
+        next_owned
+    };
+    let _ = &mut next_owned;
     let Some(current) = vault.read_base_bytes(&before.base) else {
         let _ = vault.ensure_type_base(next);
         return;
@@ -1317,6 +1335,12 @@ pub(crate) fn sync_base_columns(vault: &Vault, before: &ObjectType, next: &Objec
     if removed.is_empty() {
         return;
     }
+    let added: Vec<&str> = next
+        .properties
+        .iter()
+        .map(|property| property.key.as_str())
+        .filter(|key| !before.properties.iter().any(|property| property.key == *key))
+        .collect();
     let mut out = String::new();
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim();
@@ -1325,6 +1349,31 @@ pub(crate) fn sync_base_columns(vault: &Vault, before: &ObjectType, next: &Objec
             continue;
         }
         out.push_str(line);
+        if line.starts_with("      - ") && added.iter().any(|key| *key == column) {
+            // handled below by appending after the order block
+        }
+    }
+    if !added.is_empty() {
+        // Insert the new columns after the last existing order entry.
+        let mut inserted = String::new();
+        let mut lines: Vec<&str> = out.split_inclusive('\n').collect();
+        let mut last_order: Option<usize> = None;
+        for (index, line) in lines.iter().enumerate() {
+            if line.starts_with("      - ") {
+                last_order = Some(index);
+            }
+        }
+        let additions: Vec<String> = added
+            .iter()
+            .map(|key| format!("      - {key}\n"))
+            .collect();
+        if let Some(at) = last_order {
+            for (offset, addition) in additions.iter().enumerate() {
+                lines.insert(at + 1 + offset, addition.as_str());
+            }
+            inserted = lines.concat();
+            out = inserted;
+        }
     }
     let _ = vault.replace_file_bytes(&next.base, out.as_bytes(), "base");
 }
