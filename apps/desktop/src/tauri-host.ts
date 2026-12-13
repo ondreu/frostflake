@@ -2,6 +2,7 @@ import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { invoke } from "@tauri-apps/api/core";
 import type { AttachmentUrl, BaseResult, BaseViewEdit, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
+import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
 import { appPlatform } from "./tauri-vaults";
 
 /** Whether the running build is Android; known once the platform is read (at start, before the editor). */
