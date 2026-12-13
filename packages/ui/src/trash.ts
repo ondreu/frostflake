@@ -48,9 +48,10 @@ export function isTrashPath(path: string): boolean {
 
 function unstripCounter(path: string): string {
   const [stem, ext] = splitExtension(path);
+  if (!stem.endsWith(")")) return path;
   const open = stem.lastIndexOf(" (");
   if (open < 0) return path;
-  const digits = stem.slice(open + 2);
+  const digits = stem.slice(open + 2, -1);
   if (!digits || ![...digits].every((c) => c >= "0" && c <= "9")) return path;
   const n = Number(digits);
   if (!Number.isInteger(n) || n < 2) return path;
