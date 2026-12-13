@@ -194,7 +194,7 @@ fn an_automatic_view_materialises_as_its_own_base_file() {
     // View 0 is All notes; view 1 is the first type view (Person before
     // Project in the automatic ordering).
     let source = pkm_retrieval::bases::automatic_view_source_for(&notes, 1).unwrap();
-    assert!(source.contains("type == \"Person\"), "{source}");
+    assert!(source.contains("type == \"Person\""), "{source}");
     let base = Base::parse(&source).unwrap();
     let result = base.query(0, &notes, 0);
     assert_eq!(result.total, 1);
@@ -210,6 +210,6 @@ fn an_automatic_view_materialises_as_its_own_base_file() {
     )
     .unwrap();
     let edited = apply(&source, &patches);
-    assert!(edited.contains("  - type: cards"), "{edited}"");
+    assert!(edited.contains("  - type: cards"), "{edited}");
 }
 
