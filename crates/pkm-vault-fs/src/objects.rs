@@ -227,8 +227,12 @@ impl Vault {
             ));
         }
         types.push(kind.clone());
+        let body = kind.template_body.clone();
         let parsed = validate_type_set(&types)?;
-        kind = parsed.get(&kind.name).unwrap().clone();
+        let mut kind = parsed.get(&kind.name).unwrap().clone();
+        if kind.template_body.is_none() {
+            kind.template_body = body;
+        }
         let mut receipt = TypeReceipt {
             name: kind.name.clone(),
             template_path: kind.template.clone(),

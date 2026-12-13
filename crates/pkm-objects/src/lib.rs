@@ -1596,8 +1596,8 @@ pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> S
         .zip(before.properties.iter())
         .filter_map(|(next_property, before_property)| {
             if next_property.key != before_property.key
-                && next.properties.iter().filter(|property| property.key == before_property.key).count() == 0
-                && before.properties.iter().filter(|property| property.key == next_property.key).count() == 0
+                && !next.properties.iter().any(|property| property.key == before_property.key)
+                && !before.properties.iter().any(|property| property.key == next_property.key)
             {
                 Some((before_property.key.as_str(), next_property.key.as_str()))
             } else {
@@ -1605,13 +1605,21 @@ pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> S
             }
         })
         .collect();
-    let (bom, _) = (head.clone(), inner.clone());
     let mut out = String::new();
-    out.push_str(&bom);
+    out.push_str(&head);
     out.push_str("---");
     out.push_str(eol);
-    let mut in_definition = false;
+    out.push_str("type: ");
+    out.push_str(&yaml_scalar(&next.name));
+    out.push_str(eol);
+    for line in definition_yaml(next).lines() {
+        out.push_str(line);
+        out.push_str(eol);
+    }
     let mut kept_keys: BTreeSet<String> = BTreeSet::new();
+    kept_keys.insert("type".into());
+    let mut in_definition = false;
+    let mut property_lines: Vec<String> = Vec::new();
     for (start, end) in line_spans(&inner) {
         let line = &inner[start..end];
         let content = line.trim_end_matches(['\r', '\n']);
@@ -1623,63 +1631,24 @@ pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> S
             continue;
         }
         in_definition = false;
+        if is_key_line(content, "type") {
+            continue;
+        }
         if let Some((key, rest)) = top_level_key(content) {
-            if key == "type" {
-                out.push_str("type: ");
-                out.push_str(&yaml_scalar(&next.name));
-                out.push_str(eol);
-                kept_keys.insert("type".into());
-                continue;
-            }
             if let Some(new_key) = renamed_to.get(key.as_str()) {
-                let renamed = format!("{}{}", yaml_key(new_key), rest);
-                out.push_str(&renamed);
-                out.push_str(eol);
+                property_lines.push(format!("{}{}", yaml_key(new_key), rest));
                 kept_keys.insert((*new_key).to_owned());
                 continue;
             }
-            if next.properties.iter().any(|property| property.key == key) {
-                out.push_str(line);
-                kept_keys.insert(key);
-                continue;
-            }
-            // A deleted property's line stays in a hand-edited template.
-            out.push_str(line);
+            property_lines.push(content.to_owned());
             kept_keys.insert(key);
             continue;
         }
+        property_lines.push(content.to_owned());
+    }
+    for line in &property_lines {
         out.push_str(line);
-    }
-    if !kept_keys.contains("type") {
-        // `type:` first, as generated templates carry it.
-        let marker = "---".to_owned() + eol;
-        if let Some(at) = out.find(&marker) {
-            let at = at + marker.len();
-            out.insert_str(at, &format!("type: {}{eol}", yaml_scalar(&next.name)));
-        }
-    }
-    // The definition block follows the type line region: append it after the
-    // last property line we kept, which is where generated templates put the
-    // properties; simplest correct place is right before the closing fence
-    // when the block is missing.
-    let definition_block = definition_yaml(next);
-    let definition_lines: Vec<String> = definition_block.lines().map(|line| format!("{line}{eol}")).collect();
-    let has_block = inner.lines().any(|line| line.trim_end_matches('\r') == "frostflake:");
-    if !has_block {
-        // Insert before the closing fence.
-        let close = format!("---{eol}");
-        if let Some(at) = out.rfind(&close) {
-            let insert: String = definition_lines.concat();
-            out.insert_str(at, &insert);
-        }
-    } else {
-        // Replace the old block in place: it sat after the type line; the
-        // block we skipped began there, so reinsert after the type line block.
-        let type_line = format!("type: {}{eol}", yaml_scalar(&next.name));
-        if let Some(at) = out.find(&type_line) {
-            let insert: String = definition_lines.concat();
-            out.insert_str(at + type_line.len(), &insert);
-        }
+        out.push_str(eol);
     }
     for property in &next.properties {
         if kept_keys.contains(&property.key) {
@@ -1689,12 +1658,8 @@ pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> S
             Some(value) => yaml_line(&property.key, value, eol),
             None => empty_line(&property.key, property.kind, eol),
         };
-        let close = format!("---{eol}");
-        if let Some(at) = out.rfind(&close) {
-            out.insert_str(at, &line);
-        } else {
-            out.push_str(&line);
-        }
+        out.push_str(line.trim_end_matches(['\r', '\n']));
+        out.push_str(eol);
         kept_keys.insert(property.key.clone());
     }
     out.push_str("---");
