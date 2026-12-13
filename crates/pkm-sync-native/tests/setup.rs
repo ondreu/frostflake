@@ -820,7 +820,11 @@ fn claim_with_passphrase(
     credentials
 }
 
-fn recover_with(h: &Harness, kit: &RecoveryKit, passphrase: &str) -> Result<setup::ServerCredentials, setup::SetupError> {
+fn recover_with(
+    h: &Harness,
+    kit: &RecoveryKit,
+    passphrase: &str,
+) -> Result<setup::ServerCredentials, setup::SetupError> {
     setup::recover_device(
         &h.base,
         "Restored",
