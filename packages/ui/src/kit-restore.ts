@@ -2,8 +2,8 @@
 // a plain .ts module so its handling of words and a passphrase can be tested
 // without a browser or React.
 
-import { t } from "./i18n.ts";
-import type { KitRestore, SyncSetupHost } from "./sync-setup.tsx";
+import { t } from "./i18n";
+import type { KitRestore, SyncSetupHost } from "./sync-setup";
 
 export type RestoreKitFields = {
   name: string; address: string; code: string; words: string; passphrase: string;

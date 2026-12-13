@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "./host";
-import { kitRestoreError, submitRestoreKit } from "./kit-restore.ts";
+import { kitRestoreError, submitRestoreKit } from "./kit-restore";
 import { t } from "./i18n";
 
 // Settings → Sync when sync is off: set up sync between the user's own
