@@ -51,6 +51,11 @@ jobs:
         run: |
           set -euo pipefail
           sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq '.sha')
+          # A forced dispatch is a test run of the dispatched ref. Without this,
+          # a branch dispatch would check out main and never exercise the change.
+          if [ "$FORCE" = true ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            sha=$GITHUB_SHA
+          fi
           short=${sha:0:7}
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "short=$short" >> "$GITHUB_OUTPUT"
@@ -189,7 +194,7 @@ jobs:
           ref: ${{ needs.decide.outputs.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android, x86_64-linux-android
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -240,32 +245,46 @@ jobs:
           } > apps/desktop/src-tauri/gen/android/keystore.properties
           chmod 600 apps/desktop/src-tauri/gen/android/keystore.properties
           bash scripts/android_nightly_sign.sh
-      - name: Build the signed aarch64 APK
+      - name: Build the signed aarch64 and x86_64 APKs
         run: |
           set -uo pipefail
-          for attempt in 1 2; do
-            if (cd apps/desktop && npx tauri android build --target aarch64 --apk); then
-              exit 0
-            fi
-            [ "$attempt" -eq 2 ] && exit 1
-            # Maven Central occasionally answers Kotlin artifact requests with 429.
-            echo "Android build failed on attempt $attempt; retrying once after 30s"
-            sleep 30
+          for target in aarch64 x86_64; do
+            built=0
+            for attempt in 1 2; do
+              if (cd apps/desktop && npx tauri android build --target "$target" --apk); then
+                built=1
+                break
+              fi
+              [ "$attempt" -eq 2 ] && break
+              # Maven Central occasionally answers Kotlin artifact requests with 429.
+              echo "Android $target build failed on attempt $attempt; retrying once after 30s"
+              sleep 30
+            done
+            [ "$built" = 1 ] || { echo "Android $target build failed" >&2; exit 1; }
           done
-      - name: Verify and stage the APK
+      - name: Verify and stage both APKs
         env:
           SHA: ${{ needs.decide.outputs.short }}
         run: |
           set -euo pipefail
           echo 'APK candidates:'
           find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print
-          apk=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -type f \
-            -name 'app-*-release.apk' ! -name '*-unsigned.apk' | sort | head -n 1)
-          [ -n "$apk" ] || { echo 'No signed release APK produced' >&2; exit 1; }
-          echo "Verifying $apk"
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
+          outputs=apps/desktop/src-tauri/gen/android/app/build/outputs/apk
+          apk_arm=$(find "$outputs" -type f -path '*/aarch64/*' -name 'app-*-release.apk' \
+            ! -name '*-unsigned.apk' | sort | head -n 1)
+          apk_x86=$(find "$outputs" -type f -path '*/x86_64/*' -name 'app-*-release.apk' \
+            ! -name '*-unsigned.apk' | sort | head -n 1)
+          [ -n "$apk_arm" ] || { echo 'No signed aarch64 release APK produced' >&2; exit 1; }
+          [ -n "$apk_x86" ] || { echo 'No signed x86_64 release APK produced' >&2; exit 1; }
+          for apk in "$apk_arm" "$apk_x86"; do
+            echo "Verifying $apk"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
+          done
           mkdir -p dist-nightly
-          cp "$apk" "dist-nightly/frostflake-nightly-${SHA}-aarch64.apk"
+          # The aarch64 asset stays byte-for-byte the same as before; x86_64 is
+          # added for the Bazzite emulator. Both use the same nightly test key.
+          cp "$apk_arm" "dist-nightly/frostflake-nightly-${SHA}-aarch64.apk"
+          cp "$apk_x86" "dist-nightly/frostflake-nightly-${SHA}-x86_64.apk"
           ls -l dist-nightly
       - uses: actions/upload-artifact@v4
         with:
