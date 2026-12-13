@@ -222,13 +222,13 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           onClick={() => setSortRows(!sortRows)}><Icon name="list" /></button>
         <p className="base-count">{result.total === 1 ? "1 file" : `${result.total} files`}</p>
         <p className="status" role="status">{status}</p>
-        <details className="base-options">
-          <summary className="icobtn" aria-label={t("bases.options", "Base options")}><Icon name="dots" /></summary>
-          {host.planBaseViewEdit && <button type="button" className="secondary" aria-expanded={definitionOpen}
+        {host.planBaseViewEdit && <button type="button" className="secondary" aria-expanded={definitionOpen}
           onClick={() => setDefinitionOpen(!definitionOpen)}>
           {t("bases.definition", "Edit view definition")}
         </button>}
-        </details>
+        <details className="base-options">
+          <summary className="icobtn" aria-label={t("bases.options", "Base options")}><Icon name="dots" /></summary>
+          </details>
       </header>
       {definitionOpen && host.planBaseViewEdit && <BaseDefinitionEditor host={host} path={target.base}
         result={result} view={result.view} onCancel={() => setDefinitionOpen(false)}

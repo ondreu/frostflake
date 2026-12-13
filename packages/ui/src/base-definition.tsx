@@ -30,16 +30,17 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
     setSaving(true);
     setProblem("");
     try {
+      // Only fields the user changed are sent: unrelated keys stay untouched.
+      const edit: BaseViewEdit = { view };
+      if (kind !== (current?.type ?? "table")) edit.kind = kind;
+      if (name !== (current?.name ?? "")) edit.name = name;
+      if (filters.trim()) edit.filters = filters.split("\n").map((line) => line.trim()).filter(Boolean);
+      const initialOrder = result.columns.map((column) => column.id).join(", ");
+      if (order !== initialOrder) edit.order = order.split(",").map((item) => item.trim()).filter(Boolean);
+      if (sortProperty) edit.sort = [[sortProperty, ascending]];
+      if (limit.trim()) edit.limit = Number(limit);
+      if (Object.keys(edit).length === 1) { onSaved(); return; }
       const note = await host.readNote(path);
-      const edit: BaseViewEdit = {
-        view,
-        kind,
-        name,
-        filters: filters.split("\n").map((line) => line.trim()).filter(Boolean),
-        order: order.split(",").map((item) => item.trim()).filter(Boolean),
-        sort: sortProperty ? [[sortProperty, ascending]] : null,
-        limit: limit.trim() === "" ? null : Number(limit),
-      };
       const patches = await host.planBaseViewEdit(note.source, edit);
       await host.editNote({
         path: note.path,
