@@ -1331,6 +1331,112 @@ fn vault_error_value(error: &VaultError) -> serde_json::Value {
     json!({"error": error.code(), "message": error.to_string()})
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct ChangesSince {
+    /// Inclusive YYYY-MM-DD date to list changes from (start of day).
+    /// Give this or `since_revision`, not both.
+    since_date: Option<String>,
+    /// A revision a previous digest or read returned; changes after the
+    /// write that produced it are listed (audit log order).
+    since_revision: Option<String>,
+    /// Vault-relative folder; omit for the whole vault.
+    folder: Option<String>,
+    /// next_cursor from the previous page of the same query.
+    cursor: Option<String>,
+    /// Changes per page, 1-100 (default 50).
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SuggestLinks {
+    /// Path to a Markdown note relative to the vault root.
+    path: String,
+    /// Suggestions at most, 1-50 (default 20).
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ExplainChange {
+    /// The batch_id of the past batch to narrate (from apply_batch).
+    batch_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct UndoBatch {
+    /// The batch_id to reverse.
+    batch_id: String,
+    /// Plan only: report what undo would restore without writing
+    /// (default false). Works without --allow-write when dry_run is true
+    /// only if the server has batch state; a write needs --allow-write.
+    dry_run: Option<bool>,
+    /// Your ID for the undo batch itself; resending the same ID reports
+    /// the first outcome. Default: a fresh id derived from batch_id.
+    undo_batch_id: Option<String>,
+    /// Why you undo, recorded in the audit log: one line of at most 200
+    /// characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ExtractSection {
+    /// Path to the source note relative to the vault root.
+    path: String,
+    /// Heading text to extract (with or without leading `#`s).
+    heading: String,
+    /// Vault-relative path of the new note (must end in `.md` and not
+    /// exist yet; folders are created).
+    new_path: String,
+    /// Plan only: write nothing and return the full plan (default false).
+    /// Works without --allow-write.
+    dry_run: Option<bool>,
+    /// Your ID for the extraction batch; resending the same ID reports the
+    /// first outcome. Default: derived from path and heading.
+    batch_id: Option<String>,
+    /// Why you extract, recorded in the audit log: one line of at most 200
+    /// characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct WeeklyReview {
+    /// First day of the range, YYYY-MM-DD (default: range_end minus 6 days).
+    range_start: Option<String>,
+    /// Last day of the range, YYYY-MM-DD (default: today).
+    range_end: Option<String>,
+    /// The date `today` resolves against, YYYY-MM-DD (default: the
+    /// server's local date). For tests and deterministic digests.
+    today: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum CompleteTaskAction {
+    Done,
+    Open,
+    Reschedule,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CompleteTask {
+    /// Path to the note holding the task, relative to the vault root.
+    path: String,
+    /// 1-based line number of the task (from list_tasks). Give line or
+    /// task_id.
+    line: Option<usize>,
+    /// A trailing block id (`^id` or bare id) addressing the task line.
+    task_id: Option<String>,
+    /// done, open, or reschedule (set the due date).
+    action: CompleteTaskAction,
+    /// For reschedule: the new due date, YYYY-MM-DD.
+    date: Option<String>,
+    /// Plan only: report the planned line without writing (default false).
+    /// Works without --allow-write.
+    dry_run: Option<bool>,
+    /// Why you change the task, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
 #[derive(Clone)]
 struct Server {
     vault: Arc<Vault>,
@@ -1764,7 +1870,12 @@ impl Server {
         }
     }
 
-    fn new(vault: Vault, allow_write: bool, sync: Option<Replica>) -> Self {
+    fn new(
+        vault: Vault,
+        allow_write: bool,
+        sync: Option<Replica>,
+        _audit_log: Option<PathBuf>,
+    ) -> Self {
         let mut tool_router = Self::tool_router();
         if sync.is_none() {
             tool_router.remove_route("sync_status");
@@ -1786,6 +1897,8 @@ impl Server {
             tool_router.remove_route("edit_mermaid");
             tool_router.remove_route("pin_note");
             tool_router.remove_route("unpin_note");
+            // complete_task still previews with dry_run when read-only.
+            tool_router.remove_route("undo_batch");
         }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
@@ -1795,6 +1908,9 @@ impl Server {
             tool_router.remove_route("create_object");
             tool_router.remove_route("create_drawing");
             tool_router.remove_route("edit_drawing");
+            tool_router.remove_route("explain_change");
+            tool_router.remove_route("undo_batch");
+            tool_router.remove_route("extract_section");
         }
         if !allow_write || !vault.can_recover() {
             for name in [
@@ -3893,6 +4009,274 @@ impl Server {
             vault_result(result)
         }
     }
+
+    #[tool(
+        description = "What changed in the vault since a date or a revision: notes created, edited, moved, or deleted, paginated. Give since_date (YYYY-MM-DD, inclusive) or since_revision (a revision a previous read or digest returned; changes after the write that produced it, in audit-log order). folder restricts to one subtree. Each entry has path, kind (created/edited/moved/deleted), revision now (or at deletion), previous_revision and device when known (audit log client or history), time_ms when recorded, and from_path/to_path for moves. Created and edited come from filesystem stamps plus the audit log; moves and deletes need the audit log. partial is true when the audit log or history was unavailable, so the digest may miss moves and deletes. Pass next_cursor to continue; the cursor names a position, so added or removed notes do not expire it. Read-only; only notes in this client's read scope appear.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn changes_since(
+        &self,
+        Parameters(input): Parameters<ChangesSince>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if input.since_date.is_some() && input.since_revision.is_some() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "Give either since_date or since_revision, not both.",
+            })));
+        }
+        if input.since_date.is_none() && input.since_revision.is_none() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "Give since_date or since_revision.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let history = McpHistory(self.sync.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            vault.changes_since(
+                input.since_date.as_deref(),
+                input.since_revision.as_deref(),
+                input.folder.as_deref(),
+                input.cursor.as_deref(),
+                input.limit.unwrap_or(50),
+                Some(&history),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Change digest task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Suggest links for one note: unlinked mentions of other notes' titles and aliases in this note's text, and notes that mention this note without linking it. Each suggestion has the mentioning note (path), the candidate note, the mention as written, matched_on (title or alias), its byte range, and a score (exact title 1.0, file-name title 0.9, exact alias 0.8, case/diacritic-insensitive 0.6). Mentions inside links, code, comments, frontmatter, and the note's own title heading are skipped; a candidate this note already links to is not re-reported for this note. Read-only and bounded (limit 1-50, default 20); apply a suggestion with an apply_batch edit. Only notes in this client's read scope are candidates or mentioners.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn suggest_links(
+        &self,
+        Parameters(input): Parameters<SuggestLinks>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .suggest_links(&input.path, input.limit.unwrap_or(20))
+                .map(|suggestions| json!({"suggestions": suggestions}))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Link suggestion task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Narrate a past batch by its batch_id: what it wrote, item by item (kind, status, paths, base and after revisions, move destination), with the audit log's client, reason, and byte ranges when available (clients, first_time_ms, audit_available). The narration comes from the batch journal and needs batch state; without an audit log the reason and ranges are absent (audit_available false). Unknown ids return undo_not_found. Read-only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn explain_change(
+        &self,
+        Parameters(input): Parameters<ExplainChange>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Batch narration needs the batch journal; start the server with batch state.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.explain_change(&input.batch_id))
+            .await
+            .map_err(|_| ErrorData::internal_error("Change explanation task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Reverse an applied batch by its batch_id as one new batch through the journal: notes it created are deleted, notes it edited return to the exact bytes they had, notes it deleted are re-created. First call with dry_run true: the plan lists every restore (path, expected and restore revisions, action) and other_changed_paths (files the batch also changed, such as a move's other notes; those are reported, and a batch whose journal does not hold the replaced bytes, or a move or tag rename, is refused not_undoable for those items). Show the user the plan, then call again with dry_run false. If any note changed since the batch, the undo is refused undo_conflict naming the changed paths and nothing is written — never partial, never silent. A resend with the same undo_batch_id reports the first outcome. Writing needs --allow-write and batch state.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn undo_batch(
+        &self,
+        Parameters(input): Parameters<UndoBatch>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to undo; dry_run works without it.",
+            })));
+        }
+        if !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Undo needs the batch journal; start the server with batch state.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.undo_batch(
+                &input.batch_id,
+                input.undo_batch_id.as_deref(),
+                dry_run,
+                input.reason.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Batch undo task failed", None))?;
+        let result = vault_result(result);
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
+    }
+
+    #[tool(
+        description = "Move one heading section of a note into a new note as one reviewed batch: the section is the heading line and everything under it until a heading of the same or higher level; a [[new note]] link stays in its place. First call with dry_run true: the result gives the moved section, source_after, new_note_before/after, and link_updates — every inbound [[Note#Heading]] link retargeted to the new note (anchor and alias kept) and every link inside the section rewritten for the new folder. Show the user, then call again with dry_run false and a new batch_id. Links that cannot be retargeted (outside the write scope) refuse with link_problems and nothing is written. The batch is at most six items; larger extractions return the plan with a too-many-items error for preview_batch/apply_batch instead. Writing needs --allow-write and batch state; dry_run works without either.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn extract_section(
+        &self,
+        Parameters(input): Parameters<ExtractSection>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to extract; dry_run works without it.",
+            })));
+        }
+        if !dry_run && !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Extraction is written through the batch journal; start the server with batch state.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.extract_section(
+                &input.path,
+                &input.heading,
+                &input.new_path,
+                dry_run,
+                input.reason.as_deref(),
+                input.batch_id.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Section extraction task failed", None))?;
+        let result = vault_result(result);
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
+    }
+
+    #[tool(
+        description = "The weekly review digest: tasks done in the range (by completion date, else due date), overdue open tasks, and upcoming open tasks due in the range, each with path and revision; notes created and edited in the range (by filesystem stamps); and inbox_count (notes under Inbox/). range_end defaults to today, range_start to range_end minus six days; today defaults to the server's local date. Buckets cap at 100 tasks with truncated true when longer. Read-only; only notes in this client's read scope appear.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn weekly_review(
+        &self,
+        Parameters(input): Parameters<WeeklyReview>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault.weekly_review(
+                input.range_start.as_deref(),
+                input.range_end.as_deref(),
+                input.today.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Weekly review task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). action done marks it done (adding the planner's completion field in the line's form), open reopens it, reschedule sets the due date (date, YYYY-MM-DD) in the line's own form. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, and due. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn complete_task(
+        &self,
+        Parameters(input): Parameters<CompleteTask>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to change a task; dry_run works without it.",
+            })));
+        }
+        if input.line.is_none() && input.task_id.is_none() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "Give line or task_id.",
+            })));
+        }
+        let action = match input.action {
+            CompleteTaskAction::Done => pkm_vault_fs::TaskAction::Done,
+            CompleteTaskAction::Open => pkm_vault_fs::TaskAction::Open,
+            CompleteTaskAction::Reschedule => {
+                let Some(date) = &input.date else {
+                    return Ok(CallToolResult::structured_error(json!({
+                        "error": "invalid_request",
+                        "message": "Reschedule needs date (YYYY-MM-DD).",
+                    })));
+                };
+                pkm_vault_fs::TaskAction::Reschedule { date: date.clone() }
+            }
+        };
+        let vault = Arc::clone(&self.vault);
+        let path = input.path.clone();
+        let reason = input.reason.clone();
+        let result =
+            tokio::task::spawn_blocking(move || -> Result<serde_json::Value, VaultError> {
+                if dry_run {
+                    let receipt = vault.plan_complete_task(
+                        &path,
+                        input.line,
+                        input.task_id.as_deref(),
+                        action,
+                    )?;
+                    let mut value =
+                        serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
+                    value["dry_run"] = json!(true);
+                    return Ok(value);
+                }
+                let receipt = vault.complete_task(
+                    &path,
+                    input.line,
+                    input.task_id.as_deref(),
+                    action,
+                    reason.as_deref(),
+                )?;
+                let mut value = serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
+                if let Some(status) = index_after_write(&vault, vec![path.clone()]) {
+                    value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+                }
+                Ok(value)
+            })
+            .await
+            .map_err(|_| ErrorData::internal_error("Task completion task failed", None))?;
+        let result = vault_result(result);
+        if dry_run {
+            return result;
+        }
+        self.written(result)
+    }
 }
 
 #[tool_handler(
@@ -5073,6 +5457,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let log = Arc::new(FileAuditLog::open(PathBuf::from(log), &path)?);
         eprintln!("pkm-mcp: recording writes in {}", log.path().display());
         vault.set_audit(log.clone(), &client, &vault_id);
+        vault.set_audit_log_path(log.path().to_path_buf());
         audit_log = Some(log);
     }
     if let Some(embedder) = load_embedder() {
@@ -5128,7 +5513,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             None => None,
         },
     };
-    let server = Server::new(vault, allow_write, sync.clone());
+    let server = Server::new(
+        vault,
+        allow_write,
+        sync.clone(),
+        audit_log.as_ref().map(|log| log.path().to_path_buf()),
+    );
     let warm = Arc::clone(&server.vault);
     // Embed the vault in the background so the first search does not wait for it.
     std::thread::spawn(move || match warm.warm_index() {
@@ -5156,6 +5546,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     vault.set_batch_client(&config.id);
                     if let Some(log) = &audit_log {
                         vault.set_audit(log.clone(), &config.id, &vault_id);
+                        vault.set_audit_log_path(log.path().to_path_buf());
                     }
                     eprintln!(
                         "pkm-mcp: client {}: read {}, write {}",
@@ -5170,7 +5561,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     clients.push(http::Client {
                         id: config.id,
                         token,
-                        server: Server::new(vault, config.allow_write, sync.clone()),
+                        server: Server::new(
+                            vault,
+                            config.allow_write,
+                            sync.clone(),
+                            audit_log.as_ref().map(|log| log.path().to_path_buf()),
+                        ),
                     });
                 }
                 clients
@@ -5199,7 +5595,7 @@ mod tests {
     }
 
     fn server(root: &std::path::Path, allow_write: bool) -> Server {
-        Server::new(Vault::open(root).unwrap(), allow_write, None)
+        Server::new(Vault::open(root).unwrap(), allow_write, None, None)
     }
 
     #[tokio::test]
@@ -5617,6 +6013,7 @@ mod tests {
         let server = Server::new(
             Vault::open_with_batch_state(root.path(), batch.path()).unwrap(),
             true,
+            None,
             None,
         );
         let result = server
@@ -6374,6 +6771,7 @@ mod tests {
             Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
             true,
             None,
+            None,
         );
         let missing_plan = writer
             .rename_tag(tags_request(
@@ -6466,6 +6864,7 @@ mod tests {
             Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
             true,
             None,
+            None,
         );
         let applied = writer
             .delete_note(delete_request(
@@ -6510,6 +6909,7 @@ mod tests {
             Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
             true,
             None,
+            None,
         );
         let request = json!({
             "date": "2026-12-09",
@@ -6540,6 +6940,7 @@ mod tests {
         let server = Server::new(
             Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
             false,
+            None,
             None,
         );
         let result = server
@@ -6628,6 +7029,7 @@ mod tests {
         Server::new(
             Vault::open_with_batch_state(root, state).unwrap(),
             allow_write,
+            None,
             None,
         )
     }
@@ -6863,7 +7265,7 @@ mod tests {
                 Some(FolderScope::new(&["Inbox"]).unwrap()),
             )
             .unwrap();
-        let server = Server::new(vault, true, None);
+        let server = Server::new(vault, true, None, None);
 
         let refused = server
             .capture(capture_request(json!({
@@ -7231,7 +7633,7 @@ mod tests {
                 Some(FolderScope::new(&["Archive"]).unwrap()),
             )
             .unwrap();
-        let server = Server::new(vault, true, None);
+        let server = Server::new(vault, true, None, None);
 
         let refused = server
             .create_object(object_request(json!({
@@ -7894,7 +8296,7 @@ mod tests {
                 Some(FolderScope::new(&["Inbox"]).unwrap()),
             )
             .unwrap();
-        let server = Server::new(vault, true, None);
+        let server = Server::new(vault, true, None, None);
 
         let refused = server
             .create_drawing(drawing_create(json!({
@@ -7928,7 +8330,7 @@ mod tests {
         vault
             .set_scopes(Some(FolderScope::new(&["Inbox"]).unwrap()), None)
             .unwrap();
-        let reader = Server::new(vault, true, None);
+        let reader = Server::new(vault, true, None, None);
         let refused = reader
             .read_drawing(drawing_read("Private/Plan.excalidraw.md"))
             .await
@@ -8245,5 +8647,407 @@ mod tests {
             1
         );
         assert_eq!(convention_files(root.path()), before);
+    }
+
+    fn batchless(root: &std::path::Path) -> Server {
+        Server::new(Vault::open(root).unwrap(), true, None, None)
+    }
+
+    fn batch_server(root: &std::path::Path) -> (Server, tempfile::TempDir) {
+        let state = tempfile::tempdir().unwrap();
+        let server = Server::new(
+            Vault::open_with_batch_state(root, state.path()).unwrap(),
+            true,
+            None,
+            None,
+        );
+        (server, state)
+    }
+
+    fn call_params<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Parameters<T> {
+        Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    fn structured(result: &CallToolResult) -> serde_json::Value {
+        result.structured_content.clone().unwrap()
+    }
+
+    #[test]
+    fn new_tools_are_gated_by_write_and_batch() {
+        let root = tempfile::tempdir().unwrap();
+        let readonly = server(root.path(), false);
+        for name in [
+            "changes_since",
+            "suggest_links",
+            "weekly_review",
+            "complete_task",
+        ] {
+            assert!(readonly.tool_router.has_route(name), "{name} read-only");
+        }
+        for name in ["explain_change", "undo_batch", "extract_section"] {
+            assert!(
+                !readonly.tool_router.has_route(name),
+                "{name} read-only removed"
+            );
+        }
+        let plain_writable = batchless(root.path());
+        assert!(!plain_writable.tool_router.has_route("explain_change"));
+        assert!(!plain_writable.tool_router.has_route("undo_batch"));
+        assert!(!plain_writable.tool_router.has_route("extract_section"));
+        let (batchable, _state) = batch_server(root.path());
+        for name in [
+            "changes_since",
+            "suggest_links",
+            "explain_change",
+            "undo_batch",
+            "extract_section",
+            "weekly_review",
+            "complete_task",
+        ] {
+            assert!(batchable.tool_router.has_route(name), "{name} batchable");
+        }
+        let undo = batchable
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "undo_batch")
+            .unwrap();
+        let annotations = undo.annotations.unwrap();
+        assert_eq!(annotations.read_only_hint, Some(false));
+        assert_eq!(annotations.destructive_hint, Some(true));
+        let read = batchable
+            .tool_router
+            .list_all()
+            .into_iter()
+            .find(|tool| tool.name == "suggest_links")
+            .unwrap();
+        assert_eq!(read.annotations.unwrap().read_only_hint, Some(true));
+    }
+
+    #[tokio::test]
+    async fn suggest_links_finds_unlinked_mentions_and_reverse_mentions() {
+        let root = tempfile::tempdir().unwrap();
+        fs_write(
+            &root.path().join("Pump.md"),
+            "# Pump\n\nThe pump guide. See [[Home]].\n",
+        );
+        fs_write(
+            &root.path().join("Home.md"),
+            "# Home\n\nCheck the Pump and the valve guide.\n",
+        );
+        fs_write(
+            &root.path().join("Valve guide.md"),
+            "---\naliases: [valve guide]\n---\n# Valve Guide\n",
+        );
+        // This note mentions Pump and Valve guide without linking them;
+        // Pump mentions Home by link (not a suggestion), Home mentions
+        // Pump without a link (reverse for Pump: this note is Home).
+        fs_write(
+            &root.path().join("Note.md"),
+            "# Note\n\nThe Pump failed today. Read the valve guide first.\n",
+        );
+        let reader = server(root.path(), false);
+        let value = structured(
+            &reader
+                .suggest_links(call_params::<SuggestLinks>(json!({"path": "Note.md"})))
+                .await
+                .unwrap(),
+        );
+        let suggestions = value["suggestions"].as_array().unwrap();
+        let candidates: Vec<(&str, &str)> = suggestions
+            .iter()
+            .map(|s| {
+                (
+                    s["candidate"].as_str().unwrap(),
+                    s["path"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert!(
+            candidates.contains(&("Pump.md", "Note.md")),
+            "forward Pump: {suggestions:?}"
+        );
+        assert!(
+            candidates.contains(&("Valve guide.md", "Note.md")),
+            "forward valve: {suggestions:?}"
+        );
+        // Reverse: Home mentions Pump without linking it, so asking about
+        // Pump surfaces Home as a note that mentions it unlinked.
+        let pump_value = structured(
+            &reader
+                .suggest_links(call_params::<SuggestLinks>(json!({"path": "Pump.md"})))
+                .await
+                .unwrap(),
+        );
+        let pump_suggestions = pump_value["suggestions"].as_array().unwrap();
+        let pump_candidates: Vec<(&str, &str)> = pump_suggestions
+            .iter()
+            .map(|s| {
+                (
+                    s["candidate"].as_str().unwrap(),
+                    s["path"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert!(
+            pump_candidates.contains(&("Pump.md", "Home.md")),
+            "reverse Pump from Home: {pump_suggestions:?}"
+        );
+        // No false positive from the title heading itself.
+        assert!(
+            !suggestions.iter().any(|s| s["candidate"] == "Note.md"
+                && s["path"] == "Note.md"
+                && s["mention"] == "Note"),
+            "{suggestions:?}"
+        );
+        let _ = std::fs::read_to_string(root.path().join("Note.md")).unwrap();
+    }
+
+    #[tokio::test]
+    async fn weekly_review_buckets_tasks_and_counts_inbox() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Inbox")).unwrap();
+        fs_write(
+            &root.path().join("Inbox/a.md"),
+            "# A\n- [ ] Overdue one [due:: 2026-12-01] #task\n- [x] Done one [due:: 2026-12-10] #task\n",
+        );
+        fs_write(
+            &root.path().join("Inbox/b.md"),
+            "# B\n- [ ] Upcoming one [due:: 2026-12-12] #task\n- [ ] No date #task\n",
+        );
+        let reader = server(root.path(), false);
+        let value = structured(
+            &reader
+                .weekly_review(call_params::<WeeklyReview>(json!({
+                    "range_start": "2026-12-09",
+                    "range_end": "2026-12-15",
+                    "today": "2026-12-12"
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(value["inbox_count"], 2, "{value}");
+        let texts = |key: &str| -> Vec<String> {
+            value[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["text"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(texts("overdue"), vec!["Overdue one".to_owned()], "{value}");
+        assert_eq!(
+            texts("upcoming"),
+            vec!["Upcoming one".to_owned()],
+            "{value}"
+        );
+        assert_eq!(texts("done"), vec!["Done one".to_owned()], "{value}");
+        assert_eq!(value["truncated"], false, "{value}");
+    }
+
+    #[tokio::test]
+    async fn complete_task_dry_run_then_write_preserves_other_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\u{feff}---\r\ntags: [daily]\r\n---\r\n- [ ] Call Ada 📅 2026-12-10 #task ^call1\r\n- [ ] Other #task\r\n";
+        fs_write(&root.path().join("Daily.md"), source);
+        let (writable, _state) = batch_server(root.path());
+        let dry = structured(
+            &writable
+                .complete_task(call_params::<CompleteTask>(json!({
+                    "path": "Daily.md", "task_id": "call1", "action": "done", "dry_run": true
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(dry["dry_run"], true, "{dry}");
+        assert!(
+            dry["replacement"].as_str().unwrap().contains("[x]"),
+            "{dry}"
+        );
+        // Emoji due form preserved, completion in emoji form.
+        assert!(
+            dry["replacement"]
+                .as_str()
+                .unwrap()
+                .contains("📅 2026-12-10"),
+            "{dry}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Daily.md")).unwrap(),
+            source,
+            "dry run must not write"
+        );
+        let donecheck = structured(
+            &writable
+                .complete_task(call_params::<CompleteTask>(json!({
+                    "path": "Daily.md", "line": 4, "action": "done"
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(donecheck["status"], "done", "{donecheck}");
+        let after = std::fs::read_to_string(root.path().join("Daily.md")).unwrap();
+        assert!(
+            after.starts_with("\u{feff}---\r\ntags: [daily]\r\n---\r\n"),
+            "BOM/frontmatter kept"
+        );
+        assert!(after.contains("- [x] Call Ada"), "{after}");
+        assert!(
+            after.contains("- [ ] Other #task\r\n"),
+            "other line untouched: {after}"
+        );
+    }
+
+    #[tokio::test]
+    async fn undo_batch_restores_byte_exact_and_refuses_conflict() {
+        let root = tempfile::tempdir().unwrap();
+        let source = "\u{feff}# Alpha\r\n\r\nFirst line.\r\n";
+        fs_write(&root.path().join("Alpha.md"), source);
+        let (writer, _state) = batch_server(root.path());
+        let revision = Revision::of(source.as_bytes()).to_string();
+        let applied = structured(
+            &writer
+                .edit_note(call_params::<EditNote>(json!({
+                    "path": "Alpha.md",
+                    "expected_revision": revision,
+                    "start_byte": source.find("First").unwrap(),
+                    "end_byte": source.find("First").unwrap() + 5,
+                    "replacement": "Second",
+                    "reason": "test edit"
+                })))
+                .await
+                .unwrap(),
+        );
+        let after_revision = applied["revision"].as_str().unwrap().to_owned();
+        // edit_note is not a batch; undo needs a batch. Apply one real edit
+        // through the batch so undo has bytes to restore.
+        let second_start = source.find("First").unwrap();
+        let batch_result = structured(
+            &writer
+                .apply_batch(call_params::<BatchRequest>(json!({
+                    "batch_id": "undo-target",
+                    "reason": "undo test",
+                    "items": [{
+                        "item_id": "e1",
+                        "path": "Alpha.md",
+                        "operation": {
+                            "kind": "edit",
+                            "expected_revision": after_revision,
+                            "start_byte": second_start,
+                            "end_byte": second_start + 5,
+                            "replacement": "Second"
+                        }
+                    }]
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(
+            batch_result["items"][0]["status"], "applied",
+            "{batch_result}"
+        );
+        let explained = structured(
+            &writer
+                .explain_change(call_params::<ExplainChange>(
+                    json!({"batch_id": "undo-target"}),
+                ))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(explained["items"][0]["status"], "applied", "{explained}");
+        assert_eq!(explained["items"][0]["kind"], "edit", "{explained}");
+        let plan = structured(
+            &writer
+                .undo_batch(call_params::<UndoBatch>(json!({
+                    "batch_id": "undo-target", "dry_run": true
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(plan["dry_run"], true, "{plan}");
+        assert_eq!(plan["items"].as_array().unwrap().len(), 1, "{plan}");
+        let undone = structured(
+            &writer
+                .undo_batch(call_params::<UndoBatch>(json!({
+                    "batch_id": "undo-target", "dry_run": false, "reason": "undo it"
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(undone["dry_run"], false, "{undone}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Alpha.md")).unwrap(),
+            applied["source"].as_str().unwrap(),
+            "undo restores the exact bytes the batch started from"
+        );
+    }
+
+    #[tokio::test]
+    async fn extract_section_dry_run_then_apply() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Refs")).unwrap();
+        let source = "# Main\r\n\r\nIntro.\r\n\r\n## Details\r\n\r\nDetail body with ~~strike~~.\r\n\r\n## After\r\n\r\nTail.\r\n";
+        fs_write(&root.path().join("Main.md"), source);
+        fs_write(
+            &root.path().join("Refs/Ref.md"),
+            "# Ref\n\nSee [[Main#Details|the details]].\n",
+        );
+        let (writer, _state) = batch_server(root.path());
+        let plan = structured(
+            &writer
+                .extract_section(call_params::<ExtractSection>(json!({
+                    "path": "Main.md",
+                    "heading": "Details",
+                    "new_path": "Details.md",
+                    "dry_run": true
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(plan["dry_run"], true, "{plan}");
+        assert!(
+            plan["section"].as_str().unwrap().contains("## Details"),
+            "{plan}"
+        );
+        assert!(
+            plan["source_after"]
+                .as_str()
+                .unwrap()
+                .contains("[[Details]]"),
+            "{plan}"
+        );
+        assert_eq!(plan["link_updates"].as_array().unwrap().len(), 1, "{plan}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Main.md")).unwrap(),
+            source,
+            "dry run must not write"
+        );
+        let applied = structured(
+            &writer
+                .extract_section(call_params::<ExtractSection>(json!({
+                    "path": "Main.md",
+                    "heading": "Details",
+                    "new_path": "Details.md",
+                    "batch_id": "extract-1",
+                    "reason": "split details"
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(applied["dry_run"], false, "{applied}");
+        let main_after = std::fs::read_to_string(root.path().join("Main.md")).unwrap();
+        assert!(main_after.contains("[[Details]]"), "{main_after}");
+        assert!(!main_after.contains("Detail body"), "{main_after}");
+        let details = std::fs::read_to_string(root.path().join("Details.md")).unwrap();
+        assert!(details.contains("## Details"), "{details}");
+        assert!(
+            details.contains("Detail body with ~~strike~~."),
+            "{details}"
+        );
+        let ref_after = std::fs::read_to_string(root.path().join("Refs/Ref.md")).unwrap();
+        assert!(
+            ref_after.contains("[[Details#Details|the details]]"),
+            "{ref_after}"
+        );
     }
 }

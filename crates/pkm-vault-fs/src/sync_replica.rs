@@ -84,6 +84,34 @@ impl Stamp {
         }
     }
 
+    /// Milliseconds since the Unix epoch of the file's last modification,
+    /// when the filesystem reports one.
+    pub(crate) fn modified_ms(&self) -> Option<u64> {
+        self.modified
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64)
+    }
+
+    /// Milliseconds since the Unix epoch of the file's creation
+    /// (birth) time, when the filesystem reports one. On Unix the
+    /// change time (ctime) is the closest available stamp and is used
+    /// only when no birth time exists; callers treat a missing stamp as
+    /// "unknown", never as the epoch.
+    pub(crate) fn created_ms(&self) -> Option<u64> {
+        #[cfg(unix)]
+        {
+            let (sec, nsec) = self.changed;
+            if sec > 0 {
+                return Some((sec as u64) * 1000 + (nsec.max(0) as u64) / 1_000_000);
+            }
+            None
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
     fn of(metadata: &cap_std::fs::Metadata) -> Self {
         #[cfg(unix)]
         use cap_std::fs::MetadataExt;

@@ -30,6 +30,7 @@ mod comments;
 mod conflicts;
 mod conventions;
 mod daily;
+mod digest;
 mod durable;
 mod link_update;
 #[cfg(target_os = "linux")]
@@ -76,13 +77,19 @@ pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
 };
 pub use batch::{
-    BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult, PreviewItem,
-    PreviewOutcome, batch_fingerprint,
+    BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult,
+    InspectedBatch, InspectedEntry, InspectedItem, PreviewItem, PreviewOutcome, batch_fingerprint,
+    inspected_batch_bytes,
 };
 pub use canvases::{CardReceipt, is_canvas_path};
 pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
+pub use digest::{
+    BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, ExplainedItem,
+    ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,
+    MAX_SUGGEST_LIMIT, ReviewTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
+};
 pub use durable::SYNC_POINTS;
 pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
@@ -261,6 +268,16 @@ pub enum VaultError {
     /// The note has history, but no retained version carries this
     /// revision (T17).
     VersionNotFound,
+    /// No journaled batch has this id (explain/undo asked of a batch this
+    /// client never applied, or one without batch state).
+    UndoNotFound,
+    /// An undo was refused because a note this batch wrote has changed
+    /// since (the paths are named); nothing was written.
+    UndoConflict(Vec<String>),
+    /// An undo was refused because the batch changed files this host
+    /// cannot restore byte-exactly (the paths are named); nothing was
+    /// written.
+    NotUndoable(Vec<String>),
     Io(io::Error),
     Edit(EditError),
 }
@@ -352,6 +369,17 @@ impl fmt::Display for VaultError {
                  so earlier versions are not available",
             ),
             Self::VersionNotFound => formatter.write_str("no retained version has this revision"),
+            Self::UndoNotFound => formatter.write_str("no journaled batch has this id"),
+            Self::UndoConflict(paths) => write!(
+                formatter,
+                "a note this batch wrote has changed since ({}); nothing was undone",
+                paths.join(", ")
+            ),
+            Self::NotUndoable(paths) => write!(
+                formatter,
+                "this batch changed files that cannot be restored byte-exactly ({}); nothing was undone",
+                paths.join(", ")
+            ),
             Self::InvalidTaskSettings(message) | Self::InvalidTaskText(message) => {
                 formatter.write_str(message)
             }
@@ -448,6 +476,9 @@ impl VaultError {
             Self::ConflictNoteReplaced => "conflict_note_replaced",
             Self::NoHistory => "no_history",
             Self::VersionNotFound => "version_not_found",
+            Self::UndoNotFound => "undo_not_found",
+            Self::UndoConflict(_) => "undo_conflict",
+            Self::NotUndoable(_) => "not_undoable",
             Self::NoteType { code, .. } => code,
             Self::ReadOnly => "read_only",
             Self::Daily(error) => error.code(),
@@ -511,6 +542,9 @@ pub struct Vault {
     terms: Arc<search::TermCache>,
     access: access::Access,
     audit: Option<audit::Audit>,
+    /// The audit log file reads consult, when the host set one
+    /// (`set_audit_log_path`); the write sink's path is the fallback.
+    audit_log_path: Option<PathBuf>,
     /// File revisions from earlier sync scans, by size and times.
     sync_hashes: Arc<sync_replica::HashCache>,
     /// Each note's tags by size and times, for the tag tree.
@@ -541,6 +575,7 @@ impl Vault {
             terms: Arc::clone(&self.terms),
             access: self.access.clone(),
             audit: self.audit.clone(),
+            audit_log_path: self.audit_log_path.clone(),
             sync_hashes: Arc::clone(&self.sync_hashes),
             tag_cache: Arc::clone(&self.tag_cache),
             note_cache: Arc::clone(&self.note_cache),
@@ -587,6 +622,7 @@ impl Vault {
             terms: Arc::default(),
             access: access::Access::default(),
             audit: None,
+            audit_log_path: None,
             sync_hashes: Arc::default(),
             tag_cache: Arc::default(),
             note_cache: Arc::default(),
