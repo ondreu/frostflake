@@ -632,9 +632,9 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
         // the intermediate save. Requiring the intermediate revision
         // itself would report a phantom loss.
         let kept_by_record = pending_revisions.iter().any(|named| {
-            base_texts.iter().any(|text| {
-                revision_of(text.as_bytes()) == *named && text.contains(token.as_str())
-            })
+            base_texts
+                .iter()
+                .any(|text| revision_of(text.as_bytes()) == *named && text.contains(token.as_str()))
         });
         assert!(
             in_current || in_history || kept_by_record,
