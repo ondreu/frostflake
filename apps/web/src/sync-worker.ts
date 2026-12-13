@@ -123,6 +123,9 @@ const noCore: Core = {
   planTaskEdit() {
     throw new Error("the sync worker does not edit notes");
   },
+  planTaskCompletion() {
+    throw new Error("the sync worker does not edit notes");
+  },
   graph() {
     throw new Error("the sync worker does not build graphs");
   },
