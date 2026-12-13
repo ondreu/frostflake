@@ -152,3 +152,37 @@ geometry (child centre spread ≤ 2 px) and captures the toolbar, its open menu
 and the definition form at 1440×900 and 412×915 in Glacier Light/Dark and
 Comfortable/Compact under `test-results/ui-j-sheets-gaps/`. Physical touch is
 still unexercised; the phone captures use an emulated 412×915 viewport.
+## Hearth takeover evidence (December 13, 2026)
+
+Branch `iris/hearth-ui` carries Codex branch `claude/hearth-ui` (`6db9b667`)
+merged onto current `main`, with the three red CI jobs fixed without raising
+any cap: the Hearth wasm entry points moved to the lazily loaded
+`pkm-hearth-web` module (`pkm_hearth.wasm`, 177,788 raw / 54,561 Brotli bytes,
+inside its 57,500-byte cap; `pkm_web.wasm` back to 566,732 Brotli under the
+unchanged 570,000 cap), the missing safety docs went in with the move, and
+the library tabs iteration uses `Array.from`. A template-autorun bug found
+by the browser gate (plain-profile cards never autoran) is fixed in
+`artifact-view.tsx` behind `hearth-autorun.ts` with a regression test.
+
+`scripts/web_hearth.mjs --screenshots` exercised empty and populated Hearth,
+anchored search geometry, import click-to-run, stale-source refusal,
+keyboard resize and Undo, independent phone order, the session-only
+read-only home and reload persistence on a synthetic vault. Captures live in
+`test-results/hearth/` (not committed): `desktop-home-dark` and
+`desktop-empty-dark` at 1440x900, `desktop-home-light-1280` at 1280x720,
+`phone-home-light-412` and `phone-home-dark-412` at 412x915 plus
+`phone-home-light-360`, `desktop-library-dark` and `desktop-edit-dark`.
+Visually inspected: four running starter cards in a two-by-two grid with the
+warm scoped canvas, centered empty state with the 88 px Flamefold mark,
+single-column phone layout in both themes, and the library dialog with
+Templates/My artifacts, Import HTML and Create with AI marked Planned.
+Remaining: the full 01-20 pairing, density/zoom/touch/screen-reader matrix
+and physical Android (see the gap list in `hearth.md`).
+
+Data safety on a synthetic vault (`crates/pkm-vault-fs/tests/hearth_safety.rs`):
+layout and card writes are revision-checked (stale revisions refuse and
+write nothing), an artifact state append preserves every byte before the
+state section, reading an external vault before editing consent creates no
+`.frostflake/home` files, and removing a card from the layout leaves its
+file and referenced notes byte-identical. The six-job CI gate result for
+the exact final SHA is recorded in `docs/verification.md` and `plan.md`.

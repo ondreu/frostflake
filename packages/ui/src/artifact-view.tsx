@@ -10,6 +10,7 @@ import {
 import type { ArtifactFence } from "./fence-info";
 import type { HearthCard } from "./hearth-types";
 import { getHearthTemplate, hearthSourceWithoutState, isTrustedHearthTemplate } from "./hearth-templates";
+import { hearthTemplateMayAutorun } from "./hearth-autorun";
 import { useSettings } from "./settings";
 import { FullScreen } from "./fullscreen";
 import { errorMessage, type Json, type NoteHost } from "./host";
@@ -274,11 +275,11 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
 
   const profile = profileOverride ?? fence?.profile;
   // Hearth passes profileOverride "plain" for every non-Preact card; the
-  // trust gate must key on the Preact profile, not on any profile value.
-  const templateTrusted = Boolean(hearthId && profile !== "preact-htm" && templateId && snapshot && isTrustedHearthTemplate(templateId, snapshot.source));
+  // autorun gate keys on the Preact profile (see hearth-autorun.ts).
+  const templateTrusted = Boolean(hearthId && templateId && snapshot && isTrustedHearthTemplate(templateId, snapshot.source));
 
   useEffect(() => {
-    if (!hearthId || !templateTrusted || !allowTemplateAutorun || !hash) return;
+    if (!hearthId || !hearthTemplateMayAutorun(profile, templateTrusted, allowTemplateAutorun) || !hash) return;
     if (permitted("run")) return;
     onTemplateAutorun?.();
     if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, "run", hash);
@@ -403,7 +404,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     stateVersion={snapshot?.stateRevision}
     title={title}
     className={full ? "artefact-full-frame" : "artefact-frame"}
-    autoRun={remembered || (templateTrusted && allowTemplateAutorun)}
+    autoRun={remembered || hearthTemplateMayAutorun(profile, templateTrusted, allowTemplateAutorun)}
     onRun={() => {
       if (!hash) return false;
       if (!permissionVaultKey) {
