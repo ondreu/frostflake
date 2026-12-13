@@ -2314,7 +2314,7 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             let info = vault.attachment_info(&input.path)?;
-            let base = json!({
+            let mut base = json!({
                 "path": info.path,
                 "size": info.size,
                 "file_kind": info.file_kind,
@@ -2322,13 +2322,13 @@ impl Server {
             });
             if input.include_text == Some(true) {
                 let text = vault.read_text(&input.path, 2 * 1024 * 1024)?;
-                return Ok::<_, VaultError>(json!({ ...base, "text": text }));
+                base["text"] = json!(text);
+                return Ok::<_, VaultError>(base);
             }
             if input.include_bytes == Some(true) {
                 let bytes = vault.read_attachment(&input.path, 64 * 1024 * 1024)?;
-                return Ok::<_, VaultError>(
-                    json!({ ...base, "bytes_base64": encode_base64(&bytes) }),
-                );
+                base["bytes_base64"] = json!(encode_base64(&bytes));
+                return Ok::<_, VaultError>(base);
             }
             Ok::<_, VaultError>(base)
         })
