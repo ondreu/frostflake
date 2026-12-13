@@ -18,6 +18,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   runs: { type: "string", default: "50" },
   gap: { type: "string", default: "0" },
   mode: { type: "string", default: "old" },
+  probe: { type: "boolean", default: false },
 } });
 const runs = Number(values.runs);
 const gap = Number(values.gap);
@@ -76,7 +77,9 @@ class Window {
 }
 async function sourceView(window) {
   await window.click(await window.css(".editor-options summary"));
+  if (values.probe) console.log(`  probe-open=${JSON.stringify(await diagnose(window))}`);
   if (gap) await sleep(gap);
+  if (values.probe) console.log(`  probe-gap=${JSON.stringify(await diagnose(window))}`);
   await window.click(await window.find("xpath", "//div[@aria-label='View']/button[normalize-space()='Source']"));
   await window.until("return document.querySelector('.editor textarea[readonly]') !== null");
 }
