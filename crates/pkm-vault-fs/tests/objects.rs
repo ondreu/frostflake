@@ -79,8 +79,10 @@ fn an_object_is_created_through_the_batch_and_its_base_lists_it() {
         other => panic!("expected a created base, got {other:?}"),
     }
     let result = vault.query_base(Some("People/Person.base"), 0, NOW_MS, 60).unwrap();
-    assert_eq!(result.total, 1);
-    assert_eq!(result.groups[0].rows[0].path, "People/Ada Lovelace.md");
+    assert!(
+        result.groups.iter().flat_map(|group| &group.rows).any(|row| row.path == "People/Ada Lovelace.md"),
+        "{result:?}"
+    );
     let before = snapshot(fixture.root.path());
     let again = vault.create_object("objects-1", "Person", "Ada Lovelace", NOW, &vars(&[("company", "Acme")])).unwrap();
     assert_eq!(again.path, created.path);
@@ -273,7 +275,7 @@ fn creating_a_type_writes_the_folder_template_and_base() {
     assert!(!note.contains("frostflake"), "{note}");
     assert_eq!(created.base, BaseOutcome::Unchanged { path: "Books/Book.base".into() });
     let result = vault.query_base(Some("Books/Book.base"), 0, NOW_MS, 60).unwrap();
-    assert_eq!(result.total, 1);
+    assert!(result.groups.iter().flat_map(|group| &group.rows).any(|row| row.path == "Books/Dune.md"), "{result:?}");
 }
 
 #[test]

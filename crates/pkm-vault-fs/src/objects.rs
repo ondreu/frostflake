@@ -1131,6 +1131,9 @@ impl Vault {
                 message: error.to_string(),
             };
         }
+        if let Some(folder) = path.rsplit_once('/').map(|(folder, _)| folder) {
+            let _ = ensure_parent_dir(self, &format!("{folder}/.keep"));
+        }
         let planned = plan_type_base(kind);
         match self.read_base_file(&path) {
             Ok(Some(current)) if current == planned.as_bytes() => BaseOutcome::Unchanged { path },
