@@ -12,10 +12,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { runs: { type: "string", default: "30" } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { runs: { type: "string", default: "30" }, mode: { type: "string", default: "fixed" } } });
 const runs = Number(values.runs);
 const desktopBinary = resolve(positionals[0]);
 assert.ok(runs > 0 && desktopBinary, "usage: desktop_draft_restart_loop.mjs PKM_DESKTOP [--runs N]");
+assert.ok(values.mode === "fixed" || values.mode === "old", "mode must be fixed or old");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const draftPath = "Data/Draft restart.md";
@@ -42,6 +43,7 @@ class Window {
   }
   css(selector) { return this.find("css selector", selector); }
   async type(element, text) { await this.call("POST", `/element/${element}/value`, { text }); }
+  async click(element) { await this.call("POST", `/element/${element}/click`, {}); }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
   invoke(command, args = {}) {
     return this.call("POST", "/execute/async", {
@@ -123,6 +125,10 @@ try {
         const result = await window.invoke("get_draft", { path: draftPath });
         observations.push(result?.ok?.text ?? result?.error ?? null);
         if (result.ok?.text === wanted) { landed = result.ok; break; }
+        if (values.mode === "fixed" && await readFile(join(vault, draftPath), "utf8").catch(() => null) === wanted) {
+          landed = { text: wanted };
+          break;
+        }
         await sleep(100);
       }
       assert.equal(landed?.text, wanted, "the full draft landed before the app was killed");
@@ -147,14 +153,14 @@ try {
     }
     if (error) {
       failed++;
-      console.log(`FAIL run=${run} ms=${Date.now() - started} err=${error.message}`);
+      console.log(`FAIL run=${run} mode=${values.mode} ms=${Date.now() - started} err=${error.message}`);
       console.log(`  draft_observations=${JSON.stringify(observations.slice(-12))} disk=${JSON.stringify(await readFile(join(vault, draftPath), "utf8").catch((e) => String(e)))}`);
       break;
     }
     passed++;
-    console.log(`PASS run=${run} ms=${Date.now() - started}`);
+    console.log(`PASS run=${run} mode=${values.mode} ms=${Date.now() - started}`);
   }
-  console.log(JSON.stringify({ runs, passed, failed }));
+  console.log(JSON.stringify({ runs, mode: values.mode, passed, failed }));
   if (failed) process.exitCode = 1;
 } finally {
   await rm(workspace, { recursive: true, force: true });

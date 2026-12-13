@@ -716,18 +716,23 @@ try {
       return true`);
     const field = await window.css(".preview .ProseMirror");
     await window.type(field, " RESTART_DRAFT");
-    // The draft store writes are queued one at a time through Tauri IPC.
-    // Wait until the FULL text has actually landed before killing the
-    // session: a kill mid-queue can only keep what was written, and the
-    // test must not race an in-flight put (that was the truncation).
+    // Wait until the FULL text is durable before killing the session: it
+    // may be in the draft store or already saved into the vault by the
+    // editor's 1 s autosave (which clears the draft on success). Both are
+    // the exact text the restart must find; a kill mid-queue could only
+    // keep what was written, so the test must not race an in-flight put.
     const wantedDraft = "Restart draft base. RESTART_DRAFT\n\nSecond paragraph stays.\n";
     let landed = null;
     for (let attempt = 0; attempt < 100; attempt += 1) {
       const result = await window.invoke("get_draft", { path: draftPath });
       if (result.ok?.text === wantedDraft) { landed = result.ok; break; }
+      if (await readFile(join(vault, draftPath), "utf8") === wantedDraft) {
+        landed = { text: wantedDraft };
+        break;
+      }
       await new Promise((done) => setTimeout(done, 100));
     }
-    assert.equal(landed?.text, wantedDraft, "the full draft landed before the app was killed");
+    assert.equal(landed?.text, wantedDraft, "the full draft was durable before the app was killed");
     await webdriver("DELETE", `/session/${session}`);
     session = undefined;
     session = (await webdriver("POST", "/session", {
