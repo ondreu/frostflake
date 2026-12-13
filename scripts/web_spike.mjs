@@ -2571,7 +2571,7 @@ async function seeded(kind, url) {
       const pad = (value) => String(value).padStart(2, "0");
       return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
     });
-    const plan = await page.evaluate((day) => window.pkmSpike.core.seedPlan(day), today);
+    const plan = await page.evaluate(async (day) => await window.pkmSpike.core.seedPlan(day), today);
     const byPath = new Map(Object.entries(await exportStore(page)));
     assert.equal(byPath.size, plan.length, `store holds the ${plan.length} seeded files`);
     for (const file of plan) {

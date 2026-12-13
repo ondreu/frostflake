@@ -1,7 +1,8 @@
+//! (Moved from pkm-web with the lazy workflows split.)
 //! Base queries over the web boundary: the optional `path` gives `this`
 //! its base file; without it, `this` is null, as before.
 
-use pkm_web::{query_base, status};
+use pkm_workflows_web::{query_base, status};
 use serde_json::{Value, json};
 
 const NOW: i64 = 20_794 * 86_400_000 + 10 * 3_600_000;

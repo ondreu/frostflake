@@ -156,7 +156,7 @@ try {
   await page.waitForFunction(() => window.pkmSpike?.store);
   // A vault created here is seeded from the shared core plan (T6): the
   // store holds the plan's files plus the synthetic note written above.
-  const planNow = await page.evaluate(() => window.pkmSpike.core.seedPlan(
+  const planNow = await page.evaluate(async () => await window.pkmSpike.core.seedPlan(
     (() => { const d = new Date(); const pad = (v) => String(v).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })()));
   const expected = [...planNow.map((file) => file.path), "Inbox/Synthetic.md"].sort();
   assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), expected);

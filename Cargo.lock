@@ -3821,16 +3821,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pkm-inbox"
-version = "0.1.0"
-dependencies = [
- "pkm-profile",
- "pkm-template",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "pkm-excalidraw"
 version = "0.1.0"
 dependencies = [
@@ -3853,6 +3843,16 @@ name = "pkm-image"
 version = "0.1.0"
 dependencies = [
  "image",
+]
+
+[[package]]
+name = "pkm-inbox"
+version = "0.1.0"
+dependencies = [
+ "pkm-profile",
+ "pkm-template",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4000,15 +4000,6 @@ dependencies = [
  "pkm-core",
  "pkm-objects",
  "pkm-retrieval",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "pkm-template-web"
-version = "0.1.0"
-dependencies = [
- "pkm-daily",
  "serde",
  "serde_json",
 ]
@@ -4162,6 +4153,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-template-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-daily",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-vault-fs"
 version = "0.1.0"
 dependencies = [
@@ -4207,6 +4207,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "pkm-workflows-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "pkm-daily",
+ "pkm-objects",
+ "pkm-retrieval",
+ "pkm-template",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

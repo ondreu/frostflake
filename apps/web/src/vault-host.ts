@@ -47,7 +47,7 @@ export function webVaultHost(
         const now = new Date();
         const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
         const encoder = new TextEncoder();
-        for (const file of core.seedPlan(today)) {
+        for (const file of await core.seedPlan(today)) {
           await store.writeIf(file.path, encoder.encode(file.source), null);
         }
       }

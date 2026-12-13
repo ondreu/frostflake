@@ -317,7 +317,7 @@ export function browserHost(
   const movedNote = async (copy: string, bytes: Uint8Array, paths: string[]) => {
     const extension = (path: string) => /\.[^./]*$/.exec(path.split("/").pop()!)?.[0].toLowerCase() ?? "";
     const wanted = extension(copy);
-    const conflicted = new Set(core.conflicts(paths).map((item) => item.copy));
+    const conflicted = new Set((await core.conflicts(paths)).map((item) => item.copy));
     const candidates: [string, Uint8Array][] = [];
     for (const path of paths) {
       if (candidates.length >= 5000) break;
@@ -329,7 +329,7 @@ export function browserHost(
         // Gone since it was listed.
       }
     }
-    return candidates.length ? core.movedNote(copy, bytes, candidates) : null;
+    return candidates.length ? await core.movedNote(copy, bytes, candidates) : null;
   };
   /**
    * Every note and movable file a move or delete may rewrite links in,
@@ -458,7 +458,7 @@ export function browserHost(
     },
     async detectConventions(): Promise<Conventions> {
       try {
-        return core.detectConventions(await detectionRequest(store));
+        return await core.detectConventions(await detectionRequest(store));
       } catch (error) {
         const shaped = error as { code?: string; message?: string };
         throw failed(shaped.code ?? "invalid_request", shaped.message ?? "The conventions could not be detected.");
@@ -689,7 +689,7 @@ export function browserHost(
         }
       }
       try {
-        return core.tagNotes(notes, tag);
+        return await core.tagNotes(notes, tag);
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
@@ -709,7 +709,7 @@ export function browserHost(
       }
       let planned: TagRenamePreview;
       try {
-        const result = core.tagRenamePlan(notes, from, to);
+        const result = await core.tagRenamePlan(notes, from, to);
         planned = { from, to, batch_id: `web-${result.plan}`,
           plan: result.plan, updates: result.updates, skipped: result.skipped };
       } catch (error) {
@@ -766,7 +766,7 @@ export function browserHost(
         }
       }
       try {
-        return core.tagTree(notes);
+        return await core.tagTree(notes);
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
@@ -939,7 +939,7 @@ export function browserHost(
     },
     async listConflicts() {
       const paths = await store.list();
-      const copies = core.conflicts(paths);
+      const copies = await core.conflicts(paths);
       for (const copy of copies.filter((item) => !item.note_exists)) {
         const moved = await movedNote(copy.copy, (await store.read(copy.copy)).bytes, paths);
         if (moved) copy.moved_to = moved;
@@ -947,7 +947,7 @@ export function browserHost(
       return copies;
     },
     async compareConflict(copy) {
-      const path = core.conflicts([copy])[0]?.note;
+      const path = (await core.conflicts([copy]))[0]?.note;
       if (!path) throw failed("not_a_conflict_copy", "This file is not a conflict copy.");
       const copied = await store.read(copy);
       const note = (await store.list()).includes(path) ? await store.read(path) : null;
@@ -960,19 +960,19 @@ export function browserHost(
       };
       const [noteText, copyText] = [note ? text(note.bytes) : "", text(copied.bytes)];
       const comparable = noteText !== null && copyText !== null;
-      const compared = comparable ? core.compare(noteText, copyText) : null;
+      const compared = comparable ? await core.compare(noteText, copyText) : null;
       return {
         copy_revision: copied.revision,
         note_revision: note?.revision ?? null,
         text: comparable,
         lines: compared?.lines ?? null,
-        unrelated: note ? core.kinship(note.bytes, copied.bytes) === "unrelated" : false,
+        unrelated: note ? (await core.kinship(note.bytes, copied.bytes)) === "unrelated" : false,
       };
     },
     async resolveConflict(copy, copyRevision, keep, noteRevision) {
       // Each step is revision checked; the version not kept is written to
       // Conflicts/Resolved/ (visible, synced) before anything is removed.
-      const path = core.conflicts([copy])[0]?.note;
+      const path = (await core.conflicts([copy]))[0]?.note;
       if (!path) throw failed("not_a_conflict_copy", "This file is not a conflict copy.");
       const stale = (current: string) => ({ kind: "conflict", current_revision: current });
       const copied = await store.read(copy);
@@ -1002,7 +1002,7 @@ export function browserHost(
       if (note && (keep === "copy" || noteRevision !== undefined) && note.revision !== noteRevision) {
         throw stale(note.revision);
       }
-      if (keep === "copy" && core.kinship(note!.bytes, copied.bytes) === "unrelated") {
+      if (keep === "copy" && (await core.kinship(note!.bytes, copied.bytes)) === "unrelated") {
         throw failed("conflict_note_replaced", "The note at this path shares almost no text with the copy, so it may be a different note; nothing was written.");
       }
       const name = copy.split("/").pop()!;
@@ -1059,7 +1059,7 @@ export function browserHost(
       return core.planTableEdit(source, unit.start, unit.end, edit);
     },
     async recalculateTable(source, unit) {
-      return core.recalculateTable(source, unit.start, unit.end);
+      return await core.recalculateTable(source, unit.start, unit.end);
     },
     async planPropertyEdit(source, edit) {
       // The core checks declared kinds against this vault's types text before
@@ -1192,7 +1192,7 @@ export function browserHost(
         }
       }
       try {
-        return core.graph(notes, center, Math.min(3, Math.max(1, depth)));
+        return await core.graph(notes, center, Math.min(3, Math.max(1, depth)));
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
@@ -1217,7 +1217,7 @@ export function browserHost(
         }
       }
       try {
-        return core.similarPairs(notes, perNote, maxPairs);
+        return await core.similarPairs(notes, perNote, maxPairs);
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
@@ -1230,7 +1230,7 @@ export function browserHost(
       };
       let path: string;
       try {
-        path = core.dailyPath(date, settings);
+        path = await core.dailyPath(date, settings);
       } catch (error) {
         throw shape(error);
       }
@@ -1261,7 +1261,7 @@ export function browserHost(
       if (settings.carryOver) {
         const paths = (await store.list()).filter((stored) =>
           /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
-        const before = core.dailyDates(settings, paths)
+        const before = (await core.dailyDates(settings, paths))
           .filter((note) => note.date < date)
           .sort((a, b) => (a.date === b.date
             ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
@@ -1276,7 +1276,7 @@ export function browserHost(
       const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
       let plan: { path: string; source: string; carried: number };
       try {
-        plan = core.dailyPlan({ date, time, settings, template, earlier });
+        plan = await core.dailyPlan({ date, time, settings, template, earlier });
       } catch (error) {
         throw shape(error);
       }
@@ -1403,7 +1403,7 @@ export function browserHost(
       const settings = chosen ?? DEFAULT_DAILY;
       const paths = (await store.list()).filter((stored) =>
         /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
-      const notes = core.dailyDates(settings, paths).sort((a, b) => (a.date === b.date
+      const notes = (await core.dailyDates(settings, paths)).sort((a, b) => (a.date === b.date
         ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
         : (a.date < b.date ? 1 : -1)));
       let start = 0;
@@ -1422,7 +1422,7 @@ export function browserHost(
     },
     async objectTypes() {
       try {
-        return core.objectTypes(await typesText(store));
+        return await core.objectTypes(await typesText(store));
       } catch (error) {
         throw shapedObject(error);
       }
@@ -1441,7 +1441,7 @@ export function browserHost(
     async saveObjectTypes(source, revision) {
       // Validate with the core first: invalid text writes nothing.
       try {
-        core.objectTypes(source);
+        await core.objectTypes(source);
       } catch (error) {
         throw shapedObject(error);
       }
@@ -1575,7 +1575,7 @@ export function browserHost(
       }
       let set: ObjectTypes;
       try {
-        set = core.objectTypes(types);
+        set = await core.objectTypes(types);
       } catch (error) {
         throw shapedObject(error);
       }
@@ -1590,7 +1590,7 @@ export function browserHost(
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(template);
       let plan: { path: string; source: string; base: { path: string; source: string } };
       try {
-        plan = core.createObject({
+        plan = await core.createObject({
           types,
           type: type.name,
           title: request.title,
@@ -1829,7 +1829,7 @@ export function browserHost(
       }
       try {
         // A saved base passes its path so `this` refers to it.
-        return core.queryBase(source, view, Date.now() + offset, notes, base ?? undefined);
+        return await core.queryBase(source, view, Date.now() + offset, notes, base ?? undefined);
       } catch (error) {
         throw failed("invalid_base", (error as { message?: string }).message ?? describe(error));
       }

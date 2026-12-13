@@ -25,6 +25,12 @@ import { brotliCompressSync, constants } from "node:zlib";
 // User decision, December 9, 2026: with daily notes and task fields the module
 // measured 542,445; the cap is that plus 5% (570,000, rounded down). The
 // per-keystroke latency budget stays the guard against a slower parser.
+// Headroom restored December 13, 2026 (iris/wasm-headroom): Bases, daily
+// notes/planners, object types, conventions, tags, graph/similar,
+// conflicts, and table recalculation moved out to the lazily loaded
+// pkm_workflows module, bringing pkm_web back under 545,000 Brotli bytes
+// on the same measurement. The 570,000 cap above is unchanged (user
+// decision); the workflows module carries its own cap below.
 const WEB_BROTLI_CAP = 570_000;
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/wasm/pkm_web.wasm";
@@ -69,12 +75,20 @@ const SHEETS_BROTLI_CAP = 104_000;
 // when a template is inserted into a note). Measured on the Bazzite
 // desktop: see the CI size step; the cap is that plus ~5%.
 const TEMPLATE_BROTLI_CAP = 80_000;
+// The workflows module is lazily loaded like Mermaid (fetched only when a
+// Bases view, daily note, object type, tag tree, graph, conflict, or table
+// recalculation is used). Measured on the Bazzite desktop after the split
+// from pkm_web (December 13, 2026): see the CI size step; the cap is the
+// measurement plus about 10%.
+const WORKFLOWS_BROTLI_CAP = 250_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
   "pkm_sheets_web.wasm": SHEETS_BROTLI_CAP,
   "pkm_template_web.wasm": TEMPLATE_BROTLI_CAP,
   "pkm_template.wasm": TEMPLATE_BROTLI_CAP,
+  "pkm_workflows_web.wasm": WORKFLOWS_BROTLI_CAP,
+  "pkm_workflows.wasm": WORKFLOWS_BROTLI_CAP,
 };
 const name = basename(path);
 if (name in CAPS) {
