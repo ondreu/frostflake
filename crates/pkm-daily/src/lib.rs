@@ -277,7 +277,7 @@ pub fn plan_daily_note(
             .iter()
             .filter_map(|(path, earlier_source)| {
                 let found = daily_date(path, settings)?;
-                (found.as_str() < date).then(|| (found, path.as_str(), earlier_source))
+                (found.as_str() < date).then_some((found, path.as_str(), earlier_source))
             })
             .collect();
         notes.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(a.1)));
