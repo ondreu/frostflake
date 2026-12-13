@@ -297,9 +297,16 @@
 .mermaid-source-panel[hidden]{display:none}
 .mermaid-source-panel textarea{min-height:120px;width:100%;resize:vertical;white-space:pre;display:block;
   font:12px/1.5 var(--font-mono)}
+.mermaid-toolbar{gap:var(--space-2)}
+.mermaid-toolbar .seg button{flex:none;white-space:nowrap;padding-inline:var(--space-2)}
 @media (max-width:780px){.mermaid-workspace{flex-direction:column}
   .mermaid-inspector{width:100%;border-left:0;border-top:1px solid var(--color-border)}}
-@media (max-width:480px){.mermaid-editor .segment{max-width:100%}.mermaid-inspector{width:100%}}
+@media (max-width:480px){.mermaid-editor .segment{max-width:100%}.mermaid-inspector{width:100%}
+  .mermaid-toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:var(--space-2)}
+  .mermaid-toolbar .seg{grid-column:1/-1;width:100%}
+  .mermaid-toolbar .seg button{flex:1;min-width:0;white-space:normal;line-height:1.2;min-height:var(--control-height)}
+  .mermaid-toolbar .grow{display:none}
+  .mermaid-toolbar .btn{justify-content:center}}
 .glacier-callout { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4);
   border-inline-start: 2px solid var(--color-accent-ink); background: var(--color-accent-soft); }
 .glacier-callout > :is(header, summary) { display: flex; align-items: center; gap: var(--space-2); font-weight: 650; color: var(--color-accent-ink); }
