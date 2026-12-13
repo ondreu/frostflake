@@ -941,3 +941,9 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
 - Settings → Sync and first-run "Join a synced vault" now offer "Restore from recovery kit": 24 words, an optional passphrase, a plain explanation and one generic refusal ("The words or passphrase do not match. Check both and try again."). Stable `sync.restore.*` i18n keys with English defaults; both hosts pass the restore request to the same core path.
 - The CLI `kit-key` reads the passphrase only from a 0600 file or piped stdin, never a flag value; the MCP `restore_kit` tool reads it from a 0600 file and returns only a public fingerprint. A caller that knows the vault's public fingerprint can refuse a wrong passphrase.
 - Checks: core round-trip with and without a passphrase, wrong passphrase refused, a shared UI host-contract test, and desktop/web scenarios restoring a synthetic passphrase kit with no secrets in logs, status or storage. Full six-job CI gate recorded in the task report.
+
+### Status — December 13, ~01:10 UTC
+
+- gate-st merged (`fa5edaa`, all six jobs green, run 49047216474): Iris's sync-server stress fixes (SSS-02, 04, 08, 09, 10, 11) and mesh stress fixes (MESH-01, 03, 04, 05) with `MERGE_ALGORITHM` 11 (artifact state union plus criss-cross virtual merge base); the stress transport now serves checkpoints. Open: MESH-STRESS-06 (kill -9 probe divergence).
+- gate-cmr04 re-gated over `fa5edaa` as `e482fe1` (CMR-04 optional Argon2id passphrase; confirmed restore re-baseline in Settings → Sync, MCP `confirm_sync_restore`, CLI `--confirm-restore`); one test fixed for the new `revive` field. Follow-up: passphrase input on the restore screens and in the kit-restore CLI/MCP tools.
+- Iris: sheets task restarted (must keep `WEB_BROTLI_CAP = 570_000`); local network sync UI started; tags/search, tasks, mermaid, vault still running.
