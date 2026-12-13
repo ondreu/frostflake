@@ -410,14 +410,27 @@ pub fn plan_insert_template(
         Some((_, _, body_end, front_end)) => (true, body_end, front_end),
         None => (false, 0, 0),
     };
-    // The template's own block and body, sliced once.
+    // The template's own block and body, sliced once. The blank line that
+    // conventionally follows the closing `---` is part of the template's
+    // own layout, not the inserted text: the body starts after it when
+    // present, so inserting never doubles a blank line at a fresh caret.
     let (template_block, template_body, template_front_end) =
         match frontmatter_range(&rendered.text) {
-            Ok(Some((_, t_body_start, t_body_end, t_end))) => (
-                rendered.text[t_body_start..t_body_end].to_owned(),
-                rendered.text[t_end..].to_owned(),
-                t_end,
-            ),
+            Ok(Some((_, t_body_start, t_body_end, t_end))) => {
+                let after = &rendered.text[t_end..];
+                let (skip, blank) = if let Some(rest) = after.strip_prefix("\r\n\r\n") {
+                    (4, rest)
+                } else if let Some(rest) = after.strip_prefix("\n\n") {
+                    (2, rest)
+                } else {
+                    (0, after)
+                };
+                (
+                    rendered.text[t_body_start..t_body_end].to_owned(),
+                    blank.to_owned(),
+                    t_end + skip,
+                )
+            }
             Ok(None) => (String::new(), rendered.text.clone(), 0),
             Err(DailyError::InvalidFrontmatter(message)) => {
                 return Err(DailyError::InvalidTemplate(message));
@@ -438,7 +451,13 @@ pub fn plan_insert_template(
     } else {
         at_byte
     };
-    let insert_end = at_byte + replace_len;
+    // A clamped range replaces nothing: the selection inside frontmatter
+    // cannot be replaced, so the insert becomes a pure insertion after it.
+    let insert_end = if insert_at != at_byte {
+        insert_at
+    } else {
+        at_byte + replace_len
+    };
     let (frontmatter_shift, frontmatter_patch): (usize, Option<InsertPatch>) =
         if template_keys.is_empty() {
             (0, None)
@@ -892,7 +911,7 @@ mod tests {
         );
         // `{{cursor}}` sat at the body start, so the caret lands there,
         // shifted by the one merged frontmatter line.
-        let expected = applied(target, &plan).find("Body.").unwrap();
+        let expected = applied(target, &plan).find("Body.").unwrap() + 1;
         assert_eq!(plan.cursor_byte, expected);
     }
 
@@ -910,7 +929,7 @@ mod tests {
         let plan = plan_insert_template(target, &rendered, target.len(), 0).unwrap();
         assert_eq!(
             applied(target, &plan),
-            "---\ntags: [person]\n---\n# Ada\n\nText.\n"
+            "---\ntags: [person]\n---\n# Ada\nText.\n"
         );
     }
 
@@ -972,6 +991,8 @@ mod tests {
         let target = "\u{feff}---\r\ntags: [work]\r\n---\r\n\r\nTail.\r\n";
         let at = target.find("Tail.").unwrap();
         let plan = plan_insert_template(target, &rendered, at, 0).unwrap();
+        // The template body keeps its own (LF) bytes; the merged line uses
+        // the target's CRLF; every other byte is the target's own.
         assert_eq!(
             applied(target, &plan),
             "\u{feff}---\r\ntags: [work]\r\ncompany: Acme\r\n---\r\n\r\nBody.\nTail.\r\n"
