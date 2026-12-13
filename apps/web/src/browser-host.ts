@@ -501,6 +501,10 @@ export function browserHost(
       return core.mergeNotes(base, ours, theirs);
     },
     async writeConfig(path, text) {
+      // A picked folder stays read-only until the user confirms editing.
+      // Refuse here as editNote does, instead of letting the store's typed
+      // refusal surface as a generic storage failure.
+      if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
       try {
         core.configPath(path);
       } catch {
@@ -512,6 +516,7 @@ export function browserHost(
         await store.writeIf(path, bytes, current === null ? null : core.revision(current));
         onWrite();
       } catch (error) {
+        if ((error as { code?: string })?.code === "read_only") throw error;
         throw failed("sync_failed", `The config could not be saved. ${describe(error)}`);
       }
     },

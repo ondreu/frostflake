@@ -115,6 +115,14 @@ try {
       path: "Note.md", revision: "stale", patches: [],
     }).then(() => "wrote", (error) => error.code));
     assert.equal(refused, "read_only");
+    // A config write must keep the same permission contract: no file is
+    // created and the caller sees read_only, not a generic sync failure.
+    const configRefused = await page.evaluate(() => window.pkmSpike.host.writeConfig(
+      ".frostflake/conventions.json", "{}\n",
+    ).then(() => "wrote", (error) => error.code ?? error.kind));
+    assert.equal(configRefused, "read_only");
+    assert.equal(await page.evaluate(async () => await window.pkmSpike.store.readBytes(".frostflake/conventions.json")), null,
+      "a read-only folder must not gain a config file");
     await page.getByRole("button", { name: "Settings" }).click();
     const settings = page.getByRole("region", { name: "Settings" });
     await settings.getByRole("button", { name: "Vault", exact: true }).click();
