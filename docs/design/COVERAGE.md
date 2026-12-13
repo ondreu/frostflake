@@ -96,8 +96,8 @@ WASM imports. Desktop still calls the same shared `pkm_core` functions through
 Tauri, so neither host changed semantics.
 
 Release measurements (Bazzite, `--profile wasm`, quality-11 Brotli):
-`pkm_web.wasm` SIZE_WEB raw / SIZE_WEB_BROTLI Brotli; `pkm_sheets_web.wasm`
-SIZE_SHEETS raw / SIZE_SHEETS_BROTLI Brotli. `scripts/web_core_abi.mjs`,
+`pkm_web.wasm` 2,497,295 raw / 569,875 Brotli (under the unchanged 570,000 cap);
+`pkm_sheets_web.wasm` 261,890 raw / 91,027 Brotli (cap 96,000). `scripts/web_core_abi.mjs`,
 `scripts/web_mermaid_abi.mjs` and the new `scripts/web_sheets_abi.mjs` check
 the three modules' exports, formula values and XLSX bytes.
 
@@ -113,4 +113,17 @@ through the shared core.
 in `test-results/ui-j-sheets/`: the sheet grid with formula results and the
 Bases definition editor at 1440×900 and 412×915, in Glacier Light/Dark and
 Comfortable/Compact (`*-formula-app.png`, `*-formula-v9.png`,
-`*-definition-app.png`, `*-definition-v9.png`). DESIGN_COMPARISON
+`*-definition-app.png`, `*-definition-v9.png`).
+
+The production captures were compared with the V9 Grid and Bases draft pages
+captured alongside them. No spacing, token, radius or overflow regression was
+visible in either theme or density: the grid keeps its cell borders and thin
+selection ring, and the definition form keeps the shared field, button and
+panel tokens down to 412 px. Remaining differences are content or scope, not
+design drift: the V9 Grid page is a full-screen table with different sample
+data while the production capture is a CSV sheet in the note view; the V9 Bases
+page shows a read-only table and has no definition editor counterpart. The
+production editor still says "Not supported yet, so left out: groupOrder in
+view Projects" — groupOrder is preserved byte-exactly but is not editable. On
+a phone the Base toolbar wraps its overflow ellipsis onto its own row. Physical
+touch was not exercised; the phone captures use an emulated 412×915 viewport.

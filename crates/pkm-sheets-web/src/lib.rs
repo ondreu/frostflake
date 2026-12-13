@@ -191,6 +191,10 @@ pub unsafe extern "C" fn pkm_cell_edit(
     code
 }
 
+/// Computed formula values; the input is the CSV text.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pkm_sheet_formulas(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
