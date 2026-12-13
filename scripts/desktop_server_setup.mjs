@@ -327,9 +327,12 @@ try {
   await openRecent(secondAgain.window, "Second");
   await openSync(secondAgain.window);
   await secondAgain.window.until("return document.querySelector('.settings-workspace')?.innerText.includes('removed from the vault')");
-  // The driver allows two active windows; release the second before the restore window.
+  // The driver allows one active window per application; release both
+  // existing sessions before opening the restore window.
   await webdriver("DELETE", `/session/${secondSession}`, null, secondDriverUrl).catch(() => {});
   secondSession = undefined;
+  await webdriver("DELETE", `/session/${firstSession}`).catch(() => {});
+  firstSession = undefined;
 
   // 6. First-run restore: a new vault restores the synthetic kit from its
   // words and passphrase through Settings → Sync → Restore from recovery kit.
