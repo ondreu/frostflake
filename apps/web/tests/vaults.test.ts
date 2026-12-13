@@ -129,6 +129,31 @@ test("damaged entries are skipped and valid entries are kept", () => {
   assert.deepEqual(new VaultList(storage, () => 20).list(), [good]);
 });
 
+test("two tabs creating vaults do not overwrite each other", () => {
+  const storage = memoryStorage();
+  const first = new VaultList(storage, () => 1);
+  const second = new VaultList(storage, () => 2);
+
+  // Tab B took its view of the list at the last read before its save; tab A
+  // writes after that read and before B's setItem lands.
+  let reads = 0;
+  const getItem = storage.getItem;
+  storage.getItem = (key) => {
+    if (key === LIST_KEY && ++reads === 2) {
+      first.create("From A", "opfs", profile);
+      return null;
+    }
+    return getItem(key);
+  };
+
+  second.create("From B", "opfs", profile);
+
+  assert.deepEqual(
+    new VaultList(storage).list().map((vault) => vault.name).sort(),
+    ["From A", "From B"],
+  );
+});
+
 test("newId() fills 16 bytes as hex, and by default gives 32 random hex characters", () => {
   const fromIndex = newId((bytes) => {
     for (let index = 0; index < 16; index += 1) bytes[index] = index;

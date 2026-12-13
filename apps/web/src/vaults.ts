@@ -7,6 +7,8 @@
 import type { KnownVault, ProfileChoice } from "../../../packages/ui/src/welcome.tsx";
 
 export const LIST_KEY = "rust-pkm.vaults";
+/** Ids removed in any tab, so a stale list from another tab cannot revive them. */
+const FORGOTTEN_KEY = "rust-pkm.vaults-forgotten";
 
 /** Where a vault's notes are: OPFS, or IndexedDB where OPFS is missing. */
 export type StoreKind = "opfs" | "indexeddb";
@@ -31,6 +33,26 @@ export function newId(random: (bytes: Uint8Array) => Uint8Array = (bytes) => cry
   return [...random(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function parsedList(storage: ListStorage): BrowserVault[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(storage.getItem(LIST_KEY) ?? "[]");
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(valid);
+}
+
+function forgottenIds(storage: ListStorage): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(storage.getItem(FORGOTTEN_KEY) ?? "[]");
+    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
 export class VaultList {
   private storage: ListStorage;
   private now: () => number;
@@ -47,14 +69,7 @@ export class VaultList {
    * reads as none, and damaged entries are skipped; the notes are untouched.
    */
   list(): BrowserVault[] {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(this.storage.getItem(LIST_KEY) ?? "[]");
-    } catch {
-      return [];
-    }
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(valid).sort((a, b) => b.last_opened - a.last_opened);
+    return parsedList(this.storage).sort((a, b) => b.last_opened - a.last_opened);
   }
 
   get(id: string): BrowserVault | null {
@@ -87,10 +102,25 @@ export class VaultList {
 
   /** Removes the vault from the list (its notes are deleted separately). */
   forget(id: string): void {
-    this.save(this.list().filter((vault) => vault.id !== id));
+    this.save([], [id]);
   }
 
-  private save(vaults: BrowserVault[]) {
-    this.storage.setItem(LIST_KEY, JSON.stringify(vaults));
+  /**
+   * Merges this tab's change into the list as it exists at write time.
+   * localStorage has no compare-and-swap and the API is synchronous, so a
+   * plain read-modify-write from two tabs loses whichever vault was added
+   * between them. Forgotten ids are kept as tombstones so a stale list
+   * cannot revive a vault removed in the other tab.
+   */
+  private save(vaults: BrowserVault[], removed: string[] = []) {
+    const gone = forgottenIds(this.storage);
+    for (const id of removed) gone.add(id);
+    const merged = new Map<string, BrowserVault>();
+    for (const vault of vaults) if (!gone.has(vault.id)) merged.set(vault.id, vault);
+    for (const vault of parsedList(this.storage)) {
+      if (!gone.has(vault.id) && !merged.has(vault.id)) merged.set(vault.id, vault);
+    }
+    this.storage.setItem(FORGOTTEN_KEY, JSON.stringify([...gone]));
+    this.storage.setItem(LIST_KEY, JSON.stringify([...merged.values()]));
   }
 }
