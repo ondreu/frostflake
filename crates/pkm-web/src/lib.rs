@@ -271,73 +271,9 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
     (status::OK, result.to_string())
 }
 
-/// Plans inserting a rendered template into a note: the patches and the
-/// final caret byte, identical to the native planner. The host passes the
-/// target note's bytes, the template text, and its local date/time/title/
-/// type; the caller writes the patches with `applyPatches` at the revision
-/// it read. Request: `{target, template, title, kind, date, time, at_byte,
-/// replace_len?}`. Success: `{patches, cursor_byte}`; errors carry
-/// `invalid_range`, `invalid_frontmatter`, `invalid_template`,
-/// `invalid_date`.
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TemplateInsertRequest {
-    pub target: String,
-    pub template: String,
-    pub title: String,
-    #[serde(default)]
-    pub kind: String,
-    pub date: String,
-    pub time: String,
-    pub at_byte: usize,
-    #[serde(default)]
-    pub replace_len: usize,
-}
-
-pub fn plan_template_insert(request: &[u8]) -> (i32, String) {
-    let request: TemplateInsertRequest = match serde_json::from_slice(request) {
-        Ok(request) => request,
-        Err(error) => return invalid_request(error),
-    };
-    let rendered = match pkm_daily::render_note(
-        &request.template,
-        &request.title,
-        &request.kind,
-        &request.time,
-        &request.date,
-    ) {
-        Ok(rendered) => rendered,
-        Err(error) => {
-            return (
-                status::NOTE_ERROR,
-                serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
-            );
-        }
-    };
-    match pkm_daily::plan_insert_template(
-        &request.target,
-        &rendered,
-        request.at_byte,
-        request.replace_len,
-    ) {
-        Ok(plan) => (
-            status::OK,
-            serde_json::json!({
-                "patches": plan.patches.iter().map(|patch| serde_json::json!({
-                    "start_byte": patch.start_byte,
-                    "end_byte": patch.end_byte,
-                    "replacement": patch.replacement,
-                })).collect::<Vec<_>>(),
-                "cursor_byte": plan.cursor_byte,
-            })
-            .to_string(),
-        ),
-        Err(error) => (
-            status::NOTE_ERROR,
-            serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
-        ),
-    }
-}
+/// Inserting a template is planned in the lazily loaded `pkm_template`
+/// module (`crates/pkm-template-web`): the shared `pkm_daily` planner, kept
+/// out of this size-capped module. The host loads it on first insert.
 
 /// The presets a new vault can start from, with where each puts the
 /// sliders, and the sliders' highest value, as JSON
@@ -1632,18 +1568,6 @@ pub unsafe extern "C" fn pkm_reparse_bench(
 pub unsafe extern "C" fn pkm_plan_note(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = plan_note(unsafe { input(ptr, len) });
-    set_result(json.into_bytes());
-    code
-}
-
-/// Plans inserting a template into a note (see [`plan_template_insert`]).
-///
-/// # Safety
-/// `ptr` must point to `len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_plan_template_insert(ptr: *const u8, len: usize) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let (code, json) = plan_template_insert(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }
@@ -3809,24 +3733,5 @@ mod template_note_tests {
         );
     }
 
-    #[test]
-    fn plan_template_insert_merges_frontmatter_like_the_native_planner() {
-        let request = serde_json::json!({
-            "target": "---\ntags: [work]\n---\n\n# Ada\n",
-            "template": "---\ntags: [person]\ncompany: Acme\n---\n\nBody.\n",
-            "title": "Ada",
-            "kind": "",
-            "date": "2026-12-09",
-            "time": "09:05",
-            "at_byte": 23,
-            "replace_len": 0
-        });
-        let (code, output) = plan_template_insert(request.to_string().as_bytes());
-        assert_eq!(code, status::OK, "{output}");
-        let plan = json(&(code, output));
-        let patches = plan["patches"].as_array().unwrap();
-        assert_eq!(patches.len(), 2, "{plan}");
-        assert_eq!(patches[0]["replacement"], "company: Acme\n");
-        assert_eq!(patches[1]["replacement"], "\nBody.\n");
-    }
+
 }

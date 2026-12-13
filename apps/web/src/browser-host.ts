@@ -1642,7 +1642,7 @@ export function browserHost(
       const kind = target.match(/^type:\s*(.+)$/m)?.[1]?.trim().replace(/^["']|["']$/g, "") || "";
       let plan: { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
       try {
-        plan = core.planTemplateInsert({
+        plan = await core.planTemplateInsert({
           target, template, title, kind,
           date: `${now.year}-${pad(now.month)}-${pad(now.day)}`,
           time: `${pad(now.hour)}:${pad(now.minute)}`,
