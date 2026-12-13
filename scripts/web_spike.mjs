@@ -3088,7 +3088,8 @@ async function createImport(kind, url) {
     const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Base paragraph." }).first();
     await para.click();
     await caretToEnd(para);
-    await page.keyboard.press("End");
+    for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Shift+End");
     await page.keyboard.type("/template");
     const card = page.locator('[data-slash-kind="items"]');
     await card.waitFor();

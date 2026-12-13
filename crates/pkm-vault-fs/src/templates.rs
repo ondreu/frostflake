@@ -330,7 +330,6 @@ impl Vault {
             now,
             reason,
         } = request;
-        let reason = reason;
         let plan = self.plan_insert_template(path, template_path, at_byte, replace_len, now)?;
         if plan.revision != expected_revision.to_string() {
             return Err(VaultError::NoteType {
