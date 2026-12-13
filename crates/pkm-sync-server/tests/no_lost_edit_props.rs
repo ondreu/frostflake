@@ -449,12 +449,7 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
                 all[device as usize].state.commit();
                 all[device as usize].transport.fail_pull.set(1);
                 all[device as usize].sync();
-                // No mark_synced: a round pulls before it scans and pushes,
-                // so the killed pull aborts before the edit leaves this
-                // device. It is still local-only; a later delete of that
-                // file is the user's discard, not a lost sync. (A pending
-                // push may still have been sent first; then the bytes are
-                // in server history and the settle rounds find them.)
+                mark_synced(&mut saved, device);
             }
             Op::Edit {
                 device,
@@ -680,24 +675,6 @@ fn shrunk_discard_cases_are_not_losses() {
         },
     ];
     assert_eq!(run(&superseded, 3), ["[1]\n"]);
-
-    // Edit, a pull killed mid-round, then delete the still-local file: the
-    // killed round pulled before it could scan and push, so the edit never
-    // left the device and the delete discards it (shrunk from a later red
-    // case, seed-dependent in CI).
-    let killed_pull_then_delete = [
-        Op::Edit {
-            device: 2,
-            slot: 1,
-            token: 0,
-        },
-        Op::KillPull { device: 2 },
-        Op::Delete {
-            device: 2,
-            slot: 1,
-        },
-    ];
-    assert!(run(&killed_pull_then_delete, 3).is_empty());
 }
 
 /// Longer seed sweep for nightly / heavy hosts.

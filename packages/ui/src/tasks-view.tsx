@@ -164,9 +164,6 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
       }
       return write(JSON.stringify(merged, null, 2) + "\n");
     })().then(finish, (error) => setStatus(errorMessage(error))).finally(() => setBusy(false));
-    void write(JSON.stringify({ filter }, null, 2) + "\n")
-      .then(finish, (error) => setStatus(errorMessage(error)))
-      .finally(() => setBusy(false));
   };
   return <form className="settings-task-filter" onSubmit={(event) => {
     event.preventDefault();
