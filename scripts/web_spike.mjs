@@ -4230,6 +4230,7 @@ async function tasksWorkspace(kind, url) {
     await tasks.getByRole("button", { name: "Add task", exact: true }).click();
     const add = tasks.getByRole("form", { name: "Add task", exact: true });
     await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Wire the review");
+    await add.getByRole("button", { name: "Dates and details", exact: true }).click();
     await add.getByLabel("Due", { exact: true }).fill("2026-12-24");
     await add.getByLabel("Priority", { exact: true }).selectOption("high");
     // Seed today's daily note so the byte comparison has a known prefix.

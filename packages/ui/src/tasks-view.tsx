@@ -520,6 +520,7 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   const { settings } = useSettings();
   const phone = useIsMobile();
   const [creating, setCreating] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
   const [scheduled, setScheduled] = useState("");
@@ -560,8 +561,10 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
     }, (problem) => setCreationStatus(errorMessage(problem))).finally(() => setSaving(false));
   }}>
     <label>{t("tasks.newText", "Task text")}<input autoFocus value={title} required disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
-    <details className="task-create-more">
-      <summary>{t("tasks.fields", "Dates and details")}</summary>
+    <div className="task-create-more">
+      <button type="button" className="secondary task-create-more-toggle" aria-expanded={detailsOpen}
+        onClick={() => setDetailsOpen(!detailsOpen)}>{t("tasks.fields", "Dates and details")}</button>
+      {detailsOpen && <div className="task-create-popover" role="group" aria-label={t("tasks.fields", "Dates and details")}>
       <div className="task-create-grid">
         <label>{t("tasks.due", "Due")}<input type="date" value={due} disabled={saving} onChange={(event) => setDue(event.currentTarget.value)} /></label>
         <label>{t("tasks.scheduled", "Scheduled")}<input type="date" value={scheduled} disabled={saving} onChange={(event) => setScheduled(event.currentTarget.value)} /></label>
@@ -579,7 +582,8 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
           placeholder={t("tasks.newTargetHint", "Today's daily note")}
           onChange={(event) => setTarget(event.currentTarget.value)} /></label>
       </div>
-    </details>
+      </div>}
+    </div>
     <p className="instruction">{t("tasks.newHint", "Leave the note empty for today's daily note. Due dates and priority are written in Obsidian Tasks syntax.")}</p>
     <div className="actions">
       <button type="submit" disabled={!title.trim() || saving}>{t("tasks.new", "Add task")}</button>

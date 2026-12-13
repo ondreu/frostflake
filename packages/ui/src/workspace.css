@@ -268,10 +268,8 @@
 .task-create { padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 .task-create label, .settings-task-filter label, .task-fields label { display: grid; gap: var(--space-2); min-width: 0; }
 .task-create input, .settings-task-filter input, .task-fields :is(input, select) { width: 100%; min-width: 0; }
-merged from both sides in the rebase resolution: main's per-task-note target
-field (task-create-fields) AND the branch's collapsible details grid
-(task-create-grid). Both blocks are kept; component markup chooses which to
-render.
+/* Add-task details open as a popover under the toggle, never pushing the
+form (or the board below it) down. */
 .task-field-editor summary { cursor: pointer; min-height: var(--control-height); align-content: center; }
 .task-workspace-settings { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: var(--space-3); border-color: var(--color-border); }
 .settings-task-filter .task-completed-setting { display: flex; align-items: center; min-height: var(--control-height); }
@@ -345,9 +343,15 @@ render.
 .glacier-callout > summary { cursor: pointer; min-height: var(--control-height); }
 .glacier-callout > div { min-width: 0; }
 .glacier-callout p + p { margin-block-start: var(--space-2); }
+.base-view { position: relative; }
 .base-view .base-head { padding: var(--space-2); }
 .base-status-tag { display: inline-block; padding: 1px var(--space-2); border-radius: var(--radius-pill); color: var(--color-accent-ink); background: var(--color-accent-soft); }
-.base-definition { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4); background: var(--color-surface); border-block-end: 1px solid var(--color-border); }
+.base-popover { position: absolute; inset-inline: var(--space-2); top: calc(100% - var(--space-2)); z-index: 6;
+  max-height: min(70dvh, 640px); overflow: auto; background: var(--color-surface);
+  border: 1px solid var(--color-border); border-radius: var(--radius-card); box-shadow: var(--elevation-dialog); }
+.base-popover-filter { inset-inline: auto; right: var(--space-2); width: min(320px, calc(100% - var(--space-4))); padding: var(--space-2); }
+.base-popover-filter .base-filter { width: 100%; }
+.base-definition { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4); background: var(--color-surface); border-block-end: 0; }
 .base-definition-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--space-3); align-items: end; }
 .base-definition-grid label { display: grid; gap: var(--space-1); min-width: 0; font-size: var(--type-meta); color: var(--color-text-muted); }
 .base-definition-grid .wide { grid-column: 1 / -1; }
@@ -1210,3 +1214,11 @@ th:hover > .table-col-handle .table-handle-trigger,
 /* The drawing's section is the height carrier; the editor fills it. */
 .glacier-shell .doc-inner > section:has(.drawing-editor) { display: flex; flex-direction: column; height: 100%; min-height: 60vh; }
 .glacier-shell .doc-inner > section:has(.drawing-editor) .drawing-editor { flex: 1; }
+
+.task-create-more { position: relative; display: grid; gap: var(--space-2); }
+.task-create-popover { position: absolute; inset: calc(100% + var(--space-2)) 0 auto; z-index: 6;
+  padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius-card); box-shadow: var(--elevation-dialog); }
+.task-create-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.task-create-wide { grid-column: 1 / -1; }
+@media (max-width: 560px) { .task-create-grid { grid-template-columns: 1fr; } }
