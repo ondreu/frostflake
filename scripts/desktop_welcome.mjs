@@ -115,6 +115,8 @@ try {
   await mkdir(join(obsidian, ".obsidian"), { recursive: true });
   await writeFile(join(obsidian, "Plan.md"), "﻿# Plan\r\n\r\nCheck the pump.\r\n");
   await writeFile(join(obsidian, ".obsidian", "app.json"), "{}");
+  await writeFile(join(obsidian, ".obsidian", "daily-notes.json"),
+    JSON.stringify({ folder: "Diary", format: "DD.MM.YYYY", template: "" }));
   const before = await files(obsidian);
 
   // 1. Create a vault: its name, where, and how notes are organized.
@@ -124,6 +126,8 @@ try {
   const name = await window.css("form.welcome-card input:not([type])");
   await window.clear(name);
   await window.type(name, "Field notes");
+  // New vaults default to a folder in Documents, shown before any picker.
+  await window.until("return document.querySelector('.welcome-default')?.textContent.includes('Frostflake') === true");
   await window.click(await window.button("Choose a folder…"));
   const target = join(places, "Field notes");
   await window.until("return document.querySelector('.welcome-location')?.textContent === `The vault will be the new folder ${arguments[0]}.`", target);
@@ -283,6 +287,36 @@ try {
   known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
   assert.deepEqual(known.filter((vault) => vault.name === "Obsidian vault").map((vault) => [vault.kind, vault.writable]),
     [["external", true]]);
+
+  // 5b. Applying detected conventions writes only config, and new notes
+  // follow the external vault's own daily format. Existing notes stay intact.
+  await window.click(await window.css(".side-foot button[aria-label='Settings']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.until("return !!document.querySelector('.vault-conventions button')");
+  const beforeApply = await files(obsidian);
+  assert.ok(beforeApply[".obsidian/daily-notes.json"]);
+  await window.click(await window.button("Apply detected conventions"));
+  await window.until("return document.querySelector('dialog.vault-permission[open]') !== null");
+  assert.match(await window.run("return document.querySelector('.convention-preview').textContent"), /Diary\/ · DD.MM.YYYY/);
+  await window.click(await window.find("xpath", "//dialog[contains(@class,'vault-permission')]//button[normalize-space()='Apply detected conventions']"));
+  await window.until("return !!document.querySelector('.vault-conventions .status')");
+  const afterApply = await files(obsidian);
+  assert.deepEqual(afterApply["Plan.md"], beforeApply["Plan.md"], "applying changes no existing note");
+  assert.deepEqual(afterApply[".obsidian/daily-notes.json"], beforeApply[".obsidian/daily-notes.json"]);
+  const adopted = JSON.parse(Buffer.from(afterApply[".frostflake/conventions.json"], "hex").toString("utf8"));
+  assert.deepEqual(
+    [adopted.daily_folder, adopted.daily_format, adopted.templates_folder, adopted.version],
+    ["Diary", "DD.MM.YYYY", null, 1],
+  );
+  const appSettings = await window.run("return JSON.parse(localStorage.getItem('pkm-settings'))");
+  assert.equal(appSettings.dailyFolder, "Diary");
+  assert.equal(appSettings.dailyFormat, "DD.MM.YYYY");
+  const daily = await invoke("daily_note", { date: "2026-12-11", settings: {
+    folder: "Diary", format: "DD.MM.YYYY", template: null, carryOver: false,
+  } });
+  assert.ok(daily.ok, JSON.stringify(daily));
+  const withDaily = await files(obsidian);
+  assert.ok("Diary/11.12.2026.md" in withDaily, "a new daily note follows the vault's own format");
 
   // Restart: the decision survived, and the vault opens writable with no
   // confirmation. Revoking makes it read-only again, byte for byte.

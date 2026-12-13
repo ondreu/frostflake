@@ -40,6 +40,7 @@ use pkm_vault_fs::{
     TaskHit, TaskQuery, TaskQueryResult, TaskStateFilter, Vault, VaultError,
 };
 use serde::Serialize;
+use tauri::Manager;
 use vaults::{KnownVault, Registry, VaultKind};
 
 /// An open vault and the services that belong to it. `info` and
@@ -1031,6 +1032,34 @@ fn platform_info() -> PlatformInfo {
 #[tauri::command]
 fn known_vaults(config: tauri::State<'_, AppConfig>) -> Vec<KnownVault> {
     config.registry.list()
+}
+
+/// The folder where new vaults go: the user's choice, or a Frostflake
+/// folder in Documents. Nothing is created here and no vault is touched.
+#[tauri::command]
+fn default_vault_folder(
+    app: tauri::AppHandle,
+    config: tauri::State<'_, AppConfig>,
+) -> Option<String> {
+    pkm_vault_fs::load_vault_location(&config.dir)
+        .default_folder
+        .or_else(|| {
+            app.path().home_dir().ok().map(|home| {
+                pkm_vault_fs::default_folder(&home.join("Documents"))
+                    .display()
+                    .to_string()
+            })
+        })
+}
+
+/// Saves the chosen folder in app config (outside every vault).
+#[tauri::command]
+fn set_default_vault_folder(
+    config: tauri::State<'_, AppConfig>,
+    folder: String,
+) -> Result<(), CommandError> {
+    pkm_vault_fs::save_vault_location(&config.dir, &folder)
+        .map_err(|error| failed("invalid_folder", error.to_string()))
 }
 
 /// Asks for a folder with the system's picker; `None` when cancelled.
@@ -3206,6 +3235,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         tag_tree,
         platform_info,
         known_vaults,
+        default_vault_folder,
+        set_default_vault_folder,
         pick_folder,
         profile_presets,
         create_vault,

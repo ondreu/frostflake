@@ -72,18 +72,63 @@ try {
     await page.getByRole("heading", { name: "Frostflake" }).waitFor();
   }
 
-  // 1. A fresh browser shows the welcome screen, without "Open a folder…".
+  // 1. A fresh browser shows the welcome screen. Chromium can open a folder
+  // through the File System Access API; other browsers say why they cannot.
+  const canPick = options.browser === "chromium";
   await page.goto(url);
   await page.getByRole("button", { name: "Create a vault" }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Open a folder…" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Open a folder…" }).count(), canPick ? 1 : 0);
   assert.deepEqual(await vaultList(), []);
-  assert.equal(await page.getByRole("button", { name: "Open a folder · Planned" }).isDisabled(), true);
+  if (!canPick) {
+    assert.equal(await page.getByRole("button", { name: "Open a folder · Planned" }).isDisabled(), true);
+    assert.match(await page.getByRole("button", { name: "Open a folder · Planned" }).textContent(), /Planned/);
+  }
   const snow = page.getByRole("button", { name: "Snowfall" });
   await snow.click();
   assert.equal(await snow.getAttribute("aria-pressed"), "false");
   await page.reload();
   await snow.waitFor();
   assert.equal(await snow.getAttribute("aria-pressed"), "false", "snowfall preference survives a restart");
+
+  // 1b. In Chromium a picked directory handle is read in place, and stays
+  // read-only until the user explicitly confirms editing.
+  if (canPick) {
+    await page.addInitScript(() => {
+      window.showDirectoryPicker = async () => {
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle("external-fixture", { create: true });
+        const file = await dir.getFileHandle("Note.md", { create: true });
+        const writable = await file.createWritable();
+        await writable.write("# External note\n");
+        await writable.close();
+        return dir;
+      };
+    });
+    await page.goto(url);
+    await page.getByRole("button", { name: "Open a folder…" }).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.has("dir"));
+    await page.waitForFunction(() => typeof window.pkmSpike?.host?.capabilities === "function");
+        assert.equal(await page.evaluate(async () => (await window.pkmSpike.host.capabilities()).write), false);
+    const externalNote = await page.evaluate(() => window.pkmSpike.host.readNote("Note.md"));
+    assert.match(externalNote.source, /External note/);
+    const refused = await page.evaluate(() => window.pkmSpike.host.editNote({
+      path: "Note.md", revision: "stale", patches: [],
+    }).then(() => "wrote", (error) => error.code));
+    assert.equal(refused, "read_only");
+    await page.getByRole("button", { name: "Settings" }).click();
+    const settings = page.getByRole("region", { name: "Settings" });
+    await settings.getByRole("button", { name: "Vault", exact: true }).click();
+    await settings.getByRole("button", { name: "Allow editing this folder…" }).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("write") === "1");
+    await page.waitForFunction(() => typeof window.pkmSpike?.host?.capabilities === "function");
+        assert.equal(await page.evaluate(async () => (await window.pkmSpike.host.capabilities()).write), true);
+    assert.match(await page.evaluate(() => window.pkmSpike.host.readNote("Note.md").then((n) => n.source)), /External note/);
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      await root.removeEntry("external-fixture", { recursive: true });
+    });
+    await page.goto(url);
+  }
 
   // 2. Creating a vault opens it in a store of its own; a note written there
   // survives a reload.

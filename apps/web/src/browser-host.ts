@@ -269,6 +269,8 @@ export function browserHost(
   } | null,
   /** The vault id the draft side store is keyed by; null (server mode) keeps no drafts. */
   draftVaultId: string | null = null,
+  /** An external folder opened read-only until the user confirms editing. */
+  readOnly = false,
 ): NoteHost {
   /**
    * The persistent draft side store (WEX-01/WEX-02), opened lazily beside
@@ -415,7 +417,7 @@ export function browserHost(
   };
   return {
     async capabilities() {
-      return { write: true, batch: false, recover: false, search: true };
+      return { write: !readOnly, batch: false, recover: false, search: true };
     },
     // The visual Mermaid editor reads and plans through the same lazy core module.
     mermaidModel: (source, index) => core.mermaidModel(source, index),
@@ -463,6 +465,9 @@ export function browserHost(
       try {
         result = await store.edit({ path, expectedRevision: revision, patches });
       } catch (error) {
+        // An external folder that has not been approved for editing refuses
+        // with a clear code; do not bury it under a generic storage failure.
+        if ((error as { code?: string })?.code === "read_only") throw error;
         throw failed("storage_failed", `The browser could not save the note. The draft is kept. ${describe(error)}`);
       }
       if (result.ok) {
