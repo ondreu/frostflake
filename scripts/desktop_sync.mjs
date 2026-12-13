@@ -147,6 +147,9 @@ async function openNote(window, path) {
   await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
   await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]", path);
+  // Wait for the mounted source field: the header alone can appear while
+  // the note is still loading (busy), which drops the first selection.
+  await window.until("return document.querySelector('.editor textarea[readonly]') !== null || document.querySelector('.preview .ProseMirror') !== null");
 
   // The byte-range tools live in the source view.
   if (!await window.run("return !!document.querySelector('.editor textarea[readonly]')")) {
@@ -168,6 +171,7 @@ async function replace(window, text, replacement) {
   `, { [ELEMENT]: field }, text);
   await window.type(field, SHIFT);
   await window.type(await window.css(".replacement textarea"), replacement);
+  await window.until("return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Save change' && !b.disabled)");
   await window.run("document.querySelector('p.status').textContent = ''");
   await window.click(await window.button("Save change"));
   await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");

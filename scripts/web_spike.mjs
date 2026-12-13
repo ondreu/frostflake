@@ -866,6 +866,10 @@ async function slice5(page) {
 // A save ends with a new status, or with a new revision, which remounts the Markdown field.
 async function save(page) {
   const before = await status(page).textContent();
+  await page.waitForFunction(() => {
+    const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim() === "Save change");
+    return b !== undefined && !b.disabled;
+  });
   await markdown(page).evaluate((field) => (field.dataset.beforeSave = "true"));
   await page.getByRole("button", { name: "Save change" }).click();
   await page.waitForFunction((before) => {
@@ -1241,7 +1245,12 @@ async function scenario(kind, url, workspace) {
   assert.ok(await page.getByRole("button", { name: "Save change" }).isDisabled());
   assert.deepEqual((await exportStore(page))[DAILY], external);
   await page.getByRole("button", { name: "Reload latest version" }).click();
-  await page.waitForFunction(() => { const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim() === "Save change"); return b !== undefined && !b.disabled; });
+  // The reload remounts the source field and clears the selection; wait for
+  // the new field (its value holds the reloaded text), then reselect.
+  await page.waitForFunction(() => {
+    const field = [...document.querySelectorAll("textarea")].find((f) => f.closest("label")?.textContent.trim().startsWith("Markdown"));
+    return field !== undefined && field.value.includes("Added in another tab.");
+  });
   assert.equal(await replacementField(page).inputValue(), "Draft the outline and the summary");
   await selectText(page, "Draft the outline");
   assert.equal(await save(page), "Change saved.");
