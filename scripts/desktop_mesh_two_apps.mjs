@@ -20,7 +20,7 @@ const [desktopBinary] = process.argv.slice(2).map((path) => resolve(path));
 assert.ok(desktopBinary, "usage: desktop_mesh_two_apps.mjs PKM_DESKTOP");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 // tauri-driver serves one session at a time. Two windows need two drivers.
-const secondDriver = process.env.TAURI_DRIVER_URL_2 ?? "http://127.0.0.1:4445";
+const secondDriver = process.env.TAURI_DRIVER_URL_2 ?? "http://127.0.0.1:4555";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
 async function webdriver(url, method, path, body) {
@@ -28,7 +28,7 @@ async function webdriver(url, method, path, body) {
     method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body),
   });
   const { value } = await response.json();
-  if (!response.ok) throw new Error(`${method} ${path}: ${JSON.stringify(value)}`);
+  if (!response.ok) throw new Error(`${url} ${method} ${path}: ${JSON.stringify(value)}`);
   return value;
 }
 
@@ -82,7 +82,9 @@ let secondDriverProcess;
 let secondDriverError = "";
 
 async function startSecondDriver() {
-  secondDriverProcess = spawn("tauri-driver", ["--port", "4445", "--native-port", "4455"]);
+  // The first driver owns 4444 and its native WebDriver on 4445; use a
+  // separate pair so the two sessions never reach the same native driver.
+  secondDriverProcess = spawn("tauri-driver", ["--port", "4555", "--native-port", "4556"]);
   secondDriverProcess.stderr.on("data", (chunk) => {
     secondDriverError = (secondDriverError + chunk).slice(-2000);
   });
@@ -93,7 +95,7 @@ async function startSecondDriver() {
     } catch { /* not listening yet */ }
     await new Promise((done) => setTimeout(done, 100));
   }
-  throw new Error(`the second tauri-driver did not start on port 4445: ${secondDriverError}`);
+  throw new Error(`the second tauri-driver did not start on port 4555: ${secondDriverError}`);
 }
 
 async function launch(config, places, url = driver) {

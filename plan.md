@@ -942,3 +942,4 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
 - New evidence: `packages/ui/tests/sync-local-flow.test.ts` (stable keys, English defaults, no secrets in status) and `scripts/desktop_mesh_two_apps.mjs` in the desktop gate (two app instances, loopback, byte-exact note).
 - Next: exact-SHA six-job branch gate; record run ids in `docs/verification.md` after the gate, then merge through the coding agent.
 - First branch gate 49049139670 on `221fcf2`: five jobs green, desktop red at the two-app step (`Maximum number of active sessions`); fixed by starting a second tauri-driver for the second window and re-gating.
+- Gate 49051027209 on `3c137229`: five jobs green, desktop red again because port 4445 was the first driver's native WebDriver; moved the second driver to 4555/4556 and fixed the phone screenshot path in `web_welcome.mjs`.

@@ -307,11 +307,20 @@ try {
           await app.getByRole("button", { name: "Create vault", exact: true }).click();
           await app.waitForFunction(() => window.pkmSpike?.store);
           await app.getByRole("button", { name: "Settings" }).click();
-          await app.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+          // Phones open Settings as a dialog and start on Appearance; desktop
+          // uses the settings workspace with its section navigation visible.
+          const phone = width <= 820;
+          const panel = phone
+            ? app.getByRole("dialog", { name: "Settings" })
+            : app.locator(".settings-workspace");
+          await panel.waitFor();
+          if (phone) {
+            const back = panel.getByRole("button", { name: "Back to settings sections" });
+            if (await back.count()) await back.click();
+          }
+          await panel.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
           await app.locator(".sync-setup-note").waitFor();
-          await app.locator(".settings-workspace").screenshot({
-            path: join(evidence, `${name}-sync-app.png`), animations: "disabled",
-          });
+          await panel.screenshot({ path: join(evidence, `${name}-sync-app.png`), animations: "disabled" });
           await sample.close();
         }
       }
