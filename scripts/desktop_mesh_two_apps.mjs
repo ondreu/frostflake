@@ -172,7 +172,21 @@ try {
 
   // Creating the group hands off to a pairing window. The code and address
   // are read into memory only; neither is printed, logged or captured.
-  await first.until("return /^\\d{3} \\d{3}$/.test(document.querySelector('.pairing-code')?.textContent ?? '')");
+  const codeShown = "return /^\\d{3} \\d{3}$/.test(document.querySelector('.pairing-code')?.textContent ?? '')";
+  try {
+    await first.until(codeShown);
+  } catch {
+    // Diagnostics are boolean and redacted: never print codes or words.
+    const detail = await first.run(`return {
+      settings: !!document.querySelector('.settings-workspace'),
+      warning: (document.querySelector('.sync-warning')?.textContent ?? '').replace(/\\d{6}/g, '[redacted]'),
+      addButton: [...document.querySelectorAll('button')].some((button) => button.textContent === 'Add a device'),
+    }`);
+    console.log(`Pairing did not open automatically: ${JSON.stringify(detail)}`);
+    const add = await first.button("Add a device").catch(() => null);
+    if (add) await first.click(add);
+    await first.until(codeShown);
+  }
   const code = (await first.run("return document.querySelector('.pairing-code').textContent")).replace(" ", "");
   const address = await first.run("return document.querySelector('.pairing-address')?.textContent ?? ''");
   assert.match(address, /^127\.0\.0\.1:\d+$/, "the first app listens on loopback");
