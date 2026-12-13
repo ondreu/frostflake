@@ -3827,12 +3827,12 @@ async function mermaidEditor(kind, url) {
     // Connect two nodes, then remove that connection.
     await editor.locator("[data-mermaid-connect]").click();
     await editor.locator('[data-mermaid-node="D"]').click();
-    await editor.locator('[data-mermaid-node="B"]').click();
-    await untilStored((value) => /D --> B/.test(value));
+    await editor.locator('[data-mermaid-node="C"]').click();
+    await untilStored((value) => /D --> C/.test(value));
     const connected = await stored();
-    assert.equal(connected.replace(/^[ \t]*D --> B[^\n]*\n/m, ""), renamed.replace(added[0], ""),
+    assert.equal(connected.replace(/^[ \t]*D --> C[^\n]*\n/m, ""), renamed.replace(added[0], ""),
       "adding an edge writes only its own line");
-    await editor.locator('[data-mermaid-edge="D-B"]').click();
+    await editor.locator('[data-mermaid-edge="D-C"]').click();
     await editor.locator("[data-mermaid-remove-edge]").click();
     await waitForBytes(page, path, encode(renamed.replace(added[0], "")));
 
