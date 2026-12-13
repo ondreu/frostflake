@@ -129,6 +129,36 @@ pub unsafe extern "C" fn pkm_template_from_fields(ptr: *const u8, len: usize) ->
 
 /// Plans a minimal YAML patch of one view of a `.base` file. The request is
 /// `{"source", "edit"}`; the result is `{"patches"}` or `{"error"}`.
+/// Materialises one automatic-base view as `.base` source over the given
+/// notes, for saving an automatic view's definition as a file.
+pub fn automatic_base_source(request: &[u8]) -> (i32, String) {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        view: usize,
+        notes: Vec<pkm_retrieval::bases::NoteInput>,
+    }
+    let Ok(request) = serde_json::from_slice::<Request>(request) else {
+        return (
+            5,
+            serde_json::json!({ "error": "invalid request" }).to_string(),
+        );
+    };
+    match pkm_retrieval::bases::automatic_view_source_for(&request.notes, request.view) {
+        Ok(source) => (0, serde_json::json!({ "source": source }).to_string()),
+        Err(error) => (5, serde_json::json!({ "error": error }).to_string()),
+    }
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_automatic_base_source(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = automatic_base_source(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 pub fn base_view_edit(request: &[u8]) -> (i32, String) {
     #[derive(serde::Deserialize)]
     struct Request {

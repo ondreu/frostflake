@@ -173,3 +173,43 @@ fn removing_group_by_deletes_only_that_key() {
     assert!(!edited.contains("groupBy"));
 }
 
+#[test]
+fn an_automatic_view_materialises_as_its_own_base_file() {
+    let notes = vec![
+        pkm_retrieval::bases::NoteInput {
+            path: "Projects/One.md".into(),
+            size: 40,
+            mtime_ms: None,
+            ctime_ms: None,
+            text: "---\ntype: Project\nstatus: active\n---\n# One\n".into(),
+        },
+        pkm_retrieval::bases::NoteInput {
+            path: "People/Ana.md".into(),
+            size: 40,
+            mtime_ms: None,
+            ctime_ms: None,
+            text: "---\ntype: Person\n---\n# Ana\n".into(),
+        },
+    ];
+    // View 0 is All notes; view 1 is the first type view (Person before
+    // Project in the automatic ordering).
+    let source = pkm_retrieval::bases::automatic_view_source_for(&notes, 1).unwrap();
+    assert!(source.contains("type == \"Person\"), "{source}");
+    let base = Base::parse(&source).unwrap();
+    let result = base.query(0, &notes, 0);
+    assert_eq!(result.total, 1);
+    assert_eq!(result.views[0].name, "Person");
+    // The definition editor can patch the materialised file byte-exactly.
+    let patches = plan_view_edit(
+        &source,
+        &ViewEdit {
+            view: 0,
+            kind: Some("cards".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let edited = apply(&source, &patches);
+    assert!(edited.contains("  - type: cards"), "{edited}");
+}
+

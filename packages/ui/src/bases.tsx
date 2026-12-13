@@ -239,7 +239,11 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         onKeyDown={(event) => { if (event.key === "Escape") setDefinitionOpen(false); }}>
         <BaseDefinitionEditor host={host} path={target.base}
           result={result} view={result.view} onCancel={() => setDefinitionOpen(false)}
-          onSaved={() => { setDefinitionOpen(false); setVersion((count) => count + 1); }} />
+          onSaved={(savedPath) => {
+            setDefinitionOpen(false);
+            setVersion((count) => count + 1);
+            if (savedPath && savedPath !== target.base) onTarget({ base: savedPath, view: 0 });
+          }} />
       </div>}
       {filterOpen && <div className="base-popover base-popover-filter">
         <input className="base-filter" aria-label={t("bases.filterRows", "Filter displayed rows")}
