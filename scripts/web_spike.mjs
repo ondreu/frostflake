@@ -3327,7 +3327,7 @@ async function objects(kind, url) {
     let stored = await exportStore(page);
     assert.equal(stored[ADA].toString("utf8"),
       "---\ntype: Person\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n");
-    await statusIs(page, "Created People/Ada Example.md. Its base People/Person.base was created.");
+    await statusIs(page, "Created People/Ada Example.md.");
     const baseText = stored["People/Person.base"].toString("utf8");
     assert.match(baseText, /type == "Person"/);
 
