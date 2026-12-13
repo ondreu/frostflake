@@ -212,4 +212,3 @@ fn an_automatic_view_materialises_as_its_own_base_file() {
     let edited = apply(&source, &patches);
     assert!(edited.contains("  - type: cards"), "{edited}");
 }
-
