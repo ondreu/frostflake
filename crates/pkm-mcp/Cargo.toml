@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 pkm-core = { path = "../pkm-core", features = ["schemars"] }
+pkm-inbox = { path = "../pkm-inbox" }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
 pkm-daily = { path = "../pkm-daily" }
 pkm-excalidraw = { path = "../pkm-excalidraw", features = ["schemars"] }

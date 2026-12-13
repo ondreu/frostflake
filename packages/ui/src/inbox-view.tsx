@@ -3,11 +3,12 @@ import { writeProperty } from "./bases";
 import { errorMessage, type NoteHost } from "./host";
 import { Icon } from "./icons";
 import {
-  inboxGroups, planProcess, type InboxCandidate, type InboxGroup, type InboxNote,
+  captureBody, inboxGroups, planProcess, type InboxCandidate, type InboxGroup, type InboxNote,
   type ProcessingMode,
 } from "./inbox-model";
 import { useSettings } from "./settings";
 import { dateLink, relativeDate } from "./units";
+import { t } from "./i18n";
 
 // The Inbox view: the vault's captures (notes with an `inbox` source that
 // are not processed yet), grouped by source, newest first. Gathering uses
@@ -88,6 +89,13 @@ export async function processInboxNote(
   processing: ProcessingMode,
   folder: string,
 ): Promise<void> {
+  // The shared-core host methods plan the same acts (flag/replace/move/
+  // archive) with revision checks; use them when the host has them.
+  if (host.processInboxNote) {
+    const current = await host.readNote(note.path);
+    await host.processInboxNote(note.path, current.revision, processing, folder);
+    return;
+  }
   const plan = planProcess(note, processing, folder);
   if (plan.kind === "edit") {
     await writeProperty(host, note.path, plan.edit);
@@ -101,11 +109,17 @@ export async function processInboxNote(
   }
   const current = await host.readNote(note.path);
   await host.moveNote(note.path, current.revision, plan.newPath);
+  if (processing === "archive") {
+    const moved = await host.readNote(plan.newPath);
+    await writeProperty(host, plan.newPath, { set: { processed: true } });
+    void moved;
+  }
 }
 
 function processingLabel(mode: ProcessingMode): string {
   return mode === "replace" ? "Replace the source with processed"
-    : mode === "move" ? "Move to a folder" : "Add processed: true";
+    : mode === "move" ? "Move to a folder"
+    : mode === "archive" ? "Move to a folder, then flag processed" : "Add processed: true";
 }
 
 /** A capture's created date, relative when the setting asks for it. */
@@ -260,22 +274,115 @@ export function InboxDetails({ host, note, canWrite, onOpen, onProcessed }: {
   onProcessed: () => void;
 }) {
   const { settings } = useSettings();
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   const [status, setStatus] = useState("");
+  const [folder, setFolder] = useState("");
+  const [taskText, setTaskText] = useState("");
+  const [targetPath, setTargetPath] = useState("");
+  const [paths, setPaths] = useState<string[]>([]);
+  const firstLine = captureBody(note.path ? "" : "").split(/\r\n|\n/)[0] ?? "";
 
-  async function process() {
-    setPending(true);
+  async function act(kind: string, run: () => Promise<{ path: string; processed: boolean }>, done: string) {
+    setPending(kind);
     setStatus("");
     try {
-      await processInboxNote(host, note, settings.inboxProcessing, settings.inboxFolder);
-      setStatus(`Processed ${note.title}.`);
+      const receipt = await run();
+      setStatus(done);
+      void receipt;
       onProcessed();
     } catch (problem) {
       setStatus(errorMessage(problem));
     } finally {
-      setPending(false);
+      setPending(null);
     }
   }
+
+  async function process() {
+    await act("process", async () => {
+      if (host.processInboxNote) {
+        const current = await host.readNote(note.path);
+        return host.processInboxNote(note.path, current.revision, settings.inboxProcessing, settings.inboxFolder);
+      }
+      await processInboxNote(host, note, settings.inboxProcessing, settings.inboxFolder);
+      const after = await host.readNote(note.path).catch(() => null);
+      return { path: after?.path ?? note.path, processed: true };
+    }, `Processed ${note.title}.`);
+  }
+
+  async function fileInto() {
+    const target = folder.trim() || settings.inboxFolder;
+    await act("file", async () => {
+      if (host.processInboxNote) {
+        const current = await host.readNote(note.path);
+        return host.processInboxNote(note.path, current.revision, "move", target);
+      }
+      const { moveTarget } = await import("./inbox-model");
+      const newPath = moveTarget(note.path, target);
+      const current = await host.readNote(note.path);
+      await host.moveNote!(note.path, current.revision, newPath);
+      return { path: newPath, processed: false };
+    }, `Filed in ${folder.trim() || settings.inboxFolder || "Inbox/Processed"}.`);
+  }
+
+  async function turnIntoTask() {
+    await act("task", async () => {
+      const text = taskText.trim() || note.preview;
+      if (!text) throw { kind: "failed", code: "empty_capture_body", message: "This capture has no line to turn into a task." };
+      if (host.turnCaptureIntoTask) {
+        const current = await host.readNote(note.path);
+        return host.turnCaptureIntoTask(note.path, current.revision);
+      }
+      await host.addTask!(text);
+      const current = await host.readNote(note.path);
+      const patch = await host.planPropertyEdit(current.source, { set: { processed: true } });
+      if (patch) await host.editNote({ path: note.path, revision: current.revision, patches: [patch] });
+      return { path: note.path, processed: true };
+    }, "Task added to today’s daily note.");
+  }
+
+  async function moveIntoNote() {
+    if (!targetPath) return;
+    await act("move", async () => {
+      if (host.moveCaptureIntoNote) {
+        const current = await host.readNote(note.path);
+        return host.moveCaptureIntoNote(note.path, current.revision, targetPath);
+      }
+      const target = await host.readNote(targetPath);
+      const capture = await host.readNote(note.path);
+      const { appendCaptureBody } = await import("./inbox-model");
+      const replacement = appendCaptureBody(target.source, capture.source);
+      const startByte = new TextEncoder().encode(target.source).length;
+      await host.editNote({ path: targetPath, revision: target.revision, patches: [{ startByte, endByte: startByte, replacement }] });
+      const patch = await host.planPropertyEdit(capture.source, { set: { processed: true } });
+      if (patch) await host.editNote({ path: note.path, revision: capture.revision, patches: [patch] });
+      return { path: note.path, processed: true };
+    }, `Moved into ${targetPath}.`);
+  }
+
+  async function archive() {
+    await act("archive", async () => {
+      if (host.processInboxNote) {
+        const current = await host.readNote(note.path);
+        return host.processInboxNote(note.path, current.revision, "archive", settings.inboxFolder);
+      }
+      await processInboxNote(host, note, "archive", settings.inboxFolder);
+      return { path: note.path, processed: true };
+    }, "Archived.");
+  }
+
+  useEffect(() => {
+    setTaskText(note.preview);
+    setFolder("");
+    setTargetPath("");
+    setStatus("");
+    if (!host.listPaths) return;
+    let live = true;
+    void host.listPaths().then((items) => { if (live) setPaths(items.filter((path) => /\.md$/i.test(path))); }, () => {});
+    return () => { live = false; };
+  }, [host, note.path, note.preview]);
+
+  const canAct = canWrite && !!host.processInboxNote;
+  void firstLine;
 
   return (
     <>
@@ -298,14 +405,119 @@ export function InboxDetails({ host, note, canWrite, onOpen, onProcessed }: {
         <div className="actions">
           <button type="button" className="secondary" onClick={() => onOpen(note.path)}>Open note</button>
           {canWrite && (
-            <button type="button" disabled={pending} onClick={() => void process()}>
-              {pending ? "Processing…" : "Process"}
+            <button type="button" disabled={pending !== null} onClick={() => void process()}>
+              {pending === "process" ? "Processing…" : "Process"}
             </button>
           )}
         </div>
+        {canAct && (
+          <>
+            <label>{t("inbox.fileFolder", "File into folder")}
+              <input aria-label={t("inbox.fileFolder", "File into folder")} value={folder} placeholder={settings.inboxFolder || "Inbox/Processed"}
+                disabled={pending !== null} onChange={(event) => setFolder(event.currentTarget.value)} />
+            </label>
+            <div className="actions">
+              <button type="button" className="secondary" disabled={pending !== null} onClick={() => void fileInto()}>
+                {pending === "file" ? "Filing…" : t("inbox.file", "File")}
+              </button>
+              <button type="button" className="secondary" disabled={pending !== null} onClick={() => void archive()}>
+                {pending === "archive" ? "Archiving…" : t("inbox.archive", "Archive")}
+              </button>
+            </div>
+            <label>{t("inbox.taskText", "Task text")}
+              <input aria-label={t("inbox.taskText", "Task text")} value={taskText}
+                disabled={pending !== null} onChange={(event) => setTaskText(event.currentTarget.value)} />
+            </label>
+            <div className="actions">
+              <button type="button" className="secondary" disabled={pending !== null || !taskText.trim()} onClick={() => void turnIntoTask()}>
+                {pending === "task" ? "Adding…" : t("inbox.turnIntoTask", "Turn into a task")}
+              </button>
+            </div>
+            <label>{t("inbox.moveInto", "Move into note")}
+              <select aria-label={t("inbox.moveInto", "Move into note")} value={targetPath}
+                disabled={pending !== null} onChange={(event) => setTargetPath(event.currentTarget.value)}>
+                <option value="">{t("inbox.chooseNote", "Choose a note…")}</option>
+                {paths.map((path) => <option key={path} value={path}>{path}</option>)}
+              </select>
+            </label>
+            <div className="actions">
+              <button type="button" className="secondary" disabled={pending !== null || !targetPath} onClick={() => void moveIntoNote()}>
+                {pending === "move" ? "Moving…" : t("inbox.moveIntoNote", "Move into note")}
+              </button>
+            </div>
+          </>
+        )}
         {status && <p role="status">{status}</p>}
       </section>
     </>
+  );
+}
+
+/** The quick-capture dialog: title, body, and tags into the Inbox. */
+export function CaptureDialog({ host, source, onClose, onCaptured }: {
+  host: NoteHost;
+  source: string;
+  onClose: () => void;
+  onCaptured?: (path: string) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [tagsText, setTagsText] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState("");
+
+  useEffect(() => {
+    const trigger = document.activeElement;
+    dialog.current?.showModal();
+    return () => { dialog.current?.close(); if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus(); };
+  }, []);
+
+  const label = t("inbox.captureTitle", "Capture to Inbox");
+  return (
+    <dialog ref={dialog} className="new-object" aria-label={label} onClose={onClose}
+      onCancel={(event) => { if (saving) event.preventDefault(); }}>
+      <form className="new-object-box" onSubmit={async (event) => {
+        event.preventDefault();
+        if (saving || !host.captureNote) return;
+        const firstLine = body.split(/\r\n|\n/).map((line) => line.trim()).find(Boolean) ?? "";
+        const finalTitle = title.trim() || firstLine;
+        if (!finalTitle) { setError(t("inbox.captureEmpty", "Write a title or a first line.")); return; }
+        setSaving(true);
+        setError("");
+        try {
+          const tags = tagsText.split(",").map((tag) => tag.trim()).filter(Boolean);
+          const receipt = await host.captureNote({ title: finalTitle, body, source, tags });
+          setSaved(receipt.path);
+          onCaptured?.(receipt.path);
+        } catch (problem) {
+          setError(errorMessage(problem));
+        } finally {
+          setSaving(false);
+        }
+      }}>
+        <h2>{label}</h2>
+        <p className="instruction">{t("inbox.captureHint", "Saved as a capture from {source}.", { source })}</p>
+        <label>{t("inbox.title", "Title")} <span className="hint">{t("inbox.titleOptional", "(or leave empty for the first line)")}</span>
+          <input value={title} autoFocus disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} />
+        </label>
+        <label>{t("inbox.body", "Capture")}
+          <textarea value={body} rows={5} disabled={saving} onChange={(event) => setBody(event.currentTarget.value)} />
+        </label>
+        <label>{t("inbox.tags", "Tags")} <span className="hint">{t("inbox.tagsHint", "(comma-separated, optional)")}</span>
+          <input value={tagsText} disabled={saving} onChange={(event) => setTagsText(event.currentTarget.value)} />
+        </label>
+        {error && <p role="alert" className="notice">{error}</p>}
+        {saved && <p role="status">{t("inbox.capturedTo", "Captured to {path}.", { path: saved })}</p>}
+        <div className="actions">
+          <button type="submit" disabled={saving}>{saving ? t("inbox.capturing", "Capturing…") : t("inbox.capture", "Capture")}</button>
+          <button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>
+            {t("common.close", "Close")}
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }
 
