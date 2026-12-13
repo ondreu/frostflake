@@ -12,7 +12,7 @@
 
 import type { Json, PropertyEdit } from "./host";
 
-export type ProcessingMode = "flag" | "replace" | "move";
+export type ProcessingMode = "flag" | "replace" | "move" | "archive";
 
 export type InboxSettings = {
   enabled: boolean;
@@ -175,6 +175,100 @@ export function planProcess(
   folder: string,
 ): ProcessPlan {
   if (processing === "replace") return { kind: "edit", edit: { set: { inbox: "processed" } } };
-  if (processing === "move") return { kind: "move", newPath: moveTarget(note.path, folder) };
+  if (processing === "move" || processing === "archive") return { kind: "move", newPath: moveTarget(note.path, folder) };
   return { kind: "edit", edit: { set: { processed: true } } };
+}
+
+/** The capture's body with its frontmatter block removed (leading blank lines dropped with it). */
+export function captureBody(source: string): string {
+  const text = source.replace(/^\uFEFF/, "");
+  const lines = text.split(/\r\n|\n/);
+  if (lines[0]?.trim() !== "---") return source;
+  const close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  if (close < 0) return source;
+  const rest = lines.slice(close + 1);
+  while (rest.length && rest[0].trim() === "") rest.shift();
+  return rest.join("\n");
+}
+
+/** The separator + appended text for moving a capture's body into a note's end. */
+export function appendCaptureBody(target: string, captureSource: string): string {
+  const body = captureBody(captureSource);
+  let text = "";
+  if (target) {
+    if (target.endsWith("\r\n")) text = "\r\n";
+    else if (target.endsWith("\n")) text = "\n";
+    else text = "\n\n";
+  }
+  text += body;
+  if (body && !body.endsWith("\n")) text += "\n";
+  return text;
+}
+
+/** YAML scalar exactly as the Rust serializer writes it (plain when it reads back, JSON-quoted otherwise). */
+export function yamlScalar(value: string): string {
+  const lower = value.toLowerCase();
+  const keyword = ["true", "false", "yes", "no", "on", "off", "null", "~", "y", "n"].includes(lower);
+  const number = value.trim() !== "" && !Number.isNaN(Number(value)) && !/^\d{4}-\d{1,2}-\d{1,2}/.test(value);
+  const plain = !keyword && !number && /^[A-Za-z0-9]/.test(value) && !value.endsWith(" ")
+    && !value.includes(": ") && !value.includes(" #")
+    && [...value].every((ch) => /[A-Za-z0-9]/.test(ch) || " _-./:,()'".includes(ch));
+  return plain ? value : JSON.stringify(value);
+}
+
+function yamlKey(key: string): string {
+  return key && /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
+}
+
+/** The file-name part of a title, as the Rust `file_name_part` makes it. */
+export function captureFileName(title: string): string {
+  let name = title
+    .replace(/[/\\:*?"<>|]/g, "-")
+    .replace(/[#^\[\]]/g, " ")
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .split(/\s+/).filter(Boolean).join(" ");
+  name = name.replace(/^[. ]+/, "").replace(/[. ]+$/, "");
+  if (name.length > 120) {
+    name = name.slice(0, 120).replace(/[. ]+$/, "");
+  }
+  const stem = (name.split(".")[0] ?? "").toUpperCase();
+  if (["CON", "PRN", "AUX", "NUL"].includes(stem) || /^COM[0-9]$/.test(stem) || /^LPT[0-9]$/.test(stem)) {
+    name = `_${name}`;
+  }
+  return name;
+}
+
+/** The exact capture bytes every surface writes (see `pkm_inbox::render_capture`). */
+export function renderCapture(
+  title: string,
+  body: string,
+  source: string,
+  created: string,
+  tags: string[],
+): string {
+  const oneLine = title.split(/\s+/).filter(Boolean).join(" ");
+  const lines = [
+    "---",
+    `${yamlKey("title")}: ${yamlScalar(oneLine)}`,
+    `${yamlKey("inbox")}: ${yamlScalar(source)}`,
+    `${yamlKey("created")}: ${yamlScalar(created)}`,
+  ];
+  if (tags.length) {
+    lines.push(`${yamlKey("tags")}:`);
+    for (const tag of tags) lines.push(`  - ${yamlScalar(tag)}`);
+  }
+  lines.push("---");
+  let text = `${lines.join("\n")}\n`;
+  if (body) {
+    text += `\n${body}`;
+    if (!body.endsWith("\n")) text += "\n";
+  }
+  return text;
+}
+
+/** The vault path of a capture at collision `number` (1 is the plain name). */
+export function capturePath(folder: string, name: string, number: number): string {
+  const file = number <= 1 ? `${name}.md` : `${name} ${number}.md`;
+  const clean = folder.trim().replace(/^\/+|\/+$/g, "");
+  return clean ? `${clean}/${file}` : file;
 }

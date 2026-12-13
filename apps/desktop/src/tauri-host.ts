@@ -1,7 +1,7 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, BaseViewEdit, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
 import { appPlatform } from "./tauri-vaults";
@@ -188,6 +188,15 @@ export const tauriHost: NoteHost = {
       "list_daily_notes", { cursor: cursor ?? null, limit: limit ?? null, settings: settings ?? null });
     return page.next ? { notes: page.notes, next: page.next } : { notes: page.notes };
   },
+  captureNote: (request: CaptureNoteRequest) =>
+    invoke<NoteReceipt>("capture_note", { request }),
+  listInbox: () => invoke<InboxGroup[]>("list_inbox"),
+  processInboxNote: (path, revision, mode, folder) =>
+    invoke<ProcessedReceipt>("process_inbox_note", { request: { path, revision, mode, folder: folder ?? null } }),
+  turnCaptureIntoTask: (path, revision, target) =>
+    invoke<ProcessedReceipt>("turn_capture_into_task", { request: { path, revision, target: target ?? null, now: null } }),
+  moveCaptureIntoNote: (path, revision, targetPath) =>
+    invoke<ProcessedReceipt>("move_capture_into_note", { request: { path, revision, targetPath } }),
   objectTypes: () => invoke<ObjectTypes>("object_types"),
   objectTypesFile: () => invoke<ObjectTypesFile>("object_types_file"),
   saveObjectTypes: (source, revision) => invoke<{ revision: string }>("save_object_types", { source, revision }),

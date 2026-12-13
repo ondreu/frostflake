@@ -266,37 +266,78 @@ pub fn plan_daily_note(
     let mut source = render_template(template.unwrap_or_default(), date, time, title)?;
     let mut carried = 0;
     if settings.carry_over {
-        let mut latest: Option<(String, &str, &String)> = None;
-        for (path, earlier_source) in earlier {
-            let Some(found) = daily_date(path, settings) else {
-                continue;
-            };
-            if found.as_str() >= date {
-                continue;
+        // Every earlier daily note, newest first: a task carries from the
+        // newest note that still has it open, unless a newer note (or the
+        // new note's own template text) already carries the same trimmed
+        // task line in any state — a settled copy (`[x]`/`[-]`) blocks the
+        // older open one, so skipping a day loses nothing and finishing a
+        // task is never undone by an older copy. Walking stops at the
+        // first note that would add nothing new.
+        let mut notes: Vec<(String, &str, &String)> = earlier
+            .iter()
+            .filter_map(|(path, earlier_source)| {
+                let found = daily_date(path, settings)?;
+                (found.as_str() < date).then_some((found, path.as_str(), earlier_source))
+            })
+            .collect();
+        notes.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(a.1)));
+        let key = |line: &str| -> String {
+            // The task's identity is its text without the checkbox state:
+            // a settled `[x]`/`[-]` copy blocks the older open one.
+            let text = line.trim();
+            let text = text
+                .strip_prefix("- [")
+                .and_then(|rest| rest.split_once(']').map(|(_, tail)| tail))
+                .unwrap_or(text);
+            text.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase()
+        };
+        let mut seen: std::collections::HashSet<String> = source
+            .lines()
+            .map(key)
+            .filter(|line| {
+                line.contains("[ ]")
+                    || line.contains("[/]")
+                    || line.contains("[x]")
+                    || line.contains("[-]")
+            })
+            .collect();
+        let mut tasks: Vec<String> = Vec::new();
+        for (_, _, earlier_source) in &notes {
+            let mut added = false;
+            for task in metadata::tasks(earlier_source) {
+                let Some(line) = earlier_source.get(task.start_byte..task.end_byte) else {
+                    continue;
+                };
+                let task_key = key(line);
+                if seen.contains(&task_key) {
+                    continue;
+                }
+                seen.insert(task_key);
+                if task.state == "open" || task.state == "in_progress" {
+                    tasks.push(line.to_owned());
+                    added = true;
+                }
             }
-            let newer = latest.as_ref().is_none_or(|(best_date, best_path, _)| {
-                found > *best_date || (found == *best_date && path.as_str() > *best_path)
-            });
-            if newer {
-                latest = Some((found, path, earlier_source));
+            if !added {
+                break;
             }
         }
-        if let Some((_, _, earlier_source)) = latest {
-            let tasks = carried_tasks(earlier_source);
-            carried = tasks.len();
-            if carried > 0 {
-                if !source.is_empty() {
-                    if !source.ends_with('\n') {
-                        source.push('\n');
-                    }
+        carried = tasks.len();
+        if carried > 0 {
+            if !source.is_empty() {
+                if !source.ends_with('\n') {
                     source.push('\n');
                 }
-                source.push_str(CARRIED_OVER_HEADING);
-                source.push_str("\n\n");
-                for task in tasks {
-                    source.push_str(&task);
-                    source.push('\n');
-                }
+                source.push('\n');
+            }
+            source.push_str(CARRIED_OVER_HEADING);
+            source.push_str("\n\n");
+            for task in tasks {
+                source.push_str(&task);
+                source.push('\n');
             }
         }
     }
@@ -493,6 +534,55 @@ mod tests {
     }
 
     #[test]
+    fn carry_over_survives_a_skipped_day_without_resurrecting_settled_tasks() {
+        // Day -1 settled "- [ ] Pump check" (it is [x] there); day -3 still
+        // has it open. The settled copy blocks the older one. A task only
+        // on day -3 still carries.
+        let latest = "# Day\n\n- [x] Pump check\n- [ ] Latest only\n";
+        let older = "# Day\n\n- [ ] Pump check\n- [ ] Older only\n";
+        let plan = plan_daily_note(
+            &carry_over_settings(),
+            "2026-12-09",
+            "08:00",
+            Some("# Daily\n"),
+            &[
+                ("Daily/2026-12-08.md".into(), latest.into()),
+                ("Daily/2026-12-06.md".into(), older.into()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(plan.carried, 2);
+        let source = &plan.source;
+        assert!(source.contains("- [ ] Latest only"), "{source}");
+        assert!(source.contains("- [ ] Older only"), "{source}");
+        assert!(!source.contains("- [ ] Pump check"), "{source}");
+    }
+
+    #[test]
+    fn carry_over_dedupes_the_same_task_across_days() {
+        let latest = "- [ ] Same task\n";
+        let older = "- [ ] Same task\n- [ ] Other task\n";
+        let plan = plan_daily_note(
+            &carry_over_settings(),
+            "2026-12-09",
+            "08:00",
+            Some(""),
+            &[
+                ("Daily/2026-12-08.md".into(), latest.into()),
+                ("Daily/2026-12-07.md".into(), older.into()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(plan.carried, 2, "{}", plan.source);
+        assert_eq!(
+            plan.source.matches("Same task").count(),
+            1,
+            "{}",
+            plan.source
+        );
+    }
+
+    #[test]
     fn carry_over_reads_crlf_and_bom_notes() {
         let earlier =
             "\u{feff}---\r\ntags: [daily]\r\n---\r\n\r\n- [ ] Pump check\r\n- [x] Done\r\n";
@@ -510,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn carry_over_uses_the_most_recent_earlier_note_only() {
+    fn carry_over_walks_earlier_notes_newest_first_and_skips_same_day_and_later() {
         let settings = carry_over_settings();
         let earlier = [
             (
@@ -535,7 +625,10 @@ mod tests {
             ),
         ];
         let plan = plan_daily_note(&settings, "2026-12-09", "08:00", None, &earlier).unwrap();
-        assert_eq!(plan.source, "## Carried over\n\n- [ ] From the eighth\n");
+        assert_eq!(
+            plan.source,
+            "## Carried over\n\n- [ ] From the eighth\n- [ ] From the seventh\n"
+        );
     }
 
     #[test]

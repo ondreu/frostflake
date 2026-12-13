@@ -180,6 +180,18 @@ export type CreateNoteRequest = { title: string; folder?: string; body?: string;
 /** A created plain note: its vault path. */
 export type NoteReceipt = { path: string; revision?: string };
 
+/** What `captureNote` asks for: the capture's folder, title, body, source, and tags. */
+export type CaptureNoteRequest = { folder?: string; title: string; body: string; source: string; tags?: string[] };
+
+/** What one processed capture came back as: where it is now, and whether it is processed. */
+export type ProcessedReceipt = { path: string; revision: string; processed: boolean };
+
+/** One capture of the Inbox listing, as `listInbox` returns it. */
+export type InboxEntry = { path: string; source: string; created: string; preview: string };
+
+/** The captures grouped by source, newest first, as `listInbox` returns them. */
+export type InboxGroup = { source: string; notes: InboxEntry[] };
+
 /** What `importAttachment` asks for: the file's exact bytes and plain name, an optional explicit vault folder (an explorer drop target), and the note the file goes into when imported inside one. */
 export type ImportAttachmentRequest = { bytes: Uint8Array; name: string; folder?: string; notePath?: string };
 
@@ -569,6 +581,39 @@ export interface NoteHost {
    * `dailyNote`. `settings` defaults to one note per day in `Daily/`.
    */
   listDailyNotes?(cursor?: string, limit?: number, settings?: DailySettings): Promise<DailyNotePage>;
+  /**
+   * Creates one inbox capture through the shared core: the same bytes MCP
+   * `capture` writes (`title`, `inbox: <source>`, `created`, `tags`),
+   * collision-suffixed, never overwriting. Throws `{kind: "failed",
+   * code}`: read_only, invalid_source, empty_title. Optional: a host
+   * without captures leaves it out, and the capture affordances hide.
+   */
+  captureNote?(request: CaptureNoteRequest): Promise<NoteReceipt>;
+  /**
+   * Every unprocessed capture, grouped by source, newest first — the
+   * same listing MCP `listInbox` returns. Optional like `captureNote`.
+   */
+  listInbox?(): Promise<InboxGroup[]>;
+  /**
+   * Processes one capture at its revision: `flag` adds `processed:
+   * true`, `replace` sets `inbox: processed`, `move` moves it to
+   * `folder`, `archive` moves it there and then flags it. Every act is
+   * revision-checked and writes nothing on refusal. Optional like
+   * `captureNote`.
+   */
+  processInboxNote?(path: string, revision: string, mode: string, folder?: string): Promise<ProcessedReceipt>;
+  /**
+   * Turns one capture into a task (its first body line appended to
+   * `target`, or today's daily note), then flags it processed. A
+   * capture with no usable line refuses with `empty_capture_body`.
+   * Optional like `captureNote`.
+   */
+  turnCaptureIntoTask?(path: string, revision: string, target?: string): Promise<ProcessedReceipt>;
+  /**
+   * Moves one capture's body into an existing note (one append patch),
+   * then flags it processed. Optional like `captureNote`.
+   */
+  moveCaptureIntoNote?(path: string, revision: string, targetPath: string): Promise<ProcessedReceipt>;
   /**
    * The vault's object types from `.frostflake/types.json`; `types` is empty
    * when the vault declares none. Optional: a host without objects leaves it

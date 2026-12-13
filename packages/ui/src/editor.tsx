@@ -18,7 +18,7 @@ import { CanvasView } from "./canvas-view";
 import { isDrawing } from "./excalidraw";
 import { createDrawing, isDrawingPath } from "./drawing-model";
 import { Icon, type IconName } from "./icons";
-import { InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
+import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
 import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel } from "./mobile";
 import { Preview, type Anchor } from "./preview";
@@ -297,6 +297,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
   const canBatch = capabilities.batch;
   const canCreateNote = typeof host.createNote === "function";
+  const canCapture = typeof host.captureNote === "function" && canWrite;
+  const captureSource = mobile ? "mobile" : typeof (globalThis as { __TAURI_INVOKE__?: unknown }).__TAURI_INVOKE__ === "function" ? "desktop" : "web";
+  const [capturing, setCapturing] = useState(false);
   const canCreateObject = typeof host.createObject === "function" && !objects.error && objects.types.length > 0;
   const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite ? [
     { id: "new-object", label: "New object…", icon: "plus", run: () => setCreating({ type: null }) },
@@ -306,6 +309,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   ] : [];
   if (canCreateNote && canWrite) switcherCommands.push({
     id: "new-note", label: t("note.newCommand", "New note…"), icon: "plus", run: () => setCreatingNote(true),
+  });
+  if (canCapture) switcherCommands.push({
+    id: "capture-note", label: t("inbox.captureCommand", "Capture to Inbox…"), icon: "inbox", run: () => setCapturing(true),
   });
   switcherCommands.push(
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
@@ -680,6 +686,16 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       ),
     },
     {
+      id: "capture", label: t("inbox.capture", "Capture"), icon: "inbox",
+      visible: inboxStatus.enabled && canCapture,
+      onSelect: () => setCapturing(true),
+      render: () => (
+        <section className="inbox-view" aria-label={t("inbox.capture", "Capture")}>
+          <p className="instruction">{t("inbox.captureDockHint", "Tap Capture to save a note to the Inbox.")}</p>
+        </section>
+      ),
+    },
+    {
       id: "tasks", label: "Tasks", icon: "tasks", visible: tasks.enabled,
       badge: tasks.tasks ? openCount(tasks.tasks) : undefined,
       onSelect: () => void tasks.reload(),
@@ -973,6 +989,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreated={(path) => void objectCreated(path, t("note.created", "Note created."))} />}
+          {capturing && canCapture && <CaptureDialog host={host} source={captureSource}
+            onClose={() => setCapturing(false)}
+            onCaptured={(path) => { setCapturing(false); setFilesVersion((version) => version + 1); setStatus(t("inbox.capturedTo", "Captured to {path}.", { path })); void path; }} />}
           {creating && canCreateObject && (
             <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
               onClose={() => setCreating(null)}

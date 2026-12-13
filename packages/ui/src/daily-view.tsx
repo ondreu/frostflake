@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  OUTLINER_PAGE, addDays, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel, mergeDailyPage,
+  OUTLINER_PAGE, addDays, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel, isDay, mergeDailyPage,
   todayString, wordCount,
 } from "./daily-model";
 import { errorMessage, type DailyNoteEntry, type DailySettings, type NoteHost, type Snapshot } from "./host";
 import { Icon } from "./icons";
 import { Preview, type Anchor } from "./preview";
 import { Row, Toggle, useSettings } from "./settings";
+import { t } from "./i18n";
 
 // The Daily view: one note per day. The editor shows one day with the note's
 // normal editor (`Preview`); the outliner lists every daily note in one
@@ -15,7 +16,7 @@ import { Row, Toggle, useSettings } from "./settings";
 // day's note; this file never builds a path.
 
 /** What the context panel shows about the open day. */
-export type DailyInfo = { day: string; path: string; created: boolean; words: number };
+export type DailyInfo = { day: string; path: string; created: boolean; words: number; carried?: number };
 
 /** The local day, refreshed when the window gets focus again or a minute passes (midnight rolls over). */
 export function useToday(): string {
@@ -262,6 +263,38 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
   // The context card is for one day; the column has none.
   useEffect(() => { if (outliner) onInfo(null); }, [outliner, onInfo]);
 
+  // Jump to an exact day (one step instead of pressing Previous N times).
+  const [jump, setJump] = useState("");
+  const [jumpError, setJumpError] = useState("");
+
+  // An external vault's own daily convention, offered before the first
+  // create under the device defaults would invent a foreign folder.
+  const [convention, setConvention] = useState<{ folder: string; format: string; template: string | null } | null>(null);
+  const [conventionDone, setConventionDone] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void host.detectConventions().then((found) => {
+      if (!live || !found.daily) return;
+      const detected = found.daily;
+      const differs = detected.folder !== settings.folder || detected.date_format !== settings.format;
+      if (differs) setConvention({ folder: detected.folder, format: detected.date_format, template: detected.template });
+    }, () => {});
+    return () => { live = false; };
+    // Detection runs once per mount; the device settings are the baseline.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host]);
+
+  function useConvention() {
+    if (!convention) return;
+    update({
+      dailyFolder: convention.folder,
+      dailyFormat: convention.format,
+      dailyTemplate: convention.template ?? "",
+    });
+    setConventionDone(true);
+    setConvention(null);
+  }
+
   return (
     <section className="daily-view" aria-label="Daily notes">
       <header className="daily-top">
@@ -288,6 +321,30 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
         </div>
       </header>
       {inlineStatus && status && <p className="status daily-status" role="status">{status}</p>}
+      {convention && !conventionDone && (
+        <div className="daily-convention" role="status">
+          <p>{t("daily.conventionNotice", "This vault keeps daily notes in {folder} · {format}.", { folder: convention.folder || t("daily.vaultRoot", "vault root"), format: convention.format })}</p>
+          <div className="actions">
+            <button type="button" onClick={useConvention}>{t("daily.useConvention", "Use them")}</button>
+            <button type="button" className="secondary" onClick={() => setConventionDone(true)}>{t("daily.keepMine", "Keep mine")}</button>
+          </div>
+        </div>
+      )}
+      {!outliner && (
+        <form className="daily-jump" onSubmit={(event) => {
+          event.preventDefault();
+          const target = jump.trim();
+          if (isDay(target)) { setJumpError(""); onDay(target); }
+          else setJumpError(t("daily.notADay", "That is not a day (use YYYY-MM-DD)."));
+        }}>
+          <label>{t("daily.openDay", "Open a day")}
+            <input aria-label={t("daily.openDay", "Open a day")} placeholder="YYYY-MM-DD" inputMode="numeric"
+              value={jump} onChange={(event) => setJump(event.currentTarget.value)} />
+          </label>
+          <button type="submit" className="secondary">{t("daily.go", "Go")}</button>
+          {jumpError && <p role="alert">{jumpError}</p>}
+        </form>
+      )}
       <div className="daily-body">
         {outliner
           ? <Outliner host={host} canWrite={canWrite} settings={settings} today={today} {...shown} />
@@ -308,6 +365,7 @@ export function DailyCard({ info, today }: { info: DailyInfo; today: string }) {
       <p className="ctx-meta">
         <span>{info.created ? "Created now" : "Existing note"}</span>
         <span>{info.words} words</span>
+        {info.carried ? <span>{t("daily.carried", "Carried over {count} tasks.", { count: info.carried })}</span> : null}
       </p>
     </section>
   );

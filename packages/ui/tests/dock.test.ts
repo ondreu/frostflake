@@ -5,8 +5,8 @@ import { activeDock, dockItems } from "../src/dock.ts";
 const ids = (items: { id: string }[]) => items.map((item) => item.id);
 
 test("items are ordered Home, Inbox, Tasks, Daily, Agent whatever order they come in", () => {
-  const items = [{ id: "agent" }, { id: "tasks" }, { id: "home" }, { id: "daily" }, { id: "inbox" }];
-  assert.deepEqual(ids(dockItems(items)), ["home", "inbox", "tasks", "daily", "agent"]);
+  const items = [{ id: "agent" }, { id: "tasks" }, { id: "home" }, { id: "daily" }, { id: "inbox" }, { id: "capture" }];
+  assert.deepEqual(ids(dockItems(items)), ["home", "inbox", "capture", "tasks", "daily", "agent"]);
 });
 
 test("a hidden item is dropped; visible defaults to true", () => {
