@@ -125,7 +125,10 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarBottom, railActions,
   function toggleSide() {
     if (narrowSide) setNarrowOpen(showSide ? null : "side");
     else setLayout((current) => ({ ...current, rail: !current.rail }));
-    requestAnimationFrame(() => side.current?.querySelector<HTMLElement>(".side-control")?.focus());
+    // Focus the visible control synchronously. A requestAnimationFrame here
+    // moves focus a frame later, which can swallow a resize key sent to
+    // another separator in the same frame (web_shell CI flake, Dec 13).
+    side.current?.querySelector<HTMLElement>(".side-control")?.focus();
   }
   function toggleContext(openAi = false) {
     if (narrowContext) setNarrowOpen(!showContext || openAi ? "ctx" : null);
