@@ -879,15 +879,15 @@ async fn insert_template(
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
-            .insert_template(
-                &request.path,
-                &request.template_path,
-                revision,
-                request.at_byte,
-                request.replace_len,
-                &now,
-                None,
-            )
+            .insert_template(pkm_vault_fs::TemplateInsert {
+                path: &request.path,
+                template_path: &request.template_path,
+                expected_revision: revision,
+                at_byte: request.at_byte,
+                replace_len: request.replace_len,
+                now: &now,
+                reason: None,
+            })
             .map(|receipt| {
                 serde_json::json!({
                     "path": receipt.path,

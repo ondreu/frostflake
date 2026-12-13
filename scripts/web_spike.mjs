@@ -3077,16 +3077,18 @@ async function createImport(kind, url) {
     assert.equal(stale.kind, "conflict", JSON.stringify(stale));
     assert.equal(await storedText("Target.md"), targetText);
     // The slash menu offers the picker item and opens the template picker,
-    // following the slashInsert pattern: focus a text unit, caret to its
-    // end, select to the line end, then type the query.
+    // following the slashInsert pattern on a one-paragraph note: focus the
+    // text unit, caret to its end, then type the query.
+    await page.evaluate(async () => {
+      await window.pkmSpike.store.put("Slash target.md", new TextEncoder().encode("Base paragraph.\n"));
+    });
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
-    await openNote(page, "Target.md", "preview");
-    const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Tail." }).first();
+    await openNote(page, "Slash target.md", "preview");
+    const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Base paragraph." }).first();
     await para.click();
     await caretToEnd(para);
-    for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
-    await page.keyboard.press("Shift+End");
+    await page.keyboard.press("End");
     await page.keyboard.type("/template");
     const card = page.locator('[data-slash-kind="items"]');
     await card.waitFor();

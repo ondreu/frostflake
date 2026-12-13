@@ -103,7 +103,7 @@ fn insert_template_merges_frontmatter_and_is_revision_checked() {
     let revision = note.revision();
     let at = note.source().find("Tail.").unwrap();
     let receipt = vault
-        .insert_template("Ada.md", "Templates/Person.md", revision, at, 0, NOW, None)
+        .insert_template(pkm_vault_fs::TemplateInsert { path: "Ada.md", template_path: "Templates/Person.md", expected_revision: revision, at_byte: at, replace_len: 0, now: NOW, reason: None })
         .unwrap();
     // The template body (blank line included) lands at the caret; the one
     // new key joins the frontmatter; every other byte is the note's own.
@@ -117,7 +117,7 @@ fn insert_template_merges_frontmatter_and_is_revision_checked() {
     });
     // A stale revision writes nothing.
     let err = vault
-        .insert_template("Ada.md", "Templates/Person.md", revision, 0, 0, NOW, None)
+        .insert_template(pkm_vault_fs::TemplateInsert { path: "Ada.md", template_path: "Templates/Person.md", expected_revision: revision, at_byte: 0, replace_len: 0, now: NOW, reason: None })
         .unwrap_err();
     assert_eq!(err.code(), "conflict");
     assert!(
@@ -135,12 +135,12 @@ fn insert_template_refuses_missing_templates_and_bad_ranges() {
     let note = vault.read_note("Ada.md").unwrap();
     let revision = note.revision();
     let err = vault
-        .insert_template("Ada.md", "Templates/Nope.md", revision, 0, 0, NOW, None)
+        .insert_template(pkm_vault_fs::TemplateInsert { path: "Ada.md", template_path: "Templates/Nope.md", expected_revision: revision, at_byte: 0, replace_len: 0, now: NOW, reason: None })
         .unwrap_err();
     assert_eq!(err.code(), "template_folder_missing");
     write(&f, "Templates/Empty.md", "Body.\n");
     let err = vault
-        .insert_template("Ada.md", "Templates/Empty.md", revision, 99, 0, NOW, None)
+        .insert_template(pkm_vault_fs::TemplateInsert { path: "Ada.md", template_path: "Templates/Empty.md", expected_revision: revision, at_byte: 99, replace_len: 0, now: NOW, reason: None })
         .unwrap_err();
     assert_eq!(err.code(), "invalid_range");
     assert_eq!(

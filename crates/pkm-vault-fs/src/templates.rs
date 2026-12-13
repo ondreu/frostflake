@@ -49,6 +49,18 @@ pub struct TemplateCreateReceipt {
     pub cursor_byte: Option<usize>,
 }
 
+/// One insert-template write: the target, the template, the range to
+/// replace, the revision it was planned against, and its render time.
+pub struct TemplateInsert<'a> {
+    pub path: &'a str,
+    pub template_path: &'a str,
+    pub expected_revision: Revision,
+    pub at_byte: usize,
+    pub replace_len: usize,
+    pub now: &'a str,
+    pub reason: Option<&'a str>,
+}
+
 /// What inserting a template reports.
 #[derive(Debug, Serialize)]
 pub struct TemplateInsertReceipt {
@@ -284,7 +296,7 @@ impl Vault {
         let title = note_title(source, path);
         let kind = note_type(source);
         let rendered = pkm_daily::render_note(&template, &title, &kind, &time, &date)
-            .map_err(|error| VaultError::Daily(error))?;
+            .map_err(VaultError::Daily)?;
         let plan = pkm_daily::plan_insert_template(source, &rendered, at_byte, replace_len)
             .map_err(VaultError::Daily)?;
         Ok(crate::TemplateInsertPlan {
@@ -307,14 +319,18 @@ impl Vault {
     /// patches). A stale `expected_revision` writes nothing.
     pub fn insert_template(
         &self,
-        path: &str,
-        template_path: &str,
-        expected_revision: Revision,
-        at_byte: usize,
-        replace_len: usize,
-        now: &str,
-        reason: Option<&str>,
+        request: TemplateInsert,
     ) -> Result<TemplateInsertReceipt, VaultError> {
+        let TemplateInsert {
+            path,
+            template_path,
+            expected_revision,
+            at_byte,
+            replace_len,
+            now,
+            reason,
+        } = request;
+        let reason = reason;
         let plan = self.plan_insert_template(path, template_path, at_byte, replace_len, now)?;
         if plan.revision != expected_revision.to_string() {
             return Err(VaultError::NoteType {

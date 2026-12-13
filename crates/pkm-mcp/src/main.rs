@@ -5505,15 +5505,15 @@ fn insert_template_value(
             "now": now,
         }));
     }
-    let receipt = vault.insert_template(
-        &path,
-        &template,
-        revision,
+    let receipt = vault.insert_template(pkm_vault_fs::TemplateInsert {
+        path: &path,
+        template_path: &template,
+        expected_revision: revision,
         at_byte,
-        replace_len.unwrap_or(0),
-        &now,
-        reason.as_deref(),
-    )?;
+        replace_len: replace_len.unwrap_or(0),
+        now: &now,
+        reason: reason.as_deref(),
+    })?;
     let status = index_after_write(vault, vec![path.clone()]);
     let mut value = json!({
         "path": receipt.path,
