@@ -202,12 +202,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   /** The row's selection checkbox, riding in the name cell so the table keeps its exact column shape. */
   function rowCheckbox(path: string) {
     return (
-      <input type="checkbox" checked={selected.has(path)} aria-label={`Select ${path}`}
-        onChange={(event) => setSelected((now) => {
+      <input type="checkbox" className="prop-check" checked={selected.has(path)} aria-label={`Select ${path}`}
+        onChange={(event) => { const on = event.currentTarget.checked; setSelected((now) => {
           const next = new Set(now);
-          if (event.currentTarget.checked) next.add(path); else next.delete(path);
+          if (on) next.add(path); else next.delete(path);
           return next;
-        })} />
+        }); }} />
     );
   }
 
