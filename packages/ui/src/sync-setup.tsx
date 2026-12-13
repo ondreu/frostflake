@@ -3,6 +3,8 @@ import { errorMessage } from "./host";
 import { KIT_RESTORE_WRONG_KEY, kitRestoreError, submitRestoreKit, type KitRestore } from "./kit-restore";
 import { t } from "./i18n";
 
+export type { KitRestore } from "./kit-restore";
+
 // Settings → Sync when sync is off: set up sync between the user's own
 // devices without settings files. The first device creates the group and
 // its recovery kit; a member adds a device by showing a code; the new
