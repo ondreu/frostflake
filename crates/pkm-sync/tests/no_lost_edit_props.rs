@@ -52,12 +52,12 @@ fn assert_sides_kept(
         (Merge::Conflict, Merge::Conflict) => {
             let info = conflict_info(base, ours, theirs)
                 .expect("a conflict must be explainable to the user");
-            prop_assert_eq!(&info.shown, ours);
-            prop_assert_eq!(&info.other, theirs);
+            prop_assert_eq!(&info.ours, ours);
+            prop_assert_eq!(&info.theirs, theirs);
             let info_swapped = conflict_info(base, theirs, ours)
                 .expect("a conflict must be explainable from either side");
-            prop_assert_eq!(&info_swapped.shown, theirs);
-            prop_assert_eq!(&info_swapped.other, ours);
+            prop_assert_eq!(&info_swapped.ours, theirs);
+            prop_assert_eq!(&info_swapped.theirs, ours);
             Ok(())
         }
         _ => {
@@ -95,9 +95,9 @@ proptest! {
     ) {
         let base = base_text();
         let a_tag = format!("A-{a}");
-        let b_tag = format!("B-{b}");
+        let b_tag = format!("appended-{b}");
         let ours = edit(&base, i, &a_tag);
-        let theirs = format!("{base}appended-{b}\n");
+        let theirs = format!("{base}{b_tag}\n");
         assert_sides_kept(&base, &ours, &theirs, &a_tag, &b_tag)?;
     }
 
@@ -126,7 +126,7 @@ fn long_no_lost_edit_sweep() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3000);
-    let mut config = ProptestConfig::with_cases(cases);
+    let config = ProptestConfig::with_cases(cases);
     for (i, j) in (0..N_LINES).flat_map(|i| (0..N_LINES).map(move |j| (i, j))) {
         if i == j {
             continue;
