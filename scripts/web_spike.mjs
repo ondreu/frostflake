@@ -4015,7 +4015,7 @@ async function markdownGrid(kind, url) {
     const calculated = withFormula.replace("1 %%", "6 %%");
     await waitForBytes(page, path, encode(calculated));
     await dialog.waitFor();
-    await dialog.getByText("Export", { exact: true }).click();
+    await dialog.getByRole("button", { name: "Export", exact: true }).click();
     const exportLink = dialog.getByRole("link", { name: "Export Markdown" });
     assert.equal(await exportLink.getAttribute("download"), "table.md");
     const exportHref = await exportLink.getAttribute("href");
