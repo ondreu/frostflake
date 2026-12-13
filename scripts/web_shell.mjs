@@ -22,18 +22,20 @@ const { values } = parseArgs({ options: {
   "comment-screenshots": { type: "boolean" },
   "rendering-screenshots": { type: "boolean" },
   "sheets-screenshots": { type: "boolean" },
+  "sheets-gaps-screenshots": { type: "boolean" },
 } });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "apps/web/dist");
-const evidence = join(root, "test-results", values["sheets-screenshots"] ? "ui-j-sheets" : values["rendering-screenshots"] ? "ui-d-rendering" : values["comment-screenshots"] ? "ui-i-comments"
+const evidence = join(root, "test-results", values["sheets-gaps-screenshots"] ? "ui-j-sheets-gaps"
+  : values["sheets-screenshots"] ? "ui-j-sheets" : values["rendering-screenshots"] ? "ui-d-rendering" : values["comment-screenshots"] ? "ui-i-comments"
   : values["task-screenshots"] ? "ui-h-tasks" : values["graph-screenshots"] ? "ui-f-graph" : values["base-screenshots"] ? "ui-g-bases"
   : values["grid-screenshots"] ? "ui-e-grid" : values["editor-screenshots"] ? "ui-c-editor" : "ui-a-shell");
 const temp = await mkdtemp(join(tmpdir(), "snowbox-shell-"));
 const browser = await playwright[values.browser].launch();
 const screenshots = values.screenshots || values["editor-screenshots"] || values["grid-screenshots"] || values["base-screenshots"]
   || values["graph-screenshots"] || values["task-screenshots"] || values["comment-screenshots"] || values["rendering-screenshots"]
-  || values["sheets-screenshots"];
+  || values["sheets-screenshots"] || values["sheets-gaps-screenshots"];
 const files = [];
 
 async function collect(folder, prefix = "") {
@@ -223,7 +225,7 @@ async function checkDesktop() {
 
 async function captureMatrix() {
   await mkdir(evidence, { recursive: true });
-  for (const [width, height] of values["sheets-screenshots"] ? [[1440, 900], [412, 915]] : [[1440, 900], [1280, 720], [412, 915], [360, 800]]) {
+  for (const [width, height] of values["sheets-screenshots"] || values["sheets-gaps-screenshots"] ? [[1440, 900], [412, 915]] : [[1440, 900], [1280, 720], [412, 915], [360, 800]]) {
     for (const theme of ["light", "dark"]) {
       for (const density of ["comfortable", "compact"]) {
         const mobile = width < 500;
@@ -313,6 +315,49 @@ async function captureMatrix() {
           await context.close();
           continue;
         }
+        if (values["sheets-gaps-screenshots"]) {
+          // Both gaps on one real production surface: the Base toolbar stays
+          // on one row and the definition form shows the preserved group order.
+          await app.locator('nav[aria-label="Files"] button[title="Definitions.base"]').click();
+          await app.locator(".base-view").waitFor();
+          const head = app.locator(".base-head");
+          await head.waitFor();
+          const spread = await head.evaluate((element) => {
+            const centers = [...element.children]
+              .filter((child) => !["none", "contents"].includes(getComputedStyle(child).display))
+              .map((child) => { const box = child.getBoundingClientRect(); return box.top + box.height / 2; });
+            return Math.max(...centers) - Math.min(...centers);
+          });
+          assert.ok(spread <= 2, `the Base toolbar spans ${spread}px vertically; expected one row`);
+          const toolbar = `${width}x${height}-${theme}-${density}-toolbar`;
+          await noOverflow(app, toolbar);
+          await app.screenshot({ path: join(evidence, `${toolbar}-app.png`), animations: "disabled" });
+          if (mobile) {
+            await app.getByRole("button", { name: "Base options" }).click();
+            await app.locator(".base-more-menu[data-open]").waitFor();
+            const menu = await app.locator(".base-more-menu").evaluate((element) => ({
+              top: element.getBoundingClientRect().top,
+              headTop: element.parentElement.parentElement.getBoundingClientRect().top,
+            }));
+            assert.ok(menu.top >= menu.headTop, "the overflow menu must open below the toolbar");
+            await app.screenshot({ path: join(evidence, `${toolbar}-menu-app.png`), animations: "disabled" });
+          }
+          // On a phone the definition button now lives in the open menu; on
+          // desktop it stays inline. Both paths use the same accessible name.
+          await app.getByRole("button", { name: "Edit view definition" }).click();
+          const editor = app.locator(".base-definition");
+          await editor.waitFor();
+          const groupField = editor.getByLabel("Group order (comma separated)");
+          for (let attempt = 0; attempt < 50 && (await groupField.inputValue()) !== "status"; attempt += 1) {
+            await new Promise((done) => setTimeout(done, 100));
+          }
+          assert.equal(await groupField.inputValue(), "status", "the definition form shows the saved group order");
+          const gapDefinition = `${width}x${height}-${theme}-${density}-definition`;
+          await noOverflow(app, gapDefinition);
+          await app.screenshot({ path: join(evidence, `${gapDefinition}-app.png`), animations: "disabled" });
+          await context.close();
+          continue;
+        }
         if (values["sheets-screenshots"]) {
           // The production grid shows a formula's computed value; the draft
           // Grid view is the design reference for the same surface.
@@ -383,7 +428,7 @@ async function captureMatrix() {
 
 try {
   await cp(join(root, "scripts/fixtures/snowbox/vault"), temp, { recursive: true });
-  if (values["sheets-screenshots"]) {
+  if (values["sheets-screenshots"] || values["sheets-gaps-screenshots"]) {
     const budget = "Qty,Price,Total\r\n2,3,=A2*B2\r\n";
     const definition = `filters:\n  and:\n    - 'type == "Project"'\nviews:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n`;
     files.push(["Budget.csv", Array.from(Buffer.from(budget, "utf8"))]);
@@ -392,7 +437,7 @@ try {
   await collect(temp);
   // The sheet pass only needs the app and its seeded files; the full shell
   // focus walk is a separate check and its timing is unrelated to the grid.
-  if (!values["sheets-screenshots"]) await checkDesktop();
+  if (!values["sheets-screenshots"] && !values["sheets-gaps-screenshots"]) await checkDesktop();
   if (screenshots) await captureMatrix();
   console.log("Snowbox workspace checks passed.");
 } finally {

@@ -91,3 +91,46 @@ fn an_unknown_view_is_refused_without_patches() {
         .is_err()
     );
 }
+
+// The JSON field name is the YAML key, the same spelling the UI and both
+// hosts send. Before groupOrder editing exists serde drops the unknown field,
+// the planner returns no patches and both assertions below fail.
+#[test]
+fn editing_group_order_patches_only_the_group_order_block() {
+    let edit: ViewEdit = serde_json::from_value(serde_json::json!({
+        "view": 0,
+        "groupOrder": ["priority", "status"],
+    }))
+    .unwrap();
+    let patches = plan_view_edit(SOURCE, &edit).unwrap();
+    let edited = apply(SOURCE, &patches);
+    assert_eq!(
+        edited,
+        SOURCE.replace(
+            "    groupOrder:\n      - status\n",
+            "    groupOrder:\n      - priority\n      - status\n"
+        ),
+        "expected only the groupOrder block to change, got:\n{edited}"
+    );
+    assert!(edited.contains("filters:\n  and:\n    - 'type == \"Project\"'\n"));
+    assert!(edited.contains("  - type: list\n    name: Tasks\n    limit: 10\n"));
+}
+
+#[test]
+fn adding_group_order_to_a_view_without_it_appends_one_key() {
+    let edit: ViewEdit = serde_json::from_value(serde_json::json!({
+        "view": 1,
+        "groupOrder": ["status"],
+    }))
+    .unwrap();
+    let patches = plan_view_edit(SOURCE, &edit).unwrap();
+    let edited = apply(SOURCE, &patches);
+    assert_eq!(
+        edited,
+        format!("{SOURCE}    groupOrder:\n      - status\n"),
+        "expected one groupOrder key at the end of the second view, got:\n{edited}"
+    );
+    assert!(edited.contains(
+        "      - status\n  - type: list\n    name: Tasks\n    limit: 10\n    groupOrder:\n      - status\n"
+    ));
+}

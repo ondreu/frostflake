@@ -77,4 +77,24 @@ const viewAfter = decode(viewBefore.subarray(0, viewPatch.start_byte)) + viewPat
   + decode(viewBefore.subarray(viewPatch.end_byte));
 assert.equal(viewAfter, baseSource.replace("type: table", "type: cards"));
 assert.ok(viewAfter.includes("    groupOrder:\n      - status\n"));
+// Group order is editable too: a byte-exact replacement and a removal.
+const [groupCode, groupBytes] = call("pkm_base_view_edit", JSON.stringify({
+  source: baseSource, edit: { view: 0, groupOrder: ["priority", "status"] },
+}));
+assert.equal(groupCode, 0);
+const groupEdit = JSON.parse(decode(groupBytes));
+assert.equal(groupEdit.patches.length, 1);
+const groupPatch = groupEdit.patches[0];
+const groupAfter = decode(viewBefore.subarray(0, groupPatch.start_byte)) + groupPatch.replacement
+  + decode(viewBefore.subarray(groupPatch.end_byte));
+assert.equal(groupAfter, baseSource.replace("      - status\n", "      - priority\n      - status\n"));
+assert.ok(groupAfter.includes("    order:\n      - file.name\n"));
+const [removeCode, removeBytes] = call("pkm_base_view_edit", JSON.stringify({
+  source: baseSource, edit: { view: 0, groupOrder: [] },
+}));
+assert.equal(removeCode, 0);
+const removePatch = JSON.parse(decode(removeBytes)).patches[0];
+const removed = decode(viewBefore.subarray(0, removePatch.start_byte)) + removePatch.replacement
+  + decode(viewBefore.subarray(removePatch.end_byte));
+assert.equal(removed, baseSource.replace("    groupOrder:\n      - status\n", ""));
 console.log("web_sheets_abi: sheets, XLSX, templates and Base view edits OK");

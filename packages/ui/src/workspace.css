@@ -325,11 +325,22 @@
 .base-definition-grid label { display: grid; gap: var(--space-1); min-width: 0; font-size: var(--type-meta); color: var(--color-text-muted); }
 .base-definition-grid .wide { grid-column: 1 / -1; }
 .base-definition textarea { width: 100%; min-height: 3.5em; resize: vertical; }
-.base-options { position: relative; }
-.base-options summary { cursor: pointer; list-style: none; }
-.base-options summary::-webkit-details-marker { display: none; }
-.base-options > p { position: absolute; inset: calc(100% + var(--space-2)) 0 auto auto; z-index: 4; width: max-content;
+/* The same secondary controls sit inline on wide screens and move behind the
+   overflow button on a phone, so the toolbar never needs a second row. */
+.base-more { display: contents; }
+.base-more-toggle { display: none; }
+.base-more-menu { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.phone-shell .base-head { flex-wrap: nowrap; }
+.phone-shell .base-head .seg { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.phone-shell .base-head .seg::-webkit-scrollbar { display: none; }
+.phone-shell .base-head .seg button { flex: 0 0 auto; white-space: nowrap; }
+.phone-shell .base-head > .grow { min-width: var(--space-1); }
+.phone-shell .base-more { display: block; position: relative; flex: none; }
+.phone-shell .base-more-toggle { display: inline-flex; }
+.phone-shell .base-more-menu { display: none; position: absolute; inset: calc(100% + var(--space-2)) 0 auto auto; z-index: 4;
+  flex-direction: column; align-items: stretch; gap: var(--space-2); width: max-content; max-width: 85vw;
   margin: 0; padding: var(--space-3); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+.phone-shell .base-more-menu[data-open] { display: flex; }
 .base-embed[data-base-embed] { display: block; min-width: 0; margin: var(--space-3) 0; border: 0; padding: 0; background: transparent; }
 .base-embed .embed-base-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-weight: 600; }
 .base-embed .base-scroll { border: 0; border-radius: 0; background: transparent; }

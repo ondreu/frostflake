@@ -108,6 +108,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const [filter, setFilter] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
   const [definitionOpen, setDefinitionOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [sortRows, setSortRows] = useState(false);
   const filterTrigger = useRef<HTMLButtonElement>(null);
   const result = useMemo(() => {
@@ -220,15 +221,19 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         <button type="button" className="icobtn" aria-label={t("bases.sortRows", "Sort displayed rows by name")}
           title={t("bases.sortRows", "Sort displayed rows by name")} aria-pressed={sortRows}
           onClick={() => setSortRows(!sortRows)}><Icon name="list" /></button>
-        <p className="base-count">{result.total === 1 ? "1 file" : `${result.total} files`}</p>
-        <p className="status" role="status">{status}</p>
-        {host.planBaseViewEdit && <button type="button" className="secondary" aria-expanded={definitionOpen}
-          onClick={() => setDefinitionOpen(!definitionOpen)}>
-          {t("bases.definition", "Edit view definition")}
-        </button>}
-        <details className="base-options">
-          <summary className="icobtn" aria-label={t("bases.options", "Base options")}><Icon name="dots" /></summary>
-          </details>
+        <div className="base-more" onKeyDown={(event) => { if (event.key === "Escape") setMoreOpen(false); }}>
+          <button type="button" className="icobtn base-more-toggle" aria-label={t("bases.options", "Base options")}
+            title={t("bases.options", "Base options")} aria-expanded={moreOpen}
+            onClick={() => setMoreOpen(!moreOpen)}><Icon name="dots" /></button>
+          <div className="base-more-menu" data-open={moreOpen ? "true" : undefined}>
+            <p className="base-count">{result.total === 1 ? "1 file" : `${result.total} files`}</p>
+            <p className="status" role="status">{status}</p>
+            {host.planBaseViewEdit && <button type="button" className="secondary" aria-expanded={definitionOpen}
+              onClick={() => { setDefinitionOpen(!definitionOpen); setMoreOpen(false); }}>
+              {t("bases.definition", "Edit view definition")}
+            </button>}
+          </div>
+        </div>
       </header>
       {definitionOpen && host.planBaseViewEdit && <BaseDefinitionEditor host={host} path={target.base}
         result={result} view={result.view} onCancel={() => setDefinitionOpen(false)}
