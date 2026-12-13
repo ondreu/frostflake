@@ -1,0 +1,99 @@
+//! A lazily loaded WebAssembly boundary for sheet formulas and XLSX export.
+//!
+//! The main browser module (`pkm_web`) has a tight size cap, so formula
+//! evaluation and the export writer live here: `apps/web` fetches
+//! `pkm_sheets.wasm` only when a sheet formula is read or a workbook is
+//! exported. Both entry points call the shared `pkm_core` functions the
+//! desktop host uses, so the two hosts keep the same semantics. The ABI
+//! is the plain linear-memory shape of `pkm-web` with no imports.
+//!
+//! Status codes match `pkm_web::status`: 0 ok, 3 invalid UTF-8,
+//! 5 invalid request.
+
+use std::cell::RefCell;
+
+thread_local! {
+    static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+fn set_result(bytes: Vec<u8>) {
+    RESULT.with(|result| *result.borrow_mut() = bytes);
+}
+
+/// # Safety
+/// `ptr` must point to `len` readable bytes, or `len` must be zero.
+unsafe fn input<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+    if len == 0 {
+        &[]
+    } else {
+        // SAFETY: guaranteed by the caller.
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    }
+}
+
+/// Computed formula values as JSON `{"values"}` or `{"error"}`. The CSV
+/// keeps its formula text; nothing is written to the vault.
+pub fn sheet_formulas(source: &[u8]) -> (i32, String) {
+    match std::str::from_utf8(source) {
+        Ok(source) => (0, pkm_core::sheet::sheet_formulas_json(source)),
+        Err(_) => (3, String::new()),
+    }
+}
+
+/// An export-only XLSX workbook from a JSON request, or an error message.
+pub fn xlsx_export(request: &[u8]) -> (i32, Vec<u8>) {
+    match pkm_core::xlsx_export::export(request) {
+        Ok(bytes) => (0, bytes),
+        Err(message) => (5, message.into_bytes()),
+    }
+}
+
+/// # Safety
+/// `ptr` and `len` must come from one earlier `pkm_alloc` call in this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_free(ptr: *mut u8, len: usize) {
+    // SAFETY: the allocation was made by `pkm_alloc` with this capacity.
+    drop(unsafe { Vec::from_raw_parts(ptr, 0, len.max(1)) });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pkm_alloc(len: usize) -> *mut u8 {
+    let mut buffer = Vec::<u8>::with_capacity(len.max(1));
+    let ptr = buffer.as_mut_ptr();
+    std::mem::forget(buffer);
+    ptr
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pkm_result_ptr() -> *const u8 {
+    RESULT.with(|result| result.borrow().as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pkm_result_len() -> usize {
+    RESULT.with(|result| result.borrow().len())
+}
+
+/// Computed formula values; the input is the CSV text.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_sheet_formulas(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = sheet_formulas(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// An export-only XLSX workbook; the input is the JSON request.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_xlsx_export(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, bytes) = xlsx_export(unsafe { input(ptr, len) });
+    set_result(bytes);
+    code
+}

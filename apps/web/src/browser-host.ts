@@ -1,5 +1,5 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
-import { localNow, type Core, type DetectionRequest } from "./core.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
+import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { importEmbed, uniqueImportName } from "../../../packages/ui/src/import-names.ts";
@@ -855,10 +855,18 @@ export function browserHost(
       return core.sheet(source);
     },
     async sheetFormulas(source) {
-      return core.sheetFormulas(source);
+      const sheets = await loadSheets();
+      const [status, bytes] = sheets.call("pkm_sheet_formulas", [new TextEncoder().encode(source)]);
+      const text = new TextDecoder().decode(bytes);
+      if (status !== 0) return { error: text || "The sheet is not valid UTF-8." };
+      return JSON.parse(text) as SheetFormulas;
     },
     async exportXlsx(name, rows) {
-      return core.exportXlsx(name, rows);
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify({ name, rows }));
+      const [status, bytes] = sheets.call("pkm_xlsx_export", [request]);
+      if (status !== 0) throw { message: new TextDecoder().decode(bytes) };
+      return bytes;
     },
     async planBaseViewEdit(source, edit) {
       return core.planBaseViewEdit(source, edit);

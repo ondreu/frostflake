@@ -60,9 +60,13 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 // (fetched by apps/web only when a Mermaid block is read or edited), so
 // 120,000 is accepted for its 4 diagram kinds.
 const MERMAID_BROTLI_CAP = 120_000;
+// The sheets module (formulas and XLSX export) is lazily loaded like Mermaid.
+// Its cap is set from the release measurement on the Bazzite desktop.
+const SHEETS_BROTLI_CAP = 200_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
+  "pkm_sheets_web.wasm": SHEETS_BROTLI_CAP,
 };
 const name = basename(path);
 if (name in CAPS) {
