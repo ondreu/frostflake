@@ -120,6 +120,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert {tool["name"] for tool in tools} == {
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
             "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
+            "list_home_cards",
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
@@ -131,7 +132,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "process_inbox", "create_from_template", "insert_template")), tools
+                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -320,6 +321,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
         tools = (await client.result("tools/list", {}))["tools"]
         expected = {"read_note", "list_notes", "list_tasks", "edit_note", "search", "resolve_citation",
                     "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
+                    "list_home_cards", "add_home_card", "update_home_card", "move_home_card",
+                    "remove_home_card", "apply_home_change",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",

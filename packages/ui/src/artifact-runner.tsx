@@ -20,16 +20,30 @@ export type ArtifactRunnerProps = {
   className?: string;
   height?: number;
   stateVersion?: string | null;
+  /** Visibility gate used by Hearth to terminate workers outside the viewport. */
+  active?: boolean;
   onRequest?: (message: ArtifactBridgeRequest) => Promise<unknown>;
   onRun?: () => Promise<boolean> | boolean;
   autoRun?: boolean;
 };
 
 export function ArtifactRunner({
-  source, byteLen, profile, title = t("artifact.html", "HTML artifact"), className = "", height, stateVersion, onRun,
+  source, byteLen, profile, title = t("artifact.html", "HTML artifact"), className = "", height, stateVersion, active = true, onRun,
   onRequest, autoRun,
 }: ArtifactRunnerProps) {
   const [running, setRunning] = useState(Boolean(autoRun));
+  // Auto-run is permission-derived by the host and may become true after the
+  // artifact snapshot loads or false after a grant is revoked. Manual runs
+  // remain session-local when the prop stays false.
+  const previousAutoRun = useRef(Boolean(autoRun));
+  useEffect(() => {
+    const next = Boolean(autoRun);
+    if (previousAutoRun.current !== next) {
+      previousAutoRun.current = next;
+      setRunning(next);
+      if (!next) setFailure(false);
+    }
+  }, [autoRun]);
   const [attempt, setAttempt] = useState(0);
   const [snapshot, setSnapshot] = useState<ArtifactDomNode | null>(null);
   const container = useRef<HTMLElement | null>(null);
@@ -55,7 +69,7 @@ export function ArtifactRunner({
   const tooLarge = (byteLen ?? artifactSourceBytes(source)) > ARTIFACT_INLINE_MAX_BYTES;
 
   useEffect(() => {
-    if (!running || !near || tooLarge) return;
+    if (!running || !near || tooLarge || !active) return;
     let live = true;
     setFailure(false);
     setSnapshot(null);
@@ -99,7 +113,7 @@ export function ArtifactRunner({
       });
     }).catch(() => { if (live) setFailure(true); stop(); });
     return stop;
-  }, [source, profile, running, near, tooLarge, attempt]);
+  }, [source, profile, running, near, tooLarge, attempt, active]);
 
   const lastState = useRef(stateVersion);
   useEffect(() => {

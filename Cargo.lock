@@ -3839,6 +3839,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-hearth-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-image"
 version = "0.1.0"
 dependencies = [

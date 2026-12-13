@@ -525,11 +525,15 @@ pub fn detect_conventions(request: &[u8]) -> (i32, String) {
     }
 }
 
-/// The files a new vault starts with, as JSON `[{"path", "bytes"}]` with
-/// the bytes as UTF-8 text: the same plan `Vault::seed` writes on native
-/// hosts, for the injected `today` (`YYYY-MM-DD`). The web host writes each
-/// file through its store and nothing else; a non-empty store is refused by
-/// the host before it writes (the native check lives in `Vault::seed`).
+/// The object-seed files a new vault starts with, as JSON
+/// `[{"path", "bytes"}]` with the bytes as UTF-8 text: the
+/// `pkm_objects::seed::seed_plan` part of the plan `Vault::seed` writes on
+/// native hosts, for the injected `today` (`YYYY-MM-DD`). The Hearth
+/// starter files are planned by the lazily loaded Hearth module
+/// (`pkm-hearth-web`) and appended by the web host. The web host writes
+/// each file through its store and nothing else; a non-empty store is
+/// refused by the host before it writes (the native check lives in
+/// `Vault::seed`).
 pub fn seed_plan(request: &[u8]) -> (i32, String) {
     let request: serde_json::Value = match serde_json::from_slice(request) {
         Ok(request) => request,

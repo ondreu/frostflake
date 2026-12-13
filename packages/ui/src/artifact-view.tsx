@@ -8,6 +8,9 @@ import {
   type ArtifactCapability,
 } from "./artifact-permissions";
 import type { ArtifactFence } from "./fence-info";
+import type { HearthCard } from "./hearth-types";
+import { getHearthTemplate, hearthSourceWithoutState, isTrustedHearthTemplate } from "./hearth-templates";
+import { hearthTemplateMayAutorun } from "./hearth-autorun";
 import { useSettings } from "./settings";
 import { FullScreen } from "./fullscreen";
 import { errorMessage, type Json, type NoteHost } from "./host";
@@ -22,6 +25,24 @@ export const ArtifactRuntimeContext = createContext<{
 type ArtifactRequest = { method: string; args: unknown[]; gesture: boolean };
 const MAX_RECORD_INPUT = 16 * 1024;
 const MAX_RECORDS = 1000;
+const MAX_SESSION_ARTIFACTS = 100;
+const sessionArtifacts = new Map<string, { hash: string; revision: string; records: ArtifactRecord[] }>();
+
+/** Drop runtime-only state when the owning vault closes. */
+export function clearArtifactSession(vaultKey?: string) {
+  if (vaultKey === undefined) {
+    sessionArtifacts.clear();
+    return;
+  }
+  const prefix = `${vaultKey}\u0000`;
+  for (const key of sessionArtifacts.keys()) if (key.startsWith(prefix)) sessionArtifacts.delete(key);
+}
+
+function saveSessionArtifact(key: string, value: { hash: string; revision: string; records: ArtifactRecord[] }) {
+  sessionArtifacts.delete(key);
+  sessionArtifacts.set(key, value);
+  while (sessionArtifacts.size > MAX_SESSION_ARTIFACTS) sessionArtifacts.delete(sessionArtifacts.keys().next().value!);
+}
 
 function fault(code: string) {
   return { kind: "failed" as const, code };
@@ -64,19 +85,64 @@ function writeAllowed(artifactId: string, title: string, capability: ArtifactCap
   return window.confirm(text);
 }
 
-export function ArtifactView({ host, path, selection, fence, fallbackSource = "" }: {
+async function hashSource(source: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function artifactStateRecords(source: string): ArtifactRecord[] {
+  const lines = source.split(/(?<=\n)/);
+  let inState = false;
+  const records: ArtifactRecord[] = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line === '<script type="application/json" data-frostflake-state="ndjson">') { inState = true; continue; }
+    if (inState && line === "</script>") break;
+    if (!inState || !line) continue;
+    try {
+      const value = JSON.parse(line) as Record<string, unknown>;
+      if (typeof value.id !== "string") continue;
+      if (typeof value.del === "string" && value.del) records.push({ id: value.id, del: value.del });
+      else if (typeof value.ts === "string" && typeof value.d === "string" && "v" in value) {
+        records.push(value as ArtifactRecord);
+      }
+    } catch { /* malformed records remain source bytes and are skipped */ }
+  }
+  const deleted = new Set(records.flatMap((record) => "del" in record ? [record.del] : []));
+  return records.filter((record) => !("del" in record) && !deleted.has(record.id));
+}
+
+export function ArtifactView({ host, path, selection, fence, fallbackSource = "", hearthId, visible = true,
+  templateId, allowTemplateAutorun = false, frequentNotes, selectedNotePath, onOpenNote, onOpenTasks,
+  onVaultChanged, onTemplateAutorun, embedded = false, sessionOnly = false, ephemeralPermissions = false, titleOverride, profileOverride }: {
   host: NoteHost;
-  path: string;
-  selection: ArtifactSelection;
+  path?: string;
+  selection?: ArtifactSelection;
   fence?: ArtifactFence;
   fallbackSource?: string;
+  hearthId?: string;
+  visible?: boolean;
+  templateId?: string;
+  allowTemplateAutorun?: boolean;
+  frequentNotes?: readonly string[];
+  selectedNotePath?: string;
+  onOpenNote?: (path: string) => Promise<void> | void;
+  onOpenTasks?: () => Promise<void> | void;
+  onVaultChanged?: () => void;
+  onTemplateAutorun?: () => void;
+  /** Keep grants in memory for externally opened read-only cards. */
+  ephemeralPermissions?: boolean;
+  embedded?: boolean;
+  sessionOnly?: boolean;
+  titleOverride?: string;
+  profileOverride?: "plain" | "preact-htm";
 }) {
   const { vaultKey, recent, refresh } = useContext(ArtifactRuntimeContext);
   const { settings } = useSettings();
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const title = fence?.title || t("artifact.html", "HTML artifact");
-  const at = selection.kind === "inline" ? selection.fenceStartByte : null;
+  const title = titleOverride || fence?.title || t("artifact.html", "HTML artifact");
+  const at = selection?.kind === "inline" ? selection.fenceStartByte : null;
   const target = useMemo<ArtifactSelection>(() => at === null ? { kind: "file" } : { kind: "inline", fenceStartByte: at }, [at]);
   const [snapshot, setSnapshot] = useState<ArtifactSnapshot | null>(null);
   const current = useRef<ArtifactSnapshot | null>(null);
@@ -86,18 +152,64 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   const [undo, setUndo] = useState<(() => Promise<unknown>) | null>(null);
   const recentRef = useRef(recent);
   recentRef.current = recent;
+  const bridgeInputs = useRef({ frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged });
+  bridgeInputs.current = { frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged };
   const hash = snapshot?.trustRevision;
   // Inline fences lack persistent IDs. Including their cleaned content guards
   // against reusing another fence's grant when a note is reorganized.
-  const instance = at === null ? path : `${path}#artifact:${at}:${hash ?? ""}:${fence?.profile ?? "plain"}`;
+  const instance = hearthId ? `hearth:${hearthId}` : at === null ? path ?? "" : `${path ?? ""}#artifact:${at}:${hash ?? ""}:${fence?.profile ?? "plain"}`;
   const device = useRef<string | null>(null);
-  const sessionState = useRef<{ hash: string; revision: string; records: ArtifactRecord[] } | null>(null);
+  const sessionKey = `${vaultKey ?? ""}\u0000${instance}`;
+  const sessionState = useRef<{ hash: string; revision: string; records: ArtifactRecord[] } | null>(sessionArtifacts.get(sessionKey) ?? null);
+  const sessionPermissions = useRef(new Set<ArtifactCapability>());
+  const permissionVaultKey = ephemeralPermissions ? undefined : vaultKey;
+  const previousVaultKey = useRef(vaultKey);
+
+  useEffect(() => {
+    const previous = previousVaultKey.current;
+    if (previous !== vaultKey) {
+      for (const key of sessionArtifacts.keys()) if (key.startsWith(`${previous ?? ""}\u0000`)) sessionArtifacts.delete(key);
+      previousVaultKey.current = vaultKey;
+    }
+  }, [vaultKey]);
+
+  async function readCurrentArtifact(): Promise<ArtifactSnapshot> {
+    if (hearthId && sessionOnly && fallbackSource) {
+      const source = hearthSourceWithoutState(fallbackSource);
+      if (source === null) throw fault("invalid_state_section");
+      const trustRevision = await hashSource(source);
+      const local = sessionState.current?.hash === trustRevision ? sessionState.current : null;
+      return {
+        source, byteLen: new TextEncoder().encode(fallbackSource).length,
+        trustRevision, stateRevision: local?.revision ?? `session:${trustRevision}`,
+        records: local?.records ?? artifactStateRecords(fallbackSource), fileRevision: `session:${trustRevision}`,
+      };
+    }
+    if (hearthId && host.hearthArtifactRead) return host.hearthArtifactRead(hearthId);
+    if (!hearthId && path && host.readArtifact) return host.readArtifact(path, target);
+    if (hearthId && fallbackSource) {
+      const source = hearthSourceWithoutState(fallbackSource);
+      if (source === null) throw fault("invalid_state_section");
+      const trustRevision = await hashSource(source);
+      const local = sessionState.current?.hash === trustRevision ? sessionState.current : null;
+      return {
+        source, byteLen: new TextEncoder().encode(fallbackSource).length,
+        trustRevision, stateRevision: local?.revision ?? `session:${trustRevision}`,
+        records: local?.records ?? artifactStateRecords(fallbackSource), fileRevision: `session:${trustRevision}`,
+      };
+    }
+    throw fault("artifact_unavailable");
+  }
+
+  useEffect(() => {
+    sessionState.current = sessionArtifacts.get(sessionKey) ?? null;
+  }, [sessionKey]);
 
   useEffect(() => subscribeArtifactPermissions(() => setPermissionVersion((v) => v + 1)), []);
   useEffect(() => {
     let live = true;
-    if (!host.readArtifact) return;
-    host.readArtifact(path, target).then((next) => {
+    if (!(hearthId ? host.hearthArtifactRead || fallbackSource : host.readArtifact && path)) return;
+    readCurrentArtifact().then((next) => {
       if (!live) return;
       current.current = next;
       setSnapshot(next);
@@ -109,7 +221,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       setMessage(errorMessage(error) ?? t("artifact.readFailed", "The artifact could not be read."));
     });
     return () => { live = false; };
-  }, [host, path, target, fallbackSource, refresh]);
+  }, [host, path, target, hearthId, fallbackSource, sessionOnly, refresh]);
 
   const bridge = useMemo(() => createArtifactBridge({
     host,
@@ -117,16 +229,29 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     contentHash: hash ?? "",
     vaultKey: vaultKey ?? "",
     canWrite: () => true,
-    hasPermission: (capability) => Boolean(vaultKey && hash && hasArtifactPermission(vaultKey, instance, capability, hash)),
+    hasPermission: (capability) => permitted(capability),
     approveAction: async (capability, summary) => {
-      if (!vaultKey || !hash || !hasArtifactPermission(vaultKey, instance, "run", hash)
-        || !writeAllowed(instance, title, capability, summary)) return false;
-      grantArtifactPermission(vaultKey, instance, capability, hash);
-      return hasArtifactPermission(vaultKey, instance, capability, hash);
+      if (!hash || !permitted("run") || !writeAllowed(instance, title, capability, summary)) return false;
+      if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability, hash);
+      else sessionPermissions.current.add(capability);
+      return permitted(capability);
     },
     recentNotes: async () => (recentRef.current ?? [])
       .filter((entry) => /\.md$/i.test(entry) && !entry.split("/").some((part) => part.startsWith(".")))
       .map((entry) => ({ path: entry, title: entry.split("/").pop()?.replace(/\.md$/i, "") ?? entry })),
+    frequentNotes: bridgeInputs.current.frequentNotes,
+    selectedNotePath: bridgeInputs.current.selectedNotePath,
+    openNote: (path) => {
+      const callback = bridgeInputs.current.onOpenNote;
+      if (!callback) throw new Error("Note navigation is unavailable.");
+      return callback(path);
+    },
+    onOpenTasks: () => {
+      const callback = bridgeInputs.current.onOpenTasks;
+      if (!callback) throw new Error("The task list is unavailable.");
+      return callback();
+    },
+    onVaultChanged: () => bridgeInputs.current.onVaultChanged?.(),
     dailySettings: () => {
       const currentSettings = settingsRef.current;
       return {
@@ -135,13 +260,34 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       };
     },
     onUndoAvailable: (action) => setUndo(() => action),
-  }), [host, vaultKey, hash, instance, title]);
+  }), [host, permissionVaultKey, hash, instance, title]);
 
-  useEffect(() => { bridge.clearTokens(); }, [bridge, permissionVersion]);
+  // Token authority is checked again by the bridge on every action. Clearing
+  // on every permission write would erase note/task tokens immediately after
+  // the user grants the query that created them.
+  useEffect(() => { bridge.clearTokens(); }, [bridge]);
 
   function permitted(capability: ArtifactCapability) {
-    return !!(vaultKey && hash && hasArtifactPermission(vaultKey, instance, capability, hash));
+    return !!(hash && (permissionVaultKey
+      ? hasArtifactPermission(permissionVaultKey, instance, capability, hash)
+      : sessionPermissions.current.has(capability)));
   }
+
+  const profile = profileOverride ?? fence?.profile;
+  // Hearth passes profileOverride "plain" for every non-Preact card; the
+  // autorun gate keys on the Preact profile (see hearth-autorun.ts).
+  const templateTrusted = Boolean(hearthId && templateId && snapshot && isTrustedHearthTemplate(templateId, snapshot.source));
+
+  useEffect(() => {
+    if (!hearthId || !hearthTemplateMayAutorun(profile, templateTrusted, allowTemplateAutorun) || !hash) return;
+    if (permitted("run")) return;
+    onTemplateAutorun?.();
+    if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, "run", hash);
+    else {
+      sessionPermissions.current.add("run");
+      setPermissionVersion((version) => version + 1);
+    }
+  }, [hearthId, templateTrusted, allowTemplateAutorun, hash, permissionVaultKey, instance, onTemplateAutorun]);
 
   async function onRequest(request: ArtifactRequest) {
     if (!permitted("run") || !hash) throw fault("permission_denied");
@@ -160,19 +306,20 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       return reply.data;
     }
     const before = current.current;
-    if (!before?.stateRevision || before.trustRevision !== hash || !host.readArtifact) throw fault("state_unavailable");
+    if (!before || before.trustRevision !== hash || (!hearthId && (!path || !host.readArtifact))) throw fault("state_unavailable");
     if (request.method === "state.get" && !request.args.length) {
-      const latest = await host.readArtifact(path, target);
+      const latest = await readCurrentArtifact();
       current.current = latest;
       setSnapshot(latest);
       if (latest.trustRevision !== hash) throw fault("artifact_changed");
-      if (sessionState.current?.hash === hash && !(await host.capabilities()).write) {
+      if (sessionState.current?.hash === hash && (sessionOnly || !(await host.capabilities()).write)) {
         const { records, revision } = sessionState.current;
         return { records, revision, sessionOnly: true };
       }
-      return { records: latest.records, revision: latest.stateRevision };
+      return { records: latest.records, revision: latest.stateRevision ?? "" };
     }
-    if (!request.gesture || !host.writeArtifactState) throw fault("permission_denied");
+    const canPersist = hearthId ? Boolean(host.hearthArtifactWrite) : Boolean(path && host.writeArtifactState);
+    if (!request.gesture) throw fault("permission_denied");
     device.current ??= deviceId();
     let edit: ArtifactStateEdit;
     if (request.method === "state.append" && request.args.length === 1) {
@@ -197,7 +344,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     } else {
       throw fault("invalid_request");
     }
-    if (!(await host.capabilities()).write) {
+    if (!canPersist || sessionOnly || !(await host.capabilities()).write) {
       const local = sessionState.current?.hash === hash ? sessionState.current : null;
       const revision = local?.revision ?? before.stateRevision;
       const records = local?.records ?? before.records;
@@ -210,12 +357,15 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       const saved = appended.filter((item) => !("del" in item) && !deleted.has(item.id));
       const next = { hash, revision: crypto.randomUUID(), records: saved };
       sessionState.current = next;
+      saveSessionArtifact(sessionKey, next);
       return edit.kind === "append"
         ? { ...edit.record, revision: next.revision, sessionOnly: true }
         : { records: next.records, revision: next.revision, sessionOnly: true };
     }
     try {
-      const next = await host.writeArtifactState(path, target, before.fileRevision, edit);
+      const next = hearthId
+        ? await host.hearthArtifactWrite!(hearthId, before.fileRevision, edit)
+        : await host.writeArtifactState!(path!, target, before.fileRevision, edit);
       current.current = next;
       setSnapshot(next);
       return edit.kind === "append"
@@ -224,7 +374,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     } catch (error) {
       const failure = error as { kind?: string; code?: string };
       if (failure.kind !== "conflict" && failure.code !== "state_conflict") throw error;
-      const latest = await host.readArtifact(path, target);
+      const latest = await readCurrentArtifact();
       current.current = latest;
       setSnapshot(latest);
       throw { ...fault("state_conflict"), records: latest.records, revision: latest.stateRevision };
@@ -232,35 +382,48 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   }
 
   async function allowNetwork(hosts: string[]) {
-    if (!vaultKey || !hash || !permitted("run")) return false;
+    if (!permissionVaultKey || !hash || !permitted("run")) return false;
     const capabilities = hosts.map((name): ArtifactCapability => `network:${name}`);
     const missing = capabilities.filter((capability) => !permitted(capability));
     if (missing.length && !writeAllowed(instance, title, missing[0], t("artifact.networkHosts", "Connect to {hosts}?", { hosts: hosts.join(", ") }))) return false;
-    for (const capability of missing) grantArtifactPermission(vaultKey, instance, capability, hash);
+    for (const capability of missing) grantArtifactPermission(permissionVaultKey, instance, capability, hash);
     return capabilities.every(permitted);
   }
 
   const remembered = permitted("run");
-  const runner = !snapshot && host.readArtifact
+  const canLoad = hearthId ? Boolean(host.hearthArtifactRead || fallbackSource) : Boolean(host.readArtifact && path);
+  const runner = !snapshot && canLoad
     ? <p role="status">{message ?? t("artifact.loading", "Loading artifact…")}</p>
     : <ArtifactRunner
     key={`${instance}:${hash ?? ""}:${remembered}`}
+    active={visible}
     source={snapshot?.source ?? fallbackSource}
-    profile={fence?.profile}
+    profile={profile}
     byteLen={snapshot?.byteLen}
     height={full ? undefined : fence?.height ?? 360}
     stateVersion={snapshot?.stateRevision}
     title={title}
     className={full ? "artefact-full-frame" : "artefact-frame"}
-    autoRun={remembered}
+    autoRun={remembered || hearthTemplateMayAutorun(profile, templateTrusted, allowTemplateAutorun)}
     onRun={() => {
-      if (!vaultKey) return Boolean(snapshot);
       if (!hash) return false;
-      grantArtifactPermission(vaultKey, instance, "run", hash);
+      if (!permissionVaultKey) {
+        sessionPermissions.current.add("run");
+        return Boolean(snapshot);
+      }
+      grantArtifactPermission(permissionVaultKey, instance, "run", hash);
       return permitted("run");
     }}
     onRequest={onRequest}
   />;
+  if (embedded) return <div className="artifact-view-embedded">
+    {message && snapshot && <p role="status">{message}</p>}
+    {undo && <button type="button" className="secondary" onClick={() => {
+      setUndo(null);
+      void undo().catch((error) => setMessage(errorMessage(error)));
+    }}>{t("artifact.undo", "Undo artifact action")}</button>}
+    {runner}
+  </div>;
   return <figure className="u-code artefact" data-artifact={instance}>
     <figcaption>{title}</figcaption>
     <div className="artefact-tools">

@@ -153,6 +153,9 @@ try {
     const seeded = await files(target);
     const expectedPaths = [
       ".frostflake/types.json", ".frostflake/tasks.json",
+      ".frostflake/home/layout.json",
+      ".frostflake/home/cards/tasks.html", ".frostflake/home/cards/notes.html",
+      ".frostflake/home/cards/quick-capture.html", ".frostflake/home/cards/daily-note.html",
       "Templates/Note.md", "Templates/Person.md", "Templates/Project.md",
       "Templates/Meeting.md", "Templates/Book.md", "Templates/Idea.md",
       "Templates/Task.md", "Templates/Daily.md",

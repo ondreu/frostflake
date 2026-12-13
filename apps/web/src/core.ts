@@ -1,4 +1,5 @@
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "../../../packages/ui/src/artifact-types.ts";
+import type { HearthLayout } from "../../../packages/ui/src/hearth-types.ts";
 // Loads the pkm-web WebAssembly module and wraps its linear-memory ABI.
 
 type Exports = {
@@ -111,6 +112,9 @@ export type TemplateNoteRequest = {
   kind?: string;
 };
 
+
+/** The insert plan: byte patches for the target and the final caret byte. */
+
 /** What `planTemplateInsert` asks for: the target and template texts and the caller's local date/time. */
 export type TemplateInsertRequest = {
   target: string;
@@ -150,6 +154,10 @@ export type Core = {
   artifactSnapshot(source: string, selection: ArtifactSelection): Omit<ArtifactSnapshot, "fileRevision">;
   planArtifactState(source: string, selection: ArtifactSelection, edit: ArtifactStateEdit): Patch;
   planArtifactDailyAppend(source: string, line: string): Patch;
+  validateHearthLayout(source: string): Promise<HearthLayout>;
+  serializeHearthLayout(layout: HearthLayout): Promise<string>;
+  hearthCardPath(id: string): Promise<string>;
+  defaultHearthLayout(): Promise<HearthLayout>;
   /** Applies every patch or none, against `expectedRevision`. */
   applyPatches(bytes: Uint8Array, expectedRevision: string, patches: Patch[]): EditResult;
   /**
@@ -338,8 +346,10 @@ export type Core = {
   detectConventions(request: DetectionRequest): Promise<Conventions>;
   /**
    * The files a new vault starts with for `today` (YYYY-MM-DD): the same
-   * plan the native core writes. The host writes each file through its
-   * store; nothing is written here. Throws `{code, message}`.
+   * plan the native core writes (object seed from the main module, Hearth
+   * starter files from the lazily loaded Hearth module). The host writes
+   * each file through its store; nothing is written here. Throws
+   * `{code, message}`.
    */
   seedPlan(today: string): Promise<{ path: string; source: string }[]>;
 };
@@ -466,54 +476,6 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
   }));
 }
 
-/** The lazily loaded template-insert module: the planner kept out of the size-capped main module. */
-type TemplateExports = {
-  memory: WebAssembly.Memory;
-  pkm_alloc(len: number): number;
-  pkm_free(ptr: number, len: number): void;
-  pkm_result_ptr(): number;
-  pkm_result_len(): number;
-  pkm_plan_template_insert(ptr: number, len: number): number;
-};
-
-let templateModule: Promise<TemplateExports> | null = null;
-
-/**
- * Loads `pkm_template.wasm` on first insert (see `loadSheets`). The result
- * is text JSON, like the main module.
- */
-export function loadTemplateInsert(url = `${import.meta.env.BASE_URL}pkm_template.wasm`): Promise<{
-  plan(request: TemplateInsertRequest): TemplateInsertPlan;
-}> {
-  templateModule ??= (async () => {
-    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
-    return instance.exports as unknown as TemplateExports;
-  })();
-  return templateModule.then((twasm) => ({
-    plan(request) {
-      const input = new TextEncoder().encode(JSON.stringify({
-        target: request.target, template: request.template, title: request.title,
-        kind: request.kind ?? "", date: request.date, time: request.time,
-        at_byte: request.at_byte, replace_len: request.replace_len ?? 0,
-      }));
-      const ptr = twasm.pkm_alloc(input.length);
-      new Uint8Array(twasm.memory.buffer, ptr, input.length).set(input);
-      let status: number;
-      try {
-        status = twasm.pkm_plan_template_insert(ptr, input.length);
-      } finally {
-        twasm.pkm_free(ptr, input.length);
-      }
-      const output = JSON.parse(new TextDecoder().decode(
-        new Uint8Array(twasm.memory.buffer, twasm.pkm_result_ptr(), twasm.pkm_result_len()).slice(),
-      )) as TemplateInsertPlan | NoteTypeError;
-      if (status !== 0) throw output as NoteTypeError;
-      return output as TemplateInsertPlan;
-    },
-  }));
-}
-
-
 /** The lazily loaded workflows module: Bases, daily notes, object types,
  * conventions, the seed plan, tags, the graph, similar pairs, conflicts,
  * and table formula recalculation (see `loadWorkflows`). */
@@ -586,6 +548,71 @@ export function loadWorkflows(url = `${import.meta.env.BASE_URL}pkm_workflows.wa
       const output = new TextDecoder().decode(
         new Uint8Array(wwasm.memory.buffer, wwasm.pkm_result_ptr(), wwasm.pkm_result_len()).slice(),
       );
+      return [status, output];
+    },
+  }));
+}
+
+/** The lazily loaded Hearth module: layout validation, serialization,
+ * card paths, the default layout and the Hearth seed files. */
+type HearthExports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_hearth_layout_validate(ptr: number, len: number): number;
+  pkm_hearth_layout_serialize(ptr: number, len: number): number;
+  pkm_hearth_card_path(ptr: number, len: number): number;
+  pkm_hearth_default_layout(): number;
+  pkm_hearth_seed_files(ptr: number, len: number): number;
+};
+
+let hearthModule: Promise<HearthExports> | null = null;
+
+/**
+ * Loads `pkm_hearth.wasm` on first use, keeping the Hearth core (layout
+ * validation and the starter card sources) out of the size-capped main
+ * module. The ABI matches `loadSheets`: the result stays bytes.
+ */
+export function loadHearth(url = `${import.meta.env.BASE_URL}pkm_hearth.wasm`): Promise<{
+  call(name: "pkm_hearth_layout_validate" | "pkm_hearth_layout_serialize" | "pkm_hearth_card_path" | "pkm_hearth_seed_files", inputs: Uint8Array[]): [number, Uint8Array];
+  defaultLayout(): [number, Uint8Array];
+}> {
+  hearthModule ??= (async () => {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+    return instance.exports as unknown as HearthExports;
+  })();
+  return hearthModule.then((hwasm) => ({
+    call(name, inputs) {
+      const allocations = inputs.map((bytes) => {
+        const ptr = hwasm.pkm_alloc(bytes.length);
+        new Uint8Array(hwasm.memory.buffer, ptr, bytes.length).set(bytes);
+        return [ptr, bytes.length] as const;
+      });
+      let status: number;
+      const args = allocations.flat();
+      try {
+        status = name === "pkm_hearth_layout_validate"
+          ? hwasm.pkm_hearth_layout_validate(args[0], args[1])
+          : name === "pkm_hearth_layout_serialize"
+            ? hwasm.pkm_hearth_layout_serialize(args[0], args[1])
+            : name === "pkm_hearth_card_path"
+              ? hwasm.pkm_hearth_card_path(args[0], args[1])
+              : hwasm.pkm_hearth_seed_files(args[0], args[1]);
+      } finally {
+        for (const [ptr, len] of allocations) hwasm.pkm_free(ptr, len);
+      }
+      const output = new Uint8Array(
+        hwasm.memory.buffer, hwasm.pkm_result_ptr(), hwasm.pkm_result_len(),
+      ).slice();
+      return [status, output];
+    },
+    defaultLayout() {
+      const status = hwasm.pkm_hearth_default_layout();
+      const output = new Uint8Array(
+        hwasm.memory.buffer, hwasm.pkm_result_ptr(), hwasm.pkm_result_len(),
+      ).slice();
       return [status, output];
     },
   }));
@@ -666,6 +693,39 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       artifactResult(wasm.pkm_artifact_state_patch, source, JSON.stringify({ selection, edit })),
     planArtifactDailyAppend: (source, line) =>
       artifactResult(wasm.pkm_daily_append_line, source, JSON.stringify({ line })),
+    async validateHearthLayout(source) {
+      const hearth = await loadHearth();
+      const [status, bytes] = hearth.call("pkm_hearth_layout_validate", [new TextEncoder().encode(source)]);
+      const output = JSON.parse(ascii.decode(bytes)) as HearthLayout | { code: string; message?: string };
+      if (status !== 0) throw { code: (output as { code?: string }).code ?? "invalid_hearth_layout", message: (output as { message?: string }).message ?? "The Hearth layout is invalid." };
+      return output as HearthLayout;
+    },
+    async serializeHearthLayout(layout) {
+      const hearth = await loadHearth();
+      const [status, bytes] = hearth.call("pkm_hearth_layout_serialize", [new TextEncoder().encode(JSON.stringify(layout))]);
+      const output = ascii.decode(bytes);
+      if (status !== 0) {
+        const error = JSON.parse(output) as { code?: string; message?: string };
+        throw { code: error.code ?? "invalid_hearth_layout", message: error.message ?? "The Hearth layout is invalid." };
+      }
+      return output;
+    },
+    async hearthCardPath(id) {
+      const hearth = await loadHearth();
+      const [status, bytes] = hearth.call("pkm_hearth_card_path", [new TextEncoder().encode(id)]);
+      const output = ascii.decode(bytes);
+      if (status !== 0) {
+        const error = JSON.parse(output) as { code?: string };
+        throw { code: error.code ?? "unsafe_card_id" };
+      }
+      return output;
+    },
+    async defaultHearthLayout() {
+      const hearth = await loadHearth();
+      const [status, bytes] = hearth.defaultLayout();
+      if (status !== 0) throw { code: "invalid_hearth_layout" };
+      return JSON.parse(ascii.decode(bytes)) as HearthLayout;
+    },
     revision(bytes) {
       const status = withInputs([bytes], ([ptr, len]) => wasm.pkm_revision(ptr, len));
       if (status !== 0) throw new Error("The note is not valid UTF-8.");
@@ -1201,7 +1261,13 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) {
         throw { code: output.code ?? "invalid_request", message: output.message ?? "The seed plan could not be made." };
       }
-      return output.files ?? [];
+      const hearth = await loadHearth();
+      const [hearthStatus, hearthBytes] = hearth.call("pkm_hearth_seed_files", [new TextEncoder().encode(today)]);
+      const hearthOutput = JSON.parse(ascii.decode(hearthBytes)) as { files?: { path: string; source: string }[]; code?: string };
+      if (hearthStatus !== 0) {
+        throw { code: hearthOutput.code ?? "invalid_hearth", message: "The Hearth seed files could not be made." };
+      }
+      return [...(output.files ?? []), ...(hearthOutput.files ?? [])];
     },
     async detectConventions(request) {
       const bytes = new TextEncoder().encode(JSON.stringify(request));

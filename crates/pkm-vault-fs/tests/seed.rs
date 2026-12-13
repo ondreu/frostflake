@@ -17,6 +17,116 @@ fn seed_plan_is_deterministic_for_a_given_date() {
 }
 
 #[test]
+fn new_vault_seed_uses_the_canonical_hearth_templates_and_layout() {
+    let plan = seed_plan(TODAY);
+    let content = |path: &str| {
+        std::str::from_utf8(
+            &plan
+                .iter()
+                .find(|file| file.path == path)
+                .expect(path)
+                .bytes,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        content(".frostflake/home/cards/tasks.html"),
+        include_str!("../../pkm-core/src/hearth_templates/tasks.html")
+    );
+    assert_eq!(
+        content(".frostflake/home/cards/notes.html"),
+        include_str!("../../pkm-core/src/hearth_templates/notes.html")
+    );
+    assert_eq!(
+        content(".frostflake/home/cards/quick-capture.html"),
+        include_str!("../../pkm-core/src/hearth_templates/quick-capture.html")
+    );
+    assert_eq!(
+        content(".frostflake/home/cards/daily-note.html"),
+        include_str!("../../pkm-core/src/hearth_templates/daily-note.html")
+    );
+    let layout = pkm_core::hearth::validate_layout(content(pkm_core::hearth::LAYOUT_PATH)).unwrap();
+    assert_eq!(layout, pkm_core::hearth::default_layout());
+}
+
+#[test]
+fn hearth_vault_helpers_are_id_scoped_revision_checked_and_keep_removed_cards() {
+    let fixture = tempfile::tempdir().unwrap();
+    let vault = Vault::open(fixture.path()).unwrap();
+    let source = include_str!("../../pkm-core/src/hearth_templates/tasks.html");
+    let created = vault.write_hearth_card("card_1", source, None).unwrap();
+    assert_eq!(
+        vault.read_hearth_card("card_1").unwrap().revision(),
+        created.revision()
+    );
+    assert_eq!(
+        vault.read_hearth_card("../outside").unwrap_err().code(),
+        "invalid_hearth"
+    );
+
+    let layout = pkm_core::hearth::default_layout();
+    let saved = vault.write_hearth_layout(&layout, None).unwrap();
+    assert_eq!(
+        vault.read_hearth_layout().unwrap().unwrap().revision,
+        saved.revision
+    );
+    let mut empty = layout;
+    empty.cards.clear();
+    let removed = vault
+        .write_hearth_layout(&empty, Some(saved.revision.parse().unwrap()))
+        .unwrap();
+    assert!(
+        vault
+            .read_hearth_layout()
+            .unwrap()
+            .unwrap()
+            .layout
+            .cards
+            .is_empty()
+    );
+    assert_eq!(
+        vault.read_hearth_card("card_1").unwrap().revision(),
+        created.revision()
+    );
+    assert_eq!(
+        vault.write_hearth_layout(&empty, None).unwrap_err().code(),
+        "conflict"
+    );
+    assert_ne!(saved.revision, removed.revision);
+
+    let (card, artifact) = vault.read_hearth_artifact("card_1").unwrap();
+    let state_revision = artifact
+        .state_revision
+        .expect("starter has a state section");
+    let edit = pkm_core::artifact::StateEdit::Append {
+        record: pkm_core::artifact_state::Record {
+            id: "record-1".into(),
+            data: pkm_core::artifact_state::RecordData::Value {
+                ts: "2026-12-13T00:00:00Z".into(),
+                d: "device".into(),
+                v: serde_json::json!({"ok": true}),
+            },
+        },
+    };
+    let (updated, snapshot) = vault
+        .write_hearth_artifact("card_1", card.revision(), &edit)
+        .unwrap();
+    assert_ne!(card.revision(), updated.revision());
+    assert_eq!(snapshot.records.len(), 1);
+    let stale = pkm_core::artifact::StateEdit::Replace {
+        expected_state_revision: state_revision,
+        records: Vec::new(),
+    };
+    assert_eq!(
+        vault
+            .write_hearth_artifact("card_1", updated.revision(), &stale)
+            .unwrap_err()
+            .code(),
+        "state_conflict"
+    );
+}
+
+#[test]
 fn every_seeded_note_parses_its_links_resolve_and_its_table_is_current() {
     let plan = seed_plan(TODAY);
     let paths: Vec<&str> = plan.iter().map(|file| file.path.as_str()).collect();

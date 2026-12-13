@@ -24,6 +24,18 @@ const noCore: Core = {
   planArtifactDailyAppend() {
     throw new Error("the sync worker does not write daily notes");
   },
+  validateHearthLayout() {
+    throw new Error("the sync worker does not validate Hearth layouts");
+  },
+  serializeHearthLayout() {
+    throw new Error("the sync worker does not serialize Hearth layouts");
+  },
+  hearthCardPath() {
+    throw new Error("the sync worker does not address Hearth cards");
+  },
+  defaultHearthLayout() {
+    throw new Error("the sync worker does not create Hearth layouts");
+  },
   async dailyPath() {
     throw new Error("the sync worker does not create notes");
   },

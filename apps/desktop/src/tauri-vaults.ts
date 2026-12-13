@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-history";
 import type { KnownVault, PresetChoice, VaultHost } from "../../../packages/ui/src/welcome";
 
 /** The open vault, as the desktop reports it; null on the welcome screen. */
@@ -31,8 +32,11 @@ export const tauriVaults: VaultHost = {
   defaultFolder: defaultVaultFolder,
   setDefaultFolder: setDefaultVaultFolder,
   async createVault(folder, name, profile, options) {
-    await invoke("create_vault", { folder, name, ...profile, starterContent: options?.starterContent });
+    const vault = await invoke<VaultInfo>("create_vault", { folder, name, ...profile, starterContent: options?.starterContent });
+    if (options?.intent !== "join") initializeHearthOnDevice(vault.id ?? vault.path, options?.starterContent !== false);
   },
+  copyHearthArtifact: (cardId, targetId, fileName) =>
+    invoke<void>("hearth_export_to_vault", { cardId, targetId, fileName }),
   async openFolder(location) {
     await invoke("open_vault", { folder: location });
   },
@@ -53,6 +57,7 @@ export const mobileVaults: VaultHost = {
   listVaults: tauriVaults.listVaults,
   presets: tauriVaults.presets,
   createVault: tauriVaults.createVault,
+  copyHearthArtifact: tauriVaults.copyHearthArtifact,
   openFolder: tauriVaults.openFolder,
   forgetVault: tauriVaults.forgetVault,
   forgetDeletes: true,

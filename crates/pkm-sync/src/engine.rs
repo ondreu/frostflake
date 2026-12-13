@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pkm_core::merge::{Merge, conflict_info, merge3};
+use pkm_core::merge::Merge;
 
 pub use pkm_core::merge::ConflictChoice;
 use serde::{Deserialize, Serialize};
@@ -1420,7 +1420,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                                             std::str::from_utf8(&theirs),
                                         ) {
                                             (Ok(b), Ok(o), Ok(t)) if !binary => {
-                                                matches!(merge3(b, o, t), Merge::Clean(_))
+                                                matches!(
+                                                    pkm_core::hearth::merge3_for_path(
+                                                        only, b, o, t
+                                                    ),
+                                                    Merge::Clean(_)
+                                                )
                                             }
                                             _ => false,
                                         }
@@ -1899,7 +1904,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             std::str::from_utf8(&ours),
             std::str::from_utf8(theirs),
         ) {
-            (Some(Ok(base)), Ok(ours), Ok(theirs)) if !binary => merge3(base, ours, theirs),
+            (Some(Ok(base)), Ok(ours), Ok(theirs)) if !binary => {
+                pkm_core::hearth::merge3_for_path(path, base, ours, theirs)
+            }
             // Binary content or a lost base is never merged.
             _ => Merge::Conflict,
         };
@@ -2086,9 +2093,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             || pkm_core::is_binary_content(shown_path, theirs)
             || base.is_some_and(|b| pkm_core::is_binary_content(shown_path, b));
         let info = match (base, std::str::from_utf8(ours), std::str::from_utf8(theirs)) {
-            (Some(b), Ok(o), Ok(t)) if !binary => {
-                conflict_info(std::str::from_utf8(b).unwrap_or(""), o, t)
-            }
+            (Some(b), Ok(o), Ok(t)) if !binary => pkm_core::hearth::conflict_info_for_path(
+                shown_path,
+                std::str::from_utf8(b).unwrap_or(""),
+                o,
+                t,
+            ),
             _ => None,
         };
         let (kind, ranges, binary) = match info {

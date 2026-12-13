@@ -2455,6 +2455,7 @@ mod config_tests {
 }
 
 #[cfg(test)]
+#[cfg(test)]
 mod index_tests {
     use super::*;
 

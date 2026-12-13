@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><main><h2>Notes</h2><label for="source">Notes</label><select id="source"><option value="recent">Recent</option><option value="frequent">Frequent</option></select><p id="status">Choose a list and load notes.</p><div id="rows"></div><button id="refresh" type="button">Load notes</button></main><script>
+const $ = id => document.getElementById(id);
+const make = (tag, text, attrs = {}) => {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const button = (parent, text, handler, attrs = {}) => {
+  const node = make("button", text, attrs);
+  parent.appendChild(node);
+  if (handler) node.addEventListener("click", handler);
+  return node;
+};
+const line = (parent, text) => parent.appendChild(make("p", text));
+const clear = node => { node.textContent = ""; };
+const fail = (node, error) => { node.textContent = error && error.message ? error.message : "Unable to load this card."; };
+
+
+const status = $("status"), rows = $("rows");
+const source = $("source");
+async function load() {
+  clear(rows); status.textContent = source.value === "recent" ? "Loading recent notes…" : "Loading frequent notes…";
+  try {
+    const notes = source.value === "recent"
+      ? await frostflake.query.recentNotes({})
+      : await frostflake.query.frequentNotes({});
+    status.textContent = notes.length ? "" : source.value === "recent" ? "No recent notes yet." : "No frequent notes yet.";
+    for (const note of notes) button(rows, note.title, () => frostflake.action.openNote({ token: note.token }), { style: "display:block;width:100%;text-align:left;padding:8px" });
+  } catch (error) { fail(status, error); }
+}
+$("refresh").addEventListener("click", load);
+</script>
+<script type="application/json" data-frostflake-state="ndjson">
+</script>

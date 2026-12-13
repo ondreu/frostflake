@@ -15,7 +15,9 @@ node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_web.wasm
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_mermaid.wasm
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_workflows.wasm
 node scripts/web_workflows_abi.mjs apps/web/public/pkm_workflows.wasm
+node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_hearth.wasm
 node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
+node scripts/web_hearth_abi.mjs apps/web/public/pkm_hearth.wasm
 node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
 node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_web.wasm
 node scripts/web_spike.mjs target/debug/pkm-mcp "$@"
@@ -31,6 +33,7 @@ node scripts/web_shell.mjs "$@"
 node scripts/web_tags_search.mjs "$@"
 node scripts/web_attachments.mjs "$@"
 node scripts/web_embeds.mjs "$@"
+node scripts/web_hearth.mjs "$@"
 node scripts/web_headers.mjs
 node scripts/web_server_keys.mjs
 node scripts/web_server_setup.mjs target/debug "$@"

@@ -1,4 +1,5 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
+import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
 import type { AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
@@ -48,6 +49,15 @@ export const tauriHost: NoteHost = {
   writeArtifactState: (path, selection, fileRevision, edit) =>
     invoke<ArtifactSnapshot>("artifact_state_write", { path, selection, fileRevision, edit }),
   planArtifactDailyAppend: (source, line) => invoke<Patch>("plan_artifact_daily_append", { source, line }),
+  hearthRead: () => invoke<HearthSnapshot | null>("hearth_read"),
+  hearthWrite: (layout: HearthLayout, expectedRevision: string | null) =>
+    invoke<HearthSnapshot>("hearth_write", { layout, expectedRevision }),
+  hearthCardRead: (id) => invoke<Snapshot>("hearth_card_read", { id }),
+  hearthCardWrite: (id, source, expectedRevision) =>
+    invoke<Snapshot>("hearth_card_write", { id, source, expectedRevision }),
+  hearthArtifactRead: (id) => invoke<ArtifactSnapshot>("hearth_artifact_read", { id }),
+  hearthArtifactWrite: (id, fileRevision, edit) =>
+    invoke<ArtifactSnapshot>("hearth_artifact_write", { id, fileRevision, edit }),
   detectConventions: () => invoke<Conventions>("detect_conventions"),
   editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
   async moveNote(path, revision, newPath) {
