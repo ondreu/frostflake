@@ -162,7 +162,7 @@ async function checkDesktop() {
   assert.equal(new Set(await search.locator(".deep-search-results small").allTextContents()).size, 25,
     "the second page appends results from its cursor");
 
-  await knowledge.click();
+  await file(page, "Knowledge").click();
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
   const sidebarResize = page.getByRole("separator", { name: "Resize sidebar" });
   await sidebarResize.focus();
@@ -188,7 +188,7 @@ async function checkDesktop() {
   await page.locator(".agent-dock").getByRole("status").getByText("Not connected").waitFor();
   await page.getByRole("button", { name: "Open AI workspace" }).click();
   await page.getByRole("tabpanel", { name: "AI", exact: true }).getByText("Not connected").waitFor();
-  await knowledge.click();
+  await file(page, "Knowledge").click();
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
   await page.getByRole("button", { name: "Close context" }).click();
   const contextRail = page.locator(".right-rail .context-control button");
@@ -212,7 +212,7 @@ async function checkDesktop() {
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "detached" });
   assert.equal(await settingsButton.evaluate((button) => button === document.activeElement), true, "closing settings restores focus");
-  await knowledge.click();
+  await file(page, "Knowledge").click();
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
   await page.setViewportSize({ width: 920, height: 700 });
   await noOverflow(page, "reduced viewport");
