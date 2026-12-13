@@ -593,7 +593,10 @@ async fn save_shared_files(
         .map(|time| time.as_millis())
         .unwrap_or(0);
     let path = format!("Shared {stamp}.md");
-    let body: Vec<String> = receipts.iter().map(|receipt| receipt.embed.clone()).collect();
+    let body: Vec<String> = receipts
+        .iter()
+        .map(|receipt| receipt.embed.clone())
+        .collect();
     let request = BatchRequest {
         batch_id: format!("share-files-{stamp}"),
         items: vec![BatchItem {
@@ -993,10 +996,7 @@ async fn import_folder(
         decoded.push((file.path, bytes));
     }
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || {
-        vault.import_folder(&decoded, 64 * 1024 * 1024)
-    })
-    .await;
+    let result = vault_task(move || vault.import_folder(&decoded, 64 * 1024 * 1024)).await;
     if result.is_ok() {
         session.wrote();
     }
