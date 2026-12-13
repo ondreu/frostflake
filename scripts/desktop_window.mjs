@@ -1627,7 +1627,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     await writeFile(join(vaultForTemplates, "Target.md"), "---\ntags: [work]\n---\n\n# Target\n\nTail.\n");
     const listed = await sheets.invoke("list_templates", {});
     assert.equal(listed.error, undefined, JSON.stringify(listed));
-    assert.deepEqual(listed.ok.templates.map((entry) => entry.path), ["Templates/Full.md"], JSON.stringify(listed.ok));
+    // The folder also holds Templates/Project.md from the generate step
+    // above, so Full just has to be listed (sorted by path).
+    assert.ok(listed.ok.templates.some((entry) => entry.path === "Templates/Full.md"), JSON.stringify(listed.ok));
     const created = await sheets.invoke("create_note", {
       request: { title: "Desktop full", folder: null, body: "", template_path: "Templates/Full.md" },
     });

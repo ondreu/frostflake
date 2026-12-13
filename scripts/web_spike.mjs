@@ -3076,15 +3076,26 @@ async function createImport(kind, url) {
     });
     assert.equal(stale.kind, "conflict", JSON.stringify(stale));
     assert.equal(await storedText("Target.md"), targetText);
-    // The slash menu offers the picker item.
+    // The slash menu offers the picker item and opens the template picker,
+    // following the slashInsert pattern: focus a text unit, caret to its
+    // end, select to the line end, then type the query.
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
     await openNote(page, "Target.md", "preview");
-    await page.waitForFunction(() => document.querySelector(".preview .ProseMirror"));
-    await page.locator(".preview .ProseMirror").click();
+    const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Tail." }).first();
+    await para.click();
+    await caretToEnd(para);
+    for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Shift+End");
     await page.keyboard.type("/template");
-    await page.locator(".slash-menu").waitFor();
-    assert.match(await page.locator(".slash-menu").textContent(), /Insert template/);
+    const card = page.locator('[data-slash-kind="items"]');
+    await card.waitFor();
+    assert.match(await card.textContent(), /Insert template/);
+    await page.keyboard.press("Enter");
+    const picker = page.locator('[data-slash-kind="templates"]');
+    await picker.waitFor();
+    assert.match(await picker.textContent(), /Full/);
+    await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     // Visual evidence: the New note dialog with the template picker, in
     // both themes and densities, plus the phone width (representative

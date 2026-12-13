@@ -331,7 +331,7 @@ fn line_ranges(source: &str) -> Vec<(usize, usize)> {
     ranges
 }
 
-fn line_text<'a>(source: &'a str, range: (usize, usize)) -> &'a str {
+fn line_text(source: &str, range: (usize, usize)) -> &str {
     source[range.0..range.1].trim_end_matches(['\r', '\n'])
 }
 
