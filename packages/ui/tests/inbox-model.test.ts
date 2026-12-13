@@ -5,8 +5,13 @@ import {
   inboxGroups,
   inboxSourceOf,
   isInboxNote,
+  appendCaptureBody,
+  captureBody,
+  captureFileName,
+  capturePath,
   moveTarget,
   planProcess,
+  renderCapture,
   previewLine,
   toInboxNote,
   type InboxCandidate,
@@ -98,4 +103,34 @@ test("processing follows the mode: flag by default, replace, or move", () => {
 
 test("the inbox defaults are on, flag processing, into Inbox/Processed", () => {
   assert.deepEqual(DEFAULT_INBOX_SETTINGS, { enabled: true, processing: "flag", folder: "Inbox/Processed" });
+});
+
+test("archive plans a move like move mode (the host flags after)", () => {
+  assert.deepEqual(planProcess({ path: "Inbox/Capture.md" }, "archive", "Inbox/Processed"),
+    { kind: "move", newPath: "Inbox/Processed/Capture.md" });
+});
+
+test("capture bytes match the Rust bytes exactly", () => {
+  assert.equal(
+    renderCapture("Pump check", "Photograph the nameplate.\n", "mobile", "2026-12-09T08:15:00Z", ["idea"]),
+    "---\ntitle: Pump check\ninbox: mobile\ncreated: 2026-12-09T08:15:00Z\ntags:\n  - idea\n---\n\nPhotograph the nameplate.\n");
+  assert.equal(
+    renderCapture("Idea", "", "agent", "2026-12-09T08:15:00Z", []),
+    "---\ntitle: Idea\ninbox: agent\ncreated: 2026-12-09T08:15:00Z\n---\n");
+  // A title with a colon and quotes round-trips.
+  assert.ok(renderCapture('Pump: "check"', "Body", "agent", "2026-12-09T08:15:00Z", [])
+    .startsWith('---\ntitle: "Pump: \\"check\\""\n'));
+  assert.equal(captureFileName("Pump: check?"), "Pump- check-");
+  assert.equal(capturePath("Inbox", "Pump check", 1), "Inbox/Pump check.md");
+  assert.equal(capturePath("Inbox", "Pump check", 2), "Inbox/Pump check 2.md");
+  assert.equal(capturePath("", "Idea", 1), "Idea.md");
+});
+
+test("the body strips frontmatter and appends with one blank line", () => {
+  const capture = "---\ntitle: Idea\ninbox: agent\n---\n\nIdea body.\n";
+  assert.equal(captureBody(capture), "Idea body.\n");
+  assert.equal(appendCaptureBody("# Notes\n\nFirst.\n", capture), "\nIdea body.\n");
+  assert.equal(appendCaptureBody("# Notes", capture), "\n\nIdea body.\n");
+  assert.equal(appendCaptureBody("# Notes\r\n", capture), "\r\nIdea body.\n");
+  assert.equal(captureBody("# No frontmatter\n"), "# No frontmatter\n");
 });

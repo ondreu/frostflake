@@ -266,37 +266,67 @@ pub fn plan_daily_note(
     let mut source = render_template(template.unwrap_or_default(), date, time, title)?;
     let mut carried = 0;
     if settings.carry_over {
-        let mut latest: Option<(String, &str, &String)> = None;
-        for (path, earlier_source) in earlier {
-            let Some(found) = daily_date(path, settings) else {
-                continue;
-            };
-            if found.as_str() >= date {
-                continue;
+        // Every earlier daily note, newest first: a task carries from the
+        // newest note that still has it open, unless a newer note (or the
+        // new note's own template text) already carries the same trimmed
+        // task line in any state — a settled copy (`[x]`/`[-]`) blocks the
+        // older open one, so skipping a day loses nothing and finishing a
+        // task is never undone by an older copy. Walking stops at the
+        // first note that would add nothing new.
+        let mut notes: Vec<(String, &str, &String)> = earlier
+            .iter()
+            .filter_map(|(path, earlier_source)| {
+                let found = daily_date(path, settings)?;
+                (found.as_str() < date).then(|| (found, path.as_str(), earlier_source))
+            })
+            .collect();
+        notes.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(a.1)));
+        let key = |line: &str| -> String {
+            line.trim()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_ascii_lowercase()
+        };
+        let mut seen: std::collections::HashSet<String> = source
+            .lines()
+            .map(key)
+            .filter(|line| line.contains("[ ]") || line.contains("[/]") || line.contains("[x]") || line.contains("[-]"))
+            .collect();
+        let mut tasks: Vec<String> = Vec::new();
+        for (_, _, earlier_source) in &notes {
+            let mut added = false;
+            for task in metadata::tasks(earlier_source) {
+                let Some(line) = earlier_source.get(task.start_byte..task.end_byte) else {
+                    continue;
+                };
+                let task_key = key(line);
+                if seen.contains(&task_key) {
+                    continue;
+                }
+                seen.insert(task_key);
+                if task.state == "open" || task.state == "in_progress" {
+                    tasks.push(line.to_owned());
+                    added = true;
+                }
             }
-            let newer = latest.as_ref().is_none_or(|(best_date, best_path, _)| {
-                found > *best_date || (found == *best_date && path.as_str() > *best_path)
-            });
-            if newer {
-                latest = Some((found, path, earlier_source));
+            if !added {
+                break;
             }
         }
-        if let Some((_, _, earlier_source)) = latest {
-            let tasks = carried_tasks(earlier_source);
-            carried = tasks.len();
-            if carried > 0 {
-                if !source.is_empty() {
-                    if !source.ends_with('\n') {
-                        source.push('\n');
-                    }
+        carried = tasks.len();
+        if carried > 0 {
+            if !source.is_empty() {
+                if !source.ends_with('\n') {
                     source.push('\n');
                 }
-                source.push_str(CARRIED_OVER_HEADING);
-                source.push_str("\n\n");
-                for task in tasks {
-                    source.push_str(&task);
-                    source.push('\n');
-                }
+                source.push('\n');
+            }
+            source.push_str(CARRIED_OVER_HEADING);
+            source.push_str("\n\n");
+            for task in tasks {
+                source.push_str(&task);
+                source.push('\n');
             }
         }
     }
