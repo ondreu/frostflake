@@ -8,7 +8,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_sheets.wasm")
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the sheets module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_sheet_formulas", "pkm_xlsx_export"]) {
+for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_sheet", "pkm_cell_edit", "pkm_sheet_formulas", "pkm_xlsx_export"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -25,9 +25,23 @@ function call(name, ...inputs) {
 }
 const decode = (bytes) => new TextDecoder().decode(bytes);
 
+// The grid and a cell edit come from the same module as the formula engine.
+const csv = "\ufeffItem;Note\r\nPump;\r\n";
+const [gridCode, gridBytes] = call("pkm_sheet", csv);
+assert.equal(gridCode, 0);
+assert.deepEqual(JSON.parse(decode(gridBytes)), { delimiter: ";", rows: [["Item", "Note"], ["Pump", ""]] });
+const [cellCode, cellBytes] = call("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 1, value: "a; b" }));
+assert.equal(cellCode, 0);
+const cell = JSON.parse(decode(cellBytes));
+const csvBytes = new TextEncoder().encode(csv);
+assert.equal(decode(csvBytes.subarray(0, cell.start_byte)) + cell.replacement
+  + decode(csvBytes.subarray(cell.end_byte)), csv.replace("Pump;", "Pump;\"a; b\""));
+assert.deepEqual(JSON.parse(decode(call("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 0, value: "Pump" }))[1])), null);
+assert.equal(call("pkm_cell_edit", csv, "{}")[0], 5);
+
 // Formulas compute values without rewriting the CSV.
-const csv = "Qty,Price,Total\n2,3,=A2*B2\n";
-const [formulaCode, formulaBytes] = call("pkm_sheet_formulas", csv);
+const formulaCsv = "Qty,Price,Total\n2,3,=A2*B2\n";
+const [formulaCode, formulaBytes] = call("pkm_sheet_formulas", formulaCsv);
 assert.equal(formulaCode, 0);
 assert.deepEqual(JSON.parse(decode(formulaBytes)), { values: [[null, null, null], [null, null, "6"]] });
 

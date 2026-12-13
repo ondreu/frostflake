@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
@@ -852,7 +852,11 @@ export function browserHost(
       return core.properties(source);
     },
     async sheet(source) {
-      return core.sheet(source);
+      const sheets = await loadSheets();
+      const [status, bytes] = sheets.call("pkm_sheet", [new TextEncoder().encode(source)]);
+      const text = new TextDecoder().decode(bytes);
+      if (status !== 0) return { error: text || "The sheet is not valid UTF-8." };
+      return JSON.parse(text) as SheetGrid;
     },
     async sheetFormulas(source) {
       const sheets = await loadSheets();
@@ -875,7 +879,12 @@ export function browserHost(
       return core.templateFromFields(typeName, properties);
     },
     async planCellEdit(source, row, column, value) {
-      return core.planCellEdit(source, row, column, value);
+      const sheets = await loadSheets();
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ row, column, value }))];
+      const [status, bytes] = sheets.call("pkm_cell_edit", inputs);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0 || output?.error) throw { message: output?.error ?? "The cell could not be changed." };
+      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
     async resolveLink(source, target) {
       // A wikilink may name any visible file: notes, bases, sheets,

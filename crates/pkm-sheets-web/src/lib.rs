@@ -33,6 +33,32 @@ unsafe fn input<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
 
 /// Computed formula values as JSON `{"values"}` or `{"error"}`. The CSV
 /// keeps its formula text; nothing is written to the vault.
+#[derive(serde::Deserialize)]
+struct CellEdit {
+    row: usize,
+    column: usize,
+    value: String,
+}
+
+/// The CSV sheet as JSON `{"delimiter", "rows"}`, or `{"error"}`.
+pub fn sheet(source: &[u8]) -> (i32, String) {
+    match std::str::from_utf8(source) {
+        Ok(source) => (0, pkm_core::sheet::sheet_json(source)),
+        Err(_) => (3, String::new()),
+    }
+}
+
+/// One cell edit as a JSON byte patch, `null` or `{"error"}`.
+pub fn cell_edit(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (3, String::new());
+    };
+    match serde_json::from_slice::<CellEdit>(request) {
+        Ok(edit) => (0, pkm_core::sheet::cell_edit_json(source, edit.row, edit.column, &edit.value)),
+        Err(_) => (5, serde_json::json!({ "code": "invalid_request" }).to_string()),
+    }
+}
+
 pub fn sheet_formulas(source: &[u8]) -> (i32, String) {
     match std::str::from_utf8(source) {
         Ok(source) => (0, pkm_core::sheet::sheet_formulas_json(source)),
@@ -78,6 +104,35 @@ pub extern "C" fn pkm_result_len() -> usize {
 ///
 /// # Safety
 /// The pointer must point to `len` readable bytes.
+/// A sheet's grid; the input is the CSV text.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_sheet(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = sheet(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans a cell edit; inputs are the CSV text and the JSON request.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_cell_edit(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe { cell_edit(input(source_ptr, source_len), input(request_ptr, request_len)) };
+    set_result(json.into_bytes());
+    code
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pkm_sheet_formulas(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.

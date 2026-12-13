@@ -127,8 +127,6 @@ const edited = new TextDecoder().decode(propBytes.subarray(0, plan.start_byte)) 
 assert.equal(edited, propNote.replace("count: 3", "count: 4"));
 assert.deepEqual(callRaw("pkm_frontmatter_edit", propNote, JSON.stringify({ set: { "": 1 } })), [5, { code: "invalid_key" }]);
 // Sheets: the grid and a cell edit planned as one patch, quoted as needed.
-const csv = "\ufeffItem;Note\r\nPump;\r\n";
-assert.deepEqual(callRaw("pkm_sheet", csv), [0, { delimiter: ";", rows: [["Item", "Note"], ["Pump", ""]] }]);
 // Formula evaluation and XLSX export live in pkm_sheets.wasm, loaded on
 // first use (scripts/web_sheets_abi.mjs checks that module).
 // A base view edit patches only the edited bytes, keeping unknown keys.
@@ -150,13 +148,6 @@ const [tplCode, tpl] = callRaw("pkm_template_from_fields", JSON.stringify({
 assert.equal(tplCode, 0);
 assert.ok(tpl.startsWith("---\ntype: Person\n"), tpl);
 assert.ok(tpl.includes("age:"), tpl);
-const [cellCode, cell] = callRaw("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 1, value: "a; b" }));
-assert.equal(cellCode, 0);
-const csvBytes = new TextEncoder().encode(csv);
-assert.equal(new TextDecoder("utf-8", { ignoreBOM: true }).decode(csvBytes.subarray(0, cell.start_byte)) + cell.replacement
-  + new TextDecoder().decode(csvBytes.subarray(cell.end_byte)), csv.replace("Pump;", "Pump;\"a; b\""));
-assert.deepEqual(callRaw("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 0, value: "Pump" })), [0, null]);
-assert.equal(callRaw("pkm_cell_edit", csv, "{}")[0], 5);
 // Markdown tables: a cell edit inside the table unit, pipes escaped.
 const md = "| a | b |\n|---|---|\n| x |  |\n";
 const [tableCode, tablePlan] = callRaw("pkm_table_cell_edit", md,
@@ -390,7 +381,7 @@ assert.ok(Array.isArray(blockPlan.steps) && blockPlan.steps.length > 0, JSON.str
 assert.deepEqual(callRaw("pkm_plan_block", blockSource, "{}")[1], { error: "invalid_request" });
 
 console.log("Web core transactions passed: the shared fixture's steps plan its patches, which apply to its expected bytes and SHA-256; a stale revision conflicts and overlapping patches are refused.");
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, sheets and cell edits, table cell edits, table formula recalculation as native, the note graph, similar-note pairs, the tag tree as native (with a prefix too), the vault presets; no imports");
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, table cell edits, table formula recalculation as native, the note graph, similar-note pairs, the tag tree as native (with a prefix too), the vault presets; no imports");
 
 
 // Daily notes: the same path, template, and carry-over as the native core.

@@ -10,3 +10,4 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 pkm-core = { path = "../pkm-core" }
+serde = { version = "1", features = ["derive"] }

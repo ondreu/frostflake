@@ -667,15 +667,6 @@ pub fn comment_remove(source: &[u8], request: &[u8]) -> (i32, String) {
     }
 }
 
-/// A sheet (CSV text) as JSON `{"delimiter", "rows"}` or `{"error"}`
-/// ([`pkm_core::sheet::sheet_json`]).
-pub fn sheet(source: &[u8]) -> (i32, String) {
-    match std::str::from_utf8(source) {
-        Ok(source) => (status::OK, pkm_core::sheet::sheet_json(source)),
-        Err(_) => (status::INVALID_UTF8, String::new()),
-    }
-}
-
 /// Plans a minimal YAML patch of one view of a `.base` file. The request is
 /// `{"source", "edit"}`; the result is `{"patches"}` or `{"error"}`.
 pub fn base_view_edit(request: &[u8]) -> (i32, String) {
@@ -697,33 +688,6 @@ pub fn base_view_edit(request: &[u8]) -> (i32, String) {
             })).collect::<Vec<_>>(),
         }).to_string()),
         Err(error) => (status::INVALID_REQUEST, serde_json::json!({ "error": error }).to_string()),
-    }
-}
-
-/// The request [`cell_edit`] reads.
-#[derive(serde::Deserialize)]
-struct CellEdit {
-    row: usize,
-    column: usize,
-    value: String,
-}
-
-/// Plans one cell edit from JSON `{"row", "column", "value"}`: the byte
-/// patch, `null` for no change, or `{"error"}`
-/// ([`pkm_core::sheet::cell_edit_json`]).
-pub fn cell_edit(source: &[u8], request: &[u8]) -> (i32, String) {
-    let Ok(source) = std::str::from_utf8(source) else {
-        return (status::INVALID_UTF8, String::new());
-    };
-    match serde_json::from_slice::<CellEdit>(request) {
-        Ok(edit) => (
-            status::OK,
-            pkm_core::sheet::cell_edit_json(source, edit.row, edit.column, &edit.value),
-        ),
-        Err(_) => (
-            status::INVALID_REQUEST,
-            serde_json::json!({ "code": "invalid_request" }).to_string(),
-        ),
     }
 }
 
@@ -2371,18 +2335,6 @@ pub unsafe extern "C" fn pkm_search(ptr: *const u8, len: usize) -> i32 {
     code
 }
 
-/// A sheet's grid; the input is the CSV text.
-///
-/// # Safety
-/// The pointer must point to `len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_sheet(ptr: *const u8, len: usize) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let (code, json) = sheet(unsafe { input(ptr, len) });
-    set_result(json.into_bytes());
-    code
-}
-
 /// Plans a minimal YAML patch of a base's view definition.
 ///
 /// # Safety
@@ -2391,28 +2343,6 @@ pub unsafe extern "C" fn pkm_sheet(ptr: *const u8, len: usize) -> i32 {
 pub unsafe extern "C" fn pkm_base_view_edit(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = base_view_edit(unsafe { input(ptr, len) });
-    set_result(json.into_bytes());
-    code
-}
-
-/// Plans a cell edit; inputs are the CSV text and the JSON request.
-///
-/// # Safety
-/// Each pointer must point to its length of readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_cell_edit(
-    source_ptr: *const u8,
-    source_len: usize,
-    request_ptr: *const u8,
-    request_len: usize,
-) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let (code, json) = unsafe {
-        cell_edit(
-            input(source_ptr, source_len),
-            input(request_ptr, request_len),
-        )
-    };
     set_result(json.into_bytes());
     code
 }

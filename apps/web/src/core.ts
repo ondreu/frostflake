@@ -46,7 +46,6 @@ type Exports = {
   pkm_index_upsert(ptr: number, len: number): number;
   pkm_index_remove(ptr: number, len: number): number;
   pkm_index_search(ptr: number, len: number): number;
-  pkm_sheet(ptr: number, len: number): number;
   pkm_base_view_edit(ptr: number, len: number): number;
   pkm_template_from_fields(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -236,14 +235,10 @@ export type Core = {
    * is the local wall-clock time. Throws `{message}` in words.
    */
   queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[], path?: string): BaseResult;
-  /** A sheet's grid (CSV text), or `{error}` in words. */
-  sheet(source: string): SheetGrid;
   /** Minimal byte patches for one view definition edit; throws `{message}`. */
   planBaseViewEdit(source: string, edit: BaseViewEdit): Patch[];
   /** Renders a template note from a type name and its fields; throws `{message}`. */
   templateFromFields(typeName: string, properties: [string, string][]): string;
-  /** One byte patch for a cell edit, or null when nothing changes; throws `{message}`. */
-  planCellEdit(source: string, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a structural Markdown table edit in the unit at `start..end`; throws `{message}`. */
@@ -422,6 +417,8 @@ type SheetsExports = {
   pkm_free(ptr: number, len: number): void;
   pkm_result_ptr(): number;
   pkm_result_len(): number;
+  pkm_sheet(ptr: number, len: number): number;
+  pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_sheet_formulas(ptr: number, len: number): number;
   pkm_xlsx_export(ptr: number, len: number): number;
 };
@@ -434,7 +431,7 @@ let sheetsModule: Promise<SheetsExports> | null = null;
  * except the result stays bytes so an XLSX workbook is not decoded as text.
  */
 export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): Promise<{
-  call(name: "pkm_sheet_formulas" | "pkm_xlsx_export", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   sheetsModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -450,9 +447,13 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
       let status: number;
       const args = allocations.flat();
       try {
-        status = name === "pkm_sheet_formulas"
-          ? swasm.pkm_sheet_formulas(args[0], args[1])
-          : swasm.pkm_xlsx_export(args[0], args[1]);
+        status = name === "pkm_sheet"
+          ? swasm.pkm_sheet(args[0], args[1])
+          : name === "pkm_cell_edit"
+            ? swasm.pkm_cell_edit(args[0], args[1], args[2], args[3])
+            : name === "pkm_sheet_formulas"
+              ? swasm.pkm_sheet_formulas(args[0], args[1])
+              : swasm.pkm_xlsx_export(args[0], args[1]);
       } finally {
         for (const [ptr, len] of allocations) swasm.pkm_free(ptr, len);
       }
@@ -808,11 +809,6 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw { message: output?.message ?? "The base could not be evaluated." };
       return output as BaseResult;
     },
-    sheet(source) {
-      const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_sheet(ptr, len));
-      if (status !== 0) return { error: "The sheet is not valid UTF-8." };
-      return JSON.parse(new TextDecoder().decode(result())) as SheetGrid;
-    },
     planBaseViewEdit(source, edit) {
       const request = new TextEncoder().encode(JSON.stringify({ source, edit }));
       const status = withInputs([request], ([ptr, len]) => wasm.pkm_base_view_edit(ptr, len));
@@ -828,13 +824,6 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0 || typeof output !== "string") throw { message: output?.error ?? "The template could not be rendered." };
       return output;
-    },
-    planCellEdit(source, row, column, value) {
-      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify({ row, column, value }))];
-      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_cell_edit(sp, sl, rp, rl));
-      const output = JSON.parse(new TextDecoder().decode(result()));
-      if (status !== 0 || output?.error) throw { message: output?.error ?? "The cell could not be changed." };
-      return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
     graph(notes, center, depth) {
       const request = new TextEncoder().encode(JSON.stringify({ notes, center, depth }));
