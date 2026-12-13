@@ -132,11 +132,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, rec
         <details className="grid-actions">
           <summary className="icobtn" aria-label={t("grid.export", "Export")} title={t("grid.export", "Export")}><Icon name="file" /></summary>
           <div className="grid-action-menu">
-            <button type="button" className="secondary" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells, rowIndex) =>
-              cells.map((cell) => (rowIndex > 0 ? formulaPattern.exec(cell)?.[1] ?? cell : cell).replace(/\\\|/g, "|")))))}>
+            <a className="secondary" download="table.csv"
+              href={`data:text/csv;charset=utf-8,${encodeURIComponent(csvText(rows.map((cells, rowIndex) =>
+                cells.map((cell) => (rowIndex > 0 ? formulaPattern.exec(cell)?.[1] ?? cell : cell).replace(/\\\|/g, "|"))))) }`}>
               {t("grid.exportCsv", "Export CSV")}
-            </button>
-            <button type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>{t("grid.exportMarkdown", "Export Markdown")}</button>
+            </a>
+            <a className="secondary" download="table.md"
+              href={`data:text/markdown;charset=utf-8,${encodeURIComponent(markdown)}`}>{t("grid.exportMarkdown", "Export Markdown")}</a>
             {exportXlsx && <button type="button" className="secondary" onClick={() => {
               const cells = rows.map((line, rowIndex) => line.map((cell) => {
                 const parsed = rowIndex > 0 ? formulaPattern.exec(cell) : null;
@@ -146,7 +148,6 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, rec
               void exportXlsx("table.xlsx", cells).then((bytes) =>
                 downloadBytes("table.xlsx", bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
             }}>{t("grid.exportXlsx", "Export XLSX")}</button>}
-            {!exportXlsx && <button type="button" className="secondary" disabled>{t("grid.xlsxPlanned", "XLSX export · Planned")}</button>}
           </div>
         </details>
       </div>
