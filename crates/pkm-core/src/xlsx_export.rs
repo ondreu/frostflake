@@ -26,7 +26,10 @@ pub fn export(request: &[u8]) -> Result<Vec<u8>, String> {
         return Err("too many rows".to_owned());
     }
     let sheet = Sheet {
-        name: request.name.filter(|name| !name.is_empty()).unwrap_or_else(|| "Sheet1".to_owned()),
+        name: request
+            .name
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "Sheet1".to_owned()),
         rows: request
             .rows
             .into_iter()

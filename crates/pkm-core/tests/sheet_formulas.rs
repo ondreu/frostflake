@@ -33,7 +33,10 @@ fn editing_a_sheet_cell_keeps_other_formula_text_bytes() {
     new.push_str(&source[end..]);
     assert_eq!(new, "Qty,Price,Total\n7,3,=A2*B2\n4,5,=A3*B3\n");
     // The formula cell is still the formula text, never the number 21.
-    assert_eq!(recalculate_sheet(&new).unwrap()[0][2].as_deref(), Some("21"));
+    assert_eq!(
+        recalculate_sheet(&new).unwrap()[0][2].as_deref(),
+        Some("21")
+    );
     // Typing the formula again is a no-op: the value is not written over it.
     assert_eq!(cell_edit_json(source, 1, 2, "=A2*B2"), "null");
 }

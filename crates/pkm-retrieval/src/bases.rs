@@ -1984,7 +1984,6 @@ pub fn query_json(request: &str) -> Result<String, String> {
     serde_json::to_string(&result).map_err(|error| error.to_string())
 }
 
-
 // ---------------------------------------------------------------------------
 // View-definition editing
 
@@ -2026,7 +2025,9 @@ fn yaml_scalar(text: &str) -> String {
 fn line_at(lines: &[&str], start: usize, end: usize, key: &str) -> Option<usize> {
     (start..end).find(|&index| {
         let line = lines[index].trim_end_matches(['\n', '\r']);
-        line.trim_start().strip_prefix(key).is_some_and(|rest| rest.starts_with(':'))
+        line.trim_start()
+            .strip_prefix(key)
+            .is_some_and(|rest| rest.starts_with(':'))
             && line.len() - line.trim_start().len() == 4
     })
 }
@@ -2039,11 +2040,13 @@ fn offset(lines: &[&str], index: usize) -> usize {
 /// The end of a key's YAML block: the next key at the same indentation, or
 /// the end of the view.
 fn block_end(lines: &[&str], start: usize, end: usize) -> usize {
-    (start + 1..end).find(|&index| {
-        let line = lines[index].trim_end_matches(['\n', '\r']);
-        let indent = line.len() - line.trim_start().len();
-        indent <= 4 && !line.trim_start().starts_with('-')
-    }).unwrap_or(end)
+    (start + 1..end)
+        .find(|&index| {
+            let line = lines[index].trim_end_matches(['\n', '\r']);
+            let indent = line.len() - line.trim_start().len();
+            indent <= 4 && !line.trim_start().starts_with('-')
+        })
+        .unwrap_or(end)
 }
 
 fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
@@ -2074,8 +2077,11 @@ fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
         "sort" => edit.sort.as_ref().map(|items| {
             let mut out = format!("{indent}sort:\n");
             for (property, ascending) in items {
-                out.push_str(&format!("      - property: {}\n        direction: {}\n",
-                    yaml_scalar(property), if *ascending { "asc" } else { "desc" }));
+                out.push_str(&format!(
+                    "      - property: {}\n        direction: {}\n",
+                    yaml_scalar(property),
+                    if *ascending { "asc" } else { "desc" }
+                ));
             }
             out
         }),
@@ -2088,7 +2094,9 @@ fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
 /// views and line endings outside those spans stay byte-for-byte.
 pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, String> {
     let lines: Vec<&str> = source.split_inclusive('\n').collect();
-    let views_line = lines.iter().position(|line| line.trim_end_matches(['\n', '\r']) == "views:")
+    let views_line = lines
+        .iter()
+        .position(|line| line.trim_end_matches(['\n', '\r']) == "views:")
         .ok_or("this base has no views")?;
     let is_view = |index: usize| {
         let line = lines[index].trim_end_matches(['\n', '\r']);
@@ -2109,10 +2117,14 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
 
     let mut patches = Vec::new();
     for key in ["type", "name", "filters", "order", "sort", "limit"] {
-        let Some(replacement) = render_value(key, edit, false) else { continue };
+        let Some(replacement) = render_value(key, edit, false) else {
+            continue;
+        };
         let found = if key == "type" && is_view(start) {
             let line = lines[start].trim_end_matches(['\n', '\r']);
-            line.strip_prefix("  - ").and_then(|rest| rest.strip_prefix("type:")).map(|_| start)
+            line.strip_prefix("  - ")
+                .and_then(|rest| rest.strip_prefix("type:"))
+                .map(|_| start)
         } else {
             line_at(&lines, start, end, key)
         };
@@ -2128,7 +2140,11 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
                 }
                 let to = offset(&lines, stop);
                 if source[from..to] != replacement {
-                    patches.push(BasePatch { start: from, end: to, replacement });
+                    patches.push(BasePatch {
+                        start: from,
+                        end: to,
+                        replacement,
+                    });
                 }
             }
             None => {
@@ -2151,4 +2167,3 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
     patches.sort_by_key(|patch| patch.start);
     Ok(patches)
 }
-

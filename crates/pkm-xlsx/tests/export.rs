@@ -4,7 +4,7 @@
 use pkm_xlsx::{Cell, Sheet, workbook};
 
 fn text(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap()
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 #[test]
@@ -12,8 +12,16 @@ fn workbook_has_the_expected_package_parts() {
     let bytes = workbook(&[Sheet {
         name: "Budget".into(),
         rows: vec![
-            vec![Cell::plain("Qty"), Cell::plain("Price"), Cell::plain("Total")],
-            vec![Cell::plain("2"), Cell::plain("3"), Cell::formula("A2*B2", "6")],
+            vec![
+                Cell::plain("Qty"),
+                Cell::plain("Price"),
+                Cell::plain("Total"),
+            ],
+            vec![
+                Cell::plain("2"),
+                Cell::plain("3"),
+                Cell::formula("A2*B2", "6"),
+            ],
         ],
     }]);
     assert_eq!(&bytes[..4], &[0x50, 0x4b, 0x03, 0x04]); // local file header

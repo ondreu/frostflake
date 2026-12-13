@@ -702,7 +702,10 @@ pub fn base_view_edit(request: &[u8]) -> (i32, String) {
         edit: pkm_retrieval::bases::ViewEdit,
     }
     let Ok(request) = serde_json::from_slice::<Request>(request) else {
-        return (status::INVALID_REQUEST, serde_json::json!({ "error": "invalid request" }).to_string());
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "error": "invalid request" }).to_string(),
+        );
     };
     match pkm_retrieval::bases::plan_view_edit(&request.source, &request.edit) {
         Ok(patches) => (status::OK, serde_json::json!({
@@ -3781,7 +3784,10 @@ pub fn template_from_fields(request: &[u8]) -> (i32, String) {
         properties: Vec<(String, String)>,
     }
     let Ok(request) = serde_json::from_slice::<Request>(request) else {
-        return (status::INVALID_REQUEST, serde_json::json!({ "error": "invalid request" }).to_string());
+        return (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "error": "invalid request" }).to_string(),
+        );
     };
     let mut properties = Vec::with_capacity(request.properties.len());
     for (key, kind) in &request.properties {
@@ -3792,8 +3798,13 @@ pub fn template_from_fields(request: &[u8]) -> (i32, String) {
             "checkbox" => pkm_objects::PropertyKind::Checkbox,
             "list" => pkm_objects::PropertyKind::List,
             "link" => pkm_objects::PropertyKind::Link,
-            _ => return (status::INVALID_REQUEST,
-                serde_json::json!({ "error": format!("unknown property kind: {kind}") }).to_string()),
+            _ => {
+                return (
+                    status::INVALID_REQUEST,
+                    serde_json::json!({ "error": format!("unknown property kind: {kind}") })
+                        .to_string(),
+                );
+            }
         };
         properties.push((key.clone(), kind));
     }
@@ -3812,4 +3823,3 @@ pub unsafe extern "C" fn pkm_template_from_fields(ptr: *const u8, len: usize) ->
     set_result(json.into_bytes());
     code
 }
-

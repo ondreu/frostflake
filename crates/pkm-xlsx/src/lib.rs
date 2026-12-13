@@ -13,11 +13,17 @@ pub struct Cell {
 
 impl Cell {
     pub fn plain(text: impl Into<String>) -> Self {
-        Self { text: text.into(), formula: None }
+        Self {
+            text: text.into(),
+            formula: None,
+        }
     }
 
     pub fn formula(formula: impl Into<String>, value: impl Into<String>) -> Self {
-        Self { text: value.into(), formula: Some(formula.into()) }
+        Self {
+            text: value.into(),
+            formula: Some(formula.into()),
+        }
     }
 }
 
@@ -72,16 +78,27 @@ fn sheet_xml(sheet: &Sheet) -> String {
             let reference = format!("{}{}", column(column_index), row_index + 1);
             match &cell.formula {
                 Some(formula) => {
-                    let _ = write!(out, "<c r=\"{reference}\"><f>{}</f><v>{}</v></c>",
-                        escape(formula), escape(&cell.text));
+                    let _ = write!(
+                        out,
+                        "<c r=\"{reference}\"><f>{}</f><v>{}</v></c>",
+                        escape(formula),
+                        escape(&cell.text)
+                    );
                 }
                 None if cell.text.is_empty() => {}
                 None if numeric(&cell.text) => {
-                    let _ = write!(out, "<c r=\"{reference}\"><v>{}</v></c>", escape(cell.text.trim()));
+                    let _ = write!(
+                        out,
+                        "<c r=\"{reference}\"><v>{}</v></c>",
+                        escape(cell.text.trim())
+                    );
                 }
                 None => {
-                    let _ = write!(out, "<c r=\"{reference}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
-                        escape(&cell.text));
+                    let _ = write!(
+                        out,
+                        "<c r=\"{reference}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
+                        escape(&cell.text)
+                    );
                 }
             }
         }
@@ -94,8 +111,13 @@ fn sheet_xml(sheet: &Sheet) -> String {
 fn workbook_xml(sheets: &[Sheet]) -> String {
     let mut tabs = String::new();
     for (index, sheet) in sheets.iter().enumerate() {
-        let _ = write!(tabs, "<sheet name=\"{}\" sheetId=\"{}\" r:id=\"rId{}\"/>",
-            escape(&sheet.name), index + 1, index + 1);
+        let _ = write!(
+            tabs,
+            "<sheet name=\"{}\" sheetId=\"{}\" r:id=\"rId{}\"/>",
+            escape(&sheet.name),
+            index + 1,
+            index + 1
+        );
     }
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -108,24 +130,36 @@ fn workbook_xml(sheets: &[Sheet]) -> String {
 fn workbook_rels(sheets: &[Sheet]) -> String {
     let mut rels = String::new();
     for index in 0..sheets.len() {
-        let _ = write!(rels, "<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{}.xml\"/>",
-            index + 1, index + 1);
+        let _ = write!(
+            rels,
+            "<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{}.xml\"/>",
+            index + 1,
+            index + 1
+        );
     }
-    format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{rels}</Relationships>")
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{rels}</Relationships>"
+    )
 }
 
 fn content_types(sheets: &[Sheet]) -> String {
     let mut overrides = String::new();
     for index in 0..sheets.len() {
-        let _ = write!(overrides, "<Override PartName=\"/xl/worksheets/sheet{}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>", index + 1);
+        let _ = write!(
+            overrides,
+            "<Override PartName=\"/xl/worksheets/sheet{}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>",
+            index + 1
+        );
     }
-    format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
         <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
         <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
         <Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\
-        {overrides}</Types>")
+        {overrides}</Types>"
+    )
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
@@ -133,7 +167,11 @@ fn crc32(bytes: &[u8]) -> u32 {
     for &byte in bytes {
         crc ^= u32::from(byte);
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { crc >> 1 ^ 0xedb8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                crc >> 1 ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -152,16 +190,25 @@ fn push_u32(out: &mut Vec<u8>, value: u32) {
 /// and deterministic with no third-party dependency.
 pub fn workbook(sheets: &[Sheet]) -> Vec<u8> {
     let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
-    parts.push(("[Content_Types].xml".into(), content_types(sheets).into_bytes()));
+    parts.push((
+        "[Content_Types].xml".into(),
+        content_types(sheets).into_bytes(),
+    ));
     parts.push(("_rels/.rels".into(),
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
          <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
          <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>\
          </Relationships>".to_owned().into_bytes()));
     parts.push(("xl/workbook.xml".into(), workbook_xml(sheets).into_bytes()));
-    parts.push(("xl/_rels/workbook.xml.rels".into(), workbook_rels(sheets).into_bytes()));
+    parts.push((
+        "xl/_rels/workbook.xml.rels".into(),
+        workbook_rels(sheets).into_bytes(),
+    ));
     for (index, sheet) in sheets.iter().enumerate() {
-        parts.push((format!("xl/worksheets/sheet{}.xml", index + 1), sheet_xml(sheet).into_bytes()));
+        parts.push((
+            format!("xl/worksheets/sheet{}.xml", index + 1),
+            sheet_xml(sheet).into_bytes(),
+        ));
     }
 
     let mut out = Vec::new();

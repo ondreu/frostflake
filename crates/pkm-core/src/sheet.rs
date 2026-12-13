@@ -339,14 +339,10 @@ pub fn recalculate_sheet(source: &str) -> Result<Vec<Vec<Option<String>>>, Sheet
                 .collect()
         })
         .collect();
-    let format = pkm_formula::number::infer(
-        rows.iter()
-            .flatten()
-            .filter_map(|cell| match cell {
-                Cell::Plain(text) => Some(text.as_str()),
-                Cell::Formula(_) => None,
-            }),
-    );
+    let format = pkm_formula::number::infer(rows.iter().flatten().filter_map(|cell| match cell {
+        Cell::Plain(text) => Some(text.as_str()),
+        Cell::Formula(_) => None,
+    }));
     let table = pkm_formula::Table {
         header,
         rows: std::mem::take(&mut rows),
