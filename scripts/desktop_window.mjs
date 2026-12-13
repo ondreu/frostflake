@@ -1491,7 +1491,115 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.equal(roImport.error?.code, "read_only", JSON.stringify(roImport));
   assert.deepEqual(await files(roVault), t5Original, "read-only creates write nothing");
 
+  // Sheets follow-up, in a fresh vault so the byte snapshots above stay exact:
+  // formula values are shown without rewriting the CSV, the XLSX export is
+  // written outside the vault through the save override, a view-definition
+  // edit changes only that key, and a template is generated from the fields
+  // of the Base's type through the shared core.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = undefined;
+  const sheetsVault = join(workspace, "sheets-vault");
+  const sheetsState = join(workspace, "sheets-recovery");
+  const budgetPath = "Budget.csv";
+  const budgetText = "Qty,Price,Total\r\n2,3,=A2*B2\r\n";
+  const basePath = "Definitions.base";
+  const baseText = 'filters:\n  and:\n    - \'type == "Project"\'\nviews:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n';
+  await mkdir(sheetsVault, { recursive: true });
+  for (const [path, text] of Object.entries({ [budgetPath]: budgetText, [basePath]: baseText })) {
+    await mkdir(dirname(join(sheetsVault, path)), { recursive: true });
+    await writeFile(join(sheetsVault, path), encode(text));
+  }
+  await mkdir(sheetsState, { mode: 0o700 });
+  await chmod(sheetsState, 0o700);
+  const exportPath = join(workspace, "sheet-export.xlsx");
+  const sheetsWrapper = join(workspace, "pkm-desktop-sheets");
+  await writeFile(sheetsWrapper, "#!/bin/sh\n"
+    + `export PKM_TEST_RECOVERY_STATE='${sheetsState}'\n`
+    + `export PKM_TEST_SAVE_FILE='${exportPath}'\n`
+    + `exec '${desktopBinary}' '${sheetsVault}' --allow-write\n`);
+  await chmod(sheetsWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: sheetsWrapper } } },
+  })).sessionId;
+  const sheets = new Window(session);
+  await sheets.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
+
+  // 1. The computed value is displayed; the CSV still holds the formula text.
+  await sheets.goTo(budgetPath);
+  await sheets.until("return document.querySelector('table.sheet-grid') !== null");
+  await sheets.until(`return document.querySelector('.sheet-formula-cell[title="=A2*B2"]') !== null`);
+  assert.equal(await sheets.run(`return document.querySelector('.sheet-formula-cell[title="=A2*B2"]').textContent`), "6");
+  assert.equal(await readFile(join(sheetsVault, budgetPath), "utf8"), budgetText);
+
+  // 2. The XLSX export writes values and formulas outside the vault.
+  await sheets.click(await sheets.button("Export XLSX"));
+  let xlsx = null;
+  for (let attempt = 0; attempt < 100 && !xlsx; attempt++) {
+    xlsx = await readFile(exportPath).catch(() => null);
+    if (!xlsx) await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.ok(xlsx, "the XLSX export wrote a file outside the vault");
+  assert.equal(xlsx.subarray(0, 2).toString(), "PK");
+  assert.ok(xlsx.toString("latin1").includes("<f>A2*B2</f><v>6</v>"), "the export keeps values and formulas");
+  assert.deepEqual(await files(sheetsVault), {
+    [budgetPath]: sha256(encode(budgetText)), [basePath]: sha256(encode(baseText)),
+  }, "the export never writes into the vault");
+
+  // 3. A view-definition edit patches only the changed key, byte for byte.
+  await sheets.click(await sheets.css(`nav[aria-label='Files'] button[title='${basePath}']`));
+  await sheets.until("return document.querySelector('.base-view') !== null");
+  await sheets.click(await sheets.button("Edit view definition"));
+  await sheets.until("return document.querySelector('.base-definition select') !== null");
+  const kindSelect = await sheets.css(".base-definition select");
+  await sheets.run(`const field = arguments[0];
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(field, 'cards');
+    field.dispatchEvent(new Event('change', { bubbles: true }));`, { [ELEMENT]: kindSelect });
+  await sheets.click(await sheets.button("Save"));
+  const patched = baseText.replace("type: table", "type: cards");
+  for (let attempt = 0; attempt < 100 && (await readFile(join(sheetsVault, basePath), "utf8")) !== patched; attempt++) {
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(await readFile(join(sheetsVault, basePath), "utf8"), patched);
+  assert.equal(await readFile(join(sheetsVault, budgetPath), "utf8"), budgetText);
+
+  // 4. Generate a template from the fields of the Base's type.
+  const setSheetValue = async (selector, value) => {
+    const element = await sheets.css(selector);
+    await sheets.run(`const field = arguments[0];
+      const prototype = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, arguments[1]);
+      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));`,
+    { [ELEMENT]: element }, value);
+  };
+  await sheets.click(await sheets.css("button[aria-label='Settings']"));
+  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Objects")));
+  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add a type")));
+  const typeForm = "form[aria-label='New type']";
+  await setSheetValue(`${typeForm} input[placeholder='Person']`, "Project");
+  await setSheetValue(`${typeForm} input[placeholder='People']`, "Projects");
+  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add a property")));
+  await setSheetValue("input[aria-label='Property 1 key']", "status");
+  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add type")));
+  await sheets.until("return document.body.innerText.includes('Saved Project.')");
+  await sheets.click(await sheets.css("button[aria-label='Edit Project']"));
+  const generated = await sheets.invoke("template_from_fields", {
+    typeName: "Project", properties: [["status", "text"]],
+  });
+  assert.equal(generated.error, undefined, JSON.stringify(generated));
+  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Generate a template from these fields")));
+  const templatePath = join(sheetsVault, "Templates", "Project.md");
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const text = await readFile(templatePath, "utf8").catch(() => null);
+    if (text === generated.ok) break;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(await readFile(templatePath, "utf8"), generated.ok, "the template is generated from the Base fields");
+
   console.log(JSON.stringify({
+    sheets_followup: {
+      formula: "6", xlsx_bytes: xlsx.length, definition: "type: cards",
+      template: "Templates/Project.md",
+    },
     objects: { type: personType.name, note: ada, base: "Person.base" },
     moved_link_updates: planned,
     sync_config: configText,
