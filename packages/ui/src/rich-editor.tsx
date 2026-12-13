@@ -11,7 +11,7 @@ import { t } from "./i18n";
 import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 import type { MermaidParts } from "./mermaid-editor";
 import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
-import { PropertiesCard } from "./properties";
+import { PropertiesCard, conflictLines } from "./properties";
 import { decideDraftAsync, DraftQueue, draftForOpen } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
@@ -3159,10 +3159,19 @@ export default function RichEditor(props: PreviewProps) {
   const [conflict, setConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [properties, setProperties] = useState<Properties | null>(null);
   const [objectTypes, setObjectTypes] = useState<import("./host").ObjectType[]>([]);
+  const [propertyTypes, setPropertyTypes] = useState<Record<string, string>>({});
+  const [propertyTypesRevision, setPropertyTypesRevision] = useState<string | null>(null);
   useEffect(() => {
     if (typeof host.objectTypes !== "function") return;
     let live = true;
     host.objectTypes().then((set) => { if (live) setObjectTypes(set.types); }, () => {});
+    if (typeof host.listPropertyTypes === "function") {
+      host.listPropertyTypes().then((result) => {
+        if (!live) return;
+        setPropertyTypes(result.types);
+        setPropertyTypesRevision(result.revision);
+      }, () => {});
+    }
     return () => { live = false; };
   }, [host, note.path]);
   const noteTypeValue = properties?.properties?.find(([key]) => key === "type")?.[1];
@@ -3419,6 +3428,24 @@ export default function RichEditor(props: PreviewProps) {
       {properties && <PropertiesCard properties={properties} canWrite={canWrite} relativeDates={settings.relativeDates}
         declaredType={declaredObjectType} types={objectTypes}
         loadPaths={() => host.listPaths()} unknownType={unknownObjectType}
+        propertyTypes={propertyTypes}
+        typeConflicts={declaredObjectType ? conflictLines(declaredObjectType, propertyTypes) : undefined}
+        onSetPropertyType={async (property, kind) => {
+          if (typeof host.setPropertyType !== "function") return false;
+          try {
+            const result = await host.setPropertyType({ property, kind, expected_revision: propertyTypesRevision });
+            setPropertyTypes((current) => {
+              const next = { ...current };
+              if (kind === null) delete next[property];
+              else next[property] = kind;
+              return next;
+            });
+            if (result.revision) setPropertyTypesRevision(result.revision);
+            return true;
+          } catch {
+            return false;
+          }
+        }}
         onEdit={(edit) => controller.editProperties(edit)} />}
     </div>
   );

@@ -8642,27 +8642,10 @@ mod tests {
 
     /// A vault that declares one `Person` type, its template, and nothing else.
     fn person_types(root: &std::path::Path) {
-        std::fs::create_dir_all(root.join(".frostflake")).unwrap();
-        fs_write(
-            &root.join(".frostflake/types.json"),
-            r#"{"version": 1, "types": [{
-                "name": "Person",
-                "icon": "user",
-                "folder": "People",
-                "template": "Templates/Person.md",
-                "base": "People/Person.base",
-                "properties": [
-                    {"key": "company", "kind": "text"},
-                    {"key": "active", "kind": "checkbox", "default": true}
-                ]
-            }]}"#,
-        );
         std::fs::create_dir_all(root.join("Templates")).unwrap();
-        // The template sets no property, so the caller's values and the
-        // type's defaults fill the frontmatter.
         fs_write(
             &root.join("Templates/Person.md"),
-            "Met at the trade fair.\n",
+            "---\ntype: Person\nfrostflake:\n  name: Person\n  plural: People\n  icon: user\n  properties:\n    - key: company\n      kind: text\n    - key: active\n      kind: checkbox\n      preset: true\ncompany: {{company}}\n---\n# {{title}}\n\nMet at the trade fair.\n",
         );
     }
 
@@ -8672,23 +8655,11 @@ mod tests {
 
     /// A Person with one declared property of each kind.
     fn typed_person_types(root: &std::path::Path) {
-        std::fs::create_dir_all(root.join(".frostflake")).unwrap();
-        fs_write(
-            &root.join(".frostflake/types.json"),
-            r#"{"version": 1, "types": [{
-                "name": "Person",
-                "template": "Templates/Person.md",
-                "properties": [
-                    {"key": "company", "kind": "text"},
-                    {"key": "age", "kind": "number"},
-                    {"key": "met", "kind": "date"},
-                    {"key": "active", "kind": "checkbox"},
-                    {"key": "roles", "kind": "list"}
-                ]
-            }]}"#,
-        );
         std::fs::create_dir_all(root.join("Templates")).unwrap();
-        fs_write(&root.join("Templates/Person.md"), "# {{title}}\n");
+        fs_write(
+            &root.join("Templates/Person.md"),
+            "---\ntype: Person\nfrostflake:\n  name: Person\n  plural: People\n  properties:\n    - key: company\n      kind: text\n    - key: age\n      kind: number\n    - key: met\n      kind: date\n    - key: active\n      kind: checkbox\n    - key: roles\n      kind: list\n---\n# {{title}}\n",
+        );
     }
 
     fn vault_bytes(root: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
@@ -9788,12 +9759,15 @@ mod tests {
         assert_eq!(person["properties"][0]["kind"], "text");
         assert_eq!(person["properties"][1]["default"], json!(true));
 
-        fs_write(&root.path().join(".frostflake/types.json"), "{oops");
+        fs_write(
+            &root.path().join("Templates/Person.md"),
+            "---\ntype: Person\nfrostflake:\n  name: Person\n  properties:\n    - key: \"bad key\"\n      kind: text\n---\n# {{title}}\n",
+        );
         let broken = server.list_object_types().await.unwrap();
         assert_eq!(broken.is_error, Some(true));
-        assert_eq!(broken.structured_content.unwrap()["error"], "invalid_json");
+        assert_eq!(broken.structured_content.unwrap()["error"], "invalid_type");
 
-        std::fs::remove_file(root.path().join(".frostflake/types.json")).unwrap();
+        std::fs::remove_file(root.path().join("Templates/Person.md")).unwrap();
         let none = server.list_object_types().await.unwrap();
         assert_ne!(none.is_error, Some(true), "{none:?}");
         assert_eq!(

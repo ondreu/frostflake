@@ -313,6 +313,16 @@ export type Core = {
    * unsupported_version, invalid_type.
    */
   objectTypes(typesJson: string | null): ObjectTypes;
+  /** Parses template definitions into types (lazy sheets module). */
+  objectDefinitions(templates: [string, string][]): Promise<ObjectTypes>;
+  /** Brings a template in step with a new definition (lazy sheets module). */
+  syncTemplate(current: string, before: ObjectType, next: ObjectType): Promise<string>;
+  /** The generated template text for a type (lazy sheets module). */
+  generatedTemplate(kind: ObjectType): Promise<string>;
+  /** The planned base text for a type (lazy sheets module). */
+  plannedBase(kind: ObjectType): Promise<string>;
+  /** Whether a template source carries a definition (lazy sheets module). */
+  hasDefinition(source: string): Promise<boolean>;
   /**
    * The object to write: its path and source, and the type's base path and
    * source, planned from the types text, the template note's source, and the
@@ -424,6 +434,11 @@ type SheetsExports = {
   pkm_xlsx_export(ptr: number, len: number): number;
   pkm_template_from_fields(ptr: number, len: number): number;
   pkm_base_view_edit(ptr: number, len: number): number;
+  pkm_object_definitions(ptr: number, len: number): number;
+  pkm_sync_template(ptr: number, len: number): number;
+  pkm_generated_template(ptr: number, len: number): number;
+  pkm_planned_base(ptr: number, len: number): number;
+  pkm_has_definition(ptr: number, len: number): number;
 };
 
 let sheetsModule: Promise<SheetsExports> | null = null;
@@ -434,7 +449,7 @@ let sheetsModule: Promise<SheetsExports> | null = null;
  * except the result stays bytes so an XLSX workbook is not decoded as text.
  */
 export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): Promise<{
-  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_object_definitions" | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   sheetsModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -460,7 +475,17 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
                 ? swasm.pkm_xlsx_export(args[0], args[1])
                 : name === "pkm_template_from_fields"
                   ? swasm.pkm_template_from_fields(args[0], args[1])
-                  : swasm.pkm_base_view_edit(args[0], args[1]);
+                  : name === "pkm_object_definitions"
+                    ? swasm.pkm_object_definitions(args[0], args[1])
+                    : name === "pkm_sync_template"
+                      ? swasm.pkm_sync_template(args[0], args[1])
+                      : name === "pkm_generated_template"
+                        ? swasm.pkm_generated_template(args[0], args[1])
+                        : name === "pkm_planned_base"
+                          ? swasm.pkm_planned_base(args[0], args[1])
+                          : name === "pkm_has_definition"
+                            ? swasm.pkm_has_definition(args[0], args[1])
+                            : swasm.pkm_base_view_edit(args[0], args[1]);
       } finally {
         for (const [ptr, len] of allocations) swasm.pkm_free(ptr, len);
       }
@@ -1130,6 +1155,46 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { code: output?.code ?? "invalid_json", message: output?.message ?? "The object types could not be read." };
       return output as ObjectTypes;
+    },
+    async objectDefinitions(templates) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify({ templates }));
+      const [status, bytes] = sheets.call("pkm_object_definitions", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The object types could not be read." };
+      return output as ObjectTypes;
+    },
+    async syncTemplate(current, before, next) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify({ current, before, next }));
+      const [status, bytes] = sheets.call("pkm_sync_template", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The template could not be synced." };
+      return output.text as string;
+    },
+    async generatedTemplate(kind) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify(kind));
+      const [status, bytes] = sheets.call("pkm_generated_template", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The template could not be generated." };
+      return output.text as string;
+    },
+    async plannedBase(kind) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify(kind));
+      const [status, bytes] = sheets.call("pkm_planned_base", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The base could not be planned." };
+      return output.text as string;
+    },
+    async hasDefinition(source) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify({ source }));
+      const [status, bytes] = sheets.call("pkm_has_definition", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The template could not be read." };
+      return output.has === true;
     },
     createObject(request) {
       const input = new TextEncoder().encode(JSON.stringify(request));

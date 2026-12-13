@@ -5,7 +5,7 @@ import { t } from "./i18n";
 import {
   PROPERTY_KINDS, adoptableCandidates, candidateTypeForm, createdSentence, emptyPropertyForm, emptyTypeForm, formFromType,
   initialInput, isTypesConflict, kindLabel, linkedFrom, objectErrorMessage, precheckLinkTarget, precheckObject,
-  precheckType, propertyValues, renameFollowTypes, renameNote, serializeTypes, typeFromForm,
+  pluralOf, precheckType, propertyValues, renameFollowTypes, renameNote, serializeTypes, typeFromForm,
   withType, withoutType, type ConventionsLike, type PropertyForm, type PropertyKind, type TypeForm,
 } from "./objects-model";
 
@@ -30,7 +30,7 @@ export type ObjectTypesState = {
 /** Loads the vault's object types; `refresh` reloads them (files may have changed). */
 export function useObjectTypes(host: NoteHost, refresh: number): ObjectTypesState {
   const available = typeof host.objectTypes === "function";
-  const editable = available && typeof host.saveObjectTypes === "function" && typeof host.objectTypesFile === "function";
+  const editable = available && typeof host.createObjectType === "function" && typeof host.updateObjectType === "function";
   const [data, setData] = useState<{ types: ObjectType[]; file: ObjectTypesFile | null; error: string; loaded: boolean }>(
     { types: [], file: null, error: "", loaded: false });
   const alive = useRef(true);
@@ -43,6 +43,16 @@ export function useObjectTypes(host: NoteHost, refresh: number): ObjectTypesStat
         host.objectTypes(),
         host.objectTypesFile ? host.objectTypesFile().catch(() => null) : Promise.resolve(null),
       ]);
+      // Stamp each type's template revision for revision-checked edits.
+      if (host.objectTemplateFile) {
+        await Promise.all(set.types.map(async (type) => {
+          try {
+            const file = await host.objectTemplateFile!(type.template);
+            type.template_revision = file.revision;
+            type.template_path = type.template;
+          } catch { /* template missing: the settings list says so */ }
+        }));
+      }
       if (alive.current) setData({ types: set.types, file, error: "", loaded: true });
     } catch (error) {
       if (alive.current) setData({ types: [], file: null, error: objectErrorMessage(error), loaded: true });
@@ -61,7 +71,7 @@ function KindDefault({ property, label, onChange }: { property: PropertyForm; la
   if (property.kind === "checkbox") {
     return (
       <select aria-label={label} value={property.defaultText} onChange={(event) => onChange(event.currentTarget.value)}>
-        <option value="">No default</option>
+        <option value="">{t("objects.variable", "Variable (asked each time)")}</option>
         <option value="true">Checked</option>
         <option value="false">Unchecked</option>
       </select>
@@ -69,7 +79,7 @@ function KindDefault({ property, label, onChange }: { property: PropertyForm; la
   }
   return (
     <input aria-label={label} value={property.defaultText} type={property.kind === "date" ? "date" : "text"}
-      placeholder={property.kind === "list" ? "a, b, c" : "Default"}
+      placeholder={property.kind === "list" ? "a, b, c" : t("objects.preset", "Preset value (optional)")}
       onChange={(event) => onChange(event.currentTarget.value)} />
   );
 }
@@ -100,20 +110,22 @@ function TypeFormView({ editing, state, saving, problem, renameCount, onChange, 
           <input value={form.icon} list={iconsId} onChange={(event) => patch({ icon: event.currentTarget.value })} />
           <datalist id={iconsId}>{ICON_NAMES.map((name) => <option key={name} value={name} />)}</datalist>
         </label>
-        <label>Folder
-          <input value={form.folder} placeholder="People" onChange={(event) => patch({ folder: event.currentTarget.value })} />
+        <label>Plural (folder)
+          <input value={form.plural} placeholder={pluralOf(form.name) || "Books"} onChange={(event) => patch({ plural: event.currentTarget.value })} />
         </label>
         <label>File name pattern (optional)
           <input value={form.fileName} placeholder="{{title}}" onChange={(event) => patch({ fileName: event.currentTarget.value })} />
         </label>
-        <label className="wide">Template note
-          <input value={form.template} placeholder="Templates/Person.md" onChange={(event) => patch({ template: event.currentTarget.value })} />
+        <label className="wide">Body template
+          <textarea aria-label="Body template" rows={4} value={form.body} placeholder={"# {{title}}\n\n## Notes\n"}
+            onChange={(event) => patch({ body: event.currentTarget.value })} />
         </label>
         {onGenerateTemplate && <button type="button" className="secondary wide" onClick={onGenerateTemplate}>
-          {t("objects.templateFromFields", "Generate a template from these fields")}
+          {t("objects.customizeTemplate", "Customize template")}
         </button>}
       </div>
       <h3 className="obj-sub">Properties</h3>
+      <p className="instruction">{t("objects.propertiesHint", "A preset is pre-filled on every object; a variable is asked each time.")}</p>
       {form.properties.length === 0 && <p className="instruction">No properties yet. A property becomes a frontmatter key of every object.</p>}
       <datalist id={targetsId}>{state.types.map((type) => <option key={type.name} value={type.name} />)}</datalist>
       <ul className="obj-props" id={listId}>
@@ -189,7 +201,7 @@ function TypeFormView({ editing, state, saving, problem, renameCount, onChange, 
  * one. Saving writes `.frostflake/types.json` through the core with the
  * revision read with the list; the core's answer is shown in words.
  */
-export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHost; state: ObjectTypesState; canWrite: boolean }) {
+export function ObjectsSettingsSection({ host, state, canWrite, onOpenTemplate }: { host: NoteHost; state: ObjectTypesState; canWrite: boolean; onOpenTemplate?: (path: string) => void }) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<{ text: string; conflict: boolean } | null>(null);
@@ -246,12 +258,12 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing?.original?.name, paths]);
 
-  async function write(source: string, message: string) {
+  async function run(message: string, action: () => Promise<void>) {
     setSaving(true);
     setProblem(null);
     setSaved("");
     try {
-      await host.saveObjectTypes!(source, state.file?.revision ?? null);
+      await action();
       await state.reload();
       setSaved(message);
       setEditing(null);
@@ -262,42 +274,12 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
     }
   }
 
-  /** Writes Templates/<Type>.md with the form's fields as frontmatter. */
-  async function generateTemplate() {
-    if (!editing || !host.templateFromFields || !host.createNote) return;
-    const form = editing.form;
-    const name = form.name.trim();
-    if (!name) { setProblem({ text: "Name the type first.", conflict: false }); return; }
-    try {
-      const text = await host.templateFromFields(name,
-        form.properties.map((property) => [property.key, property.kind] as [string, string]));
-      const receipt = await host.createNote({ title: name, folder: "Templates", body: "" });
-      const note = await host.readNote(receipt.path);
-      const length = new TextEncoder().encode(note.source).length;
-      await host.editNote({ path: receipt.path, revision: note.revision,
-        patches: [{ startByte: 0, endByte: length, replacement: text }] });
-      setEditing({ ...editing, form: { ...form, template: receipt.path } });
-    } catch (error) {
-      setProblem({ text: objectErrorMessage(error), conflict: false });
-    }
-  }
-
-  /** Rewrites the `type:` line of each listed note through the property planner. */
-  async function rewriteTypeNotes(paths: string[], from: string, to: string): Promise<{ done: number; skipped: string[] }> {
-    let done = 0;
-    const skipped: string[] = [];
-    for (const path of paths) {
-      try {
-        const note = await host.readNote(path);
-        const patch = await host.planPropertyEdit(note.source, { set: { type: to } });
-        if (!patch) continue;
-        await host.editNote({ path, revision: note.revision, patches: [patch] });
-        done += 1;
-      } catch (error) {
-        skipped.push(`${path}: ${objectErrorMessage(error)}`);
-      }
-    }
-    return { done, skipped };
+  /** Opens the generated template file for hand editing. */
+  async function customizeTemplate() {
+    if (!editing) return;
+    const path = editing.original?.template;
+    if (!path || !onOpenTemplate) return;
+    onOpenTemplate(path);
   }
 
   async function save() {
@@ -306,76 +288,61 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
     if (early) { setProblem({ text: early, conflict: false }); return; }
     const next = typeFromForm(editing.form, editing.original ?? undefined);
     const original = editing.original;
-    if (original && next.name !== original.name) {
-      // A rename: link targets follow in the same write, the notes' `type:`
-      // lines follow one revision-checked edit each, and the new base is
-      // ensured without touching a hand-edited file.
-      setSaving(true);
-      setProblem(null);
-      setSaved("");
-      const affected = await countNotes(original).catch(() => [] as string[]);
-      const followed = renameFollowTypes(state.types, original.name, next.name);
-      const types = withType(followed, original.name, next);
-      const source = serializeTypes(types);
-      try {
-        await host.saveObjectTypes!(source, state.file?.revision ?? null);
-      } catch (error) {
-        setSaving(false);
-        setProblem({ text: objectErrorMessage(error), conflict: isTypesConflict(error) });
-        return;
-      }
-      const rewritten = await rewriteTypeNotes(affected, original.name, next.name);
-      let baseNote = "";
-      if (host.ensureObjectBase) {
-        try {
-          const base = await host.ensureObjectBase(next.name);
-          if (base.status === "base_modified") {
-            baseNote = ` ${t("objects.renameBaseKept", "A hand-edited base at the new name was left as it is.")}`;
-          } else if (base.status === "failed") {
-            baseNote = ` ${t("objects.renameBaseFailed", "Its new list could not be created: {message}", { message: base.message ?? "unknown error" })}`;
-          }
-        } catch { /* the rename itself already landed; the base arrives with the first object */ }
-      }
-      await state.reload();
-      setSaving(false);
-      setEditing(null);
-      setSaved([
+    if (original && next.name !== original.name && host.renameObjectType) {
+      const revision = await templateRevision(original);
+      void run(
         t("objects.renamed", "Renamed {from} to {to}.", { from: original.name, to: next.name }),
-        rewritten.done > 0 ? ` ${t("objects.renamedNotes", "{count} notes now say type: {to}.", { count: rewritten.done, to: next.name })}` : "",
-        rewritten.skipped.length > 0 ? ` ${t("objects.renamedSkipped", "Skipped: {skipped}", { skipped: rewritten.skipped.join("; ") })}` : "",
-        baseNote,
-      ].join(""));
+        async () => {
+          const receipt: any = await host.renameObjectType!({
+            type: original.name, new_name: next.name, expected_revision: revision,
+          });
+          if (receipt?.notes_skipped?.length) {
+            setSaved(t("objects.renamedSkipped", "Some notes were skipped: {skipped}", { skipped: receipt.notes_skipped.join("; ") }));
+          }
+        },
+      );
       return;
     }
-    const types = withType(state.types, editing.original?.name ?? null, next);
-    void write(serializeTypes(types), `Saved ${next.name}.`);
+    if (original && host.updateObjectType) {
+      const revision = await templateRevision(original);
+      void run(`Saved ${next.name}.`, async () => {
+        await host.updateObjectType!({
+          type: original.name, name: next.name, plural: next.plural, icon: next.icon,
+          properties: next.properties, ...(editing.form.body ? { body: editing.form.body } : {}),
+          expected_revision: revision,
+        });
+      });
+      return;
+    }
+    if (host.createObjectType) {
+      void run(`Saved ${next.name}.`, async () => {
+        await host.createObjectType!({
+          name: next.name, plural: next.plural, icon: next.icon, folder: next.folder,
+          properties: next.properties,
+          ...(editing.form.body ? { body: editing.form.body } : {}),
+        });
+      });
+    }
   }
 
-  /** Turns a detected candidate into a declared type: appends the type to
-   * types.json (one revision-checked write) and generates its template note
-   * when the candidate has none. Existing notes are never rewritten. */
+  async function templateRevision(type: ObjectType): Promise<string> {
+    if (type.template_revision) return type.template_revision;
+    if (host.objectTemplateFile) {
+      const file = await host.objectTemplateFile(type.template);
+      return file.revision;
+    }
+    return "";
+  }
+
   async function adopt(candidate: import("./host").DetectedObjectCandidate) {
+    if (!host.adoptObjectCandidate) return;
     setAdopting(true);
     setProblem(null);
     setSaved("");
     try {
-      const form = candidateTypeForm(candidate);
-      let template = form.template;
-      if (!candidate.template && host.templateFromFields && host.createNote && host.readNote && host.editNote) {
-        const text = await host.templateFromFields(form.name,
-          form.properties.map((property) => [property.key, property.kind] as [string, string]));
-        const receipt = await host.createNote({ title: form.name, folder: "Templates", body: "" });
-        const note = await host.readNote(receipt.path);
-        const length = new TextEncoder().encode(note.source).length;
-        await host.editNote({ path: receipt.path, revision: note.revision,
-          patches: [{ startByte: 0, endByte: length, replacement: text }] });
-        template = receipt.path;
-      }
-      const next = typeFromForm({ ...form, template });
-      const types = [...state.types, next];
-      await host.saveObjectTypes!(serializeTypes(types), state.file?.revision ?? null);
+      await host.adoptObjectCandidate({ name: candidate.name, folder: candidate.folder });
       await state.reload();
-      setSaved(t("objects.adopted", "Added {name}. Existing notes were not changed.", { name: next.name }));
+      setSaved(t("objects.adopted", "Added {name}. Existing notes were not changed.", { name: candidate.name }));
     } catch (error) {
       setProblem({ text: objectErrorMessage(error), conflict: isTypesConflict(error) });
     } finally {
@@ -384,9 +351,14 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
   }
 
   function remove() {
-    if (!editing?.original) return;
-    const name = editing.original.name;
-    void write(serializeTypes(withoutType(state.types, name)), `Removed ${name}.`);
+    if (!editing?.original || !host.removeObjectType) return;
+    const original = editing.original;
+    void (async () => {
+      const revision = await templateRevision(original);
+      await run(`Removed ${original.name}.`, async () => {
+        await host.removeObjectType!({ type: original.name, expected_revision: revision });
+      });
+    })();
   }
 
   if (state.error) {
@@ -394,7 +366,7 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
       <>
         <p className="obj-problem" role="alert">{state.error}</p>
         <p className="instruction">
-          .frostflake/types.json could not be read, so Frostflake does not change it. Fix the file by hand, then reload.
+          A type definition could not be read, so Frostflake does not change it. Fix the template file by hand, then reload.
         </p>
         <div className="set-actions"><button type="button" className="secondary" onClick={() => void state.reload()}>Reload</button></div>
       </>
@@ -404,8 +376,8 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
   return (
     <>
       <p className="instruction obj-intro">
-        An object is a note created from a template, with frontmatter. Each type names a folder, a template note, and
-        properties, and has a base that lists its objects. The types are kept in .frostflake/types.json in the vault.
+        An object is a note created from a template, with frontmatter. Each type is defined in its template file:
+        name, plural folder, and properties, with a list beside its objects.
       </p>
       {!edit && <p className="instruction" role="status">{canWrite ? "This host cannot change object types." : "This vault is open read-only."}</p>}
       {state.loaded && state.types.length === 0 && !editing && (
@@ -441,7 +413,7 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
           onChange={(form) => setEditing({ ...editing, form })} onSave={save} onRemove={remove}
           onCancel={() => { setEditing(null); setProblem(null); }}
           onReload={() => { void state.reload().then(() => { setProblem(null); setEditing(null); }); }}
-          onGenerateTemplate={host.templateFromFields && host.createNote && edit ? generateTemplate : undefined} />
+          onGenerateTemplate={edit && onOpenTemplate ? customizeTemplate : undefined} />
       )}
       {edit && !editing && (
         <div className="set-actions">

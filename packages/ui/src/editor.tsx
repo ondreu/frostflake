@@ -977,7 +977,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }] : []),
         ...(objects.available ? [{
           id: "objects", name: "Objects", icon: "objects" as const,
-          render: () => <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} />,
+          render: () => <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} onOpenTemplate={(path) => { void openPath(path); }} />,
         }] : []),
         ...(settings?.(context) ?? []),
       ]}
