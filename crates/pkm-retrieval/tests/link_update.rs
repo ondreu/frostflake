@@ -126,7 +126,7 @@ fn a_moved_note_keeps_its_relative_wiki_embeds() {
     // another folder must rewrite that embed to the new relative path, or
     // the embed silently stops resolving. Markdown-form targets were
     // already repaired; wiki embeds were skipped.
-    let source = "# N\n\n![[img.png]] and [doc](doc.pdf) and [[img.png|200]]\n";
+    let source = "# N\n\n![[img.png]] and [doc](doc.pdf) and ![[img.png|200]]\n";
     let exists = |path: &str| matches!(path, "Research/img.png" | "Research/doc.pdf");
     let edits = plan_attachment_updates(source, "Research/N.md", "Projects/N.md", &exists);
     let applied: String = {
@@ -139,7 +139,7 @@ fn a_moved_note_keeps_its_relative_wiki_embeds() {
     };
     assert_eq!(
         applied,
-        "# N\n\n![[../Research/img.png]] and [doc](../Research/doc.pdf) and [[../Research/img.png|200]]\n"
+        "# N\n\n![[../Research/img.png]] and [doc](../Research/doc.pdf) and ![[../Research/img.png|200]]\n"
     );
     // A bare-name embed that resolves beside the note is repaired the same
     // way; a vault-absolute embed and a note link are left untouched.
