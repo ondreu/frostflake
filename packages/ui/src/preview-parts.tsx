@@ -399,7 +399,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   if (found === "other") {
     return <>!<button type="button" className="wikilink" title={target} onClick={() => follow(target)}>{label}</button></>;
   }
-  if (!("mime" in found)) return <span className="att-missing">{target}</span>;
+  if (!("mime" in found) || found.mime === undefined) return <span className="att-missing">{target}</span>;
   return <AttachmentImage host={host} path={found.path} mime={found.mime} alt={label} width={width} height={height}
     className="att-embed" onActivate={() => open(found.path)} />;
 }

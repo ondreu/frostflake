@@ -125,7 +125,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since",
-            "suggest_links", "weekly_review", "complete_task", "restore_kit"}, tools
+            "suggest_links", "weekly_review", "complete_task", "restore_kit", "read_attachment"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
@@ -331,6 +331,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert pinned["pinned"] == [], pinned
         offered = {tool["name"] for tool in (await client.result("tools/list", {}))["tools"]}
         assert "pin_note" not in offered and "unpin_note" not in offered, offered
+        assert "import_attachment" not in offered and "read_attachment" in offered, offered
         assert not (root / ".frostflake" / "pinned.json").exists()
     assert note.read_bytes() == source.encode()
 
@@ -352,8 +353,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         # read_attachment is offered whenever read_note is; import only to a
         # writable client, then only under a free name, byte-exact.
         expected.add("read_attachment")
-        if batches:
-            expected.add("import_attachment")
+        expected.add("import_attachment")
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
                              "prune_recovery"})

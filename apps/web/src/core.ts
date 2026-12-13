@@ -77,6 +77,8 @@ type Exports = {
   pkm_config_path(ptr: number, len: number): number;
   pkm_detect_conventions(ptr: number, len: number): number;
   pkm_seed_plan(ptr: number, len: number): number;
+  pkm_plan_attachment(ptr: number, len: number): number;
+  pkm_plan_folder_import(ptr: number, len: number): number;
 };
 
 export type EditResult =

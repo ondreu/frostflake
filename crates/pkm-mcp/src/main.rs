@@ -2017,6 +2017,7 @@ impl Server {
         }
         if !allow_write {
             tool_router.remove_route("resolve_pending_conflict");
+            tool_router.remove_route("import_attachment");
             tool_router.remove_route("edit_note");
             tool_router.remove_route("add_comment");
             tool_router.remove_route("edit_comment");
