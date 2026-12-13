@@ -191,7 +191,7 @@ try {
   // nothing is written there.
   window = await launch(join(workspace));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
-  await window.click(await window.button("Settings"));
+  await window.click(await window.css(".side-foot button[aria-label='Settings']"));
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome-vaults')?.textContent.includes('Field notes')");

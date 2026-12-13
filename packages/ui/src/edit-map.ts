@@ -1219,7 +1219,12 @@ export function appendEdit(
       }
     }
   }
-  if (target) return { step: stepAt(bytes, target.hash, at, at, text) };
+  // Text that starts a new Markdown block is appended as raw bytes: a unit
+  // edit would re-render it as the host unit (a list item would get its
+  // marker twice). Plain prose still uses the unit step, which keeps the
+  // write in the transaction's revision checks.
+  const blockLike = /^(?:[-+*]\s|\d+[.)]\s|```|~~~|\$\$|>\s)/.test(typed);
+  if (target && !blockLike) return { step: stepAt(bytes, target.hash, at, at, text) };
   return { patch: { startByte: at, endByte: at, replacement: text.replace(/\n/g, firstLineEnding(bytes)) } };
 }
 
