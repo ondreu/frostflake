@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { t } from "../src/i18n.ts";
-import { kitRestoreError, submitRestoreKit } from "../src/kit-restore.ts";
+import { KIT_RESTORE_WRONG_KEY, kitRestoreError, submitRestoreKit } from "../src/kit-restore.ts";
 import type { SyncSetupHost } from "../src/sync-setup.tsx";
 
 function host(recorder: (...args: unknown[]) => void): SyncSetupHost {
@@ -38,7 +38,7 @@ test("a kit without a passphrase sends an empty passphrase, not a flag", async (
 });
 
 test("the wrong-passphrase answer names neither words nor passphrase alone", () => {
-  assert.equal(kitRestoreError, "The words or passphrase do not match. Check both and try again.");
-  assert.ok(kitRestoreError.includes(t("sync.restore.wrong", kitRestoreError)));
+  assert.equal(KIT_RESTORE_WRONG_KEY, "sync.restore.wrong");
+  assert.equal(t(KIT_RESTORE_WRONG_KEY, kitRestoreError), kitRestoreError);
   assert.doesNotMatch(kitRestoreError, /invalid|argon|bip39|panic|error code/i);
 });

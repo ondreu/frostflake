@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "./host";
-import { kitRestoreError, submitRestoreKit } from "./kit-restore";
+import { KIT_RESTORE_WRONG_KEY, kitRestoreError, submitRestoreKit, type KitRestore } from "./kit-restore";
 import { t } from "./i18n";
 
 // Settings → Sync when sync is off: set up sync between the user's own
@@ -18,9 +18,6 @@ export type SetupState = {
   /** Why the vault's sync did not start, if it did not. */
   problem: string | null;
 };
-
-/** An existing kit typed back in: words plus an optional passphrase. */
-export type KitRestore = { words: string; passphrase?: string };
 
 /** The recovery kit for a new group; `challenge` holds positions from 1. */
 export type KitView = { words: string[]; challenge: number[] };
@@ -225,7 +222,7 @@ function RestoreKit({ host, suggested, onDone, onBack }: {
     setMessage("");
     // The words and passphrase go to the host only, never to a log, status
     // or a page URL. Any kit refusal gets the same plain answer.
-    void submitRestoreKit(host, { name, address, code, words, passphrase }).then(onDone, () => setMessage(kitRestoreError))
+    void submitRestoreKit(host, { name, address, code, words, passphrase }).then(onDone, () => setMessage(t(KIT_RESTORE_WRONG_KEY, kitRestoreError)))
       .finally(() => setWorking(false));
   };
 
