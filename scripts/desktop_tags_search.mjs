@@ -151,6 +151,10 @@ try {
   await window.click(await window.css(".deep-open"));
   await window.click(await window.button("Semantic"));
   await window.until("return document.body.innerText.includes('No local model here. Showing keyword results instead.')");
+  // Explorer mode persists by design. Leave Files selected so later harnesses
+  // sharing this webview profile start from the default explorer view.
+  await window.run("[...document.querySelectorAll('.explorer-head .seg button')].find(b => b.textContent === 'Files').click()");
+  await window.until("return !!document.querySelector('nav[aria-label=\"Files\"]')");
   console.log("desktop tags/search scenarios passed");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
