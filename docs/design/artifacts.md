@@ -1,9 +1,8 @@
 # Agent-built artifacts
 
-Status: design only (December 2026). No code yet. User decisions of
-December 12 are folded in: caps, trust, network, framework, state and
-remote-agent defaults are decided; maps are not planned (appendix); the
-home page shape is decided and its details are open (see the end).
+Frostflake implemented the HTML artifact runtime in December 2026. [Runtime
+implementation](#runtime-implementation) describes the supported guest APIs.
+[Home page](#home-page) describes Hearth.
 
 This document describes how AI agents — MCP clients, the in-app chat, and remote agents such as
 Hermes — build *artifacts* in Frostflake: self-contained pieces of content

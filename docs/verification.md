@@ -63,14 +63,20 @@ commit. Use synthetic vaults only.
 
 ## Artifact runtime integration (December 12, 2026)
 
+The runtime landed through the [combined six-job gate](https://github.com/ondreu/frostflake/actions/runs/49014761541)
+on `0c27331145a8e3d148fa35228a90b463cc653599`. The [standalone integration gate](https://github.com/ondreu/frostflake/actions/runs/49012093041)
+also passed check, web, desktop, docker, windows and supply-chain on `b37dcc9eb03c6cac11ae6eb6eb597d583b83254c`.
+
 | Check | Result |
 | --- | --- |
-| `cargo test --locked -p pkm-core` | Synthetic guards cover byte-preserving state patches, stale revisions, BOM and CRLF, and two-device append union in standalone HTML and inline fences. |
-| `cargo clippy --locked -p pkm-core -p pkm-mcp --all-targets -- -D warnings` | Core and MCP types and lints checked locally, including the MCP test cases. |
-| Web WASM and TypeScript | The web WASM build and desktop/web TypeScript checks passed locally. |
-| `node --experimental-strip-types --test packages/ui/tests/artifact-*.test.ts` | 13 focused tests passed for grants, bridge bounds, undo, network authorization, profile integrity and the UTF-8 size limit. |
-| `node scripts/web_embeds.mjs` | Production Chromium build passed the synthetic artifact probe. It verified Run gating, a state append, absence of browser and Tauri globals, blocked remote markup, offline Preact+htm and termination of a runaway script. |
-| Native and device evidence | The desktop gate includes a WebKitGTK artifact probe. Physical Android, WebView2 artifact interaction, and the complete theme and density matrix require separate verification. |
+| `cargo test --locked -p pkm-core` | Exit 0. Synthetic guards cover byte-preserving state patches, stale revisions, BOM and CRLF, and two-device append union in standalone HTML and inline fences. |
+| `cargo clippy --locked -p pkm-core -p pkm-mcp --all-targets -- -D warnings` | Exit 0. Core and MCP types and lints checked locally, including the MCP test cases. |
+| Web WASM and TypeScript | `npm --prefix apps/web run build` and `apps/desktop/node_modules/.bin/tsc -p apps/desktop` exited 0. The WASM ABI probe also exited 0. |
+| `node --experimental-strip-types --test packages/ui/tests/artifact-*.test.ts` | Exit 0. 13 focused tests passed for grants, bridge bounds, undo, network authorization, profile integrity and the UTF-8 size limit. |
+| `node scripts/web_embeds.mjs` | Exit 0. Production Chromium build passed the synthetic artifact probe. It verified Run gating, a state append, absence of browser and Tauri globals, blocked remote markup, offline Preact+htm and termination of a runaway script. |
+| Native and device evidence | The Linux WebKitGTK window check passed click-to-run and isolation of the artifact guest. Chromium interaction passed at 1440, 1280, 412 and 360 pixels across both themes and densities. The Android cross-compile passed in the standalone integration gate. Physical Android and WebView2 artifact interaction remain unverified. |
+| Extra Chromium probes | An intercepted HTTPS endpoint verified no automatic network request and distinct grants for two identical standalone artifacts. The read-only probe kept session state in memory and observed byte-identical vault data. The file write CAS probe preserved an external edit. A two-tab probe kept both a concurrent editor draft and an artifact state append in the same note. |
+| Mesh compatibility | `cargo test --locked -p pkm-mesh --test key_vectors2` exited 0 with all four vectors passing. The standalone artifact integration used merge algorithm 10. Later mesh changes advanced the protocol version. |
 
 ## Artifact state core (December 12, 2026)
 
@@ -80,9 +86,7 @@ commit. Use synthetic vaults only.
 | `cargo test --locked -p pkm-core` | Exit 0. |
 | `cargo clippy --locked -p pkm-core --all-targets -- -D warnings` | Exit 0. |
 | `scripts/run_heavy.sh -- scripts/check.sh` | Exit 75 before checks started. The cloud workspace could not meet the full build's disk-space floor. |
-| Runtime integration | Vault writes, sync union and pending conflicts, sandbox isolation and physical-phone checks are pending. |
-
-The branch requires the six-job GitHub gate on its exact commit before merging.
+| Runtime integration | See the artifact runtime integration gate above for host, merge and sandbox checks. Physical-phone checks are pending. |
 
 ## Regression checks on every push
 
