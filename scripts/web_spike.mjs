@@ -507,6 +507,7 @@ async function pendingStructureLoss(page) {
       else await page.keyboard.type(part);
       await page.waitForTimeout(120);
     }
+    console.log("PENDING", c.name, JSON.stringify(await page.locator(".preview .ProseMirror").innerText()));
     await page.keyboard.press("Escape");
     await waitForBytes(page, PENDING_LOSS, encode(c.expected));
     const shown = await page.locator(".preview").textContent();
