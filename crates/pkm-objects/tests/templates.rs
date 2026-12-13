@@ -62,10 +62,19 @@ fn default_template_frontmatter_keys_equal_the_declared_properties() {
             .map(|property| property.key.clone())
             .collect();
         let mut keys: Vec<String> = Vec::new();
+        let mut in_definition = false;
         for line in template.lines().skip(2) {
             if line == "---" {
                 break;
             }
+            if line == "frostflake:" {
+                in_definition = true;
+                continue;
+            }
+            if in_definition && line.starts_with(' ') {
+                continue;
+            }
+            in_definition = false;
             if let Some((key, _)) = line.split_once(':') {
                 keys.push(key.trim().to_owned());
             }
@@ -122,4 +131,73 @@ fn template_from_fields_renders_through_plan_object() {
     .unwrap();
     assert!(planned.source.contains("status:"), "{}", planned.source);
     assert!(planned.source.contains("done:"), "{}", planned.source);
+}
+
+// ------------------------------------------------------- in-step updates
+
+use pkm_objects::{ObjectType, sync_template};
+
+fn book_type(properties: Vec<pkm_objects::Property>) -> ObjectType {
+    let set = TypeSet::parse(
+        r#"{"version": 1, "types": [{
+            "name": "Book", "folder": "Books", "template": "Templates/Book.md"
+        }]}"#,
+    )
+    .unwrap();
+    let mut kind = set.get("Book").unwrap().clone();
+    kind.properties = properties;
+    kind
+}
+
+fn prop(key: &str, kind: PropertyKind) -> pkm_objects::Property {
+    pkm_objects::Property { key: key.to_owned(), kind, target: None, default: None }
+}
+
+#[test]
+fn syncing_a_generated_template_is_exact() {
+    let before = book_type(vec![prop("author", PropertyKind::Text), prop("rating", PropertyKind::Number)]);
+    let generated = template_from_fields("Book", &[
+        ("author".into(), PropertyKind::Text),
+        ("rating".into(), PropertyKind::Number),
+    ]);
+    let after = book_type(vec![prop("author", PropertyKind::Text), prop("pages", PropertyKind::Number)]);
+    let synced = sync_template(&generated, &before, &after);
+    assert_eq!(synced, "---\ntype: Book\nauthor:\npages:\n---\n# {{title}}\n");
+}
+
+#[test]
+fn syncing_a_hand_edited_template_only_adds_and_renames() {
+    let before = book_type(vec![prop("author", PropertyKind::Text), prop("rating", PropertyKind::Number)]);
+    let hand = "---\ntype: Book\n# my note\nauthor:  \"\"\nrating: 5\ncustom: keep me\n---\n# {{title}}\n\n## Summary\n\nMy own words.\n";
+    let mut after = before.clone();
+    after.properties = vec![
+        prop("writer", PropertyKind::Text),
+        prop("rating", PropertyKind::Number),
+        prop("pages", PropertyKind::Number),
+    ];
+    let synced = sync_template(hand, &before, &after);
+    assert!(synced.contains("writer:  \"\"\n"), "{synced}");
+    assert!(synced.contains("rating: 5\n"), "{synced}");
+    assert!(synced.contains("custom: keep me\n"), "{synced}");
+    assert!(synced.contains("## Summary\n\nMy own words.\n"), "{synced}");
+    assert!(synced.contains("# my note\n"), "{synced}");
+    assert!(synced.contains("pages:\n"), "{synced}");
+    assert!(!synced.contains("\nauthor:"), "{synced}");
+}
+
+#[test]
+fn a_generated_template_with_presets_carries_their_values() {
+    let mut kind = book_type(vec![]);
+    kind.properties = vec![
+        pkm_objects::Property { key: "status".into(), kind: PropertyKind::Text, target: None,
+            default: Some(serde_json::json!("to-read")) },
+        prop("rating", PropertyKind::Number),
+        pkm_objects::Property { key: "read".into(), kind: PropertyKind::Checkbox, target: None,
+            default: Some(serde_json::json!(false)) },
+    ];
+    let text = pkm_objects::generated_template(&kind);
+    assert!(text.starts_with("---\ntype: Book\nstatus: to-read\n"), "{text}");
+    assert!(text.contains("rating:\n"), "{text}");
+    assert!(text.contains("read: false\n"), "{text}");
+    assert!(text.ends_with("# {{title}}\n"), "{text}");
 }

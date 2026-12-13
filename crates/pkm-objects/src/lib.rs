@@ -32,6 +32,10 @@ pub struct ObjectType {
     pub name: String,
     #[serde(default = "default_icon")]
     pub icon: String,
+    /// The folder name a person says ("Books"); derived from `name` at parse
+    /// time when unset. The type's `folder` is the plural unless declared.
+    #[serde(default, skip_serializing_if = "is_default_plural")]
+    pub plural: String,
     #[serde(default)]
     pub folder: String,
     #[serde(default = "default_file_name")]
@@ -44,6 +48,9 @@ pub struct ObjectType {
     pub properties: Vec<Property>,
     #[serde(default)]
     pub view: BaseView,
+    /// The template body a definition was read from; never serialized.
+    #[serde(default, skip)]
+    pub template_body: Option<String>,
 }
 
 /// One declared property.
@@ -55,8 +62,40 @@ pub struct Property {
     /// The declared type a `link` property points at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, alias = "preset", skip_serializing_if = "Option::is_none")]
     pub default: Option<Json>,
+}
+
+fn is_default_plural(plural: &str) -> bool {
+    plural.is_empty()
+}
+
+/// The plural a type name gets when a person does not say one:
+/// `Person` → `People`, `Book` → `Books`, `Folder` → `Folders`.
+pub fn plural_of(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with("people") {
+        return name.to_owned();
+    }
+    if lower == "person" {
+        return "People".to_owned();
+    }
+    if lower.ends_with("y")
+        && !lower.ends_with("ay")
+        && !lower.ends_with("ey")
+        && !lower.ends_with("iy")
+        && !lower.ends_with("oy")
+        && !lower.ends_with("uy")
+    {
+        let mut plural = name.to_owned();
+        plural.pop();
+        plural.push_str("ies");
+        return plural;
+    }
+    if lower.ends_with(['s', 'x', 'z']) || lower.ends_with("ch") || lower.ends_with("sh") {
+        return format!("{name}es");
+    }
+    format!("{name}s")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -403,7 +442,20 @@ impl TypeSet {
             if !valid_icon(&kind.icon) {
                 return Err(invalid(&kind.name, "icon", "not a usable icon token"));
             }
-            if !kind.folder.is_empty() && !valid_path(&kind.folder) {
+            if kind.plural.is_empty() {
+                kind.plural = plural_of(&kind.name);
+            }
+            if !valid_path(&kind.plural) {
+                return Err(invalid(
+                    &kind.name,
+                    "plural",
+                    format!("{:?} is not a usable plural name", kind.plural),
+                ));
+            }
+            if kind.folder.is_empty() {
+                kind.folder = kind.plural.clone();
+            }
+            if !valid_path(&kind.folder) {
                 return Err(invalid(
                     &kind.name,
                     "folder",
@@ -421,7 +473,11 @@ impl TypeSet {
                 ));
             }
             if kind.base.is_empty() {
-                kind.base = format!("{}.base", kind.name);
+                kind.base = if kind.folder.contains("{{") {
+                    format!("{}.base", kind.name)
+                } else {
+                    format!("{}/{}.base", kind.folder.trim_end_matches('/'), kind.name)
+                };
             } else if !valid_path(&kind.base) || !extension_is(&kind.base, "base") {
                 return Err(invalid(
                     &kind.name,
@@ -655,14 +711,24 @@ fn assemble(
     };
     let mut keys = frontmatter_keys(frontmatter)?;
     let mut kept = String::new();
+    let mut in_definition = false;
     for (start, end) in line_spans(frontmatter) {
         let line = &frontmatter[start..end];
         let content = line.trim_end_matches(['\r', '\n']);
+        if is_key_line(content, "frostflake") {
+            in_definition = true;
+            continue;
+        }
+        if in_definition && (content.starts_with(' ') || content.starts_with('\t')) {
+            continue;
+        }
+        in_definition = false;
         if is_key_line(content, "type") {
             continue;
         }
         kept.push_str(line);
     }
+    keys.remove("frostflake");
     if !kept.is_empty() && !kept.ends_with('\n') {
         kept.push_str(eol);
     }
@@ -1060,6 +1126,7 @@ pub fn default_types() -> TypeSet {
         ObjectType {
             name: "Note".into(),
             icon: "file".into(),
+            plural: "Notes".into(),
             folder: "Notes".into(),
             file_name: default_file_name(),
             template: "Templates/Note.md".into(),
@@ -1074,10 +1141,12 @@ pub fn default_types() -> TypeSet {
                 },
             ],
             view: BaseView::default(),
+        template_body: None,
         },
         ObjectType {
             name: "Person".into(),
             icon: "user".into(),
+            plural: "People".into(),
             folder: "People".into(),
             file_name: default_file_name(),
             template: "Templates/Person.md".into(),
@@ -1099,10 +1168,12 @@ pub fn default_types() -> TypeSet {
                 checkbox("active", true),
             ],
             view: BaseView::default(),
+        template_body: None,
         },
         ObjectType {
             name: "Project".into(),
             icon: "folder".into(),
+            plural: "Projects".into(),
             folder: "Projects".into(),
             file_name: default_file_name(),
             template: "Templates/Project.md".into(),
@@ -1119,10 +1190,12 @@ pub fn default_types() -> TypeSet {
                 link("lead", "Person"),
             ],
             view: BaseView::default(),
+        template_body: None,
         },
         ObjectType {
             name: "Meeting".into(),
             icon: "calendar".into(),
+            plural: "Meetings".into(),
             folder: "Meetings".into(),
             file_name: "{{date}} {{title}}".into(),
             template: "Templates/Meeting.md".into(),
@@ -1143,10 +1216,12 @@ pub fn default_types() -> TypeSet {
                 text("location", ""),
             ],
             view: BaseView::default(),
+        template_body: None,
         },
         ObjectType {
             name: "Book".into(),
             icon: "book".into(),
+            plural: "Books".into(),
             folder: "Books".into(),
             file_name: default_file_name(),
             template: "Templates/Book.md".into(),
@@ -1168,10 +1243,12 @@ pub fn default_types() -> TypeSet {
                 },
             ],
             view: BaseView::default(),
+        template_body: None,
         },
         ObjectType {
             name: "Idea".into(),
             icon: "lightbulb".into(),
+            plural: "Ideas".into(),
             folder: "Ideas".into(),
             file_name: default_file_name(),
             template: "Templates/Idea.md".into(),
@@ -1186,14 +1263,16 @@ pub fn default_types() -> TypeSet {
                 },
             ],
             view: BaseView::default(),
+        template_body: None,
         },
         ObjectType {
             name: "Task".into(),
             icon: "check".into(),
+            plural: "Tasks".into(),
             folder: "Tasks".into(),
             file_name: default_file_name(),
             template: "Templates/Task.md".into(),
-            base: "Task.base".into(),
+            base: "Tasks/Task.base".into(),
             properties: vec![
                 text("status", "Todo"),
                 Property {
@@ -1207,6 +1286,7 @@ pub fn default_types() -> TypeSet {
                 link("project", "Project"),
             ],
             view: BaseView::default(),
+        template_body: None,
         },
     ];
     let _ = property;
@@ -1216,18 +1296,17 @@ pub fn default_types() -> TypeSet {
     }
 }
 
-/// `.frostflake/types.json` for a new vault: the default types, serialized
-/// deterministically (two-space indent, keys in declaration order) so every
-/// host writes the same bytes.
+/// The template text a new vault ships for `type_name` (`Templates/<name>.md`),
+/// or `None` when the name is not one of the default types. The frontmatter
+/// declares exactly the type's properties, in order, after `type:`.
+/// `.frostflake/types.json` for the default types (tests and the profile
+/// generator; vaults no longer store types there).
 pub fn default_types_json() -> String {
     let mut json = serde_json::to_string_pretty(&default_types()).expect("types serialize");
     json.push('\n');
     json
 }
 
-/// The template text a new vault ships for `type_name` (`Templates/<name>.md`),
-/// or `None` when the name is not one of the default types. The frontmatter
-/// declares exactly the type's properties, in order, after `type:`.
 pub fn default_template(type_name: &str) -> Option<&'static str> {
     Some(match type_name {
         "Note" => NOTE_TEMPLATE,
@@ -1259,9 +1338,396 @@ pub fn template_from_fields(type_name: &str, properties: &[(String, PropertyKind
     out
 }
 
+/// The template text a definition generates: frontmatter with `type:`, the
+/// namespaced `frostflake:` definition block, one line per property (its
+/// preset value when declared, else the kind's empty value), and the body —
+/// the kind's stored template body, or `# {{title}}` for a plain generation.
+pub fn generated_template(kind: &ObjectType) -> String {
+    let body = kind
+        .template_body
+        .as_deref()
+        .map_or("# {{title}}\n", |body| body);
+    let mut out = String::from("---\n");
+    out.push_str("type: ");
+    out.push_str(&yaml_scalar(&kind.name));
+    out.push('\n');
+    out.push_str(&definition_yaml(kind));
+    for property in &kind.properties {
+        match &property.default {
+            Some(value) => out.push_str(&yaml_line(&property.key, value, "\n")),
+            None => out.push_str(&empty_line(&property.key, property.kind, "\n")),
+        }
+    }
+    out.push_str("---\n");
+    out.push_str(body);
+    if !body.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+fn definition_yaml(kind: &ObjectType) -> String {
+    let mut out = String::from("frostflake:\n");
+    out.push_str(&format!("  name: {}\n", yaml_scalar(&kind.name)));
+    out.push_str(&format!("  plural: {}\n", yaml_scalar(&kind.plural)));
+    out.push_str(&format!("  icon: {}\n", yaml_scalar(&kind.icon)));
+    if kind.folder != kind.plural {
+        out.push_str(&format!("  folder: {}\n", yaml_scalar(&kind.folder)));
+    }
+    if kind.base != derived_base(kind) {
+        out.push_str(&format!("  base: {}\n", yaml_scalar(&kind.base)));
+    }
+    if kind.file_name != "{{title}}" {
+        out.push_str(&format!("  file_name: {}\n", yaml_scalar(&kind.file_name)));
+    }
+    if kind.properties.is_empty() {
+        out.push_str("  properties: []\n");
+    } else {
+        out.push_str("  properties:\n");
+        for property in &kind.properties {
+            out.push_str(&format!("    - key: {}\n", yaml_key(&property.key)));
+            out.push_str(&format!("      kind: {}\n", property.kind.as_str()));
+            if let Some(target) = &property.target {
+                out.push_str(&format!("      target: {}\n", yaml_scalar(target)));
+            }
+            if let Some(default) = &property.default {
+                let text = json_text(default);
+                let rendered = match default {
+                    Json::Bool(_) => text,
+                    Json::Number(_) => text,
+                    _ => yaml_scalar(&text),
+                };
+                out.push_str(&format!("      preset: {rendered}\n"));
+            }
+        }
+    }
+    out
+}
+
+/// The base path a type gets when it declares none: beside its folder.
+pub fn derived_base(kind: &ObjectType) -> String {
+    if kind.folder.contains("{{") || kind.folder.is_empty() {
+        format!("{}.base", kind.name)
+    } else {
+        format!("{}/{}.base", kind.folder.trim_end_matches('/'), kind.name)
+    }
+}
+
+fn frontmatter_block<'a>(source: &'a str) -> Option<(usize, usize, &'a str)> {
+    let rest = source.strip_prefix('\u{feff}').map_or(source, |rest| rest);
+    let open = if rest.starts_with("---\r\n") {
+        5
+    } else if rest.starts_with("---\n") {
+        4
+    } else {
+        return None;
+    };
+    let close = closing_line(rest, open)?;
+    Some((
+        source.len() - rest.len(),
+        close.1 + (source.len() - rest.len()),
+        &rest[open..close.0],
+    ))
+}
+
+fn split_frontmatter(source: &str) -> Option<(String, String, String)> {
+    let (start, end, inner) = frontmatter_block(source)?;
+    Some((
+        source[..start].to_owned(),
+        source[end..].to_owned(),
+        inner.to_owned(),
+    ))
+}
+
+fn eol_of(frontmatter: &str) -> &'static str {
+    if frontmatter.contains("\r\n") { "\r\n" } else { "\n" }
+}
+
+fn definition_of(source: &str) -> Option<Definition> {
+    let (_, _, inner) = split_frontmatter(source)?;
+    let documents = yaml_rust2::YamlLoader::load_from_str(&inner).ok()?;
+    let root = documents.first()?.as_hash()?;
+    let block = root.get(&yaml_rust2::Yaml::String("frostflake".into()))?.as_hash()?;
+    let get = |key: &str| block.get(&yaml_rust2::Yaml::String(key.into()));
+    let text = |key: &str| get(key).and_then(|value| value.as_str()).map(str::to_owned);
+    let mut definition = Definition {
+        name: text("name").unwrap_or_default(),
+        plural: text("plural").unwrap_or_default(),
+        icon: text("icon"),
+        folder: text("folder"),
+        base: text("base"),
+        file_name: text("file_name"),
+        properties: Vec::new(),
+    };
+    if let Some(items) = get("properties").and_then(|value| value.as_array()) {
+        for item in items {
+            let Some(map) = item.as_hash() else { continue };
+            let field = |key: &str| map.get(&yaml_rust2::Yaml::String(key.into()));
+            let Some(key) = field("key").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            let kind = match field("kind").and_then(|value| value.as_str()) {
+                Some("number") => PropertyKind::Number,
+                Some("date") => PropertyKind::Date,
+                Some("checkbox") => PropertyKind::Checkbox,
+                Some("list") => PropertyKind::List,
+                Some("link") => PropertyKind::Link,
+                _ => PropertyKind::Text,
+            };
+            let node = |key: &str| field(key).cloned();
+            definition.properties.push(DefinitionProperty {
+                key: key.to_owned(),
+                kind,
+                target: field("target").and_then(|value| value.as_str()).map(str::to_owned),
+                preset: node("preset").or_else(|| node("default")),
+            });
+        }
+    }
+    Some(definition)
+}
+
+/// The definition inside a template's frontmatter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Definition {
+    pub name: String,
+    pub plural: String,
+    pub icon: Option<String>,
+    pub folder: Option<String>,
+    pub base: Option<String>,
+    pub file_name: Option<String>,
+    pub properties: Vec<DefinitionProperty>,
+}
+
+/// One property of a template definition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefinitionProperty {
+    pub key: String,
+    pub kind: PropertyKind,
+    pub target: Option<String>,
+    pub preset: Option<yaml_rust2::Yaml>,
+}
+
+impl Definition {
+    /// The definition as a type, completing derivations from the name and
+    /// the template path it was read from.
+    pub fn into_type(self, template_path: &str, all_types: &[String]) -> Result<ObjectType, String> {
+        let _ = all_types;
+        let plural = if self.plural.is_empty() { plural_of(&self.name) } else { self.plural };
+        let folder = self.folder.filter(|value| !value.is_empty()).unwrap_or_else(|| plural.clone());
+        let name = self.name.clone();
+        let mut kind = ObjectType {
+            name: name.clone(),
+            icon: self.icon.unwrap_or_else(|| "file".into()),
+            plural,
+            folder,
+            file_name: self.file_name.unwrap_or_else(|| "{{title}}".into()),
+            template: template_path.to_owned(),
+            base: String::new(),
+            properties: self
+                .properties
+                .iter()
+                .map(|property| Property {
+                    key: property.key.clone(),
+                    kind: property.kind,
+                    target: property.target.clone(),
+                    default: property.preset.as_ref().map(yaml_to_json),
+                })
+                .collect(),
+            view: BaseView::default(),
+            template_body: None,
+        };
+        kind.base = match self.base.filter(|value| !value.is_empty()) {
+            Some(base) => base,
+            None => derived_base(&kind),
+        };
+        Ok(kind)
+    }
+}
+
+fn yaml_to_json(value: &yaml_rust2::Yaml) -> Json {
+    match value {
+        yaml_rust2::Yaml::Real(text) => text
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map_or(Json::Null, Json::Number),
+        yaml_rust2::Yaml::Integer(number) => Json::from(*number),
+        yaml_rust2::Yaml::String(text) => Json::String(text.clone()),
+        yaml_rust2::Yaml::Boolean(flag) => Json::Bool(*flag),
+        yaml_rust2::Yaml::Array(items) => Json::Array(items.iter().map(yaml_to_json).collect()),
+        _ => Json::Null,
+    }
+}
+
+/// Whether `source` carries a `frostflake:` definition block.
+pub fn has_definition(source: &str) -> bool {
+    definition_of(source).is_some_and(|definition| !definition.name.is_empty())
+}
+
+/// Every template definition among `(path, source)` pairs, as types.
+pub fn definitions_from_templates(templates: &[(String, String)]) -> Vec<ObjectType> {
+    let mut out = Vec::new();
+    for (path, source) in templates {
+        if let Some(definition) = definition_of(source)
+            && let Ok(kind) = definition.into_type(path, &[])
+        {
+            out.push(kind);
+        }
+    }
+    out
+}
+
+/// Brings `current` in step with `next`: adds new property lines, renames
+/// followed keys (values stay), and — only when `current` is still exactly
+/// the text `before` generates — removes lines of deleted properties.
+/// Every other byte of a hand-edited template is preserved.
+pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> String {
+    let generated = generated_template(before);
+    if current == generated {
+        return generated_template(next);
+    }
+    let Some((head, body, inner)) = split_frontmatter(current) else {
+        return current.to_owned();
+    };
+    let eol = eol_of(&inner);
+    let renamed_to: std::collections::BTreeMap<&str, &str> = next
+        .properties
+        .iter()
+        .zip(before.properties.iter())
+        .filter_map(|(next_property, before_property)| {
+            if next_property.key != before_property.key
+                && next.properties.iter().filter(|property| property.key == before_property.key).count() == 0
+                && before.properties.iter().filter(|property| property.key == next_property.key).count() == 0
+            {
+                Some((before_property.key.as_str(), next_property.key.as_str()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let (bom, _) = (head.clone(), inner.clone());
+    let mut out = String::new();
+    out.push_str(&bom);
+    out.push_str("---");
+    out.push_str(eol);
+    let mut in_definition = false;
+    let mut kept_keys: BTreeSet<String> = BTreeSet::new();
+    for (start, end) in line_spans(&inner) {
+        let line = &inner[start..end];
+        let content = line.trim_end_matches(['\r', '\n']);
+        if is_key_line(content, "frostflake") {
+            in_definition = true;
+            continue;
+        }
+        if in_definition && (content.starts_with(' ') || content.starts_with('\t')) {
+            continue;
+        }
+        in_definition = false;
+        if let Some((key, rest)) = top_level_key(content) {
+            if key == "type" {
+                out.push_str("type: ");
+                out.push_str(&yaml_scalar(&next.name));
+                out.push_str(eol);
+                kept_keys.insert("type".into());
+                continue;
+            }
+            if let Some(new_key) = renamed_to.get(key.as_str()) {
+                let renamed = format!("{}{}", yaml_key(new_key), rest);
+                out.push_str(&renamed);
+                out.push_str(eol);
+                kept_keys.insert((*new_key).to_owned());
+                continue;
+            }
+            if next.properties.iter().any(|property| property.key == key) {
+                out.push_str(line);
+                kept_keys.insert(key);
+                continue;
+            }
+            // A deleted property's line stays in a hand-edited template.
+            out.push_str(line);
+            kept_keys.insert(key);
+            continue;
+        }
+        out.push_str(line);
+    }
+    if !kept_keys.contains("type") {
+        // `type:` first, as generated templates carry it.
+        let marker = "---".to_owned() + eol;
+        if let Some(at) = out.find(&marker) {
+            let at = at + marker.len();
+            out.insert_str(at, &format!("type: {}{eol}", yaml_scalar(&next.name)));
+        }
+    }
+    // The definition block follows the type line region: append it after the
+    // last property line we kept, which is where generated templates put the
+    // properties; simplest correct place is right before the closing fence
+    // when the block is missing.
+    let definition_block = definition_yaml(next);
+    let definition_lines: Vec<String> = definition_block.lines().map(|line| format!("{line}{eol}")).collect();
+    let has_block = inner.lines().any(|line| line.trim_end_matches('\r') == "frostflake:");
+    if !has_block {
+        // Insert before the closing fence.
+        let close = format!("---{eol}");
+        if let Some(at) = out.rfind(&close) {
+            let insert: String = definition_lines.concat();
+            out.insert_str(at, &insert);
+        }
+    } else {
+        // Replace the old block in place: it sat after the type line; the
+        // block we skipped began there, so reinsert after the type line block.
+        let type_line = format!("type: {}{eol}", yaml_scalar(&next.name));
+        if let Some(at) = out.find(&type_line) {
+            let insert: String = definition_lines.concat();
+            out.insert_str(at + type_line.len(), &insert);
+        }
+    }
+    for property in &next.properties {
+        if kept_keys.contains(&property.key) {
+            continue;
+        }
+        let line = match &property.default {
+            Some(value) => yaml_line(&property.key, value, eol),
+            None => empty_line(&property.key, property.kind, eol),
+        };
+        let close = format!("---{eol}");
+        if let Some(at) = out.rfind(&close) {
+            out.insert_str(at, &line);
+        } else {
+            out.push_str(&line);
+        }
+        kept_keys.insert(property.key.clone());
+    }
+    out.push_str("---");
+    out.push_str(eol);
+    out.push_str(&body);
+    out
+}
+
+fn top_level_key(content: &str) -> Option<(String, String)> {
+    if content.starts_with([' ', '\t', '#', '-']) {
+        return None;
+    }
+    let colon = content.find(':')?;
+    let key = content[..colon].trim().trim_matches(['"', '\'']).to_owned();
+    if key.is_empty() {
+        return None;
+    }
+    Some((key, content[colon..].to_owned()))
+}
+
 const NOTE_TEMPLATE: &str = "\
 ---
 type: Note
+frostflake:
+  name: Note
+  plural: Notes
+  icon: file
+  properties:
+    - key: status
+      kind: text
+      preset: active
+    - key: tags
+      kind: list
 status: active
 tags: []
 ---
@@ -1274,6 +1740,20 @@ tags: []
 const PERSON_TEMPLATE: &str = "\
 ---
 type: Person
+frostflake:
+  name: Person
+  plural: People
+  icon: user
+  properties:
+    - key: organization
+      kind: text
+    - key: roles
+      kind: list
+    - key: met
+      kind: date
+    - key: active
+      kind: checkbox
+      preset: true
 organization:
 roles: []
 met:
@@ -1288,6 +1768,22 @@ active: true
 const PROJECT_TEMPLATE: &str = "\
 ---
 type: Project
+frostflake:
+  name: Project
+  plural: Projects
+  icon: folder
+  properties:
+    - key: status
+      kind: text
+      preset: Todo
+    - key: due
+      kind: date
+    - key: completed
+      kind: checkbox
+      preset: false
+    - key: lead
+      kind: link
+      target: Person
 status: Todo
 due:
 completed: false
@@ -1305,6 +1801,18 @@ lead:
 const MEETING_TEMPLATE: &str = "\
 ---
 type: Meeting
+frostflake:
+  name: Meeting
+  plural: Meetings
+  icon: calendar
+  file_name: "{{date}} {{title}}"
+  properties:
+    - key: held_on
+      kind: date
+    - key: attendees
+      kind: list
+    - key: location
+      kind: text
 held_on: {{date}}
 attendees: []
 location:
@@ -1323,6 +1831,20 @@ location:
 const BOOK_TEMPLATE: &str = "\
 ---
 type: Book
+frostflake:
+  name: Book
+  plural: Books
+  icon: book
+  properties:
+    - key: author
+      kind: text
+    - key: status
+      kind: text
+      preset: to-read
+    - key: rating
+      kind: number
+    - key: finished
+      kind: date
 author:
 status: to-read
 rating:
@@ -1339,6 +1861,16 @@ finished:
 const IDEA_TEMPLATE: &str = "\
 ---
 type: Idea
+frostflake:
+  name: Idea
+  plural: Ideas
+  icon: lightbulb
+  properties:
+    - key: status
+      kind: text
+      preset: new
+    - key: tags
+      kind: list
 status: new
 tags: []
 ---
@@ -1353,6 +1885,25 @@ tags: []
 const TASK_TEMPLATE: &str = "\
 ---
 type: Task
+frostflake:
+  name: Task
+  plural: Tasks
+  icon: check
+  properties:
+    - key: status
+      kind: text
+      preset: Todo
+    - key: due
+      kind: date
+    - key: priority
+      kind: text
+      preset: medium
+    - key: done
+      kind: checkbox
+      preset: false
+    - key: project
+      kind: link
+      target: Project
 status: Todo
 due:
 priority: medium

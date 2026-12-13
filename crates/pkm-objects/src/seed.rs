@@ -16,10 +16,6 @@ pub struct SeedFile {
 pub fn seed_plan(today: &str) -> Vec<SeedFile> {
     let mut files: Vec<SeedFile> = vec![
         SeedFile {
-            path: ".frostflake/types.json".into(),
-            bytes: crate::default_types_json().into_bytes(),
-        },
-        SeedFile {
             path: ".frostflake/tasks.json".into(),
             bytes: b"{\"filter\":\"#task\"}\n".to_vec(),
         },
