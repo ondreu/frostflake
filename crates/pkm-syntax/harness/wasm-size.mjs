@@ -77,10 +77,11 @@ const SHEETS_BROTLI_CAP = 104_000;
 const TEMPLATE_BROTLI_CAP = 80_000;
 // The workflows module is lazily loaded like Mermaid (fetched only when a
 // Bases view, daily note, object type, tag tree, graph, conflict, or table
-// recalculation is used). Measured on the Bazzite desktop after the split
-// from pkm_web (December 13, 2026): see the CI size step; the cap is the
-// measurement plus about 10%.
-const WORKFLOWS_BROTLI_CAP = 250_000;
+// recalculation is used). Measured after the split from pkm_web
+// (December 13, 2026): 1,615,799 raw / 411,183 Brotli bytes on the Bazzite
+// desktop and 1,615,663 raw / 409,062 Brotli bytes in CI, zero imports.
+// The cap is that measurement plus about 10%.
+const WORKFLOWS_BROTLI_CAP = 450_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
