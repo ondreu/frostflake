@@ -556,21 +556,35 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
     let pending: Vec<_> = all.iter().map(|device| device.pending()).collect();
     // In the server path a conflict record lives in the device's own sync
     // state (see `SyncState::conflicts`), not in the server history. Two
-    // devices can therefore legitimately hold different record sets: only
-    // the device whose local edit lost the compare-and-swap pends it. The
-    // invariant that IS checkable here is that devices WITH records agree
-    // on those records, and that every named revision's bytes are retained
-    // (checked below). Replicating the record set would be a protocol
-    // change, not a local fix.
-    let with_records: Vec<_> = pending
-        .iter()
-        .filter(|records| !records.is_empty())
-        .collect();
-    for records in with_records.iter().skip(1) {
-        assert_eq!(
-            *records, with_records[0],
-            "two devices disagree on the content of a pending conflict record"
-        );
+    // devices can therefore legitimately hold different record sets — and
+    // even different other-sides for the same shown side: each device pends
+    // its own losing edit against the winner. Requiring identical records
+    // across devices would report a phantom disagreement whenever two
+    // devices lost the same race with different edits. The checkable
+    // invariant is retention: every revision any record names must still
+    // have its bytes in that device's base store (checked below), so no
+    // recorded side is silently dropped.
+    for (index, records) in pending.iter().enumerate() {
+        for record in records {
+            for named in [
+                Some(&record.shown_revision),
+                Some(&record.other_revision),
+                record.base_revision.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                assert!(
+                    all[index]
+                        .state
+                        .base_texts()
+                        .iter()
+                        .any(|bytes| revision_of(bytes) == *named),
+                    "device {index} names revision {named} in a pending record \
+                     but does not retain its bytes"
+                );
+            }
+        }
     }
 
     let (history_texts, history_revisions) = world.history(all[0].transport.device);
@@ -610,8 +624,18 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
         let in_history = history_texts
             .iter()
             .any(|text| text.contains(token.as_str()));
-        let kept_by_record = pending_revisions.contains(&revision)
-            && base_texts.iter().any(|text| text.contains(token.as_str()));
+        // Kept by a pending record: some record's retained bytes (in a
+        // device's base store) contain the token. The named revision
+        // need not be the pre-merge revision of this exact save: a
+        // clean merge earlier in the same pull folds the token into
+        // merged bytes, and the record names those merged bytes, not
+        // the intermediate save. Requiring the intermediate revision
+        // itself would report a phantom loss.
+        let kept_by_record = pending_revisions.iter().any(|named| {
+            base_texts
+                .iter()
+                .any(|text| revision_of(text.as_bytes()) == *named && text.contains(token.as_str()))
+        });
         assert!(
             in_current || in_history || kept_by_record,
             "edit {token} was silently lost: revision {revision}"
@@ -708,6 +732,48 @@ fn shrunk_discard_cases_are_not_losses() {
         Op::Delete { device: 2, slot: 2 },
     ];
     assert!(run(&killed_pull_then_delete, 3).is_empty());
+}
+
+/// Regression (previously misdiagnosed as production): a clean merge
+/// and a concurrent edit land in the same pull. Device 3 edits Note-2
+/// after device 2 synced, device 2 edits again; on device 3 the first
+/// merge folds [1] into merged bytes, the second merge conflicts and
+/// pends — naming the merged bytes, which contain [1]. The oracle
+/// used to require the pre-merge revision itself to be named and
+/// reported a phantom loss. Seed cc 71c4de52... on b18b648.
+#[test]
+fn merged_edit_is_kept_by_its_pending_record() {
+    let ops = [
+        Op::Edit {
+            device: 2,
+            slot: 2,
+            token: 0,
+        },
+        Op::Sync { device: 2 },
+        Op::Edit {
+            device: 2,
+            slot: 2,
+            token: 0,
+        },
+        Op::Sync { device: 3 },
+        Op::Edit {
+            device: 3,
+            slot: 2,
+            token: 1,
+        },
+        Op::Sync { device: 2 },
+        Op::Delete { device: 2, slot: 2 },
+        Op::Edit {
+            device: 2,
+            slot: 0,
+            token: 2,
+        },
+    ];
+    let kept = run(&ops, 4);
+    assert!(
+        kept.contains(&"[1]\n".to_owned()),
+        "merged edit [1] must still be kept: {kept:?}"
+    );
 }
 
 /// Longer seed sweep for nightly / heavy hosts.
