@@ -1,13 +1,14 @@
 mod http;
 mod mesh;
 
-use std::{collections::BTreeMap, env, io, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, env, io, path::{Path, PathBuf}, sync::Arc};
 
 use pkm_core::{EditError, Note, Revision};
+use pkm_mesh::RecoveryKit;
 use pkm_mesh_native::{service::MeshService, state::MeshState};
 use pkm_retrieval::PassageEmbedder;
 use pkm_retrieval::metadata::TagMatch;
-use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
+use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus, config::read_private};
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
     DenseState, FileAuditLog, FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange,
@@ -35,6 +36,19 @@ fn only_item<T>(items: &[T]) -> Result<&T, VaultError> {
             "the batch returned no item",
         ))
     })
+}
+
+/// The short public fingerprint of an existing kit, or an error for words
+/// that do not parse. A wrong passphrase parses but gives a different
+/// fingerprint; the vault rejects it just as it rejects different words.
+fn kit_fingerprint(words: &str, passphrase: &str) -> Result<String, ()> {
+    let kit = if passphrase.is_empty() {
+        RecoveryKit::from_words(words)
+    } else {
+        RecoveryKit::from_words_with_passphrase(words, passphrase)
+    }
+    .map_err(|_| ())?;
+    Ok(kit.recovery_public("")[..16].to_owned())
 }
 
 const ARTIFACT_INLINE_LIMIT: usize = 8 * 1024;
@@ -1271,6 +1285,19 @@ struct ConfirmSyncRestore {
     confirm: bool,
 }
 
+/// An existing recovery kit restored from its 24 words and optional
+/// passphrase. The passphrase is read from a private file, never from a
+/// tool argument, so it cannot reach a log or a status message.
+#[derive(serde::Deserialize)]
+struct RestoreKit {
+    words: String,
+    #[serde(default)]
+    passphrase_file: Option<String>,
+    /// Public fingerprint saved with the vault, checked before deriving.
+    #[serde(default)]
+    expected_fingerprint: Option<String>,
+}
+
 /// How this process syncs the vault with the user's other devices.
 #[derive(Clone)]
 enum Replica {
@@ -2019,6 +2046,41 @@ impl Server {
             "old_sequence": decision.old_sequence,
             "new_sequence": decision.new_sequence
         })))
+    }
+
+    /// Restores an existing kit's derived keys. The fingerprint is the first
+    /// 16 hex digits of the public recovery key, which the vault already
+    /// stores; no key, words or passphrase ever enters the result.
+    #[tool(
+        description = "Restore an existing recovery kit from its 24 words and, when the kit was made with one, a passphrase read from a private (0600) file. Pass the public fingerprint saved with the vault as expected_fingerprint to refuse a wrong passphrase: both wrong words and a wrong passphrase then give the same kit_mismatch answer. Returns only a short public fingerprint; the words, passphrase and derived keys are never returned, logged or stored here.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn restore_kit(
+        &self,
+        Parameters(input): Parameters<RestoreKit>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let passphrase = match input.passphrase_file.as_deref() {
+            Some(path) => read_private(Path::new(path))
+                .map_err(|_| ErrorData::internal_error("the passphrase file could not be read", None))?,
+            None => String::new(),
+        };
+        match kit_fingerprint(&input.words, &passphrase) {
+            Ok(fingerprint) if input.expected_fingerprint.as_deref()
+                .is_some_and(|expected| !fingerprint.eq_ignore_ascii_case(expected.trim())) => {
+                Ok(CallToolResult::structured_error(json!({
+                    "error": "kit_mismatch",
+                    "message": "The words or passphrase do not match."
+                })))
+            }
+            Ok(fingerprint) => Ok(CallToolResult::structured(json!({
+                "restored": true,
+                "fingerprint": fingerprint
+            }))),
+            Err(()) => Ok(CallToolResult::structured_error(json!({
+                "error": "kit_mismatch",
+                "message": "The words or passphrase do not match."
+            }))),
+        }
     }
 
     #[tool(
@@ -5622,6 +5684,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kit_restore_returns_only_a_public_fingerprint() {
+        let kit = pkm_mesh::RecoveryKit::generate_with_passphrase("the right phrase");
+        let words = kit.words().join(" ");
+        let expected = &kit.recovery_public("")[..16];
+        let restored = kit_fingerprint(&words, "the right phrase").expect("the kit restores");
+        assert_eq!(restored, expected);
+        assert!(restored.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert!(!restored.contains("right"), "the passphrase must not leak");
+        let wrong = kit_fingerprint(&words, "a wrong phrase").expect("the words still parse");
+        assert_ne!(wrong, expected, "a wrong passphrase must not make the kit");
+        assert!(kit_fingerprint("not a real kit", "").is_err());
+    }
 
     const BOARD: &str = "{\n\t\"nodes\":[\n\t\t{\"id\":\"a\",\"type\":\"text\",\"text\":\"Pump\",\"x\":0,\"y\":0,\"width\":200,\"height\":60}\n\t],\n\t\"edges\":[]\n}\n";
 

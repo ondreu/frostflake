@@ -20,6 +20,13 @@ const dist = join(root, "apps/web/dist");
 const serverBinary = join(bin, "pkm-sync-server");
 const clientBinary = join(bin, "pkm-sync-client");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const screenshotDir = process.env.PKM_SCREENSHOT_DIR;
+async function shot(page, name) {
+  if (!screenshotDir) return;
+  await mkdir(screenshotDir, { recursive: true });
+  await page.screenshot({ path: join(screenshotDir, `${name}.png`) });
+}
+const KIT_PASSPHRASE = "a kit passphrase for the synthetic restore";
 
 function serveDist() {
   const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
@@ -196,6 +203,9 @@ try {
   await setupForm.getByLabel("Server address").fill(serverUrl);
   await setupForm.getByLabel("Setup code").fill(server.code);
   await setupForm.getByLabel("Name this device").fill("Browser");
+  await setupForm.getByLabel("Optional recovery passphrase").fill(KIT_PASSPHRASE);
+  const passphrasePath = join(workspace, "kit-passphrase.txt");
+  await writePrivate(passphrasePath, `${KIT_PASSPHRASE}\n`);
   await page.getByRole("button", { name: "Set up", exact: true }).click();
   await until("the recovery kit", () => page.locator(".kit-words li").count().then((count) => count === 24));
   const words = await page.locator(".kit-words li").allTextContents();
@@ -211,9 +221,12 @@ try {
   assert.match(kitText, /^Frostflake device group recovery kit\./);
   assert.equal(kitText.trim().split(/\r?\n/).length, 2);
   assert.equal(kitText.trim().split(/\r?\n/)[1], words.join(" "));
-  const derived = execFileSync(clientBinary, ["kit-key", kitPath], { encoding: "utf8" }).trim();
-  console.log("claim: kit downloaded and key derived");
-  assert.match(derived, /^[0-9a-f]{64}$/);
+  await shot(page, "web-kit-with-passphrase");
+  const derivedWith = execFileSync(clientBinary, ["kit-key", kitPath, "--passphrase-file", passphrasePath], { encoding: "utf8" }).trim();
+  const derivedWithout = execFileSync(clientBinary, ["kit-key", kitPath], { encoding: "utf8" }).trim();
+  assert.match(derivedWith, /^[0-9a-f]{64}$/);
+  assert.notEqual(derivedWith, derivedWithout, "the passphrase must change the derived key");
+  console.log("claim: passphrase kit downloaded and key derived from a 0600 file");
 
   try {
     await until("the server device panel", () => page.locator(".server-devices, section[aria-label='Add a server device']").count().then((count) => count > 0));
@@ -362,7 +375,7 @@ try {
   const kitWords = words.map((word) => word.trim());
   const phrase = kitWords.join(" ");
   const triples = kitWords.slice(0, -2).map((_, index) => kitWords.slice(index, index + 3).join(" "));
-  const needles = [phrase, ...triples, derived, fields.token, fields.key, server.code];
+  const needles = [phrase, ...triples, derivedWith, KIT_PASSPHRASE, fields.token, fields.key, server.code];
   const storageHits = await scanStorage(page, needles);
   assert.deepEqual(storageHits, [], `plaintext secrets found: ${storageHits.join(", ")}`);
   const dom = await page.evaluate(() => document.body.innerText);
@@ -407,6 +420,32 @@ try {
   await openSync(page);
   await until("the sync start problem in Settings", () => page.locator(".sync-start-problem").count().then((count) => count === 1), 15_000);
   console.log("reload: a damaged saved key is reported, not silent");
+
+  // First-run restore: a fresh browser vault restores the synthetic kit from
+  // its 24 words and passphrase, using a new one-time server setup code.
+  const secondCode = spawnSync(serverBinary, [state, "setup-code"], { encoding: "utf8" });
+  assert.equal(secondCode.status, 0, secondCode.stderr ?? secondCode.stdout ?? "the second setup code failed");
+  const restorePage = await browser.newPage();
+  await restorePage.goto(`${server.origin}/?store=opfs-restore`);
+  await until("the web app on the restore page", () => restorePage.evaluate(() => Boolean(window.pkmSpike)));
+  await openSync(restorePage);
+  await restorePage.getByRole("button", { name: "Restore from recovery kit" }).click();
+  const restoreForm = restorePage.locator("form[aria-label='Restore from recovery kit']");
+  await restoreForm.getByLabel("Name this device").fill("Restored browser");
+  await restoreForm.getByLabel("Sync server address").fill(serverUrl);
+  await restoreForm.getByLabel("One-time setup code").fill(secondCode.stdout.trim());
+  await restoreForm.getByLabel("Recovery words").fill(phrase);
+  await restoreForm.getByLabel("Recovery passphrase (optional)").fill(KIT_PASSPHRASE);
+  await shot(restorePage, "web-restore-from-kit");
+  await restoreForm.getByRole("button", { name: "Restore this vault" }).click();
+  await until("the restored server panel", () =>
+    restorePage.locator(".server-devices, section[aria-label='Add a server device']").count().then((count) => count > 0));
+  await shot(restorePage, "web-restore-from-kit-done");
+  const restoreHits = await scanStorage(restorePage, [phrase, KIT_PASSPHRASE]);
+  assert.deepEqual(restoreHits, [], `restore leaked secrets: ${restoreHits.join(", ")}`);
+  await restorePage.close();
+  console.log("restore: a fresh browser vault restored the passphrase kit without showing its secrets");
+
   console.log("Web server setup passed: browser claim through the kit download, native join, exact bytes both ways, reload, Remove, no plaintext secrets.");
 } finally {
   await browser.close();

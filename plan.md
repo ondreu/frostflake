@@ -934,3 +934,10 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
 - The Tauri/WASM host wiring for the digest planners is deferred (`docs/mcp-http.md`).
 - Nightly 50d8583 is published with the TYP-01 typing fix.
 - UI connect tasks running: tags/search, tasks, mermaid, sheets/bases. Queued: vault features, local network sync UI.
+
+### Status 2026-12-13: CMR-04 follow-up, passphrase on kit restore
+
+- `iris/cmr04-restore-ui` branches from `claude/gate-cmr04` (`e482fe1`).
+- Settings → Sync and first-run "Join a synced vault" now offer "Restore from recovery kit": 24 words, an optional passphrase, a plain explanation and one generic refusal ("The words or passphrase do not match. Check both and try again."). Stable `sync.restore.*` i18n keys with English defaults; both hosts pass the restore request to the same core path.
+- The CLI `kit-key` reads the passphrase only from a 0600 file or piped stdin, never a flag value; the MCP `restore_kit` tool reads it from a 0600 file and returns only a public fingerprint. A caller that knows the vault's public fingerprint can refuse a wrong passphrase.
+- Checks: core round-trip with and without a passphrase, wrong passphrase refused, a shared UI host-contract test, and desktop/web scenarios restoring a synthetic passphrase kit with no secrets in logs, status or storage. Full six-job CI gate recorded in the task report.
