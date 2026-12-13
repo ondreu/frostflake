@@ -779,3 +779,160 @@ async fn a_host_dropped_right_after_approval_still_lets_the_joiner_finish() {
         assert!(joined.is_ok(), "round {round}: {:?}", joined.err());
     }
 }
+
+/// Claims a vault with a passphrase-protected kit, the way the desktop
+/// host does (owner-signed genesis over the passphrase-derived keys).
+fn claim_with_passphrase(
+    h: &Harness,
+    kit: &RecoveryKit,
+    passphrase: &str,
+) -> setup::ServerCredentials {
+    let owner = pkm_sync_native::DeviceSigningKey::from_bytes(
+        kit.owner_signing_secret(passphrase),
+    );
+    let signing = pkm_sync_native::DeviceSigningKey::generate().unwrap();
+    let wrapping = pkm_sync_native::WrappingKey::generate().unwrap();
+    let device_id = DeviceId::from_bytes([0xA1; 16]);
+    let genesis = owner.sign_create(
+        &owner.public_hex(),
+        device_id,
+        &signing.public_hex(),
+        &wrapping.public_hex(),
+    );
+    let mut credentials = setup::first_device_genesis(
+        setup::ClaimParams {
+            server: h.base.clone(),
+            setup_code: h.code.clone(),
+            device_name: "Desktop".to_owned(),
+            key: kit.server_content_key(passphrase),
+            recovery_public: Some(kit.recovery_public(passphrase)),
+        },
+        genesis,
+        setup::ClaimKeys {
+            wrapping,
+            signing,
+            device_id,
+        },
+        None,
+    )
+    .unwrap();
+    credentials.device_id = Some(device_id);
+    credentials
+}
+
+fn recover_with(h: &Harness, kit: &RecoveryKit, passphrase: &str) -> Result<setup::ServerCredentials, setup::SetupError> {
+    setup::recover_device(
+        &h.base,
+        "Restored",
+        kit.server_content_key(passphrase),
+        &kit.recovery_public(passphrase),
+        kit.owner_signing_secret(passphrase),
+    )
+}
+
+fn start_service(
+    h: &Harness,
+    credentials: &setup::ServerCredentials,
+    dir: &std::path::Path,
+    device_name: &str,
+) -> SyncService {
+    let vault = pkm_vault_fs::Vault::open(dir).unwrap();
+    let mut replica = vault.view().unwrap();
+    replica.set_scopes(None, None).unwrap();
+    let state = dir.join("state");
+    let store = FileStateStore::open_owned(&state).unwrap();
+    store.save_wrapping_key(&credentials.wrapping_key).unwrap();
+    store.save_signing_key(&credentials.signing_key).unwrap();
+    if let Some(trust) = &credentials.trust {
+        store.save_trust(trust).unwrap();
+    }
+    let config = SyncConfig {
+        server: h.base.clone(),
+        vault_id: credentials.vault_id,
+        device: device_name.to_owned(),
+        token: credentials.token.clone(),
+        key: credentials.key.clone(),
+        state,
+        ca_pem: None,
+        max_file_bytes: None,
+        device_id: credentials.device_id.unwrap(),
+    };
+    SyncService::start_with(
+        replica,
+        config,
+        store,
+        pkm_sync_native::service::Timing {
+            debounce: Duration::from_millis(20),
+            interval: Duration::from_millis(100),
+            min_backoff: Duration::from_millis(20),
+            max_backoff: Duration::from_millis(100),
+            poll_seconds: 1,
+            ..Default::default()
+        },
+    )
+}
+
+/// A passphrase kit restored on the same server re-admits a fresh device
+/// to the SAME vault, and a note synced by the first device arrives byte
+/// for byte. A wrong passphrase (and a different kit) is refused and
+/// admits nothing. This pins the restore contract the Android harness
+/// checks end to end; before the recover flow existed, restore claimed a
+/// brand-new vault and synced notes never arrived.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_passphrase_kit_restores_the_same_vault_and_its_notes() {
+    const PASS: &str = "the synthetic restore passphrase";
+    const WRONG: &str = "a synthetic wrong passphrase";
+    let h = Harness::new(Duration::from_secs(300)).await;
+    let kit = RecoveryKit::generate_with_passphrase(PASS);
+    let first = claim_with_passphrase(&h, &kit, PASS);
+
+    let dir_a = tempfile::tempdir().unwrap();
+    let note = b"\xef\xbb\xbf# Kit note\r\n\r\nsynced bytes\r\n";
+    std::fs::write(dir_a.path().join("Note.md"), note).unwrap();
+    let service_a = start_service(&h, &first, dir_a.path(), "Desktop");
+    for _ in 0..200 {
+        if !h.server.store().heads(first.vault_id).unwrap().heads.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !h.server.store().heads(first.vault_id).unwrap().heads.is_empty(),
+        "the note never reached the server"
+    );
+
+    // Wrong passphrase and a foreign kit are both refused, same answer.
+    let renamed = RecoveryKit::from_words_with_passphrase(&kit.words().join(" "), WRONG).unwrap();
+    assert!(recover_with(&h, &renamed, WRONG).is_err(), "a wrong passphrase was admitted");
+    let foreign = RecoveryKit::generate_with_passphrase(PASS);
+    assert!(recover_with(&h, &foreign, PASS).is_err(), "a foreign kit was admitted");
+    let devices = setup::devices(&h.base, first.vault_id, &first.token).unwrap();
+    assert_eq!(devices.len(), 1, "a refused restore admitted a device");
+
+    // Right passphrase: same vault, new device, notes arrive intact.
+    let restored_kit =
+        RecoveryKit::from_words_with_passphrase(&kit.words().join(" "), PASS).unwrap();
+    let restored = recover_with(&h, &restored_kit, PASS).unwrap();
+    assert_eq!(restored.vault_id, first.vault_id);
+    assert_eq!(restored.key.as_bytes(), first.key.as_bytes());
+    let names: Vec<&str> = setup::devices(&h.base, first.vault_id, &first.token)
+        .unwrap()
+        .iter()
+        .map(|d| d.name.as_str())
+        .collect();
+    assert!(names.contains(&"Restored"), "devices: {names:?}");
+
+    let dir_b = tempfile::tempdir().unwrap();
+    let service_b = start_service(&h, &restored, dir_b.path(), "Restored");
+    let mut arrived = None;
+    for _ in 0..200 {
+        if let Ok(bytes) = std::fs::read(dir_b.path().join("Note.md")) {
+            arrived = Some(bytes);
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    service_b.stop();
+    service_a.stop();
+    assert_eq!(arrived.as_deref(), Some(note.as_slice()));
+}
