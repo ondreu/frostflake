@@ -4473,7 +4473,7 @@ async function sheetAndBases(kind, url) {
     await groupForm.getByRole("button", { name: "Save" }).click();
     await waitForBytes(page, basePath, encode(base
       .replace("type: table", "type: cards")
-      .replace("      - status\n", "      - priority\n      - status\n")));
+      .replace("      - status\n", "      - status\n      - priority\n")));
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();

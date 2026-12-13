@@ -1931,7 +1931,10 @@ impl Base {
                 })
                 .collect(),
             view: index,
-            group_by: self.views[index].group_by.as_ref().map(|(property, _)| property.clone()),
+            group_by: self.views[index]
+                .group_by
+                .as_ref()
+                .map(|(property, _)| property.clone()),
             columns: order
                 .iter()
                 .map(|id| Column {
@@ -2087,7 +2090,10 @@ fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
         "groupBy" => match edit.group_by.as_ref() {
             None => None,
             Some(None) => Some(String::new()),
-            Some(Some(property)) => Some(format!("{indent}groupBy:\n{indent}  property: {}\n", yaml_scalar(property))),
+            Some(Some(property)) => Some(format!(
+                "{indent}groupBy:\n{indent}  property: {}\n",
+                yaml_scalar(property)
+            )),
         },
         "groupOrder" => match edit.group_order.as_ref() {
             None => None,
