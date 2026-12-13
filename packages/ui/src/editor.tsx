@@ -524,10 +524,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setFilesVersion((version) => version + 1);
       setNote(undefined);
       setAttachment(null);
+      setBusy(false);
       void removeTab(`file:${closing}`);
     } catch (error) {
       setStatus(errorMessage(error));
-    } finally {
       setBusy(false);
     }
   }
