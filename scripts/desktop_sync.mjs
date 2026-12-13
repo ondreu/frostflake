@@ -76,7 +76,13 @@ class Window {
       if (value) return value;
       await new Promise((done) => setTimeout(done, 100));
     }
-    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)}`);
+    // Record what the status line actually says when a wait times out:
+    // the timeout alone cannot tell a refused save from a missing one.
+    let status = "";
+    try {
+      status = await this.run("return document.querySelector('p.status')?.textContent ?? ''");
+    } catch { /* the page is gone or reloading: that is the diagnostic */ }
+    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)} (status: ${JSON.stringify(status)})`);
   }
   syncState() {
     return this.run("return document.querySelector('.sync-state')?.textContent ?? ''");
