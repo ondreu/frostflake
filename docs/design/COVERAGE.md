@@ -122,8 +122,17 @@ selection ring, and the definition form keeps the shared field, button and
 panel tokens down to 412 px. Remaining differences are content or scope, not
 design drift: the V9 Grid page is a full-screen table with different sample
 data while the production capture is a CSV sheet in the note view; the V9 Bases
-page shows a read-only table and has no definition editor counterpart. The
-production editor still says "Not supported yet, so left out: groupOrder in
-view Projects" — groupOrder is preserved byte-exactly but is not editable. On
-a phone the Base toolbar wraps its overflow ellipsis onto its own row. Physical
-touch was not exercised; the phone captures use an emulated 412×915 viewport.
+page shows a read-only table and has no definition editor counterpart.
+
+Both gaps from that follow-up are closed. `groupOrder` still reports as an
+unsupported *evaluation* key (the notice names it), but it is editable: the
+definition form reads the saved value and plans a byte-exact, revision-checked
+patch through the same core planner as the other view keys; ABI, browser and
+native assertions confirm the other keys and views keep their bytes. On a
+phone the Base toolbar is one row: view tabs scroll in place while the count,
+save status and definition button sit behind the overflow button, which opens
+below that row. `web_shell.mjs --sheets-gaps-screenshots` asserts one-row
+geometry (child centre spread ≤ 2 px) and captures the toolbar, its open menu
+and the definition form at 1440×900 and 412×915 in Glacier Light/Dark and
+Comfortable/Compact under `test-results/ui-j-sheets-gaps/`. Physical touch is
+still unexercised; the phone captures use an emulated 412×915 viewport.

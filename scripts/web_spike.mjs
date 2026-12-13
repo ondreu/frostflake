@@ -4063,6 +4063,14 @@ async function sheetAndBases(kind, url) {
     await form.getByLabel("View type").selectOption("cards");
     await form.getByRole("button", { name: "Save" }).click();
     await waitForBytes(page, basePath, encode(base.replace("type: table", "type: cards")));
+    // A second edit changes only the group order, byte for byte.
+    await page.getByRole("button", { name: "Edit view definition" }).click();
+    const groupForm = page.locator(".base-definition");
+    await groupForm.getByLabel("Group order (comma separated)").fill("priority, status");
+    await groupForm.getByRole("button", { name: "Save" }).click();
+    await waitForBytes(page, basePath, encode(base
+      .replace("type: table", "type: cards")
+      .replace("      - status\n", "      - priority\n      - status\n")));
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();

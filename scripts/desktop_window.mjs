@@ -1567,6 +1567,21 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.equal(await readFile(join(sheetsVault, basePath), "utf8"), patched);
   assert.equal(await readFile(join(sheetsVault, budgetPath), "utf8"), budgetText);
 
+  // 3b. The group order is editable through the same byte-exact patch path.
+  await sheets.click(await sheets.button("Edit view definition"));
+  await sheets.until("return document.querySelector('.base-definition input[placeholder=\"Default\"]') !== null");
+  const groupField = await sheets.css(".base-definition input[placeholder='Default']");
+  await sheets.run(`const field = arguments[0];
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'priority, status');
+    field.dispatchEvent(new Event('input', { bubbles: true }));`, { [ELEMENT]: groupField });
+  await sheets.click(await sheets.button("Save"));
+  const groupPatched = patched.replace("      - status\n", "      - priority\n      - status\n");
+  for (let attempt = 0; attempt < 100 && (await readFile(join(sheetsVault, basePath), "utf8")) !== groupPatched; attempt += 1) {
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(await readFile(join(sheetsVault, basePath), "utf8"), groupPatched);
+  assert.equal(await readFile(join(sheetsVault, budgetPath), "utf8"), budgetText);
+
   // 4. Generate a template from the fields of the Base's type.
   const setSheetValue = async (selector, value) => {
     const element = await sheets.css(selector);

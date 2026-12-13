@@ -283,6 +283,8 @@ export type BaseViewEdit = {
   name?: string | null;
   filters?: string[] | null;
   order?: string[] | null;
+  /** YAML `groupOrder`; an empty list removes the key. */
+  groupOrder?: string[] | null;
   /** `[property, ascending]`; `null` removes the sort key. */
   sort?: [string, boolean][] | null;
   /** `null` removes the limit key. */

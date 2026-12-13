@@ -1997,6 +1997,9 @@ pub struct ViewEdit {
     pub name: Option<String>,
     pub filters: Option<Vec<String>>,
     pub order: Option<Vec<String>>,
+    /// YAML `groupOrder`; an empty list removes the key.
+    #[serde(rename = "groupOrder")]
+    pub group_order: Option<Vec<String>>,
     pub sort: Option<Vec<(String, bool)>>,
     /// Some(None) removes the `limit` key.
     pub limit: Option<Option<usize>>,
@@ -2074,6 +2077,17 @@ fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
             }
             out
         }),
+        "groupOrder" => match edit.group_order.as_ref() {
+            None => None,
+            Some(items) if items.is_empty() => Some(String::new()),
+            Some(items) => {
+                let mut out = format!("{indent}groupOrder:\n");
+                for item in items {
+                    out.push_str(&format!("      - {}\n", yaml_scalar(item)));
+                }
+                Some(out)
+            }
+        },
         "sort" => edit.sort.as_ref().map(|items| {
             let mut out = format!("{indent}sort:\n");
             for (property, ascending) in items {
@@ -2116,7 +2130,15 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
     });
 
     let mut patches = Vec::new();
-    for key in ["type", "name", "filters", "order", "sort", "limit"] {
+    for key in [
+        "type",
+        "name",
+        "filters",
+        "order",
+        "groupOrder",
+        "sort",
+        "limit",
+    ] {
         // The first key of a view shares its line with the list dash.
         let first = key == "type" && is_view(start);
         let Some(replacement) = render_value(key, edit, first) else {

@@ -130,5 +130,7 @@ fn adding_group_order_to_a_view_without_it_appends_one_key() {
         format!("{SOURCE}    groupOrder:\n      - status\n"),
         "expected one groupOrder key at the end of the second view, got:\n{edited}"
     );
-    assert!(!edited.contains("    groupOrder:\n      - status\n  - type: list\n"));
+    assert!(edited.contains(
+        "      - status\n  - type: list\n    name: Tasks\n    limit: 10\n    groupOrder:\n      - status\n"
+    ));
 }
