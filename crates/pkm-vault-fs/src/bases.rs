@@ -221,13 +221,15 @@ impl Vault {
             }));
         }
         let base = Base::automatic_from_rows(&rows);
-        let source = base
-            .automatic_view_source(view)
-            .ok_or_else(|| VaultError::InvalidBase("this automatic base has no such view".into()))?;
+        let source = base.automatic_view_source(view).ok_or_else(|| {
+            VaultError::InvalidBase("this automatic base has no such view".into())
+        })?;
         let bytes = source.as_bytes();
         let outcome = self.create_base(path, bytes);
         match outcome {
-            crate::BaseOutcome::Created { path, revision } => Ok(crate::NoteReceipt { path, revision }),
+            crate::BaseOutcome::Created { path, revision } => {
+                Ok(crate::NoteReceipt { path, revision })
+            }
             crate::BaseOutcome::Unchanged { .. } => Err(VaultError::InvalidBase(format!(
                 "{path} is already in this vault."
             ))),
