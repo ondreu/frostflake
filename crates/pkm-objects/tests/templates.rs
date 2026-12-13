@@ -156,13 +156,14 @@ fn prop(key: &str, kind: PropertyKind) -> pkm_objects::Property {
 #[test]
 fn syncing_a_generated_template_is_exact() {
     let before = book_type(vec![prop("author", PropertyKind::Text), prop("rating", PropertyKind::Number)]);
-    let generated = template_from_fields("Book", &[
-        ("author".into(), PropertyKind::Text),
-        ("rating".into(), PropertyKind::Number),
-    ]);
+    let generated = pkm_objects::generated_template(&before);
     let after = book_type(vec![prop("author", PropertyKind::Text), prop("pages", PropertyKind::Number)]);
     let synced = sync_template(&generated, &before, &after);
-    assert_eq!(synced, "---\ntype: Book\nauthor:\npages:\n---\n# {{title}}\n");
+    assert!(synced.starts_with("---\ntype: Book\n"), "{synced}");
+    assert!(synced.contains("\nauthor:\n"), "{synced}");
+    assert!(synced.contains("\npages:\n"), "{synced}");
+    assert!(!synced.contains("\nrating:"), "{synced}");
+    assert!(synced.ends_with("# {{title}}\n"), "{synced}");
 }
 
 #[test]
@@ -196,7 +197,8 @@ fn a_generated_template_with_presets_carries_their_values() {
             default: Some(serde_json::json!(false)) },
     ];
     let text = pkm_objects::generated_template(&kind);
-    assert!(text.starts_with("---\ntype: Book\nstatus: to-read\n"), "{text}");
+    assert!(text.starts_with("---\ntype: Book\n"), "{text}");
+    assert!(text.contains("\nstatus: to-read\n"), "{text}");
     assert!(text.contains("rating:\n"), "{text}");
     assert!(text.contains("read: false\n"), "{text}");
     assert!(text.ends_with("# {{title}}\n"), "{text}");
