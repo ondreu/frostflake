@@ -132,8 +132,8 @@ fn long_no_lost_edit_sweep() {
             continue;
         }
         let base = base_text();
-        let a_tag = format!("A-long");
-        let b_tag = format!("B-long");
+        let a_tag = "A-long".to_string();
+        let b_tag = "B-long".to_string();
         let result = proptest::test_runner::TestRunner::new(config.clone()).run(
             &(0u32..cases, 0u32..cases),
             |(a, b)| {

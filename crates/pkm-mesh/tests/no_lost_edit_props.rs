@@ -104,7 +104,7 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
                 meet(
                     &mut head[low],
                     &mut tail[0],
-                    (limit > 0).then(|| limit as usize),
+                    (limit > 0).then_some(limit as usize),
                 )
                 .unwrap();
             }

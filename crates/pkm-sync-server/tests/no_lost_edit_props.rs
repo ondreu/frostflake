@@ -468,6 +468,13 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
                 let mut bytes = old;
                 bytes.extend_from_slice(format!("[{token}]\n").as_bytes());
                 all[device as usize].replica.put(&target, &bytes);
+                // A further save at the same unsynced path supersedes the
+                // earlier one: the user's current edit is the last byte set.
+                for previous in saved.iter_mut() {
+                    if previous.local == Some((device, slot)) {
+                        previous.discarded = true;
+                    }
+                }
                 saved.push(SavedEdit {
                     token: format!("[{token}]\n"),
                     bytes,
@@ -652,6 +659,22 @@ fn shrunk_discard_cases_are_not_losses() {
         Op::Delete { device: 1, slot: 1 },
     ];
     assert!(run(&rename_then_delete, 3).is_empty());
+
+    // A second save at the same unsynced path supersedes the first; only the
+    // user's latest byte set has to survive (shrunk from a later red case).
+    let superseded = [
+        Op::Edit {
+            device: 0,
+            slot: 0,
+            token: 0,
+        },
+        Op::Edit {
+            device: 0,
+            slot: 0,
+            token: 1,
+        },
+    ];
+    assert_eq!(run(&superseded, 3), ["[1]\n"]);
 }
 
 /// Longer seed sweep for nightly / heavy hosts.
