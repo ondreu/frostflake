@@ -80,7 +80,7 @@ export type PreviewLine = { key: string; english: string; values: Record<string,
 /** A short, stable preview shown before anything is written. */
 export function changePreview(found: Conventions, current: AppliedConventions | null): PreviewLine[] {
   const next = fromDetected(found);
-  const lines: string[] = [];
+  const lines: PreviewLine[] = [];
   const daily = next.daily_folder && next.daily_format
     ? `${next.daily_folder}/ · ${next.daily_format}` : null;
   if (daily && (current?.daily_folder !== next.daily_folder || current?.daily_format !== next.daily_format)) {
