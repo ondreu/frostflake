@@ -48,7 +48,7 @@ impl Vault {
     /// Entries outside the client's read scope are hidden, like every
     /// other walk: a scoped client lists only its own scope's trash.
     pub fn list_trash(&self) -> Result<Vec<TrashEntry>, VaultError> {
-        let trash_dir = self.root.path().join(pkm_core::trash::TRASH_FOLDER);
+        let trash_dir = self.root_path.join(pkm_core::trash::TRASH_FOLDER);
         if !trash_dir.is_dir() {
             return Ok(Vec::new());
         }
@@ -98,7 +98,7 @@ impl Vault {
         let _guard = crate::SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
-        let root = self.root.path().to_path_buf();
+        let root = self.root_path.clone();
         let from = root.join(trash_path);
         let bytes = fs::read(&from)?;
         let taken_paths = self.vault_paths_snapshot();
@@ -165,7 +165,7 @@ impl Vault {
         let _guard = crate::SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
-        let root = self.root.path().to_path_buf();
+        let root = self.root_path.clone();
         let target = root.join(trash_path);
         let bytes = fs::read(&target)?;
         let (directory, name) = {
@@ -205,7 +205,7 @@ impl Vault {
         if !is_trash_path(trash_path) {
             return Err(VaultError::InvalidTrashPath);
         }
-        let bytes = fs::read(self.root.path().join(trash_path))?;
+        let bytes = fs::read(self.root_path.join(trash_path))?;
         Ok(Revision::of(&bytes))
     }
 
@@ -269,7 +269,7 @@ impl Vault {
             }
         }
         let mut out = Vec::new();
-        walk(self.root.path(), "", &mut out);
+        walk(&self.root_path, "", &mut out);
         out
     }
 
@@ -287,7 +287,7 @@ impl Vault {
         let Ok(text) = serde_json::to_string(&meta) else {
             return;
         };
-        let target = self.root.path().join(&meta_path);
+        let target = self.root_path.join(&meta_path);
         if let Some(parent) = target.parent() {
             let _ = fs::create_dir_all(parent);
         }

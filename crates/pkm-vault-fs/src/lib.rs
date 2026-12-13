@@ -307,6 +307,9 @@ impl fmt::Display for VaultError {
             Self::InvalidNotePath => {
                 formatter.write_str("expected a relative supported text-file path")
             }
+            Self::InvalidTrashPath => {
+                formatter.write_str("expected a path inside the vault trash (.trash/)")
+            }
             Self::NotRegularFile => formatter.write_str("note must be a regular file"),
             Self::InvalidCursor => formatter.write_str("invalid search cursor"),
             Self::CursorExpired => {

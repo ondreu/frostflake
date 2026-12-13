@@ -1943,7 +1943,7 @@ impl Vault {
         let trash_path = self.free_trash_path(path, &[]);
         let (directory, name) = self.movable_location(Path::new(path))?;
         let (trash_directory, trash_name) = {
-            let root = self.root.path().to_path_buf();
+            let root = self.root_path.clone();
             let target = root.join(&trash_path);
             if let Some(parent) = target.parent() {
                 let _ = std::fs::create_dir_all(parent);
