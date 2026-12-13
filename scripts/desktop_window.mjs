@@ -1201,6 +1201,21 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Objects']"));
   await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='Person.base']"));
   await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).join() === '${ada}'`);
+
+  // Rename the type in Settings: the consequence counts Ada, Apply rename
+  // rewrites only her type line, and types.json follows.
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
+  await setValue(`${form} input[placeholder='Person']`, "Contact");
+  await objectsWindow.until("return /notes have type: Person/.test(document.body.innerText)");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Apply rename")));
+  await objectsWindow.until("return /Renamed Person to Contact/.test(document.body.innerText)");
+  assert.equal(await readFile(join(objectsVault, ada), "utf8"),
+    "---\ntype: Contact\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n",
+    "rename rewrites only the type line");
+  assert.equal(JSON.parse(await readFile(typesPath, "utf8")).types[0].name, "Contact");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Close settings")));
   // Leave the explorer on Files, as a fresh install starts.
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
 

@@ -3,9 +3,10 @@ import type { NoteHost, ObjectType, ObjectTypesFile } from "./host";
 import { ICON_NAMES, Icon, iconFor } from "./icons";
 import { t } from "./i18n";
 import {
-  PROPERTY_KINDS, createdSentence, emptyPropertyForm, emptyTypeForm, formFromType, initialInput, isTypesConflict,
-  linkedFrom, objectErrorMessage, precheckObject, precheckType, propertyValues, serializeTypes, typeFromForm,
-  withType, withoutType, type PropertyForm, type PropertyKind, type TypeForm,
+  PROPERTY_KINDS, adoptableCandidates, candidateTypeForm, createdSentence, emptyPropertyForm, emptyTypeForm, formFromType,
+  initialInput, isTypesConflict, kindLabel, linkedFrom, objectErrorMessage, precheckLinkTarget, precheckObject,
+  precheckType, propertyValues, renameFollowTypes, renameNote, serializeTypes, typeFromForm,
+  withType, withoutType, type ConventionsLike, type PropertyForm, type PropertyKind, type TypeForm,
 } from "./objects-model";
 
 // Object types: Settings → Objects (the type list and its form), the New
@@ -73,8 +74,10 @@ function KindDefault({ property, label, onChange }: { property: PropertyForm; la
   );
 }
 
-function TypeFormView({ editing, state, saving, problem, onChange, onSave, onCancel, onRemove, onReload, onGenerateTemplate }: {
+function TypeFormView({ editing, state, saving, problem, renameCount, onChange, onSave, onCancel, onRemove, onReload, onGenerateTemplate }: {
   editing: Editing; state: ObjectTypesState; saving: boolean; problem: { text: string; conflict: boolean } | null;
+  /** Notes carrying the original type name, counted when the name changes or removal is asked. */
+  renameCount: number | null;
   onChange: (form: TypeForm) => void; onSave: () => void; onCancel: () => void; onRemove: () => void; onReload: () => void;
   onGenerateTemplate?: () => void;
 }) {
@@ -120,7 +123,7 @@ function TypeFormView({ editing, state, saving, problem, onChange, onSave, onCan
               onChange={(event) => setProperty(index, { key: event.currentTarget.value })} />
             <select aria-label={`Property ${index + 1} kind`} value={property.kind}
               onChange={(event) => setProperty(index, { kind: event.currentTarget.value as PropertyKind, defaultText: "" })}>
-              {PROPERTY_KINDS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+              {PROPERTY_KINDS.map((kind) => <option key={kind} value={kind}>{kindLabel(kind)}</option>)}
             </select>
             {property.kind === "link" ? (
               <input aria-label={`Property ${index + 1} target type`} value={property.target} list={targetsId}
@@ -138,6 +141,19 @@ function TypeFormView({ editing, state, saving, problem, onChange, onSave, onCan
       <button type="button" className="secondary" onClick={() => patch({ properties: [...form.properties, emptyPropertyForm()] })}>
         Add a property
       </button>
+      {original && form.name.trim() && form.name.trim() !== original.name && (
+        <p className="obj-problem" role="alertdialog" aria-label={t("objects.renameTitle", "Rename {from} to {to}", { from: original.name, to: form.name.trim() })}>
+          {renameCount === null
+            ? t("objects.renameCounting", "Counting notes called {from}…", { from: original.name })
+            : renameCount === 0
+              ? t("objects.renameNone", "No notes have type: {from} yet, so renaming to {to} changes only this definition.", { from: original.name, to: form.name.trim() })
+              : t("objects.renameMany", "{count} notes have type: {from}. Renaming to {to} updates their type field; everything else in those notes stays. Types that link to {from} follow the rename.", { count: renameCount, from: original.name, to: form.name.trim() })}
+          {" "}
+          <button type="button" className="danger" disabled={saving || renameCount === null} onClick={onSave}>
+            {t("objects.applyRename", "Apply rename")}
+          </button>
+        </p>
+      )}
       {problem && (
         <p className="obj-problem" role="alert">
           {problem.text}
@@ -146,7 +162,8 @@ function TypeFormView({ editing, state, saving, problem, onChange, onSave, onCan
       )}
       {confirmRemove && original && (
         <p className="obj-problem" role="alertdialog" aria-label={`Remove ${original.name}`}>
-          Remove the type {original.name}? Its notes, template, and base stay in the vault.
+          {t("objects.removeIntro", "Remove the type {name}? Its notes, template, and base stay in the vault.", { name: original.name })}
+          {renameCount !== null && renameCount > 0 && <> {t("objects.removeCount", "{count} notes carry this type; they become plain notes with a type field this vault no longer declares.", { count: renameCount })}</>}
           {linkedFrom(state.types, original.name).length > 0 &&
             ` ${linkedFrom(state.types, original.name).join(", ")} still links to it and must be changed first.`}
           {" "}
@@ -177,7 +194,57 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<{ text: string; conflict: boolean } | null>(null);
   const [saved, setSaved] = useState("");
+  const [paths, setPaths] = useState<string[] | null>(null);
+  const [renameCount, setRenameCount] = useState<number | null>(null);
+  const [candidates, setCandidates] = useState<ConventionsLike | null>(null);
+  const [adopting, setAdopting] = useState(false);
   const edit = state.editable && canWrite;
+
+  useEffect(() => {
+    let live = true;
+    host.listPaths().then((next) => { if (live) setPaths(next); }, () => {});
+    return () => { live = false; };
+  }, [host, state.loaded]);
+
+  useEffect(() => {
+    if (typeof host.detectConventions !== "function") return;
+    let live = true;
+    host.detectConventions().then((found) => { if (live) setCandidates(found); }, () => {});
+    return () => { live = false; };
+  }, [host]);
+
+  /** Paths that may hold notes of `type`: its plain folder, else every note. */
+  function candidatePaths(type: ObjectType): string[] {
+    if (!paths || type.folder.includes("{{")) return paths ?? [];
+    const prefix = type.folder ? `${type.folder}/` : "";
+    return paths.filter((path) => /^[^/]+\.md$/i.test(path.slice(prefix.length)) && path.startsWith(prefix));
+  }
+
+  /** The paths of the notes carrying `type`'s current name (frontmatter `type:`). */
+  async function countNotes(type: ObjectType): Promise<string[]> {
+    const found: string[] = [];
+    for (const path of candidatePaths(type)) {
+      try {
+        const note = await host.readNote(path);
+        const block = note.source.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+        const line = block?.[1].split(/\r?\n/).find((candidate) => candidate.startsWith("type:"));
+        const value = line?.slice("type:".length).trim().replace(/^["']|["']$/g, "");
+        if (value === type.name) found.push(path);
+      } catch { /* unreadable notes are not counted; the rename reports skips it meets */ }
+    }
+    return found;
+  }
+
+  useEffect(() => {
+    // Count once per opened type (rename consequence and removal both read it;
+    // notes in the type's folder only, so this stays cheap).
+    if (!editing?.original) { setRenameCount(null); return; }
+    let live = true;
+    setRenameCount(null);
+    void countNotes(editing.original).then((found) => { if (live) setRenameCount(found.length); }, () => {});
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing?.original?.name, paths]);
 
   async function write(source: string, message: string) {
     setSaving(true);
@@ -215,13 +282,105 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
     }
   }
 
-  function save() {
+  /** Rewrites the `type:` line of each listed note through the property planner. */
+  async function rewriteTypeNotes(paths: string[], from: string, to: string): Promise<{ done: number; skipped: string[] }> {
+    let done = 0;
+    const skipped: string[] = [];
+    for (const path of paths) {
+      try {
+        const note = await host.readNote(path);
+        const patch = await host.planPropertyEdit(note.source, { set: { type: to } });
+        if (!patch) continue;
+        await host.editNote({ path, revision: note.revision, patches: [patch] });
+        done += 1;
+      } catch (error) {
+        skipped.push(`${path}: ${objectErrorMessage(error)}`);
+      }
+    }
+    return { done, skipped };
+  }
+
+  async function save() {
     if (!editing) return;
-    const early = precheckType(editing.form);
+    const early = precheckType(editing.form) ?? precheckLinkTarget(editing.form, state.types);
     if (early) { setProblem({ text: early, conflict: false }); return; }
     const next = typeFromForm(editing.form, editing.original ?? undefined);
+    const original = editing.original;
+    if (original && next.name !== original.name) {
+      // A rename: link targets follow in the same write, the notes' `type:`
+      // lines follow one revision-checked edit each, and the new base is
+      // ensured without touching a hand-edited file.
+      setSaving(true);
+      setProblem(null);
+      setSaved("");
+      const affected = await countNotes(original).catch(() => [] as string[]);
+      const followed = renameFollowTypes(state.types, original.name, next.name);
+      const types = withType(followed, original.name, next);
+      const source = serializeTypes(types);
+      try {
+        await host.saveObjectTypes!(source, state.file?.revision ?? null);
+      } catch (error) {
+        setSaving(false);
+        setProblem({ text: objectErrorMessage(error), conflict: isTypesConflict(error) });
+        return;
+      }
+      const rewritten = await rewriteTypeNotes(affected, original.name, next.name);
+      let baseNote = "";
+      if (host.ensureObjectBase) {
+        try {
+          const base = await host.ensureObjectBase(next.name);
+          if (base.status === "base_modified") {
+            baseNote = ` ${t("objects.renameBaseKept", "A hand-edited base at the new name was left as it is.")}`;
+          } else if (base.status === "failed") {
+            baseNote = ` ${t("objects.renameBaseFailed", "Its new list could not be created: {message}", { message: base.message ?? "unknown error" })}`;
+          }
+        } catch { /* the rename itself already landed; the base arrives with the first object */ }
+      }
+      await state.reload();
+      setSaving(false);
+      setEditing(null);
+      setSaved([
+        t("objects.renamed", "Renamed {from} to {to}.", { from: original.name, to: next.name }),
+        rewritten.done > 0 ? ` ${t("objects.renamedNotes", "{count} notes now say type: {to}.", { count: rewritten.done, to: next.name })}` : "",
+        rewritten.skipped.length > 0 ? ` ${t("objects.renamedSkipped", "Skipped: {skipped}", { skipped: rewritten.skipped.join("; ") })}` : "",
+        baseNote,
+      ].join(""));
+      return;
+    }
     const types = withType(state.types, editing.original?.name ?? null, next);
     void write(serializeTypes(types), `Saved ${next.name}.`);
+  }
+
+  /** Turns a detected candidate into a declared type: appends the type to
+   * types.json (one revision-checked write) and generates its template note
+   * when the candidate has none. Existing notes are never rewritten. */
+  async function adopt(candidate: import("./host").DetectedObjectCandidate) {
+    setAdopting(true);
+    setProblem(null);
+    setSaved("");
+    try {
+      const form = candidateTypeForm(candidate);
+      let template = form.template;
+      if (!candidate.template && host.templateFromFields && host.createNote && host.readNote && host.editNote) {
+        const text = await host.templateFromFields(form.name,
+          form.properties.map((property) => [property.key, property.kind] as [string, string]));
+        const receipt = await host.createNote({ title: form.name, folder: "Templates", body: "" });
+        const note = await host.readNote(receipt.path);
+        const length = new TextEncoder().encode(note.source).length;
+        await host.editNote({ path: receipt.path, revision: note.revision,
+          patches: [{ startByte: 0, endByte: length, replacement: text }] });
+        template = receipt.path;
+      }
+      const next = typeFromForm({ ...form, template });
+      const types = [...state.types, next];
+      await host.saveObjectTypes!(serializeTypes(types), state.file?.revision ?? null);
+      await state.reload();
+      setSaved(t("objects.adopted", "Added {name}. Existing notes were not changed.", { name: next.name }));
+    } catch (error) {
+      setProblem({ text: objectErrorMessage(error), conflict: isTypesConflict(error) });
+    } finally {
+      setAdopting(false);
+    }
   }
 
   function remove() {
@@ -262,7 +421,9 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
               <Icon name={iconFor(type.icon)} />
               <div className="obj-type-text">
                 <b>{type.name}</b>
-                <span>{type.folder ? `${type.folder}/` : "Vault root"} · {type.properties.length} {type.properties.length === 1 ? "property" : "properties"}</span>
+                <span>{type.folder ? `${type.folder}/` : "Vault root"} · {type.properties.length} {type.properties.length === 1 ? "property" : "properties"}
+                  {paths && !paths.includes(type.template) && <> · <span role="status">{t("objects.templateMissing", "Template missing: {template}", { template: type.template })}</span></>}
+                </span>
               </div>
               {edit && (
                 <button type="button" className="secondary" disabled={!!editing || saving}
@@ -276,7 +437,7 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
       )}
       {saved && !editing && <p className="instruction" role="status">{saved}</p>}
       {editing && (
-        <TypeFormView editing={editing} state={state} saving={saving} problem={problem}
+        <TypeFormView editing={editing} state={state} saving={saving} problem={problem} renameCount={renameCount}
           onChange={(form) => setEditing({ ...editing, form })} onSave={save} onRemove={remove}
           onCancel={() => { setEditing(null); setProblem(null); }}
           onReload={() => { void state.reload().then(() => { setProblem(null); setEditing(null); }); }}
@@ -288,6 +449,28 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
             Add a type
           </button>
         </div>
+      )}
+      {edit && !editing && adoptableCandidates(candidates, state.types).length > 0 && (
+        <section aria-label={t("objects.fromVault", "Looks like types in this vault")}>
+          <h3 className="obj-sub">{t("objects.fromVault", "Looks like types in this vault")}</h3>
+          <p className="instruction">{t("objects.fromVaultHint", "These folders already look like object types. Turning one into a type adds it here and changes no existing notes.")}</p>
+          <ul className="obj-types">
+            {adoptableCandidates(candidates, state.types).map((candidate) => (
+              <li key={`${candidate.name}:${candidate.folder}`} data-candidate={candidate.name}>
+                <div className="obj-type-text">
+                  <b>{candidate.name}</b>
+                  <span>{candidate.folder ? `${candidate.folder}/` : t("objects.vaultRoot", "Vault root")} · {t("objects.candidateNotes", "{count} notes · {properties}", { count: candidate.note_count, properties: candidate.common_properties.filter((hint) => hint.name !== "type" && hint.name !== "category").map((hint) => hint.name).join(", ") || t("objects.noProperties", "no shared properties") })}</span>
+                </div>
+                <button type="button" className="secondary" disabled={adopting}
+                  aria-label={t("objects.adopt", "Turn {name} into a type", { name: candidate.name })}
+                  onClick={() => void adopt(candidate)}>
+                  {t("objects.makeType", "Make this a type")}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {problem && !editing && <p className="obj-problem" role="alert">{problem.text}</p>}
+        </section>
       )}
     </>
   );

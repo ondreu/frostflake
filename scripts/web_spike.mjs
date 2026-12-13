@@ -3293,7 +3293,15 @@ async function objects(kind, url) {
     await explorer.getByRole("button", { name: "Objects" }).click();
     const objectsNav = page.getByRole("navigation", { name: "Objects" });
     await objectsNav.getByRole("button", { name: "Person" }).click();
-    await objectsNav.getByText("Person has no base yet. It is created with the first object.").waitFor();
+    await objectsNav.getByText("Person has no list yet.").waitFor();
+    // The missing list can be created here; it opens on the empty base, and
+    // creating objects afterwards leaves that generated base unchanged.
+    await objectsNav.getByRole("button", { name: "Create the Person list" }).click();
+    await page.locator("table.base-grid").waitFor();
+    assert.match((await exportStore(page))["People/Person.base"].toString("utf8"), /type == "Person"/);
+    await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-empty-base.png") });
+    await explorer.getByRole("button", { name: "Files" }).click();
+    await page.locator('nav[aria-label="Files"]').waitFor();
     await explorer.getByRole("button", { name: "Files" }).click();
     await page.locator('nav[aria-label="Files"]').waitFor();
 
@@ -3381,6 +3389,54 @@ async function objects(kind, url) {
       [ADA, ALAN, "People/Grace Example.md"]);
     assert.deepEqual((await grid.locator("thead th").allTextContents()).slice(0, 4), ["Name", "company", "met", "active"]);
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-explorer.png") });
+
+    // Bulk edit: select two rows, set company on both; bytes elsewhere stay.
+    const adaBefore = (await exportStore(page))[ADA].toString("utf8");
+    await grid.locator('input[aria-label="Select People/Ada Example.md"]').check();
+    await grid.locator('input[aria-label="Select People/Alan Example.md"]').check();
+    await page.getByRole("button", { name: "Set a property…" }).click();
+    const bulk = page.getByRole("form", { name: "Set a property on these objects" }).or(page.locator("form.base-bulk"));
+    await bulk.getByLabel("Property").selectOption("company");
+    await bulk.getByLabel("Value").fill("Bulk Co");
+    await bulk.getByRole("button", { name: "Set on selected" }).click();
+    await page.getByText("Set company on 2 notes.").waitFor();
+    stored = await exportStore(page);
+    assert.equal(stored[ADA].toString("utf8"),
+      "---\ntype: Person\ntags: [person]\ncompany: Bulk Co\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n",
+      "bulk edit changes only the company value");
+    assert.equal(stored[ALAN].toString("utf8"),
+      "---\ntype: Person\ntags: [person]\ncompany: Bulk Co\nmet:\nactive: false\n---\n\n# Alan Example\n\nNotes about Alan Example.\n");
+    assert.ok(!stored[ADA].toString("utf8").includes("Analytical"), "the old value is gone");
+
+    // Typed properties: open Ada from the grid; the card shows declared kinds
+    // (a date input for met, a checkbox for active).
+    await grid.locator(`tr[data-path="${ADA}"] button.base-open`).click();
+    await page.locator(`.note-header[data-path="${ADA}"]`).waitFor();
+    const dateInput = page.locator('input[type="date"][aria-label="met"]');
+    assert.equal(await dateInput.inputValue(), "2026-12-01", "the declared date kind edits as a date");
+    assert.equal(await page.locator('input[type="checkbox"][aria-label="active"]').isChecked(), true);
+    await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-properties.png") });
+
+    // Rename the type: the consequence counts the notes, Apply rename rewrites
+    // only their type lines, and types.json + the generated base follow.
+    await page.getByRole("button", { name: "Settings" }).click();
+    const settings2 = page.getByRole("region", { name: "Settings" });
+    await settings2.getByRole("button", { name: "Objects", exact: true }).click();
+    await settings2.getByRole("button", { name: "Edit Person" }).click();
+    const personForm = settings2.getByRole("form", { name: "Edit Person" });
+    await personForm.getByLabel("Name", { exact: true }).fill("Contact");
+    await settings2.getByText(/notes have type: Person/).waitFor();
+    await settings2.getByRole("button", { name: "Apply rename" }).click();
+    await settings2.getByText(/Renamed Person to Contact/).waitFor();
+    stored = await exportStore(page);
+    assert.equal(stored[ADA].toString("utf8"),
+      "---\ntype: Contact\ntags: [person]\ncompany: Bulk Co\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n",
+      "rename rewrites only the type line");
+    const renamedTypes = JSON.parse(stored[TYPES].toString("utf8"));
+    assert.deepEqual(renamedTypes.types.map((type) => type.name), ["Contact"]);
+    assert.ok(stored["People/Person.base"].toString("utf8").includes('type == "Person"'),
+      "the old hand-visible base file is left alone");
+    await settings2.getByRole("button", { name: "Close settings" }).click();
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
     await explorer.getByRole("button", { name: "Objects" }).waitFor();

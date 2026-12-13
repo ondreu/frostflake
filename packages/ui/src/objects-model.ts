@@ -1,4 +1,4 @@
-import type { Json, ObjectBase, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
+import type { DetectedObjectCandidate, Json, ObjectBase, ObjectProperty, ObjectReceipt, ObjectType } from "./host";
 
 // Object types in the UI: the Settings form's state, the file it writes, the
 // values a "New object" dialog sends, and the sentences for the core's codes.
@@ -289,4 +289,254 @@ export function isTypesConflict(error: unknown): boolean {
 /** The icon token as a known icon name, or null. */
 export function knownIcon(token: string, names: readonly string[]): string | null {
   return names.includes(token) ? token : null;
+}
+
+// ---- Refine pass: beginner helpers (kind labels, rename following, typed
+// property rows, link suggestions, bulk edits, detected-candidate adoption).
+// Pure logic; the core stays authoritative for every rule it checks.
+
+export type ConventionsLike = { object_candidates: DetectedObjectCandidate[] };
+
+/** Plain words for a declared kind, for selects and dialogs. */
+export function kindLabel(kind: PropertyKind): string {
+  switch (kind) {
+    case "text": return "Text";
+    case "number": return "Number";
+    case "date": return "Date";
+    case "checkbox": return "Yes/no";
+    case "list": return "List";
+    case "link": return "Link to a type";
+  }
+}
+
+/** A link property without a target type that exists, caught before the core runs. */
+export function precheckLinkTarget(form: TypeForm, types: ObjectType[]): string | null {
+  const known = new Set(types.map((type) => type.name));
+  // The type being edited keeps its own name available as a target.
+  if (form.name.trim()) known.add(form.name.trim());
+  for (const property of form.properties) {
+    if (property.kind !== "link") continue;
+    const target = property.target.trim();
+    if (!target) return `Property ${property.key.trim() || "(no key yet)"} needs a target type.`;
+    if (!known.has(target)) return `Property ${property.key.trim() || "(no key yet)"} points at ${target}, which is not a type here.`;
+  }
+  return null;
+}
+
+/** The types with every link target that named `from` retargeted to `to`. */
+export function renameFollowTypes(types: ObjectType[], from: string, to: string): ObjectType[] {
+  if (from === to) return [...types];
+  return types.map((type) => ({
+    ...type,
+    name: type.name === from ? to : type.name,
+    properties: type.properties.map((property) => (
+      property.kind === "link" && property.target === from ? { ...property, target: to } : property
+    )),
+  }));
+}
+
+/**
+ * A note's source with its frontmatter `type:` line renamed, byte for byte
+ * everywhere else (quotes, CRLF and comments survive). A note without that
+ * exact type value is returned unchanged.
+ */
+export function renameNote(source: string, from: string, to: string): string {
+  if (from === to) return source;
+  const lines = source.split(/(\r\n|\n)/);
+  // Find the frontmatter block: first line ---, then key lines until ---/...
+  let open = -1;
+  for (let i = 0; i < lines.length; i += 2) {
+    const content = lines[i].replace(/\r$/, "");
+    if (content === "---") { open = i; break; }
+    if (content.trim() !== "") break;
+  }
+  if (open < 0) return source;
+  for (let i = open + 2; i < lines.length; i += 2) {
+    const raw = lines[i];
+    const content = raw.replace(/\r$/, "");
+    if (content === "---" || content === "...") break;
+    const match = content.match(/^type:\s*(.*)$/);
+    if (!match) continue;
+    const rest = match[1].trim();
+    const quoted = rest.startsWith('"') || rest.startsWith("'");
+    const value = quoted ? rest.slice(1, -1) : rest;
+    if (value !== from) return source;
+    const prefix = raw.slice(0, raw.length - content.length);
+    const colon = content.indexOf(":");
+    const head = content.slice(0, colon + 1);
+    const indent = content.slice(colon + 1).match(/^\s*/)?.[0] ?? " ";
+    const quote = quoted ? rest[0] : "";
+    lines[i] = `${prefix}${head}${indent}${quote}${to}${quote}`;
+    return lines.join("");
+  }
+  return source;
+}
+
+function yamlScalarText(value: string): string {
+  // Mirrors pkm-template's yaml_scalar: plain when it stays one YAML token.
+  const keyword = ["true", "false", "yes", "no", "on", "off", "null", "~", "y", "n"].includes(value.toLowerCase());
+  const allowed = new Set(" _-./:,()'".split(""));
+  const plain = !keyword
+    && value.length > 0
+    && value[0] !== " "
+    && !value.endsWith(" ")
+    && !value.includes(": ")
+    && !value.includes(" #")
+    && [...value].every((character) => /[A-Za-z0-9\u00C0-\uFFFF]/.test(character) || allowed.has(character));
+  return plain ? value : JSON.stringify(value);
+}
+
+/**
+ * The base text `plan_type_base` renders for a type, mirrored so the app can
+ * plan a missing base and recognise the generated text after a rename. The
+ * core's `ensure_type_base` stays authoritative for the write itself; this
+ * text must match it byte for byte (asserted in the model tests).
+ */
+export function planTypeBaseText(kind: ObjectType): string {
+  const filter = `type == "${kind.name}" && file.ext == "md"`;
+  let out = `filters: '${filter.replace(/'/g, "''")}'\n`;
+  out += "views:\n";
+  out += `  - type: ${kind.view.kind}\n`;
+  out += `    name: ${yamlScalarText(kind.view.name ?? kind.name)}\n`;
+  out += "    order:\n      - file.name\n";
+  for (const column of kind.view.columns) out += `      - ${yamlScalarText(column)}\n`;
+  if (kind.view.sort.length === 0) {
+    out += "    sort: []\n";
+  } else {
+    out += "    sort:\n";
+    for (const sort of kind.view.sort) {
+      out += `      - property: ${yamlScalarText(sort.property)}\n`;
+      out += `        direction: ${sort.descending ? "DESC" : "ASC"}\n`;
+    }
+  }
+  return out;
+}
+
+export type DeclaredRow = { key: string; value: Json; declared?: ObjectProperty; missing: boolean };
+
+/** The properties card's rows: declared properties (missing ones included) in
+ * declaration order after `type`, then any undeclared keys as stored. */
+export function declaredRows(
+  type: ObjectType | undefined,
+  properties: [string, Json][],
+): DeclaredRow[] {
+  const present = new Map(properties);
+  const rows: DeclaredRow[] = [];
+  if (present.has("type")) rows.push({ key: "type", value: present.get("type") as Json, missing: false });
+  if (type) {
+    for (const property of type.properties) {
+      rows.push({
+        key: property.key,
+        value: present.get(property.key) ?? null,
+        declared: property,
+        missing: !present.has(property.key),
+      });
+    }
+  }
+  for (const [key, value] of properties) {
+    if (key === "type") continue;
+    if (type?.properties.some((property) => property.key === key)) continue;
+    rows.push({ key, value, missing: false });
+  }
+  return rows;
+}
+
+/** The declared properties a note does not carry yet. */
+export function missingDeclared(type: ObjectType, properties: [string, Json][]): ObjectProperty[] {
+  const present = new Set(properties.map(([key]) => key));
+  return type.properties.filter((property) => !present.has(property.key));
+}
+
+/**
+ * Titles a link property can point at: the top-level notes of the target
+ * type's folder when it has no variables (the create dialog's rule).
+ */
+export function linkSuggestions(
+  paths: string[],
+  types: ObjectType[],
+  property: ObjectProperty,
+): string[] {
+  if (property.kind !== "link" || !property.target) return [];
+  const target = types.find((type) => type.name === property.target);
+  if (!target || target.folder.includes("{{")) return [];
+  const prefix = target.folder ? `${target.folder}/` : "";
+  return paths
+    .filter((path) => /\.md$/i.test(path) && path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
+    .map((path) => path.slice(prefix.length).replace(/\.md$/i, ""))
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, 200);
+}
+
+export type BulkValue =
+  | { kind: "text"; text: string }
+  | { kind: "number"; text: string }
+  | { kind: "date"; text: string }
+  | { kind: "checkbox"; checked: boolean }
+  | { kind: "list"; text: string }
+  | { kind: "link"; text: string };
+
+export type BulkEditItem = { path: string; set: Record<string, Json> };
+
+/** One property edit per row for a bulk value, or nothing when the value does
+ * not match its kind (the core would refuse it per note anyway). */
+export function bulkEditPlan(
+  rows: { path: string }[],
+  edit: { property: string; value: BulkValue },
+): BulkEditItem[] {
+  const { property, value } = edit;
+  let json: Json;
+  switch (value.kind) {
+    case "checkbox": json = value.checked; break;
+    case "number": {
+      const trimmed = value.text.trim();
+      const number = Number(trimmed);
+      if (!trimmed || !Number.isFinite(number)) return [];
+      json = number;
+      break;
+    }
+    case "date": {
+      const trimmed = value.text.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return [];
+      const [year, month, day] = trimmed.split("-").map(Number);
+      const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month! - 1] ?? 0;
+      if (!(month >= 1 && month <= 12 && day >= 1 && day <= days)) return [];
+      json = trimmed;
+      break;
+    }
+    case "list": json = splitList(value.text); break;
+    default: json = value.text.trim();
+  }
+  return rows.map((row) => ({ path: row.path, set: { [property]: json } }));
+}
+
+/** The type form for a detected candidate: its folder and common properties
+ * (the `type`/`category` keys that detected it are not properties). */
+export function candidateTypeForm(candidate: DetectedObjectCandidate): TypeForm {
+  return {
+    name: candidate.name,
+    icon: "file",
+    folder: candidate.folder,
+    fileName: "",
+    template: candidate.template ?? `Templates/${candidate.name}.md`,
+    properties: candidate.common_properties
+      .filter((hint) => hint.name !== "type" && hint.name !== "category")
+      .map((hint) => ({
+        key: hint.name,
+        kind: (hint.kind === "checkbox" || hint.kind === "date" || hint.kind === "number" || hint.kind === "list"
+          ? hint.kind : "text") as PropertyKind,
+        target: "",
+        defaultText: "",
+      })),
+  };
+}
+
+/** Detected candidates the vault does not declare as types yet. */
+export function adoptableCandidates(
+  found: ConventionsLike | null,
+  types: ObjectType[],
+): DetectedObjectCandidate[] {
+  if (!found) return [];
+  const declared = new Set(types.map((type) => type.name.toLowerCase()));
+  return found.object_candidates.filter((candidate) => !declared.has(candidate.name.toLowerCase()));
 }

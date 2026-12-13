@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { Json, Properties, PropertyEdit } from "./host";
+import type { Json, ObjectType, Properties, PropertyEdit } from "./host";
+import { declaredRows, linkSuggestions, type DeclaredRow } from "./objects-model";
+import { t } from "./i18n";
 import { Icon } from "./icons";
 import { dateLink, relativeDate } from "./units";
 
@@ -13,6 +15,16 @@ type Props = {
   relativeDates: boolean;
   /** Writes the edit; false when it was not saved (the status says why). */
   onEdit: (edit: PropertyEdit) => Promise<boolean>;
+  /** The note's declared object type, when the vault declares it. */
+  declaredType?: ObjectType;
+  /** Every declared type, for link suggestions. */
+  types?: ObjectType[];
+  /** Vault paths for link suggestions; loaded by the card when omitted. */
+  paths?: string[] | null;
+  /** Loads the vault paths for link suggestions. */
+  loadPaths?: () => Promise<string[]>;
+  /** The note's `type:` value when the vault does not declare it, so the card can say so. */
+  unknownType?: string | null;
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -136,10 +148,54 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
 }
 
 /** How a value shows and edits, by its type. */
-function Value({ name, value, canWrite, relativeDates, set }: {
+function Value({ name, value, canWrite, relativeDates, set, declared, suggestions }: {
   name: string; value: Json; canWrite: boolean; relativeDates: boolean; set: (value: Json) => Promise<boolean>;
+  declared?: DeclaredRow["declared"]; suggestions?: string[];
 }): ReactNode {
   const tags = /^tags?$/i.test(name);
+  // A declared property edits by its declared kind, whatever shape the file
+  // currently holds (a hand-edited note may carry the wrong shape; the core
+  // refuses a wrong-kind commit with a plain sentence).
+  if (declared && canWrite) {
+    if (declared.kind === "checkbox") {
+      return <input type="checkbox" className="prop-check" aria-label={name} checked={value === true}
+        onChange={(event) => void set(event.currentTarget.checked)} />;
+    }
+    if (declared.kind === "date") {
+      const current = typeof value === "string" ? value : "";
+      const iso = ISO_DATE.test(current) ? dateLink(current) : null;
+      return (
+        <span className="prop-date">
+          <TextField label={name} type="date" value={current} onCommit={(next) => set(next)} />
+          {relativeDates && iso && <span className="prop-relative">{relativeDate(iso, new Date())}</span>}
+        </span>
+      );
+    }
+    if (declared.kind === "number") {
+      return <TextField label={name} type="number" value={value === null ? "" : String(value)}
+        onCommit={(next) => set(next.trim() === "" ? null : Number(next))} />;
+    }
+    if (declared.kind === "list") {
+      const items = Array.isArray(value) ? value.map((item) => String(item)) : value === null || value === "" ? [] : [String(value)];
+      return <ListField label={name} items={items} tags={false} canWrite={canWrite} onCommit={set} />;
+    }
+    if (declared.kind === "link") {
+      const listId = `${name}-links`;
+      const broken = typeof value === "string" && value.trim() !== "" && suggestions !== undefined && !suggestions.includes(value.trim());
+      return (
+        <span>
+          <TextField label={name} value={value === null ? "" : String(value)} onCommit={(next) => set(next)} />
+          {suggestions && suggestions.length > 0 && (
+            <datalist id={listId}>{suggestions.map((title) => <option key={title} value={title} />)}</datalist>
+          )}
+          {broken && <span className="prop-relative" role="status">{
+            t("properties.noSuchLink", "No such {target} note yet.", { target: declared.target ?? "linked" })
+          }</span>}
+        </span>
+      );
+    }
+    return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
+  }
   if (Array.isArray(value) && value.every(isScalar)) {
     return <ListField label={name} items={value.map(text)} tags={tags} canWrite={canWrite} onCommit={set} />;
   }
@@ -175,13 +231,22 @@ function Value({ name, value, canWrite, relativeDates, set }: {
   return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
 }
 
-export function PropertiesCard({ properties, canWrite, relativeDates, onEdit }: Props) {
+export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType }: Props) {
   const [adding, setAdding] = useState(false);
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
   /** The add is being saved: the form waits for it, so a second property cannot overtake it. */
   const [saving, setSaving] = useState(false);
   const list = properties.properties;
+  const [loadedPaths, setLoadedPaths] = useState<string[] | null>(paths ?? null);
+  useEffect(() => { if (paths) setLoadedPaths(paths); }, [paths]);
+  const needsPaths = Boolean(declaredType?.properties.some((property) => property.kind === "link"));
+  useEffect(() => {
+    if (!needsPaths || paths || !loadPaths) return;
+    let live = true;
+    void loadPaths().then((next) => { if (live) setLoadedPaths(next); }, () => {});
+    return () => { live = false; };
+  }, [needsPaths, paths, loadPaths]);
 
   if (list === null) {
     return (
@@ -211,23 +276,36 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit }: 
     }
   }
 
+  const rows = declaredRows(declaredType, list);
   return (
     <div className="u-props-card">
-      {list.length > 0 && (
+      {unknownType && (
+        <p className="prop-relative" role="status">
+          {t("properties.unknownType", "Unknown type: {type}. Its properties edit as plain values.", { type: unknownType })}
+        </p>
+      )}
+      {rows.length > 0 && (
         <dl className="u-props" aria-label="Properties">
-          {list.map(([name, current]) => (
+          {rows.map((row) => {
+            const name = row.key;
+            const current = row.value;
+            const suggestions = row.declared?.kind === "link" && loadedPaths
+              ? linkSuggestions(loadedPaths, types, row.declared) : undefined;
+            return (
             <div key={name} className="prop-row">
               <dt>{name}</dt>
               <dd>
                 <Value name={name} value={current} canWrite={canWrite} relativeDates={relativeDates}
+                  declared={row.declared} suggestions={suggestions}
                   set={(next) => onEdit({ set: { [name]: next } })} />
               </dd>
-              {canWrite && (
+              {canWrite && !row.missing && (
                 <button type="button" className="icobtn prop-remove" aria-label={`Remove property ${name}`}
                   onClick={() => void onEdit({ remove: [name] })}><Icon name="x" /></button>
               )}
             </div>
-          ))}
+            );
+          })}
         </dl>
       )}
       {canWrite && !adding && (
