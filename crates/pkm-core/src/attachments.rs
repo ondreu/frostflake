@@ -94,9 +94,10 @@ pub fn resolve_folder_setting(
 /// The vault-relative segments of a folder spelling must each be a plain,
 /// visible, portable segment (no empty, `.`, `..`, or hidden segment).
 fn validate_path_segments(path: &str) -> Result<(), AttachmentError> {
-    if path.split('/').any(|seg| {
-        seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.')
-    }) {
+    if path
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
+    {
         return Err(AttachmentError::InvalidName);
     }
     crate::portable::check_relative_path(path).map_err(|_| AttachmentError::InvalidName)
@@ -107,9 +108,7 @@ fn validate_path_segments(path: &str) -> Result<(), AttachmentError> {
 /// file is missing, invalid JSON, or carries no usable value. An unusable
 /// value (a folder that would escape the vault) is the one refusal, so the
 /// caller reports it instead of silently importing elsewhere.
-pub fn obsidian_folder_setting(
-    app_json: Option<&str>,
-) -> Result<FolderSetting, AttachmentError> {
+pub fn obsidian_folder_setting(app_json: Option<&str>) -> Result<FolderSetting, AttachmentError> {
     let Some(text) = app_json else {
         return Ok(FolderSetting::Default);
     };
@@ -154,7 +153,8 @@ pub fn plan_folder_import(taken: &[String], sources: &[String]) -> FolderPlan {
                 .split('/')
                 .any(|seg| seg.is_empty() || seg == "." || seg == "..")
         {
-            plan.skipped.push((source.clone(), "invalid_path".to_owned()));
+            plan.skipped
+                .push((source.clone(), "invalid_path".to_owned()));
             continue;
         }
         if source.split('/').any(|seg| seg.starts_with('.')) {
@@ -166,10 +166,7 @@ pub fn plan_folder_import(taken: &[String], sources: &[String]) -> FolderPlan {
             // The same unique-name rule as one attachment, against every
             // path already in the vault and every path planned so far.
             let (folder, name) = match path.rfind('/') {
-                Some(index) => (
-                    path[..index].to_owned(),
-                    path[index + 1..].to_owned(),
-                ),
+                Some(index) => (path[..index].to_owned(), path[index + 1..].to_owned()),
                 None => (String::new(), path.clone()),
             };
             let names: Vec<String> = used
@@ -548,7 +545,10 @@ mod tests {
     fn a_folder_setting_names_the_default() {
         assert_eq!(folder_setting(None).unwrap(), FolderSetting::Default);
         assert_eq!(folder_setting(Some("/")).unwrap(), FolderSetting::VaultRoot);
-        assert_eq!(folder_setting(Some("./")).unwrap(), FolderSetting::BesideNote);
+        assert_eq!(
+            folder_setting(Some("./")).unwrap(),
+            FolderSetting::BesideNote
+        );
         assert_eq!(
             folder_setting(Some("./assets")).unwrap(),
             FolderSetting::BesideNoteSubfolder("assets".into())
@@ -599,19 +599,13 @@ mod tests {
             ""
         );
         assert_eq!(
-            resolve_folder_setting(
-                &FolderSetting::BesideNoteSubfolder("assets".into()),
-                note
-            )
-            .unwrap(),
+            resolve_folder_setting(&FolderSetting::BesideNoteSubfolder("assets".into()), note)
+                .unwrap(),
             "Research/assets"
         );
         assert_eq!(
-            resolve_folder_setting(
-                &FolderSetting::BesideNoteSubfolder("assets".into()),
-                None
-            )
-            .unwrap(),
+            resolve_folder_setting(&FolderSetting::BesideNoteSubfolder("assets".into()), None)
+                .unwrap(),
             "assets"
         );
         assert_eq!(
@@ -622,9 +616,7 @@ mod tests {
 
     #[test]
     fn the_obsidian_setting_maps_onto_a_folder_setting() {
-        let setting = |app_json: &str| {
-            obsidian_folder_setting(Some(app_json)).unwrap()
-        };
+        let setting = |app_json: &str| obsidian_folder_setting(Some(app_json)).unwrap();
         assert_eq!(setting("{}"), FolderSetting::Default);
         assert_eq!(
             setting("{\"attachmentFolderPath\": \"/\"}"),

@@ -3,7 +3,9 @@
 //! file, in the link's own style, with every byte outside the edited
 //! target part unchanged.
 
-use pkm_retrieval::link_update::{LinkPlan, plan_attachment_updates, plan_broken_links, plan_link_updates};
+use pkm_retrieval::link_update::{
+    LinkPlan, plan_attachment_updates, plan_broken_links, plan_link_updates,
+};
 
 fn notes(items: &[(&str, &str)]) -> Vec<(String, String)> {
     items

@@ -2681,7 +2681,10 @@ pub unsafe extern "C" fn pkm_plan_attachment(ptr: *const u8, len: usize) -> i32 
         match serde_json::from_slice::<serde_json::Value>(input(ptr, len)) {
             Ok(request) => {
                 let text = |key: &str| {
-                    request.get(key).and_then(|value| value.as_str()).map(str::to_owned)
+                    request
+                        .get(key)
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
                 };
                 let name = request.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 let size = request.get("size").and_then(|v| v.as_u64()).unwrap_or(0);

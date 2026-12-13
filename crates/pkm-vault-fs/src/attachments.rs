@@ -450,7 +450,9 @@ impl Vault {
                 continue;
             };
             if bytes.len() as u64 > limit {
-                report.skipped.push((source.clone(), "too_large".to_owned()));
+                report
+                    .skipped
+                    .push((source.clone(), "too_large".to_owned()));
                 continue;
             }
             self.check_write(Path::new(target))?;
@@ -672,7 +674,10 @@ mod tests {
         );
         assert!(vault.attachment_info("Attachments/missing.pdf").is_err());
         assert!(matches!(
-            vault.attachment_info("Attachments/raw.bin").unwrap().file_kind,
+            vault
+                .attachment_info("Attachments/raw.bin")
+                .unwrap()
+                .file_kind,
             FileKind::Other { .. }
         ));
     }
@@ -713,9 +718,7 @@ mod tests {
             b"%PDF-1.7\n"
         );
         assert_eq!(
-            vault
-                .read_attachment("Attachments/a b 1.pdf", 64)
-                .unwrap(),
+            vault.read_attachment("Attachments/a b 1.pdf", 64).unwrap(),
             b"replacement bytes"
         );
         assert_eq!(
@@ -724,10 +727,7 @@ mod tests {
         );
         // An over-limit file is skipped and named, not written.
         let report = vault
-            .import_folder(
-                &[("big.bin".to_owned(), vec![0u8; 10])],
-                4,
-            )
+            .import_folder(&[("big.bin".to_owned(), vec![0u8; 10])], 4)
             .unwrap();
         assert!(report.copied.is_empty());
         assert_eq!(
@@ -754,9 +754,18 @@ mod tests {
         assert_eq!(receipt.path, "pic.png");
         assert_eq!(receipt.embed, "![[pic.png]]");
         // An invalid device setting is refused, never silently replaced.
-        assert!(vault
-            .import_attachment_with_setting(b"b", "x.png", None, Some("Note.md"), 1024, Some("../x"))
-            .is_err());
+        assert!(
+            vault
+                .import_attachment_with_setting(
+                    b"b",
+                    "x.png",
+                    None,
+                    Some("Note.md"),
+                    1024,
+                    Some("../x")
+                )
+                .is_err()
+        );
         // An external Obsidian vault's own setting wins over the device's.
         let root = fixture();
         fs::create_dir_all(root.path().join(".obsidian")).unwrap();
