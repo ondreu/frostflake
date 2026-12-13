@@ -228,18 +228,15 @@ impl Vault {
         let outcome = self.create_base(path, bytes);
         match outcome {
             crate::BaseOutcome::Created { path, revision } => Ok(crate::NoteReceipt { path, revision }),
-            crate::BaseOutcome::Unchanged { .. } => Err(crate::object_error(
-                "exists",
-                format!("{path} is already in this vault."),
-            )),
-            crate::BaseOutcome::Modified { .. } => Err(crate::object_error(
-                "exists",
-                format!("{path} already exists; the automatic view was not written over it."),
-            )),
-            crate::BaseOutcome::Failed { message, .. } => Err(crate::object_error(
-                "storage_failed",
-                format!("The base file could not be saved. {message}"),
-            )),
+            crate::BaseOutcome::Unchanged { .. } => Err(VaultError::InvalidBase(format!(
+                "{path} is already in this vault."
+            ))),
+            crate::BaseOutcome::Modified { .. } => Err(VaultError::InvalidBase(format!(
+                "{path} already exists; the automatic view was not written over it."
+            ))),
+            crate::BaseOutcome::Failed { message, .. } => Err(VaultError::InvalidBase(format!(
+                "The base file could not be saved. {message}"
+            ))),
         }
     }
 

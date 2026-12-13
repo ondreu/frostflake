@@ -488,7 +488,7 @@ impl Vault {
         }
     }
 
-    fn create_base(&self, path: &str, bytes: &[u8]) -> BaseOutcome {
+    pub(crate) fn create_base(&self, path: &str, bytes: &[u8]) -> BaseOutcome {
         let text = String::from_utf8_lossy(bytes).into_owned();
         let revision = Note::from_source(text.clone()).revision().to_string();
         let write = || -> Result<(), VaultError> {
