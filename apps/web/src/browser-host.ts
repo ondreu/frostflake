@@ -1575,7 +1575,7 @@ export function browserHost(
       }
       let set: ObjectTypes;
       try {
-        set = core.objectTypes(types);
+        set = await core.objectTypes(types);
       } catch (error) {
         throw shapedObject(error);
       }
@@ -1593,7 +1593,7 @@ export function browserHost(
         // The base text depends only on the type, never on the template's
         // words; a missing template still plans the list.
         const template = templateBytes === null ? "# {{title}}\n" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(templateBytes);
-        plan = core.createObject({
+        plan = await core.createObject({
           types, type: type.name, title: "Base plan", properties: {}, template, now: localNow(),
         });
       } catch (error) {
