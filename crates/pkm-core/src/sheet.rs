@@ -7,7 +7,7 @@
 //! so an edit replaces exactly that range and every other byte, the line
 //! endings and the quoting style of untouched cells, stays as it was.
 
-use pkm_formula::Cell;
+use pkm_formula::Cell as FormulaCell;
 
 /// One cell: its value and the byte range of its raw text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,7 +325,7 @@ pub fn recalculate_sheet(source: &str) -> Result<Vec<Vec<Option<String>>>, Sheet
         .first()
         .map(|row| row.cells.iter().map(|cell| cell.value.clone()).collect())
         .unwrap_or_default();
-    let mut rows: Vec<Vec<Cell>> = sheet
+    let mut rows: Vec<Vec<FormulaCell>> = sheet
         .rows
         .iter()
         .skip(1)
@@ -333,15 +333,15 @@ pub fn recalculate_sheet(source: &str) -> Result<Vec<Vec<Option<String>>>, Sheet
             row.cells
                 .iter()
                 .map(|cell| match cell.value.strip_prefix('=') {
-                    Some(formula) => Cell::Formula(formula.trim().to_owned()),
-                    None => Cell::Plain(cell.value.clone()),
+                    Some(formula) => FormulaCell::Formula(formula.trim().to_owned()),
+                    None => FormulaCell::Plain(cell.value.clone()),
                 })
                 .collect()
         })
         .collect();
     let format = pkm_formula::number::infer(rows.iter().flatten().filter_map(|cell| match cell {
-        Cell::Plain(text) => Some(text.as_str()),
-        Cell::Formula(_) => None,
+        FormulaCell::Plain(text) => Some(text.as_str()),
+        FormulaCell::Formula(_) => None,
     }));
     let table = pkm_formula::Table {
         header,
