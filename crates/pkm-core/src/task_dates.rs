@@ -37,7 +37,7 @@ pub fn parse_natural_date(text: &str, today: &str) -> Option<NaturalDate> {
     if words.len() == 1 {
         let word = words[0];
         if is_date_shape(word) {
-            return date_parts(word).map(|parts| format_date(parts));
+            return date_parts(word).map(format_date);
         }
         return match word {
             "today" => Some(format_date(today_parts)),
@@ -55,30 +55,34 @@ pub fn parse_natural_date(text: &str, today: &str) -> Option<NaturalDate> {
         "next year" => add_months(today_parts, 12).map(format_date),
         "last year" => add_months(today_parts, -12).map(format_date),
         _ => {
-            if let Some((modifier, weekday)) = joined.split_once(' ') {
-                if matches!(modifier, "next" | "last") {
-                    return weekday_offset(weekday, base).and_then(|off| {
-                        let shifted = if modifier == "next" {
-                            if off <= 0 { off + 7 } else { off }
-                        } else if off >= 0 {
-                            off - 7
-                        } else {
-                            off
-                        };
-                        Some(format_date(date_from_number(base + shifted)))
-                    });
-                }
-            }
-            if words[0] == "in" && words.len() == 3 {
-                if let Ok(n) = words[1].parse::<i64>() {
-                    let days = match words[2] {
-                        "day" | "days" => Some(n),
-                        "week" | "weeks" => Some(n * 7),
-                        "month" | "months" => return add_months(today_parts, n).map(format_date),
-                        _ => None,
+            // `next/last <weekday>`: strict (never today).
+            if let Some((modifier, weekday)) = joined.split_once(' ')
+                && matches!(modifier, "next" | "last")
+            {
+                return weekday_offset(weekday, base).map(|off| {
+                    let shifted = if modifier == "next" {
+                        if off == 0 { 7 } else { off }
+                    } else if off == 0 {
+                        -7
+                    } else if off > 0 {
+                        off - 7
+                    } else {
+                        off
                     };
-                    return days.map(|d| format_date(date_from_number(base + d)));
-                }
+                    format_date(date_from_number(base + shifted))
+                });
+            }
+            if words[0] == "in"
+                && words.len() == 3
+                && let Ok(n) = words[1].parse::<i64>()
+            {
+                let days = match words[2] {
+                    "day" | "days" => Some(n),
+                    "week" | "weeks" => Some(n * 7),
+                    "month" | "months" => return add_months(today_parts, n).map(format_date),
+                    _ => None,
+                };
+                return days.map(|d| format_date(date_from_number(base + d)));
             }
             None
         }
@@ -185,7 +189,7 @@ pub fn parse_repeat(text: &str) -> Option<RepeatRule> {
         words.truncate(words.len() - 2);
     }
     let mut pos = 0usize;
-    fn peek<'a>(pos: usize, words: &'a [String]) -> Option<&'a str> {
+    fn peek(pos: usize, words: &[String]) -> Option<&str> {
         words.get(pos).map(String::as_str)
     }
     if peek(pos, &words) != Some("every") {
@@ -338,14 +342,10 @@ fn advance_once(rule: &RepeatRule, base: (i32, u32, u32)) -> Option<(i32, u32, u
         RepeatUnit::Weekday => {
             // Next Mon-Fri day strictly after base (Sat/Sun roll to Monday).
             let weekday = (number + 3).rem_euclid(7); // Mon=0
-            let step = if weekday == 4 {
-                3 // Friday -> Monday
-            } else if weekday == 5 {
-                2 // Saturday -> Monday
-            } else if weekday == 6 {
-                1 // Sunday -> Monday
-            } else {
-                1
+            let step = match weekday {
+                4 => 3, // Friday -> Monday
+                5 => 2, // Saturday -> Monday
+                _ => 1,
             };
             Some(date_from_number(number + step))
         }

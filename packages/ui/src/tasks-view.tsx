@@ -5,8 +5,8 @@ import { useIsMobile } from "./mobile";
 import { t } from "./i18n";
 import { useSettings } from "./settings";
 import {
-  FILTER_CHIPS, GLOBAL_FILTER, boardColumns, composeTaskText, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
-  editTask, listGroups, localDate, matrixQuadrants, openCount, queryGroups, taskKey, toggledStatus,
+  FILTER_CHIPS, GLOBAL_FILTER, boardColumns, completeTask, composeTaskText, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
+  editTask, listGroups, localDate, matrixQuadrants, openCount, parseNaturalDate, queryGroups, taskKey, toggledStatus,
   type FilterChip,
 } from "./tasks-model";
 
