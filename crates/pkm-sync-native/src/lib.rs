@@ -441,7 +441,7 @@ impl FileStateStore {
             let epoch: pkm_sync::KeyEpoch = epoch
                 .parse()
                 .map_err(|_| SyncError::State("epoch-keys.json is invalid".into()))?;
-            let mut raw = [0u8; 32];
+            let raw = [0u8; 32];
             let raw_bytes = (0..32).try_fold(raw, |mut acc, i| {
                 let pair = key.get(i * 2..i * 2 + 2)?;
                 acc[i] = u8::from_str_radix(pair, 16).ok()?;
