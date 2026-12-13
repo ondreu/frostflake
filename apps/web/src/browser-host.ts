@@ -4,6 +4,9 @@ import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { importEmbed, uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import type { NoteStore } from "./storage.ts";
+import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions.ts";
+
+const RENAME_KEY = (plan: string) => `pkm-tag-rename-${plan}`;
 
 const messages = {
   invalid_range: "The selection must start and end at character boundaries.",
@@ -269,6 +272,8 @@ export function browserHost(
   } | null,
   /** The vault id the draft side store is keyed by; null (server mode) keeps no drafts. */
   draftVaultId: string | null = null,
+  /** An external folder opened read-only until the user confirms editing. */
+  readOnly = false,
 ): NoteHost {
   /**
    * The persistent draft side store (WEX-01/WEX-02), opened lazily beside
@@ -415,7 +420,7 @@ export function browserHost(
   };
   return {
     async capabilities() {
-      return { write: true, batch: false, recover: false, search: true };
+      return { write: !readOnly, batch: false, recover: false, search: true };
     },
     // The visual Mermaid editor reads and plans through the same lazy core module.
     mermaidModel: (source, index) => core.mermaidModel(source, index),
@@ -463,6 +468,9 @@ export function browserHost(
       try {
         result = await store.edit({ path, expectedRevision: revision, patches });
       } catch (error) {
+        // An external folder that has not been approved for editing refuses
+        // with a clear code; do not bury it under a generic storage failure.
+        if ((error as { code?: string })?.code === "read_only") throw error;
         throw failed("storage_failed", `The browser could not save the note. The draft is kept. ${describe(error)}`);
       }
       if (result.ok) {
@@ -662,6 +670,83 @@ export function browserHost(
         }
       }
       return core.search(notes, query, criteria ?? null, cursor ?? null, 20);
+    },
+    async tagNotes(tag) {
+      const notes: { path: string; source: string }[] = [];
+      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+      for (const path of await this.listPaths()) {
+        if (!/\.md$/i.test(path)) continue;
+        try {
+          notes.push({ path, source: decoder.decode((await store.read(path)).bytes) });
+        } catch {
+          // Gone or not UTF-8 since listing: the shared core never sees it.
+        }
+      }
+      try {
+        return core.tagNotes(notes, tag);
+      } catch (error) {
+        throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
+      }
+    },
+    async planTagRename(from, to) {
+      if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
+      const notes: { path: string; source: string; revision: string }[] = [];
+      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+      for (const path of await this.listPaths()) {
+        if (!/\.md$/i.test(path)) continue;
+        try {
+          const stored = await store.read(path);
+          notes.push({ path, source: decoder.decode(stored.bytes), revision: stored.revision });
+        } catch {
+          // Gone or not UTF-8 since listing: the core never sees it.
+        }
+      }
+      let planned: TagRenamePreview;
+      try {
+        const result = core.tagRenamePlan(notes, from, to);
+        planned = { from, to, batch_id: `web-${result.plan}`,
+          plan: result.plan, updates: result.updates, skipped: result.skipped };
+      } catch (error) {
+        throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
+      }
+      // The plan is the journal: a resend of the same preview can only apply
+      // these exact byte edits at these exact revisions.
+      try { localStorage.setItem(RENAME_KEY(planned.plan), JSON.stringify(planned)); } catch { /* no journal */ }
+      return planned;
+    },
+    async applyTagRename(preview) {
+      if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
+      let recorded: TagRenamePreview | null = null;
+      try {
+        const text = localStorage.getItem(RENAME_KEY(preview.plan));
+        if (text) recorded = JSON.parse(text) as TagRenamePreview;
+      } catch { /* no journal: refuse rather than apply an unrecorded plan */ }
+      if (!recorded || recorded.plan !== preview.plan || recorded.batch_id !== preview.batch_id
+        || JSON.stringify(recorded.updates) !== JSON.stringify(preview.updates)) {
+        throw failed("tags_changed", "The preview is no longer available. Preview the rename again.");
+      }
+      const byPath = new Map<string, TagRenamePreview["updates"]>();
+      for (const update of recorded.updates) {
+        byPath.set(update.path, [...(byPath.get(update.path) ?? []), update]);
+      }
+      const updated: string[] = [];
+      const conflicts: string[] = [];
+      for (const [path, edits] of byPath) {
+        try {
+          const first = edits[0];
+          const result = await store.edit({ path, expectedRevision: first.expected_revision,
+            patches: edits.map((edit) => ({ startByte: edit.start_byte,
+              endByte: edit.end_byte, replacement: edit.replacement })) });
+          if (result.ok) { updated.push(path); onWrite(); }
+          else if (result.error === "conflict") conflicts.push(path);
+          else throw failed(result.error, messages[result.error] ?? "The note could not be saved.");
+        } catch (error) {
+          if ((error as { kind?: string }).kind === "conflict") conflicts.push(path);
+          else if ((error as { kind?: string }).kind === "failed") throw error;
+          else conflicts.push(path);
+        }
+      }
+      return { batch_id: recorded.batch_id, updated, conflicts } satisfies TagRenameReceipt;
     },
     async tagTree() {
       const notes = [];
@@ -1064,6 +1149,14 @@ export function browserHost(
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
+    },
+    async similar(path, limit) {
+      const pairs = await this.similarPairs!(Math.max(limit, 5), 2000);
+      return pairs
+        .filter((pair) => pair.a === path || pair.b === path)
+        .map((pair) => ({ path: pair.a === path ? pair.b : pair.a, score: pair.score }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
     },
     async similarPairs(perNote, maxPairs) {
       const notes = [];

@@ -38,6 +38,12 @@ export interface VaultHost {
    * name, and folders from other apps cannot be opened.
    */
   pickFolder?(title: string): Promise<string | null>;
+  /** Picks an existing folder outside the app, returning a location `openFolder` accepts. */
+  openExternalFolder?(): Promise<string | null>;
+  /** Where new vaults go when no folder was chosen; null when the host has no such setting. */
+  defaultFolder?(): Promise<string | null>;
+  /** Saves the chosen folder for future vaults; existing vaults stay put. */
+  setDefaultFolder?(folder: string): Promise<void>;
   /** Creates a vault in `folder` (missing or empty; the name without a picker) and opens it. */
   createVault(folder: string, name: string, profile: ProfileChoice,
     options?: { intent: VaultIntent; starterContent: boolean }): Promise<void>;
@@ -50,6 +56,8 @@ export interface VaultHost {
    * app's storage), so the screen asks first; otherwise the folder stays.
    */
   forgetDeletes?: boolean;
+  /** Why this host cannot open a local folder, in words; null when it can. */
+  folderUnavailableReason?(): string;
   /** Joins a parent folder and a name the way the platform does. */
   join(parent: string, name: string): string;
 }
@@ -81,6 +89,7 @@ const joinLabel = t("welcome.join", "Join a synced vault");
 function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; intent: VaultIntent; onCancel: () => void; onDone: () => void }) {
   const joining = intent === "join";
   const [parent, setParent] = useState<string | null>(null);
+  const [defaultFolder, setDefaultFolder] = useState<string | null>(null);
   const [name, setName] = useState(t("welcome.defaultName", "Notes"));
   const [choices, setChoices] = useState<{ presets: PresetChoice[]; max: number } | null>(null);
   const [profile, setProfile] = useState<ProfileChoice | null>(null);
@@ -96,8 +105,17 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
     }, (error) => setMessage(errorMessage(error)));
   }, [host]);
 
+  useEffect(() => {
+    if (!host.defaultFolder) return;
+    let live = true;
+    void host.defaultFolder().then((folder) => { if (live) setDefaultFolder(folder); },
+      () => { if (live) setDefaultFolder(null); });
+    return () => { live = false; };
+  }, [host]);
+
   const picker = host.pickFolder?.bind(host);
-  const folder = !picker ? (name.trim() || null) : parent && name.trim() ? host.join(parent, name.trim()) : null;
+  const chosen = parent ?? defaultFolder;
+  const folder = !picker ? (name.trim() || null) : chosen && name.trim() ? host.join(chosen, name.trim()) : null;
 
   async function choose() {
     try {
@@ -141,7 +159,7 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
             {parent ? t("welcome.chooseDifferentFolder", "Choose another folder…") : t("welcome.chooseFolder", "Choose a folder…")}
           </button>
           {folder && <p className="instruction welcome-location">{t("welcome.newPath", "The vault will be the new folder {path}.", { path: folder })}</p>}
-          {!parent && !joining && <p className="planned-feature">{t("welcome.defaultLocationPlanned", "Default folder · Planned")}</p>}
+          {defaultFolder && <p className="instruction welcome-default">{t("welcome.usesDefaultFolder", "New vaults go in {folder}.", { folder: defaultFolder })}</p>}
         </div>
       ) : (
         <p className="instruction">{t("welcome.privateStorage", "The vault is kept in this app’s private storage, on this device only until you set up sync.")}</p>
@@ -225,7 +243,9 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
 
   async function openOther() {
     try {
-      const picked = await host.pickFolder?.(t("welcome.pickExisting", "Open a folder of notes"));
+      const picked = host.openExternalFolder
+        ? await host.openExternalFolder()
+        : await host.pickFolder?.(t("welcome.pickExisting", "Open a folder of notes"));
       if (picked) await open(picked);
     } catch (error) {
       setMessage(errorMessage(error));
@@ -278,10 +298,10 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
           <div className="welcome-choices">
             <WelcomeChoice icon="plus" label={createLabel} description={t("welcome.createDescription", "Start with a new Frostflake vault")}
               disabled={working} onClick={() => setIntent("create")} />
-            <WelcomeChoice icon="folder" label={host.pickFolder ? t("welcome.openFolder", "Open a folder…") : t("welcome.externalPlanned", "Open a folder · Planned")}
-              description={host.pickFolder ? t("welcome.openDescription", "Open existing Markdown notes read-only")
-                : t("welcome.folderUnavailable", "Local folders are unavailable in this app")}
-              disabled={working || !host.pickFolder} onClick={() => void openOther()} />
+            <WelcomeChoice icon="folder" label={host.openExternalFolder || host.pickFolder ? t("welcome.openFolder", "Open a folder…") : t("welcome.externalPlanned", "Open a folder · Planned")}
+              description={host.openExternalFolder || host.pickFolder ? t("welcome.openDescription", "Open existing Markdown notes read-only")
+                : t("welcome.folderUnavailable", host.folderUnavailableReason?.() ?? "Local folders are unavailable in this app")}
+              disabled={working || !(host.openExternalFolder || host.pickFolder)} onClick={() => void openOther()} />
             <WelcomeChoice icon="sync" label={joinLabel} description={t("welcome.joinDescription", "Connect a copy of your synced vault")}
               disabled={working} onClick={() => setIntent("join")} />
           </div>

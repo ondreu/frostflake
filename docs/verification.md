@@ -2242,3 +2242,8 @@ a reload / window restart.
   and screenshots for light/dark, both densities and a 390 px phone viewport.
 - Desktop scenario in `desktop_window.mjs`: add node, undo and outside write +
   Reload, each checked against the note bytes on disk.
+- Vault connection slice: unit tests for the convention model and directory
+  picker (RED with stubbed production modules, GREEN after restore), Rust unit
+  tests for the default folder, plus the desktop and web welcome scenarios.
+  Full gates and screenshots are recorded in the task report for the exact
+  pushed SHA.

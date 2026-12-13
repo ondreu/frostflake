@@ -951,6 +951,37 @@ pub fn tag_tree(request: &[u8]) -> (i32, String) {
     }
 }
 
+/// The notes carrying a tag (or one of its descendants), read by the host
+/// and filtered with the shared rules.
+pub fn tag_notes(request: &[u8]) -> (i32, String) {
+    let Ok(request) = std::str::from_utf8(request) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_retrieval::tags::tag_notes_json(request) {
+        Ok(json) => (status::OK, json),
+        Err(message) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "message": message }).to_string(),
+        ),
+    }
+}
+
+/// Plans a tag subtree rename with the shared core; the input is a JSON
+/// request of `{notes:[{path,source,revision}],from,to}` and the answer lists
+/// the exact byte updates and the plan hash. Nothing is written here.
+pub fn tag_rename_plan(request: &[u8]) -> (i32, String) {
+    let Ok(request) = std::str::from_utf8(request) else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_retrieval::tags::tag_rename_plan_json(request) {
+        Ok(json) => (status::OK, json),
+        Err(message) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "message": message }).to_string(),
+        ),
+    }
+}
+
 /// The request [`resolve_link`] reads: the vault's paths, the note the
 /// link is in, and the link target as written.
 #[derive(serde::Deserialize)]
@@ -2585,6 +2616,31 @@ pub unsafe extern "C" fn pkm_resolve_link(ptr: *const u8, len: usize) -> i32 {
 pub unsafe extern "C" fn pkm_tag_tree(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = tag_tree(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The notes carrying a tag; the input is the JSON request of [`tag_notes`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_tag_notes(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = tag_notes(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans a tag subtree rename; the input is the JSON request of
+/// [`tag_rename_plan`].
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_tag_rename_plan(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = tag_rename_plan(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

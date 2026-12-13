@@ -13,6 +13,10 @@ export const currentVault = () => invoke<VaultInfo | null>("current_vault");
 
 export const appPlatform = () => invoke<PlatformInfo>("platform_info");
 
+/** Where new vaults go; the desktop keeps this in app config, outside vaults. */
+export const defaultVaultFolder = () => invoke<string | null>("default_vault_folder");
+export const setDefaultVaultFolder = (folder: string) => invoke<void>("set_default_vault_folder", { folder });
+
 /** Closes the open vault (stopping its sync) for the welcome screen. */
 export const closeVault = () => invoke<void>("close_vault");
 
@@ -24,6 +28,8 @@ export const tauriVaults: VaultHost = {
     return { presets, max };
   },
   pickFolder: (title) => invoke<string | null>("pick_folder", { title }),
+  defaultFolder: defaultVaultFolder,
+  setDefaultFolder: setDefaultVaultFolder,
   async createVault(folder, name, profile, options) {
     await invoke("create_vault", { folder, name, ...profile, starterContent: options?.starterContent });
   },

@@ -10,7 +10,60 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Vault, VaultError};
+
+/// Where the app keeps the folder chosen for new vaults, outside every vault.
+pub const VAULT_LOCATION_FILE: &str = "vault-location.json";
+
+/// The app-level default for new vaults; `None` means use the documents folder.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct VaultLocation {
+    pub default_folder: Option<String>,
+}
+
+/// The out-of-the-box location: a Frostflake folder in the user's documents.
+pub fn default_folder(documents: &Path) -> PathBuf {
+    documents.join("Frostflake")
+}
+
+/// Reads the saved location. Missing or damaged config means no override;
+/// the vaults themselves are never inspected or changed here.
+pub fn load_vault_location(config_dir: &Path) -> VaultLocation {
+    fs::read(config_dir.join(VAULT_LOCATION_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Saves a chosen location in the app's config. Relative paths and `..` are
+/// refused so a mis-set preference can never point outside the user's folders.
+pub fn save_vault_location(config_dir: &Path, folder: &str) -> io::Result<()> {
+    validate_vault_folder(folder)?;
+    fs::create_dir_all(config_dir)?;
+    let json = serde_json::to_vec_pretty(&VaultLocation {
+        default_folder: Some(folder.to_owned()),
+    })
+    .map_err(io::Error::other)?;
+    fs::write(config_dir.join(VAULT_LOCATION_FILE), json)?;
+    Ok(())
+}
+
+/// One absolute folder, with no `.`/`..` segments and no trailing separator.
+pub fn validate_vault_folder(folder: &str) -> io::Result<()> {
+    let path = Path::new(folder);
+    if folder.trim().is_empty()
+        || !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, Component::CurDir | Component::ParentDir))
+        || path.as_os_str().to_string_lossy().trim() != folder.trim()
+    {
+        return Err(invalid("choose an absolute folder without . or .."));
+    }
+    Ok(())
+}
 
 /// The folder that holds vaults created on this device.
 pub fn vaults_root(app_data: &Path) -> PathBuf {
@@ -110,6 +163,48 @@ fn invalid(message: &str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_vaults_default_to_a_folder_in_documents() {
+        assert_eq!(
+            default_folder(Path::new("/home/ondreu/Documents")),
+            Path::new("/home/ondreu/Documents/Frostflake")
+        );
+        assert_eq!(
+            load_vault_location(Path::new("/no/such/config")),
+            VaultLocation::default()
+        );
+    }
+
+    #[test]
+    fn the_chosen_default_folder_round_trips_without_touching_vaults() {
+        let config = tempfile::tempdir().unwrap();
+        let vaults = tempfile::tempdir().unwrap();
+        fs::write(vaults.path().join("note.md"), "keep me").unwrap();
+        save_vault_location(config.path(), vaults.path().to_str().unwrap()).unwrap();
+        assert_eq!(
+            load_vault_location(config.path()).default_folder.as_deref(),
+            Some(vaults.path().to_str().unwrap())
+        );
+        assert_eq!(
+            fs::read_to_string(vaults.path().join("note.md")).unwrap(),
+            "keep me"
+        );
+        fs::write(config.path().join(VAULT_LOCATION_FILE), "{broken").unwrap();
+        assert_eq!(load_vault_location(config.path()), VaultLocation::default());
+    }
+
+    #[test]
+    fn an_unsafe_default_folder_is_refused() {
+        let config = tempfile::tempdir().unwrap();
+        for folder in ["", "Notes", "../outside", "/home/../etc", "relative/../x"] {
+            assert!(
+                save_vault_location(config.path(), folder).is_err(),
+                "{folder:?}"
+            );
+        }
+        assert!(!config.path().join(VAULT_LOCATION_FILE).exists());
+    }
 
     #[test]
     fn batch_state_is_outside_every_vault_and_separate_per_id() {

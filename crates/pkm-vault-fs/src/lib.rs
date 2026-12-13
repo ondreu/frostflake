@@ -69,8 +69,9 @@ mod versions;
 mod windows;
 pub use access::FolderScope;
 pub use app_vaults::{
-    batch_state_dir, open_app_vault, remove_vault, vault_location, vault_name, vault_path,
-    vaults_root,
+    VaultLocation, batch_state_dir, default_folder, load_vault_location, open_app_vault,
+    remove_vault, save_vault_location, validate_vault_folder, vault_location, vault_name,
+    vault_path, vaults_root,
 };
 pub use attachments::AttachmentReceipt;
 pub use audit::{
