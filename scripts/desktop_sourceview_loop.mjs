@@ -95,7 +95,7 @@ async function diagnose(window) {
       active: document.activeElement?.outerHTML?.slice(0, 160),
       status: document.querySelector('p.status')?.textContent,
       sourceField: !!document.querySelector('.editor textarea[readonly]'),
-      focusCalls: (window.__focusCalls ?? []).slice(-8) });`).catch((e) => String(e));
+      focusCalls: (window.__focusCalls ?? []).slice(-8) };`).catch((e) => String(e));
 }
 const workspace = await mkdtemp(join(tmpdir(), "pkm-sourceview-loop-"));
 const fixture = Object.fromEntries(Object.entries(
