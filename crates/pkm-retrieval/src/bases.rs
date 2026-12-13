@@ -2117,10 +2117,12 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
 
     let mut patches = Vec::new();
     for key in ["type", "name", "filters", "order", "sort", "limit"] {
-        let Some(replacement) = render_value(key, edit, false) else {
+        // The first key of a view shares its line with the list dash.
+        let first = key == "type" && is_view(start);
+        let Some(replacement) = render_value(key, edit, first) else {
             continue;
         };
-        let found = if key == "type" && is_view(start) {
+        let found = if first {
             let line = lines[start].trim_end_matches(['\n', '\r']);
             line.strip_prefix("  - ")
                 .and_then(|rest| rest.strip_prefix("type:"))

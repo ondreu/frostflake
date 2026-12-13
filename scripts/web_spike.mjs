@@ -3894,7 +3894,7 @@ async function sheetAndBases(kind, url) {
     const csv = "Qty,Price,Total\r\n2,3,=A2*B2\r\n";
     await putExternal(page, "Budget.csv", encode(csv));
     await page.reload();
-    await openNote(page, "Budget.csv");
+    await openNote(page, "Budget.csv", "preview");
     const cell = page.locator('.sheet-formula-cell[title="=A2*B2"]');
     await cell.waitFor();
     assert.equal(await cell.textContent(), "6");
@@ -3912,7 +3912,7 @@ async function sheetAndBases(kind, url) {
     const base = 'filters:\n  and:\n    - \'type == "Project"\'\nviews:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n';
     await putExternal(page, basePath, encode(base));
     await page.reload();
-    await openNote(page, basePath);
+    await openNote(page, basePath, "preview");
     await page.getByRole("button", { name: "Edit view definition" }).click();
     const form = page.locator(".base-definition");
     await form.getByLabel("View type").selectOption("cards");

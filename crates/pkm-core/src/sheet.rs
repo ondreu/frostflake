@@ -348,14 +348,15 @@ pub fn recalculate_sheet(source: &str) -> Result<Vec<Vec<Option<String>>>, Sheet
         rows: std::mem::take(&mut rows),
         format,
     };
-    Ok(pkm_formula::recalculate(&table)
-        .into_iter()
-        .map(|row| {
-            row.into_iter()
-                .map(|value| value.map(|value| pkm_formula::render(&value, &format)))
-                .collect()
-        })
-        .collect())
+    // The header row has no values; keeping it makes row indices match the
+    // sheet the app shows.
+    let mut values: Vec<Vec<Option<String>>> = vec![vec![None; table.header.len()]];
+    values.extend(pkm_formula::recalculate(&table).into_iter().map(|row| {
+        row.into_iter()
+            .map(|value| value.map(|value| pkm_formula::render(&value, &format)))
+            .collect()
+    }));
+    Ok(values)
 }
 
 /// Sheet formula values as JSON: `{"values": [[null|"shown", ...], ...]}`

@@ -7,13 +7,13 @@ use pkm_core::sheet::{cell_edit_json, recalculate_sheet, sheet_formulas_json};
 fn sheet_formula_values_are_computed_without_writing_the_csv() {
     let source = "Qty,Price,Total\n2,3,=A2*B2\n4,5,=A3*B3\n";
     let values = recalculate_sheet(source).unwrap();
-    assert_eq!(values[0][2].as_deref(), Some("6"));
-    assert_eq!(values[1][2].as_deref(), Some("20"));
+    assert_eq!(values[1][2].as_deref(), Some("6"));
+    assert_eq!(values[2][2].as_deref(), Some("20"));
     // Plain cells never get a computed value.
     assert_eq!(values[0][0], None);
 
     let output: serde_json::Value = serde_json::from_str(&sheet_formulas_json(source)).unwrap();
-    assert_eq!(output["values"][0][2], "6");
+    assert_eq!(output["values"][1][2], "6");
     assert!(output.get("error").is_none());
     // The CSV itself is untouched by evaluation.
     assert_eq!(source, "Qty,Price,Total\n2,3,=A2*B2\n4,5,=A3*B3\n");
@@ -34,7 +34,7 @@ fn editing_a_sheet_cell_keeps_other_formula_text_bytes() {
     assert_eq!(new, "Qty,Price,Total\n7,3,=A2*B2\n4,5,=A3*B3\n");
     // The formula cell is still the formula text, never the number 21.
     assert_eq!(
-        recalculate_sheet(&new).unwrap()[0][2].as_deref(),
+        recalculate_sheet(&new).unwrap()[1][2].as_deref(),
         Some("21")
     );
     // Typing the formula again is a no-op: the value is not written over it.
@@ -45,7 +45,7 @@ fn editing_a_sheet_cell_keeps_other_formula_text_bytes() {
 fn sheet_formula_errors_are_shown_as_error_text() {
     let source = "Value,Result\n5,=1/0\n";
     let values = recalculate_sheet(source).unwrap();
-    assert_eq!(values[0][1].as_deref(), Some("#DIV/0!"));
+    assert_eq!(values[1][1].as_deref(), Some("#DIV/0!"));
 }
 
 #[test]

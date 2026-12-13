@@ -2405,9 +2405,12 @@ fn plan_base_view_edit(source: String, edit: serde_json::Value) -> String {
     let request = serde_json::json!({ "source": source, "edit": edit }).to_string();
     match serde_json::from_str::<Request>(&request) {
         Ok(request) => match pkm_retrieval::bases::plan_view_edit(&request.source, &request.edit) {
-            Ok(patches) => serde_json::json!({ "patches": patches.iter().map(|patch| serde_json::json!({
+            Ok(patches) => {
+                serde_json::json!({ "patches": patches.iter().map(|patch| serde_json::json!({
                 "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
-            })).collect::<Vec<_>>() }).to_string(),
+            })).collect::<Vec<_>>() })
+                .to_string()
+            }
             Err(error) => serde_json::json!({ "error": error }).to_string(),
         },
         Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
@@ -3735,7 +3738,10 @@ mod closed_stderr_tests {
 
 /// Renders a template note from a type name and `[key, kind]` fields.
 #[tauri::command]
-fn template_from_fields(type_name: String, properties: Vec<(String, String)>) -> Result<String, String> {
+fn template_from_fields(
+    type_name: String,
+    properties: Vec<(String, String)>,
+) -> Result<String, String> {
     let mut fields = Vec::with_capacity(properties.len());
     for (key, kind) in properties {
         let kind = match kind.as_str() {
@@ -3751,4 +3757,3 @@ fn template_from_fields(type_name: String, properties: Vec<(String, String)>) ->
     }
     Ok(pkm_objects::template_from_fields(&type_name, &fields))
 }
-
