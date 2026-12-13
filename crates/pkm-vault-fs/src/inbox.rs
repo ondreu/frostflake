@@ -7,7 +7,6 @@
 //! revision-checked and leaves every other byte of every note it touches
 //! alone; a refused act writes nothing.
 
-use std::io;
 use std::path::Path;
 
 use serde::Serialize;
