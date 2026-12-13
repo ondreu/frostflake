@@ -124,7 +124,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
-            "suggest_links", "weekly_review", "complete_task", "restore_kit", "list_templates"}, tools
+            "suggest_links", "weekly_review", "complete_task", "restore_kit", "list_templates",
+            "create_from_template", "insert_template"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
