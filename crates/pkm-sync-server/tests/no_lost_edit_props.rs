@@ -207,9 +207,6 @@ impl MemoryState {
     fn base_texts(&self) -> Vec<Vec<u8>> {
         self.bases.borrow().values().cloned().collect()
     }
-    fn base_has_revision(&self, revision: &str) -> bool {
-        self.bases.borrow().contains_key(revision)
-    }
 }
 
 impl StateStore for MemoryState {
