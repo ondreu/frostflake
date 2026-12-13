@@ -199,6 +199,18 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     );
   }
 
+  /** The row's selection checkbox, riding in the name cell so the table keeps its exact column shape. */
+  function rowCheckbox(path: string) {
+    return (
+      <input type="checkbox" checked={selected.has(path)} aria-label={`Select ${path}`}
+        onChange={(event) => setSelected((now) => {
+          const next = new Set(now);
+          if (event.currentTarget.checked) next.add(path); else next.delete(path);
+          return next;
+        })} />
+    );
+  }
+
   /** A property in a list or card: checkboxes stay editable, the rest shows its value. */
   function value(row: { path: string; cells: Json[] }, index: number) {
     const column = result!.columns[index];
@@ -343,13 +355,13 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       {layout !== "list" && layout !== "cards" && <div className="base-scroll">
         <table className="base-grid">
           <thead>
-            <tr>{selectable && <th scope="col" aria-label={t("bases.selectRows", "Select rows")} />}{result.columns.map((column) => <th key={column.id} scope="col" title={column.id}>{column.name}</th>)}</tr>
+            <tr>{result.columns.map((column) => <th key={column.id} scope="col" title={column.id}>{column.name}</th>)}</tr>
           </thead>
           {result.groups.map((group, groupIndex) => (
             <tbody key={groupIndex}>
               {grouped && (
                 <tr className="base-group">
-                  <th colSpan={result.columns.length + (selectable ? 1 : 0)} scope="rowgroup">
+                  <th colSpan={result.columns.length} scope="rowgroup">
                     {group.key === null ? "None" : <Cell value={group.key} relative={settings.relativeDates} />}
                     <span className="base-group-count">{group.rows.length}</span>
                   </th>
@@ -357,16 +369,6 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
               )}
               {group.rows.map((row) => (
                 <tr key={row.path} data-path={row.path}>
-                  {selectable && (
-                    <td>
-                      <input type="checkbox" checked={selected.has(row.path)} aria-label={`Select ${row.path}`}
-                        onChange={(event) => setSelected((now) => {
-                          const next = new Set(now);
-                          if (event.currentTarget.checked) next.add(row.path); else next.delete(row.path);
-                          return next;
-                        })} />
-                    </td>
-                  )}
                   {result.columns.map((column, index) => {
                     const value = row.cells[index];
                     const property = columnProperty(column.id);
@@ -385,11 +387,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
                     }
                     if (isName && !/\.(md|base)$/i.test(row.path)) {
                       // Other files have no view here yet: name only.
-                      return <th key={column.id} scope="row" title={row.path}>{String(value ?? row.path)}</th>;
+                      return <th key={column.id} scope="row" title={row.path}>{selectable && rowCheckbox(row.path)}{String(value ?? row.path)}</th>;
                     }
                     if (isName) {
                       return (
                         <th key={column.id} scope="row">
+                          {selectable && rowCheckbox(row.path)}
                           <button type="button" className="link base-open" title={row.path}
                             onClick={() => onOpen(row.path)}>
                             <Icon name="file" /><span>{String(value ?? row.path)}</span>
