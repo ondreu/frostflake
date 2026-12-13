@@ -4468,6 +4468,7 @@ try {
     if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
     if (only === "source-stale") { await sourceStaleSelection(kind, url); continue; }
     if (only === "note-actions") { await noteActions(kind, url); continue; }
+    if (only === "daily") { await daily(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
