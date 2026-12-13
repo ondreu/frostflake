@@ -57,6 +57,7 @@ mod staging;
 mod sync_replica;
 mod tag_rename;
 mod tag_tree;
+mod templates;
 pub use pkm_retrieval::metadata::TagMatch;
 pub use pkm_retrieval::tags::{TagNode, TagTree};
 pub use tag_rename::SkippedNote;
@@ -115,13 +116,16 @@ pub use search::{
     SearchMode, SearchPage, WarmedIndex,
 };
 pub use seed::{SeedFile, seed_plan};
+pub use templates::{
+    TemplateCreateReceipt, TemplateEntry, TemplateInsertPlan, TemplateInsertReceipt, TemplateList,
+};
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
     AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup, QueryTaskHit,
     TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult, TaskStateFilter,
 };
 pub use typed::{
-    NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir,
+    NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, TemplatePlan, app_config_dir,
     default_profile_path, find_profile, profile_hash, read_profile, resolve_now, time_zone_of,
 };
 pub use vector_store::default_index_dir;

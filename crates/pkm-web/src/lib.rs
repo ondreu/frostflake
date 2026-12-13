@@ -155,11 +155,12 @@ pub fn new_note(request: &[u8]) -> (i32, String) {
 }
 
 /// Renders one vault template into a plain note (T5): the template's text
-/// with the shared template variables (title, date, time), the caller's
-/// body appended after it, at `folder/title.md`. The host passes the
-/// template text it read and its local time, exactly as the daily-note
-/// plan does; planning stays in the core, identical to the native
-/// `Vault::plan_note_from_template` apart from where the template came from.
+/// with the shared note-template variables (every built-in, `{{date:FORMAT}}`,
+/// `{{cursor}}`), the caller's body appended after it, at `folder/title.md`.
+/// The host passes the template text it read and its local time, exactly as
+/// the daily-note plan does; planning stays in the core, identical to the
+/// native `Vault::plan_template_note` apart from where the template came
+/// from. Success returns `{path, source, cursor_byte?}`.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TemplateNoteRequest {
@@ -169,10 +170,14 @@ pub struct TemplateNoteRequest {
     pub body: String,
     pub template: String,
     pub now: pkm_profile::LocalTime,
+    /// The `{{type}}` value (empty for a plain new note).
+    #[serde(default)]
+    pub kind: String,
 }
 
-/// What `pkm_plan_note` returns: `{path, source}`, or a status and an
-/// error as JSON (`invalid_title`, `unsafe_path`, `invalid_template`).
+/// What `pkm_plan_note` returns: `{path, source, cursor_byte?}`, or a
+/// status and an error as JSON (`invalid_title`, `unsafe_path`,
+/// `invalid_template`).
 pub fn plan_note(request: &[u8]) -> (i32, String) {
     let request: TemplateNoteRequest = match serde_json::from_slice(request) {
         Ok(request) => request,
@@ -225,8 +230,14 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
     let now = request.now;
     let date = format!("{:04}-{:02}-{:02}", now.year, now.month, now.day);
     let time = format!("{:02}:{:02}", now.hour, now.minute);
-    let mut source = match pkm_daily::render_template(&request.template, &date, &time, &title) {
-        Ok(source) => source,
+    let rendered = match pkm_daily::render_note(
+        &request.template,
+        &title,
+        &request.kind,
+        &time,
+        &date,
+    ) {
+        Ok(rendered) => rendered,
         Err(error) => {
             return (
                 status::NOTE_ERROR,
@@ -234,6 +245,8 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
             );
         }
     };
+    let mut source = rendered.text;
+    let cursor_byte = rendered.cursor_byte;
     if !request.body.is_empty() {
         if !source.is_empty() && !source.ends_with('\n') {
             source.push('\n');
@@ -251,10 +264,79 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
     } else {
         format!("{folder}/{name}.md")
     };
-    (
-        status::OK,
-        serde_json::json!({"path": path, "source": source}).to_string(),
-    )
+    let mut result = serde_json::json!({"path": path, "source": source});
+    if let Some(byte) = cursor_byte {
+        result["cursor_byte"] = serde_json::json!(byte);
+    }
+    (status::OK, result.to_string())
+}
+
+/// Plans inserting a rendered template into a note: the patches and the
+/// final caret byte, identical to the native planner. The host passes the
+/// target note's bytes, the template text, and its local date/time/title/
+/// type; the caller writes the patches with `applyPatches` at the revision
+/// it read. Request: `{target, template, title, kind, date, time, at_byte,
+/// replace_len?}`. Success: `{patches, cursor_byte}`; errors carry
+/// `invalid_range`, `invalid_frontmatter`, `invalid_template`,
+/// `invalid_date`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TemplateInsertRequest {
+    pub target: String,
+    pub template: String,
+    pub title: String,
+    #[serde(default)]
+    pub kind: String,
+    pub date: String,
+    pub time: String,
+    pub at_byte: usize,
+    #[serde(default)]
+    pub replace_len: usize,
+}
+
+pub fn plan_template_insert(request: &[u8]) -> (i32, String) {
+    let request: TemplateInsertRequest = match serde_json::from_slice(request) {
+        Ok(request) => request,
+        Err(error) => return invalid_request(error),
+    };
+    let rendered = match pkm_daily::render_note(
+        &request.template,
+        &request.title,
+        &request.kind,
+        &request.time,
+        &request.date,
+    ) {
+        Ok(rendered) => rendered,
+        Err(error) => {
+            return (
+                status::NOTE_ERROR,
+                serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
+            );
+        }
+    };
+    match pkm_daily::plan_insert_template(
+        &request.target,
+        &rendered,
+        request.at_byte,
+        request.replace_len,
+    ) {
+        Ok(plan) => (
+            status::OK,
+            serde_json::json!({
+                "patches": plan.patches.iter().map(|patch| serde_json::json!({
+                    "start_byte": patch.start_byte,
+                    "end_byte": patch.end_byte,
+                    "replacement": patch.replacement,
+                })).collect::<Vec<_>>(),
+                "cursor_byte": plan.cursor_byte,
+            })
+            .to_string(),
+        ),
+        Err(error) => (
+            status::NOTE_ERROR,
+            serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
+        ),
+    }
 }
 
 /// The presets a new vault can start from, with where each puts the
@@ -1550,6 +1632,18 @@ pub unsafe extern "C" fn pkm_reparse_bench(
 pub unsafe extern "C" fn pkm_plan_note(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = plan_note(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Plans inserting a template into a note (see [`plan_template_insert`]).
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_plan_template_insert(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = plan_template_insert(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }
@@ -3680,5 +3774,59 @@ mod table_edit_tests {
         );
         assert_eq!(code, status::OK);
         assert_eq!(output, r#"{"error":"This is not a table any more."}"#);
+    }
+}
+
+#[cfg(test)]
+mod template_note_tests {
+    use super::*;
+
+    fn json(output: &(i32, String)) -> serde_json::Value {
+        serde_json::from_str(&output.1).unwrap()
+    }
+
+    #[test]
+    fn plan_note_renders_every_variable_and_keeps_the_cursor() {
+        let request = serde_json::json!({
+            "title": "Ada",
+            "folder": null,
+            "body": "",
+            "template": "# {{title}} [{{type}}] {{year}} {{datetime}}\n{{cursor}}Notes.\n",
+            "now": {"year": 2026, "month": 12, "day": 9, "hour": 14, "minute": 5},
+            "kind": "Person"
+        });
+        let (code, output) = plan_note(request.to_string().as_bytes());
+        assert_eq!(code, status::OK, "{output}");
+        let plan = json(&(code, output));
+        assert_eq!(plan["path"], "Ada.md");
+        assert_eq!(
+            plan["source"],
+            "# Ada [Person] 2026 2026-12-09T14:05\nNotes.\n"
+        );
+        assert_eq!(
+            plan["cursor_byte"],
+            serde_json::json!("# Ada [Person] 2026 2026-12-09T14:05\n".len())
+        );
+    }
+
+    #[test]
+    fn plan_template_insert_merges_frontmatter_like_the_native_planner() {
+        let request = serde_json::json!({
+            "target": "---\ntags: [work]\n---\n\n# Ada\n",
+            "template": "---\ntags: [person]\ncompany: Acme\n---\n\nBody.\n",
+            "title": "Ada",
+            "kind": "",
+            "date": "2026-12-09",
+            "time": "09:05",
+            "at_byte": 23,
+            "replace_len": 0
+        });
+        let (code, output) = plan_template_insert(request.to_string().as_bytes());
+        assert_eq!(code, status::OK, "{output}");
+        let plan = json(&(code, output));
+        let patches = plan["patches"].as_array().unwrap();
+        assert_eq!(patches.len(), 2, "{plan}");
+        assert_eq!(patches[0]["replacement"], "company: Acme\n");
+        assert_eq!(patches[1]["replacement"], "\nBody.\n");
     }
 }
