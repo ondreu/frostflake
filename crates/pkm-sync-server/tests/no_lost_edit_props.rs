@@ -710,6 +710,47 @@ fn shrunk_discard_cases_are_not_losses() {
     assert!(run(&killed_pull_then_delete, 3).is_empty());
 }
 
+/// Regression (verdict b, production): a clean merge and a concurrent
+/// delete land in the same pull. Device 3 edits Note-2 after device 2
+/// synced, device 2 edits again and deletes; on device 3 the merge
+/// lands first and the tombstone follows in the same changes page.
+/// The merged bytes must survive (edit beats delete, SSS-02) instead
+/// of being deleted silently. Seed cc 71c4de52... on b18b648.
+#[test]
+fn merged_bytes_survive_a_tombstone_in_the_same_pull() {
+    let ops = [
+        Op::Edit {
+            device: 2,
+            slot: 2,
+            token: 0,
+        },
+        Op::Sync { device: 2 },
+        Op::Edit {
+            device: 2,
+            slot: 2,
+            token: 0,
+        },
+        Op::Sync { device: 3 },
+        Op::Edit {
+            device: 3,
+            slot: 2,
+            token: 1,
+        },
+        Op::Sync { device: 2 },
+        Op::Delete { device: 2, slot: 2 },
+        Op::Edit {
+            device: 2,
+            slot: 0,
+            token: 2,
+        },
+    ];
+    let kept = run(&ops, 4);
+    assert!(
+        kept.contains(&"[1]\n".to_owned()),
+        "merged edit [1] must still be kept: {kept:?}"
+    );
+}
+
 /// Longer seed sweep for nightly / heavy hosts.
 #[test]
 #[ignore = "long sweep: run with PKM_SERVER_PROP_SEEDS on a heavy host"]
