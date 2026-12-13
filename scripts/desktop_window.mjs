@@ -938,11 +938,6 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await emptyWindow.until("return document.querySelector('[data-mermaid-visual]') !== null");
   await emptyWindow.click(await emptyWindow.css("[data-mermaid-visual]"));
   await emptyWindow.until("return document.querySelector('.mermaid-editor [data-mermaid-add]') !== null");
-  console.log("MERMAID_MODEL", JSON.stringify(await emptyWindow.invoke("mermaid_model", { source: MERMAID_SOURCE, request: "{}" })).slice(0, 900));
-  console.log("MERMAID_EDITOR", JSON.stringify(await emptyWindow.run(`return {
-    nodes: [...document.querySelectorAll('.mermaid-editor [data-mermaid-node]')].map((node) => node.dataset.mermaidNode),
-    error: document.querySelector('[data-mermaid-error]')?.textContent ?? null,
-  }`)));
   assert.deepEqual(await emptyWindow.run("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node]')].map((node) => node.dataset.mermaidNode)"), ["A", "B"]);
   await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-add]"));
   {
