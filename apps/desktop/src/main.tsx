@@ -7,8 +7,6 @@ import { SettingsProvider } from "../../../packages/ui/src/settings";
 import { Welcome } from "../../../packages/ui/src/welcome";
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel";
 import { DefaultFolderSection } from "../../../packages/ui/src/vault-location";
-import { RecoveryPanel } from "./recovery-panel";
-import { BatchPanel } from "./vault-panel";
 import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
 import { listenForSharedText } from "./share";
