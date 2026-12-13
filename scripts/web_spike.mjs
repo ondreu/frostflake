@@ -3909,11 +3909,13 @@ async function sheetAndBases(kind, url) {
     assert.ok(xlsx.toString("latin1").includes("<f>A2*B2</f><v>6</v>"));
 
     // Editing a base's view definition patches only that key.
-    const basePath = "Projects/Projects.base";
+    const basePath = "Definitions.base";
     const base = 'filters:\n  and:\n    - \'type == "Project"\'\nviews:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n';
     await putExternal(page, basePath, encode(base));
     await page.reload();
-    await openNote(page, basePath, "preview");
+    // A .base opens as a Base tab, which has no note header to wait for.
+    await page.locator('nav[aria-label="Files"] button[title="Definitions.base"]').click();
+    await page.locator(".base-view").waitFor();
     await page.getByRole("button", { name: "Edit view definition" }).click();
     const form = page.locator(".base-definition");
     await form.getByLabel("View type").selectOption("cards");
