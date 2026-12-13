@@ -11,6 +11,8 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 use pkm_core::file_kind::{FileKind, SNIFF_LEN, classify};
 
+use sha2::Digest;
+
 use crate::{Vault, VaultError};
 
 /// The receipt of an attachment import: where the file landed and the
@@ -182,7 +184,7 @@ impl Vault {
         folder: Option<&str>,
         note_path: Option<&str>,
     ) -> Result<AttachmentReceipt, VaultError> {
-        self.plan_and_write_attachment(bytes, name, folder, note_path, 64 * 1024 * 1024)
+        self.plan_and_write_attachment(bytes, name, folder, note_path, 64 * 1024 * 1024, None)
     }
 
     /// Like [`Vault::import_attachment`] with the caller's size limit
@@ -385,8 +387,8 @@ impl Vault {
         // file is never held whole just to be described; the size counts
         // the same bytes, so a file that grew meanwhile is described as
         // read here.
-        let mut digest: sha2::Sha256 = sha2::Digest::new();
-        sha2::Digest::update(&mut digest, &head);
+        let mut digest: sha2::Sha256 = Digest::new();
+        digest.update(&head);
         let mut total = head.len() as u64;
         let mut rest = [0u8; 8192];
         loop {
@@ -394,7 +396,7 @@ impl Vault {
             if read == 0 {
                 break;
             }
-            sha2::Digest::update(&mut digest, &rest[..read]);
+            digest.update(&rest[..read]);
             total += read as u64;
         }
         Ok(AttachmentInfo {
