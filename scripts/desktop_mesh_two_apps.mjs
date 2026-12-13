@@ -162,13 +162,24 @@ try {
     .map((label) => Number(label.textContent.match(/Word (\\d+)/)[1]))`);
   const words = await first.run("return [...document.querySelectorAll('.kit-words li')].map((li) => li.textContent)");
   assert.equal(new Set(asked).size, 3);
-  for (const [index, position] of asked.entries()) {
-    await first.run(`const input = document.querySelectorAll(arguments[0])[arguments[1]];
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, arguments[2]);
-      input.dispatchEvent(new Event('input', { bubbles: true }));`,
-    "form[aria-label='Check the recovery kit'] input", index, words[position - 1]);
-  }
+  // Real keystrokes, not DOM value writes: React must see every word.
+  const typeWords = async () => {
+    for (const [index, position] of asked.entries()) {
+      const input = await first.find("xpath", `(//form[@aria-label='Check the recovery kit']//input)[${index + 1}]`);
+      await first.clear(input);
+      await first.type(input, words[position - 1]);
+    }
+  };
+  await typeWords();
   await first.click(await first.button("Finish setup"));
+  try {
+    await first.until("return document.querySelector(\"form[aria-label='Check the recovery kit']\") === null");
+  } catch {
+    // A submit blocked by validation leaves the form; type it once more.
+    await typeWords();
+    await first.click(await first.button("Finish setup"));
+    await first.until("return document.querySelector(\"form[aria-label='Check the recovery kit']\") === null");
+  }
 
   // Creating the group hands off to a pairing window. The code and address
   // are read into memory only; neither is printed, logged or captured.
