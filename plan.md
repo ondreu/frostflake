@@ -921,3 +921,16 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
   3. **Local network sync**: setup and join, over the existing mesh.
   4. **AI**: planned features. These wait for the AI connection design.
 - Nightly run 49038753569 started on 50d8583, with the TYP-01 typing fix.
+
+### Status 2026-12-13 00:00 UTC: MCP tools 6–10 merged
+
+- Merged gate-mcp 377849f: all six CI jobs green on run 49041823047, merging iris/mcp-tools-6-10 c3182cf.
+- The new MCP tools:
+  - `changes_since`
+  - `suggest_links`
+  - `explain_change` + `undo_batch` (undo is byte-exact, or refused as `undo_conflict`)
+  - `extract_section` (moves a heading section and retargets links, through the batch journal)
+  - `weekly_review` + `complete_task`
+- The Tauri/WASM host wiring for the digest planners is deferred (`docs/mcp-http.md`).
+- Nightly 50d8583 is published with the TYP-01 typing fix.
+- UI connect tasks running: tags/search, tasks, mermaid, sheets/bases. Queued: vault features, local network sync UI.
