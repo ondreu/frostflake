@@ -230,21 +230,17 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
     let now = request.now;
     let date = format!("{:04}-{:02}-{:02}", now.year, now.month, now.day);
     let time = format!("{:02}:{:02}", now.hour, now.minute);
-    let rendered = match pkm_daily::render_note(
-        &request.template,
-        &title,
-        &request.kind,
-        &time,
-        &date,
-    ) {
-        Ok(rendered) => rendered,
-        Err(error) => {
-            return (
-                status::NOTE_ERROR,
-                serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
-            );
-        }
-    };
+    let rendered =
+        match pkm_daily::render_note(&request.template, &title, &request.kind, &time, &date) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                return (
+                    status::NOTE_ERROR,
+                    serde_json::json!({"code": error.code(), "message": error.to_string()})
+                        .to_string(),
+                );
+            }
+        };
     let mut source = rendered.text;
     let cursor_byte = rendered.cursor_byte;
     if !request.body.is_empty() {
@@ -3732,6 +3728,4 @@ mod template_note_tests {
             serde_json::json!("# Ada [Person] 2026 2026-12-09T14:05\n".len())
         );
     }
-
-
 }

@@ -116,13 +116,13 @@ pub use search::{
     SearchMode, SearchPage, WarmedIndex,
 };
 pub use seed::{SeedFile, seed_plan};
-pub use templates::{
-    TemplateCreateReceipt, TemplateEntry, TemplateInsertPlan, TemplateInsertReceipt, TemplateList,
-};
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
     AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup, QueryTaskHit,
     TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult, TaskStateFilter,
+};
+pub use templates::{
+    TemplateCreateReceipt, TemplateEntry, TemplateInsertPlan, TemplateInsertReceipt, TemplateList,
 };
 pub use typed::{
     NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, TemplatePlan, app_config_dir,

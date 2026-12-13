@@ -2886,7 +2886,9 @@ impl Server {
         &self,
         Parameters(input): Parameters<InsertTemplate>,
     ) -> Result<CallToolResult, ErrorData> {
-        if pkm_vault_fs::is_sheet_path(&input.path) || pkm_vault_fs::is_not_markdown_path(&input.path) {
+        if pkm_vault_fs::is_sheet_path(&input.path)
+            || pkm_vault_fs::is_not_markdown_path(&input.path)
+        {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "not_a_note",
                 "message": "Templates insert into Markdown notes only.",
@@ -5372,14 +5374,7 @@ fn create_from_template_value(
     } = input;
     let now = pkm_vault_fs::resolve_now(now.as_deref(), time_zone.as_deref())?;
     let body = body.unwrap_or_default();
-    let plan = vault.plan_template_note(
-        &title,
-        folder.as_deref(),
-        &body,
-        &template,
-        "",
-        &now,
-    )?;
+    let plan = vault.plan_template_note(&title, folder.as_deref(), &body, &template, "", &now)?;
     if dry_run.unwrap_or(false) {
         let mut value = json!({
             "path": plan.path,
@@ -5488,7 +5483,8 @@ fn insert_template_value(
     let now = pkm_vault_fs::resolve_now(now.as_deref(), time_zone.as_deref())?;
     let note = vault.read_note(&path)?;
     let at_byte = at_byte.unwrap_or_else(|| note.source().len());
-    let plan = vault.plan_insert_template(&path, &template, at_byte, replace_len.unwrap_or(0), &now)?;
+    let plan =
+        vault.plan_insert_template(&path, &template, at_byte, replace_len.unwrap_or(0), &now)?;
     if plan.revision != revision.to_string() {
         return Err(VaultError::NoteType {
             item_id: "template".to_owned(),

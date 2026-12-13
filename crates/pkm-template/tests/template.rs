@@ -170,8 +170,10 @@ fn note_templates_render_every_variable_and_track_the_cursor() {
         &vars,
     )
     .unwrap();
-    assert_eq!(rendered.text,
-        "# Ada Lovelace [Person]\n2026-03-07 2026-03-07 14:05 2026-03-07T09:05 Saturday\nAfter {{weather}}\n");
+    assert_eq!(
+        rendered.text,
+        "# Ada Lovelace [Person]\n2026-03-07 2026-03-07 14:05 2026-03-07T09:05 Saturday\nAfter {{weather}}\n"
+    );
     // The cursor sits where `{{cursor}}` was: after the rendered prefix.
     let prefix = "# Ada Lovelace [Person]\n2026-03-07 2026-03-07 14:05 2026-03-07T09:05 Saturday\n";
     assert_eq!(rendered.cursor_byte, Some(prefix.len()));
@@ -181,7 +183,9 @@ fn note_templates_render_every_variable_and_track_the_cursor() {
     assert_eq!(twice.cursor_byte, Some(1));
     // No marker: no cursor position.
     assert_eq!(
-        pkm_template::render_note_template("plain", &vars).unwrap().cursor_byte,
+        pkm_template::render_note_template("plain", &vars)
+            .unwrap()
+            .cursor_byte,
         None
     );
     // An unsupported date-format letter is still an error, never silent text.

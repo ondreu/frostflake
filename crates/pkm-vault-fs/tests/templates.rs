@@ -39,7 +39,10 @@ fn list_templates_reads_the_detected_folder_and_the_root_fallback() {
     let list = vault.list_templates().unwrap();
     assert_eq!(list.templates_folder, None);
     assert_eq!(
-        list.templates.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+        list.templates
+            .iter()
+            .map(|t| t.path.as_str())
+            .collect::<Vec<_>>(),
         ["Templates/Meeting.md", "Templates/Person.md"]
     );
 
@@ -49,7 +52,10 @@ fn list_templates_reads_the_detected_folder_and_the_root_fallback() {
     let list = vault.list_templates().unwrap();
     assert_eq!(list.templates_folder.as_deref(), Some("Tpl"));
     assert_eq!(
-        list.templates.iter().map(|t| t.path.as_str()).collect::<Vec<_>>(),
+        list.templates
+            .iter()
+            .map(|t| t.path.as_str())
+            .collect::<Vec<_>>(),
         ["Tpl/Day.md"]
     );
 }
@@ -76,9 +82,11 @@ fn create_from_template_writes_the_rendered_note_once() {
         .unwrap_err();
     assert_eq!(err.code(), "exists");
     // The template itself is untouched.
-    assert!(fs::read_to_string(f.root.path().join("Templates/Meet.md"))
-        .unwrap()
-        .contains("{{cursor}}"));
+    assert!(
+        fs::read_to_string(f.root.path().join("Templates/Meet.md"))
+            .unwrap()
+            .contains("{{cursor}}")
+    );
 }
 
 #[test]
@@ -112,9 +120,11 @@ fn insert_template_merges_frontmatter_and_is_revision_checked() {
         .insert_template("Ada.md", "Templates/Person.md", revision, 0, 0, NOW, None)
         .unwrap_err();
     assert_eq!(err.code(), "conflict");
-    assert!(fs::read_to_string(f.root.path().join("Ada.md"))
-        .unwrap()
-        .contains("Tail."));
+    assert!(
+        fs::read_to_string(f.root.path().join("Ada.md"))
+            .unwrap()
+            .contains("Tail.")
+    );
 }
 
 #[test]
@@ -133,5 +143,8 @@ fn insert_template_refuses_missing_templates_and_bad_ranges() {
         .insert_template("Ada.md", "Templates/Empty.md", revision, 99, 0, NOW, None)
         .unwrap_err();
     assert_eq!(err.code(), "invalid_range");
-    assert_eq!(fs::read_to_string(f.root.path().join("Ada.md")).unwrap(), "# Ada\n");
+    assert_eq!(
+        fs::read_to_string(f.root.path().join("Ada.md")).unwrap(),
+        "# Ada\n"
+    );
 }

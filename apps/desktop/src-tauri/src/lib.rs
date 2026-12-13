@@ -846,7 +846,9 @@ struct InsertTemplateRequest {
 /// Lists the vault's templates (the detected folder and its notes), for
 /// the shared pickers. Read-only like `detect_conventions`.
 #[tauri::command]
-async fn list_templates(session: tauri::State<'_, Session>) -> Result<serde_json::Value, CommandError> {
+async fn list_templates(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || {

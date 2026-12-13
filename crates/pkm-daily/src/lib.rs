@@ -293,9 +293,7 @@ pub fn render_note(
     )
     .with_time(time);
     render_note_template(template, &vars).map_err(|error| match error {
-        pkm_template::TemplateError::InvalidFormat(message) => {
-            DailyError::InvalidSettings(message)
-        }
+        pkm_template::TemplateError::InvalidFormat(message) => DailyError::InvalidSettings(message),
         other => DailyError::InvalidSettings(other.to_string()),
     })
 }
@@ -373,11 +371,7 @@ fn yaml_key_spans(block: &str) -> Result<Vec<(String, usize, usize)>, DailyError
     let mut spans: Vec<(String, usize, usize)> = Vec::new();
     for (start, end) in lines {
         let text = line_text(block, (start, end));
-        let key = text
-            .split(':')
-            .next()
-            .unwrap_or("")
-            .trim();
+        let key = text.split(':').next().unwrap_or("").trim();
         let plain = !key.is_empty()
             && !text.starts_with([' ', '\t', '-', '#'])
             && key
@@ -972,7 +966,10 @@ mod tests {
         // Byte 6 is inside the frontmatter: the insert clamps to just after
         // the closing `---` line (its newline kept), before the blank line.
         let plan = plan_insert_template(target, &rendered, 6, 0).unwrap();
-        assert_eq!(applied(target, &plan), "---\ntags: [a]\n---\nX\n\nKeep me.\n");
+        assert_eq!(
+            applied(target, &plan),
+            "---\ntags: [a]\n---\nX\n\nKeep me.\n"
+        );
         let target = "Before OLD after\n";
         let plan = plan_insert_template(target, &rendered, 7, 3).unwrap();
         assert_eq!(applied(target, &plan), "Before X\n after\n");

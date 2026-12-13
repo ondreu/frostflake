@@ -172,11 +172,11 @@ impl Vault {
         }
         match self.read_note(template_path) {
             Ok(note) => Ok(note.into_source()),
-            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => Err(
-                VaultError::Daily(pkm_daily::DailyError::TemplateFileMissing(
-                    template_path.to_owned(),
-                )),
-            ),
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                Err(VaultError::Daily(
+                    pkm_daily::DailyError::TemplateFileMissing(template_path.to_owned()),
+                ))
+            }
             Err(VaultError::NotRegularFile) => Err(VaultError::Daily(
                 pkm_daily::DailyError::TemplateFileMissing(template_path.to_owned()),
             )),
@@ -225,13 +225,11 @@ impl Vault {
             .next()
             .ok_or(VaultError::InvalidBatch)?;
         match item.outcome {
-            crate::batch::BatchOutcome::Applied { revision, .. } => {
-                Ok(TemplateCreateReceipt {
-                    path: plan.path,
-                    revision,
-                    cursor_byte: plan.cursor_byte,
-                })
-            }
+            crate::batch::BatchOutcome::Applied { revision, .. } => Ok(TemplateCreateReceipt {
+                path: plan.path,
+                revision,
+                cursor_byte: plan.cursor_byte,
+            }),
             crate::batch::BatchOutcome::Rejected {
                 reason,
                 related_path,
@@ -322,10 +320,7 @@ impl Vault {
             return Err(VaultError::NoteType {
                 item_id: "template".to_owned(),
                 code: "conflict",
-                message: format!(
-                    "the note changed; current revision is {}",
-                    plan.revision
-                ),
+                message: format!("the note changed; current revision is {}", plan.revision),
             });
         }
         let receipt = self.edit_note_patches(path, expected_revision, &plan.patches, reason)?;
