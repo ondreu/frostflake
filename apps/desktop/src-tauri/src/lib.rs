@@ -605,7 +605,14 @@ async fn capture_note(
     let folder = request.folder.unwrap_or_else(|| "Inbox".to_owned());
     let tags = request.tags.unwrap_or_default();
     let result = vault_task(move || {
-        vault.capture_note(&folder, &request.title, &request.body, &request.source, None, &tags)
+        vault.capture_note(
+            &folder,
+            &request.title,
+            &request.body,
+            &request.source,
+            None,
+            &tags,
+        )
     })
     .await;
     if result.is_ok() {
