@@ -2069,12 +2069,27 @@ pub struct ViewEdit {
     #[serde(rename = "groupOrder")]
     pub group_order: Option<Vec<String>>,
     /// The view's `groupBy` property (a column id such as `note.status`);
-    /// `None` leaves the key alone, `Some(None)` removes it.
-    #[serde(rename = "groupBy")]
+    /// Absent leaves the key alone; `null` removes it; a string sets it.
+    #[serde(default, deserialize_with = "de_group_by", rename = "groupBy")]
     pub group_by: Option<Option<String>>,
     pub sort: Option<Vec<(String, bool)>>,
-    /// Some(None) removes the `limit` key.
+    /// Absent leaves the key alone; `null` removes it; a number sets it.
+    #[serde(default, deserialize_with = "de_limit")]
     pub limit: Option<Option<usize>>,
+}
+
+fn de_group_by<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?)
+}
+
+fn de_limit<'de, D>(deserializer: D) -> Result<Option<Option<usize>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<usize>::deserialize(deserializer)?)
 }
 
 /// A byte patch: replace `start..end` with `replacement`.
@@ -2136,9 +2151,9 @@ fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
             Some(Some(value)) => Some(plain(value.to_string())),
         },
         "filters" => edit.filters.as_ref().map(|items| {
-            let mut out = format!("{indent}filters:\n      and:\n");
+            let mut out = format!("{indent}filters:\n");
             for item in items {
-                out.push_str(&format!("        - '{}'\n", item.replace('\'', "''")));
+                out.push_str(&format!("{indent}  - '{}'\n", item.replace('\'', "''")));
             }
             out
         }),
