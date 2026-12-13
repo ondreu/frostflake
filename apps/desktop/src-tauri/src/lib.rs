@@ -542,6 +542,88 @@ async fn save_shared_text(
         })
 }
 
+/// Saves files shared by another Android app (ACTION_SEND / SEND_MULTIPLE
+/// with a stream) as attachments, then opens a note that links them — the
+/// same landing a paste gives. Each file is base64 from the bridge; the
+/// vault write path plans the folder and unique names and never overwrites.
+#[tauri::command]
+async fn save_shared_files(
+    session: tauri::State<'_, Session>,
+    files: Vec<ImportFolderFile>,
+) -> Result<String, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    if files.is_empty() {
+        return Err(CommandError::Failed {
+            code: "empty_share",
+            message: "There is no file to save.".into(),
+        });
+    }
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(files.len());
+    for file in files {
+        let bytes = decode_base64(&file.bytes_base64)?;
+        // The bridge hands over a display name; the vault planner refuses
+        // anything that is not one plain name, like every other import.
+        let name = file
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&file.path)
+            .to_owned();
+        decoded.push((name, bytes));
+    }
+    let vault = Arc::clone(&session.vault);
+    let receipts = vault_task(move || {
+        let mut receipts = Vec::with_capacity(decoded.len());
+        for (name, bytes) in &decoded {
+            receipts.push(vault.import_attachment_limited(
+                bytes,
+                name,
+                None,
+                None,
+                64 * 1024 * 1024,
+            )?);
+        }
+        Ok::<_, VaultError>(receipts)
+    })
+    .await?;
+    session.wrote();
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|time| time.as_millis())
+        .unwrap_or(0);
+    let path = format!("Shared {stamp}.md");
+    let body: Vec<String> = receipts
+        .iter()
+        .map(|receipt| receipt.embed.clone())
+        .collect();
+    let request = BatchRequest {
+        batch_id: format!("share-files-{stamp}"),
+        items: vec![BatchItem {
+            item_id: "share".into(),
+            path: path.clone(),
+            operation: BatchOperation::Create {
+                source: format!("{}\n", body.join("\n\n")),
+                create_folders: false,
+            },
+        }],
+        reason: Some("Shared into the app".into()),
+        now: None,
+        time_zone: None,
+    };
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.apply_batch(request)).await?;
+    session.wrote();
+    result
+        .items
+        .first()
+        .map(|item| item.path.clone())
+        .ok_or_else(|| CommandError::Failed {
+            code: "share_failed",
+            message: "The shared note was not created.".into(),
+        })
+}
+
 /// The daily note of `date` (YYYY-MM-DD), opened or created through the shared
 /// write path with the UI's daily-notes settings (the defaults when none).
 #[tauri::command]
@@ -1028,6 +1110,7 @@ fn decode_base64(text: &str) -> Result<Vec<u8>, CommandError> {
 async fn import_attachment(
     session: tauri::State<'_, Session>,
     request: ImportAttachmentRequest,
+    device_setting: Option<String>,
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
@@ -1035,15 +1118,50 @@ async fn import_attachment(
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
-            .import_attachment(
+            .import_attachment_with_setting(
                 &data,
                 &request.name,
                 request.folder.as_deref(),
                 request.note_path.as_deref(),
+                64 * 1024 * 1024,
+                device_setting.as_deref(),
             )
             .map(|receipt| serde_json::json!({"path": receipt.path, "embed": receipt.embed}))
     })
     .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `import_folder` takes: one folder's files as `[path, bytes]`
+/// (source-relative paths, base64 bytes), the "bring my notes over" flow.
+#[derive(serde::Deserialize)]
+struct ImportFolderFile {
+    path: String,
+    #[serde(rename = "bytesBase64")]
+    bytes_base64: String,
+}
+
+/// Imports a whole folder's files into the vault, keeping the shape: the
+/// shared core plans every final path (never overwriting, hidden entries
+/// skipped), and each file is written through the attachment write path.
+/// Returns `{copied, skipped}` with every source path accounted for.
+#[tauri::command]
+async fn import_folder(
+    session: tauri::State<'_, Session>,
+    files: Vec<ImportFolderFile>,
+) -> Result<pkm_vault_fs::FolderImportReport, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(files.len());
+    for file in files {
+        let bytes = decode_base64(&file.bytes_base64)?;
+        decoded.push((file.path, bytes));
+    }
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.import_folder(&decoded, 64 * 1024 * 1024)).await;
     if result.is_ok() {
         session.wrote();
     }
@@ -3540,6 +3658,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         resolve_citation,
         preview_batch,
         save_shared_text,
+        save_shared_files,
         apply_batch,
         daily_note,
         list_daily_notes,
@@ -3559,6 +3678,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         create_object,
         create_note,
         import_attachment,
+        import_folder,
         import_paths,
         note_blocks,
         note_comments,

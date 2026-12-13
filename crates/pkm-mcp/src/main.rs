@@ -43,6 +43,66 @@ fn only_item<T>(items: &[T]) -> Result<&T, VaultError> {
     })
 }
 
+/// Base64 encode (RFC 4648, padded), the bytes form an attachment crosses
+/// the wire in. Hand-rolled like the desktop decoder so no crate joins the
+/// MCP binary for four lines of arithmetic.
+fn encode_base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(ALPHABET[(triple >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(triple >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(triple >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[triple as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Base64 decode (RFC 4648, padded), refusing anything else. The exact
+/// inverse of [`encode_base64`]: `=` padding ends the data, and any other
+/// byte outside the alphabet is an error.
+fn decode_base64(text: &str) -> Result<Vec<u8>, ()> {
+    fn value(byte: u8) -> Option<u32> {
+        match byte {
+            b'A'..=b'Z' => Some((byte - b'A') as u32),
+            b'a'..=b'z' => Some((byte - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((byte - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut nbits = 0u32;
+    for &byte in bytes {
+        if byte == b'=' {
+            break;
+        }
+        let v = value(byte).ok_or(())?;
+        acc = (acc << 6) | v;
+        nbits += 6;
+        if nbits >= 8 {
+            nbits -= 8;
+            out.push((acc >> nbits) as u8);
+        }
+    }
+    Ok(out)
+}
+
 /// The short public fingerprint of an existing kit, or an error for words
 /// that do not parse. A wrong passphrase parses but gives a different
 /// fingerprint; the vault rejects it just as it rejects different words.
@@ -254,6 +314,36 @@ struct CreateNote {
     /// Plan only: report the path, properties, and missing required
     /// properties without writing anything.
     dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ReadAttachment {
+    /// Path to a vault file that is not a note (an image, PDF, media or
+    /// other attachment), relative to the vault root.
+    path: String,
+    /// Return the file's bytes as base64 instead of only its metadata.
+    /// Files over 64 MiB are refused (too_large).
+    include_bytes: Option<bool>,
+    /// Return the file's text (UTF-8, at most 2 MiB) instead of its bytes.
+    /// Non-UTF-8 bytes are not_text.
+    include_text: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ImportAttachment {
+    /// The file's exact bytes, base64-encoded. At most 64 MiB decoded.
+    bytes_base64: String,
+    /// The file's plain name (no path): one name, not hidden, no
+    /// separators. A taken name gains ` 1`, ` 2`, …; nothing is ever
+    /// overwritten.
+    name: String,
+    /// The vault folder to import into (an explicit drop target). Omit for
+    /// the vault's attachment folder: an external Obsidian vault's
+    /// `attachmentFolderPath`, otherwise `Attachments/`.
+    folder: Option<String>,
+    /// The note the file goes into, when imported inside one: a `./`
+    /// attachment folder resolves against its folder.
+    note_path: Option<String>,
 }
 
 /// A tool argument as parsed, with the JSON the client sent kept beside it,
@@ -1955,6 +2045,7 @@ impl Server {
         }
         if !allow_write {
             tool_router.remove_route("resolve_pending_conflict");
+            tool_router.remove_route("import_attachment");
             tool_router.remove_route("edit_note");
             tool_router.remove_route("add_comment");
             tool_router.remove_route("edit_comment");
@@ -2239,6 +2330,40 @@ impl Server {
     }
 
     #[tool(
+        description = "Describe one attachment (a vault file that is not a note: an image, PDF, media, or other file): its path, size, kind (image, pdf, media, or other, with MIME type), and revision (the SHA-256 of its exact bytes, so a changed file is visible). With include_bytes, also its exact bytes as base64 (at most 64 MiB, otherwise too_large). With include_text, its UTF-8 text instead (at most 2 MiB; non-UTF-8 bytes are not_text). With neither flag only the metadata comes back, so listing large files stays cheap. Paths outside this client's read scope return out_of_scope. Read-only: an attachment changes only through import_attachment, which never overwrites.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_attachment(
+        &self,
+        Parameters(input): Parameters<ReadAttachment>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let info = vault.attachment_info(&input.path)?;
+            let mut base = json!({
+                "path": info.path,
+                "size": info.size,
+                "file_kind": info.file_kind,
+                "revision": info.revision,
+            });
+            if input.include_text == Some(true) {
+                let text = vault.read_text(&input.path, 2 * 1024 * 1024)?;
+                base["text"] = json!(text);
+                return Ok::<_, VaultError>(base);
+            }
+            if input.include_bytes == Some(true) {
+                let bytes = vault.read_attachment(&input.path, 64 * 1024 * 1024)?;
+                base["bytes_base64"] = json!(encode_base64(&bytes));
+                return Ok::<_, VaultError>(base);
+            }
+            Ok::<_, VaultError>(base)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Attachment read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
         description = "Compare the note as it stands now against one retained version: returns path, the selected revision, the current revision, and `lines` — each line marked same (in both), note (only in the current text), or copy (only in the selected version) — so the user can see what changed before restoring. `lines` is null when either side is not UTF-8 text or too long to compare; it is empty when both texts are identical. An unknown revision answers version_not_found; a vault that does not sync answers no_history. Read-only.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -2261,6 +2386,63 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Version compare task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "Import one file into the vault as an attachment: base64 bytes and a plain file name. The folder is the vault's attachment folder (an external Obsidian vault's attachmentFolderPath, otherwise Attachments/), or folder when given (an explorer drop target); note_path resolves a ./ folder against that note. A taken name gains ` 1`, ` 2`, … — nothing is ever overwritten, so this needs no revision check and resending imports a second copy under the next free name. Returns the vault path that landed and the text a note inserts for it (![[...]] for images, PDFs and media, [[...]] for everything else): insert that text through edit_note/apply_batch to link the file. At most 64 MiB decoded (too_large); an unusable name is invalid_attachment_name. Needs --allow-write; the write is audited.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn import_attachment(
+        &self,
+        Parameters(input): Parameters<ImportAttachment>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        let bytes = match decode_base64(&input.bytes_base64) {
+            Ok(bytes) => bytes,
+            Err(()) => {
+                return Ok(CallToolResult::structured_error(json!({
+                    "error": "invalid_attachment_name",
+                    "message": "The file bytes could not be read: not valid base64.",
+                })));
+            }
+        };
+        if bytes.len() as u64 > 64 * 1024 * 1024 {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "too_large",
+                "message": format!(
+                    "The file is {} bytes, more than the {}-byte limit.",
+                    bytes.len(),
+                    64 * 1024 * 1024
+                ),
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let folder = input.folder.clone();
+        let note_path = input.note_path.clone();
+        let name = input.name.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            vault.import_attachment_with_setting(
+                &bytes,
+                &name,
+                folder.as_deref(),
+                note_path.as_deref(),
+                64 * 1024 * 1024,
+                None,
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Attachment import task failed", None))?;
+        self.written(vault_result(result))
     }
 
     #[tool(

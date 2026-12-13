@@ -37,6 +37,8 @@ export type Settings = {
   inboxProcessing: ProcessingMode;
   /** The folder a moved capture goes to (used only for the move mode). */
   inboxFolder: string;
+  /** Where pasted/dropped files go in our own vaults: "", "/", "./", "./sub", or a named folder (the Obsidian spellings); "" is the default folder. An external vault's own attachmentFolderPath wins over this. */
+  attachmentFolder: string;
   /** The folder daily notes live in ("" is the vault root). */
   dailyFolder: string;
   /** The daily note's path format: YYYY, MM, DD, ddd, dddd, MMM, MMMM, and `/` for folders. */
@@ -61,6 +63,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
   inboxFolder: DEFAULT_INBOX_SETTINGS.folder,
+  attachmentFolder: "",
   ...DEFAULT_DAILY_APP_SETTINGS,
   excalidrawFolder: "Excalidraw",
   tasksView: "list", tasksCompletedInList: false, tasksUrgencyDays: URGENT_DAYS,
@@ -383,6 +386,12 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
                 <Row title="Excalidraw folder" hint="Where new drawings go. The Obsidian Excalidraw plugin's default is Excalidraw.">
                   <input aria-label="Excalidraw folder" value={settings.excalidrawFolder}
                     onChange={(event) => update({ excalidrawFolder: event.currentTarget.value })} />
+                </Row>
+                <Row title={t("settings.attachmentFolder", "Attachment folder")}
+                  hint={t("settings.attachmentFolderHint", "Where pasted and dropped files go. Leave empty for the default Attachments folder; / is the vault root, ./ beside the note, ./sub a subfolder of the note's folder, or a named folder. A vault from another app keeps its own attachmentFolderPath.")}>
+                  <input aria-label={t("settings.attachmentFolder", "Attachment folder")} value={settings.attachmentFolder}
+                    placeholder={t("settings.attachmentFolderDefault", "Attachments (default)")}
+                    onChange={(event) => update({ attachmentFolder: event.currentTarget.value })} />
                 </Row>
                 <Row title="Load remote content (images and web embeds)"
                   hint="Images from the internet and embedded web pages load when a note or canvas is shown. Off: a link for images and a Load button for embeds.">

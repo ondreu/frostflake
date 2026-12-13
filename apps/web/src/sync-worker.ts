@@ -195,6 +195,12 @@ const noCore: Core = {
   indexSearch() {
     throw new Error("the sync worker does not search notes");
   },
+  planAttachment() {
+    throw new Error("the sync worker does not import attachments");
+  },
+  planFolderImport() {
+    throw new Error("the sync worker does not import folders");
+  },
 };
 
 let runner: Promise<SyncRunner> | null = null;

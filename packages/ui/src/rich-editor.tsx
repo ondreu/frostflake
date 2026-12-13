@@ -857,9 +857,25 @@ class NoteController {
   /** A file dropped from the system into the note: import it and insert its embed at the drop position (WEB-04). */
   private drop(view: EditorView, event: DragEvent): boolean {
     const files = Array.from(event.dataTransfer?.files ?? []);
-    if (!files.length) return true;
+    if (!files.length) {
+      // A dropped link (from a browser or a file manager): insert its text,
+      // the one thing every target agrees on. URIs arrive as text/uri-list
+      // (comments and a trailing newline per line); plain text is the
+      // fallback. Nothing is fetched and nothing leaves the note.
+      const uriList = event.dataTransfer?.getData("text/uri-list") ?? "";
+      const first = uriList.split(/\r?\n/).map((line) => line.trim())
+        .find((line) => line && !line.startsWith("#"));
+      const text = first || (event.dataTransfer?.getData("text/plain") ?? "").trim();
+      if (!text) return false;
+      event.preventDefault();
+      const pos = view.posAtCoords({ left: event.clientX, top: event.clientY });
+      const at = pos?.pos ?? view.state.selection.from;
+      view.dispatch(view.state.tr.insertText(text, at, at));
+      view.focus();
+      return true;
+    }
     if (!this.env.host.importAttachment || !this.env.canWrite) {
-      this.env.onStatus("This vault is read-only, so the file was not imported.");
+      this.env.onStatus(t("files.readOnlyDrop", "This vault is read-only, so the file was not imported."));
       return true;
     }
     event.preventDefault();
@@ -904,6 +920,7 @@ class NoteController {
     if (!host.importAttachment) return;
     let at = from;
     let end = to;
+    let landed = 0;
     for (const file of files) {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
@@ -912,9 +929,16 @@ class NoteController {
         view.dispatch(view.state.tr.insertText(text, at, end));
         at += text.length;
         end = at;
+        landed += 1;
         this.env.onFilesImported?.();
       } catch (error) {
-        this.env.onStatus(errorMessage(error));
+        this.env.onStatus(
+          landed > 0
+            ? t("files.pastePartial", "{landed} of {total} files were imported; {name} was not.", {
+                landed, total: files.length, name: file.name,
+              })
+            : errorMessage(error),
+        );
         return;
       }
     }
