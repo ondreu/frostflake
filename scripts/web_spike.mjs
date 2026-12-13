@@ -3086,6 +3086,32 @@ async function createImport(kind, url) {
     await page.locator(".slash-menu").waitFor();
     assert.match(await page.locator(".slash-menu").textContent(), /Insert template/);
     await page.keyboard.press("Escape");
+    // Visual evidence: the New note dialog with the template picker, in
+    // both themes and densities, plus the phone width (representative
+    // combinations, stored under test-results, never committed).
+    const shots = resolve("test-results", "templates");
+    await mkdir(shots, { recursive: true });
+    for (const theme of ["light", "dark"]) {
+      for (const density of ["comfortable", "compact"]) {
+        await page.evaluate(([t, d]) => {
+          document.documentElement.dataset.theme = t;
+          document.documentElement.dataset.density = d;
+        }, [theme, density]);
+        await page.keyboard.press("Control+K");
+        await page.getByPlaceholder("Search files and commands").fill("New note from template").catch(() => {});
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "New note", exact: true }).first().click().catch(() => {});
+        await page.locator("dialog.new-object").waitFor({ timeout: 5000 }).catch(() => {});
+        await page.screenshot({ path: join(shots, `new-note-${theme}-${density}.png`), animations: "disabled" });
+        await page.keyboard.press("Escape");
+      }
+    }
+    const phoneContext = await browser.newContext({ viewport: { width: 412, height: 915 } });
+    const phone = await openPage(phoneContext, url, kind);
+    await importFixture(phone);
+    await phone.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await phone.screenshot({ path: join(shots, "new-note-phone.png"), animations: "disabled" });
+    await phoneContext.close();
     // importAttachment: exact bytes, unique second name.
     const png = [0x89, 0x50, 0x4e, 0x47, 0x73, 0x79, 0x6e];
     const importBytes = (bytes, name) => page.evaluate(async ([raw, fileName]) =>
