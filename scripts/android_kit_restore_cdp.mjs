@@ -230,7 +230,24 @@ async function main() {
   await fill(`${SETUP_FORM} input[type="password"]`, KIT_PASSPHRASE, "kit passphrase");
   if (!(await clickText("Set up"))) { verdict("a_setup_submit", false); return; }
   if (!(await waitFor(`document.querySelectorAll(".kit-words li").length === 24`, "recovery kit words", 120000))) {
-    verdict("a_kit_shown", false); return;
+    // Boolean screen probe only: which panels/alerts exist. Never the
+    // alert text itself or any field value.
+    const probe = await evaluate(`(() => {
+      const text = document.body?.innerText ?? "";
+      const alert = document.querySelector(${JSON.stringify(SETUP_FORM)} + " p[role='alert']")
+        ?? document.querySelector("dialog.phone-settings p[role='alert']");
+      return {
+        setup_form: !!document.querySelector(${JSON.stringify(SETUP_FORM)}),
+        kit_section: !!document.querySelector("section[aria-label='Recovery kit']"),
+        alert_present: !!alert,
+        alert_len: alert ? String(alert.textContent).length : 0,
+        has_recovery_heading: text.includes("Your recovery kit"),
+        has_server_panel: text.includes("Add a device"),
+        dialogs: document.querySelectorAll("dialog").length,
+      };
+    })()`).catch(() => null);
+    verdict("a_kit_shown", false, { probe: probe ?? {} });
+    return;
   }
   const words = await evaluate(`[...document.querySelectorAll(".kit-words li")].map((li) => li.textContent)`);
   if (!Array.isArray(words) || words.length !== 24 || words.some((w) => !w)) {
