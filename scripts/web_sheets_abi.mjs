@@ -34,8 +34,9 @@ const [cellCode, cellBytes] = call("pkm_cell_edit", csv, JSON.stringify({ row: 1
 assert.equal(cellCode, 0);
 const cell = JSON.parse(decode(cellBytes));
 const csvBytes = new TextEncoder().encode(csv);
-assert.equal(decode(csvBytes.subarray(0, cell.start_byte)) + cell.replacement
-  + decode(csvBytes.subarray(cell.end_byte)), csv.replace("Pump;", "Pump;\"a; b\""));
+const keepBom = new TextDecoder("utf-8", { ignoreBOM: true });
+assert.equal(keepBom.decode(csvBytes.subarray(0, cell.start_byte)) + cell.replacement
+  + keepBom.decode(csvBytes.subarray(cell.end_byte)), csv.replace("Pump;", "Pump;\"a; b\""));
 assert.deepEqual(JSON.parse(decode(call("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 0, value: "Pump" }))[1])), null);
 assert.equal(call("pkm_cell_edit", csv, "{}")[0], 5);
 
