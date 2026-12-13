@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type CaptureNoteRequest, type InboxGroup as HostInboxGroup } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
@@ -1349,7 +1349,7 @@ export function browserHost(
       const note = await this.readNote(path);
       if (note.revision !== revision) throw { kind: "conflict", current_revision: note.revision };
       if (mode === "flag" || mode === "replace") {
-        const edit = mode === "flag" ? { set: { processed: true } } : { set: { inbox: "processed" } };
+        const edit = (mode === "flag" ? { set: { processed: true } } : { set: { inbox: "processed" } }) as PropertyEdit;
         const patch = await this.planPropertyEdit(note.source, edit);
         if (!patch) return { path, revision: note.revision, processed: true };
         const saved = await this.editNote({ path, revision: note.revision, patches: [patch] });
