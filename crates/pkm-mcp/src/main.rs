@@ -63,6 +63,8 @@ fn hearth_scope_error() -> CallToolResult {
         "error":"scope_required",
         "message":"Hearth MCP tools require full-vault scope until a dedicated Hearth capability is configured."
     }))
+}
+
 /// Base64 encode (RFC 4648, padded), the bytes form an attachment crosses
 /// the wire in. Hand-rolled like the desktop decoder so no crate joins the
 /// MCP binary for four lines of arithmetic.
@@ -617,6 +619,9 @@ struct InsertTemplate {
     reason: Option<String>,
     /// Plan only: report the patches and cursor byte without writing.
     dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct ReadAttachment {
     /// Path to a vault file that is not a note (an image, PDF, media or
     /// other attachment), relative to the vault root.
