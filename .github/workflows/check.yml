@@ -72,9 +72,12 @@ jobs:
   windows:
     # Core, vault, and MCP tests on a real Windows runner (NTFS): durable
     # writes, sharing violations, alternate data streams, path rules. See
-    # docs/windows.md; keep it under 15 minutes.
+    # docs/windows.md. The suites pass in 6-9 minutes on a warm cache but a
+    # cold or contended runner needs over 15 (the large-vault scans alone
+    # take ~90 s); the timeout only ever fired during the post-job cache
+    # save after every suite had passed, so it is 25 minutes.
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       # Keep fixture bytes (LF, CRLF, BOM) exactly as committed.
       - run: git config --global core.autocrlf false
