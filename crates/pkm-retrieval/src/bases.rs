@@ -2082,14 +2082,14 @@ fn de_group_by<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Err
 where
     D: serde::Deserializer<'de>,
 {
-    Ok(Option::<String>::deserialize(deserializer)?)
+    Ok(Some(Option::<String>::deserialize(deserializer)?))
 }
 
 fn de_limit<'de, D>(deserializer: D) -> Result<Option<Option<usize>>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    Ok(Option::<usize>::deserialize(deserializer)?)
+    Ok(Some(Option::<usize>::deserialize(deserializer)?))
 }
 
 /// A byte patch: replace `start..end` with `replacement`.
