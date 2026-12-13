@@ -940,22 +940,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await emptyWindow.until("return document.querySelector('.preview figure.mermaid .mermaid-frame svg') !== null");
   await emptyWindow.click(await emptyWindow.css(".preview figure.mermaid .diagram-options summary"));
   await emptyWindow.until("return document.querySelector('[data-mermaid-visual]') !== null");
-  // The options menu closes on re-render; a DOM click cannot hit a stale
-  // element the way a WebDriver click can.
-  await emptyWindow.run("document.querySelector('[data-mermaid-visual]').click()");
-  console.log("MERMAID_DIAG", JSON.stringify(await emptyWindow.run(`return {
-    status: document.querySelector("p.status")?.textContent,
-    alerts: [...document.querySelectorAll("[role=alert]")].map((n) => n.textContent),
-    editor: !!document.querySelector(".mermaid-editor"),
-    visual: !!document.querySelector("[data-mermaid-visual]")
-  }`)));
-  await new Promise((done) => setTimeout(done, 2000));
-  console.log("MERMAID_DIAG2", JSON.stringify(await emptyWindow.run(`return {
-    status: document.querySelector("p.status")?.textContent,
-    alerts: [...document.querySelectorAll("[role=alert]")].map((n) => n.textContent),
-    editor: !!document.querySelector(".mermaid-editor"),
-    visual: !!document.querySelector("[data-mermaid-visual]")
-  }`)));
+  await emptyWindow.click(await emptyWindow.css("[data-mermaid-visual]"));
   await emptyWindow.until("return document.querySelector('.mermaid-editor [data-mermaid-add]') !== null");
   // The node list renders after the add button, once the core model arrives: wait for it, then check it.
   await emptyWindow.until("return document.querySelectorAll('.mermaid-editor [data-mermaid-node]').length > 0");

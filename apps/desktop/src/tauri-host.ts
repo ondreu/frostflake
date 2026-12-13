@@ -1,6 +1,6 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, BaseViewEdit, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, BaseViewEdit, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -232,6 +232,74 @@ export const tauriHost: NoteHost = {
   },
   async templateFromFields(typeName: string, properties: [string, string][]) {
     return invoke<string>("template_from_fields", { typeName, properties });
+  },
+  tagNotes: (tag) => invoke<string[]>("tag_notes", { tag }),
+  async planTagRename(from, to) {
+    // The native tag rename is one standalone batch item. The preview lists
+    // every byte update and returns the plan hash the apply must carry.
+    const batch_id = requestId();
+    const item_id = requestId();
+    const request = (plan: string) => ({
+      batch_id, items: [{ ...item("", { kind: "rename_tag" as const, from, to, plan }), item_id }],
+    });
+    type Outcome = {
+      status: string; reason?: string; plan?: string;
+      tag_updates?: { path: string; expected_revision: string; start_byte: number; end_byte: number; replacement: string }[];
+      skipped_notes?: { path: string; reason: string }[];
+    };
+    const preview = await invoke<{ items: Outcome[] }>("preview_batch", { request: request("") });
+    const outcome = preview.items[0];
+    if (!outcome || outcome.status !== "would_apply" || !outcome.plan) {
+      throw { kind: "failed", code: outcome?.reason ?? "rename_refused",
+        message: `The tag could not be renamed.${outcome?.reason ? ` (${outcome.reason})` : ""}` };
+    }
+    return { from, to, batch_id, item_id, plan: outcome.plan,
+      updates: (outcome.tag_updates ?? []).map((update) => ({ ...update })),
+      skipped: (outcome.skipped_notes ?? []).map((note) => ({ path: note.path, reason: note.reason })),
+    } satisfies TagRenamePreview;
+  },
+  async applyTagRename(preview) {
+    const request = {
+      batch_id: preview.batch_id,
+      items: [{ ...item("", { kind: "rename_tag" as const,
+        from: preview.from, to: preview.to, plan: preview.plan }), item_id: preview.item_id ?? requestId() }],
+    };
+    type Outcome = { status: string; reason?: string; tag_conflicts?: string[]; skipped_notes?: { path: string; reason: string }[] };
+    const result = await invoke<{ items: Outcome[] }>("apply_batch", { request });
+    const outcome = result.items[0];
+    if (!outcome || outcome.status !== "applied") {
+      throw { kind: "failed", code: outcome?.reason ?? "rename_refused",
+        message: `The tag was not renamed.${outcome?.reason ? ` (${outcome.reason})` : ""}` };
+    }
+    return { batch_id: preview.batch_id,
+      updated: [...new Set(preview.updates.map((update) => update.path))],
+      conflicts: outcome.tag_conflicts ?? [],
+    } satisfies TagRenameReceipt;
+  },
+  async similar(path, limit) {
+    const pairs = await tauriHost.similarPairs!(Math.max(limit, 5), 2000);
+    return pairs
+      .filter((pair) => pair.a === path || pair.b === path)
+      .map((pair) => ({ path: pair.a === path ? pair.b : pair.a, score: pair.score }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
+  },
+  async mermaidModel(source, index) {
+    const request = JSON.stringify(index === undefined ? {} : { index });
+    const result = JSON.parse(await invoke<string>("mermaid_model", { source, request }));
+    if (result?.error) throw { message: result.message ?? "The mermaid model could not be read." };
+    return result as MermaidModelResult;
+  },
+  async planMermaidEdit(source, index, operations: MermaidOperation[]) {
+    const request = JSON.stringify({ index, operations });
+    const result = JSON.parse(await invoke<string>("plan_mermaid_edit", { source, request }));
+    if (result?.error) throw { message: result.message ?? "The mermaid diagram could not be changed." };
+    return {
+      changed: result?.changed === true,
+      patches: (result?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
+        startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
+      })),
+    };
   },
   async planBaseViewEdit(source: string, edit: BaseViewEdit) {
     const result = JSON.parse(await invoke<string>("plan_base_view_edit", { source, edit }));
