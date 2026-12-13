@@ -1428,7 +1428,7 @@ pub fn derived_base(kind: &ObjectType) -> String {
     }
 }
 
-fn frontmatter_block<'a>(source: &'a str) -> Option<(usize, usize, &'a str)> {
+fn frontmatter_block(source: &str) -> Option<(usize, usize, &str)> {
     let rest = source.strip_prefix('\u{feff}').map_or(source, |rest| rest);
     let open = if rest.starts_with("---\r\n") {
         5
