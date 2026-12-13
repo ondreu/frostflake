@@ -1,5 +1,29 @@
 # Verification
 
+## CMR-04 passphrase and confirmed restore (December 12, 2026)
+
+Branch `iris/cmr04-restore` from `origin/iris/checkpoint-wiring` (`8ffc5e2`),
+because `origin/main` does not contain the checkpoint wiring yet.
+
+- RED: tests committed at `c21ac5eb5358a01207f18b3279ed288bb9865c97`,
+  GitHub Actions run 49029424417. The `check` job is red on that exact SHA:
+  the passphrase and restore tests call APIs that do not exist on the base.
+  The local heavy-job guard refused `cargo test` with exit 77, so GitHub CI
+  is the machine for this change.
+- The passphrase suite is `crates/pkm-mesh/tests/recovery_passphrase.rs`:
+  wrong passphrase refused, missing passphrase refused, correct passphrase
+  restores every derived key, no-passphrase kits unchanged, and documented
+  production Argon2id parameters (64 MiB, t=3, p=1).
+- The restore suite is in `crates/pkm-sync/src/engine.rs` (module `tests`):
+  a restored server is refused as `RestoreRequired` and writes nothing
+  (no pushed version, no decision recorded); after confirmation the pin is
+  re-based and the device's newer note is pushed back with local bytes
+  unchanged.
+- `scripts/docker_sync_server.py` now checks both halves of the Docker
+  backup/restore path: refusal with `checkpoint_replay`, then the explicit
+  `--confirm-restore true` round that sends the newer bytes back.
+- Final six-job gate on the exact final SHA: see the task report.
+
 ## V9 shell gate (December 12, 2026)
 
 GitHub Actions run 48906593678 passed check, web, desktop, docker, windows and supply-chain on `d5611f8be32db007eaccb2776345f4be9d0d9009`. The native run exercised citation search, batch and recovery access, and dropping a file into a second editor while preserving the original note. The latest shell rebase includes the mesh removal fix and requires a fresh exact-commit gate.
@@ -2205,9 +2229,10 @@ The view was a function of local retention, not of the log.
 
 Fix: `Replica::keep_set` keeps every join version's bytes, a 16-deep
 ancestor window of text (`.md`) versions, and every tombstone's rename
-base, so a later concurrent head finds its merge base resident on
-every device; long linear chains and large attachments still compact. `MERGE_ALGORITHM` 11 → 12 and the `key_vectors2` pin were
-bumped with a comment line. Test names:
+base, so a later concurrent head finds its merge base resident on every
+device; long linear chains and large attachments still compact.
+`MERGE_ALGORITHM` 11 → 12 and the `key_vectors2` pin were bumped with a
+comment line. Test names:
 `a_future_merge_base_dropped_by_compaction_does_not_split_the_view`
 (watched RED before the fix, GREEN after), the whole `cargo test
 -p pkm-mesh` suite (all green), and the same seed-7 churn reproduction
@@ -2219,5 +2244,16 @@ round 0 reached `divergences=0` and `ASSERT findings=none`, with
 as part of convergence). Log sizes 782/787/751/809 MiB, all under
 the retained-content bound; peak RSS 1.4–2.0 GiB per device. The
 `a_flush_past_a_tight_budget_compacts_the_log` smoke test stayed
-green with its original 100 KiB bound. Final SHA and per-job CI run ids: task
-report (the run is valid only for the pushed tip).
+green with its original 100 KiB bound. Final SHA and per-job CI run ids
+are in the task report (the CI run is valid only for the pushed tip).
+
+## Visual Mermaid editor (iris/ui-connect-mermaid)
+
+- Six unit tests pin the editor's pure helpers (`mermaidFenceIndex` byte offsets,
+  `mermaidSourcePatch` minimal CRLF-safe patches, model mapping and both
+  reference layouts). RED: missing `mermaid-editor-model.ts`; GREEN after it.
+- Web scenario `WEB_SPIKE_ONLY=mermaid-editor`: add/rename/delete node,
+  add/delete edge, direction, undo, outside write + Reload, unsupported kind,
+  and screenshots for light/dark, both densities and a 390 px phone viewport.
+- Desktop scenario in `desktop_window.mjs`: add node, undo and outside write +
+  Reload, each checked against the note bytes on disk.

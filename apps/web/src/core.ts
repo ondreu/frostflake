@@ -884,7 +884,13 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const [status, text] = call("pkm_mermaid_edit", inputs);
       const output = JSON.parse(text);
       if (status !== 0 || output?.error) throw { message: output?.message ?? "The mermaid diagram could not be changed." };
-      return output;
+      // The core speaks byte offsets in snake_case; the host writes camelCase patches.
+      return {
+        changed: output?.changed === true,
+        patches: (output?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
+          startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
+        })),
+      };
     },
     planCanvasChanges(source, changes) {
       const request = JSON.stringify({ ops: changes });

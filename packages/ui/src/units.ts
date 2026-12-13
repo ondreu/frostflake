@@ -240,6 +240,28 @@ export function taskToggle(task: NonNullable<Unit["task"]>): Patch {
   return { startByte: task.offset, endByte: task.offset + 1, replacement: task.checked ? " " : "x" };
 }
 
+/** The plan for ticking a task in a rendered query result: one byte, at the queried revision. */
+export type TogglePlan =
+  | { kind: "ready"; revision: string; patch: Patch }
+  | { kind: "conflict" }
+  | { kind: "missing" };
+
+/**
+ * Plans a query result's checkbox edit against the note the query read. The
+ * core parses that note again for the task mark; a stale result plans nothing,
+ * so no other byte of the note can be overwritten.
+ */
+export async function planTaskToggle(
+  host: Pick<import("./host").NoteHost, "readNote" | "blocks">,
+  task: Pick<import("./host").VaultTask, "path" | "revision" | "start_byte">,
+): Promise<TogglePlan> {
+  const latest = await host.readNote(task.path);
+  if (latest.revision !== task.revision) return { kind: "conflict" };
+  const unit = (await host.blocks(latest.source)).find((entry) => entry.start === task.start_byte && entry.task);
+  if (!unit?.task) return { kind: "missing" };
+  return { kind: "ready", revision: latest.revision, patch: taskToggle(unit.task) };
+}
+
 /**
  * Finds the unit an edit was made in after the note changed elsewhere: the
  * unit with the same bytes (hash) nearest its old position. Null when it

@@ -13,7 +13,7 @@ type Request =
   | { id: number; op: "cancel" }
   | { id: number; op: "status" }
   | { id: number; op: "kitNeeds"; stateKey: string }
-  | { id: number; op: "kitNew" }
+  | { id: number; op: "kitNew"; passphrase?: string }
   | { id: number; op: "kitDiscard" }
   | { id: number; op: "devices"; stateKey: string; server: string; vault_id: string }
   | { id: number; op: "remove"; stateKey: string; server: string; vault_id: string; device: string };
@@ -306,7 +306,9 @@ self.onmessage = async (event: MessageEvent<Request>) => {
         value = (await useSecret(request.stateKey, "key", () => true)) === null;
         break;
       case "kitNew": {
-        kit = new SetupKit();
+        kit = request.passphrase
+          ? SetupKit.newWithPassphrase(request.passphrase)
+          : new SetupKit();
         value = { words: kit.words(), challenge: kit.challenge() };
         break;
       }

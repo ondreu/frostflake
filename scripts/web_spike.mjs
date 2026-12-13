@@ -1038,7 +1038,7 @@ async function renderBugs(page) {
     assert.equal(box.radius, "0px", "the diagram has no card radius");
     assert.ok(box.width <= box.column + 1, `the diagram respects the line width (${box.width} > ${box.column})`);
     await figure.getByLabel("Diagram options", { exact: true }).press("Enter");
-    await figure.getByText("Visual diagram editor · Planned", { exact: true }).waitFor();
+    await figure.getByRole("button", { name: "Visual editor", exact: true }).waitFor();
     await unchanged(29);
     report.render.push({ item: 29, store: page.store.kind, ...box });
   }
@@ -2985,10 +2985,18 @@ async function tasksQuery(kind, url) {
     await queries.nth(1).getByText("No tasks match this query.").waitFor();
     assert.match(await queries.nth(2).getByRole("alert").textContent(), /frobnicate everything/);
     await live.getByRole("button", { name: "Refresh task query" }).click();
-    await live.getByRole("button", { name: "Soon", exact: true }).click();
-    await page.getByRole("tab", { name: "Query", selected: true }).waitFor();
+
+    // Ticking a rendered result edits only that checkbox byte of the source
+    // note, at the revision the query read; the query block itself is intact.
+    await live.getByRole("checkbox", { name: "Soon: Open", exact: true }).click();
+    await waitForBytes(page, "Query.md", encode(source.replace("- [ ] Soon", "- [x] Soon")));
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
-    assert.deepEqual((await exportStore(page))["Query.md"], encode(source));
+    assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump #ops"]);
+    await openNote(page, queryPath, "source");
+    assert.match(await markdown(page).inputValue(), /```tasks\nnot done/);
+
+    assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
+    assert.deepEqual((await exportStore(page))["Query.md"], encode(source.replace("- [ ] Soon", "- [x] Soon")));
     report.tasksQuery = report.tasksQuery ?? [];
     report.tasksQuery.push({ requested: kind, store: page.store.kind });
     await context.close();
@@ -3765,6 +3773,140 @@ async function sourceStaleSelection(kind, url) {
   }
 }
 
+// Visual Mermaid editor: every operation goes through pkm-mermaid and the
+// revision-checked note write; undo, outside edits and unsupported diagram
+// types are covered here (the desktop counterpart is desktop_mermaid.mjs).
+async function mermaidEditor(kind, url) {
+  const { mkdirSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await openPage(context, url, kind);
+    const path = "Data/Visual mermaid.md";
+    const source = "# Flow\n\n```mermaid\nflowchart LR\n  A[Order] -->|ok| B{Stock?}\n  B --> C([Ship])\n```\n\nText after.\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n";
+    const stored = async () => new TextDecoder().decode(new Uint8Array(await page.evaluate(async (p) =>
+      Array.from((await window.pkmSpike.store.read(p)).bytes), path)));
+    // page.waitForFunction does not await an async predicate, so poll in Node.
+    const untilStored = async (accept) => {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const value = await stored();
+        if (accept(value)) return value;
+        if (Date.now() >= deadline) throw new Error(`timed out waiting for ${path}: ${JSON.stringify(value)}`);
+        await new Promise((done) => setTimeout(done, 25));
+      }
+    };
+    await putExternal(page, path, encode(source));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, path, "preview");
+    const figures = page.locator(".preview figure.mermaid");
+    await figures.first().locator(".diagram-options summary").click();
+    await figures.first().getByRole("button", { name: "Visual editor" }).click();
+    const editor = page.locator(".mermaid-editor");
+    await editor.waitFor();
+    assert.deepEqual(await editor.locator("[data-mermaid-node]").evaluateAll(
+      (nodes) => nodes.map((node) => node.dataset.mermaidNode)), ["A", "B", "C"]);
+
+    // Add node: one inserted line, every other byte identical.
+    await editor.locator("[data-mermaid-add]").click();
+    await untilStored((value) => value.includes("New node"));
+    let text = await stored();
+    const added = text.match(/^[ \t]*n\d+\[New node\][^\n]*\n/m);
+    assert.ok(added, "a new node line was inserted");
+    assert.equal(text.replace(added[0], ""), source, "adding a node writes only its own line");
+    const newNode = added[0].match(/n\d+/)[0];
+
+    // Rename node: only the id in its declaration changes.
+    await editor.locator(`[data-mermaid-node="A"]`).click();
+    await editor.locator("[data-mermaid-name]").fill("D");
+    await untilStored((value) => value.includes("D[Order]"));
+    text = await stored();
+    assert.equal(text.replace("D[Order]", "A[Order]").replace(added[0], ""), source,
+      "renaming changes only the node id");
+    const renamed = text;
+
+    // Delete node: the line disappears, nothing else changes.
+    await editor.locator(`[data-mermaid-node="${newNode}"]`).click();
+    await editor.locator("[data-mermaid-remove-node]").click();
+    await waitForBytes(page, path, encode(renamed.replace(added[0], "")));
+
+    // Connect two nodes, then remove that connection.
+    await editor.locator("[data-mermaid-connect]").click();
+    await editor.locator('[data-mermaid-node="D"]').click();
+    await editor.locator('[data-mermaid-node="C"]').click();
+    await untilStored((value) => /D --> C/.test(value));
+    const connected = await stored();
+    assert.equal(connected.replace(/^[ \t]*D --> C[^\n]*\n/m, ""), renamed.replace(added[0], ""),
+      "adding an edge writes only its own line");
+    await editor.locator('[data-mermaid-edge="D-C"]').dispatchEvent("click");
+    await editor.locator("[data-mermaid-remove-edge]").click();
+    await waitForBytes(page, path, encode(renamed.replace(added[0], "")));
+
+    // Direction: header only. Undo restores it from the editor's Undo button.
+    await editor.locator('[data-mermaid-direction="TD"]').click();
+    await waitForBytes(page, path, encode(renamed.replace(added[0], "").replace("flowchart LR", "flowchart TD")));
+    await editor.locator("[data-mermaid-undo]").click();
+    await waitForBytes(page, path, encode(renamed.replace(added[0], "")));
+
+    // An edit made outside the app is picked up by Reload, not overwritten.
+    const outside = renamed.replace(added[0], "").replace("D[Order]", "D[Captured]");
+    await putExternal(page, path, encode(outside));
+    await editor.locator("[data-mermaid-reload]").click();
+    await editor.locator('[data-mermaid-node="D"] title').filter({ hasText: "Captured" }).waitFor({ state: "attached" });
+    assert.equal(await stored(), outside, "reload did not write the note");
+
+    // Both themes and densities, plus the phone width, from the approved draft.
+    const shots = resolve("test-results", "mermaid-editor");
+    mkdirSync(shots, { recursive: true });
+    for (const theme of ["light", "dark"]) {
+      for (const density of ["comfortable", "compact"]) {
+        await page.evaluate(([theme, density]) => {
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.dataset.density = density;
+        }, [theme, density]);
+        await editor.locator(".mermaid-workspace").waitFor();
+        await editor.screenshot({ path: resolve(shots, `flowchart-${theme}-${density}.png`), animations: "disabled" });
+      }
+    }
+    await page.getByRole("button", { name: "Close editor" }).click();
+    await editor.waitFor({ state: "detached" });
+    // The phone layout remounts the note view, so capture it in its own page.
+    const phone = await context.newPage();
+    await phone.setViewportSize({ width: 390, height: 844 });
+    await phone.goto(`${url}?store=${kind}`);
+    await phone.waitForFunction(() => window.pkmSpike);
+    const phoneFiles = phone.locator('nav[aria-label="Files"]');
+    const dataFolder = phoneFiles.locator('button[title="Data"]');
+    if ((await dataFolder.getAttribute("aria-expanded")) !== "true") await dataFolder.click();
+    await phoneFiles.locator(`button[title="${path}"]`).click();
+    await phone.locator(`.phone-doc .note-header[data-path="${path}"]`).waitFor({ state: "attached" });
+    const phoneFigure = phone.locator(".phone-doc figure.mermaid").first();
+    await phoneFigure.waitFor();
+    await phoneFigure.locator(".diagram-options summary").click();
+    await phoneFigure.getByRole("button", { name: "Visual editor" }).click();
+    await phone.locator(".mermaid-editor").waitFor();
+    await phone.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await phone.locator(".mermaid-editor").screenshot({ path: resolve(shots, "flowchart-phone.png"), animations: "disabled" });
+    await phone.screenshot({ path: resolve(shots, "flowchart-phone-full.png"), animations: "disabled" });
+    await phone.close();
+
+    // Unsupported kind: the source editor opens with the original bytes shown.
+    await figures.nth(1).locator(".diagram-options summary").click();
+    await figures.nth(1).getByRole("button", { name: "Visual editor" }).click();
+    const draft = page.getByRole("textbox", { name: "Block Markdown" });
+    await draft.waitFor();
+    assert.match(await draft.inputValue(), /sequenceDiagram/);
+    assert.match(await status(page).textContent(), /flowcharts/);
+    assert.equal(await stored(), outside, "an unsupported diagram was not changed");
+    assert.deepEqual(page.errors, []);
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 async function blockControls(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -4022,13 +4164,33 @@ async function tasksWorkspace(kind, url) {
     await tasks.getByRole("button", { name: "Add task", exact: true }).click();
     const add = tasks.getByRole("form", { name: "Add task", exact: true });
     await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Wire the review");
+    await add.getByLabel("Due date", { exact: true }).fill("2026-12-24");
+    await add.getByLabel("Priority", { exact: true }).selectOption("high");
+    // Seed today's daily note so the byte comparison has a known prefix.
+    const today = await page.evaluate(() => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    });
+    await page.evaluate((date) => window.pkmSpike.host.dailyNote(date), today);
+    const dailyPath = `Daily/${today}.md`;
+    const dailyBefore = (await exportStore(page))[dailyPath];
     await add.getByRole("button", { name: "Add task", exact: true }).click();
     await tasks.getByText("Wire the review", { exact: true }).waitFor();
     const stored = await exportStore(page);
-    const daily = Object.keys(stored).find((file) => /^Daily\/\d{4}-\d{2}-\d{2}\.md$/.test(file));
-    assert.ok(daily, "the task was saved to today's daily note");
-    assert.equal(stored[daily].toString().match(/- \[ \] Wire the review #todo/g)?.length, 1);
+    const line = "- [ ] Wire the review 📅 2026-12-24 ⏫ #todo\n";
+    assert.deepEqual(stored[dailyPath], Buffer.concat([
+      dailyBefore,
+      encode(dailyBefore.length && !dailyBefore.toString("utf8").endsWith("\n") ? "\n" : ""),
+      encode(line),
+    ]), "the new task is appended byte-exactly to today's daily note");
     assert.deepEqual(stored[path], encode(expected));
+    await tasks.getByRole("button", { name: "Add task", exact: true }).click();
+    await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Chosen note task");
+    await add.getByLabel("Note", { exact: true }).fill(path);
+    const beforeChosen = (await exportStore(page))[path];
+    const chosenEol = beforeChosen.toString("utf8").includes("\r\n") ? "\r\n" : "\n";
+    await add.getByRole("button", { name: "Add task", exact: true }).click();
+    await waitForBytes(page, path, Buffer.concat([beforeChosen, encode(`- [ ] Chosen note task #todo${chosenEol}`)]));
     await taskFilter("", true);
     await tasks.getByText("Ordinary checkbox", { exact: true }).waitFor();
     assert.equal(await tasks.getByRole("button", { name: "Board", exact: true }).getAttribute("aria-pressed"), "true");
@@ -4128,6 +4290,7 @@ try {
     if (only === "comments") { await commentsHost(kind, url); continue; }
     if (only === "rename-delete") { await renameDelete(kind, url); continue; }
     if (only === "block-controls") { await blockControls(kind, url); continue; }
+    if (only === "mermaid-editor") { await mermaidEditor(kind, url); continue; }
     if (only === "markdown-grid") { await markdownGrid(kind, url); continue; }
     if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
     if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
@@ -4146,6 +4309,7 @@ try {
     await tasksQuery(kind, url);
     await rendering(kind, url);
     await blockControls(kind, url);
+    await mermaidEditor(kind, url);
     await markdownGrid(kind, url);
     await embeddedBases(kind, url);
     await graphWorkspace(kind, url);

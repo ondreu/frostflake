@@ -67,8 +67,8 @@ export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetup
     async serverNeedsKit() {
       return worker.call<boolean>({ op: "kitNeeds", stateKey });
     },
-    async serverNewKit(): Promise<KitView> {
-      kit = await worker.call<KitView>({ op: "kitNew" });
+    async serverNewKit(passphrase = ""): Promise<KitView> {
+      kit = await worker.call<KitView>({ op: "kitNew", passphrase });
       return kit;
     },
     async saveKit() {

@@ -603,6 +603,7 @@ fn reports_and_status_contain_no_key_material() {
         removed: false,
         retry_in_seconds: None,
         rewound: false,
+        restore_notice: None,
         rounds: 1,
         pulled: 0,
         pushed: 0,

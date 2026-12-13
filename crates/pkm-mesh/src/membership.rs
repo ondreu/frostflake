@@ -24,6 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use argon2::{Algorithm, Argon2, Params, Version};
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
@@ -133,42 +134,168 @@ impl Signer for RootKey {
     }
 }
 
-/// The 24 words the user keeps on paper or in a password manager.
-pub struct RecoveryKit(bip39::Mnemonic);
+/// Parameters of the optional recovery-kit passphrase KDF (CMR-04).
+/// Production is Argon2id, m=64 MiB, t=3, p=1 with a 64-byte output.
+/// Tests use a deliberately cheaper constructor, never production code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Argon2Params {
+    pub memory_kib: u32,
+    pub iterations: u32,
+    pub parallelism: u32,
+    pub output_len: usize,
+}
+
+impl Argon2Params {
+    pub const PRODUCTION: Self = Self {
+        memory_kib: 64 * 1024,
+        iterations: 3,
+        parallelism: 1,
+        output_len: 64,
+    };
+
+    /// Test-only: 8 KiB and one pass keep the suite fast. The salt and
+    /// domain separation are identical to production.
+    #[doc(hidden)]
+    pub fn for_test() -> Self {
+        Self {
+            memory_kib: 8,
+            iterations: 1,
+            parallelism: 1,
+            output_len: 64,
+        }
+    }
+
+    fn params(self) -> Params {
+        Params::new(
+            self.memory_kib,
+            self.iterations,
+            self.parallelism,
+            Some(self.output_len),
+        )
+        .expect("documented Argon2id parameters are valid")
+    }
+}
+
+/// The 24 words the user keeps on paper or in a password manager, plus an
+/// optional passphrase. The passphrase is never stored outside this value.
+pub struct RecoveryKit {
+    mnemonic: bip39::Mnemonic,
+    passphrase: Zeroizing<String>,
+    params: Argon2Params,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct InvalidKit;
 
 impl RecoveryKit {
+    /// A kit without a passphrase: key derivation is byte-for-byte what it
+    /// was before CMR-04, with no migration or compatibility path.
     pub fn generate() -> Self {
-        let mut entropy = [0u8; 32];
-        getrandom::fill(&mut entropy).expect("the system random generator works");
-        Self(bip39::Mnemonic::from_entropy(&entropy).expect("32 bytes make 24 words"))
+        Self::build(None, Argon2Params::PRODUCTION)
     }
 
-    /// Reads the words back, ignoring case and extra spaces. Only the
-    /// 24-word form Frostflake generates (256-bit entropy) is a kit:
-    /// `bip39` also parses shorter phrases, and accepting one would
-    /// silently derive a weaker root than the user saved.
-    pub fn from_words(words: &str) -> Result<Self, InvalidKit> {
+    /// A kit whose keys need both the words and this passphrase. Forgetting
+    /// the passphrase makes the kit unusable; there is no recovery of it.
+    pub fn generate_with_passphrase(passphrase: &str) -> Self {
+        Self::build(Some(passphrase), Argon2Params::PRODUCTION)
+    }
+
+    /// Test-only constructor with cheaper Argon2id parameters.
+    #[doc(hidden)]
+    pub fn generate_with_params(passphrase: &str, params: Argon2Params) -> Self {
+        Self::build(Some(passphrase), params)
+    }
+
+    fn build(passphrase: Option<&str>, params: Argon2Params) -> Self {
+        let mut entropy = [0u8; 32];
+        getrandom::fill(&mut entropy).expect("the system random generator works");
+        Self {
+            mnemonic: bip39::Mnemonic::from_entropy(&entropy).expect("32 bytes make 24 words"),
+            passphrase: Zeroizing::new(passphrase.unwrap_or_default().to_owned()),
+            params,
+        }
+    }
+
+    fn parse(
+        words: &str,
+        passphrase: Option<&str>,
+        params: Argon2Params,
+    ) -> Result<Self, InvalidKit> {
         let parts: Vec<&str> = words.split_whitespace().collect();
         if parts.len() != 24 {
             return Err(InvalidKit);
         }
+        // A passphrase-protected kit refuses an empty passphrase: accepting
+        // one would silently turn it into a different, unprotected kit.
+        if passphrase.is_some_and(str::is_empty) {
+            return Err(InvalidKit);
+        }
         let normalized = parts.join(" ").to_lowercase();
-        bip39::Mnemonic::parse(normalized)
-            .map(Self)
-            .map_err(|_| InvalidKit)
+        let mnemonic = bip39::Mnemonic::parse(normalized).map_err(|_| InvalidKit)?;
+        Ok(Self {
+            mnemonic,
+            passphrase: Zeroizing::new(passphrase.unwrap_or_default().to_owned()),
+            params,
+        })
+    }
+
+    /// Reads 24 words back, ignoring case and extra spaces. Only the
+    /// 24-word form Frostflake generates (256-bit entropy) is a kit:
+    /// `bip39` also parses shorter phrases, and accepting one would
+    /// silently derive a weaker root than the user saved.
+    pub fn from_words(words: &str) -> Result<Self, InvalidKit> {
+        Self::parse(words, None, Argon2Params::PRODUCTION)
+    }
+
+    /// Restores a kit made with a passphrase. A wrong or missing
+    /// passphrase produces different keys, so the vault refuses them.
+    pub fn from_words_with_passphrase(words: &str, passphrase: &str) -> Result<Self, InvalidKit> {
+        Self::parse(words, Some(passphrase), Argon2Params::PRODUCTION)
+    }
+
+    /// Test-only constructor with cheaper Argon2id parameters.
+    #[doc(hidden)]
+    pub fn from_words_with_params(
+        words: &str,
+        passphrase: &str,
+        params: Argon2Params,
+    ) -> Result<Self, InvalidKit> {
+        Self::parse(words, Some(passphrase), params)
     }
 
     pub fn words(&self) -> Vec<&'static str> {
-        self.0.words().collect()
+        self.mnemonic.words().collect()
+    }
+
+    /// The seed every kit key derives from. Without a passphrase this is
+    /// the unchanged BIP39 seed of the words. With one, the words seed is
+    /// the salt (domain-separated) and Argon2id hashes the passphrase into
+    /// a fresh 64-byte seed; no extra field is stored on the server.
+    fn seed(&self, passphrase: &str) -> Zeroizing<[u8; 64]> {
+        if self.passphrase.is_empty() {
+            // No optional passphrase was set: the original derivation,
+            // including an explicitly supplied BIP39 passphrase, is intact.
+            return Zeroizing::new(self.mnemonic.to_seed(passphrase));
+        }
+        let words_seed = Zeroizing::new(self.mnemonic.to_seed(""));
+        let mut salt_input = Sha256::new();
+        salt_input.update(b"pkm-mesh kit passphrase salt 1\0");
+        salt_input.update(*words_seed);
+        let digest = salt_input.finalize();
+        let mut salt = [0u8; 32];
+        salt.copy_from_slice(&digest[..32]);
+        let mut out = [0u8; 64];
+        let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, self.params.params());
+        argon
+            .hash_password_into(self.passphrase.as_bytes(), &salt, &mut out)
+            .expect("the documented output length fits the buffer");
+        Zeroizing::new(out)
     }
 
     /// The root key for these words and passphrase. A different passphrase
     /// gives a different key, which the vault will not accept.
     pub fn root_key(&self, passphrase: &str) -> RootKey {
-        let seed = Zeroizing::new(self.0.to_seed(passphrase));
+        let seed = self.seed(passphrase);
         let mut hasher = Sha256::new();
         hasher.update(b"pkm-mesh root key 1\0");
         hasher.update(*seed);
@@ -179,7 +306,7 @@ impl RecoveryKit {
     /// with a different domain label from the mesh root key. It is not the
     /// mesh signing key and can be rotated independently later.
     pub fn server_content_key(&self, passphrase: &str) -> [u8; 32] {
-        let seed = Zeroizing::new(self.0.to_seed(passphrase));
+        let seed = self.seed(passphrase);
         pkm_pairing::derive_server_content_key(&seed[..])
     }
 
@@ -187,7 +314,7 @@ impl RecoveryKit {
     /// half is stored with the server vault; a recovery device derives the
     /// private half from the words and opens every canonical epoch.
     pub fn recovery_wrapping_secret(&self, passphrase: &str) -> [u8; 32] {
-        let seed = Zeroizing::new(self.0.to_seed(passphrase));
+        let seed = self.seed(passphrase);
         pkm_pairing::keys::derive_recovery_wrapping_secret(&seed[..])
     }
 
@@ -195,7 +322,7 @@ impl RecoveryKit {
     /// (docs/crypto.md 4.9), domain-separated from the mesh root key.
     /// Derived only when a restore or root change needs it.
     pub fn owner_signing_secret(&self, passphrase: &str) -> [u8; 32] {
-        let seed = Zeroizing::new(self.0.to_seed(passphrase));
+        let seed = self.seed(passphrase);
         pkm_pairing::derive_owner_signing_secret(&seed[..])
     }
 
