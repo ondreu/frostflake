@@ -142,7 +142,7 @@ async function verify(window, { target, name, starter, nesting = 1, structure = 
   const seeded = await files(target);
   if (starter) {
     assert.ok(seeded["Start here.md"], `starter note in ${target}: ${Object.keys(seeded)}`);
-    assert.ok(seeded[".frostflake/types.json"], `object types in ${target}`);
+    assert.ok(seeded["Templates/Person.md"], `object type definitions in ${target}`);
     assert.ok(Object.keys(seeded).some((path) => path.startsWith("Daily/")), `daily note in ${target}`);
     const layout = JSON.parse(Buffer.from(seeded[".frostflake/home/layout.json"], "hex").toString("utf8"));
     assert.deepEqual(layout.cards.map(({title}) => title), ["Tasks", "Notes", "Quick capture", "Daily note"]);

@@ -160,7 +160,7 @@ try {
     (() => { const d = new Date(); const pad = (v) => String(v).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })()));
   const expected = [...planNow.map((file) => file.path), "Inbox/Synthetic.md"].sort();
   assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), expected);
-  assert.ok(expected.includes("Start here.md") && expected.includes(".frostflake/types.json"));
+  assert.ok(expected.includes("Start here.md") && expected.includes("Templates/Person.md") && !expected.includes(".frostflake/types.json"));
   // The sidebar header carries the vault's name, not its storage.
   assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 

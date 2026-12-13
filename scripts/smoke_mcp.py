@@ -123,7 +123,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_home_cards",
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
-            "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
+            "list_object_types", "list_property_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
             "suggest_links", "weekly_review", "complete_task", "restore_kit",
             "list_inbox", "process_inbox"}, tools
@@ -326,13 +326,13 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
-                    "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
+                    "list_object_types", "list_property_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs", "graph",
                     "list_pinned", "pin_note", "unpin_note", "query_tasks", "changes_since",
                     "suggest_links", "weekly_review", "complete_task", "restore_kit",
                     "list_inbox", "process_inbox"}
         if batches:
-            expected.update({"apply_batch", "create_note", "capture", "create_object",
+            expected.update({"apply_batch", "create_note", "capture", "create_object", "create_object_type", "update_object_type", "rename_object_type", "remove_object_type", "adopt_object_candidate", "set_property_type",
                              "create_drawing", "edit_drawing", "add_task", "explain_change",
                              "undo_batch", "extract_section"})
         if recovery:

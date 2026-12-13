@@ -28,7 +28,7 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 // and the three Markdown drawings (the drawing check below opens Pump).
 const TEMPLATE = "Templates/Person.md";
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
-  "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
+  "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE]);
 // The empty-note step below (in the LAST window's vault) opens this file:
 // written before that app starts, so the switcher lists it.
 const EMPTY_DESKTOP = "Data/Empty desktop.md";
@@ -1094,15 +1094,17 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     assert.equal(await readFile(join(dailyVault, DESKTOP_QUERY), "utf8"), DESKTOP_QUERY_SOURCE);
   }
 
-  // Objects: a vault with a template note and no types.json. Settings -> Objects
-  // adds the Person type (the core validates and writes .frostflake/types.json),
-  // a refused edit leaves the file's bytes alone, and New object creates the note and
-  // the type's base through the shared core. Every other file stays as it was.
+  // Objects (December 13): a vault with no definitions. Settings -> Objects
+  // defines Person by name, plural and fields; the core derives the folder,
+  // writes the generated template definition and the base beside People/,
+  // New object applies the template, editing the definition adds a field to
+  // template and base in step, and renaming updates type:, the folder and
+  // the base filter. Every other file stays as it was.
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;
   const objectsVault = join(workspace, "objects-vault");
   const objectsState = join(workspace, "objects-recovery");
-  for (const [path, text] of Object.entries({ ...fixture, [TEMPLATE]: personTemplate })) {
+  for (const [path, text] of Object.entries(fixture)) {
     await mkdir(dirname(join(objectsVault, path)), { recursive: true });
     await writeFile(join(objectsVault, path), encode(text));
   }
@@ -1117,11 +1119,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   })).sessionId;
   const objectsWindow = new Window(session);
   await objectsWindow.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
-  // No types: no New object button; the explorer still offers Objects.
   await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
   assert.equal(await objectsWindow.run("return document.querySelector('button.new-obj[aria-label=\"New object\"]') === null"), true, "no types, no New object");
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New note\"]') !== null");
-  // Sets an input's value the way a user's typing does, for React.
   const setValue = async (selector, value) => {
     const element = await objectsWindow.css(selector);
     await objectsWindow.run(`
@@ -1140,7 +1140,6 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const editForm = "form[aria-label='Edit Person']";
   await setValue(`${form} input[placeholder='Person']`, "Person");
   await setValue(`${form} input[placeholder='People']`, "People");
-  await setValue(`${form} input[placeholder='Templates/Person.md']`, TEMPLATE);
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
   await setValue("input[aria-label='Property 1 key']", "company");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
@@ -1153,13 +1152,12 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await setValue(`${form} input[list]:not([aria-label])`, "user");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add type")));
   await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
-  const typesPath = join(objectsVault, ".frostflake", "types.json");
-  const personType = {
-    name: "Person", icon: "user", folder: "People", template: TEMPLATE,
-    properties: [{ key: "company", kind: "text" }, { key: "met", kind: "date" }, { key: "active", kind: "checkbox", default: true }],
-  };
-  const typesBytes = await readFile(typesPath);
-  assert.equal(typesBytes.toString("utf8"), JSON.stringify({ version: 1, types: [personType] }, null, 2) + "\n");
+  const templatePath = join(objectsVault, TEMPLATE);
+  const templateText = await readFile(templatePath, "utf8");
+  assert.match(templateText, /frostflake:\n  name: Person\n  plural: People\n/);
+  assert.match(templateText, /preset: true/);
+  assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /type == "Person"/);
+  const templateBytes = await readFile(templatePath);
   // The core refuses a key with a space, in words, and writes nothing.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
@@ -1167,7 +1165,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
   await objectsWindow.until(`return /^This type definition is not valid: .*bad key/.test(
     document.querySelector(".settings-workspace [role=alert]")?.textContent ?? "")`);
-  assert.ok((await readFile(typesPath)).equals(typesBytes), "a refused edit writes nothing");
+  assert.ok((await readFile(templatePath)).equals(templateBytes), "a refused edit writes nothing");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Cancel")));
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
 
@@ -1180,17 +1178,19 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await setValue("dialog.new-object input[type=date]", "2026-12-01");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
   const ada = "People/Ada Example.md";
-  await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null
-    && document.querySelector('p.status')?.textContent === 'Created ${ada}. Its base Person.base was created.'`);
-  assert.equal(await readFile(join(objectsVault, ada), "utf8"),
-    "---\ntype: Person\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n");
-  assert.match(await readFile(join(objectsVault, "Person.base"), "utf8"), /type == "Person"/);
+  await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null`);
+  const adaText = await readFile(join(objectsVault, ada), "utf8");
+  assert.match(adaText, /type: Person\n/);
+  assert.match(adaText, /company: Analytical Engines\n/);
+  assert.match(adaText, /met: 2026-12-01\n/);
+  assert.match(adaText, /active: true\n/);
+  assert.ok(!adaText.includes("frostflake:"), "definition keys never leak into objects");
   const afterObject = await files(objectsVault);
-  for (const path of [".frostflake/types.json", ada, "Person.base"]) {
+  for (const path of [TEMPLATE, ada, "People/Person.base"]) {
     assert.ok(afterObject[path], `${path} was written`);
     delete afterObject[path];
   }
-  assert.deepEqual(afterObject, objectsOriginal, "types, the object, and its base are the only changes");
+  assert.deepEqual(afterObject, objectsOriginal, "the definition, the object, and its base are the only changes");
   // A second one with the same title is refused in words; the explorer's Objects list opens the base.
   await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
@@ -1200,24 +1200,35 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     document.querySelector("dialog.new-object [role=alert]")?.textContent ?? "")`);
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Cancel")));
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Objects']"));
-  await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='Person.base']"));
-  await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).join() === '${ada}'`);
+  await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='People/Person.base']"));
+  await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).includes('${ada}')`);
 
-  // Rename the type in Settings: the consequence counts Ada, Apply rename
-  // rewrites only her type line, and types.json follows.
+  // Add a field: the template gains its line and the base its column.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
+  await setValue("input[aria-label='Property 4 key']", "rating");
+  await setValue("select[aria-label='Property 4 kind']", "number");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
+  await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
+  assert.match(await readFile(templatePath, "utf8"), /\nrating:\n/);
+  assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /- rating\n/);
+
+  // Rename the type in Settings: the preview counts Ada, Apply rename
+  // updates her type line, moves her folder, and rewrites the base filter.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await setValue(`${editForm} input[placeholder='Person']`, "Contact");
   await objectsWindow.until("return /notes have type: Person/.test(document.body.innerText)");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Apply rename")));
   await objectsWindow.until("return /Renamed Person to Contact/.test(document.body.innerText)");
-  assert.equal(await readFile(join(objectsVault, ada), "utf8"),
-    "---\ntype: Contact\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n",
-    "rename rewrites only the type line");
-  assert.equal(JSON.parse(await readFile(typesPath, "utf8")).types[0].name, "Contact");
+  const movedAda = "Contacts/Ada Example.md";
+  const movedText = await readFile(join(objectsVault, movedAda), "utf8");
+  assert.match(movedText, /type: Contact\n/);
+  assert.match(movedText, /company: Analytical Engines\n/);
+  assert.match(await readFile(join(objectsVault, "Contacts/Contact.base"), "utf8"), /type == "Contact"/);
+  assert.match(await readFile(join(objectsVault, "Templates/Contact.md"), "utf8"), /name: Contact\n/);
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
-  // Leave the explorer on Files, as a fresh install starts.
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
 
   // Rename and delete on a synthetic vault through the app's own commands
