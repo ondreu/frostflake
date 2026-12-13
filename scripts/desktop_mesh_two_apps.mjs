@@ -228,7 +228,11 @@ try {
   await first.until("return document.querySelector(\"section[aria-label='Add a device'] strong\")?.textContent === 'Laptop'");
   console.log("two-app: approving on the first device");
   await first.click(await first.button("Add Laptop"));
-  await second.until("return document.querySelector('.sync-setup-result[data-state=joined]')?.textContent === 'Your notes are now syncing with your other device.'");
+  // The result banner is short-lived; the persistent proof is the device map
+  // and the vault kind changing to "Synced vault".
+  await second.until("return document.body.innerText.includes('Synced vault')");
+  if (!(await second.run("return !!document.querySelector('.settings-workspace')"))) await openSync(second);
+  await second.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop (this device)')");
   await first.until("return document.querySelector(\"section[aria-label='Add a device'] [role=status][data-state=added]\") !== null");
   await first.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop')");
   await second.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop (this device)')");
