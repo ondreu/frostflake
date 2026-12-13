@@ -81,6 +81,18 @@ function callText(name, ...inputs) {
   const out = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
   return [code, new TextDecoder().decode(out)];
 }
+// The same call with the raw result bytes (for binary exports).
+function callBytesRaw(name, ...inputs) {
+  const allocations = inputs.map((text) => {
+    const bytes = new TextEncoder().encode(text);
+    const at = wasm.pkm_alloc(bytes.length);
+    new Uint8Array(wasm.memory.buffer, at, bytes.length).set(bytes);
+    return [at, bytes.length];
+  });
+  const code = wasm[name](...allocations.flat());
+  for (const [at, length] of allocations) wasm.pkm_free(at, length);
+  return [code, new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice()];
+}
 // Calls pkm_file_kind with a path and raw head bytes; returns [status, JSON].
 function fileKind(path, head) {
   const name = new TextEncoder().encode(path);
@@ -129,6 +141,38 @@ assert.deepEqual(callRaw("pkm_frontmatter_edit", propNote, JSON.stringify({ set:
 // Sheets: the grid and a cell edit planned as one patch, quoted as needed.
 const csv = "\ufeffItem;Note\r\nPump;\r\n";
 assert.deepEqual(callRaw("pkm_sheet", csv), [0, { delimiter: ";", rows: [["Item", "Note"], ["Pump", ""]] }]);
+// Formulas are computed by the same engine; the CSV itself stays formula text.
+const formulaCsv = "Qty,Price,Total\n2,3,=A2*B2\n";
+assert.deepEqual(callRaw("pkm_sheet_formulas", formulaCsv), [0, { values: [[null, null, null], [null, null, "6"]] }]);
+const [xlsxCode, xlsx] = callBytesRaw("pkm_xlsx_export", JSON.stringify({
+  name: "Budget",
+  rows: [
+    [{ text: "Qty", formula: null }, { text: "Total", formula: null }],
+    [{ text: "2", formula: null }, { text: "6", formula: "A2*3" }],
+  ],
+}));
+assert.equal(xlsxCode, 0);
+assert.equal(new TextDecoder().decode(xlsx.subarray(0, 2)), "PK");
+assert.ok(new TextDecoder().decode(xlsx).includes("<f>A2*3</f><v>6</v>"));
+// A base view edit patches only the edited bytes, keeping unknown keys.
+const baseSource = 'views:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n';
+const [viewCode, viewEdit] = callRaw("pkm_base_view_edit", JSON.stringify({
+  source: baseSource, edit: { view: 0, kind: "cards" },
+}));
+assert.equal(viewCode, 0);
+assert.equal(viewEdit.patches.length, 1);
+const viewBefore = new TextEncoder().encode(baseSource);
+const viewPatch = viewEdit.patches[0];
+const viewAfter = new TextDecoder().decode(viewBefore.subarray(0, viewPatch.start_byte)) + viewPatch.replacement
+  + new TextDecoder().decode(viewBefore.subarray(viewPatch.end_byte));
+assert.equal(viewAfter, baseSource.replace("type: table", "type: cards"));
+assert.ok(viewAfter.includes("    groupOrder:\n      - status\n"));
+const [tplCode, tpl] = callRaw("pkm_template_from_fields", JSON.stringify({
+  type_name: "Person", properties: [["age", "number"], ["name", "text"]],
+}));
+assert.equal(tplCode, 0);
+assert.ok(tpl.startsWith("---\ntype: Person\n"), tpl);
+assert.ok(tpl.includes("age:"), tpl);
 const [cellCode, cell] = callRaw("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 1, value: "a; b" }));
 assert.equal(cellCode, 0);
 const csvBytes = new TextEncoder().encode(csv);

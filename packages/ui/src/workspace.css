@@ -320,6 +320,11 @@
 .glacier-callout p + p { margin-block-start: var(--space-2); }
 .base-view .base-head { padding: var(--space-2); }
 .base-status-tag { display: inline-block; padding: 1px var(--space-2); border-radius: var(--radius-pill); color: var(--color-accent-ink); background: var(--color-accent-soft); }
+.base-definition { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4); background: var(--color-surface); border-block-end: 1px solid var(--color-border); }
+.base-definition-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--space-3); align-items: end; }
+.base-definition-grid label { display: grid; gap: var(--space-1); min-width: 0; font-size: var(--type-meta); color: var(--color-text-muted); }
+.base-definition-grid .wide { grid-column: 1 / -1; }
+.base-definition textarea { width: 100%; min-height: 3.5em; resize: vertical; }
 .base-options { position: relative; }
 .base-options summary { cursor: pointer; list-style: none; }
 .base-options summary::-webkit-details-marker { display: none; }
@@ -666,6 +671,13 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .fullscreen-grid .fullscreen-body { padding: 0; overflow: hidden; }
 .fullscreen-grid .fullscreen-bar { background: var(--color-surface); border-color: var(--color-border); }
 .markdown-grid, .sheet-layout { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-width: 0; height: 100%; }
+.sheet-layout.sheet-formulas { grid-template-rows: auto auto auto minmax(0, 1fr); }
+.formula-bar { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-4);
+  background: var(--color-surface-2); border-block-end: 1px solid var(--color-border); font-family: var(--mono); min-width: 0; }
+.formula-bar b { color: var(--color-text-secondary); }
+.formula-bar [data-sheet-formula] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.formula-status { color: var(--color-text-muted); }
+.sheet-formula-cell { color: var(--color-accent-ink); }
 .grid-toolbar, .table-context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
   color: var(--color-text); background: var(--color-surface); border-block-end: 1px solid var(--color-border); }
 .grid-actions { position: relative; z-index: 3; }

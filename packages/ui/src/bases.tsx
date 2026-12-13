@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type BaseResult, type Json, type NoteHost, type PropertyEdit } from "./host";
+import { BaseDefinitionEditor } from "./base-definition";
 import { Icon } from "./icons";
 import { useSettings } from "./settings";
 import { t } from "./i18n";
@@ -106,6 +107,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const [version, setVersion] = useState(0);
   const [filter, setFilter] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
+  const [definitionOpen, setDefinitionOpen] = useState(false);
   const [sortRows, setSortRows] = useState(false);
   const filterTrigger = useRef<HTMLButtonElement>(null);
   const result = useMemo(() => {
@@ -220,11 +222,17 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           onClick={() => setSortRows(!sortRows)}><Icon name="list" /></button>
         <p className="base-count">{result.total === 1 ? "1 file" : `${result.total} files`}</p>
         <p className="status" role="status">{status}</p>
+        {host.planBaseViewEdit && <button type="button" className="secondary" aria-expanded={definitionOpen}
+          onClick={() => setDefinitionOpen(!definitionOpen)}>
+          {t("bases.definition", "Edit view definition")}
+        </button>}
         <details className="base-options">
           <summary className="icobtn" aria-label={t("bases.options", "Base options")}><Icon name="dots" /></summary>
-          <p className="planned-feature">{t("bases.definitionPlanned", "Edit view definition · Planned")}</p>
-        </details>
+          </details>
       </header>
+      {definitionOpen && host.planBaseViewEdit && <BaseDefinitionEditor host={host} path={target.base}
+        result={result} view={result.view} onCancel={() => setDefinitionOpen(false)}
+        onSaved={() => { setDefinitionOpen(false); setVersion((count) => count + 1); }} />}
       {filterOpen && <input className="base-filter" aria-label={t("bases.filterRows", "Filter displayed rows")}
         placeholder={t("bases.filterPlaceholder", "Find a row…")} autoFocus value={filter}
         onChange={(event) => setFilter(event.currentTarget.value)}

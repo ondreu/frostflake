@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { columnName } from "./grid";
-import { errorMessage, type NoteHost, type SheetGrid, type Snapshot } from "./host";
-import { CellBar, csvText, downloadGrid, gridAddress } from "./grid-controls";
+import { errorMessage, type NoteHost, type SheetFormulas, type SheetGrid, type Snapshot } from "./host";
+import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress } from "./grid-controls";
+import { Icon } from "./icons";
 import { t } from "./i18n";
 
 // Sheets: a CSV file as a grid. The shared core parses it and plans each
@@ -34,6 +35,7 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
   onStatus: (status: string) => void;
 }) {
   const [grid, setGrid] = useState<SheetGrid | null>(null);
+  const [formulas, setFormulas] = useState<SheetFormulas | null>(null);
   const [active, setActive] = useState<Position>({ row: 0, column: 0 });
   const [editing, setEditingState] = useState<{ at: Position; draft: string } | null>(null);
   /** The open edit, read by blur handlers that run after it closed. */
@@ -49,6 +51,11 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
     host.sheet(note.source).then(
       (next) => { if (live) setGrid(next); },
       (error) => { if (live) setGrid({ error: errorMessage(error) }); },
+    );
+    // Values are display-only: the CSV is never rewritten with them.
+    host.sheetFormulas(note.source).then(
+      (next) => { if (live) setFormulas(next); },
+      (error) => { if (live) setFormulas({ error: errorMessage(error) }); },
     );
     return () => { live = false; };
   }, [host, note.source]);
@@ -72,6 +79,18 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
   const height = rows.length + (canWrite ? 1 : 0);
   const columns = width + (canWrite ? 1 : 0);
   const value = (at: Position) => rows[at.row]?.[at.column] ?? "";
+  /** The computed value of a formula cell, or null for a plain cell. */
+  const computed = (at: Position): string | null => {
+    const raw = value(at);
+    if (!raw.startsWith("=") || !formulas || "error" in formulas) return null;
+    return formulas.values[at.row]?.[at.column] ?? null;
+  };
+  const shown = (at: Position) => computed(at) ?? value(at);
+  const formulaStatus = !formulas ? t("grid.formulaLoading", "Calculating…")
+    : "error" in formulas ? formulas.error
+    : t("grid.formulaCount", "{count} formulas", {
+      count: formulas.values.reduce((total, row) => total + row.filter((cell) => cell !== null).length, 0),
+    });
 
   async function commit(at: Position, next: string) {
     setEditing(null);
@@ -140,14 +159,16 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
           onBlur={(event) => { if (open.current) void commit(at, event.currentTarget.value); }}
           onKeyDown={(event) => onEditKey(event, at)} />
       )
-      : value(at);
+      : shown(at);
     const props = {
       "data-row": at.row,
       "data-column": at.column,
       tabIndex: isActive ? 0 : -1,
-      "aria-label": `${label}: ${value(at) || "empty"}`,
+      "aria-label": `${label}: ${shown(at) || "empty"}${computed(at) !== null ? " (formula)" : ""}`,
       "aria-selected": isActive,
-      className: at.row >= rows.length || at.column >= width ? "sheet-new" : undefined,
+      className: computed(at) !== null ? "sheet-formula-cell"
+        : at.row >= rows.length || at.column >= width ? "sheet-new" : undefined,
+      title: computed(at) !== null ? value(at) : undefined,
       onFocus: () => setActive(at),
       onClick: () => setActive(at),
       onDoubleClick: canWrite ? () => setEditing({ at, draft: value(at) }) : undefined,
@@ -158,13 +179,39 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
       : <td key={at.column} role="gridcell" {...props}>{content}</td>;
   };
 
+  /** Exports the shown values and the formula text (never the computed value). */
+  function exportXlsx() {
+    if (!host.exportXlsx) return;
+    const cells = rows.map((line, rowIndex) => line.map((cell, column) => {
+      const formula = rowIndex > 0 && cell.startsWith("=") ? cell.slice(1) : null;
+      const computedValue = formula && formulas && !("error" in formulas)
+        ? formulas.values[rowIndex]?.[column] : null;
+      return { text: computedValue ?? cell, formula };
+    }));
+    void host.exportXlsx("sheet.xlsx", cells).then((bytes) => downloadBytes(
+      "sheet.xlsx", bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+  }
+
   return (
-    <div className="sheet-layout">
+    <div className="sheet-layout sheet-formulas">
       <div className="grid-toolbar">
         <button type="button" className="secondary" onClick={() => downloadGrid("sheet.csv", "text/csv", csvText(rows))}>
           {t("grid.exportCsv", "Export CSV")}
         </button>
-        <span className="planned-feature">{t("grid.sheetFormulasPlanned", "Sheet formula calculations · Planned")}</span>
+        <button type="button" className="icobtn" aria-label={t("grid.recalculate", "Recalculate")}
+          title={t("grid.recalculate", "Recalculate")} onClick={() => {
+            setFormulas(null);
+            void host.sheetFormulas(note.source).then(setFormulas,
+              (error) => setFormulas({ error: errorMessage(error) }));
+          }}><Icon name="refresh" /></button>
+        {host.exportXlsx && <button type="button" className="secondary" onClick={exportXlsx}>
+          {t("grid.exportXlsx", "Export XLSX")}
+        </button>}
+        <small className="formula-status">{formulaStatus}</small>
+      </div>
+      <div className="formula-bar" aria-label={t("grid.formulaBar", "Formula bar")}>
+        <b>{gridAddress(active)}</b><span className="muted">fx</span>
+        <span data-sheet-formula>{value(active)}</span>
       </div>
       <CellBar key={gridAddress(active)} at={active} value={value(active)} canWrite={canWrite} onCommit={(draft) => void commit(active, draft)} />
       <div className="base-scroll sheet-scroll">
