@@ -3880,10 +3880,6 @@ async function mermaidEditor(kind, url) {
     await phoneFigure.getByRole("button", { name: "Visual editor" }).click();
     await phone.locator(".mermaid-editor").waitFor();
     await phone.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    console.log("MERMAID_PHONE", JSON.stringify(await phone.locator(".mermaid-editor").evaluate((el) => ({
-      scrollTop: el.scrollTop, height: el.getBoundingClientRect().height,
-      toolbar: el.querySelector(".mermaid-toolbar")?.getBoundingClientRect().toJSON(),
-    }))));
     await phone.locator(".mermaid-editor").screenshot({ path: resolve(shots, "flowchart-phone.png"), animations: "disabled" });
     await phone.screenshot({ path: resolve(shots, "flowchart-phone-full.png"), animations: "disabled" });
     await phone.close();

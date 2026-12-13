@@ -280,6 +280,7 @@
 .diagram-options > [data-mermaid-source-edit] { inset: calc(100% + var(--space-2) + var(--control-height)) 0 auto auto; }
 .diagram-options > .menu-action:hover { color: var(--color-accent-ink); background: var(--color-accent-soft); }
 /* Visual Mermaid editor: values from docs/design/examples/reference.css. */
+.mermaid-toolbar{height:auto;min-height:var(--control-height)}
 .mermaid-editor{display:flex;flex-direction:column;min-height:0;flex:1;overflow:auto;background:var(--color-surface)}
 .mermaid-toolbar{padding:12px 8px;border-bottom:1px solid var(--color-border);flex:none}
 .mermaid-workspace{display:flex;flex:1;min-height:260px;overflow:hidden}
