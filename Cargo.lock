@@ -4184,6 +4184,8 @@ name = "pkm-sheets-web"
 version = "0.1.0"
 dependencies = [
  "pkm-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
