@@ -3021,14 +3021,11 @@ async fn create_base_file(
     let session = session.current()?;
     require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || vault.create_automatic_base(&path, view))
-        .await;
+    let result = vault_task(move || vault.create_automatic_base(&path, view)).await;
     if result.is_ok() {
         session.wrote();
     }
-    result.map(|receipt| {
-        serde_json::json!({ "path": receipt.path, "revision": receipt.revision })
-    })
+    result.map(|receipt| serde_json::json!({ "path": receipt.path, "revision": receipt.revision }))
 }
 
 /// Plans one cell edit as a byte patch (JSON, `null` for no change, or
