@@ -40,6 +40,7 @@ use pkm_vault_fs::{
     TaskHit, TaskQuery, TaskQueryResult, TaskStateFilter, Vault, VaultError,
 };
 use serde::Serialize;
+use tauri::Manager;
 use vaults::{KnownVault, Registry, VaultKind};
 
 /// An open vault and the services that belong to it. `info` and
@@ -1028,10 +1029,11 @@ fn default_vault_folder(
     pkm_vault_fs::load_vault_location(&config.dir)
         .default_folder
         .or_else(|| {
-            app.path()
-                .home_dir()
-                .ok()
-                .map(|home| pkm_vault_fs::default_folder(&home.join("Documents")).display().to_string())
+            app.path().home_dir().ok().map(|home| {
+                pkm_vault_fs::default_folder(&home.join("Documents"))
+                    .display()
+                    .to_string()
+            })
         })
 }
 
