@@ -344,20 +344,20 @@ fn compose_fields(
             || text.contains(&format!("[{key}::"))
             || text.contains(&format!("({key}::"))
     };
-    if let Some(due) = date("due", fields.due)? {
-        if !has("\u{1f4c5}", "due") {
-            parts.push(format!("\u{1f4c5} {due}"));
-        }
+    if let Some(due) = date("due", fields.due)?
+        && !has("\u{1f4c5}", "due")
+    {
+        parts.push(format!("\u{1f4c5} {due}"));
     }
-    if let Some(scheduled) = date("scheduled", fields.scheduled)? {
-        if !has("\u{23f3}", "scheduled") {
-            parts.push(format!("\u{23f3} {scheduled}"));
-        }
+    if let Some(scheduled) = date("scheduled", fields.scheduled)?
+        && !has("\u{23f3}", "scheduled")
+    {
+        parts.push(format!("\u{23f3} {scheduled}"));
     }
-    if let Some(start) = date("start", fields.start)? {
-        if !has("\u{1f6eb}", "start") {
-            parts.push(format!("\u{1f6eb} {start}"));
-        }
+    if let Some(start) = date("start", fields.start)?
+        && !has("\u{1f6eb}", "start")
+    {
+        parts.push(format!("\u{1f6eb} {start}"));
     }
     if let Some(priority) = fields.priority {
         let emoji = match priority.trim().to_lowercase().as_str() {

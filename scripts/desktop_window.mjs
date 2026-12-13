@@ -1084,11 +1084,11 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       ["Desktop query task", "Other desktop task"]);
     assert.equal(await calendar.run("return document.querySelector('.task-query [role=checkbox]')?.getAttribute('aria-label')"),
       "Desktop query task: Open");
-    await calendar.click(await calendar.css(".task-query [role=checkbox]"));
     const todayIso = await calendar.run(`(() => {
       const now = new Date();
       return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
     })()`);
+    await calendar.click(await calendar.css(".task-query [role=checkbox]"));
     const expected =
       "- [x] Desktop query task [due:: 2026-12-11] [repeat:: every week] #task [completion:: " + todayIso + "]\n" +
       "- [ ] Desktop query task [due:: 2026-12-18] [repeat:: every week] #task\n" +
