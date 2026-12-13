@@ -256,8 +256,8 @@ async function openNote(page, path, view = "source") {
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
   // A drawing's preview is its Excalidraw editor, named "Drawing" in the toggle.
-  const previewName = isDrawingFile(path) ? "Drawing" : "Preview";
-  const wanted = view === "source" ? "Source" : previewName;
+  const previewName = isDrawingFile(path) ? "Drawing" : /\.(csv|tsv)$/i.test(path) ? "Grid" : "Preview";
+  const wanted = view === "source" ? "Source" : view === "grid" ? "Grid" : previewName;
   const selected = page.locator('.editor-options .seg button[aria-pressed="true"]');
   if ((await selected.textContent()) !== wanted) {
     await page.getByLabel("View options", { exact: true }).click();
@@ -3894,7 +3894,7 @@ async function sheetAndBases(kind, url) {
     const csv = "Qty,Price,Total\r\n2,3,=A2*B2\r\n";
     await putExternal(page, "Budget.csv", encode(csv));
     await page.reload();
-    await openNote(page, "Budget.csv", "preview");
+    await openNote(page, "Budget.csv", "grid");
     const cell = page.locator('.sheet-formula-cell[title="=A2*B2"]');
     await cell.waitFor();
     assert.equal(await cell.textContent(), "6");
