@@ -39,6 +39,14 @@ test("off-screen cards pause and resume; leaving Hearth stops every worker", () 
   assert.equal(watchdog.state("b"), "stopped");
 });
 
+test("a card first seen on screen registers running instead of stopped", () => {
+  const watchdog = createCardWatchdog({ timeoutMs: 5_000 });
+  assert.equal(watchdog.setVisible("fresh-card", true), "running");
+  assert.equal(watchdog.state("fresh-card"), "running");
+  assert.equal(watchdog.setVisible("fresh-card", false), "paused");
+  watchdog.dispose();
+});
+
 test("revoked cards report the revocation and stay stopped until re-enabled", () => {
   const stopped: [string, string][] = [];
   const watchdog = createCardWatchdog({ timeoutMs: 5_000, onStop: (id, state) => { stopped.push([id, state]); } });

@@ -58,8 +58,14 @@ export function createCardWatchdog(options: {
       if (entry?.state === "running") arm(id, entry);
     },
     setVisible(id, visible) {
-      const entry = cards.get(id);
-      if (!entry || entry.state === "stopped") return entry?.state ?? "stopped";
+      let entry = cards.get(id);
+      if (!entry) {
+        entry = { state: visible ? "running" : "paused" };
+        cards.set(id, entry);
+        if (visible) arm(id, entry);
+        return entry.state;
+      }
+      if (entry.state === "stopped") return entry.state;
       if (visible && entry.state === "paused") {
         entry.state = "running";
         arm(id, entry);
