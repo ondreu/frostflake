@@ -384,8 +384,23 @@ fn store_wrapping_key(
         )
     })
 }
+/// An existing recovery kit being restored: the 24 words and the optional
+/// passphrase. Both stay out of logs, status and app configuration.
+#[derive(serde::Deserialize)]
+pub struct KitRestoreInput {
+    pub words: String,
+    #[serde(default)]
+    pub passphrase: Option<String>,
+}
+
+/// The one error shown for any refused kit, so a wrong passphrase cannot be
+/// told apart from wrong words.
+const KIT_MISMATCH: &str =
+    "The words or passphrase do not match the recovery kit. Check both and try again.";
+
 /// Claims a server as its first device, derives the server content key from
-/// the recovery kit, and starts syncing.
+/// the recovery kit, and starts syncing. With `restore`, an existing kit is
+/// rebuilt from its words and optional passphrase instead of a new one.
 #[tauri::command]
 pub async fn server_setup(
     session: tauri::State<'_, Session>,
@@ -393,6 +408,7 @@ pub async fn server_setup(
     setup_code: String,
     name: String,
     answers: Option<Vec<String>>,
+    restore: Option<KitRestoreInput>,
 ) -> Result<(), CommandError> {
     let open = session.current()?;
     let name = checked_name(&name)?;
@@ -412,6 +428,19 @@ pub async fn server_setup(
                 "This vault already has a server setup.",
             ));
         }
+        // An existing kit restores its keys from the words and optional
+        // passphrase. Nothing about it is stored outside the draft on screen.
+        let restoring = restore.is_some();
+        if let Some(restore) = restore {
+            let draft = KitDraft::restore(
+                &restore.words,
+                restore.passphrase.as_deref().unwrap_or(""),
+            )
+            .map_err(|_| failed("kit_mismatch", KIT_MISMATCH))?;
+            let mut setup = lock(&open.setup);
+            setup.kit = Some(draft);
+            setup.saved = false;
+        }
         // The recovery kit derives both the content key and the owner
         // signing key for the chained claim (docs 4.9), so claiming
         // always needs the kit.
@@ -423,15 +452,13 @@ pub async fn server_setup(
                     "Create a recovery kit to use a sync server.",
                 )
             })?;
-            let confirmed = setup.saved
+            let confirmed = restoring
+                || setup.saved
                 || answers
                     .as_ref()
                     .is_some_and(|answers| kit.confirms(answers));
             if !confirmed {
-                return Err(failed(
-                    "kit_not_confirmed",
-                    "Those words do not match the recovery kit. Check them and try again.",
-                ));
+                return Err(failed("kit_not_confirmed", KIT_MISMATCH));
             }
             let key = kit.server_content_key();
             let recovery_public = kit.recovery_public();
@@ -475,7 +502,15 @@ pub async fn server_setup(
                 },
                 None,
             )
-            .map_err(|error| failed("server_setup_failed", error.to_string()))?
+            .map_err(|error| {
+                if restoring {
+                    // A refused claim is the only local signal that the
+                    // passphrase did not make the kit the vault knows.
+                    failed("kit_mismatch", KIT_MISMATCH)
+                } else {
+                    failed("server_setup_failed", error.to_string())
+                }
+            })?
         };
         // `credentials.server` is the normalized URL (a typed bare address
         // gains its http:// scheme there); keep that form in the config.

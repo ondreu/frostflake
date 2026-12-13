@@ -1,7 +1,10 @@
 //! A command-line sync client for testing on synthetic vaults.
 //!
 //!   pkm-sync-client new-key KEY_FILE
-//!   pkm-sync-client kit-key KIT_FILE
+//!   pkm-sync-client kit-key KIT_FILE [--passphrase-file PRIVATE_FILE] [--expect-fingerprint HEX]
+//! Passphrases are read from a 0600 file or from piped stdin, never from
+//! an argument, so they cannot appear in argv, logs or status. KIT_FILE
+//! holds the 24 recovery words in plaintext (mode 0600).
 //!   pkm-sync-client claim --state DIR --server URL --code CODE --name NAME [--ca-file PEM]
 //!   pkm-sync-client join ADDRESS CODE NAME [--state DIR] [--ca-file PEM]
 //!   pkm-sync-client rotate --state DIR --server URL --vault-id ID
@@ -67,6 +70,57 @@ fn new_key(path: &Path) -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", path.display()))?;
     std::io::Write::write_all(&mut file, format!("{text}\n").as_bytes())
         .map_err(|error| error.to_string())
+}
+
+/// Reads a public fingerprint used to check the restored kit. It is not a
+/// secret, but like the passphrase file it is never a secret-bearing flag.
+fn expected_fingerprint(arguments: &[String]) -> Option<String> {
+    for (position, value) in arguments.iter().enumerate() {
+        if let Some(value) = value.strip_prefix("--expect-fingerprint=") {
+            return Some(value.to_owned());
+        }
+        if value == "--expect-fingerprint" {
+            return arguments.get(position + 1).cloned();
+        }
+    }
+    None
+}
+
+/// Reads a kit passphrase only from a 0600 file or piped stdin. It is never
+/// accepted as a flag value, so it cannot appear in argv, logs or status.
+fn kit_passphrase(arguments: &mut Vec<String>) -> Result<String, String> {
+    let file = if let Some(position) = arguments
+        .iter()
+        .position(|value| value == "--passphrase-file" || value.starts_with("--passphrase-file="))
+    {
+        let equals = arguments[position]
+            .strip_prefix("--passphrase-file=")
+            .map(str::to_owned);
+        let path = if let Some(value) = equals {
+            arguments.remove(position);
+            value
+        } else {
+            if position + 1 >= arguments.len() {
+                return Err("--passphrase-file needs a file".into());
+            }
+            let path = arguments.remove(position + 1);
+            arguments.remove(position);
+            path
+        };
+        Some(PathBuf::from(path))
+    } else {
+        std::env::var_os("PKM_KIT_PASSPHRASE_FILE").map(PathBuf::from)
+    };
+    if let Some(path) = file {
+        return read_private(&path);
+    }
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(std::io::stdin()), &mut line)
+            .map_err(|error| error.to_string())?;
+        return Ok(line.trim_end_matches(['\r', '\n']).to_owned());
+    }
+    Ok(String::new())
 }
 
 struct Options {
@@ -577,9 +631,26 @@ fn main() -> ExitCode {
             }
         };
     }
-    if let [command, path] = arguments.as_slice()
+    if let [command, path, rest @ ..] = arguments.as_slice()
         && command == "kit-key"
+        && rest.iter().enumerate().all(|(index, value)| {
+            value == "--passphrase-file"
+                || value.starts_with("--passphrase-file=")
+                || value == "--expect-fingerprint"
+                || value.starts_with("--expect-fingerprint=")
+                || (index > 0
+                    && (rest[index - 1] == "--passphrase-file"
+                        || rest[index - 1] == "--expect-fingerprint"))
+        })
     {
+        let mut args = arguments.clone();
+        let passphrase = match kit_passphrase(&mut args) {
+            Ok(passphrase) => passphrase,
+            Err(message) => {
+                eprintln!("pkm-sync-client: {message}");
+                return ExitCode::FAILURE;
+            }
+        };
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) => {
@@ -588,13 +659,28 @@ fn main() -> ExitCode {
             }
         };
         let words = text.lines().nth(1).unwrap_or("").trim();
-        let kit = match RecoveryKit::from_words(words) {
+        let kit = if passphrase.is_empty() {
+            RecoveryKit::from_words(words)
+        } else {
+            RecoveryKit::from_words_with_passphrase(words, &passphrase)
+        };
+        let kit = match kit {
             Ok(kit) => kit,
             Err(_) => {
-                eprintln!("pkm-sync-client: invalid recovery kit");
+                eprintln!("pkm-sync-client: invalid recovery words or passphrase");
                 return ExitCode::FAILURE;
             }
         };
+        // An expected public fingerprint (the first 16 hex digits of the
+        // kit's recovery key, as saved with the vault) is the verifier: a
+        // wrong passphrase or wrong words give the same quiet refusal.
+        if let Some(expected) = expected_fingerprint(&arguments) {
+            let actual = &kit.recovery_public("")[..16];
+            if !actual.eq_ignore_ascii_case(expected.trim()) {
+                eprintln!("pkm-sync-client: invalid recovery words or passphrase");
+                return ExitCode::FAILURE;
+            }
+        }
         let key: String = kit
             .server_content_key("")
             .iter()

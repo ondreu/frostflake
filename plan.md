@@ -943,6 +943,13 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
 - Nightly 50d8583 is published with the TYP-01 typing fix.
 - UI connect tasks running: tags/search, tasks, mermaid, sheets/bases. Queued: vault features, local network sync UI.
 
+### Status 2026-12-13: CMR-04 follow-up, passphrase on kit restore
+
+- `iris/cmr04-restore-ui` branches from `claude/gate-cmr04` (`e482fe1`).
+- Settings → Sync and first-run "Join a synced vault" now offer "Restore from recovery kit": 24 words, an optional passphrase, a plain explanation and one generic refusal ("The words or passphrase do not match. Check both and try again."). Stable `sync.restore.*` i18n keys with English defaults; both hosts pass the restore request to the same core path.
+- The CLI `kit-key` reads the passphrase only from a 0600 file or piped stdin, never a flag value; the MCP `restore_kit` tool reads it from a 0600 file and returns only a public fingerprint. A caller that knows the vault's public fingerprint can refuse a wrong passphrase.
+- Checks: core round-trip with and without a passphrase, wrong passphrase refused, a shared UI host-contract test, and desktop/web scenarios restoring a synthetic passphrase kit with no secrets in logs, status or storage. Full six-job CI gate recorded in the task report.
+
 ### Status — December 13, ~01:10 UTC
 
 - gate-st merged (`fa5edaa`, all six jobs green, run 49047216474): Iris's sync-server stress fixes (SSS-02, 04, 08, 09, 10, 11) and mesh stress fixes (MESH-01, 03, 04, 05) with `MERGE_ALGORITHM` 11 (artifact state union plus criss-cross virtual merge base); the stress transport now serves checkpoints. Open: MESH-STRESS-06 (kill -9 probe divergence).
@@ -965,3 +972,4 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
 - Nightly `8d994a2` published (run 49064172068: Linux, Windows, Android, web): Mermaid editor, Tasks, vault features, tags/search, restore passphrase.
 - gate-m6 merged (`60d3a0b`, all six jobs green): MESH-STRESS-06 fixed. Compaction had dropped the bytes of non-head versions that a later concurrent edit used as merge base, so one device could merge and another could not (identical logs, different files). `Replica::keep_set` now keeps join versions, a 16-deep `.md` ancestor window and tombstone rename bases; `MERGE_ALGORITHM` 12; test `a_future_merge_base_dropped_by_compaction_does_not_split_the_view` (red before); seed-7 stress run: 0 divergences, log bound kept.
 - gate-fl merged (`dcff06f`, all six jobs green): three CI flakes fixed with root causes in `docs/bugs/2026-12-13-ci-flakes.md` — web_sync round-2 ordering (50/50 OPFS and IDB), shell panel toggle now focuses synchronously (a deferred focus could swallow a resize key), desktop draft-restart check waits for durable text (autosave may already have cleared the draft). Open data-safety check (Iris): one original-ordering loop run ended with the browser holding the laptop's text and no pending record.
+- gate-bc merged (`8b3265c`, all six jobs green): CMR-04 restore passphrase everywhere (Settings and first-run restore screens with one generic "words or passphrase do not match" refusal; CLI reads it from a 0600 file or stdin, never argv; MCP `restore_kit` returns no secrets; desktop and web scenarios restore a synthetic passphrase kit) and the nightly bug hunt's fix: web `writeConfig` in a read-only folder now refuses with `read_only` instead of a misleading `sync_failed` (test red on the unfixed nightly). Two new harness flakes (desktop sourceView "element not interactable", web_shell checkDesktop timeout) went to an Iris task.

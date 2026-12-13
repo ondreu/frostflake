@@ -1,5 +1,5 @@
 import type {
-  KitView, PairingStatus, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
+  KitRestore, KitView, PairingStatus, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
 } from "../../../packages/ui/src/sync-setup.tsx";
 import { loadSyncPublicConfig, saveSyncPublicConfig } from "./server-config.ts";
 
@@ -89,7 +89,10 @@ export function webSetupHost(stateKey: string, onStarted: () => void): SyncSetup
       kit = null;
       await worker.call({ op: "kitDiscard" });
     },
-    async serverSetup(address: string, setupCode: string, name: string, answers: string[] | null) {
+    async serverSetup(address: string, setupCode: string, name: string, answers: string[] | null, restore?: KitRestore) {
+      if (restore) {
+        await worker.call({ op: "kitRestore", words: restore.words, passphrase: restore.passphrase ?? "" });
+      }
       const result = await worker.call<{ server: string; vault_id: string; device: string }>({
         op: "claim", stateKey, server: address, code: setupCode, name, answers,
       });
