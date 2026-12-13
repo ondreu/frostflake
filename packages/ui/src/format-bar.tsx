@@ -169,6 +169,9 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
         {more && <button type="button" className="icobtn" aria-label={t("format.more", "More")} title={t("format.more", "More")}
           aria-haspopup="menu" aria-expanded={menu === "more"} onMouseDown={keepSelection}
           onClick={() => setMenu(menu === "more" ? null : "more")}><Icon name="dots" /></button>}
+        {comment && <button type="button" className="icobtn" aria-label={t("comments.onSelection", "Comment on selection")}
+          title={t("comments.onSelection", "Comment on selection")} onMouseDown={keepSelection}
+          onClick={() => { setMenu(null); comment(); }}><Icon name="comment" /></button>}
       </div>
       {menu === "block" && <div className="format-menu" role="menu" aria-label={t("format.blockStyle", "Block style")}>
         {blocks.map(({ kind, label, icon }) => <button key={label} type="button" role="menuitem" className="secondary"
