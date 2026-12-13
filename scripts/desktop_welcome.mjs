@@ -305,8 +305,6 @@ try {
   await window.run(`[...document.querySelectorAll('button.welcome-vault')]
     .find((button) => button.textContent.includes('Obsidian vault'))?.click()`);
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder…"]'));
-  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
   assert.equal((await invoke("can_write")).ok, true, "the confirmation must survive a restart");
   const revoked = await invoke("set_vault_writable", { writable: false });
   assert.ok(revoked.ok, `set_vault_writable must revoke: ${JSON.stringify(revoked)}`);

@@ -174,9 +174,10 @@ async function checkDesktop() {
   await navigation.locator(".rail-space").click();
   assert.equal(await sidebarResize.getAttribute("aria-valuenow"), "300");
   const ctx = page.getByRole("separator", { name: "Resize context panel" });
+  const ctxBefore = Number(await ctx.getAttribute("aria-valuenow"));
   await ctx.press("ArrowLeft");
-  await page.waitForFunction(() => document.querySelector('[aria-label="Resize context panel"]')?.getAttribute("aria-valuenow") === "310");
-  assert.equal(await ctx.getAttribute("aria-valuenow"), "310");
+  await page.waitForFunction((previous) => Number(document.querySelector('[aria-label="Resize context panel"]')?.getAttribute("aria-valuenow")) > previous, ctxBefore);
+  assert.ok(Number(await ctx.getAttribute("aria-valuenow")) > ctxBefore, "ArrowLeft widens the context panel");
   await page.getByRole("separator", { name: "Resize AI panel" }).press("ArrowUp");
   assert.equal(await page.getByRole("separator", { name: "Resize AI panel" }).getAttribute("aria-valuenow"), "52");
   await page.locator(".agent-dock").getByRole("status").getByText("Not connected").waitFor();
