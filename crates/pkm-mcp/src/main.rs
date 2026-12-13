@@ -1992,6 +1992,7 @@ impl Server {
             tool_router.remove_route("resolve_pending_conflict");
             tool_router.remove_route("list_note_versions");
             tool_router.remove_route("read_note_version");
+            tool_router.remove_route("compare_note_version");
         }
         if !allow_write {
             tool_router.remove_route("resolve_pending_conflict");
@@ -2275,6 +2276,31 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Version read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Compare the note as it stands now against one retained version: returns path, the selected revision, the current revision, and `lines` — each line marked same (in both), note (only in the current text), or copy (only in the selected version) — so the user can see what changed before restoring. `lines` is null when either side is not UTF-8 text or too long to compare; it is empty when both texts are identical. An unknown revision answers version_not_found; a vault that does not sync answers no_history. Read-only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn compare_note_version(
+        &self,
+        input: Parameters<NoteVersionRead>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let vault = Arc::clone(&self.vault);
+        let source = McpHistory(self.sync.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            let compared = vault.compare_note_version(&source, &input.path, &input.revision)?;
+            serde_json::to_value(compared).map_err(|_| {
+                VaultError::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the comparison could not be written",
+                ))
+            })
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Version compare task failed", None))?;
         vault_result(result)
     }
 

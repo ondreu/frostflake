@@ -73,9 +73,11 @@ jobs:
   windows:
     # Core, vault, and MCP tests on a real Windows runner (NTFS): durable
     # writes, sharing violations, alternate data streams, path rules. See
-    # docs/windows.md; keep it under 15 minutes.
+    # docs/windows.md. The tests take a few minutes; a cold cache build
+    # alone can take over 12 when many branches run at once (December 13:
+    # three runs cancelled at 15), so the limit is 25.
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       # Keep fixture bytes (LF, CRLF, BOM) exactly as committed.
       - run: git config --global core.autocrlf false

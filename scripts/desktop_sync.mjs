@@ -341,7 +341,7 @@ try {
   await window.until("return document.querySelector('.sync-state')?.textContent === '1 change to review'");
   await window.click(await window.css(".sync-state"));
   await window.click(await window.css(`[aria-label="Compare ${DAILY}"]`));
-  await window.until("return document.querySelector('.pending-comparison')?.textContent.includes('tomorrow')");
+  await window.until("return document.querySelector('.pending-conflicts .compare')?.textContent.includes('tomorrow')");
   await window.click(await window.button("Restore incoming version"));
   await window.until("return [...document.querySelectorAll('.pending-conflicts [role=status]')].some((item) => item.textContent === 'Conflict resolved.')");
   await window.click(await window.css(".settings-workspace button[aria-label='Close settings']"));
