@@ -485,6 +485,53 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
   }));
 }
 
+/** The lazily loaded template-insert module: the planner kept out of the size-capped main module. */
+type TemplateExports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_plan_template_insert(ptr: number, len: number): number;
+};
+
+let templateModule: Promise<TemplateExports> | null = null;
+
+/**
+ * Loads `pkm_template.wasm` on first insert (see `loadSheets`). The result
+ * is text JSON, like the main module.
+ */
+export function loadTemplateInsert(url = `${import.meta.env.BASE_URL}pkm_template.wasm`): Promise<{
+  plan(request: TemplateInsertRequest): TemplateInsertPlan;
+}> {
+  templateModule ??= (async () => {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+    return instance.exports as unknown as TemplateExports;
+  })();
+  return templateModule.then((twasm) => ({
+    plan(request) {
+      const input = new TextEncoder().encode(JSON.stringify({
+        target: request.target, template: request.template, title: request.title,
+        kind: request.kind ?? "", date: request.date, time: request.time,
+        at_byte: request.at_byte, replace_len: request.replace_len ?? 0,
+      }));
+      const ptr = twasm.pkm_alloc(input.length);
+      new Uint8Array(twasm.memory.buffer, ptr, input.length).set(input);
+      let status: number;
+      try {
+        status = twasm.pkm_plan_template_insert(ptr, input.length);
+      } finally {
+        twasm.pkm_free(ptr, input.length);
+      }
+      const output = JSON.parse(new TextDecoder().decode(
+        new Uint8Array(twasm.memory.buffer, twasm.pkm_result_ptr(), twasm.pkm_result_len()).slice(),
+      )) as TemplateInsertPlan | NoteTypeError;
+      if (status !== 0) throw output as NoteTypeError;
+      return output as TemplateInsertPlan;
+    },
+  }));
+}
+
 /** The lazily loaded workflows module: Bases, daily notes, object types,
  * conventions, the seed plan, tags, the graph, similar pairs, conflicts,
  * and table formula recalculation (see `loadWorkflows`). */
