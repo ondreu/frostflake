@@ -32,6 +32,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 async function webdriver(method, path, body) {
   const response = await fetch(`${driver}${path}`, {
     method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(30000),
   });
   const { value } = await response.json();
   if (!response.ok) throw new Error(`${method} ${path}: ${JSON.stringify(value)}`);
@@ -101,16 +102,14 @@ try {
   for (let run = 1; run <= runs; run++) {
     const vault = join(workspace, `vault-${run}`);
     const state = join(workspace, `state-${run}`);
-    const batch = join(workspace, `batch-${run}`);
     for (const [path, text] of Object.entries(fixture)) {
       const target = join(vault, path);
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, text);
     }
     await mkdir(state, { mode: 0o700 });
-    await mkdir(batch, { mode: 0o700 });
     const wrapper = join(workspace, `pkm-desktop-${run}`);
-    await writeFile(wrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${state}'\nexport PKM_BATCH_STATE='${batch}'\nexec '${desktopBinary}' '${vault}' --allow-write\n`);
+    await writeFile(wrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${state}'\nexec '${desktopBinary}' '${vault}' --allow-write\n`);
     await chmod(wrapper, 0o755);
     const started = Date.now();
     let session;
