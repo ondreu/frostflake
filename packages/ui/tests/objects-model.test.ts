@@ -168,3 +168,32 @@ test("the core's codes become readable sentences with the core's message", () =>
   assert.equal(objectErrorMessage({ kind: "failed", code: "storage_failed", message: "disk" }), "disk");
   assert.equal(objectErrorMessage(new Error("boom")), "boom");
 });
+
+test("plurals derive the way a person says them", async () => {
+  const { pluralOf } = await import("../src/objects-model.ts");
+  assert.equal(pluralOf("Person"), "People");
+  assert.equal(pluralOf("Book"), "Books");
+  assert.equal(pluralOf("Category"), "Categories");
+  assert.equal(pluralOf("Box"), "Boxes");
+  assert.equal(pluralOf("Day"), "Days");
+});
+
+test("the type form no longer asks for a template path", async () => {
+  const { precheckType } = await import("../src/objects-model.ts");
+  const form = { ...emptyTypeForm(), name: "Book", plural: "Books" };
+  assert.equal(precheckType(form as never), null);
+  const back = typeFromForm(form as never);
+  assert.equal(back.template, "Templates/Book.md");
+  assert.equal((back as { plural?: string }).plural, "Books");
+});
+
+test("property type choices cover the registry kinds with human labels", async () => {
+  const { PROPERTY_TYPE_CHOICES, valueFitsKind, conflictLines } = await import("../src/properties.tsx");
+  assert.deepEqual(PROPERTY_TYPE_CHOICES.map((c: { value: string }) => c.value),
+    ["text", "list", "number", "checkbox", "date", "datetime", "tags", "aliases"]);
+  assert.equal(valueFitsKind("soon", "number"), false);
+  assert.equal(valueFitsKind(5, "number"), true);
+  assert.equal(valueFitsKind("2026-12-01", "date"), true);
+  assert.deepEqual(conflictLines(person, { company: "number" }),
+    ["company: declared as text but the vault registry says number"]);
+});

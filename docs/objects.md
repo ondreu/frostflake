@@ -12,72 +12,58 @@ the app.
 
 ## Where definitions live
 
-One vault settings file: **`.frostflake/types.json`**.
+The definition IS the template file in the vault's templates folder
+(decision, December 13, 2026; see `docs/design/flows/objects.md`). Its
+frontmatter carries the real object properties plus one namespaced block,
+`frostflake:`, holding the definition:
 
-```json
-{
-  "version": 1,
-  "types": [
-    {
-      "name": "Person",
-      "icon": "user",
-      "folder": "People",
-      "file_name": "{{title}}",
-      "template": "Templates/Person.md",
-      "base": "People/Person.base",
-      "properties": [
-        { "key": "company", "kind": "text" },
-        { "key": "met", "kind": "date" },
-        { "key": "active", "kind": "checkbox", "default": true },
-        { "key": "rating", "kind": "number" },
-        { "key": "roles", "kind": "list" },
-        { "key": "project", "kind": "link", "target": "Project" }
-      ],
-      "view": { "kind": "table", "name": "People", "columns": ["company", "met", "active"] }
-    }
-  ]
-}
+```yaml
+---
+type: Person
+frostflake:
+  name: Person
+  plural: People
+  icon: user
+  properties:
+    - key: company
+      kind: text
+    - key: active
+      kind: checkbox
+      preset: true
+    - key: project
+      kind: link
+      target: Project
+company:
+active: true
+project:
+---
+# {{title}}
 ```
 
-Why a settings file and not one note per type:
+`name` is the singular; `plural` becomes the folder (derived when unset:
+Person → People, Book → Books). `folder` overrides the plural; `base`
+defaults beside the folder (`<folder>/<Name>.base`); `file_name` defaults
+to `{{title}}`. Each property has a `key` and a `kind` (`text`, `number`,
+`date`, `checkbox`, `list`, `link`); a `link` names a declared type in
+`target`; a `preset` is the fixed value pre-filled on every object (a
+property without one is a variable the create dialog prompts for). The
+body below the frontmatter is the object body template. Applying the
+template strips the `frostflake:` block: definition keys never leak into
+created objects, and a caller-supplied value wins over the template's
+line at that line's own position.
 
-- **Obsidian compatibility.** Obsidian ignores dot-folders, so neither the
-  file nor its folder shows up in its explorer, search, graph, or backlinks.
-  A type note would be a note like any other: it would appear in searches and
-  bases and collect links, and its schema would sit in frontmatter where
-  nested property lists are awkward to hand-edit and easy to break.
-- **Sync.** It is an ordinary file, so it syncs, backs up, and gets the same
-  revision checks as everything else, like other hidden paths the shared
-  exclude rule allows. No private app state; the vault's sync settings live in
-  `.frostflake/sync.json` beside it (see [docs/sync.md](sync.md)).
-- **Hand editing.** The whole set validates as one document, with typed errors
-  that name the type and field. One file updates atomically (staged write and
-  one rename); one note per type would need several writes for a rename or a
-  link-target fix.
-
-`.frostflake/` is already the vault settings location in the UI spec (pinned
-notes). A vault without `.frostflake/types.json` has no object types; the app
-offers plain notes. Nothing here ever creates that file in a vault Frostflake
-did not create, so other people's vaults stay untouched. Settings writes it
-later through `Vault::save_object_types` (validated, revision-checked, staged and synced, audited as `save_object_types`; `object_types_file` reads the raw text and revision).
-
-**Schema rules.** `name` is unique, non-empty, without `/`, control
-characters, or a leading/trailing space. `icon` is a short token such as
-`user` (default `file`). `folder` and `file_name` are vault-relative and may
-use variables; `file_name` defaults to `{{title}}`. `template` is a
-vault-relative `.md` path and is required. `base` is a vault-relative `.base`
-path and defaults to `<name>.base` at the vault root. No path may be absolute or
-contain `.`, `..`, a hidden segment, or a backslash. `properties` are ordered,
-each key unique, each kind one of `text`, `number`, `date`, `checkbox`,
-`list`, or `link`; a `link` names a declared type in `target`; a `default`
-must match its kind. `title` and `type` are reserved property keys. `view`
-has a kind (`table`, `list`, or `cards`), an optional name (default: the type
-name), optional columns (default: every declared property), and an optional
-sort (default: `file.name` ascending).
+`.frostflake/types.json` as the object store is gone (no migration code,
+per the no-compatibility rule). The vault's types are every definition in
+the templates folder, validated as one set (unique names, link targets
+exist, presets match kinds). The list view is a real Obsidian `.base`
+file beside the folder, filter on `type:`, created with the type; a
+hand-edited base is never overwritten wholesale. Edits update the
+template and the base in step: added properties appear, renamed ones
+follow, hand edits preserved.
 
 ## Creating an object
 
-1. Read and validate `.frostflake/types.json`; find the type by name.
+1. Read the definitions in the templates folder; find the type by name.
 2. Read the template note without following symlinks (UTF-8, at most 1 MiB).
 3. Render the template with variables. Built-ins are `title`, `type`, `date`,
    `year`, `month`, `day`, `time`, and `datetime`; the caller may pass extra
@@ -141,7 +127,7 @@ The codes are stable for MCP, desktop, and web:
 
 | Code | When |
 | --- | --- |
-| `invalid_json` | `types.json` is not JSON, or fails the schema |
+| `invalid_json` | a definition or registry file is not valid, or fails the schema |
 | `unsupported_version` | `version` is not 1 |
 | `invalid_type` | a type, property, path, default, or view is invalid |
 | `unknown_type` | no declared type has this name |
