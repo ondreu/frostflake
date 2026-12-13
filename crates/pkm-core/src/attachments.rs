@@ -15,6 +15,182 @@ use crate::file_kind::FileKind;
 /// Our attachment folder when a vault names none of its own.
 pub const DEFAULT_FOLDER: &str = "Attachments";
 
+/// Where imports go when neither the explorer drop target nor the vault
+/// names a place: the shared folder rule behind every host. An external
+/// Obsidian vault's `attachmentFolderPath` maps onto the same forms
+/// ([`obsidian_folder_setting`]); our own vaults use the device setting the
+/// hosts pass in ([`folder_setting`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FolderSetting {
+    /// [`DEFAULT_FOLDER`].
+    Default,
+    /// The vault root (`/` in Obsidian).
+    VaultRoot,
+    /// Beside the note (`./` in Obsidian); the root without a note.
+    BesideNote,
+    /// A subfolder of the note's folder (`./sub` in Obsidian).
+    BesideNoteSubfolder(String),
+    /// A named vault-relative folder.
+    Named(String),
+}
+
+/// The folder setting a host-side word names: `None` (no setting) is
+/// [`FolderSetting::Default`]; the Obsidian spellings `/`, `./`, `./sub`
+/// name their forms; anything else is a named vault-relative folder. A
+/// value that would escape the vault, name a hidden folder, or is empty is
+/// refused by every host with the same code, so the web, desktop and MCP
+/// can never disagree about where a file is going.
+pub fn folder_setting(setting: Option<&str>) -> Result<FolderSetting, AttachmentError> {
+    let Some(raw) = setting else {
+        return Ok(FolderSetting::Default);
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(AttachmentError::InvalidName);
+    }
+    if raw == "/" {
+        return Ok(FolderSetting::VaultRoot);
+    }
+    if raw == "./" {
+        return Ok(FolderSetting::BesideNote);
+    }
+    if let Some(rest) = raw.strip_prefix("./") {
+        let sub = rest.trim_end_matches('/');
+        validate_path_segments(sub)?;
+        return Ok(FolderSetting::BesideNoteSubfolder(sub.to_owned()));
+    }
+    let named = raw.trim_matches('/');
+    if named.is_empty() {
+        // Only slashes: the root, spelled as a named folder never is.
+        return Ok(FolderSetting::VaultRoot);
+    }
+    validate_path_segments(named)?;
+    Ok(FolderSetting::Named(named.to_owned()))
+}
+
+/// The folder a [`FolderSetting`] names for an import: `""` is the vault
+/// root. A `./` setting without a note goes to the root, as Obsidian has no
+/// note folder then.
+pub fn resolve_folder_setting(
+    setting: &FolderSetting,
+    note_path: Option<&str>,
+) -> Result<String, AttachmentError> {
+    match setting {
+        FolderSetting::Default => Ok(DEFAULT_FOLDER.to_owned()),
+        FolderSetting::VaultRoot => Ok(String::new()),
+        FolderSetting::BesideNote => Ok(note_folder(note_path)),
+        FolderSetting::BesideNoteSubfolder(sub) => {
+            let base = note_folder(note_path);
+            if base.is_empty() {
+                let folder = validate_folder(sub)?;
+                return Ok(folder);
+            }
+            validate_folder(&format!("{base}/{sub}"))
+        }
+        FolderSetting::Named(folder) => validate_folder(folder),
+    }
+}
+
+/// The vault-relative segments of a folder spelling must each be a plain,
+/// visible, portable segment (no empty, `.`, `..`, or hidden segment).
+fn validate_path_segments(path: &str) -> Result<(), AttachmentError> {
+    if path.split('/').any(|seg| {
+        seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.')
+    }) {
+        return Err(AttachmentError::InvalidName);
+    }
+    crate::portable::check_relative_path(path).map_err(|_| AttachmentError::InvalidName)
+}
+
+/// The [`FolderSetting`] an external Obsidian vault names in the text of
+/// its `.obsidian/app.json`: the setting there, or the default when the
+/// file is missing, invalid JSON, or carries no usable value. An unusable
+/// value (a folder that would escape the vault) is the one refusal, so the
+/// caller reports it instead of silently importing elsewhere.
+pub fn obsidian_folder_setting(
+    app_json: Option<&str>,
+) -> Result<FolderSetting, AttachmentError> {
+    let Some(text) = app_json else {
+        return Ok(FolderSetting::Default);
+    };
+    let value: serde_json::Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(_) => return Ok(FolderSetting::Default),
+    };
+    match value.get("attachmentFolderPath").and_then(|v| v.as_str()) {
+        None => Ok(FolderSetting::Default),
+        Some(raw) if raw.trim().is_empty() => Ok(FolderSetting::Default),
+        Some(raw) => folder_setting(Some(raw)),
+    }
+}
+
+/// The plan for importing a whole folder (the "bring my notes over" flow):
+/// where each source file lands in [`FolderPlan::copied`], verbatim bytes
+/// included by the caller, and why the rest were [`FolderPlan::skipped`]
+/// (`hidden` for a hidden segment anywhere, `invalid_path` for a path that
+/// is not a plain relative path). Nothing is ever overwritten: a taken or
+/// already-planned final path gains ` 1`, ` 2`, … like an attachment.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FolderPlan {
+    pub copied: Vec<String>,
+    pub skipped: Vec<(String, String)>,
+}
+
+/// Plans one folder import: `taken` is every path already in the vault,
+/// `sources` the folder's files as paths relative to its root. The shape
+/// is kept; hidden entries (any segment starting with `.`, which is also
+/// how `.obsidian/` and `.frostflake/` arrive) are skipped, as is any path
+/// that is not a plain relative path. The caller writes the bytes for
+/// [`FolderPlan::copied`] under the same names.
+pub fn plan_folder_import(taken: &[String], sources: &[String]) -> FolderPlan {
+    use std::collections::HashSet;
+    let mut used: HashSet<String> = taken.iter().cloned().collect();
+    let mut plan = FolderPlan::default();
+    for source in sources {
+        if source.split('/').any(|seg| seg.starts_with('.')) {
+            plan.skipped.push((source.clone(), "hidden".to_owned()));
+            continue;
+        }
+        if source.is_empty()
+            || source.contains('\\')
+            || crate::portable::check_relative_path(source).is_err()
+            || source
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            plan.skipped.push((source.clone(), "invalid_path".to_owned()));
+            continue;
+        }
+        let mut path = source.clone();
+        if used.contains(&path) {
+            // The same unique-name rule as one attachment, against every
+            // path already in the vault and every path planned so far.
+            let (folder, name) = match path.rfind('/') {
+                Some(index) => (
+                    path[..index].to_owned(),
+                    path[index + 1..].to_owned(),
+                ),
+                None => (String::new(), path.clone()),
+            };
+            let names: Vec<String> = used
+                .iter()
+                .filter_map(|candidate| {
+                    let rest = if folder.is_empty() {
+                        candidate.as_str()
+                    } else {
+                        candidate.strip_prefix(&folder)?.strip_prefix('/')?
+                    };
+                    (!rest.is_empty() && !rest.contains('/')).then(|| rest.to_owned())
+                })
+                .collect();
+            path = unique_attachment_path(&folder, &name, &names);
+        }
+        used.insert(path.clone());
+        plan.copied.push(path);
+    }
+    plan
+}
+
 /// The error codes an attachment plan refuses with; hosts return them as is.
 pub const ERR_INVALID_NAME: &str = "invalid_attachment_name";
 /// The imported bytes are larger than the caller's limit.

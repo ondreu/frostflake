@@ -118,3 +118,34 @@ fn broken_links_are_the_inbound_links_that_resolved_to_the_deleted_note() {
     // Deleting a note nobody links to breaks nothing.
     assert!(plan_broken_links(&vault, &[], &[], &[], "B.md").is_empty());
 }
+
+#[test]
+fn a_moved_note_keeps_its_relative_wiki_embeds() {
+    // A vault that keeps attachments beside the note (Obsidian `./`): the
+    // note embeds a neighbour with a relative wikilink. Moving the note to
+    // another folder must rewrite that embed to the new relative path, or
+    // the embed silently stops resolving. Markdown-form targets were
+    // already repaired; wiki embeds were skipped.
+    let source = "# N\n\n![[img.png]] and [doc](doc.pdf) and [[img.png|200]]\n";
+    let exists = |path: &str| matches!(path, "Research/img.png" | "Research/doc.pdf");
+    let edits = plan_attachment_updates(source, "Research/N.md", "Projects/N.md", &exists);
+    let applied: String = {
+        let mut out = source.to_owned();
+        for edit in edits.iter().rev() {
+            assert_eq!(&out[edit.start_byte..edit.end_byte], edit.removed);
+            out.replace_range(edit.start_byte..edit.end_byte, &edit.inserted);
+        }
+        out
+    };
+    assert_eq!(
+        applied,
+        "# N\n\n![[../Research/img.png]] and [doc](../Research/doc.pdf) and [[../Research/img.png|200]]\n"
+    );
+    // A bare-name embed that resolves beside the note is repaired the same
+    // way; a vault-absolute embed and a note link are left untouched.
+    let source = "![[/Attachments/a.png]] [[Other]] ![[pic.png]]\n";
+    let exists = |path: &str| path == "Research/pic.png";
+    let edits = plan_attachment_updates(source, "Research/N.md", "Deep/N.md", &exists);
+    assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(edits[0].inserted, "../Research/pic.png");
+}

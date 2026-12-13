@@ -289,6 +289,15 @@ export type Core = {
   movedNote(copy: string, bytes: Uint8Array, candidates: [string, Uint8Array][]): string | null;
   /** The kind of a vault file from its path and its first bytes (at most 512 are used). */
   fileKind(path: string, head: Uint8Array): FileKind;
+  /** Where one imported attachment goes and what the note inserts, planned by the shared core. Throws `{code, message}`. */
+  planAttachment(request: {
+    name: string; size: number; limit?: number; appJson?: string | null;
+    folder?: string; notePath?: string; taken: string[];
+  }): { path: string; embed: string };
+  /** Where a whole imported folder lands: final paths and per-file skips, planned by the shared core. */
+  planFolderImport(taken: string[], sources: string[]): {
+    copied: string[]; skipped: [string, string][];
+  };
   /** The vault path of the daily note for `date` (YYYY-MM-DD); throws `{code, message}`. */
   dailyPath(date: string, settings: DailySettings): string;
   /**
@@ -997,6 +1006,25 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const status = withInputs(inputs, ([pp, pl, hp, hl]) => wasm.pkm_file_kind(pp, pl, hp, hl));
       if (status !== 0) throw new Error("The path is not valid UTF-8.");
       return JSON.parse(ascii.decode(result())) as FileKind;
+    },
+    planAttachment(request) {
+      const body = new TextEncoder().encode(JSON.stringify({
+        name: request.name, size: request.size, limit: request.limit ?? 64 * 1024 * 1024,
+        app_json: request.appJson ?? null, folder: request.folder ?? null,
+        note_path: request.notePath ?? null, taken: request.taken,
+      }));
+      const status = withInputs([body], ([ptr, len]) => wasm.pkm_plan_attachment(ptr, len));
+      const output = JSON.parse(ascii.decode(result()));
+      if (status !== 0 || output?.error) {
+        throw { code: output?.error ?? "invalid_request", message: output?.message ?? "The import path could not be planned." };
+      }
+      return output as { path: string; embed: string };
+    },
+    planFolderImport(taken, sources) {
+      const body = new TextEncoder().encode(JSON.stringify({ taken, sources }));
+      const status = withInputs([body], ([ptr, len]) => wasm.pkm_plan_folder_import(ptr, len));
+      if (status !== 0) throw new Error("The folder import could not be planned.");
+      return JSON.parse(ascii.decode(result())) as { copied: string[]; skipped: [string, string][] };
     },
     dailyPath(date, settings) {
       const request = new TextEncoder().encode(JSON.stringify({ date, settings }));

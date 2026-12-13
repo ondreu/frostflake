@@ -603,6 +603,16 @@ export interface NoteHost {
    */
   importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
   /**
+   * Imports a whole folder's files, keeping the shape: each `[path, bytes]`
+   * is a path relative to the chosen folder, planned by the shared core, so
+   * nothing is ever overwritten and hidden entries are skipped. Returns the
+   * final vault paths that landed and the `[source, reason]` skips
+   * (`hidden`, `invalid_path`, `too_large`). Optional: a host without a
+   * folder picker leaves it out and the import-folder flow hides.
+   * Throws `{kind: "failed", code}`: read_only, too_large is per-file.
+   */
+  importFolder?(files: [string, Uint8Array][]): Promise<{ copied: string[]; skipped: [string, string][] }>;
+  /**
    * The raw `.frostflake/types.json` and its revision; both null when the
    * vault has none. Optional, with `saveObjectTypes`: a host without them
    * shows the types read-only.

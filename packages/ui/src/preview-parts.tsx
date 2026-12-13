@@ -8,7 +8,7 @@ import { FullScreen } from "./fullscreen";
 import { MarkdownGrid } from "./markdown-grid";
 import { Icon } from "./icons";
 import { t } from "./i18n";
-import { AttachmentImage } from "./attachments";
+import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
 import type { FileKind, NoteHost, PropertyEdit, TableEdit, Unit } from "./host";
 import type { TableOp } from "./edit-map";
@@ -280,7 +280,7 @@ export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; c
 
 type FoundEmbed =
   | { path: string; mime: string }
-  | { path: string; kind: "note" | "base" | "artifact"; heading?: string; block?: string }
+  | { path: string; kind: "note" | "base" | "artifact" | "pdf" | "media"; heading?: string; block?: string; mime?: string }
   | "missing" | "other" | null;
 
 /** An embed (`![[target]]`): an image, drawing, note or base inline; anything else stays a link. */
@@ -354,6 +354,13 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
         return;
       }
       if (!isImageName(link.path)) {
+        // A PDF or media embed stays a preview, not a plain link: the import
+        // embed writes ![[...]] for those kinds, so the note shows the file
+        // (first PDF page, audio/video player where the platform allows)
+        // instead of a bare link. Anything else keeps the link form.
+        const kind = await host.fileKind(link.path).catch(() => null);
+        if (live && kind?.kind === "pdf") return setFound({ path: link.path, kind: "pdf" });
+        if (live && kind?.kind === "media") return setFound({ path: link.path, kind: "media", mime: kind.mime });
         setFound("other");
         return;
       }
@@ -366,6 +373,12 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   }, [host, from, target]);
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "artifact") {
     return <ArtifactView host={host} path={found.path} selection={{ kind: "file" }} />;
+  }
+  if (found !== null && typeof found === "object" && "kind" in found && found.kind === "pdf") {
+    return <PdfEmbed host={host} path={found.path} open={open} />;
+  }
+  if (found !== null && typeof found === "object" && "kind" in found && found.kind === "media") {
+    return <MediaEmbed host={host} path={found.path} mime={found.mime ?? "application/octet-stream"} open={open} />;
   }
   if (found !== null && typeof found === "object" && "kind" in found
     && (found.kind === "note" || found.kind === "base")) {
@@ -389,6 +402,74 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
   if (!("mime" in found)) return <span className="att-missing">{target}</span>;
   return <AttachmentImage host={host} path={found.path} mime={found.mime} alt={label} width={width} height={height}
     className="att-embed" onActivate={() => open(found.path)} />;
+}
+
+/** A PDF embed (`![[file.pdf]]`): its first page where the platform shows
+ * PDFs inline (the browser viewer), else the file card. Clicking opens the
+ * file's own view. The bytes come through the host like every attachment. */
+export function PdfEmbed({ host, path, open }: {
+  host: NoteHost;
+  path: string;
+  open: (path: string) => void;
+}) {
+  const { url, error } = useAttachmentUrl(host, path, "application/pdf");
+  const name = path.split("/").pop() ?? path;
+  if (error) {
+    return (
+      <span className="att-broken">
+        {name} <span className="instruction">{error}</span>{" "}
+        <button type="button" className="secondary" onClick={() => open(path)}>
+          {t("attachments.openFile", "Open file")}
+        </button>
+      </span>
+    );
+  }
+  if (!url) return <span className="att-pending">{name}</span>;
+  return (
+    <span className="att-pdf-embed">
+      <iframe className="att-pdf" title={name} src={`${url}#page=1&view=Fit`}
+        onClick={(event) => {
+          // A click on the embed opens the file view, not the note editor.
+          event.stopPropagation();
+          open(path);
+        }} />
+      <button type="button" className="embed-open" onClick={() => open(path)}>
+        {t("attachments.openFile", "Open {name}", { name })}
+      </button>
+    </span>
+  );
+}
+
+/** An audio/video embed (`![[file.mp3]]`): the platform player where the
+ * webview supports the type, else the file card. The embed text is the same
+ * everywhere; only the rendering differs. */
+export function MediaEmbed({ host, path, mime, open }: {
+  host: NoteHost;
+  path: string;
+  mime: string;
+  open: (path: string) => void;
+}) {
+  const { url, error } = useAttachmentUrl(host, path, mime);
+  const name = path.split("/").pop() ?? path;
+  const isVideo = mime.startsWith("video/");
+  if (error) {
+    return (
+      <span className="att-broken">
+        {name} <span className="instruction">{error}</span>{" "}
+        <button type="button" className="secondary" onClick={() => open(path)}>
+          {t("attachments.openFile", "Open file")}
+        </button>
+      </span>
+    );
+  }
+  if (!url) return <span className="att-pending">{name}</span>;
+  return isVideo ? (
+    <video className="att-media" controls preload="metadata" src={url}
+      onClick={(event) => event.stopPropagation()} />
+  ) : (
+    <audio className="att-media" controls preload="metadata" src={url}
+      onClick={(event) => event.stopPropagation()} />
+  );
 }
 
 /** #26: a reference links down to its definition; the definition links back. */

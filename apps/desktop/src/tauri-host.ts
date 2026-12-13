@@ -220,6 +220,17 @@ export const tauriHost: NoteHost = {
     });
   },
   importPaths: (request) => invoke<ImportedAttachment[]>("import_paths", { request }),
+  async importFolder(files) {
+    const encoded = files.map(([path, bytes]) => {
+      let binary = "";
+      const chunk = 0x8000;
+      for (let at = 0; at < bytes.length; at += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(at, at + chunk));
+      }
+      return { path, bytesBase64: btoa(binary) };
+    });
+    return invoke<{ copied: string[]; skipped: [string, string][] }>("import_folder", { files: encoded });
+  },
   listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
   queryBase: (base, view) => invoke<BaseResult>("query_base", {
     base, view, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(),

@@ -73,7 +73,7 @@ pub use app_vaults::{
     remove_vault, save_vault_location, validate_vault_folder, vault_location, vault_name,
     vault_path, vaults_root,
 };
-pub use attachments::AttachmentReceipt;
+pub use attachments::{AttachmentInfo, AttachmentReceipt, FolderImportReport};
 pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
 };
