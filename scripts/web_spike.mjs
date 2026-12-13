@@ -3935,7 +3935,7 @@ async function blockControls(kind, url) {
     await page.getByRole("button", { name: "Version history", exact: true }).click();
     const history = page.getByRole("dialog", { name: "Version history", exact: true });
     await history.getByText(/This vault has no retained versions for this note yet/).waitFor();
-    assert.equal(await history.getByRole("button", { name: "Restore as new version" }).count(), 0);
+    assert.equal(await history.getByRole("button", { name: "Restore this version" }).count(), 0);
     await history.getByRole("button", { name: "Close", exact: true }).press("Escape");
     await history.waitFor({ state: "detached" });
     assert.equal(await page.getByLabel("View options", { exact: true }).evaluate((control) => control === document.activeElement), true);
