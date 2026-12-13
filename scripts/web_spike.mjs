@@ -3231,8 +3231,12 @@ async function createImport(kind, url) {
     await page.reload();
     await page.locator('nav[aria-label="Files"]').waitFor();
     await page.locator('button[title="Media note.md"]').click();
-    await page.locator("iframe.att-pdf").waitFor({ timeout: 20000 });
-    await page.locator("audio.att-media").waitFor({ timeout: 20000 });
+    // The loop above embedded loop1..10 PDFs in the previous note, and the
+    // preview still holds them while this note loads; scope the waits to
+    // this note's own embeds (the strict-mode locator otherwise matches
+    // every accumulated att-pdf frame, as the gate commit shows too).
+    await page.locator('iframe.att-pdf[title="show.pdf"]').waitFor({ timeout: 20000 });
+    await page.locator("audio.att-media").first().waitFor({ timeout: 20000 });
     assert.equal(await page.evaluate(() => document.querySelectorAll("a[href*='show.pdf']").length), 0,
       "the PDF embed is a preview, not a bare link");
     await context.close();
