@@ -269,7 +269,7 @@ try {
   await note.waitFor({ state: "detached" });
   await sidebar.getByRole("button", { name: "New note", exact: true }).click();
   await note.getByLabel("Title", { exact: true }).fill("From template");
-  await note.getByText("Folder and template", { exact: true }).click();
+  await note.locator("details > summary").click();
   await note.getByLabel("Folder", { exact: true }).selectOption("Templates");
   await note.getByLabel("Template", { exact: true }).selectOption("Templates/Entry.md");
   await note.getByRole("button", { name: "Create note" }).click();
