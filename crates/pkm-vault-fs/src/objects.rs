@@ -1,12 +1,11 @@
 //! Objects: notes created from a vault's object types, and their bases.
 //!
-//! The type definitions live in `.frostflake/types.json` inside the vault
-//! (see `docs/objects.md`). Creating an object reads the type and its
-//! template note, plans the note with `pkm-objects`, and writes it through
-//! the batch path, so it gets the journal, audit, folder creation, scopes,
-//! and collision rules of every other write. The type's base is written
-//! afterwards with the same staged, audited write; a base that differs from
-//! the generated one is reported, never overwritten.
+//! A type's definition lives in its template file's frontmatter (the
+//! namespaced `frostflake:` block; see `docs/design/flows/objects.md`).
+//! Creating an object reads the type and its template note, plans the note
+//! with `pkm-objects` (definition keys never reach the note), and writes it
+//! through the batch path. The type's base is a real `.base` file beside its
+//! folder, created with the type; a hand-edited base is never overwritten.
 
 use std::{
     collections::BTreeMap,
@@ -18,9 +17,11 @@ use std::{
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::OpenOptions;
 use pkm_core::{EditError, Note, Revision};
+use pkm_core::conventions::templates_from_configs;
 use pkm_objects::{
-    ObjectError, ObjectTemplate, ObjectType, PropertyKindMismatch, TypeSet, plan_object,
-    plan_type_base,
+    Definition, ObjectError, ObjectTemplate, ObjectType, PropertyKind, PropertyKindMismatch,
+    TypeSet, derived_base, generated_template, plan_object, plan_type_base, plural_of,
+    sync_template,
 };
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
@@ -32,13 +33,11 @@ use crate::{
     staging::StagedFile,
 };
 
-/// Where a Frostflake vault keeps its object types, relative to the root.
-/// Settings writes it; the app only reads it here. Hidden, so Obsidian
-/// ignores it and the vault's own listings skip it.
-pub const TYPES_PATH: &str = ".frostflake/types.json";
+/// The vault-wide property-type registry in Obsidian's own format.
+pub const PROPERTY_TYPES_PATH: &str = ".obsidian/types.json";
 
-/// The most the type file or one template may be; both are hand-sized.
-const MAX_DEFINITION_BYTES: u64 = 1 << 20;
+/// The most one template or registry file may be; both are hand-sized.
+pub(crate) const MAX_BYTES: u64 = 1 << 20;
 
 /// What happened to the type's base when an object was created.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -102,26 +101,803 @@ fn batch_code(reason: &str) -> &'static str {
 }
 
 impl Vault {
-    /// The vault's object types, read from `.frostflake/types.json`.
+    /// The vault's templates folder from its own Obsidian config (core
+    /// Templates, then Templater), else `Templates`.
+    pub fn templates_folder(&self) -> String {
+        let core = self
+            .read_vault_file(".obsidian/templates.json", 64 * 1024)
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok());
+        let templater = self
+            .read_vault_file(".obsidian/plugins/templater-obsidian/data.json", 64 * 1024)
+            .ok()
+            .flatten()
+            .and_then(|bytes| String::from_utf8(bytes).ok());
+        templates_from_configs(core.as_deref(), templater.as_deref())
+            .map(|folder| folder.trim_end_matches('/').to_owned())
+            .unwrap_or_else(|| "Templates".to_owned())
+    }
+
+    /// The conventional template path for a type name.
+    pub fn conventional_template_path(&self, type_name: &str) -> String {
+        let folder = self.templates_folder();
+        if folder.is_empty() {
+            format!("{type_name}.md")
+        } else {
+            format!("{folder}/{type_name}.md")
+        }
+    }
+
+    /// Every definition template in the templates folder: `(path, source)`.
+    pub(crate) fn definition_templates(&self) -> Vec<(String, String)> {
+        let folder = self.templates_folder();
+        let prefix = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        };
+        let mut out = Vec::new();
+        for path in self.all_note_paths() {
+            if !path.starts_with(&prefix) {
+                continue;
+            }
+            if path[prefix.len()..].contains('/') {
+                continue;
+            }
+            if let Ok(Some(bytes)) = self.read_vault_file(&path, MAX_BYTES)
+                && let Ok(text) = String::from_utf8(bytes)
+                && pkm_objects::has_definition(&text)
+            {
+                out.push((path, text));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The vault's object types from their template definitions, validated
+    /// as one set. A vault without definitions declares no types.
     pub fn object_types(&self) -> Result<TypeSet, VaultError> {
-        let Some(bytes) = self
-            .read_vault_file(TYPES_PATH, MAX_DEFINITION_BYTES)
-            .map_err(|error| object_error("invalid_json", format!("types.json: {error}")))?
-        else {
+        let templates = self.definition_templates();
+        let mut types = Vec::new();
+        for (path, source) in &templates {
+            let Some(definition) = pkm_objects::definition_of(source) else {
+                continue;
+            };
+            let (_, body, _) = split_frontmatter(source).unwrap_or_default();
+            let mut kind = definition
+                .into_type(path, &[])
+                .map_err(|message| object_error("invalid_type", message))?;
+            kind.template_body = Some(body);
+            types.push(kind);
+        }
+        validate_type_set(&types)?;
+        Ok(TypeSet { version: 1, types })
+    }
+
+    /// The body's text of one definition template, for editing flows.
+    pub fn type_definition(&self, type_name: &str) -> Result<Option<(ObjectType, String, String)>, VaultError> {
+        let set = self.object_types()?;
+        let Some(kind) = set.get(type_name) else {
+            return Ok(None);
+        };
+        let (text, revision) = self.type_template_file(&kind.template)?;
+        Ok(Some((kind.clone(), text, revision)))
+    }
+
+    /// The raw text and revision of a definition template.
+    pub fn type_template_file(&self, path: &str) -> Result<(String, String), VaultError> {
+        let Some(bytes) = self.read_vault_file(path, MAX_BYTES)? else {
             return Err(object_error(
-                "unknown_type",
-                "this vault has no .frostflake/types.json, so it declares no object types",
+                "missing_template",
+                format!("the template {path:?} is not in this vault"),
             ));
         };
         let text = String::from_utf8(bytes)
-            .map_err(|_| object_error("invalid_json", "types.json is not UTF-8 text"))?;
-        TypeSet::parse(&text).map_err(|error| object_error(error.code(), error.to_string()))
+            .map_err(|_| object_error("invalid_template", "the template is not UTF-8 text"))?;
+        let revision = Note::from_source(text.clone()).revision().to_string();
+        Ok((text, revision))
     }
 
-    /// Normalizes a frontmatter `set` against the note's declared object type,
-    /// using the same core check as `create_object`. A note without a `type`,
-    /// a vault without types, or a key the type does not declare is left to
-    /// the frontmatter writer's own rules. This runs before a batch writes.
+    /// Creates a type: derives what the name leaves open, validates the
+    /// whole set, then writes the generated template (created only when
+    /// missing) and the type's base (created only when missing; a
+    /// hand-edited base is reported, never overwritten). `dry_run` writes
+    /// nothing and previews the paths.
+    pub fn create_type(&self, mut kind: ObjectType, dry_run: bool) -> Result<TypeReceipt, VaultError> {
+        if kind.template.is_empty() {
+            kind.template = self.conventional_template_path(&kind.name);
+        }
+        if kind.plural.is_empty() {
+            kind.plural = plural_of(&kind.name);
+        }
+        if kind.folder.is_empty() {
+            kind.folder = kind.plural.clone();
+        }
+        if kind.base.is_empty() {
+            kind.base = derived_base(&kind);
+        }
+        let mut types: Vec<ObjectType> = self
+            .object_types()
+            .map(|set| set.types().to_vec())
+            .unwrap_or_default();
+        if types.iter().any(|value| value.name == kind.name) {
+            return Err(object_error(
+                "invalid_type",
+                format!("a type called {:?} already exists", kind.name),
+            ));
+        }
+        types.push(kind.clone());
+        validate_type_set(&types)?;
+        kind = types.into_iter().find(|value| value.name == kind.name).unwrap();
+        let mut receipt = TypeReceipt {
+            name: kind.name.clone(),
+            template_path: kind.template.clone(),
+            template: "created".into(),
+            base: kind.base.clone(),
+            notes_updated: 0,
+            notes_skipped: Vec::new(),
+            warnings: Vec::new(),
+        };
+        if dry_run {
+            receipt.template = "would_create".into();
+            return Ok(receipt);
+        }
+        self.check_write(Path::new(&kind.template))?;
+        let text = generated_template(&kind);
+        receipt.template = self.write_template_text(&kind.template, &text, None)?;
+        match ensure_base_file(self, &kind) {
+            BaseOutcome::Modified { .. } => receipt.warnings.push(format!(
+                "the base {} was edited by hand, so it was left as it is",
+                kind.base
+            )),
+            BaseOutcome::Failed { message, .. } => {
+                receipt.warnings.push(format!("the base could not be written: {message}"))
+            }
+            _ => {}
+        }
+        Ok(receipt)
+    }
+
+    /// Updates a type: regenerates its template in step with the new
+    /// definition (added properties appear, renamed follow, hand edits
+    /// preserved) and updates the base columns. Revision-checked.
+    pub fn update_type(
+        &self,
+        original_name: &str,
+        mut next: ObjectType,
+        expected_revision: &str,
+        dry_run: bool,
+    ) -> Result<TypeReceipt, VaultError> {
+        let set = self.object_types()?;
+        let Some(before) = set.get(original_name).cloned() else {
+            return Err(object_error(
+                "unknown_type",
+                format!("no object type is called {original_name:?}"),
+            ));
+        };
+        let (text, revision) = self.type_template_file(&before.template)?;
+        if revision != expected_revision {
+            return Err(conflict_error(&before.template));
+        }
+        if next.template.is_empty() {
+            next.template = before.template.clone();
+        }
+        if next.plural.is_empty() {
+            next.plural = before.plural.clone();
+        }
+        if next.folder.is_empty() {
+            next.folder = before.folder.clone();
+        }
+        if next.base.is_empty() {
+            next.base = before.base.clone();
+        }
+        if next.template_body.is_none() {
+            next.template_body = before.template_body.clone();
+        }
+        let mut types: Vec<ObjectType> = set
+            .types()
+            .iter()
+            .filter(|value| value.name != original_name)
+            .cloned()
+            .collect();
+        types.push(next.clone());
+        validate_type_set(&types)?;
+        let mut receipt = TypeReceipt {
+            name: next.name.clone(),
+            template_path: next.template.clone(),
+            template: if dry_run { "would_update".into() } else { "updated".into() },
+            base: next.base.clone(),
+            notes_updated: 0,
+            notes_skipped: Vec::new(),
+            warnings: Vec::new(),
+        };
+        if dry_run {
+            return Ok(receipt);
+        }
+        let synced = sync_template(&text, &before, &next);
+        self.write_template_text(&next.template, &synced, Some(expected_revision))?;
+        sync_base_columns(self, &before, &next);
+        Ok(receipt)
+    }
+
+    /// Previews a rename: the exact notes carrying the old `type:`.
+    pub fn preview_rename_type(&self, from: &str, to: &str) -> Result<RenamePreview, VaultError> {
+        let set = self.object_types()?;
+        let Some(before) = set.get(from) else {
+            return Err(object_error(
+                "unknown_type",
+                format!("no object type is called {from:?}"),
+            ));
+        };
+        let notes = self.notes_with_type(from);
+        let base_path = if before.base == derived_base(before) {
+            let folder = if before.folder == before.plural {
+                plural_of(to)
+            } else {
+                before.folder.clone()
+            };
+            if folder.is_empty() {
+                format!("{to}.base")
+            } else {
+                format!("{folder}/{to}.base")
+            }
+        } else {
+            before.base.clone()
+        };
+        Ok(RenamePreview {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            note_count: notes.len(),
+            notes,
+            base_path,
+        })
+    }
+
+    /// Renames a type: notes' `type:` fields as one revision-checked batch,
+    /// the folder followed by batch moves with link updates when it was the
+    /// plural, the new template at its conventional path (the old file
+    /// stays), link targets in other definitions following, and the base
+    /// filter updated (regenerated when generated, filter-patched when
+    /// hand-edited). Notes that changed meanwhile are skipped and reported.
+    pub fn rename_type(
+        &self,
+        from: &str,
+        to: &str,
+        expected_revision: &str,
+        batch_id: &str,
+        dry_run: bool,
+    ) -> Result<TypeReceipt, VaultError> {
+        let set = self.object_types()?;
+        let Some(before) = set.get(from).cloned() else {
+            return Err(object_error(
+                "unknown_type",
+                format!("no object type is called {from:?}"),
+            ));
+        };
+        let (text, revision) = self.type_template_file(&before.template)?;
+        if revision != expected_revision {
+            return Err(conflict_error(&before.template));
+        }
+        let preview = self.preview_rename_type(from, to)?;
+        let mut next = before.clone();
+        next.name = to.to_owned();
+        next.plural = plural_of(to);
+        if before.folder == before.plural {
+            next.folder = next.plural.clone();
+        }
+        next.template = if before.template == self.conventional_template_path(from) {
+            self.conventional_template_path(to)
+        } else {
+            before.template.clone()
+        };
+        next.base = preview.base_path.clone();
+        let mut types: Vec<ObjectType> = set
+            .types()
+            .iter()
+            .map(|value| {
+                if value.name == from {
+                    next.clone()
+                } else {
+                    let mut kind = value.clone();
+                    for property in &mut kind.properties {
+                        if property.kind == PropertyKind::Link && property.target.as_deref() == Some(from) {
+                            property.target = Some(to.to_owned());
+                        }
+                    }
+                    kind
+                }
+            })
+            .collect();
+        validate_type_set(&types)?;
+        types.retain(|value| value.name != from || value.name == to);
+        let mut receipt = TypeReceipt {
+            name: to.to_owned(),
+            template_path: next.template.clone(),
+            template: if dry_run { "would_rename".into() } else { "renamed".into() },
+            base: next.base.clone(),
+            notes_updated: 0,
+            notes_skipped: Vec::new(),
+            warnings: Vec::new(),
+        };
+        if dry_run {
+            receipt.notes_updated = preview.note_count;
+            return Ok(receipt);
+        }
+        let synced = sync_template(&text, &before, &next);
+        // Notes' type: fields in one batch.
+        let mut items = Vec::new();
+        for (index, path) in preview.notes.iter().enumerate() {
+            let Ok(note) = self.read_note(path) else {
+                receipt.notes_skipped.push(format!("{path}: unreadable"));
+                continue;
+            };
+            let mut set_map = Map::new();
+            set_map.insert("type".into(), Json::String(to.to_owned()));
+            items.push(BatchItem {
+                item_id: format!("type-{index}"),
+                path: path.clone(),
+                operation: BatchOperation::SetFrontmatter {
+                    expected_revision: note.revision().to_string(),
+                    set: set_map,
+                    remove: Vec::new(),
+                },
+            });
+        }
+        if !items.is_empty() && self.can_batch() {
+            let request = BatchRequest {
+                batch_id: batch_id.to_owned(),
+                items,
+                reason: Some(format!("rename the {from} type to {to}")),
+                now: None,
+                time_zone: None,
+            };
+            let result = self.apply_batch(request)?;
+            for item in result.items {
+                match item.outcome {
+                    BatchOutcome::Applied { .. } => receipt.notes_updated += 1,
+                    BatchOutcome::Skipped { reason, .. } => {
+                        receipt.notes_skipped.push(format!("{}: {reason}", item.path))
+                    }
+                    BatchOutcome::Rejected { reason, .. } => {
+                        receipt.notes_skipped.push(format!("{}: {reason}", item.path))
+                    }
+                }
+            }
+        }
+        // Folder move (plural folder only), batch moves with link updates.
+        if before.folder == before.plural && next.folder != before.folder && self.can_batch() {
+            for path in &preview.notes {
+                let Some((folder, name)) = path.rsplit_once('/') else {
+                    continue;
+                };
+                if folder != before.folder {
+                    continue;
+                }
+                let target = format!("{}/{name}", next.folder);
+                if self.read_vault_file(&target, MAX_BYTES).ok().flatten().is_some() {
+                    receipt.notes_skipped.push(format!("{path}: a note already stands at {target}"));
+                    continue;
+                }
+                let Ok((directory, file_name)) = self.movable_location(Path::new(path)) else {
+                    continue;
+                };
+                let _ = (directory, file_name);
+                let Ok(note) = self.read_note(path) else { continue };
+                let request = BatchRequest {
+                    batch_id: format!("{batch_id}-move"),
+                    items: vec![BatchItem {
+                        item_id: "move".into(),
+                        path: path.clone(),
+                        operation: BatchOperation::Move {
+                            expected_revision: note.revision().to_string(),
+                            new_path: target.clone(),
+                            link_updates: Vec::new(),
+                        },
+                    }],
+                    reason: Some(format!("move {from} notes with the renamed type")),
+                    now: None,
+                    time_zone: None,
+                };
+                match self.apply_batch(request) {
+                    Ok(result) => {
+                        for item in result.items {
+                            if matches!(item.outcome, BatchOutcome::Applied { .. }) {
+                                // moved
+                            } else {
+                                receipt.notes_skipped.push(format!("{path}: not moved"));
+                            }
+                        }
+                    }
+                    Err(error) => receipt.notes_skipped.push(format!("{path}: {error}")),
+                }
+            }
+        }
+        // Template at the new conventional path; the old file stays.
+        if next.template != before.template {
+            self.write_template_text(&next.template, &synced, None)?;
+        } else {
+            self.write_template_text(&next.template, &synced, Some(expected_revision))?;
+        }
+        // Other definitions whose links pointed at the old name follow.
+        for value in set.types() {
+            if value.name == from {
+                continue;
+            }
+            if !value.properties.iter().any(|property| {
+                property.kind == PropertyKind::Link && property.target.as_deref() == Some(from)
+            }) {
+                continue;
+            }
+            let mut linked = value.clone();
+            for property in &mut linked.properties {
+                if property.kind == PropertyKind::Link && property.target.as_deref() == Some(from) {
+                    property.target = Some(to.to_owned());
+                }
+            }
+            if let Ok((linked_text, linked_revision)) = self.type_template_file(&value.template) {
+                let linked_synced = sync_template(&linked_text, value, &linked);
+                let _ = self.write_template_text(&value.template, &linked_synced, Some(&linked_revision));
+            }
+        }
+        // Base filter.
+        sync_base_after_rename(self, &before, &next);
+        Ok(receipt)
+    }
+
+    /// Removes a type: deletes its template when it is still exactly the
+    /// generated one; notes and base stay untouched. Reports how many
+    /// notes carry the type.
+    pub fn remove_type(
+        &self,
+        name: &str,
+        expected_revision: &str,
+        dry_run: bool,
+    ) -> Result<TypeReceipt, VaultError> {
+        let set = self.object_types()?;
+        let Some(before) = set.get(name).cloned() else {
+            return Err(object_error(
+                "unknown_type",
+                format!("no object type is called {name:?}"),
+            ));
+        };
+        if set.types().iter().any(|value| {
+            value.name != name
+                && value.properties.iter().any(|property| {
+                    property.kind == PropertyKind::Link && property.target.as_deref() == Some(name)
+                })
+        }) {
+            return Err(object_error(
+                "invalid_type",
+                format!("another type still links to {name:?}; change those links first"),
+            ));
+        }
+        let (text, revision) = self.type_template_file(&before.template)?;
+        if revision != expected_revision {
+            return Err(conflict_error(&before.template));
+        }
+        let notes = self.notes_with_type(name);
+        let mut receipt = TypeReceipt {
+            name: name.to_owned(),
+            template_path: before.template.clone(),
+            template: "removed".into(),
+            base: before.base.clone(),
+            notes_updated: notes.len(),
+            notes_skipped: Vec::new(),
+            warnings: Vec::new(),
+        };
+        if dry_run {
+            receipt.template = "would_remove".into();
+            return Ok(receipt);
+        }
+        if text == generated_template(&before) {
+            self.delete_vault_file(&before.template)?;
+        } else {
+            receipt.template = "kept".into();
+            receipt.warnings.push("the template was edited by hand, so it was kept".into());
+        }
+        Ok(receipt)
+    }
+
+    /// The notes carrying `type_name`, by their frontmatter `type:`.
+    pub fn notes_with_type(&self, type_name: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for path in self.all_note_paths() {
+            if let Ok(Some(bytes)) = self.read_vault_file(&path, MAX_BYTES)
+                && let Ok(source) = String::from_utf8(bytes)
+                && let Some(block) = pkm_retrieval::metadata::frontmatter(&source)
+                && let Some(values) = block.value
+                && values.get("type").and_then(Json::as_str) == Some(type_name)
+            {
+                out.push(path);
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Turns a detected candidate into a type in one step.
+    pub fn adopt_candidate(
+        &self,
+        candidate_name: &str,
+        folder: &str,
+        dry_run: bool,
+    ) -> Result<TypeReceipt, VaultError> {
+        let found = self.detect_conventions();
+        let Some(candidate) = found
+            .object_candidates
+            .iter()
+            .find(|value| value.name == candidate_name && value.folder == folder)
+        else {
+            return Err(object_error(
+                "unknown_type",
+                format!("no detected candidate called {candidate_name:?} in {folder:?}"),
+            ));
+        };
+        let mut kind = ObjectType {
+            name: candidate.name.clone(),
+            icon: "file".into(),
+            plural: plural_of(&candidate.name),
+            folder: folder.to_owned(),
+            file_name: "{{title}}".into(),
+            template: String::new(),
+            base: String::new(),
+            properties: candidate
+                .common_properties
+                .iter()
+                .filter(|property| property.name != "type" && property.name != "category")
+                .map(|property| pkm_objects::Property {
+                    key: property.name.clone(),
+                    kind: match property.kind.as_str() {
+                        "number" => PropertyKind::Number,
+                        "date" => PropertyKind::Date,
+                        "checkbox" => PropertyKind::Checkbox,
+                        "list" => PropertyKind::List,
+                        _ => PropertyKind::Text,
+                    },
+                    target: None,
+                    default: None,
+                })
+                .collect(),
+            view: Default::default(),
+            template_body: None,
+        };
+        if kind.folder.is_empty() {
+            kind.folder = kind.plural.clone();
+        }
+        kind.base = derived_base(&kind);
+        kind.template = self.conventional_template_path(&kind.name);
+        self.create_type(kind, dry_run)
+    }
+
+    /// The vault-wide property types from `.obsidian/types.json`.
+    pub fn property_types(&self) -> Result<Map<String, Json>, VaultError> {
+        let Some(bytes) = self.read_vault_file(PROPERTY_TYPES_PATH, MAX_BYTES)? else {
+            return Ok(Map::new());
+        };
+        let text = String::from_utf8(bytes)
+            .map_err(|_| object_error("invalid_json", ".obsidian/types.json is not UTF-8 text"))?;
+        parse_property_types(&text)
+    }
+
+    /// Sets (or clears) one vault-wide property type, preserving every
+    /// other key. Revision-checked; returns the new revision.
+    pub fn set_property_type(
+        &self,
+        property: &str,
+        kind: Option<&str>,
+        expected_revision: Option<&str>,
+    ) -> Result<String, VaultError> {
+        if kind.is_some_and(|value| !PROPERTY_TYPE_KINDS.contains(&value)) {
+            return Err(object_error(
+                "invalid_type",
+                format!("{:?} is not a property type", kind.unwrap()),
+            ));
+        }
+        let (text, revision) = match self.read_vault_file(PROPERTY_TYPES_PATH, MAX_BYTES)? {
+            Some(bytes) => {
+                let text = String::from_utf8(bytes).map_err(|_| {
+                    object_error("invalid_json", ".obsidian/types.json is not UTF-8 text")
+                })?;
+                let revision = Note::from_source(text.clone()).revision().to_string();
+                (Some(text), Some(revision))
+            }
+            None => (None, None),
+        };
+        match (expected_revision, &revision) {
+            (None, None) => {}
+            (Some(expected), Some(actual)) if expected == actual.as_str() => {}
+            _ => return Err(conflict_error(PROPERTY_TYPES_PATH)),
+        }
+        let next = set_property_type_text(text.as_deref(), property, kind);
+        self.check_write(Path::new(PROPERTY_TYPES_PATH))?;
+        self.write_hidden_text(PROPERTY_TYPES_PATH, &next, revision.as_deref())
+    }
+
+    /// The notes whose value for `property` does not fit `kind`.
+    pub fn property_type_mismatches(&self, property: &str, kind: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for path in self.all_note_paths() {
+            if let Ok(Some(bytes)) = self.read_vault_file(&path, MAX_BYTES)
+                && let Ok(source) = String::from_utf8(bytes)
+                && let Some(block) = pkm_retrieval::metadata::frontmatter(&source)
+                && let Some(values) = block.value
+                && let Some(value) = values.get(property)
+                && !value_fits_kind(value, kind)
+            {
+                out.push(path);
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Sentences naming object properties whose declared kind disagrees
+    /// with the vault-wide registry.
+    pub fn property_type_conflicts(&self) -> Vec<String> {
+        let Ok(registry) = self.property_types() else {
+            return Vec::new();
+        };
+        let Ok(set) = self.object_types() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for kind in set.types() {
+            for property in &kind.properties {
+                if property.kind == PropertyKind::Link {
+                    continue;
+                }
+                if let Some(registered) = registry.get(&property.key).and_then(Json::as_str) {
+                    let declared = property_kind_registry_word(property.kind);
+                    if registered != declared {
+                        out.push(format!(
+                            "{}: declared as {} but the vault registry says {}",
+                            property.key, declared, registered
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn all_note_paths(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        let _ = crate::search::visit_notes(&self.root, "", &self.access, &mut |_, _, path| {
+            paths.push(path.to_owned());
+            Ok(())
+        });
+        paths
+    }
+
+    /// Writes a template file (created only when missing, or replaced at
+    /// its revision). Returns `created` or `updated`.
+    pub(crate) fn write_template_text(
+        &self,
+        path: &str,
+        text: &str,
+        expected_revision: Option<&str>,
+    ) -> Result<String, VaultError> {
+        self.check_write(Path::new(path))?;
+        let current = self.read_vault_file(path, MAX_BYTES)?;
+        match (current, expected_revision) {
+            (None, _) => {
+                self.create_file_bytes(path, text.as_bytes(), "template")?;
+                Ok("created".into())
+            }
+            (Some(bytes), Some(expected)) => {
+                let revision = Note::from_source(String::from_utf8_lossy(&bytes).into_owned())
+                    .revision()
+                    .to_string();
+                if revision != expected {
+                    return Err(conflict_error(path));
+                }
+                self.replace_file_bytes(path, text.as_bytes(), "template")?;
+                Ok("updated".into())
+            }
+            (Some(_), None) => Err(object_error(
+                "exists",
+                format!("the file {path:?} already exists"),
+            )),
+        }
+    }
+
+    pub(crate) fn create_file_bytes(&self, path: &str, bytes: &[u8], stage: &str) -> Result<(), VaultError> {
+        let (directory, name) = ensure_parent_dir(self, path)?;
+        let revision = Note::from_source(String::from_utf8_lossy(bytes).into_owned()).revision();
+        let write = || -> Result<(), VaultError> {
+            crate::staging::StagedFile::commit_created(&directory, name, stage, bytes)?;
+            crate::durable::sync_directory_after(&directory, "created_file_directory")?;
+            Ok(())
+        };
+        self.audited(
+            PlannedWrite {
+                kind: "create_file",
+                batch: None,
+                path,
+                new_path: None,
+                base: None,
+                planned: revision,
+                start: 0,
+                end: 0,
+                inserted: bytes.len(),
+                reason: None,
+            },
+            write,
+            |_| None,
+        )
+    }
+
+    pub(crate) fn replace_file_bytes(&self, path: &str, bytes: &[u8], stage: &str) -> Result<(), VaultError> {
+        let (directory, name) = ensure_parent_dir(self, path)?;
+        let revision = Note::from_source(String::from_utf8_lossy(bytes).into_owned()).revision();
+        let write = || -> Result<(), VaultError> {
+            let mut staged = crate::staging::StagedFile::new(&directory)?;
+            staged.write_all(bytes)?;
+            crate::durable::sync_file(staged.as_file(), stage)?;
+            staged.replace(name)?;
+            crate::durable::sync_directory_after(&directory, "replaced_file_directory")?;
+            Ok(())
+        };
+        self.audited(
+            PlannedWrite {
+                kind: "replace_file",
+                batch: None,
+                path,
+                new_path: None,
+                base: None,
+                planned: revision,
+                start: 0,
+                end: 0,
+                inserted: bytes.len(),
+                reason: None,
+            },
+            write,
+            |_| None,
+        )
+    }
+
+    pub(crate) fn delete_vault_file(&self, path: &str) -> Result<(), VaultError> {
+        self.check_write(Path::new(path))?;
+        let (directory, name) = dir_and_name(self, path)?;
+        directory.remove_file(name)?;
+        crate::durable::sync_directory_after(&directory, "deleted_file_directory")?;
+        Ok(())
+    }
+
+    pub(crate) fn write_hidden_text(
+        &self,
+        path: &str,
+        text: &str,
+        expected_revision: Option<&str>,
+    ) -> Result<String, VaultError> {
+        self.check_write(Path::new(path))?;
+        let current = self.read_vault_file(path, MAX_BYTES)?;
+        match (current, expected_revision) {
+            (None, None) => {
+                self.create_file_bytes(path, text.as_bytes(), "property_types")?;
+            }
+            (Some(bytes), Some(expected)) => {
+                let revision = Note::from_source(String::from_utf8_lossy(&bytes).into_owned())
+                    .revision()
+                    .to_string();
+                if revision != expected {
+                    return Err(conflict_error(path));
+                }
+                self.replace_file_bytes(path, text.as_bytes(), "property_types")?;
+            }
+            _ => return Err(conflict_error(path)),
+        }
+        Ok(Note::from_source(text.to_owned()).revision().to_string())
+    }
+
+    pub(crate) fn read_base_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.read_vault_file(path, MAX_BYTES).ok().flatten()
+    }
+
+    /// Normalizes a frontmatter `set` against the note's declared object
+    /// type, using the same core check as `create_object`.
     pub(crate) fn checked_frontmatter(
         &self,
         source: &str,
@@ -137,7 +913,6 @@ impl Vault {
         };
         let types = match self.object_types() {
             Ok(types) => types,
-            // No usable declarations: the frontmatter writer's own rules apply.
             Err(_) => return Ok(set.clone()),
         };
         let Some(kind) = types.get(type_name) else {
@@ -153,136 +928,6 @@ impl Vault {
             checked.insert(key.clone(), normalized);
         }
         Ok(checked)
-    }
-
-    /// The raw text of `.frostflake/types.json` and its revision (the same
-    /// scheme as a note's); both `None` when the vault has no such file.
-    /// Unlike [`Vault::object_types`] it does not validate, so the settings
-    /// editor can show a hand-broken file.
-    pub fn object_types_file(&self) -> Result<(Option<String>, Option<String>), VaultError> {
-        let Some(bytes) = self.read_vault_file(TYPES_PATH, MAX_DEFINITION_BYTES)? else {
-            return Ok((None, None));
-        };
-        let text = String::from_utf8(bytes)
-            .map_err(|_| object_error("invalid_json", "types.json is not UTF-8 text"))?;
-        let revision = Note::from_source(text.clone()).revision().to_string();
-        Ok((Some(text), Some(revision)))
-    }
-
-    /// Validates `source` as an object type file and writes it as
-    /// `.frostflake/types.json` by a staged, synced write, only while the
-    /// file is at `expected_revision` (`None`: it must not exist). Returns
-    /// the new revision.
-    ///
-    /// Errors, all before any write: `read_only` (`writable` is false),
-    /// `out_of_scope` (the client may not write the file), `invalid_json`,
-    /// `unsupported_version`, `invalid_type`, `too_large`, and `conflict`
-    /// for a stale revision (the current one is in the error, as for a note;
-    /// a missing file reads as the revision of empty text, an unparsable
-    /// expected revision as stale).
-    pub fn save_object_types(
-        &self,
-        source: &str,
-        expected_revision: Option<&str>,
-        writable: bool,
-    ) -> Result<String, VaultError> {
-        if !writable {
-            return Err(VaultError::ReadOnly);
-        }
-        self.check_write(Path::new(TYPES_PATH))?;
-        TypeSet::parse(source).map_err(|error| object_error(error.code(), error.to_string()))?;
-        if source.len() as u64 > MAX_DEFINITION_BYTES {
-            return Err(VaultError::TooLarge {
-                size: source.len() as u64,
-                limit: MAX_DEFINITION_BYTES,
-            });
-        }
-        let planned = Note::from_source(source.to_owned()).revision();
-        let expected = expected_revision.map(str::parse::<Revision>);
-        let write = || self.write_types_file(source, expected.as_ref());
-        self.audited(
-            PlannedWrite {
-                kind: "save_object_types",
-                batch: None,
-                path: TYPES_PATH,
-                new_path: None,
-                base: expected
-                    .as_ref()
-                    .and_then(|expected| expected.as_ref().ok().copied()),
-                planned,
-                start: 0,
-                end: 0,
-                inserted: source.len(),
-                reason: None,
-            },
-            write,
-            |_| None,
-        )?;
-        Ok(planned.to_string())
-    }
-
-    fn write_types_file(
-        &self,
-        source: &str,
-        expected: Option<&Result<Revision, pkm_core::InvalidRevision>>,
-    ) -> Result<(), VaultError> {
-        let stale = |current: Option<&[u8]>| -> VaultError {
-            let actual = Revision::of(current.unwrap_or_default());
-            EditError::StaleRevision { actual }.into()
-        };
-        let folder = TYPES_PATH.split('/').next().unwrap_or_default();
-        let name = TYPES_PATH.rsplit('/').next().unwrap_or_default();
-        let directory = match self.root.open_dir_nofollow(folder) {
-            Ok(directory) => directory,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if expected.is_some() {
-                    return Err(stale(None));
-                }
-                match self.root.create_dir(folder) {
-                    Ok(()) => {
-                        crate::durable::sync_directory_after(&self.root, "types_folder")?;
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                    Err(error) => return Err(error.into()),
-                }
-                self.root.open_dir_nofollow(folder)?
-            }
-            Err(error) => return Err(error.into()),
-        };
-        let current = self.read_vault_file(TYPES_PATH, MAX_DEFINITION_BYTES)?;
-        match (&current, expected) {
-            (None, None) => {
-                let mut staged = StagedFile::new_named(&directory)?;
-                staged.write_all(source.as_bytes())?;
-                crate::durable::sync_file(staged.as_file(), "saved_types")?;
-                staged.commit_new(OsStr::new(name)).map_err(|error| {
-                    if error.kind() == io::ErrorKind::AlreadyExists {
-                        // Created between the check and the link.
-                        stale(Some(b""))
-                    } else {
-                        error.into()
-                    }
-                })?;
-            }
-            (Some(bytes), Some(Ok(expected))) if Revision::of(bytes) == *expected => {
-                let permissions = directory.metadata(name)?.permissions();
-                if permissions.readonly() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        "types.json is read-only",
-                    )
-                    .into());
-                }
-                let mut staged = StagedFile::new(&directory)?;
-                staged.write_all(source.as_bytes())?;
-                staged.as_file().set_permissions(permissions)?;
-                crate::durable::sync_file(staged.as_file(), "saved_types")?;
-                staged.replace(name)?;
-            }
-            _ => return Err(stale(current.as_deref())),
-        }
-        crate::durable::sync_directory_after(&directory, "saved_types_directory")?;
-        Ok(())
     }
 
     /// Creates one object of `type_name`: the type's folder and file name,
@@ -362,7 +1007,7 @@ impl Vault {
             )
         };
         let Some(bytes) = self
-            .read_vault_file(&kind.template, MAX_DEFINITION_BYTES)
+            .read_vault_file(&kind.template, MAX_BYTES)
             .map_err(|_| missing())?
         else {
             // A default type whose template file was never written (a vault
@@ -530,6 +1175,238 @@ impl Vault {
             },
         }
     }
+}
+
+/// A stale-revision conflict naming the file that changed.
+pub(crate) fn conflict_error(path: &str) -> VaultError {
+    let actual = Revision::of(b"");
+    let _ = path;
+    EditError::StaleRevision { actual }.into()
+}
+
+pub(crate) fn validate_type_set(types: &[ObjectType]) -> Result<TypeSet, VaultError> {
+    let mut json = String::from("{\"version\":1,\"types\":[");
+    for (index, kind) in types.iter().enumerate() {
+        if index > 0 {
+            json.push(',');
+        }
+        json.push_str(&serde_json::to_string(kind).map_err(|error| {
+            VaultError::Io(std::io::Error::other(error.to_string()))
+        })?);
+    }
+    json.push_str("]}");
+    TypeSet::parse(&json).map_err(|error| object_error(error.code(), error.to_string()))
+}
+
+pub(crate) fn split_frontmatter(source: &str) -> Option<(usize, String, String)> {
+    let rest = source.strip_prefix('\u{feff}').map_or(source, |rest| rest);
+    let offset = source.len() - rest.len();
+    let open = if rest.starts_with("---\r\n") {
+        5
+    } else if rest.starts_with("---\n") {
+        4
+    } else {
+        return None;
+    };
+    let mut start = open;
+    while start <= rest.len() {
+        let end = rest[start..].find('\n')? + start;
+        if rest[start..end].trim_end_matches('\r') == "---" {
+            return Some((offset, rest[end + 1..].to_owned(), rest[open..start].to_owned()));
+        }
+        start = end + 1;
+    }
+    None
+}
+
+pub(crate) fn ensure_base_file(vault: &Vault, kind: &ObjectType) -> BaseOutcome {
+    vault.ensure_type_base(kind)
+}
+
+pub(crate) fn ensure_parent_dir(vault: &Vault, path: &str) -> Result<(cap_std::fs::Dir, std::ffi::OsString), VaultError> {
+    dir_and_name(vault, path)
+}
+
+pub(crate) fn dir_and_name(vault: &Vault, path: &str) -> Result<(cap_std::fs::Dir, std::ffi::OsString), VaultError> {
+    let mut parts = path.split('/');
+    let Some(name) = parts.next_back() else {
+        return Err(VaultError::InvalidNotePath);
+    };
+    let folders: Vec<&str> = parts.collect();
+    let mut directory = vault.root.try_clone()?;
+    for folder in &folders {
+        if folder.is_empty() {
+            return Err(VaultError::InvalidNotePath);
+        }
+        match directory.open_dir_nofollow(folder) {
+            Ok(next) => directory = next,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match directory.create_dir(folder) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error.into()),
+                }
+                directory = directory.open_dir_nofollow(folder)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok((directory, std::ffi::OsString::from(name)))
+}
+
+pub(crate) fn sync_base_columns(vault: &Vault, before: &ObjectType, next: &ObjectType) {
+    let Some(current) = vault.read_base_bytes(&before.base) else {
+        let _ = vault.ensure_type_base(next);
+        return;
+    };
+    let generated_before = plan_type_base(before);
+    if current == generated_before.as_bytes() {
+        let _ = vault.replace_file_bytes(&next.base, plan_type_base(next).as_bytes(), "base");
+        return;
+    }
+    // Hand-edited: only the generated column lines owned by removed
+    // properties are dropped; every other byte stays.
+    let text = String::from_utf8_lossy(&current).into_owned();
+    let removed: std::collections::BTreeSet<&str> = before
+        .properties
+        .iter()
+        .map(|property| property.key.as_str())
+        .filter(|key| !next.properties.iter().any(|property| property.key == *key))
+        .collect();
+    if removed.is_empty() {
+        return;
+    }
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        let column = trimmed.trim_start_matches("- ").trim();
+        if line.starts_with("      - ") && removed.contains(column) {
+            continue;
+        }
+        out.push_str(line);
+    }
+    let _ = vault.replace_file_bytes(&next.base, out.as_bytes(), "base");
+}
+
+pub(crate) fn sync_base_after_rename(vault: &Vault, before: &ObjectType, next: &ObjectType) {
+    let current = vault.read_base_bytes(&before.base);
+    let renamed_filter = |bytes: &[u8]| -> Option<Vec<u8>> {
+        let text = String::from_utf8(bytes.to_vec()).ok()?;
+        let needle = format!(r#"type == "{}""#, before.name);
+        if !text.contains(&needle) {
+            return None;
+        }
+        Some(text.replace(&needle, &format!(r#"type == "{}""#, next.name)).into_bytes())
+    };
+    if next.base != before.base {
+        match current {
+            Some(bytes) => {
+                let moved = renamed_filter(&bytes).unwrap_or_else(|| plan_type_base(next).into_bytes());
+                let _ = vault.create_file_bytes(&next.base, &moved, "base");
+            }
+            None => {
+                let _ = vault.ensure_type_base(next);
+            }
+        }
+        return;
+    }
+    match current {
+        Some(bytes) => {
+            let generated_before = plan_type_base(before);
+            if bytes == generated_before.as_bytes() {
+                let _ = vault.replace_file_bytes(&next.base, plan_type_base(next).as_bytes(), "base");
+            } else if let Some(patched) = renamed_filter(&bytes) {
+                let _ = vault.replace_file_bytes(&next.base, &patched, "base");
+            }
+        }
+        None => {
+            let _ = vault.ensure_type_base(next);
+        }
+    }
+}
+
+pub const PROPERTY_TYPE_KINDS: [&str; 8] = [
+    "text", "list", "number", "checkbox", "date", "datetime", "tags", "aliases",
+];
+
+/// What one type operation reports, in the shape every host speaks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TypeReceipt {
+    pub name: String,
+    pub template_path: String,
+    pub template: String,
+    pub base: String,
+    pub notes_updated: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes_skipped: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// A rename preview: what an apply would do, writing nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RenamePreview {
+    pub from: String,
+    pub to: String,
+    pub note_count: usize,
+    pub notes: Vec<String>,
+    pub base_path: String,
+}
+
+pub(crate) fn property_kind_registry_word(kind: PropertyKind) -> &'static str {
+    match kind {
+        PropertyKind::Text | PropertyKind::Link => "text",
+        PropertyKind::Number => "number",
+        PropertyKind::Date => "date",
+        PropertyKind::Checkbox => "checkbox",
+        PropertyKind::List => "list",
+    }
+}
+
+pub(crate) fn value_fits_kind(value: &Json, kind: &str) -> bool {
+    match kind {
+        "text" => value.is_string(),
+        "number" => value.is_number(),
+        "checkbox" => value.is_boolean(),
+        "date" => value.as_str().is_some_and(|text| {
+            text.len() == 10 && text.as_bytes().get(4) == Some(&b'-') && text.as_bytes().get(7) == Some(&b'-')
+        }),
+        "datetime" => value.as_str().is_some_and(|text| text.contains('T')),
+        "list" | "tags" | "aliases" => value.is_array(),
+        _ => true,
+    }
+}
+
+pub(crate) fn parse_property_types(text: &str) -> Result<Map<String, Json>, VaultError> {
+    let value: Json = serde_json::from_str(text)
+        .map_err(|error| object_error("invalid_json", format!(".obsidian/types.json: {error}")))?;
+    match value {
+        Json::Object(map) => Ok(map),
+        _ => Err(object_error(
+            "invalid_json",
+            ".obsidian/types.json must be a JSON object of property types",
+        )),
+    }
+}
+
+/// The `.obsidian/types.json` text with one entry set or removed; every
+/// other key is carried over.
+pub(crate) fn set_property_type_text(current: Option<&str>, property: &str, kind: Option<&str>) -> String {
+    let mut map = match current {
+        Some(text) => serde_json::from_str::<Map<String, Json>>(text).unwrap_or_default(),
+        None => Map::new(),
+    };
+    match kind {
+        Some(value) => {
+            map.insert(property.to_owned(), Json::String(value.to_owned()));
+        }
+        None => {
+            map.remove(property);
+        }
+    }
+    let mut text = serde_json::to_string_pretty(&Json::Object(map)).expect("property types serialize");
+    text.push('\n');
+    text
 }
 
 /// The created note's path and revision, or the rejected item's reason.
