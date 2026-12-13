@@ -6,7 +6,7 @@
 //! dry-run also funnels into `recalculate_table`) proves the three hosts
 //! agree. The MCP tool's own tests cover its request shaping.
 
-use pkm_web::{status, table_recalculate};
+use pkm_workflows_web::{status, table_recalculate};
 
 fn fixture(name: &str) -> String {
     let path = format!(
