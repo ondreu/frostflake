@@ -50,6 +50,7 @@ type Exports = {
   pkm_sheet_formulas(ptr: number, len: number): number;
   pkm_xlsx_export(ptr: number, len: number): number;
   pkm_base_view_edit(ptr: number, len: number): number;
+  pkm_template_from_fields(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;

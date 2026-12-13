@@ -406,3 +406,14 @@ table or asks for it, so devices do not race to write derived values.
   currencies, exponents in cells.
 - Formatting rules, conditional formatting, column types (OPEN-2).
 - Automatic recalculation on sync.
+
+## CSV sheets
+
+A CSV/TSV sheet uses the same engine. Row 1 is the header; a body cell whose
+text starts with `=` holds the formula text after `=`. `pkm_core::sheet`
+evaluates those cells and returns the shown values to the UI; it never writes
+them to the CSV. Editing any cell still plans one byte patch, so the formula
+text and every other byte of the file survive. Number formats are inferred
+from plain cells exactly as for tables. XLSX export (`pkm-xlsx`, MIT, export
+only) writes the shown values together with the formula text and its cached
+value; it never modifies the vault.
