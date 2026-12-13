@@ -273,6 +273,10 @@ byte-identical trees; mesh.log 31/37/87 MB vs B1's 742 MB each.
 
 Latest: December 12, `a76b99c`, CI gate green on all six jobs. Tests in `pkm-mesh` and `pkm-mesh-native` cover the stale-view cascade refused without signing, member self-removal refused, refused sessions still delivering the removal op, the CLI refusal, and `RemovedSelf` after restart. Iris also ran a real-process loopback probe with three synthetic vaults. She removed gamma from alpha (exit 0). Gamma's stale remove of alpha was refused (exit 1). Gamma then showed itself as removed. Alpha and beta kept syncing, and gamma received nothing new.
 
+## No-lost-edit properties
+
+Latest: December 13, gate `a7a90af` green on all six jobs. `tests/no_lost_edit_props.rs` in `pkm-sync`, `pkm-sync-server` and `pkm-mesh`: random interleavings of edits, offline periods and syncs end with every edit either in the merged text or in a visible conflict record. No production bug. Known gap: the server's pending-conflict record exists only on the device that lost the compare-and-swap.
+
 ## Automated crypto checks (cargo-deny, KATs, fuzzing, properties)
 
 Branch `iris/crypto-automated`, December 11, 2026. Design and
