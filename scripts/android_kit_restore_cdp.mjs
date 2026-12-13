@@ -194,11 +194,21 @@ async function openSyncSettings() {
     return { dock: !!home, gear: !!g };
   })()`);
   if (!gear?.gear) {
-    // A dock tab or panel is showing; Home returns to the Explorer list
-    // whose header carries the labelled Settings button.
+    // The gear lives in the Explorer (files) list header; the app starts
+    // on the Home tab, which has no gear. Click Explorer, not Home.
     await evaluate(`(() => {
       const b = [...document.querySelectorAll(".phone-dock button")]
-        .find((x) => x.textContent.includes("Home"));
+        .find((x) => x.textContent.includes("Explorer") || x.textContent.includes("Files"));
+      b?.click();
+      return !!b;
+    })()`);
+    // If still no gear (panel/note open), go Back to the list, then Explorer.
+    await waitFor(`document.querySelector('button[aria-label="Settings"]') !== null
+      || document.querySelector(".phone-dock") !== null`, "explorer list", 15000).catch(() => false);
+    await evaluate(`(() => {
+      if (document.querySelector('button[aria-label="Settings"]')) return true;
+      const b = [...document.querySelectorAll(".phone-dock button")]
+        .find((x) => x.textContent.includes("Explorer") || x.textContent.includes("Files"));
       b?.click();
       return !!b;
     })()`);
