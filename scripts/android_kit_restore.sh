@@ -30,6 +30,13 @@ APK=${1:?usage: android_kit_restore.sh APK}
 
 ANDROID_HOME=${ANDROID_HOME:-$HOME/pkm-android-build/sdk}
 export ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_HOME
+# run_heavy.sh points ANDROID_AVD_HOME at the Data-disk scratch AVD home,
+# which has no pkm_test; the shared test AVD lives in ~/.android.
+if [ ! -e "${ANDROID_AVD_HOME:-$HOME/.android}/${ANDROID_AVD:-pkm_test}.ini" ]; then
+  if [ -e "$HOME/.android/${ANDROID_AVD:-pkm_test}.ini" ]; then
+    export ANDROID_AVD_HOME=$HOME/.android
+  fi
+fi
 ADB=${ADB:-$ANDROID_HOME/platform-tools/adb}
 EMULATOR=${EMULATOR:-$ANDROID_HOME/emulator/emulator}
 AVD=${ANDROID_AVD:-pkm_test}
@@ -118,7 +125,7 @@ say "boot emulator $AVD"
 "$EMULATOR" -avd "$AVD" -no-window -no-audio -no-boot-anim -gpu off \
   -no-snapshot -accel on -memory 2048 -cores 2 >"$WORK/emulator.log" 2>&1 &
 EMU_PID=$!
-"$ADB" wait-for-device || die "adb never saw the emulator"
+timeout 180 "$ADB" wait-for-device || die "adb never saw the emulator"
 for _ in $(seq 1 180); do
   [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
   sleep 2
