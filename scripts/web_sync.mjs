@@ -456,8 +456,20 @@ try {
   // Second round, keep_both: the same-word race again, answered the other
   // way. The outcome text converges too (other side at the path, shown
   // side in history), and no record remains.
+  // The same ordering as round 1: with the server down the browser cannot
+  // push first, so the laptop's edit is the server's first version and the
+  // conflict pends in the browser. Without this the browser's own sync could
+  // win the race and the record would pend on the laptop instead (CI flake,
+  // December 13).
+  await syncServer.stop();
   await editInBrowser("Projects/Atlas.md", "archiving", "cataloguing");
   await writeFile(join(laptop, "Projects/Atlas.md"), "# Atlas\n\nStatus: shelving the river survey.\n");
+  await until("the browser backing off again", async () => {
+    const current = await status();
+    return current.state === "retrying" && current.pending;
+  });
+  syncServer = new SyncServer(state, origin, port);
+  await syncServer.port();
   laptopSync();
   await until("the second pending conflict", async () => {
     const records = await pending();
