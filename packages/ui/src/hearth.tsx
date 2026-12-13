@@ -361,20 +361,6 @@ export function Hearth(props: Props) {
     </button>;
   }
 
-  function restore() {
-    if (layout.cards.length && !window.confirm(t("hearth.restoreConfirm", "Restore the default cards? Your previous card files will remain recoverable."))) return;
-    const next = defaults();
-    const ids = next.layout.cards.map((card) => card.id);
-    for (const id of ids) candidates.current.add(id);
-    if (persistent) rememberCandidates(vaultKey, ids);
-    void save({ ...layout, cards: next.layout.cards, scrollable: false }, next.sources).catch(() => {
-      for (const id of ids) {
-        candidates.current.delete(id);
-        if (persistent) removeCandidate(vaultKey, id);
-      }
-    });
-  }
-
   async function readCardSources(): Promise<Map<string, string>> {
     const sources = new Map<string, string>();
     for (const card of layout.cards) {
