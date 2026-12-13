@@ -58,6 +58,7 @@ mod staging;
 mod sync_replica;
 mod tag_rename;
 mod tag_tree;
+mod trash;
 pub use pkm_retrieval::metadata::TagMatch;
 pub use pkm_retrieval::tags::{TagNode, TagTree};
 pub use tag_rename::SkippedNote;
@@ -122,6 +123,7 @@ pub use tasks::{
     AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup, QueryTaskHit,
     TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult, TaskStateFilter,
 };
+pub use trash::RestoreReceipt;
 pub use typed::{
     NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir,
     default_profile_path, find_profile, profile_hash, read_profile, resolve_now, time_zone_of,
@@ -268,6 +270,9 @@ pub enum VaultError {
         code: &'static str,
         message: String,
     },
+    /// A trash operation named a path outside `.trash/`, or a sidecar
+    /// that names a hidden path: refused before anything is touched.
+    InvalidTrashPath,
     /// The file is not a conflict copy that sync or the mesh made.
     NotAConflictCopy,
     /// The note of a conflict copy is gone, and a file that looks like it
@@ -500,6 +505,7 @@ impl VaultError {
             Self::InvalidReason => "invalid_reason",
             Self::MoveUnavailable => "move_unavailable",
             Self::Attachment { code, .. } => code,
+            Self::InvalidTrashPath => "invalid_trash_path",
             Self::NotAConflictCopy => "not_a_conflict_copy",
             Self::ConflictNoteMoved(_) => "conflict_note_moved",
             Self::ConflictNoteReplaced => "conflict_note_replaced",

@@ -156,6 +156,10 @@ pub enum BatchOutcome {
         /// Notes carrying the tag that a tag rename left alone, with reasons.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skipped_notes: Vec<crate::tag_rename::SkippedNote>,
+        /// A delete's file, moved to the trash instead of removed: where
+        /// it waits (`.trash/<original path>`, numbered on repeats).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trash_path: Option<String>,
     },
     Skipped {
         reason: String,
@@ -221,6 +225,9 @@ pub enum PreviewOutcome {
         /// The inbound links a delete would break.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         broken_links: Vec<crate::BrokenLink>,
+        /// Where a delete would move the file in the trash.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        trash_path: Option<String>,
     },
     WouldSkip {
         reason: String,
@@ -626,6 +633,7 @@ enum Prepared {
 /// links it would break.
 pub(crate) struct PlannedDelete {
     pub(crate) base: Revision,
+    pub(crate) trash_path: String,
     pub(crate) broken_links: Vec<crate::BrokenLink>,
     /// The pin file's new text and its planned revision, when the deleted
     /// note was pinned: the entry is removed in the same batch.
@@ -853,6 +861,7 @@ impl Vault {
                     skipped_notes: Vec::new(),
                     plan: None,
                     broken_links: Vec::new(),
+                    trash_path: None,
                 },
                 Ok(Prepared::RenameTag(planned)) => PreviewOutcome::WouldApply {
                     current_revision: None,
@@ -867,6 +876,7 @@ impl Vault {
                     skipped_notes: planned.skipped,
                     plan: Some(planned.plan),
                     broken_links: Vec::new(),
+                    trash_path: None,
                 },
                 Ok(Prepared::Delete(planned)) => PreviewOutcome::WouldApply {
                     current_revision: Some(planned.base.to_string()),
@@ -881,6 +891,7 @@ impl Vault {
                     skipped_notes: Vec::new(),
                     plan: None,
                     broken_links: planned.broken_links,
+                    trash_path: Some(planned.trash_path.clone()),
                 },
                 Ok(Prepared::Create(note, _)) => {
                     let outcome = PreviewOutcome::WouldApply {
@@ -896,6 +907,7 @@ impl Vault {
                         skipped_notes: Vec::new(),
                         plan: None,
                         broken_links: Vec::new(),
+                        trash_path: None,
                     };
                     planned.borrow_mut().insert(item.path.clone(), note);
                     outcome
@@ -925,6 +937,7 @@ impl Vault {
                         skipped_notes: Vec::new(),
                         plan: None,
                         broken_links: Vec::new(),
+                        trash_path: None,
                     };
                     planned.borrow_mut().insert(item.path.clone(), note);
                     outcome
@@ -1171,6 +1184,7 @@ impl Vault {
                         tag_conflicts: Vec::new(),
                         skipped_notes: Vec::new(),
                         broken_links: Vec::new(),
+                        trash_path: None,
                     })
                 }
                 Some(Entry::Pending {
@@ -1216,6 +1230,7 @@ impl Vault {
                                 tag_conflicts: Vec::new(),
                                 skipped_notes: Vec::new(),
                                 broken_links: Vec::new(),
+                                trash_path: None,
                             }
                         }
                         Err(error) => item.failure(error),
@@ -1250,6 +1265,7 @@ impl Vault {
                         tag_conflicts: Vec::new(),
                         skipped_notes: Vec::new(),
                         broken_links: broken_links.clone(),
+                        trash_path: None,
                     })
                 }
                 // A tag rename finishes the notes still due.
@@ -1273,6 +1289,7 @@ impl Vault {
                         tag_conflicts,
                         skipped_notes: Vec::new(),
                         broken_links: Vec::new(),
+                        trash_path: None,
                     })
                 }
                 _ => None,
@@ -1313,6 +1330,7 @@ impl Vault {
                                     tag_conflicts,
                                     skipped_notes: planned.skipped,
                                     broken_links: Vec::new(),
+                                    trash_path: None,
                                 },
                                 Err(error) if error.is_sync_failed() => return Err(error),
                                 Err(error) => item.failure(error),
@@ -1354,6 +1372,7 @@ impl Vault {
                                     tag_conflicts: Vec::new(),
                                     skipped_notes: Vec::new(),
                                     broken_links: Vec::new(),
+                                    trash_path: None,
                                 },
                                 // Visible but maybe not durable: keep the item
                                 // pending, so the same request reports it.
@@ -1390,6 +1409,7 @@ impl Vault {
                                 tag_conflicts: Vec::new(),
                                 skipped_notes: Vec::new(),
                                 broken_links,
+                                trash_path: Some(planned.trash_path.clone()),
                             },
                             Err(error) if error.is_sync_failed() => return Err(error),
                             Err(error) => item.failure(error),
@@ -1436,6 +1456,7 @@ impl Vault {
                                 tag_conflicts: Vec::new(),
                                 skipped_notes: Vec::new(),
                                 broken_links: Vec::new(),
+                                trash_path: None,
                             },
                             Err(error) if error.is_sync_failed() => return Err(error),
                             Err(error) => item.failure(error),
@@ -1511,6 +1532,7 @@ impl Vault {
                         tag_conflicts: Vec::new(),
                         skipped_notes: Vec::new(),
                         broken_links: Vec::new(),
+                        trash_path: None,
                     }
                 } else {
                     _item.failure(VaultError::RecoveryRequired { id: _id.into() })
@@ -1877,21 +1899,26 @@ impl Vault {
             Ok(None) => None,
             Err(error) => return Err(item.failure(error)),
         };
+        let trash_path = self.free_trash_path(&item.path, &[]);
         Ok(PlannedDelete {
             base,
+            trash_path,
             broken_links,
             pinned,
             before_bytes: Some(current.source().as_bytes().to_vec()),
         })
     }
 
-    /// Removes the file, audited as one `delete` write. The file is
-    /// re-read under this call and removed only if it is still at the
-    /// planned revision; the broken links are recomputed from the vault
-    /// on disk at that moment, so a linking note changed since the
-    /// preview is reported with its current links. `Ok` reports the
-    /// broken links; `Err` leaves the item pending in the journal so the
-    /// same request reports it.
+    /// Moves the file into the trash, audited as one `delete` write.
+    /// The file is re-read under this call and moved only if it is
+    /// still at the planned revision; the trash target is re-planned
+    /// here (free of what is on disk now) so a repeat never overwrites
+    /// and a reply lost after the move replays instead of re-trashing.
+    /// The broken links are recomputed from the vault on disk at that
+    /// moment, so a linking note changed since the preview is reported
+    /// with its current links. `Ok` reports the broken links; `Err`
+    /// leaves the item pending in the journal so the same request
+    /// reports it.
     pub(crate) fn apply_delete(
         &self,
         planned: &PlannedDelete,
@@ -1903,13 +1930,25 @@ impl Vault {
         if self.recovery.is_some() {
             return Err(VaultError::MoveUnavailable);
         }
+        let trash_path = self.free_trash_path(path, &[]);
         let (directory, name) = self.movable_location(Path::new(path))?;
+        let (trash_directory, trash_name) = {
+            let root = self.root.path().to_path_buf();
+            let target = root.join(&trash_path);
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let parent = target.parent().ok_or(VaultError::InvalidNotePath)?;
+            let parent_dir = cap_std::fs::Dir::open_ambient_dir(parent, cap_std::ambient_authority())?;
+            let file_name = target.file_name().ok_or(VaultError::InvalidNotePath)?.to_owned();
+            (parent_dir, file_name)
+        };
         self.audited(
             crate::audit::PlannedWrite {
                 kind: "delete",
                 batch: Some(batch),
                 path,
-                new_path: None,
+                new_path: Some(&trash_path),
                 base: Some(planned.base),
                 planned: planned.base,
                 start: 0,
@@ -1925,12 +1964,14 @@ impl Vault {
                     }
                     .into());
                 }
-                directory.remove_file(name)?;
+                crate::rename::rename_no_replace(&directory, name, &trash_directory, &trash_name)?;
                 crate::durable::sync_directory_after(&directory, "delete_directory")?;
+                crate::durable::sync_directory_after(&trash_directory, "move_directories")?;
                 Ok(())
             },
             |_| None,
         )?;
+        self.write_trash_meta(&trash_path, path);
         // The pin entry for the deleted note, when it was pinned: one
         // audited, revision-checked config write before the outcome is
         // reported. A pin file that changed since the plan surfaces as an
@@ -3547,6 +3588,152 @@ mod tests {
             &base,
         ))?)?;
         assert_eq!(resent["items"][0]["status"], "applied", "{resent}");
+        Ok(())
+    }
+
+    #[test]
+    fn undo_of_a_delete_moves_the_trash_file_back_not_a_second_copy()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("A"))?;
+        let text = "# Note\n";
+        fs::write(root.path().join("A/Note.md"), text)?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let base = vault.read_movable("A/Note.md")?.revision().to_string();
+        let applied = vault.apply_batch(delete_request("undo-trash", "A/Note.md", &base))?;
+        assert!(matches!(
+            applied.items[0].outcome,
+            crate::BatchOutcome::Applied { .. }
+        ));
+        assert_eq!(fs::read_to_string(root.path().join(".trash/A/Note.md"))?, text);
+        // The dry-run plan moves the trashed file back; it writes nothing.
+        let plan = vault.undo_batch("undo-trash", None, true, None)?;
+        assert_eq!(plan.items.len(), 1, "{plan:?}");
+        assert_eq!(plan.items[0].action, "move");
+        assert_eq!(plan.items[0].trash_path.as_deref(), Some(".trash/A/Note.md"));
+        assert!(!root.path().join("A/Note.md").exists());
+        let done = vault.undo_batch("undo-trash", None, false, None)?;
+        assert_eq!(done.items[0].action, "move");
+        assert_eq!(fs::read_to_string(root.path().join("A/Note.md"))?, text);
+        // No second copy waits in the trash, and no listing resurrects it.
+        assert!(!root.path().join(".trash/A/Note.md").exists());
+        assert!(vault.list_trash()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_delete_moves_to_the_trash_and_restore_is_byte_identical()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("Research"))?;
+        // BOM + CRLF: a rename, not a rewrite, must survive the round trip.
+        let bytes: &[u8] = b"\xef\xbb\xbf# Caf\xc3\xa9 sources\r\n\r\n[[Target]]\r\n";
+        fs::write(root.path().join("Research/Café sources.md"), bytes)?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let base = vault
+            .read_movable("Research/Café sources.md")?
+            .revision()
+            .to_string();
+        let preview = serde_json::to_value(vault.preview_batch(&delete_request(
+            "trash-preview",
+            "Research/Café sources.md",
+            &base,
+        ))?)?;
+        assert_eq!(
+            preview["items"][0]["trash_path"], ".trash/Research/Café sources.md",
+            "{preview}"
+        );
+        let applied = serde_json::to_value(vault.apply_batch(delete_request(
+            "trash-one",
+            "Research/Café sources.md",
+            &base,
+        ))?)?;
+        assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
+        assert_eq!(
+            applied["items"][0]["trash_path"], ".trash/Research/Café sources.md",
+            "{applied}"
+        );
+        assert!(!root.path().join("Research/Café sources.md").exists());
+        assert_eq!(fs::read(root.path().join(".trash/Research/Café sources.md"))?, bytes);
+        let listed = vault.list_trash()?;
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].original_path, "Research/Café sources.md");
+        assert_eq!(listed[0].original_folder, "Research");
+        assert!(listed[0].deleted_at_ms > 0);
+        let receipt = vault.restore_from_trash(".trash/Research/Café sources.md")?;
+        assert_eq!(receipt.path, "Research/Café sources.md");
+        assert!(!receipt.taken);
+        assert_eq!(fs::read(root.path().join("Research/Café sources.md"))?, bytes);
+        assert!(!root.path().join(".trash/Research/Café sources.md").exists());
+        assert!(!root
+            .path()
+            .join(".trash-meta/Research/Café sources.md.json")
+            .exists());
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_deletes_are_numbered_and_restore_onto_a_taken_path_is_numbered()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("A"))?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let mut trash_paths = Vec::new();
+        for (index, text) in ["one\n", "two\n"].iter().enumerate() {
+            fs::write(root.path().join("A/Note.md"), text)?;
+            let base = vault.read_movable("A/Note.md")?.revision().to_string();
+            let applied = serde_json::to_value(vault.apply_batch(delete_request(
+                &format!("trash-repeat-{index}"),
+                "A/Note.md",
+                &base,
+            ))?)?;
+            assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
+            trash_paths.push(applied["items"][0]["trash_path"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(
+            trash_paths,
+            vec![".trash/A/Note.md".to_owned(), ".trash/A/Note (2).md".to_owned()]
+        );
+        assert_eq!(fs::read_to_string(root.path().join(".trash/A/Note.md"))?, "one\n");
+        assert_eq!(fs::read_to_string(root.path().join(".trash/A/Note (2).md"))?, "two\n");
+        // A new note takes the original path: the restore is numbered,
+        // the occupant is untouched, and the receipt says so.
+        fs::write(root.path().join("A/Note.md"), "occupant\n")?;
+        let receipt = vault.restore_from_trash(".trash/A/Note.md")?;
+        assert_eq!(receipt.original_path, "A/Note.md");
+        assert_eq!(receipt.path, "A/Note (2).md");
+        assert!(receipt.taken);
+        assert_eq!(fs::read_to_string(root.path().join("A/Note (2).md"))?, "one\n");
+        assert_eq!(fs::read_to_string(root.path().join("A/Note.md"))?, "occupant\n");
+        Ok(())
+    }
+
+    #[test]
+    fn an_external_vault_trash_option_still_uses_the_vault_trash()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use pkm_core::trash::obsidian_trash_option;
+        assert_eq!(format!("{:?}", obsidian_trash_option("{\"trashOption\":\"local\"}")), "Local");
+        assert_eq!(format!("{:?}", obsidian_trash_option("{\"trashOption\":\"system\"}")), "System");
+        let root = tempfile::tempdir()?;
+        let state = tempfile::tempdir()?;
+        fs::create_dir_all(root.path().join(".obsidian"))?;
+        fs::write(
+            root.path().join(".obsidian/app.json"),
+            "{\"trashOption\":\"system\",\"attachmentFolderPath\":\"./\"}",
+        )?;
+        fs::write(root.path().join("Note.md"), "# Note\n")?;
+        let vault = Vault::open_with_batch_state(root.path(), state.path())?;
+        let base = vault.read_movable("Note.md")?.revision().to_string();
+        let applied = serde_json::to_value(
+            vault.apply_batch(delete_request("trash-system", "Note.md", &base))?,
+        )?;
+        assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
+        // "system" still lands in the vault's .trash, never the OS trash.
+        assert_eq!(applied["items"][0]["trash_path"], ".trash/Note.md", "{applied}");
+        assert_eq!(fs::read_to_string(root.path().join(".trash/Note.md"))?, "# Note\n");
         Ok(())
     }
 

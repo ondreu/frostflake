@@ -41,6 +41,7 @@ import { SheetView } from "./sheet";
 import { QuickSwitcher, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
 import { TaskDetails, TaskSettingsSection, TasksView, useTasks } from "./tasks-view";
+import { TrashView } from "./trash-view";
 import { openCount } from "./tasks-model";
 import type { SettingsSection } from "./settings";
 
@@ -107,6 +108,7 @@ const INBOX: Tab = { id: "inbox", label: t("workspace.inbox", "Inbox"), icon: "i
 const SETTINGS_TAB: Tab = { id: "settings", label: t("settings.title", "Settings"), icon: "gear" };
 const HEARTH: Tab = { id: "hearth", label: hearthLabel, icon: "home" };
 const DAILY: Tab = { id: "daily", label: t("workspace.daily", "Daily"), icon: "calendar" };
+const TRASH: Tab = { id: "trash", label: t("trash.title", "Trash"), icon: "trash" };
 const workspaceKey = (vaultKey: string) => `frostflake.workspace.${vaultKey}`;
 
 function fileTab(path: string, icon: IconName, baseView?: number): Tab {
@@ -173,6 +175,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const tasksOn = activeTab.id === TASKS.id;
   const inboxOn = activeTab.id === INBOX.id;
   const dailyOn = activeTab.id === DAILY.id;
+  const trashOn = activeTab.id === TRASH.id;
   const hearthOn = activeTab.id === HEARTH.id && hearthAvailable;
   const quickOn = activeTab.id.startsWith(QUICK.id);
   const searchOn = activeTab.id === SEARCH.id;
@@ -499,6 +502,54 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     } else setWorkspace(next);
   }
 
+  const [trashUndo, setTrashUndo] = useState<{ trashPath: string; path: string } | null>(null);
+
+  /** Moves the open note to the trash and offers Undo (the trash entry
+   * is the restore path on every host). Closes the note's tab. */
+  async function deleteOpenNote() {
+    if (!note || !host.deleteNote || busy) return;
+    const closing = note.path;
+    const revision = note.revision;
+    setBusy(true);
+    try {
+      const result = await host.deleteNote({ path: closing, expectedRevision: revision });
+      const trashPath = result.trashPath;
+      setTrashUndo(trashPath ? { trashPath, path: closing } : null);
+      setStatus(trashPath
+        ? t("trash.moved", "Moved to trash.")
+        : t("trash.deleted", "Deleted."));
+      if (result.brokenLinks.length > 0) {
+        setStatus(t("trash.movedBroken", "Moved to trash. {count} link(s) broke.", { count: result.brokenLinks.length }));
+      }
+      setFilesVersion((version) => version + 1);
+      setNote(undefined);
+      setAttachment(null);
+      void removeTab(`file:${closing}`);
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function undoTrashDelete() {
+    if (!trashUndo || !host.restoreFromTrash || busy) return;
+    setBusy(true);
+    try {
+      const restored = await host.restoreFromTrash(trashUndo.trashPath);
+      setTrashUndo(null);
+      setStatus(restored.taken
+        ? t("trash.restoredTaken", "Restored as {path} (the original name was taken).", { path: restored.path })
+        : t("trash.restored", "Restored {path}.", { path: restored.path }));
+      setFilesVersion((version) => version + 1);
+      await openPath(restored.path);
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openBeside(path: string, fromGraph = false) {
     if (mobile || (!nativeDesktop && !fromGraph) || !/\.md$/i.test(path) || isDrawingPath(path)) { await openPath(path); return; }
     const id = ++besideRequest.current;
@@ -651,6 +702,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ...(hearthAvailable ? [{ id: HEARTH.id, label: HEARTH.label, render: renderHearth }] : []),
     { id: "search", label: t("search.submit", "Search"), render: (showNote) => <MobileSearch host={host}
       open={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
+    ...(host.listTrash ? [{ id: TRASH.id, label: TRASH.label, render: (showNote: () => void) => (
+        <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
+          onRestored={(path) => { void openPath(path); showNote(); }}
+          onStatus={setStatus} />) }] : []),
     { id: "quick", label: QUICK.label, render: (showNote) => <QuickSwitcher host={host} recent={recent}
       refresh={filesVersion} onOpen={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
     ...(statusSlot ? [{
@@ -728,10 +783,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileHome={phoneHome ? ({ showNote }) => phoneHome === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote) : undefined}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
-      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily"
+      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
         : shownAttachment ? baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : null)}
+      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
       mobilePanels={phonePanels}
       titleBar={titleBar}
       initialSettings={initialSettings}
@@ -800,6 +855,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               <em className="count" title={dayLabel(today)}>{shortDayLabel(today)}</em>
             </button>
           )}
+          {host.listTrash && (
+            <button type="button" className="row trash-open" aria-current={trashOn}
+              onClick={() => selectView(TRASH)}>
+              <Icon name="trash" /><span>{t("trash.title", "Trash")}</span>
+            </button>
+          )}
         </div>
       </>}
       sidebar={(
@@ -835,6 +896,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
             onImported={(path) => { refreshFiles(); setStatus(t("files.imported", "Imported {path}.", { path })); }}
+            onDeleted={(path, trashPath) => {
+              setTrashUndo(trashPath ? { trashPath, path } : null);
+              setStatus(trashPath ? t("trash.moved", "Moved to trash.") : t("trash.deleted", "Deleted."));
+              refreshFiles();
+              if (note?.path === path) { setNote(undefined); setAttachment(null); void removeTab(`file:${path}`); }
+            }}
             tools={mobile && <button type="button" className="secondary phone-graph" onClick={() => selectView(GRAPH)}>
               <Icon name="graph" />{GRAPH.label}
             </button>}
@@ -860,7 +927,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       </button>}
       docHead={(
         <div className="document-actions">
-          {!base && <p className="status" role="status">{status}</p>}
+          {!base && <p className="status" role="status">{status}
+            {trashUndo && host.restoreFromTrash && (
+              <button type="button" className="secondary trash-undo" disabled={busy}
+                onClick={() => void undoTrashDelete()}>{t("common.undo", "Undo")}</button>
+            )}
+          </p>}
           {note && noteShown && (
             <>
               {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
@@ -893,6 +965,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     }}>{t("editor.source", "Source")}</button>
                   </div>
                   <LineWidthControl />
+                  {canWrite && host.deleteNote && <button type="button" className="secondary editor-delete"
+                    onClick={(event) => {
+                      const options = event.currentTarget.closest("details");
+                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                      void deleteOpenNote();
+                    }}><Icon name="trash" />{t("trash.delete", "Delete note")}</button>}
                   {host.listNoteVersions && host.readNoteVersion && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
@@ -1018,6 +1096,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId}
           openPath={(next, at) => void openPath(next, at)}
           onCreated={() => setFilesVersion((version) => version + 1)} />
+      )}
+      {trashOn && !graphOn && (
+        <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
+          onRestored={(path) => { void openPath(path); }}
+          onStatus={setStatus} />
       )}
       {workspace.tabs.some((tab) => tab.id === GRAPH.id) && <div hidden={!graphOn}>
         <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}
