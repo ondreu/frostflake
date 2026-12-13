@@ -363,7 +363,10 @@ fn a_canvas_and_a_base_move_byte_for_byte() {
     assert_eq!(snapshot(fixture.root.path()), expected);
     // A base moves like a note and is readable at its revision, so the
     // definition editor can patch it byte-exactly.
-    assert_eq!(vault.read_note("Archive/Parts view.base").unwrap().source(), BASE);
+    assert_eq!(
+        vault.read_note("Archive/Parts view.base").unwrap().source(),
+        BASE
+    );
 }
 
 #[test]
