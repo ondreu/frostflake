@@ -1281,7 +1281,11 @@ async function scenario(kind, url, workspace) {
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
   await waitForBytes(page, DAILY, encode(current));
   await page.locator('.preview [data-unit="list_item"]', { hasText: "Agent task" }).getByRole("checkbox").click();
-  current = current.replace("- [ ] Agent task", "- [x] Agent task");
+  const agentToday = await page.evaluate(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  current = current.replace("- [ ] Agent task [due:: 2026-12-07]", `- [x] Agent task [due:: 2026-12-07] [completion:: ${agentToday}]`);
   await waitForBytes(page, DAILY, encode(current));
   current += "External line.\r\n";
   await putExternal(otherTab, DAILY, encode(current));
