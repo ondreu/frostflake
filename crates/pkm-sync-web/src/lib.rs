@@ -372,7 +372,12 @@ struct VersionOut {
 #[serde(rename_all = "lowercase")]
 enum Outcome {
     Ok(Round),
-    Error { kind: &'static str, message: String },
+    Error {
+        kind: &'static str,
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notice: Option<pkm_sync::engine::RestoreNotice>,
+    },
 }
 
 fn error_outcome(error: SyncError, token: &str) -> Outcome {
@@ -383,9 +388,20 @@ fn error_outcome(error: SyncError, token: &str) -> Outcome {
         SyncError::Envelope(_) => ("envelope", error.to_string()),
         SyncError::Invalid(_) => ("invalid", error.to_string()),
         SyncError::Untrusted(_) => ("untrusted", error.to_string()),
+        SyncError::RestoreRequired(notice) => (
+            "restore_required",
+            format!(
+                "The sync server's history is older than this device has seen ({} -> {}). If you restored it from a backup, confirm to continue.",
+                notice.old_sequence, notice.new_sequence
+            ),
+        ),
     };
     Outcome::Error {
         kind,
+        notice: match &error {
+            SyncError::RestoreRequired(notice) => Some(notice.clone()),
+            _ => None,
+        },
         message: if token.is_empty() {
             message
         } else {
@@ -536,6 +552,48 @@ pub async fn sync_once(
         Err(error) => error_outcome(error, &device.token),
     };
     serde_json::to_string(&outcome).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// Records the user's explicit decision to continue after a restored
+/// server. Only sync state is written; the next round sends local versions.
+#[wasm_bindgen(js_name = confirmRestoreOnce)]
+pub async fn confirm_restore_once(
+    settings_json: String,
+    host: SyncHost,
+    notice_json: String,
+) -> Result<String, JsError> {
+    let device = settings(&settings_json)?;
+    let notice: pkm_sync::engine::RestoreNotice =
+        serde_json::from_str(&notice_json).map_err(|error| JsError::new(&error.to_string()))?;
+    let transport = ApiTransport::new(
+        Fetch::new(&host),
+        &device.server,
+        device.vault,
+        &device.token,
+    );
+    let store = HostState(&host);
+    let trust = web_trust(&transport, &device).await;
+    let result = match &trust {
+        Some(trust) if !trust.members().is_empty() => {
+            let guard = DeviceHistory::new(trust, device.signing.as_ref());
+            pkm_sync::engine::confirm_restore(device.vault, &transport, &store, &notice, &guard)
+                .await
+        }
+        _ => {
+            pkm_sync::engine::confirm_restore(
+                device.vault,
+                &transport,
+                &store,
+                &notice,
+                &pkm_sync::engine::NoGuard,
+            )
+            .await
+        }
+    };
+    match result {
+        Ok(decision) => Ok(serde_json::to_string(&decision)?),
+        Err(error) => Ok(serde_json::to_string(&error_outcome(error, &device.token))?),
+    }
 }
 
 /// Lists the pending-conflict records in the host's sync state (no copy
@@ -829,7 +887,7 @@ pub async fn estimate_vault(settings_json: String, host: SyncHost) -> Result<Str
         &device.token,
     );
     let fail = |error: SyncError| -> Result<String, JsError> {
-        let Outcome::Error { kind, message } = error_outcome(error, &device.token) else {
+        let Outcome::Error { kind, message, .. } = error_outcome(error, &device.token) else {
             unreachable!()
         };
         Ok(serde_json::json!({"error": {"kind": kind, "message": message}}).to_string())
@@ -1164,7 +1222,7 @@ pub async fn rotate_keys(
 }
 
 fn rotation_failure(error: SyncError, token: &str, transport: &ApiTransport<Fetch<'_>>) -> String {
-    let Outcome::Error { kind, message } = error_outcome(error, token) else {
+    let Outcome::Error { kind, message, .. } = error_outcome(error, token) else {
         unreachable!("error_outcome always returns an error")
     };
     // Only a rate-limited epoch publish carries a wait for the page to honor.
@@ -1978,29 +2036,56 @@ pub struct SetupKit {
 impl SetupKit {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Result<SetupKit, JsError> {
-        let mut random = [0u8; 8];
-        getrandom::fill(&mut random).map_err(|error| JsError::new(&error.to_string()))?;
-        let value = u64::from_be_bytes(random);
-        let first = (value % 24) as usize;
-        let second = ((value / 24) % 24) as usize;
-        let third = ((value / (24 * 24)) % 24) as usize;
-        let mut challenge = [first, second, third];
-        challenge.sort_unstable();
-        if challenge[0] == challenge[1] || challenge[1] == challenge[2] {
-            // A rare collision: derive three distinct positions from the
-            // same random value instead of silently returning duplicates.
-            challenge = [first, (first + 1 + second) % 24, (first + 2 + third) % 24];
-        }
         Ok(Self {
             kit: RecoveryKit::generate(),
-            challenge,
+            challenge: Self::random_challenge()?,
         })
+    }
+
+    /// A kit whose keys also need a passphrase. Empty means the ordinary kit.
+    #[wasm_bindgen(js_name = newWithPassphrase)]
+    pub fn new_with_passphrase(passphrase: &str) -> Result<SetupKit, JsError> {
+        let kit = if passphrase.is_empty() {
+            RecoveryKit::generate()
+        } else {
+            RecoveryKit::generate_with_passphrase(passphrase)
+        };
+        Ok(Self {
+            kit,
+            challenge: Self::random_challenge()?,
+        })
+    }
+
+    fn random_challenge() -> Result<[usize; 3], JsError> {
+        loop {
+            let mut random = [0u8; 8];
+            getrandom::fill(&mut random).map_err(|error| JsError::new(&error.to_string()))?;
+            let value = u64::from_be_bytes(random);
+            let first = (value % 24) as usize;
+            let second = ((value / 24) % 24) as usize;
+            let third = ((value / (24 * 24)) % 24) as usize;
+            if first == second || first == third || second == third {
+                continue;
+            }
+            let mut challenge = [first, second, third];
+            challenge.sort_unstable();
+            return Ok(challenge);
+        }
     }
 
     #[wasm_bindgen(js_name = fromWords)]
     pub fn from_words(words: &str) -> Result<SetupKit, JsError> {
         let kit =
             RecoveryKit::from_words(words).map_err(|_| JsError::new("invalid recovery words"))?;
+        let challenge = [0, 7, 23];
+        Ok(Self { kit, challenge })
+    }
+
+    /// Restores a passphrase-protected kit. A missing passphrase is refused.
+    #[wasm_bindgen(js_name = fromWordsWithPassphrase)]
+    pub fn from_words_with_passphrase(words: &str, passphrase: &str) -> Result<SetupKit, JsError> {
+        let kit = RecoveryKit::from_words_with_passphrase(words, passphrase)
+            .map_err(|_| JsError::new("invalid recovery words or passphrase"))?;
         let challenge = [0, 7, 23];
         Ok(Self { kit, challenge })
     }

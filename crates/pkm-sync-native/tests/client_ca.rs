@@ -71,7 +71,10 @@ impl TlsHarness {
         let server_cert = server_params.signed_by(&server_key, &ca).unwrap();
         let ca_pem = ca.pem().into_bytes();
 
-        let config = ServerConfig::builder()
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(
                 vec![CertificateDer::from(server_cert.der().to_vec())],
