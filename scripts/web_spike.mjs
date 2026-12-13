@@ -485,7 +485,6 @@ async function pendingStructureLoss(page) {
       else await page.keyboard.type(part);
       await page.waitForTimeout(120);
     }
-    console.log("PENDING", c.name, JSON.stringify(await page.locator(".preview .ProseMirror").innerText()));
     await page.keyboard.press("Escape");
     await waitForBytes(page, PENDING_LOSS, encode(c.expected));
     const shown = await page.locator(".preview").textContent();
@@ -2002,13 +2001,11 @@ async function scenario(kind, url, workspace) {
   slice = slice.replace("First \r\n\r\nNew para here.", "First New para here.");
   await waitForBytes(page, SLICE, encode(slice));
   // A table row is a structural edit of the whole table unit, from its row handle.
-  page.on("console", (message) => { if (message.text().startsWith("PLAN")) console.log("BROWSER", message.text()); });
   const tableRows = page.locator(".preview .u-table tbody tr");
   await tableRows.last().hover();
   await tableRows.last().locator(".table-row-handle .table-handle-trigger").click();
   await page.locator(".table-handle-menu[role=menu]").getByRole("menuitem", { name: "Insert row below", exact: true }).click();
   await page.waitForTimeout(300);
-  console.log("TABLE STATUS:", await page.locator(".status").first().textContent().catch(() => "(none)"));
   slice = slice.replace("| Valve | 5 |\r\n", "| Valve | 5 |\r\n| | |\r\n");
   await waitForBytes(page, SLICE, encode(slice));
   assert.equal(await page.locator(".preview textarea").count(), 0, "no Markdown text field");
