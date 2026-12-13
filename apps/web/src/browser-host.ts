@@ -269,6 +269,8 @@ export function browserHost(
   } | null,
   /** The vault id the draft side store is keyed by; null (server mode) keeps no drafts. */
   draftVaultId: string | null = null,
+  /** An external folder opened read-only until the user confirms editing. */
+  readOnly = false,
 ): NoteHost {
   /**
    * The persistent draft side store (WEX-01/WEX-02), opened lazily beside
@@ -415,7 +417,7 @@ export function browserHost(
   };
   return {
     async capabilities() {
-      return { write: true, batch: false, recover: false, search: true };
+      return { write: !readOnly, batch: false, recover: false, search: true };
     },
     async readNote(path) {
       try {

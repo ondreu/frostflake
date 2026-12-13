@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor";
-import { errorMessage, type Conventions } from "../../../packages/ui/src/host";
+import { errorMessage } from "../../../packages/ui/src/host";
 import { t } from "../../../packages/ui/src/i18n";
 import { SettingsProvider } from "../../../packages/ui/src/settings";
 import { Welcome } from "../../../packages/ui/src/welcome";
+import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel";
+import { DefaultFolderSection } from "../../../packages/ui/src/vault-location";
 import { RecoveryPanel } from "./recovery-panel";
 import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
@@ -26,8 +28,6 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
   const [confirming, setConfirming] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [conventions, setConventions] = useState<Conventions>();
-  const [detectionError, setDetectionError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const external = vault.kind === "external";
   const settingLabel = vault.writable ? t("vault.disableEditing", "Disable editing") : t("vault.allowEditing", "Allow editing");
@@ -36,14 +36,6 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
     if (!confirming) return;
     dialog.current?.showModal();
   }, [confirming]);
-  useEffect(() => {
-    if (!external) return;
-    let live = true;
-    tauriHost.detectConventions().then((found) => { if (live) setConventions(found); },
-      (problem) => { if (live) setDetectionError(errorMessage(problem)); });
-    return () => { live = false; };
-  }, [external, vault.id]);
-
   async function changePermission() {
     setError("");
     setSaving(true);
@@ -68,20 +60,8 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
           (problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
       </div>
       {!confirming && error && <p role="alert">{error}</p>}
-      {external && <section className="vault-conventions" aria-label={t("vault.detectedConventions", "Detected in this vault")}>
-        <h3>{t("vault.detectedConventions", "Detected in this vault")}</h3>
-        {detectionError ? <p role="alert">{detectionError}</p> : conventions ? <>
-          <dl>
-            <dt>{t("vault.detectedDaily", "Daily notes")}</dt>
-            <dd>{conventions.daily ? `${conventions.daily.folder || vault.name} · ${conventions.daily.date_format}` : t("vault.noDaily", "None detected")}</dd>
-            <dt>{t("vault.detectedTasks", "Tasks")}</dt>
-            <dd>{t("vault.detectedCheckboxes", "{count} checkboxes", { count: conventions.tasks.checkboxes })}</dd>
-            <dt>{t("vault.detectedObjects", "Object types")}</dt>
-            <dd>{conventions.object_candidates.map((candidate) => candidate.name).join(", ") || t("vault.noObjects", "None detected")}</dd>
-          </dl>
-          <p className="planned-feature">{t("vault.conventionsPlanned", "Apply detected conventions · Planned")}</p>
-        </> : <p role="status">{t("vault.detecting", "Reading vault conventions…")}</p>}
-      </section>}
+      {external && <ConventionsPanel host={tauriHost} canWrite={vault.writable} />}
+      <DefaultFolderSection host={tauriVaults} />
       {confirming && <dialog ref={dialog} className="vault-permission" aria-label={settingLabel}
         onCancel={(event) => { if (saving) event.preventDefault(); }} onClose={() => setConfirming(false)}>
         <h3>{settingLabel}</h3>

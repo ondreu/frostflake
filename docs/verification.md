@@ -2148,3 +2148,8 @@ a reload / window restart.
   and the task report; no commit follows that run.
 - All heavy execution was on GitHub runners; no builds or desktop jobs ran on
   the NAS, and no local Bazzite launch was needed.
+- Vault connection slice: unit tests for the convention model and directory
+  picker (RED with stubbed production modules, GREEN after restore), Rust unit
+  tests for the default folder, plus the desktop and web welcome scenarios.
+  Full gates and screenshots are recorded in the task report for the exact
+  pushed SHA.

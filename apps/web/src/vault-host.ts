@@ -6,6 +6,9 @@ import type { KnownVault, PresetChoice, ProfileChoice, VaultHost } from "../../.
 import type { Core } from "./core.ts";
 import { deleteStore, opfsUnavailableReason, openStore } from "./storage.ts";
 import { VaultList, type BrowserVault } from "./vaults.ts";
+import {
+  directoryById, directoryPickerSupported, directoryUnavailableMessage, pickDirectory,
+} from "./directory-fs.ts";
 
 /** The page that opens `vault`. */
 export function vaultUrl(vault: BrowserVault): string {
@@ -51,6 +54,10 @@ export function webVaultHost(
       go(`${vaultUrl(vault)}${options?.intent === "join" ? "&setup=join" : ""}`);
     },
     async openFolder(location) {
+      if (directoryById(location)) {
+        go(`?dir=${encodeURIComponent(location)}`);
+        return;
+      }
       const vault = byLocation(location);
       list.touch(vault.id);
       go(vaultUrl(vault));
@@ -61,6 +68,11 @@ export function webVaultHost(
       list.forget(vault.id);
     },
     forgetDeletes: true,
+    ...(directoryPickerSupported() ? {
+      openExternalFolder: async () => (await pickDirectory())?.id ?? null,
+    } : {
+      folderUnavailableReason: directoryUnavailableMessage,
+    }),
     join: (_parent, name) => name,
   };
 }

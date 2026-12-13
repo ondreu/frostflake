@@ -933,4 +933,5 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
   - `weekly_review` + `complete_task`
 - The Tauri/WASM host wiring for the digest planners is deferred (`docs/mcp-http.md`).
 - Nightly 50d8583 is published with the TYP-01 typing fix.
-- UI connect tasks running: tags/search, tasks, mermaid, sheets/bases. Queued: vault features, local network sync UI.
+- UI connect tasks running: tags/search, tasks, mermaid, sheets/bases. Queued: local network sync UI.
+- Vault features connected on `iris/ui-connect-vault`: apply detected conventions (preview, config-only write, new notes follow the vault), default folder for new vaults (Documents by default, Welcome and Settings), and Chromium open-folder through File System Access (read-only until confirmed, clear message elsewhere). Unit + desktop/web scenarios added; CI gate pending on the pushed SHA.

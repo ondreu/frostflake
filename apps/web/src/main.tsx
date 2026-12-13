@@ -19,6 +19,11 @@ import { browserHost } from "./browser-host.ts";
 import { loadCore } from "./core.ts";
 import { openStore, type NoteStore } from "./storage.ts";
 import { webVaultHost } from "./vault-host.ts";
+import {
+  directoryById, directoryStore, readOnlyStore, restoreDirectory, type PickedDirectory,
+} from "./directory-fs.ts";
+import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel.tsx";
+import { DefaultFolderSection } from "../../../packages/ui/src/vault-location.tsx";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, rotationTiming, type SyncSettings, type SyncStatus } from "./sync.ts";
 import { loadSyncConfig, loadSyncPublicConfig, saveSyncConfig } from "./server-config.ts";
@@ -125,11 +130,26 @@ function WebSyncPill({ host, note, open, conflicts }: {
 
 /** Settings → Sync: a form, then the state in words. */
 /** Settings → Vault: which vault is open, where it is kept, and the way back to the list. */
-function VaultSettings({ vault, detail }: { vault: BrowserVault | null; detail: string }) {
+function VaultSettings({ vault, detail, host, directory, canWrite }: {
+  vault: BrowserVault | null; detail: string; host: NoteHost;
+  directory: PickedDirectory | null; canWrite: boolean;
+}) {
   return (
     <section className="vault-settings-view" aria-label="Vault">
-      <h3>{vault?.name ?? "Browser vault"}</h3>
+      <h3>{directory?.name ?? vault?.name ?? "Browser vault"}</h3>
       <p className="instruction">{detail}</p>
+      {directory && (
+        <>
+          <p className="instruction">{canWrite ? "Frostflake can edit files in this folder."
+            : "This folder comes from another app, so it opens read-only. Files stay where they are."}</p>
+          {!canWrite && <button type="button" className="secondary"
+            onClick={() => location.assign(`?dir=${encodeURIComponent(directory.id)}&write=1`)}>
+            Allow editing this folder…
+          </button>}
+        </>
+      )}
+      {directory && <ConventionsPanel host={host} canWrite={canWrite} />}
+      <DefaultFolderSection host={vault ? webVaultHost(new VaultList(localStorage), () => ({ presets: [], max: 0 })) : vaultHostStub} />
       {vault && (
         <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
           Switch vault…
@@ -138,6 +158,9 @@ function VaultSettings({ vault, detail }: { vault: BrowserVault | null; detail: 
     </section>
   );
 }
+
+/** The browser has no folder preference: say so instead of pretending. */
+const vaultHostStub = { defaultFolder: async () => null };
 
 function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles, statePrefix, syncStart, joining }: {
   host: NoteHost; conflicts: ConflictStore; open: (path: string) => void; busy: boolean; canWrite: boolean;
@@ -283,6 +306,15 @@ async function start() {
   const core = await loadCore();
   const params = new URLSearchParams(location.search);
   const vaults = new VaultList(localStorage);
+  const dirId = params.get("dir");
+  const directory = dirId ? await restoreDirectory(dirId) : null;
+  const canWriteDirectory = params.get("write") === "1";
+  if (dirId && !directory) {
+    root.render(<main><h1>Frostflake</h1>
+      <p role="alert">That folder is no longer open in this tab. Choose the folder again to see its notes.</p>
+    </main>);
+    return;
+  }
   const joining = params.get("setup") === "join";
   if (joining) {
     params.delete("setup");
@@ -299,9 +331,11 @@ async function start() {
     );
     return;
   }
-  const { store, fallbackReason } = vault
-    ? await openStore(core, vault.store, vault.location)
-    : await openStore(core, legacy);
+  const openedDirectory = directory ? await directoryStore(directory, core) : null;
+  const { store, fallbackReason } = directory
+    ? { store: canWriteDirectory ? openedDirectory! : readOnlyStore(openedDirectory!), fallbackReason: null }
+    : vault ? await openStore(core, vault.store, vault.location)
+      : await openStore(core, legacy);
   if (vault) document.title = `${vault.name} – Frostflake`;
   const persisted = (await navigator.storage?.persisted?.()) ?? false;
   const name = store.kind === "opfs" ? "OPFS" : "IndexedDB";
@@ -313,7 +347,7 @@ async function start() {
   const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
     { core, store, fallbackReason, persisted };
   const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite(), {}, () => syncStore.sync(),
-    vault?.id ?? store.name);
+    directory?.id ?? vault?.id ?? store.name, !!directory && !canWriteDirectory);
   const conflicts = conflictStore(() => host.listConflicts());
   void conflicts.refresh();
   Object.defineProperty(spike, "sync", { get: () => syncStore.sync() ?? undefined, enumerable: true });
@@ -333,13 +367,15 @@ async function start() {
   void syncStart.start();
   root.render(
     <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? `spike-${store.kind}`}
-      vaultLocation={vault?.location} vaultSwitcher={vault ? webVaultHost(vaults, () => core.presets()) : undefined}
+      vaultLocation={directory ? directory.name : vault?.location}
+      vaultSwitcher={vault ? webVaultHost(vaults, () => core.presets()) : undefined}
       sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
       status={(context) => (
         <WebSyncPill host={host} note={context.note} open={context.openPath} conflicts={conflicts} />
       )}
       settings={(context) => [
-        { id: "vault", name: "Vault", icon: "folder" as const, render: () => <VaultSettings vault={vault} detail={storageDetail} /> },
+        { id: "vault", name: "Vault", icon: "folder" as const, render: () => <VaultSettings vault={vault} detail={storageDetail}
+          host={host} directory={directory} canWrite={!directory || canWriteDirectory} /> },
         {
           id: "sync", name: "Sync", icon: "sync",
           render: () => <SyncSettingsView host={host} conflicts={conflicts}
