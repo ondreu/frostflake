@@ -1959,7 +1959,11 @@ async function scenario(kind, url, workspace) {
   slice = slice.replace("First para here.", "First para here. Typed.");
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-unit="list_item"]', { hasText: "Task one" }).getByRole("checkbox").click();
-  slice = slice.replace("- [ ] Task one", "- [x] Task one");
+  const sliceToday = await page.evaluate(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  slice = slice.replace("- [ ] Task one", `- [x] Task one [completion:: ${sliceToday}]`);
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-cell="1:1"]').click();
   await page.getByLabel("Row 1, column 2").fill("5");
