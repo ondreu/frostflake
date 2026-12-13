@@ -1293,7 +1293,7 @@ struct ConfirmSyncRestore {
 /// An existing recovery kit restored from its 24 words and optional
 /// passphrase. The passphrase is read from a private file, never from a
 /// tool argument, so it cannot reach a log or a status message.
-#[derive(serde::Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 struct RestoreKit {
     words: String,
     #[serde(default)]

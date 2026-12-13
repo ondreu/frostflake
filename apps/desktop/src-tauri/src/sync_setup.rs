@@ -395,7 +395,8 @@ pub struct KitRestoreInput {
 
 /// The one error shown for any refused kit, so a wrong passphrase cannot be
 /// told apart from wrong words.
-const KIT_MISMATCH: &str = "The words or passphrase do not match the recovery kit. Check both and try again.";
+const KIT_MISMATCH: &str =
+    "The words or passphrase do not match the recovery kit. Check both and try again.";
 
 /// Claims a server as its first device, derives the server content key from
 /// the recovery kit, and starts syncing. With `restore`, an existing kit is
