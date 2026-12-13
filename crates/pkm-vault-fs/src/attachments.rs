@@ -381,7 +381,7 @@ impl Vault {
     pub fn attachment_info(&self, path: &str) -> Result<AttachmentInfo, VaultError> {
         let mut file = self.open_attachment(path)?;
         let mut head = Vec::with_capacity(SNIFF_LEN);
-        file.take(SNIFF_LEN as u64).read_to_end(&mut head)?;
+        (&file).take(SNIFF_LEN as u64).read_to_end(&mut head)?;
         let kind = classify(path, &head);
         // The revision covers every byte, hashed as it streams so a large
         // file is never held whole just to be described; the size counts
