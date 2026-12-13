@@ -1854,7 +1854,6 @@ a draft is unsaved.
 
 Code tree verified by CI: see the branch's final SHA in the report; this
 row is docs-only on top of it.
-=======
 ## Bughunt A2/A3 (December 12, 2026, branch `iris/bughunt-a2-a3`)
 
 A2: a wikilink keeps the form it was written in — a path-styled link
@@ -1936,6 +1935,24 @@ under filters.
 | --- | --- |
 | Parity tests | `t3_desktop_core_and_wasm_recalculate_identically_on_the_golden_fixture`, `t3_sum_cells_recalculate_identically_across_hosts` (`crates/pkm-web/tests/table_recalc_parity.rs`); `t4_filters_give_the_same_path_set_on_vault_web_and_index`, `t4_cursor_stays_stable_under_filters_and_expires_on_criteria_change` (`crates/pkm-web/tests/search_parity.rs`). Desktop command and MCP call the same core planners the WASM boundary wraps. |
 
+## Server-path sync stress (branch `iris/sync-server-stress`, 2026-12-12)
+
+Seeded randomized process-level stress of the server path
+(`scripts/stress/server_churn.py`, 3 devices, edits/renames/
+rename-vs-rename/rename-vs-edit/deletes/binary 1–8 MiB/offline
+periods/server restarts/kill -9 mid-pull, 240 s churn + 120 s settle
+per seed) on `origin/main` + `iris/sync-step3`. Details and defects
+SSS-02/04/08/09/10/11 (fixed) in `docs/bugs/2026-12-12-sync-server-stress.md`;
+minimal deterministic tests in `crates/pkm-sync-server/tests/stress_minimal.rs`
+(SSS-01..11, red first).
+
+| Check | Latest result |
+| --- | --- |
+| Unfixed seeds | 2026-12-12: seeds 1/2/3 × 240 s all diverged (exit 1; devices wedged on `vault: note_exists`, trees split 13/16/31, 31/23/19, 24/22/22). |
+| Final seeds | 2026-12-12, final branch SHA after the keychain and Android gate merges: seeds 1/2/3/42/7 × 240 s churn + 120 s settle all `ok=True`, no divergent paths, no conflict copies, all one-shot probes converged (settle times 8.2s, 16.5s, 4.1s, 8.3s, 40.1s). |
+| Minimal tests | `cargo test -p pkm-sync-server --test stress_minimal`: 11 passed (SSS-02/04/08/09/10/11 red before their fixes). |
+| Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait` (incl. the 27 existing engine tests). |
+| GitHub CI | `check.yml` on the exact final `iris/sync-server-stress` SHA: all six jobs (check, web, desktop, docker, windows, supply-chain) green; run id and per-job conclusions in the task report. |
 ## Security hunt: MCP + sync server (`iris/mcp-security-hunt`, 2026-12-12)
 
 Findings and live-probe evidence: `docs/bugs/2026-12-12-security-hunt.md`
@@ -1949,6 +1966,7 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | Green after the fixes | 2026-12-12: `cargo test -p pkm-vault-fs -p pkm-mcp -p pkm-sync-server` exit 0 (429 tests) on the Bazzite desktop through `scripts/run_heavy.sh --wait`, including the three new tests. |
 | Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
 | GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
+
 
 ## Glacier V9 shell (December 11, 2026)
 
