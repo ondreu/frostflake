@@ -13,7 +13,9 @@ cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native
 npm --prefix apps/web run build
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_web.wasm
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_mermaid.wasm
+node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_hearth.wasm
 node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
+node scripts/web_hearth_abi.mjs apps/web/public/pkm_hearth.wasm
 node scripts/web_core_abi.mjs apps/web/public/pkm_web.wasm
 node --experimental-strip-types scripts/preview_parity.mjs apps/web/public/pkm_web.wasm
 node scripts/web_spike.mjs target/debug/pkm-mcp "$@"

@@ -245,7 +245,7 @@ export function HearthLibrary({ open, onClose, vaultKey, templates, onAdd, onCre
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           event.preventDefault();
-          const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+          const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]"));
           const index = tabs.indexOf(event.target as HTMLButtonElement);
           const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
           next?.focus(); next?.click();

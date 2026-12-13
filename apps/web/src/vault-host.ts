@@ -49,7 +49,7 @@ export function webVaultHost(
         const now = new Date();
         const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
         const encoder = new TextEncoder();
-        for (const file of core.seedPlan(today)) {
+        for (const file of await core.seedPlan(today)) {
           await store.writeIf(file.path, encoder.encode(file.source), null);
         }
       }
@@ -63,7 +63,7 @@ export function webVaultHost(
         if (!source || !target || source.id === target.id) throw new Error("Choose another writable Frostflake vault.");
         if (!/^[\p{L}\p{N}][\p{L}\p{N} _-]{0,80}\.artifact\.html$/u.test(fileName)) throw new Error("Invalid artifact file name.");
         const sourceStore = (await openStore(core, source.store, source.location)).store;
-        const bytes = await sourceStore.readBytes(core.hearthCardPath(cardId));
+        const bytes = await sourceStore.readBytes(await core.hearthCardPath(cardId));
         if (!bytes || bytes.length > 2 * 1024 * 1024) throw new Error("The source artifact is unavailable or too large.");
         const html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
         core.artifactSnapshot(html, { kind: "file" });

@@ -463,7 +463,7 @@ export function browserHost(
       try { source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
       catch { throw failed("invalid_hearth_layout", "The saved Hearth layout is not valid UTF-8."); }
       try {
-        return { layout: core.validateHearthLayout(source), revision: core.revision(bytes) };
+        return { layout: await core.validateHearthLayout(source), revision: core.revision(bytes) };
       } catch (error) {
         const shaped = error as { code?: string; message?: string };
         throw failed(shaped.code ?? "invalid_hearth_layout", shaped.message ?? "The saved Hearth layout is invalid.");
@@ -472,12 +472,12 @@ export function browserHost(
     async hearthWrite(layout: HearthLayout, expectedRevision: string | null): Promise<HearthSnapshot> {
       if (readOnly) throw failed("read_only", "This vault is read-only.");
       let validated: HearthLayout;
-      try { validated = core.validateHearthLayout(JSON.stringify(layout)); }
+      try { validated = await core.validateHearthLayout(JSON.stringify(layout)); }
       catch (error) {
         const shaped = error as { code?: string; message?: string };
         throw failed(shaped.code ?? "invalid_hearth_layout", shaped.message ?? "The Hearth layout is invalid.");
       }
-      const bytes = new TextEncoder().encode(core.serializeHearthLayout(validated));
+      const bytes = new TextEncoder().encode(await core.serializeHearthLayout(validated));
       if (bytes.byteLength > MAX_HEARTH_LAYOUT_BYTES) throw failed("too_large", "The Hearth layout is too large.");
       const current = await store.readBytes(HEARTH_LAYOUT_PATH);
       const currentRevision = current === null ? null : core.revision(current);
@@ -493,7 +493,7 @@ export function browserHost(
       return { layout: validated, revision: core.revision(bytes) };
     },
     async hearthCardRead(id) {
-      const path = core.hearthCardPath(id);
+      const path = await core.hearthCardPath(id);
       const stored = await store.read(path);
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
       core.artifactSnapshot(source, { kind: "file" });
@@ -501,7 +501,7 @@ export function browserHost(
     },
     async hearthCardWrite(id, source, expectedRevision) {
       if (readOnly) throw failed("read_only", "This vault is read-only.");
-      const path = core.hearthCardPath(id);
+      const path = await core.hearthCardPath(id);
       core.artifactSnapshot(source, { kind: "file" });
       const bytes = new TextEncoder().encode(source);
       try { await store.writeIf(path, bytes, expectedRevision); }
@@ -513,14 +513,14 @@ export function browserHost(
       return snapshot(`hearth:${id}`, bytes, core.revision(bytes));
     },
     async hearthArtifactRead(id) {
-      const path = core.hearthCardPath(id);
+      const path = await core.hearthCardPath(id);
       const stored = await store.read(path);
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
       return { ...core.artifactSnapshot(source, { kind: "file" }), fileRevision: stored.revision };
     },
     async hearthArtifactWrite(id, fileRevision, edit) {
       if (readOnly) throw failed("read_only", "This vault is read-only.");
-      const path = core.hearthCardPath(id);
+      const path = await core.hearthCardPath(id);
       const stored = await store.read(path);
       if (stored.revision !== fileRevision) throw { kind: "conflict", current_revision: stored.revision };
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);

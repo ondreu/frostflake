@@ -3038,11 +3038,14 @@ pub unsafe extern "C" fn pkm_detect_conventions(ptr: *const u8, len: usize) -> i
     code
 }
 
-/// The files a new vault starts with, as JSON `[{"path", "bytes"}]` with
-/// the bytes as UTF-8 text: the same plan `Vault::seed` writes on native
-/// hosts, for the injected `today` (`YYYY-MM-DD`). The web host writes each
-/// file through its store and nothing else; a non-empty store is refused by
-/// the host before it writes (the native check lives in `Vault::seed`).
+/// The object-seed files a new vault starts with, as JSON
+/// `[{"path", "bytes"}]` with the bytes as UTF-8 text, for the injected
+/// `today` (`YYYY-MM-DD`): the `pkm_objects::seed::seed_plan` part of the
+/// plan `Vault::seed` writes on native hosts. The Hearth starter files
+/// are planned by the lazily loaded Hearth module (`pkm-hearth-web`) and
+/// appended by the web host. The web host writes each file through its
+/// store and nothing else; a non-empty store is refused by the host
+/// before it writes (the native check lives in `Vault::seed`).
 pub fn seed_plan(request: &[u8]) -> (i32, String) {
     let request: serde_json::Value = match serde_json::from_slice(request) {
         Ok(request) => request,
@@ -3060,7 +3063,7 @@ pub fn seed_plan(request: &[u8]) -> (i32, String) {
             r#"{"code":"invalid_request","message":"today (YYYY-MM-DD) is required"}"#.to_owned(),
         );
     };
-    let mut files: Vec<serde_json::Value> = pkm_objects::seed::seed_plan(today)
+    let files: Vec<serde_json::Value> = pkm_objects::seed::seed_plan(today)
         .iter()
         .map(|file| {
             serde_json::json!({
@@ -3069,21 +3072,6 @@ pub fn seed_plan(request: &[u8]) -> (i32, String) {
             })
         })
         .collect();
-    for (id, source) in pkm_core::hearth::default_card_sources() {
-        let Some(path) = pkm_core::hearth::card_path(id) else {
-            return (
-                status::INVALID_REQUEST,
-                serde_json::json!({"code":"invalid_hearth"}).to_string(),
-            );
-        };
-        files.push(serde_json::json!({ "path": path, "source": source }));
-    }
-    let layout = pkm_core::hearth::serialize_layout(&pkm_core::hearth::default_layout())
-        .expect("default Hearth layout serializes");
-    files.push(serde_json::json!({
-        "path": pkm_core::hearth::LAYOUT_PATH,
-        "source": layout,
-    }));
     (status::OK, serde_json::json!({"files": files}).to_string())
 }
 
@@ -3097,99 +3085,6 @@ pub unsafe extern "C" fn pkm_seed_plan(ptr: *const u8, len: usize) -> i32 {
     let (code, json) = seed_plan(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
-}
-
-/// Validates a Hearth layout JSON document and returns its typed canonical
-/// form, retaining every unknown field recognized by the shared core.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_hearth_layout_validate(ptr: *const u8, len: usize) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let bytes = unsafe { input(ptr, len) };
-    let result = std::str::from_utf8(bytes)
-        .map_err(|_| "invalid_utf8".to_owned())
-        .and_then(|source| {
-            pkm_core::hearth::validate_layout(source).map_err(|error| error.to_string())
-        })
-        .and_then(|layout| serde_json::to_string(&layout).map_err(|error| error.to_string()));
-    match result {
-        Ok(json) => {
-            set_result(json.into_bytes());
-            status::OK
-        }
-        Err(message) => {
-            set_result(
-                serde_json::json!({"code":"invalid_hearth_layout","message":message})
-                    .to_string()
-                    .into_bytes(),
-            );
-            status::INVALID_REQUEST
-        }
-    }
-}
-
-/// Validates and serializes a Hearth layout using the shared stable JSON
-/// formatting (two-space indentation and one final newline).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_hearth_layout_serialize(ptr: *const u8, len: usize) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let bytes = unsafe { input(ptr, len) };
-    let result = std::str::from_utf8(bytes)
-        .map_err(|_| "invalid_utf8".to_owned())
-        .and_then(|source| {
-            pkm_core::hearth::validate_layout(source).map_err(|error| error.to_string())
-        })
-        .and_then(|layout| {
-            pkm_core::hearth::serialize_layout(&layout).map_err(|error| error.to_string())
-        });
-    match result {
-        Ok(source) => {
-            set_result(source.into_bytes());
-            status::OK
-        }
-        Err(message) => {
-            set_result(
-                serde_json::json!({"code":"invalid_hearth_layout","message":message})
-                    .to_string()
-                    .into_bytes(),
-            );
-            status::INVALID_REQUEST
-        }
-    }
-}
-
-/// Resolves one safe card ID to its dedicated hidden storage path.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_hearth_card_path(ptr: *const u8, len: usize) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let bytes = unsafe { input(ptr, len) };
-    let result = std::str::from_utf8(bytes)
-        .ok()
-        .and_then(pkm_core::hearth::card_path);
-    match result {
-        Some(path) => {
-            set_result(path.into_bytes());
-            status::OK
-        }
-        None => {
-            set_result(
-                serde_json::json!({"code":"unsafe_card_id"})
-                    .to_string()
-                    .into_bytes(),
-            );
-            status::INVALID_REQUEST
-        }
-    }
-}
-
-/// The default Hearth layout for newly seeded vaults.
-#[unsafe(no_mangle)]
-pub extern "C" fn pkm_hearth_default_layout() -> i32 {
-    set_result(
-        serde_json::to_string(&pkm_core::hearth::default_layout())
-            .unwrap_or_default()
-            .into_bytes(),
-    );
-    status::OK
 }
 
 /// [`create_object`] over the WebAssembly ABI.
@@ -3334,14 +3229,16 @@ mod object_tests {
     }
 
     #[test]
-    fn seed_plan_export_returns_the_native_plan_byte_for_byte() {
+    fn seed_plan_export_returns_the_object_seed_part_of_the_native_plan() {
         let request = br#"{"today": "2026-12-11"}"#;
         let (code, output) = seed_plan(request);
         assert_eq!(code, status::OK, "{output}");
         let value = json(&(code, output));
         let files = value["files"].as_array().unwrap();
+        // The native plan appends the Hearth starter files after the
+        // object seed; those come from the lazily loaded Hearth module.
         let native = pkm_vault_fs::seed_plan("2026-12-11");
-        assert_eq!(files.len(), native.len());
+        assert_eq!(files.len() + 5, native.len());
         for (planned, expected) in files.iter().zip(&native) {
             assert_eq!(planned["path"], expected.path);
             assert_eq!(
@@ -3349,6 +3246,14 @@ mod object_tests {
                 expected.bytes.as_slice(),
                 "{}",
                 expected.path
+            );
+        }
+        for tail in &native[files.len()..] {
+            assert!(
+                tail.path == pkm_core::hearth::LAYOUT_PATH
+                    || pkm_core::hearth::is_card_path(&tail.path),
+                "the native tail is Hearth-only: {}",
+                tail.path
             );
         }
         let (code, _) = seed_plan(br#"{}"#);
