@@ -221,7 +221,10 @@ impl Vault {
             && let Ok(Some(bytes)) = self.read_vault_file(&meta_path, 64 * 1024)
             && let Ok(meta) = serde_json::from_slice::<TrashMeta>(&bytes)
             && !meta.original_path.is_empty()
-            && !meta.original_path.split('/').any(|part| part.starts_with('.'))
+            && !meta
+                .original_path
+                .split('/')
+                .any(|part| part.starts_with('.'))
         {
             return Some(meta.original_path);
         }
