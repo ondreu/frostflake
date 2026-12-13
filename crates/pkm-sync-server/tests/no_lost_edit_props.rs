@@ -556,21 +556,35 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
     let pending: Vec<_> = all.iter().map(|device| device.pending()).collect();
     // In the server path a conflict record lives in the device's own sync
     // state (see `SyncState::conflicts`), not in the server history. Two
-    // devices can therefore legitimately hold different record sets: only
-    // the device whose local edit lost the compare-and-swap pends it. The
-    // invariant that IS checkable here is that devices WITH records agree
-    // on those records, and that every named revision's bytes are retained
-    // (checked below). Replicating the record set would be a protocol
-    // change, not a local fix.
-    let with_records: Vec<_> = pending
-        .iter()
-        .filter(|records| !records.is_empty())
-        .collect();
-    for records in with_records.iter().skip(1) {
-        assert_eq!(
-            *records, with_records[0],
-            "two devices disagree on the content of a pending conflict record"
-        );
+    // devices can therefore legitimately hold different record sets — and
+    // even different other-sides for the same shown side: each device pends
+    // its own losing edit against the winner. Requiring identical records
+    // across devices would report a phantom disagreement whenever two
+    // devices lost the same race with different edits. The checkable
+    // invariant is retention: every revision any record names must still
+    // have its bytes in that device's base store (checked below), so no
+    // recorded side is silently dropped.
+    for (index, records) in pending.iter().enumerate() {
+        for record in records {
+            for named in [
+                Some(&record.shown_revision),
+                Some(&record.other_revision),
+                record.base_revision.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                assert!(
+                    all[index]
+                        .state
+                        .base_texts()
+                        .iter()
+                        .any(|bytes| revision_of(bytes) == *named),
+                    "device {index} names revision {named} in a pending record \
+                     but does not retain its bytes"
+                );
+            }
+        }
     }
 
     let (history_texts, history_revisions) = world.history(all[0].transport.device);
