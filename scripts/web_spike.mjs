@@ -3862,11 +3862,21 @@ async function mermaidEditor(kind, url) {
         await editor.screenshot({ path: resolve(shots, `flowchart-${theme}-${density}.png`), animations: "disabled" });
       }
     }
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await editor.screenshot({ path: resolve(shots, "flowchart-phone.png"), animations: "disabled" });
     await page.getByRole("button", { name: "Close editor" }).click();
     await editor.waitFor({ state: "detached" });
+    // The phone layout remounts the note view, so capture it in its own page.
+    const phone = await context.newPage();
+    await phone.setViewportSize({ width: 390, height: 844 });
+    await phone.goto(`${url}?store=${kind}`);
+    await phone.waitForFunction(() => window.pkmSpike);
+    await openNote(phone, path, "preview");
+    const phoneFigure = phone.locator(".preview figure.mermaid").first();
+    await phoneFigure.locator(".diagram-options summary").click();
+    await phoneFigure.getByRole("button", { name: "Visual editor" }).click();
+    await phone.locator(".mermaid-editor").waitFor();
+    await phone.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await phone.locator(".mermaid-editor").screenshot({ path: resolve(shots, "flowchart-phone.png"), animations: "disabled" });
+    await phone.close();
 
     // Unsupported kind: the source editor opens with the original bytes shown.
     await figures.nth(1).locator(".diagram-options summary").click();
