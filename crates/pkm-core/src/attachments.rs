@@ -147,10 +147,6 @@ pub fn plan_folder_import(taken: &[String], sources: &[String]) -> FolderPlan {
     let mut used: HashSet<String> = taken.iter().cloned().collect();
     let mut plan = FolderPlan::default();
     for source in sources {
-        if source.split('/').any(|seg| seg.starts_with('.')) {
-            plan.skipped.push((source.clone(), "hidden".to_owned()));
-            continue;
-        }
         if source.is_empty()
             || source.contains('\\')
             || crate::portable::check_relative_path(source).is_err()
@@ -159,6 +155,10 @@ pub fn plan_folder_import(taken: &[String], sources: &[String]) -> FolderPlan {
                 .any(|seg| seg.is_empty() || seg == "." || seg == "..")
         {
             plan.skipped.push((source.clone(), "invalid_path".to_owned()));
+            continue;
+        }
+        if source.split('/').any(|seg| seg.starts_with('.')) {
+            plan.skipped.push((source.clone(), "hidden".to_owned()));
             continue;
         }
         let mut path = source.clone();
