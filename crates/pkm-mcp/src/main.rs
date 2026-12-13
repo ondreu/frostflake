@@ -2224,12 +2224,12 @@ impl Server {
         let source = McpHistory(self.sync.clone());
         let result = tokio::task::spawn_blocking(move || {
             let compared = vault.compare_note_version(&source, &input.path, &input.revision)?;
-            Ok::<_, VaultError>(serde_json::to_value(compared).map_err(|_| {
+            serde_json::to_value(compared).map_err(|_| {
                 VaultError::Io(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "the comparison could not be written",
                 ))
-            })?)
+            })
         })
         .await
         .map_err(|_| ErrorData::internal_error("Version compare task failed", None))?;
