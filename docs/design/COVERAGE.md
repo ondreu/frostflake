@@ -96,8 +96,8 @@ WASM imports. Desktop still calls the same shared `pkm_core` functions through
 Tauri, so neither host changed semantics.
 
 Release measurements (Bazzite, `--profile wasm`, quality-11 Brotli):
-`pkm_web.wasm` 2,497,295 raw / 569,875 Brotli (under the unchanged 570,000 cap);
-`pkm_sheets_web.wasm` 261,890 raw / 91,027 Brotli (cap 96,000). `scripts/web_core_abi.mjs`,
+`pkm_web.wasm` 2,474,420 raw / 568,272 Brotli (under the unchanged 570,000 cap);
+`pkm_sheets_web.wasm` 298,159 raw / 99,128 Brotli (cap 104,000). `scripts/web_core_abi.mjs`,
 `scripts/web_mermaid_abi.mjs` and the new `scripts/web_sheets_abi.mjs` check
 the three modules' exports, formula values and XLSX bytes.
 

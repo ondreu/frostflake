@@ -61,9 +61,10 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 // 120,000 is accepted for its 4 diagram kinds.
 const MERMAID_BROTLI_CAP = 120_000;
 // The sheets module is lazily loaded like Mermaid. Measured on the Bazzite
-// desktop (release wasm profile): 261,890 raw / 91,027 Brotli bytes with
-// zero imports. The cap is that plus ~5%, mirroring the other modules.
-const SHEETS_BROTLI_CAP = 96_000;
+// desktop with the CI lockfile regeneration (release wasm profile): 298,159
+// raw / 99,128 Brotli bytes with zero imports. The cap is that plus ~5%,
+// mirroring the other modules.
+const SHEETS_BROTLI_CAP = 104_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,

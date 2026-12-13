@@ -136,7 +136,10 @@ pub fn base_view_edit(request: &[u8]) -> (i32, String) {
         edit: pkm_retrieval::bases::ViewEdit,
     }
     let Ok(request) = serde_json::from_slice::<Request>(request) else {
-        return (5, serde_json::json!({ "error": "invalid request" }).to_string());
+        return (
+            5,
+            serde_json::json!({ "error": "invalid request" }).to_string(),
+        );
     };
     match pkm_retrieval::bases::plan_view_edit(&request.source, &request.edit) {
         Ok(patches) => (0, serde_json::json!({
