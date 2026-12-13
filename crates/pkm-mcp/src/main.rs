@@ -344,9 +344,6 @@ struct ImportAttachment {
     /// The note the file goes into, when imported inside one: a `./`
     /// attachment folder resolves against its folder.
     note_path: Option<String>,
-    /// Why you import this file, recorded in the audit log: one line of at
-    /// most 200 characters, without file content.
-    reason: Option<String>,
 }
 
 /// A tool argument as parsed, with the JSON the client sent kept beside it,
