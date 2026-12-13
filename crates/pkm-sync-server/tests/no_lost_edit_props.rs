@@ -1,0 +1,593 @@
+//! Property: across every server-sync path, no saved edit is silently lost.
+//!
+//! Two to four in-process devices share one real `pkm-sync-server::Store`.
+//! A generated schedule interleaves edits, renames, deletes, offline periods
+//! (a device simply is not synced), dropped replies, pulls killed mid-flight
+//! and crashes that drop unflushed sync state. After the devices reconnect,
+//! every edit token must still be in a current file, in retained server
+//! history, or named by a pending conflict record with its bytes still held;
+//! and all devices must show byte-identical files and pending records.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+};
+
+use futures_executor::block_on;
+use pkm_sync::{
+    BlobId, Changes, Checkpoint, Content, DeviceId, FileId, Heads, KeyEpoch, KeyRing, Push,
+    PushResult, VaultId, VaultKey, VersionId,
+    engine::{
+        Engine, PendingRecord, Replica, Report, StateStore, SyncError, SyncState, Transport,
+        revision_of,
+    },
+    protocol::{open_content, open_metadata},
+};
+use pkm_sync_server::store::Store;
+use proptest::prelude::*;
+
+fn server_error(error: impl std::fmt::Display) -> SyncError {
+    SyncError::Transport(error.to_string())
+}
+
+struct Direct<'a> {
+    store: Cell<&'a Store>,
+    vault: VaultId,
+    device: DeviceId,
+    /// The push is applied but the reply is lost (crash after commit).
+    drop_reply: Cell<bool>,
+    /// Fail the next pull (device killed while receiving).
+    fail_pull: Cell<u32>,
+}
+
+impl Transport for Direct<'_> {
+    async fn heads(&self) -> Result<Heads, SyncError> {
+        self.store.get().heads(self.vault).map_err(server_error)
+    }
+    async fn changes(
+        &self,
+        after: u64,
+        at: Option<(u64, VersionId)>,
+    ) -> Result<Changes, SyncError> {
+        match self.fail_pull.get() {
+            0 => {}
+            1 => {
+                self.fail_pull.set(0);
+                return Err(SyncError::Transport("killed".into()));
+            }
+            n => self.fail_pull.set(n - 1),
+        }
+        self.store
+            .get()
+            .changes(self.vault, after, at, 2)
+            .map_err(server_error)
+    }
+    async fn missing_blobs(
+        &self,
+        blobs: &[(BlobId, KeyEpoch)],
+    ) -> Result<Vec<(BlobId, KeyEpoch)>, SyncError> {
+        self.store
+            .get()
+            .missing_blobs_for(self.vault, Some(self.device), blobs)
+            .map_err(server_error)
+    }
+    async fn put_blob(&self, blob: BlobId, epoch: KeyEpoch, bytes: &[u8]) -> Result<(), SyncError> {
+        self.store
+            .get()
+            .put_blob_for(self.vault, Some(self.device), blob, epoch, bytes)
+            .map_err(server_error)
+    }
+    async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError> {
+        self.store
+            .get()
+            .get_blob_for(self.vault, Some(self.device), blob, epoch)
+            .map_err(server_error)
+    }
+    async fn push(&self, push: &Push) -> Result<PushResult, SyncError> {
+        let result = self
+            .store
+            .get()
+            .push(self.vault, self.device, push)
+            .map_err(server_error)?;
+        if self.drop_reply.replace(false) {
+            return Err(SyncError::Transport("connection reset".into()));
+        }
+        Ok(result)
+    }
+    async fn file_versions(&self, file: FileId) -> Result<Vec<pkm_sync::Sequenced>, SyncError> {
+        self.store
+            .get()
+            .file_versions(self.vault, file)
+            .map_err(server_error)
+    }
+    async fn checkpoints(&self) -> Result<Vec<Checkpoint>, SyncError> {
+        self.store
+            .get()
+            .checkpoints(self.vault)
+            .map_err(server_error)
+    }
+    async fn publish_checkpoint(&self, checkpoint: &Checkpoint) -> Result<(), SyncError> {
+        self.store
+            .get()
+            .publish_checkpoint(self.vault, checkpoint)
+            .map_err(server_error)
+    }
+}
+
+/// A replica that keeps bytes without a merge layer, so the generated edits
+/// are exactly what the user saved.
+#[derive(Default)]
+struct Memory {
+    files: RefCell<BTreeMap<String, Vec<u8>>>,
+}
+
+impl Memory {
+    fn snapshot(&self) -> BTreeMap<String, Vec<u8>> {
+        self.files.borrow().clone()
+    }
+    fn put(&self, path: &str, bytes: &[u8]) {
+        self.files.borrow_mut().insert(path.into(), bytes.to_vec());
+    }
+    fn remove(&self, path: &str) {
+        self.files.borrow_mut().remove(path);
+    }
+    fn check(&self, path: &str, expected: Option<&str>) -> Result<(), SyncError> {
+        let current = self
+            .files
+            .borrow()
+            .get(path)
+            .map(|bytes| revision_of(bytes));
+        if current.as_deref() == expected {
+            Ok(())
+        } else {
+            Err(SyncError::Replica(format!("{path} changed")))
+        }
+    }
+}
+
+impl Replica for Memory {
+    async fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
+        Ok(self
+            .files
+            .borrow()
+            .iter()
+            .map(|(path, bytes)| (path.clone(), revision_of(bytes)))
+            .collect())
+    }
+    async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {
+        self.files
+            .borrow()
+            .get(path)
+            .cloned()
+            .ok_or_else(|| SyncError::Replica(format!("{path} missing")))
+    }
+    async fn write(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        expected: Option<&str>,
+    ) -> Result<(), SyncError> {
+        self.check(path, expected)?;
+        self.put(path, bytes);
+        Ok(())
+    }
+    async fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), SyncError> {
+        self.check(from, Some(expected))?;
+        self.check(to, None)?;
+        let bytes = self.files.borrow_mut().remove(from).unwrap();
+        self.files.borrow_mut().insert(to.into(), bytes);
+        Ok(())
+    }
+    async fn delete(&self, path: &str, expected: &str) -> Result<(), SyncError> {
+        self.check(path, Some(expected))?;
+        self.remove(path);
+        Ok(())
+    }
+}
+
+/// Sync state with a durability boundary: `commit` marks the durable copy,
+/// `drop_unflushed` is a crash that loses everything written after it while
+/// the replica's file bytes (already on disk) survive.
+#[derive(Default)]
+struct MemoryState {
+    state: RefCell<Option<SyncState>>,
+    durable: RefCell<Option<SyncState>>,
+    bases: RefCell<BTreeMap<String, Vec<u8>>>,
+    outgoing: RefCell<BTreeMap<BlobId, Vec<u8>>>,
+}
+
+impl MemoryState {
+    fn commit(&self) {
+        *self.durable.borrow_mut() = self.state.borrow().clone();
+    }
+    fn crash(&self) {
+        *self.state.borrow_mut() = self.durable.borrow().clone();
+        self.outgoing.borrow_mut().clear();
+    }
+    fn base_texts(&self) -> Vec<Vec<u8>> {
+        self.bases.borrow().values().cloned().collect()
+    }
+    fn base_has_revision(&self, revision: &str) -> bool {
+        self.bases.borrow().contains_key(revision)
+    }
+}
+
+impl StateStore for MemoryState {
+    async fn load(&self) -> Result<Option<SyncState>, SyncError> {
+        Ok(self.state.borrow().clone())
+    }
+    async fn save(&self, state: &SyncState) -> Result<(), SyncError> {
+        *self.state.borrow_mut() = Some(state.clone());
+        Ok(())
+    }
+    async fn save_base(&self, revision: &str, bytes: &[u8]) -> Result<(), SyncError> {
+        self.bases
+            .borrow_mut()
+            .insert(revision.into(), bytes.to_vec());
+        Ok(())
+    }
+    async fn load_base(&self, revision: &str) -> Result<Option<Vec<u8>>, SyncError> {
+        Ok(self.bases.borrow().get(revision).cloned())
+    }
+    async fn save_outgoing(&self, blob: BlobId, bytes: &[u8]) -> Result<(), SyncError> {
+        self.outgoing.borrow_mut().insert(blob, bytes.to_vec());
+        Ok(())
+    }
+    async fn load_outgoing(&self, blob: BlobId) -> Result<Vec<u8>, SyncError> {
+        self.outgoing
+            .borrow()
+            .get(&blob)
+            .cloned()
+            .ok_or_else(|| SyncError::State("outgoing blob missing".into()))
+    }
+    async fn clear_outgoing(&self) -> Result<(), SyncError> {
+        self.outgoing.borrow_mut().clear();
+        Ok(())
+    }
+}
+
+struct Device<'a> {
+    name: String,
+    key: &'a KeyRing,
+    transport: Direct<'a>,
+    replica: Memory,
+    state: MemoryState,
+}
+
+impl Device<'_> {
+    fn sync(&self) -> Option<Report> {
+        let engine = Engine {
+            vault: self.transport.vault,
+            keys: self.key,
+            device: self.name.clone(),
+            now_ms: 1_796_556_180_000,
+            transport: &self.transport,
+            replica: &self.replica,
+            store: &self.state,
+            lazy: None,
+        };
+        block_on(engine.sync()).ok()
+    }
+    fn pending(&self) -> Vec<PendingRecord> {
+        let engine = Engine {
+            vault: self.transport.vault,
+            keys: self.key,
+            device: self.name.clone(),
+            now_ms: 1_796_556_180_000,
+            transport: &self.transport,
+            replica: &self.replica,
+            store: &self.state,
+            lazy: None,
+        };
+        let mut records = block_on(engine.list_pending_conflicts()).unwrap_or_default();
+        records.sort_by(|a, b| {
+            (a.path.as_str(), &a.shown_revision, &a.other_revision).cmp(&(
+                b.path.as_str(),
+                &b.shown_revision,
+                &b.other_revision,
+            ))
+        });
+        records
+    }
+}
+
+struct World {
+    _root: tempfile::TempDir,
+    store: Store,
+    vault: VaultId,
+    key: KeyRing,
+    counter: Cell<u8>,
+}
+
+impl World {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let vault = store.create_vault().unwrap();
+        Self {
+            _root: root,
+            store,
+            vault,
+            key: KeyRing::single(VaultKey::generate().unwrap()),
+            counter: Cell::new(0),
+        }
+    }
+    fn device(&self, index: u8) -> Device<'_> {
+        let n = self.counter.get();
+        self.counter.set(n + 1);
+        let signer = pkm_sync_keys::signing::DeviceSigningKey::from_bytes([0x31 + n; 32]);
+        let id = self
+            .store
+            .add_device(
+                self.vault,
+                &format!("device-{index}"),
+                DeviceId::from_bytes([0xA1 + n; 16]),
+                &signer.public_hex(),
+                &format!("{:064x}", 0x41u32 + n as u32),
+            )
+            .unwrap()
+            .0;
+        Device {
+            name: format!("device-{index}"),
+            key: &self.key,
+            transport: Direct {
+                store: Cell::new(&self.store),
+                vault: self.vault,
+                device: id,
+                drop_reply: Cell::new(false),
+                fail_pull: Cell::new(0),
+            },
+            replica: Memory::default(),
+            state: MemoryState::default(),
+        }
+    }
+    /// Every plaintext version the server still holds, and its metadata
+    /// revision, so an edit in retained history counts as kept.
+    fn history(&self, device: DeviceId) -> (Vec<String>, BTreeSet<String>) {
+        let mut texts = Vec::new();
+        let mut revisions = BTreeSet::new();
+        let changes = self
+            .store
+            .changes(self.vault, 0, None, 10_000)
+            .expect("history listing");
+        for sequenced in changes.versions {
+            if let Ok(metadata) = open_metadata(&self.key, self.vault, &sequenced.version) {
+                revisions.insert(metadata.revision);
+            }
+            if let Content::Chunks { blobs } = &sequenced.version.content {
+                let mut bodies = Vec::new();
+                for id in blobs {
+                    bodies.push(
+                        self.store
+                            .get_blob_for(
+                                self.vault,
+                                Some(device),
+                                *id,
+                                sequenced.version.key_epoch,
+                            )
+                            .expect("history blob"),
+                    );
+                }
+                if let Ok(bytes) = open_content(&self.key, self.vault, &sequenced.version, &bodies)
+                {
+                    texts.push(String::from_utf8_lossy(&bytes).into_owned());
+                }
+            }
+        }
+        (texts, revisions)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Op {
+    Edit { device: u8, slot: u8, token: u16 },
+    Delete { device: u8, slot: u8 },
+    Rename { device: u8, from: u8, to: u8 },
+    Sync { device: u8 },
+    Crash { device: u8 },
+    DropReply { device: u8 },
+    KillPull { device: u8 },
+}
+
+fn path(slot: u8) -> String {
+    format!("Note-{slot}.md")
+}
+
+fn op_strategy(devices: usize) -> impl Strategy<Value = Op> {
+    let device = 0u8..devices as u8;
+    let slot = 0u8..3;
+    prop_oneof![
+        5 => (device.clone(), slot.clone(), 0u16..u16::MAX)
+            .prop_map(|(device, slot, token)| Op::Edit { device, slot, token }),
+        2 => (device.clone(), slot.clone()).prop_map(|(device, slot)| Op::Delete { device, slot }),
+        2 => (device.clone(), slot.clone(), slot.clone())
+            .prop_map(|(device, from, to)| Op::Rename { device, from, to }),
+        8 => device.clone().prop_map(|device| Op::Sync { device }),
+        1 => device.clone().prop_map(|device| Op::Crash { device }),
+        1 => device.clone().prop_map(|device| Op::DropReply { device }),
+        1 => device.prop_map(|device| Op::KillPull { device }),
+    ]
+}
+
+fn run(ops: &[Op], devices: usize) -> Vec<(String, Vec<u8>)> {
+    let world = World::new();
+    let all: Vec<Device> = (0..devices as u8).map(|i| world.device(i)).collect();
+    let mut saved: Vec<(String, Vec<u8>)> = Vec::new();
+
+    for op in ops {
+        match *op {
+            Op::Crash { device } => {
+                all[device as usize].state.crash();
+            }
+            Op::Sync { device } => {
+                all[device as usize].state.commit();
+                all[device as usize].sync();
+            }
+            Op::DropReply { device } => {
+                all[device as usize].state.commit();
+                all[device as usize].transport.drop_reply.set(true);
+                all[device as usize].sync();
+            }
+            Op::KillPull { device } => {
+                all[device as usize].state.commit();
+                all[device as usize].transport.fail_pull.set(1);
+                all[device as usize].sync();
+            }
+            Op::Edit {
+                device,
+                slot,
+                token,
+            } => {
+                all[device as usize].state.commit();
+                let target = path(slot);
+                let old = all[device as usize]
+                    .replica
+                    .files
+                    .borrow()
+                    .get(&target)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut bytes = old;
+                bytes.extend_from_slice(format!("[{token}]\n").as_bytes());
+                all[device as usize].replica.put(&target, &bytes);
+                saved.push((format!("{token}"), bytes));
+            }
+            Op::Delete { device, slot } => {
+                all[device as usize].state.commit();
+                all[device as usize].replica.remove(&path(slot));
+            }
+            Op::Rename { device, from, to } => {
+                all[device as usize].state.commit();
+                if from != to {
+                    let source = path(from);
+                    let target = path(to);
+                    let bytes = all[device as usize]
+                        .replica
+                        .files
+                        .borrow()
+                        .get(&source)
+                        .cloned();
+                    if let Some(bytes) = bytes
+                        && !all[device as usize]
+                            .replica
+                            .files
+                            .borrow()
+                            .contains_key(&target)
+                    {
+                        all[device as usize].replica.remove(&source);
+                        all[device as usize].replica.put(&target, &bytes);
+                    }
+                }
+            }
+        }
+    }
+
+    // Reconnect and settle: enough rounds for a pushed merge to be pulled by
+    // every device and for its own merge to be pushed back.
+    for _ in 0..6 {
+        for device in &all {
+            device.sync();
+        }
+    }
+
+    let views: Vec<_> = all.iter().map(|device| device.replica.snapshot()).collect();
+    for (index, view) in views.iter().enumerate().skip(1) {
+        assert_eq!(view, &views[0], "device {index} disagrees on current files");
+    }
+
+    let pending: Vec<_> = all.iter().map(|device| device.pending()).collect();
+    for (index, records) in pending.iter().enumerate().skip(1) {
+        assert_eq!(
+            records, &pending[0],
+            "device {index} disagrees on pending conflict records"
+        );
+    }
+
+    let (history_texts, history_revisions) = world.history(all[0].transport.device);
+    let mut base_texts: Vec<String> = Vec::new();
+    let mut pending_revisions = BTreeSet::new();
+    for device in &all {
+        base_texts.extend(
+            device
+                .state
+                .base_texts()
+                .into_iter()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+        );
+        for record in device.pending() {
+            pending_revisions.insert(record.shown_revision.clone());
+            pending_revisions.insert(record.other_revision.clone());
+            if let Some(base) = &record.base_revision {
+                pending_revisions.insert(base.clone());
+            }
+        }
+    }
+    let current_texts: Vec<String> = views[0]
+        .values()
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .collect();
+
+    for (token, bytes) in &saved {
+        let revision = revision_of(bytes);
+        let token_string = String::from_utf8_lossy(bytes).into_owned();
+        let in_current = current_texts
+            .iter()
+            .any(|text| text.contains(token.as_str()));
+        let in_history = history_texts
+            .iter()
+            .any(|text| text.contains(token.as_str()));
+        let kept_by_record = pending_revisions.contains(&revision)
+            && base_texts.iter().any(|text| text.contains(token.as_str()));
+        assert!(
+            in_current || in_history || kept_by_record,
+            "edit {token} was silently lost: bytes {token_string:?} revision {revision}"
+        );
+    }
+    let _ = history_revisions;
+    saved
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    #[test]
+    fn no_edit_is_lost_with_three_devices(
+        ops in proptest::collection::vec(op_strategy(3), 1..18),
+    ) {
+        let _ = run(&ops, 3);
+    }
+
+    #[test]
+    fn no_edit_is_lost_with_four_devices(
+        ops in proptest::collection::vec(op_strategy(4), 1..14),
+    ) {
+        let _ = run(&ops, 4);
+    }
+}
+
+/// A shrunk regression case for a found failure: every byte written here is
+/// synthetic. Filled in with the exact proptest case when a bug is found.
+#[test]
+fn regression_cases() {
+    // Placeholder: real shrunk cases are added below when a property fails.
+}
+
+/// Longer seed sweep for nightly / heavy hosts.
+#[test]
+#[ignore = "long sweep: run with PKM_SERVER_PROP_SEEDS on a heavy host"]
+fn long_no_lost_edit_sweep() {
+    let cases: usize = std::env::var("PKM_SERVER_PROP_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1500);
+    let mut runner =
+        proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(cases as u32));
+    for seed in 1..=cases {
+        runner
+            .run(&proptest::collection::vec(op_strategy(3), 1..18), |ops| {
+                let _ = run(&ops, 3);
+                Ok(())
+            })
+            .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+    }
+}
