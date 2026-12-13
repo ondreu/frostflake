@@ -1571,6 +1571,41 @@ export function browserHost(
       onWrite();
       return pinnedEntries(pinnedPaths(planned));
     },
+    async ensureObjectBase(typeName) {
+      const types = await typesText(store);
+      if (types === null) {
+        throw failed("unknown_type", "This vault declares no object types: .frostflake/types.json is missing.");
+      }
+      let set: ObjectTypes;
+      try {
+        set = core.objectTypes(types);
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      const type = set.types.find((candidate) => candidate.name === typeName);
+      if (type === undefined) {
+        throw failed("unknown_type", `This vault has no object type called ${typeName}.`);
+      }
+      // The planned base text comes from the same core planner creation
+      // uses; the template only has to be readable to plan it, so a missing
+      // template still lets the list be created from the shipped default
+      // when one exists.
+      let plan: { base: { path: string; source: string } };
+      try {
+        const templateBytes = await store.readBytes(type.template);
+        // The base text depends only on the type, never on the template's
+        // words; a missing template still plans the list.
+        const template = templateBytes === null ? "# {{title}}\n" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(templateBytes);
+        plan = core.createObject({
+          types, type: type.name, title: "Base plan", properties: {}, template, now: localNow(),
+        });
+      } catch (error) {
+        throw shapedObject(error);
+      }
+      const base = await writeBase(store, core, plan.base.path, plan.base.source);
+      onWrite();
+      return base;
+    },
     async createObject(request) {
       const types = await typesText(store);
       if (types === null) {

@@ -3239,6 +3239,18 @@ export default function RichEditor(props: PreviewProps) {
   /** Both versions of a persistent conflict (WEX-01): mine held here, theirs on disk. */
   const [conflict, setConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [properties, setProperties] = useState<Properties | null>(null);
+  const [objectTypes, setObjectTypes] = useState<import("./host").ObjectType[]>([]);
+  useEffect(() => {
+    if (typeof host.objectTypes !== "function") return;
+    let live = true;
+    host.objectTypes().then((set) => { if (live) setObjectTypes(set.types); }, () => {});
+    return () => { live = false; };
+  }, [host, note.path]);
+  const noteTypeValue = properties?.properties?.find(([key]) => key === "type")?.[1];
+  const declaredObjectType = typeof noteTypeValue === "string"
+    ? objectTypes.find((type) => type.name === noteTypeValue) : undefined;
+  const unknownObjectType = typeof noteTypeValue === "string" && objectTypes.length > 0 && !declaredObjectType
+    ? noteTypeValue : null;
   const [comments, setComments] = useState<{ items: Comment[]; revision: string } | null>(null);
   const [commentError, setCommentError] = useState("");
   const [commentSelection, setCommentSelection] = useState<CommentSelection | null>(null);
@@ -3486,6 +3498,8 @@ export default function RichEditor(props: PreviewProps) {
   const propertyCard = showCard && settings.propertyPlacement !== "hidden" && (
     <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined}>
       {properties && <PropertiesCard properties={properties} canWrite={canWrite} relativeDates={settings.relativeDates}
+        declaredType={declaredObjectType} types={objectTypes}
+        loadPaths={() => host.listPaths()} unknownType={unknownObjectType}
         onEdit={(edit) => controller.editProperties(edit)} />}
     </div>
   );
