@@ -8,7 +8,9 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { Node as PMNode, Mark as PMMark } from "@tiptap/pm/model";
 import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
-import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import type { MermaidParts } from "./mermaid-editor";
+import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
 import { PropertiesCard } from "./properties";
 import { decideDraftAsync, DraftQueue, draftForOpen } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
@@ -443,6 +445,7 @@ type ViewState = {
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
   recalculate: (unit: Unit) => void;
+  mermaid?: MermaidParts;
   undo: () => void;
   redo: () => void;
   blockMounted: () => void;
@@ -2382,6 +2385,75 @@ class NoteController {
     });
   }
 
+  /**
+   * Writes one visual Mermaid operation through the same revision-checked
+   * note edit every other core feature uses. Nothing but the planned patches
+   * is written; a concurrent change reloads the note instead of overwriting.
+   */
+  mermaidEdit(index: number, operations: MermaidOperation[]): Promise<void> {
+    if (!this.env.canWrite) return Promise.resolve();
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return;
+      try {
+        const plan = await this.env.host.planMermaidEdit?.(base.source, index, operations);
+        if (!plan?.changed || !plan.patches.length) {
+          this.env.onStatus(t("mermaid.unchanged", "The diagram is up to date."));
+          return;
+        }
+        const note = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: plan.patches });
+        this.history.record(base.source, note.source, Date.now(), false);
+        await this.adopt(note);
+        this.env.onStatus(t("editor.saved", "Saved."));
+      } catch (error) {
+        if ((error as { kind?: string })?.kind === "conflict") {
+          await this.adopt(await this.env.host.readNote(base.path));
+          this.env.onStatus(t("mermaid.changed", "The diagram changed elsewhere. The note was reloaded; review it."));
+        } else this.env.onStatus(errorMessage(error));
+      }
+    });
+  }
+
+  /** Applies a hand-edited fence body with a byte-minimal patch (CRLF kept). */
+  mermaidApplySource(index: number, body: string): Promise<void> {
+    if (!this.env.canWrite) return Promise.resolve();
+    return this.enqueue(async () => {
+      await this.save();
+      const base = this.base;
+      if (!base || !this.env.canWrite) return;
+      try {
+        const result = await this.env.host.mermaidModel?.(base.source);
+        const fence = result?.fences.find((item) => item.index === index);
+        if (!fence) throw new Error(t("mermaid.editorMissing", "The diagram could not be read."));
+        const oldBody = decoder.decode(base.bytes.subarray(fence.body_start_byte, fence.body_end_byte));
+        const patch = mermaidSourcePatch(oldBody, fence.body_start_byte, fence.body_end_byte, body);
+        if (!patch) {
+          this.env.onStatus(t("mermaid.unchanged", "The diagram is up to date."));
+          return;
+        }
+        const note = await this.env.host.editNote({ path: base.path, revision: base.revision, patches: [patch] });
+        this.history.record(base.source, note.source, Date.now(), false);
+        await this.adopt(note);
+        this.env.onStatus(t("editor.saved", "Saved."));
+      } catch (error) {
+        if ((error as { kind?: string })?.kind === "conflict") {
+          await this.adopt(await this.env.host.readNote(base.path));
+          this.env.onStatus(t("mermaid.changed", "The diagram changed elsewhere. The note was reloaded; review it."));
+        } else this.env.onStatus(errorMessage(error));
+      }
+    });
+  }
+
+  /** Reads the note again after an outside write and refreshes the open diagram. */
+  mermaidReload(): Promise<void> {
+    return this.enqueue(async () => {
+      await this.save();
+      const path = this.base?.path;
+      if (path) await this.adopt(await this.env.host.readNote(path));
+    });
+  }
+
   /** Adds or removes a table row or column. */
   structure(unit: Unit, op: TableOp): void {
     if (!this.env.canWrite) return;
@@ -3279,12 +3351,31 @@ export default function RichEditor(props: PreviewProps) {
           await writeProperty(host, path, edit);
         }
       } : undefined,
+      mermaid: canWrite ? {
+        host, source: base?.source ?? "", canWrite,
+        indexAt: (start) => mermaidFenceIndex(base?.source ?? "", start),
+        apply: (index, operations) => controller.mermaidEdit(index, operations),
+        applySource: (index, body) => controller.mermaidApplySource(index, body),
+        reload: () => controller.mermaidReload(),
+        undo: () => { controller.undo(); },
+        status: onStatus,
+        openSource: (start) => {
+          const current = controller.base;
+          const unit = current?.units.find((candidate) => candidate.kind === "fence" && candidate.start === start);
+          if (!current || !unit) return;
+          const raw = visibleRaw(current.bytes, unit.start, unit.end);
+          sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          setBlockProblem(false);
+          setBlockDraft({ unit, raw, value: visible(raw) });
+        },
+      } : undefined,
     },
     unitAt: (pos) => controller.unitAt(pos),
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
     recalculate: (unit) => controller.planTable(unit),
+    mermaid: undefined,
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },
     blockMounted,

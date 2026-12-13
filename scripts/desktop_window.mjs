@@ -35,6 +35,9 @@ const EMPTY_DESKTOP = "Data/Empty desktop.md";
 // TYP-01: fast short bursts separated by Enter, checked after autosaves and a
 // window restart. Written before the app starts so the switcher lists it.
 const BURST_DESKTOP = "Data/Typing burst.md";
+// The visual Mermaid editor scenario opens this note in the same writable window.
+const MERMAID_DESKTOP = "Data/Visual mermaid.md";
+const MERMAID_SOURCE = "# Flow\n\n```mermaid\nflowchart LR\n  A[Order] --> B([Ship])\n```\n";
 const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
 const fixture = Object.fromEntries(Object.entries(
   JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
@@ -850,6 +853,7 @@ try {
   await mkdir(join(emptyVault, "Data"), { recursive: true });
   await writeFile(join(emptyVault, EMPTY_DESKTOP), encode(""));
   await writeFile(join(emptyVault, BURST_DESKTOP), encode(""));
+  await writeFile(join(emptyVault, MERMAID_DESKTOP), encode(MERMAID_SOURCE));
   await mkdir(emptyState, { mode: 0o700 });
   await chmod(emptyState, 0o700);
   const emptyWrapper = join(workspace, "pkm-desktop-empty");
@@ -926,6 +930,45 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await emptyWindow.goTo(BURST_DESKTOP);
   await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   const restarted = await assertAllLines("after restart");
+  // Visual Mermaid editor on desktop: the same shared core patch path as web.
+  await emptyWindow.goTo(MERMAID_DESKTOP);
+  await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await emptyWindow.until("return document.querySelector('.preview figure.mermaid .mermaid-frame svg') !== null");
+  await emptyWindow.click(await emptyWindow.css(".preview figure.mermaid .diagram-options summary"));
+  await emptyWindow.until("return document.querySelector('[data-mermaid-visual]') !== null");
+  await emptyWindow.click(await emptyWindow.css("[data-mermaid-visual]"));
+  await emptyWindow.until("return document.querySelector('.mermaid-editor [data-mermaid-add]') !== null");
+  assert.deepEqual(await emptyWindow.run("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node]')].map((node) => node.dataset.mermaidNode)"), ["A", "B"]);
+  await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-add]"));
+  {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      if ((await readFile(join(emptyVault, MERMAID_DESKTOP), "utf8")).includes("New node")) break;
+      if (Date.now() >= deadline) throw new Error("the desktop visual editor did not save a node");
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  let mermaidText = await readFile(join(emptyVault, MERMAID_DESKTOP), "utf8");
+  const inserted = mermaidText.match(/^[ \t]*n\d+\[New node\][^\n]*\n/m);
+  assert.ok(inserted, "a node line was inserted");
+  assert.equal(mermaidText.replace(inserted[0], ""), MERMAID_SOURCE, "only the node line changed");
+  await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-undo]"));
+  {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      if ((await readFile(join(emptyVault, MERMAID_DESKTOP), "utf8")) === MERMAID_SOURCE) break;
+      if (Date.now() >= deadline) throw new Error("desktop undo did not restore the diagram");
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  // An outside write is adopted by Reload, never overwritten by it.
+  const outsideMermaid = MERMAID_SOURCE.replace("A[Order]", "A[Captured]");
+  await writeFile(join(emptyVault, MERMAID_DESKTOP), encode(outsideMermaid));
+  await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-reload]"));
+  await emptyWindow.until("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node] title')].some((title) => title.textContent === 'Captured')");
+  assert.equal(await readFile(join(emptyVault, MERMAID_DESKTOP), "utf8"), outsideMermaid, "reload is read-only");
+  await emptyWindow.click(await emptyWindow.css(".mermaid-editor button[aria-label='Close editor']"));
+  await emptyWindow.until("return document.querySelector('.mermaid-editor') === null");
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;
 

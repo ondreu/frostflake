@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
 import { localNow, type Core, type DetectionRequest } from "./core.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
@@ -417,6 +417,9 @@ export function browserHost(
     async capabilities() {
       return { write: true, batch: false, recover: false, search: true };
     },
+    // The visual Mermaid editor reads and plans through the same lazy core module.
+    mermaidModel: (source, index) => core.mermaidModel(source, index),
+    planMermaidEdit: (source, index, operations: MermaidOperation[]) => core.planMermaidEdit(source, index, operations),
     async readNote(path) {
       try {
         const note = await store.read(path);

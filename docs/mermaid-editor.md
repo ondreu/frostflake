@@ -189,6 +189,30 @@ no extra dependency) asserting every accepted intermediate body
 parses back with the same model. Host bindings get one test each
 (vault write + stale revision, MCP read/write, WASM ABI, web_core_abi).
 
+## Visual editor (flowcharts, implemented)
+
+The block menu's **Visual editor** action reads the fence with the shared core
+model. A flowchart opens a full-screen Visual/Source editor; any other kind
+opens the existing block source editor with a short note instead, so hand-written
+source is never silently converted or discarded.
+
+Visual operations are `add_node`, `rename_node`, `relabel_node`, `reshape_node`,
+`delete_node`, `add_edge`, `delete_edge` and `set_direction`. Each is a separate
+call to `host.planMermaidEdit` and is written with `host.editNote` at the revision
+the note view read; the core plans byte patches, so comments, blank lines, other
+fences and the rest of the note stay byte-identical. Undo uses the note editor's
+history. **Reload** re-reads the note after an outside write; the model also
+refreshes when the note source changes. The Source tab applies a hand edit as a
+byte-minimal patch (`mermaidSourcePatch` trims common prefix and suffix bytes),
+keeping CRLF and surrounding lines intact.
+
+The layout, controls and tokens follow `docs/design/examples` (both Glacier
+themes, both densities, phone width). All strings are stable `mermaid.*` i18n
+keys with English defaults. Web and desktop scenarios in `web_spike.mjs` and
+`desktop_window.mjs` pin each operation's bytes, undo, an outside edit and the
+unsupported-kind fallback; `packages/ui/tests/mermaid-editor.test.ts` covers the
+pure helpers.
+
 ## Next diagram types (recommended order)
 
 1. **ER** (`erDiagram`) — entities and relationships, same shape.

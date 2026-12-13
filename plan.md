@@ -894,6 +894,14 @@ Kept:
 
 UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md`): an audit first, then fixes, then refinement one item at a time on the live setup.
 
+### Status 2026-12-13: visual Mermaid editor connected to core (branch iris/ui-connect-mermaid)
+
+- Flowchart Visual/Source editor opens from a Mermaid block's menu; every write
+  is a core-planned byte patch through the revision-checked note edit.
+- Unsupported diagram kinds open the source editor with an explicit note.
+- Unit + web + desktop scenarios and a both-theme/both-density/phone screenshot
+  matrix accompany the change; CI results are reported in the task report.
+
 ### Status 2026-12-12 22:10 UTC: checkpoint wiring merged; live UI servers up
 
 - **Merged gate-ck2 d802e24.** All six CI jobs green on run 49031289357. It brings iris/checkpoint-wiring 8ffc5e2: CMR-03 history checkpoints are now enforced end to end.
