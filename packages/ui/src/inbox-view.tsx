@@ -6,6 +6,7 @@ import {
   captureBody, inboxGroups, planProcess, type InboxCandidate, type InboxGroup, type InboxNote,
   type ProcessingMode,
 } from "./inbox-model";
+import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model";
 import { useSettings } from "./settings";
 import { dateLink, relativeDate } from "./units";
 import { t } from "./i18n";
@@ -328,11 +329,14 @@ export function InboxDetails({ host, note, canWrite, onOpen, onProcessed }: {
     await act("task", async () => {
       const text = taskText.trim() || note.preview;
       if (!text) throw { kind: "failed", code: "empty_capture_body", message: "This capture has no line to turn into a task." };
+      // Capture-to-task is a UI daily write: it passes the settings the
+      // Daily view uses, never the vault's detected convention silently.
+      const effective = dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings });
       if (host.turnCaptureIntoTask) {
         const current = await host.readNote(note.path);
-        return host.turnCaptureIntoTask(note.path, current.revision);
+        return host.turnCaptureIntoTask(note.path, current.revision, undefined, effective);
       }
-      await host.addTask!(text);
+      await host.addTask!(text, undefined, effective);
       const current = await host.readNote(note.path);
       const patch = await host.planPropertyEdit(current.source, { set: { processed: true } });
       if (patch) await host.editNote({ path: note.path, revision: current.revision, patches: [patch] });

@@ -302,7 +302,9 @@ impl Vault {
     /// through [`Vault::add_task`] (today's daily note, or `target`),
     /// and only then flags the capture processed. A capture with no
     /// usable line refuses with `empty_capture_body` and nothing is
-    /// written anywhere.
+    /// written anywhere. `daily_settings` is the caller's effective
+    /// daily settings (see [`Vault::add_task`]); the app UI always
+    /// passes them so the task lands where the Daily view shows it.
     pub fn turn_capture_into_task(
         &self,
         path: &str,
@@ -310,6 +312,7 @@ impl Vault {
         target: Option<&str>,
         now: Option<&str>,
         writable: bool,
+        daily_settings: Option<&pkm_daily::DailySettings>,
     ) -> Result<ProcessedReceipt, VaultError> {
         if !writable {
             return Err(VaultError::InboxReadOnly);
@@ -327,7 +330,7 @@ impl Vault {
         }
         let text = pkm_inbox::plan_turn_into_task(current.source())
             .map_err(|_| VaultError::EmptyCaptureBody)?;
-        self.add_task(&text, target, now, writable)?;
+        self.add_task(&text, target, now, writable, daily_settings)?;
         self.flag_capture(path)?;
         let after = self.read_note(path)?;
         Ok(ProcessedReceipt {

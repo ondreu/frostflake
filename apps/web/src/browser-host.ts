@@ -1295,10 +1295,10 @@ export function browserHost(
         throw failed(shaped?.code ?? "invalid_task_query", shaped?.message ?? describe(error));
       }
     },
-    async addTask(text, target) {
+    async addTask(text, target, dailySettings) {
       const now = localNow();
       const date = `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
-      const path = target ?? (await this.dailyNote!(date)).path;
+      const path = target ?? (await this.dailyNote!(date, dailySettings)).path;
       const stored = await store.read(path);
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
       const filter = await this.taskFilter!();
@@ -1526,14 +1526,14 @@ export function browserHost(
       }
       throw failed("invalid_mode", `The processing mode ${mode} is not flag, replace, move, or archive.`);
     },
-    async turnCaptureIntoTask(path, revision, target) {
+    async turnCaptureIntoTask(path, revision, target, dailySettings) {
       const note = await this.readNote(path);
       if (note.revision !== revision) throw { kind: "conflict", current_revision: note.revision };
       const firstLine = captureBody(note.source).split(/\r\n|\n/).map((line) => line.trim())
         .find((line) => line && !line.startsWith("#") && line !== "---");
       if (!firstLine) throw failed("empty_capture_body", "This capture has no line to turn into a task.");
       const text = firstLine.split(/\s+/).filter(Boolean).join(" ");
-      await this.addTask!(text, target);
+      await this.addTask!(text, target, dailySettings);
       const fresh = await this.readNote(path);
       const patch = await this.planPropertyEdit(fresh.source, { set: { processed: true } });
       if (patch) await this.editNote({ path, revision: fresh.revision, patches: [patch] });

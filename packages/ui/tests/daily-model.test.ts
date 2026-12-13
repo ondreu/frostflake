@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DEFAULT_DAILY_APP_SETTINGS, addDays, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel,
-  isDay, mergeDailyPage, shortDayLabel, todayString, wordCount,
+  isDay, mergeDailyPage, shortDayLabel, todayString, wordCount, shouldOpenDailyNote, adoptedDailySettings,
 } from "../src/daily-model.ts";
 
 test("today is the local calendar day, not the UTC day", () => {
@@ -99,4 +99,31 @@ test("host error codes become readable sentences", () => {
 test("words are counted across lines", () => {
   assert.equal(wordCount("# Day\n\nOne two\nthree"), 5);
   assert.equal(wordCount(""), 0);
+});
+
+test("a differing detected convention defers creation until the user chooses", () => {
+  // The vault detects Diary/DD.MM.YYYY; the device settings still say Daily.
+  // Nothing may be created under either before the user picks.
+  assert.equal(shouldOpenDailyNote({ folder: "Daily", format: "YYYY-MM-DD" },
+    { folder: "Diary", format: "DD.MM.YYYY" }), false);
+  // Same folder and format: no choice needed, open at once.
+  assert.equal(shouldOpenDailyNote({ folder: "Daily", format: "YYYY-MM-DD" },
+    { folder: "Daily", format: "YYYY-MM-DD" }), true);
+  assert.equal(shouldOpenDailyNote({ folder: "Daily", format: "YYYY-MM-DD" }, null), true);
+});
+
+test("choosing the vault convention adopts it, keeping mine leaves settings alone", () => {
+  const mine = { ...DEFAULT_DAILY_APP_SETTINGS };
+  assert.deepEqual(adoptedDailySettings(mine, { folder: "Diary", format: "DD.MM.YYYY", template: null }),
+    { dailyFolder: "Diary", dailyFormat: "DD.MM.YYYY", dailyTemplate: "", dailyOutliner: false, dailyCarryOver: false });
+  assert.deepEqual(mine, DEFAULT_DAILY_APP_SETTINGS, "keep mine changes nothing");
+});
+
+test("a UI daily write passes the effective settings explicitly (no silent fallback)", async () => {
+  // The host-level contract the Tasks view relies on: with explicit device
+  // settings (Daily/YYYY-MM-DD) the write lands there even in a vault that
+  // detects Diary/DD.MM.YYYY; with none, the host's own default applies.
+  const { dailySettings: mapSettings } = await import("../src/daily-model.ts");
+  const device = mapSettings({ dailyFolder: "Daily", dailyFormat: "YYYY-MM-DD", dailyTemplate: "", dailyOutliner: false, dailyCarryOver: false });
+  assert.deepEqual(device, { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false });
 });

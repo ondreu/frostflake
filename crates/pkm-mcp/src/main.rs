@@ -3414,11 +3414,19 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let writable = self.allow_write;
         let result = tokio::task::spawn_blocking(move || {
+            // MCP only: omitted settings follow the vault's detected
+            // convention (the documented behaviour for an agent in an
+            // external vault's own structure). The app UI always passes
+            // its effective settings instead.
+            let daily = vault
+                .detected_daily_settings()
+                .unwrap_or_else(|| vault.daily_settings());
             vault.add_task(
                 &input.text,
                 input.target.as_deref(),
                 input.now.as_deref(),
                 writable,
+                Some(&daily),
             )
         })
         .await
@@ -3444,9 +3452,16 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             vault.daily_note(
                 &input.date,
-                &input
-                    .settings
-                    .map_or_else(|| vault.daily_settings(), |s| s.settings()),
+                // MCP only: omitted settings follow the vault's detected
+                // convention (see Vault::detected_daily_settings).
+                &input.settings.map_or_else(
+                    || {
+                        vault
+                            .detected_daily_settings()
+                            .unwrap_or_else(|| vault.daily_settings())
+                    },
+                    |s| s.settings(),
+                ),
                 input.now.as_deref(),
                 writable,
             )
@@ -3468,9 +3483,16 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             vault
                 .list_daily_notes(
-                    &input
-                        .settings
-                        .map_or_else(|| vault.daily_settings(), |s| s.settings()),
+                    // MCP only: omitted settings follow the vault's
+                    // detected convention (see Vault::detected_daily_settings).
+                    &input.settings.map_or_else(
+                        || {
+                            vault
+                                .detected_daily_settings()
+                                .unwrap_or_else(|| vault.daily_settings())
+                        },
+                        |s| s.settings(),
+                    ),
                     input.cursor.as_deref(),
                     input.limit.unwrap_or(100),
                 )
@@ -7667,6 +7689,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn add_task_without_settings_follows_the_vault_daily_convention() {
+        // MCP only: omitted settings follow the vault's detected convention
+        // (Diary/DD.MM.YYYY here), the documented behaviour for an agent
+        // working in an external vault's own structure.
+        let root = tempfile::tempdir().unwrap();
+        let batch = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+        fs_write(
+            &root.path().join(".obsidian/daily-notes.json"),
+            "{\"folder\":\"Diary\",\"format\":\"DD.MM.YYYY\",\"template\":\"\"}\n",
+        );
+        let server = Server::new(
+            Vault::open_with_batch_state(root.path(), batch.path()).unwrap(),
+            true,
+            None,
+            None,
+        );
+        let result = server
+            .add_task(Parameters(
+                serde_json::from_value(json!({
+                    "text": "Call Ada", "now": "2026-12-10T09:05:00+01:00"
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(result["path"], json!("Diary/10.12.2026.md"), "{result}");
+        assert!(root.path().join("Diary/10.12.2026.md").exists());
+        assert!(!root.path().join("Daily").exists());
+    }
+
+    #[tokio::test]
     async fn add_task_appends_to_todays_daily_note_without_touching_other_bytes() {
         let root = tempfile::tempdir().unwrap();
         let batch = tempfile::tempdir().unwrap();
@@ -8694,6 +8750,39 @@ mod tests {
 
     fn daily_list(value: serde_json::Value) -> Parameters<ListDailyNotesInput> {
         Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[tokio::test]
+    async fn daily_note_without_settings_follows_the_vault_daily_convention() {
+        // MCP only: omitted settings follow the vault's detected convention
+        // (Diary/DD.MM.YYYY here), the documented behaviour for an agent
+        // working in an external vault's own structure.
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+        fs_write(
+            &root.path().join(".obsidian/daily-notes.json"),
+            "{\"folder\":\"Diary\",\"format\":\"DD.MM.YYYY\",\"template\":\"\"}\n",
+        );
+        let server = Server::new(
+            Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
+            true,
+            None,
+            None,
+        );
+        let result = server
+            .daily_note(daily_settings(json!({
+                "date": "2026-12-13",
+                "now": "2026-12-13T08:15:00+01:00",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let created = result.structured_content.unwrap();
+        assert_eq!(created["path"], "Diary/13.12.2026.md");
+        assert_eq!(created["created"], true);
+        assert!(root.path().join("Diary/13.12.2026.md").exists());
+        assert!(!root.path().join("Daily").exists());
     }
 
     #[tokio::test]
