@@ -3751,6 +3751,7 @@ impl Server {
     )]
     async fn list_object_types(&self) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
+        let vault_clone = Arc::clone(&vault);
         let result = tokio::task::spawn_blocking(move || vault.object_types())
             .await
             .map_err(|_| ErrorData::internal_error("Object type task failed", None))?;
@@ -3758,7 +3759,6 @@ impl Server {
             Ok(set) => {
                 let mut value = serde_json::to_value(&set)
                     .map_err(|_| ErrorData::internal_error("Result serialization failed", None))?;
-                let vault_clone = Arc::clone(&vault);
                 if let Some(types) = value
                     .get_mut("types")
                     .and_then(|types| types.as_array_mut())
