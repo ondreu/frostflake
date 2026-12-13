@@ -179,8 +179,14 @@ try {
     [["Field notes", "app", true, target]]);
   assert.match(known[0].id, /^[0-9a-f]{32}$/);
 
-  // 2. A non-empty folder is refused for a new vault, and nothing is written there.
+  // 2. A known vault opens at launch; Settings → Vault → Switch vault… returns
+  // to the welcome screen. A non-empty folder is refused for a new vault, and
+  // nothing is written there.
   window = await launch(join(workspace));
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
+  await window.click(await window.button("Settings"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome-vaults')?.textContent.includes('Field notes')");
   await snap(window, "desktop-welcome");
   await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
