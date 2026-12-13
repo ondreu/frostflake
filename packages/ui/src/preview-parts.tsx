@@ -726,7 +726,6 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
           </>}
         </div>
       )}
->>>>>>> 1bc8e228e5 (fix(table): render the row and column structure menu)
     </div>
   );
 }
