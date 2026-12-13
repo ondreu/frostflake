@@ -3758,13 +3758,14 @@ impl Server {
             Ok(set) => {
                 let mut value = serde_json::to_value(&set)
                     .map_err(|_| ErrorData::internal_error("Result serialization failed", None))?;
+                let vault_clone = Arc::clone(&vault);
                 if let Some(types) = value
                     .get_mut("types")
                     .and_then(|types| types.as_array_mut())
                 {
                     for (index, entry) in types.iter_mut().enumerate() {
                         if let Ok((_, revision)) =
-                            vault.type_template_file(&set.types()[index].template)
+                            vault_clone.type_template_file(&set.types()[index].template)
                         {
                             entry.as_object_mut().map(|object| {
                                 object.insert(
@@ -3921,9 +3922,7 @@ impl Server {
                             _ => pkm_objects::PropertyKind::Text,
                         },
                         target: property.target,
-                        default: property
-                            .preset
-                            .or_else(|| property_default_fallback(&property)),
+                        default: property.preset.clone(),
                     })
                     .collect();
             }

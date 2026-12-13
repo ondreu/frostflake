@@ -246,7 +246,7 @@ impl Vault {
         if kind.template_body.is_none() {
             kind.template_body = body;
         }
-        let mut receipt = TypeReceipt {
+        let receipt = TypeReceipt {
             name: kind.name.clone(),
             template_path: kind.template.clone(),
             template: "created".into(),
@@ -916,7 +916,7 @@ impl Vault {
         &self,
         path: &str,
         bytes: &[u8],
-        stage: &str,
+        _stage: &str,
     ) -> Result<(), VaultError> {
         let (directory, name) = ensure_parent_dir(self, path)?;
         let revision = Note::from_source(String::from_utf8_lossy(bytes).into_owned()).revision();
@@ -1415,13 +1415,10 @@ pub(crate) fn sync_base_columns(vault: &Vault, before: &ObjectType, mut next_own
             continue;
         }
         out.push_str(line);
-        if line.starts_with("      - ") && added.iter().any(|key| *key == column) {
-            // handled below by appending after the order block
-        }
+        let _ = &added;
     }
     if !added.is_empty() {
         // Insert the new columns after the last existing order entry.
-        let mut inserted = String::new();
         let mut lines: Vec<&str> = out.split_inclusive('\n').collect();
         let mut last_order: Option<usize> = None;
         for (index, line) in lines.iter().enumerate() {
@@ -1434,8 +1431,7 @@ pub(crate) fn sync_base_columns(vault: &Vault, before: &ObjectType, mut next_own
             for (offset, addition) in additions.iter().enumerate() {
                 lines.insert(at + 1 + offset, addition.as_str());
             }
-            inserted = lines.concat();
-            out = inserted;
+            out = lines.concat();
         }
     }
     let _ = vault.replace_file_bytes(&next.base, out.as_bytes(), "base");
