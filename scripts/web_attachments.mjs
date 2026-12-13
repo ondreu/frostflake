@@ -250,7 +250,9 @@ try {
     + [...document.scripts].filter((script) => script.textContent.includes("svgRan")).length), 0,
   "the SVG's shapes and script are not in the document");
   // Clicking an embedded image opens its image view, not the note editor.
-  await page.locator("img.att-embed").first().click({ force: true });
+  const firstEmbed = page.locator("img.att-embed").first();
+  await firstEmbed.focus();
+  await firstEmbed.press("Enter");
   await page.locator(".att-image-view img.att-image").waitFor();
   assert.ok(await page.evaluate(() => document.querySelector(".att-image-view img.att-image").naturalWidth > 0));
   assert.equal(await page.locator(".unit textarea").count(), 0, "no edit started");
