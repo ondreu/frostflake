@@ -1205,9 +1205,7 @@ async fn apply_batch(
 
 /// Every file waiting in the vault trash, newest first.
 #[tauri::command]
-async fn list_trash(
-    session: tauri::State<'_, Session>,
-) -> Result<Vec<TrashRow>, CommandError> {
+async fn list_trash(session: tauri::State<'_, Session>) -> Result<Vec<TrashRow>, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     let entries = vault_task(move || {
