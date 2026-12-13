@@ -4054,8 +4054,9 @@ async function tasksWorkspace(kind, url) {
     await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Chosen note task");
     await add.getByLabel("Note", { exact: true }).fill(path);
     const beforeChosen = (await exportStore(page))[path];
+    const chosenEol = beforeChosen.toString("utf8").includes("\r\n") ? "\r\n" : "\n";
     await add.getByRole("button", { name: "Add task", exact: true }).click();
-    await waitForBytes(page, path, Buffer.concat([beforeChosen, encode("- [ ] Chosen note task #todo\n")]));
+    await waitForBytes(page, path, Buffer.concat([beforeChosen, encode(`- [ ] Chosen note task #todo${chosenEol}`)]));
     await taskFilter("", true);
     await tasks.getByText("Ordinary checkbox", { exact: true }).waitFor();
     assert.equal(await tasks.getByRole("button", { name: "Board", exact: true }).getAttribute("aria-pressed"), "true");

@@ -1021,7 +1021,13 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     await calendar.until("return document.querySelector('p.status')?.textContent === 'Note loaded.'");
     await previewView(calendar);
     await calendar.until("return document.querySelector('.task-query') !== null");
-    await calendar.until("return document.querySelector('.task-query .task-query-row') !== null");
+    let rows = 0;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      rows = await calendar.run("return document.querySelectorAll('.task-query .task-query-row').length");
+      if (rows) break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.ok(rows, `rendered query: ${await calendar.run("return document.querySelector('.task-query')?.textContent")}`);
     assert.deepEqual(
       await calendar.run("return [...document.querySelectorAll('.task-query .ttl')].map((node) => node.textContent)"),
       ["Desktop query task", "Other desktop task"]);

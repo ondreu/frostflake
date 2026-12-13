@@ -1,4 +1,4 @@
-import type { NoteHost, TaskEdit, TaskPriority, VaultTask } from "./host";
+import type { NoteHost, TaskEdit, TaskPriority, TasksQueryResult, VaultTask } from "./host";
 
 // The Tasks view's logic, pure and tested: grouping, filters, board columns,
 // the Eisenhower matrix, sorting, date labels, and the status edit. The core
@@ -273,6 +273,15 @@ export async function editTask(
     if ((error as { kind?: string } | null)?.kind === "conflict") return "conflict";
     throw error;
   }
+}
+
+/**
+ * The rows a query result shows. The core sends `groups: []` when the block
+ * has no `group by`; that is one ungrouped list, not zero rows.
+ */
+export function queryGroups(result: TasksQueryResult | null): { key: string; tasks: VaultTask[] }[] {
+  if (!result) return [];
+  return result.groups?.length ? result.groups : [{ key: "", tasks: result.tasks }];
 }
 
 const PRIORITY_EMOJI: Record<TaskPriority, string> = {

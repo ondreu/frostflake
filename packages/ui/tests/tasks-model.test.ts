@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   addDays, applyChip, boardColumns, compareTasks, dateLabel, daysFrom, findTask, groupOf, isUrgent,
-  listGroups, localDate, matrixQuadrants, openCount, setTaskStatus, sortTasks, toggledStatus,
+  listGroups, localDate, matrixQuadrants, openCount, queryGroups, setTaskStatus, sortTasks, toggledStatus,
   composeTaskText,
 } from "../src/tasks-model.ts";
 
@@ -199,6 +199,16 @@ test("setTaskStatus writes nothing when the note changed since the list, or the 
   assert.equal(await setTaskStatus(raced.host, item, "done", TODAY), "conflict");
   const failing = fakeHost({ editError: { kind: "failed", code: "read_only", message: "no" } });
   await assert.rejects(setTaskStatus(failing.host, item, "done", TODAY));
+});
+
+test("queryGroups shows an ungrouped list when the core returns no groups", () => {
+  const first = task("first");
+  const second = task("second");
+  assert.deepEqual(queryGroups(null), []);
+  assert.deepEqual(queryGroups({ tasks: [first, second], groups: [] }), [{ key: "", tasks: [first, second] }]);
+  assert.deepEqual(queryGroups({ tasks: [first, second] }), [{ key: "", tasks: [first, second] }]);
+  assert.deepEqual(queryGroups({ tasks: [first, second], groups: [{ key: "Ops", tasks: [second] }] }),
+    [{ key: "Ops", tasks: [second] }]);
 });
 
 test("composeTaskText writes due and priority in Obsidian Tasks syntax", () => {

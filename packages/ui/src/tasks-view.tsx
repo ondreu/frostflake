@@ -6,7 +6,7 @@ import { t } from "./i18n";
 import { useSettings } from "./settings";
 import {
   FILTER_CHIPS, GLOBAL_FILTER, boardColumns, composeTaskText, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
-  editTask, listGroups, localDate, matrixQuadrants, openCount, taskKey, toggledStatus,
+  editTask, listGroups, localDate, matrixQuadrants, openCount, queryGroups, taskKey, toggledStatus,
   type FilterChip,
 } from "./tasks-model";
 import { planTaskToggle } from "./units";
@@ -278,7 +278,7 @@ export function TaskQueryBlock({ host, source, refresh, open }: {
   }
 
   const visible = (field: string) => result?.show?.includes(field) || !result?.hide?.includes(field);
-  const groups = result?.groups ?? (result ? [{ key: "", tasks: result.tasks }] : []);
+  const groups = queryGroups(result);
   function metadata(task: VaultTask) {
     return [
       { field: "due date", value: task.due, label: t("tasks.field.due", "Due") },
@@ -301,7 +301,7 @@ export function TaskQueryBlock({ host, source, refresh, open }: {
       : result.tasks.length === 0 && <p>{t("tasks.queryEmpty", "No tasks match this query.")}</p>}
     {notice && <p role="status">{notice}</p>}
     {groups.map(({ key, tasks }) => <div key={key}>
-      {result?.groups && visible("group headings") && <h4>{key || t("tasks.queryNoGroup", "Unspecified")}</h4>}
+      {!!result?.groups?.length && visible("group headings") && <h4>{key || t("tasks.queryNoGroup", "Unspecified")}</h4>}
       <ul className="tlist">
         {tasks.map((task) => <li className="task-query-row" key={taskKey(task)}>
           <Check task={task} canWrite={!!host.editNote} busy={busy === taskKey(task)} onToggle={() => void toggle(task)} />
