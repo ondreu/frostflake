@@ -41,6 +41,8 @@ fn only_item<T>(items: &[T]) -> Result<&T, VaultError> {
             "the batch returned no item",
         ))
     })
+}
+
 /// Base64 encode (RFC 4648, padded), the bytes form an attachment crosses
 /// the wire in. Hand-rolled like the desktop decoder so no crate joins the
 /// MCP binary for four lines of arithmetic.
