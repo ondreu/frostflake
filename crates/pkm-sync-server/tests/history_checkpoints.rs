@@ -466,7 +466,11 @@ async fn a_rollback_to_an_older_snapshot_is_refused_and_applies_nothing() {
         .http()
         .attack(Some(old_heads), Some(old_changes), None);
     let error = laptop.round().unwrap_err();
-    assert_eq!(error, SyncError::Untrusted("history_rollback".into()));
+    assert!(matches!(
+        error,
+        SyncError::RestoreRequired(notice)
+            if notice.code == "history_rollback" && notice.old_sequence > notice.new_sequence
+    ));
     assert_eq!(laptop.replica.snapshot(), before);
 }
 
@@ -488,7 +492,11 @@ async fn a_trimmed_changes_page_is_refused_even_when_heads_are_honest() {
         .http()
         .attack(None, Some(old_changes), None);
     let error = laptop.round().unwrap_err();
-    assert_eq!(error, SyncError::Untrusted("history_rollback".into()));
+    assert!(matches!(
+        error,
+        SyncError::RestoreRequired(notice)
+            if notice.code == "history_rollback" && notice.old_sequence > notice.new_sequence
+    ));
     assert_eq!(laptop.replica.snapshot(), before);
 }
 
@@ -529,6 +537,10 @@ async fn a_superseded_checkpoint_replay_is_refused_and_applies_nothing() {
         .http()
         .attack(None, None, Some(old_checkpoints));
     let error = laptop.round().unwrap_err();
-    assert_eq!(error, SyncError::Untrusted("checkpoint_replay".into()));
+    assert!(matches!(
+        error,
+        SyncError::RestoreRequired(notice)
+            if notice.code == "checkpoint_replay" && notice.old_sequence > notice.new_sequence
+    ));
     assert_eq!(laptop.replica.snapshot(), before);
 }

@@ -894,6 +894,14 @@ Kept:
 
 UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md`): an audit first, then fixes, then refinement one item at a time on the live setup.
 
+### Status 2026-12-13: visual Mermaid editor connected to core (branch iris/ui-connect-mermaid)
+
+- Flowchart Visual/Source editor opens from a Mermaid block's menu; every write
+  is a core-planned byte patch through the revision-checked note edit.
+- Unsupported diagram kinds open the source editor with an explicit note.
+- Unit + web + desktop scenarios and a both-theme/both-density/phone screenshot
+  matrix accompany the change; CI results are reported in the task report.
+
 ### Status 2026-12-12 22:10 UTC: checkpoint wiring merged; live UI servers up
 
 - **Merged gate-ck2 d802e24.** All six CI jobs green on run 49031289357. It brings iris/checkpoint-wiring 8ffc5e2: CMR-03 history checkpoints are now enforced end to end.
@@ -943,3 +951,15 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
 - Next: exact-SHA six-job branch gate; record run ids in `docs/verification.md` after the gate, then merge through the coding agent.
 - First branch gate 49049139670 on `221fcf2`: five jobs green, desktop red at the two-app step (`Maximum number of active sessions`); fixed by starting a second tauri-driver for the second window and re-gating.
 - Gate 49051027209 on `3c137229`: five jobs green, desktop red again because port 4445 was the first driver's native WebDriver; moved the second driver to 4555/4556 and fixed the phone screenshot path in `web_welcome.mjs`.
+
+### Status — December 13, ~01:10 UTC
+
+- gate-st merged (`fa5edaa`, all six jobs green, run 49047216474): Iris's sync-server stress fixes (SSS-02, 04, 08, 09, 10, 11) and mesh stress fixes (MESH-01, 03, 04, 05) with `MERGE_ALGORITHM` 11 (artifact state union plus criss-cross virtual merge base); the stress transport now serves checkpoints. Open: MESH-STRESS-06 (kill -9 probe divergence).
+- gate-cmr04 re-gated over `fa5edaa` as `e482fe1` (CMR-04 optional Argon2id passphrase; confirmed restore re-baseline in Settings → Sync, MCP `confirm_sync_restore`, CLI `--confirm-restore`); one test fixed for the new `revive` field. Follow-up: passphrase input on the restore screens and in the kit-restore CLI/MCP tools.
+- Iris: sheets task restarted (must keep `WEB_BROTLI_CAP = 570_000`); local network sync UI started; tags/search, tasks, mermaid, vault still running.
+
+### Status — December 13, ~02:00 UTC
+
+- gate-cmr04 merged (`14f741b`; run 49049451336 green on all six jobs, main moved only in docs before the push): CMR-04 optional Argon2id recovery passphrase and the user-confirmed restore re-baseline (Settings → Sync, MCP `confirm_sync_restore`, CLI `--confirm-restore`). Follow-up task running: passphrase input on the restore screens and kit-restore tools.
+- gate-ui1 merged (`a4f1ac9`; green on all six jobs over `14f741b`): visual Mermaid flowchart editor (Visual/Source, every edit a revision-checked core write) and Tasks (Add task quick field, live ```tasks query blocks that tick through one-byte core writes). Both "Planned" placeholders removed.
+- Tags/search connect: desktop window check failed (Files row `Gallery.md` never appeared); restarted with the failure. Flake seen once on the tasks branch: web_sync "second pending conflict" timeout (passed on rerun); watch for a repeat.

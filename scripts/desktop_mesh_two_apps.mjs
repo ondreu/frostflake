@@ -180,6 +180,8 @@ try {
     const detail = await first.run(`return {
       settings: !!document.querySelector('.settings-workspace'),
       warning: (document.querySelector('.sync-warning')?.textContent ?? '').replace(/\\d{6}/g, '[redacted]'),
+      alert: (document.querySelector('[role=alert]')?.textContent ?? '').replace(/\\d{6}/g, '[redacted]').slice(0, 200),
+      setup: document.querySelector('.settings-workspace form[aria-label]')?.getAttribute('aria-label') ?? '',
       addButton: [...document.querySelectorAll('button')].some((button) => button.textContent === 'Add a device'),
     }`);
     console.log(`Pairing did not open automatically: ${JSON.stringify(detail)}`);

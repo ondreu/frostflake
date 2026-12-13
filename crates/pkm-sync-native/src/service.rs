@@ -16,7 +16,10 @@ use std::{
 };
 
 use futures_executor::block_on;
-use pkm_sync::engine::{Engine, Report, StateStore, SyncError};
+use pkm_sync::engine::{
+    Engine, NoGuard, Report, RestoreDecision, RestoreNotice, StateStore, SyncError,
+    confirm_restore as confirm_state,
+};
 use pkm_sync::{KeyEpoch, KeyRing};
 use pkm_sync_keys::due::{self, DueRotations};
 use pkm_sync_keys::history_guard::DeviceHistory;
@@ -135,6 +138,9 @@ pub struct SyncStatus {
     pub key_rotation_pending: bool,
     /// The latest rotation attempt and its progress, without key material.
     pub key_rotation: Option<RotationProgress>,
+    /// A signed server history older than this device's pin, awaiting the
+    /// user's explicit confirmation. Sequence numbers and a code only.
+    pub restore_notice: Option<RestoreNotice>,
 }
 
 struct Inner {
@@ -162,6 +168,7 @@ struct Inner {
     rotation_force: bool,
     rotation_retry_at: Option<Instant>,
     rotation_attempts: u64,
+    restore_notice: Option<RestoreNotice>,
     /// When this device started rotations for `rotation_due`, last 24 h.
     due_rotations: DueRotations,
     /// The server reported versions the replica has not pulled.
@@ -264,6 +271,7 @@ impl SyncService {
                 rotation_force: false,
                 rotation_retry_at: None,
                 rotation_attempts: 0,
+                restore_notice: None,
                 due_rotations: DueRotations::new(
                     timing.rotation_spacing.as_millis() as u64,
                     DUE_ROTATIONS_PER_DAY,
@@ -460,6 +468,42 @@ impl SyncService {
         self.shared.changed.notify_all();
     }
 
+    /// Records a user's explicit decision to continue after a server
+    /// restore. Writes sync state only; no note bytes are touched. The next
+    /// round re-publishes this device's newer versions.
+    pub fn confirm_restore(&self, notice: &RestoreNotice) -> Result<RestoreDecision, SyncError> {
+        let shared = &self.shared;
+        let transport = shared.config.transport();
+        let trust = load_trust(&transport, &shared.store);
+        let signing = shared.store.signing_key().ok();
+        let decision = match &trust {
+            Some(trust) if !trust.members().is_empty() => {
+                let guard = DeviceHistory::new(trust, signing.as_ref());
+                block_on(confirm_state(
+                    shared.config.vault_id,
+                    &transport,
+                    &shared.store,
+                    notice,
+                    &guard,
+                ))
+            }
+            _ => block_on(confirm_state(
+                shared.config.vault_id,
+                &transport,
+                &shared.store,
+                notice,
+                &NoGuard,
+            )),
+        }?;
+        let mut inner = shared.lock();
+        inner.restore_notice = None;
+        inner.phase = Phase::Syncing;
+        inner.again = true;
+        inner.retry_at = None;
+        shared.changed.notify_all();
+        Ok(decision)
+    }
+
     pub fn status(&self) -> SyncStatus {
         let inner = self.shared.lock();
         let now = Instant::now();
@@ -488,6 +532,7 @@ impl SyncService {
                 })
                 .collect(),
             too_large: inner.too_large.clone(),
+            restore_notice: inner.restore_notice.clone(),
             key_rotation_pending: inner.key_rotation_pending,
             key_rotation: inner.key_rotation.clone().map(|mut progress| {
                 progress.retry_in_seconds = inner
@@ -788,6 +833,13 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
                             inner.retry_at =
                                 Some(Instant::now() + retry_delay(backoff, retry_after));
                             backoff = (backoff * 2).min(shared.timing.max_backoff);
+                        }
+                        SyncError::RestoreRequired(notice) => {
+                            // A restored server is a decision for the user,
+                            // never an automatic rewind or a retry loop.
+                            inner.phase = Phase::Stopped;
+                            inner.retry_at = None;
+                            inner.restore_notice = Some(notice);
                         }
                         SyncError::State(_)
                         | SyncError::Envelope(_)

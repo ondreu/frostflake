@@ -1,4 +1,4 @@
-import type { NoteHost, TaskEdit, TaskPriority, VaultTask } from "./host";
+import type { NoteHost, TaskEdit, TaskPriority, TasksQueryResult, VaultTask } from "./host";
 
 // The Tasks view's logic, pure and tested: grouping, filters, board columns,
 // the Eisenhower matrix, sorting, date labels, and the status edit. The core
@@ -274,3 +274,33 @@ export async function editTask(
     throw error;
   }
 }
+
+/**
+ * The rows a query result shows. The core sends `groups: []` when the block
+ * has no `group by`; that is one ungrouped list, not zero rows.
+ */
+export function queryGroups(result: TasksQueryResult | null): { key: string; tasks: VaultTask[] }[] {
+  if (!result) return [];
+  return result.groups?.length ? result.groups : [{ key: "", tasks: result.tasks }];
+}
+
+const PRIORITY_EMOJI: Record<TaskPriority, string> = {
+  highest: "🔺", high: "⏫", medium: "🔼", low: "⏬", lowest: "🔽",
+};
+
+/**
+ * The one line the Add task form sends to the core, before the vault's global
+ * filter is appended. Due and priority use Obsidian Tasks' emoji syntax,
+ * which Frostflake's metadata parser reads back into the task fields.
+ */
+export function composeTaskText(title: string, due: string, priority: string): string {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  if (due && dayNumber(due) !== null && !words.some((word) => /^(📅|\[due::|\(due::)/.test(word))) {
+    words.push(`📅 ${due}`);
+  }
+  const emoji = priority && PRIORITY_EMOJI[priority as TaskPriority];
+  if (emoji) words.push(emoji);
+  return words.join(" ");
+}
+
+

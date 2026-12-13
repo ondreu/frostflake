@@ -5,6 +5,7 @@ import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui
 import { DeviceMapView, meshSummary, type DeviceMap } from "../../../packages/ui/src/device-map";
 import { errorMessage, type Snapshot } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
+import { t } from "../../../packages/ui/src/i18n";
 import { SyncRules } from "../../../packages/ui/src/sync-rules";
 import {
   AddDevice, ServerAddDevice, ServerCreate, ServerDevices, SyncSetup,
@@ -24,6 +25,7 @@ export type SyncStatus = {
   removed: boolean;
   retry_in_seconds: number | null;
   rewound: boolean;
+  restore_notice?: { code: string; old_sequence: number; new_sequence: number } | null;
   rounds: number;
   pulled: number;
   pushed: number;
@@ -233,6 +235,15 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, joi
         <dt>This device</dt><dd>{status.device}</dd>
         <dt>Last synced</dt><dd>{ago(status.last_success_seconds_ago)}</dd>
         {(status.last_error || error) && <><dt>Problem</dt><dd>{status.last_error ?? error}</dd></>}
+      {status.restore_notice && (
+        <div className="sync-restore" role="alert">
+          <p>{t("sync.restore.prompt", "The sync server's history is older than this device has seen. If you restored the server from a backup, confirm to continue. A malicious rollback needs the same confirmation: confirm only when you trust the restore.")}</p>
+          <p>{t("sync.restore.sequences", "History sequence {old} on this device, {now} on the server.", { old: status.restore_notice.old_sequence, now: status.restore_notice.new_sequence })}</p>
+          <button type="button" onClick={() => void invoke("sync_confirm_restore", { notice: status.restore_notice }).then(() => store.refresh())}>
+            {t("sync.restore.confirm", "Confirm restore and continue")}
+          </button>
+        </div>
+      )}
       </dl>
       {status.removed && (
         <p className="sync-warning">

@@ -1,5 +1,29 @@
 # Verification
 
+## CMR-04 passphrase and confirmed restore (December 12, 2026)
+
+Branch `iris/cmr04-restore` from `origin/iris/checkpoint-wiring` (`8ffc5e2`),
+because `origin/main` does not contain the checkpoint wiring yet.
+
+- RED: tests committed at `c21ac5eb5358a01207f18b3279ed288bb9865c97`,
+  GitHub Actions run 49029424417. The `check` job is red on that exact SHA:
+  the passphrase and restore tests call APIs that do not exist on the base.
+  The local heavy-job guard refused `cargo test` with exit 77, so GitHub CI
+  is the machine for this change.
+- The passphrase suite is `crates/pkm-mesh/tests/recovery_passphrase.rs`:
+  wrong passphrase refused, missing passphrase refused, correct passphrase
+  restores every derived key, no-passphrase kits unchanged, and documented
+  production Argon2id parameters (64 MiB, t=3, p=1).
+- The restore suite is in `crates/pkm-sync/src/engine.rs` (module `tests`):
+  a restored server is refused as `RestoreRequired` and writes nothing
+  (no pushed version, no decision recorded); after confirmation the pin is
+  re-based and the device's newer note is pushed back with local bytes
+  unchanged.
+- `scripts/docker_sync_server.py` now checks both halves of the Docker
+  backup/restore path: refusal with `checkpoint_replay`, then the explicit
+  `--confirm-restore true` round that sends the newer bytes back.
+- Final six-job gate on the exact final SHA: see the task report.
+
 ## V9 shell gate (December 12, 2026)
 
 GitHub Actions run 48906593678 passed check, web, desktop, docker, windows and supply-chain on `d5611f8be32db007eaccb2776345f4be9d0d9009`. The native run exercised citation search, batch and recovery access, and dropping a file into a second editor while preserving the original note. The latest shell rebase includes the mesh removal fix and requires a fresh exact-commit gate.
@@ -1854,7 +1878,6 @@ a draft is unsaved.
 
 Code tree verified by CI: see the branch's final SHA in the report; this
 row is docs-only on top of it.
-=======
 ## Bughunt A2/A3 (December 12, 2026, branch `iris/bughunt-a2-a3`)
 
 A2: a wikilink keeps the form it was written in — a path-styled link
@@ -1936,6 +1959,24 @@ under filters.
 | --- | --- |
 | Parity tests | `t3_desktop_core_and_wasm_recalculate_identically_on_the_golden_fixture`, `t3_sum_cells_recalculate_identically_across_hosts` (`crates/pkm-web/tests/table_recalc_parity.rs`); `t4_filters_give_the_same_path_set_on_vault_web_and_index`, `t4_cursor_stays_stable_under_filters_and_expires_on_criteria_change` (`crates/pkm-web/tests/search_parity.rs`). Desktop command and MCP call the same core planners the WASM boundary wraps. |
 
+## Server-path sync stress (branch `iris/sync-server-stress`, 2026-12-12)
+
+Seeded randomized process-level stress of the server path
+(`scripts/stress/server_churn.py`, 3 devices, edits/renames/
+rename-vs-rename/rename-vs-edit/deletes/binary 1–8 MiB/offline
+periods/server restarts/kill -9 mid-pull, 240 s churn + 120 s settle
+per seed) on `origin/main` + `iris/sync-step3`. Details and defects
+SSS-02/04/08/09/10/11 (fixed) in `docs/bugs/2026-12-12-sync-server-stress.md`;
+minimal deterministic tests in `crates/pkm-sync-server/tests/stress_minimal.rs`
+(SSS-01..11, red first).
+
+| Check | Latest result |
+| --- | --- |
+| Unfixed seeds | 2026-12-12: seeds 1/2/3 × 240 s all diverged (exit 1; devices wedged on `vault: note_exists`, trees split 13/16/31, 31/23/19, 24/22/22). |
+| Final seeds | 2026-12-12, final branch SHA after the keychain and Android gate merges: seeds 1/2/3/42/7 × 240 s churn + 120 s settle all `ok=True`, no divergent paths, no conflict copies, all one-shot probes converged (settle times 8.2s, 16.5s, 4.1s, 8.3s, 40.1s). |
+| Minimal tests | `cargo test -p pkm-sync-server --test stress_minimal`: 11 passed (SSS-02/04/08/09/10/11 red before their fixes). |
+| Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait` (incl. the 27 existing engine tests). |
+| GitHub CI | `check.yml` on the exact final `iris/sync-server-stress` SHA: all six jobs (check, web, desktop, docker, windows, supply-chain) green; run id and per-job conclusions in the task report. |
 ## Security hunt: MCP + sync server (`iris/mcp-security-hunt`, 2026-12-12)
 
 Findings and live-probe evidence: `docs/bugs/2026-12-12-security-hunt.md`
@@ -1950,6 +1991,24 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
 | GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
 
+
+## Mesh stress hunt: B2 compaction + sync step 3 (`iris/mesh-stress-hunt`, 2026-12-12)
+
+Beyond the seed-42 churn baseline: seeds 7/1234/99991 at 240 s, 4–5
+devices, offline-device rejoin after compactions, tight compaction
+budget (`PKM_MESH_LOG_BUDGET_BYTES`), rename storms, remove/re-add,
+and `kill -9` during compaction rewrite. Post-settle assertions:
+byte-identical trees, no unresolvable pending records, complete
+per-path history (`note_versions` via the new read-only
+`pkm-mesh status`/`history`), bounded `mesh.log`, sampled peak RSS.
+Full evidence: `docs/bugs/2026-12-12-mesh-stress.md`.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12: state tests FAILED before the fixes (exit 101); `criss_cross_merge_base_dropped_on_one_device_still_merges_identically` and `interleaved_two_author_history_reopens_after_compaction` FAILED (exit 101) before the virtual-base and retention fixes. |
+| Green after the fixes | 2026-12-12 on the final code: `cargo test -p pkm-mesh --test compaction` 12/12, `key_vectors2` 4/4, `pkm-mesh-native --test state` 10/10, `--test service` 4/4; `cargo clippy --all-targets -p pkm-mesh -p pkm-mesh-native -- -D warnings` exit 0; `cargo build -p pkm-mesh-native --bin pkm-mesh` exit 0 — all through `scripts/run_heavy.sh`. |
+| Churn scenarios | 2026-12-12, binary `d463061c594f2e23a9a2f0675367f8d2...`: s7 (4 devices, 240 s) settled in 65.3 s with 0 divergences, probe left 2 (`Notes/N4.md`, `Notes/N9.md`); s1234 (5 devices, offline gamma) converged only after probe, probe 0 divergences; s99991 (4 devices, 4 MiB budget + rename storm + remove/re-add + kill-during-compact + offline delta) settled at 38 divergent paths, probe left 1 (`Notes/N12.md`); seed42 baseline settled in 65.4 s, probe 0. All history-count, pending and log-bound assertions passed. Full numbers and findings in `docs/bugs/2026-12-12-mesh-stress.md`. |
+| GitHub CI | `check.yml` on `iris/mesh-stress-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the exact final SHA; run id in the task report. |
 ## Glacier V9 shell (December 11, 2026)
 
 | Check | Latest result |
@@ -2164,3 +2223,14 @@ check, web, docker, windows and supply-chain succeeded; `desktop` failed in the 
 Gate 49051027209 on `3c137229`: check, web, docker, windows and supply-chain green; desktop still red at the second window's `POST /session` on 4445 — that port is the first driver's native WebDriver, so both sessions reached the same one-session driver. The harness now uses 4555/4556 for the second driver pair. The screenshot matrix also needed the phone Settings dialog rather than `.settings-workspace`; all 16 captures passed on the desktop host (`EXIT:0`).
 
 Gate 49053066723 on `e13a326`: all five other jobs green; desktop reached the two-app step with both sessions created but timed out waiting for the pairing code on the first window. The harness now retries by opening the pairing window explicitly and prints only redacted boolean diagnostics if the hand-off fails.
+
+## Visual Mermaid editor (iris/ui-connect-mermaid)
+
+- Six unit tests pin the editor's pure helpers (`mermaidFenceIndex` byte offsets,
+  `mermaidSourcePatch` minimal CRLF-safe patches, model mapping and both
+  reference layouts). RED: missing `mermaid-editor-model.ts`; GREEN after it.
+- Web scenario `WEB_SPIKE_ONLY=mermaid-editor`: add/rename/delete node,
+  add/delete edge, direction, undo, outside write + Reload, unsupported kind,
+  and screenshots for light/dark, both densities and a 390 px phone viewport.
+- Desktop scenario in `desktop_window.mjs`: add node, undo and outside write +
+  Reload, each checked against the note bytes on disk.

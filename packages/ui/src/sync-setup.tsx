@@ -44,7 +44,7 @@ export type ServerDevice = { device: string; name: string; revoked: boolean };
 
 export interface SyncSetupHost {
   state(): Promise<SetupState>;
-  newKit(): Promise<KitView>;
+  newKit(passphrase?: string): Promise<KitView>;
   /** Saves the kit to a new private file the user picks; false when cancelled. */
   saveKit(): Promise<boolean>;
   discardKit(): Promise<void>;
@@ -60,7 +60,7 @@ export interface SyncSetupHost {
   /** Whether first server setup still needs the recovery-kit screen. */
   serverNeedsKit(): Promise<boolean>;
   /** Creates the recovery kit for a first server setup. */
-  serverNewKit(): Promise<KitView>;
+  serverNewKit(passphrase?: string): Promise<KitView>;
   /** Claims a server with its one-time setup code. */
   serverSetup(address: string, setupCode: string, name: string, answers: string[] | null): Promise<void>;
   /** Joins a server vault by link or bare address. */
@@ -92,6 +92,7 @@ function CreateGroup({ host, suggested, onDone, onBack }: {
   host: SyncSetupHost; suggested: string; onDone: (name: string) => void; onBack: () => void;
 }) {
   const [name, setName] = useState(suggested);
+  const [passphrase, setPassphrase] = useState("");
   const [kit, setKit] = useState<KitView | null>(null);
   const [typing, setTyping] = useState(false);
   const [answers, setAnswers] = useState<string[]>(["", "", ""]);
@@ -125,10 +126,11 @@ function CreateGroup({ host, suggested, onDone, onBack }: {
     return (
       <form className="sync-setup" aria-label="Set up the first device" onSubmit={(event: FormEvent) => {
         event.preventDefault();
-        void run(async () => setKit(await host.newKit()));
+        void run(async () => setKit(await host.newKit(passphrase)));
       }}>
         <h3>Set up this device first</h3>
         <DeviceName value={name} onChange={setName} />
+        <PassphraseField value={passphrase} onChange={setPassphrase} />
         {message && <p role="alert">{message}</p>}
         <div className="sync-setup-actions">
           <button type="submit" disabled={working || !name.trim()}>Continue</button>
@@ -180,6 +182,23 @@ function CreateGroup({ host, suggested, onDone, onBack }: {
         }}>I wrote them down</button>
       </div>
     </section>
+  );
+}
+
+/** An optional kit passphrase. The warning is shown before a kit is made. */
+function PassphraseField({ value, onChange }: {
+  value: string; onChange: (value: string) => void;
+}) {
+  return (
+    <label>
+      {t("sync.kit.passphrase", "Optional recovery passphrase")}
+      <input type="password" autoComplete="new-password" value={value}
+        onChange={(event) => onChange(event.target.value)} />
+      <span className="instruction">
+        {t("sync.kit.passphrase.warning",
+          "Leave this empty to use only the 24 words. If you forget a passphrase you set here, the kit is useless: the words alone cannot restore your notes or add devices.")}
+      </span>
+    </label>
   );
 }
 
@@ -285,6 +304,7 @@ export function ServerCreate({ host, suggested, onDone, onBack }: {
   const [name, setName] = useState(suggested);
   const [address, setAddress] = useState("");
   const [setupCode, setSetupCode] = useState("");
+  const [passphrase, setPassphrase] = useState("");
   const [kit, setKit] = useState<KitView | null>(null);
   const [needsKit, setNeedsKit] = useState(false);
   const [typing, setTyping] = useState(false);
@@ -316,7 +336,7 @@ export function ServerCreate({ host, suggested, onDone, onBack }: {
     try {
       if (await host.serverNeedsKit()) {
         setNeedsKit(true);
-        setKit(await host.serverNewKit());
+        setKit(await host.serverNewKit(passphrase));
       } else {
         await setup(null);
       }
@@ -401,6 +421,7 @@ export function ServerCreate({ host, suggested, onDone, onBack }: {
         <span className="instruction">Your server prints this once. It is not your pairing code.</span>
       </label>
       <DeviceName value={name} onChange={setName} />
+      <PassphraseField value={passphrase} onChange={setPassphrase} />
       {message && <p role="alert">{message}</p>}
       <div className="sync-setup-actions">
         <button type="submit" disabled={working || !address.trim() || !setupCode.trim() || !name.trim()}>Set up</button>
