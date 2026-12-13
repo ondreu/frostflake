@@ -87,8 +87,8 @@ pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use digest::{
-    BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, ExplainedItem,
-    ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,
+    BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, EditTaskRequest,
+    ExplainedItem, ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,
     MAX_SUGGEST_LIMIT, ReviewTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
 };
 pub use durable::SYNC_POINTS;

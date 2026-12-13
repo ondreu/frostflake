@@ -4508,29 +4508,29 @@ impl Server {
         let result =
             tokio::task::spawn_blocking(move || -> Result<serde_json::Value, VaultError> {
                 if dry_run {
-                    let receipt = vault.edit_task(
-                        &path,
-                        input.line,
-                        input.task_id.as_deref(),
+                    let receipt = vault.edit_task(pkm_vault_fs::EditTaskRequest {
+                        path: &path,
+                        line: input.line,
+                        task_id: input.task_id.as_deref(),
                         field,
-                        value.as_deref(),
-                        reason.as_deref(),
-                        true,
-                    )?;
+                        value: value.as_deref(),
+                        reason: reason.as_deref(),
+                        dry_run: true,
+                    })?;
                     let mut value =
                         serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
                     value["dry_run"] = json!(true);
                     return Ok(value);
                 }
-                let receipt = vault.edit_task(
-                    &path,
-                    input.line,
-                    input.task_id.as_deref(),
+                let receipt = vault.edit_task(pkm_vault_fs::EditTaskRequest {
+                    path: &path,
+                    line: input.line,
+                    task_id: input.task_id.as_deref(),
                     field,
-                    value.as_deref(),
-                    reason.as_deref(),
-                    false,
-                )?;
+                    value: value.as_deref(),
+                    reason: reason.as_deref(),
+                    dry_run: false,
+                })?;
                 let mut value = serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
                 if let Some(status) = index_after_write(&vault, vec![path.clone()]) {
                     value["search_index"] = serde_json::to_value(status).unwrap_or_default();

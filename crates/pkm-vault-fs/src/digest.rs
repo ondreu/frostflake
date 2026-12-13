@@ -1202,7 +1202,23 @@ impl Vault {
     ) -> Result<CompleteTaskReceipt, VaultError> {
         self.complete_task_inner(path, line, task_id, action, reason, false)
     }
+}
 
+/// What [`Vault::edit_task`] takes: the note, the task's line or block id,
+/// the field, its new value (or `None` to remove), the audit reason, and
+/// whether to only plan.
+#[derive(Clone, Copy, Debug)]
+pub struct EditTaskRequest<'a> {
+    pub path: &'a str,
+    pub line: Option<usize>,
+    pub task_id: Option<&'a str>,
+    pub field: TaskField,
+    pub value: Option<&'a str>,
+    pub reason: Option<&'a str>,
+    pub dry_run: bool,
+}
+
+impl Vault {
     /// Sets or removes one inline field of a task line (due, scheduled,
     /// start, priority, or repeat) through the shared planner, in the
     /// line's own form. Date values may be natural words resolved
@@ -1212,14 +1228,17 @@ impl Vault {
     /// edit never spawns).
     pub fn edit_task(
         &self,
-        path: &str,
-        line: Option<usize>,
-        task_id: Option<&str>,
-        field: TaskField,
-        value: Option<&str>,
-        reason: Option<&str>,
-        dry_run: bool,
+        request: EditTaskRequest<'_>,
     ) -> Result<CompleteTaskReceipt, VaultError> {
+        let EditTaskRequest {
+            path,
+            line,
+            task_id,
+            field,
+            value,
+            reason,
+            dry_run,
+        } = request;
         crate::audit::valid_reason(reason)?;
         let filter = self.task_filter()?;
         let today = today_of(None)?;

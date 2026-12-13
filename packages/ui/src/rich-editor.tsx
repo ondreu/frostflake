@@ -2358,21 +2358,12 @@ class NoteController {
         } else {
           return;
         }
-        const steps: Step[] = [];
-        for (const patch of patches) {
-          if (patch.startByte < current.start || patch.endByte > current.end + 1) {
-            this.env.onStatus(CONFLICT_TASK);
-            return;
-          }
-          steps.push({
-            unitHash: current.hash,
-            startUtf16: utf16At(base.bytes, patch.startByte),
-            endUtf16: utf16At(base.bytes, patch.endByte),
-            text: patch.replacement,
-          });
-        }
-        if (!steps.length) return;
-        if (await this.commitSteps(steps, CONFLICT_TASK)) {
+        // The completion patch covers the whole line (and, on a
+        // recurrence spawn, the next line after it): outside this
+        // unit's content range, so it cannot go through transaction
+        // steps. Write it directly at the base revision instead -
+        // same revision check, same adopt tail.
+        if (await this.commitPatches(patches, CONFLICT_TASK)) {
           if (done && !checked && spawned) {
             this.env.onStatus(t("tasks.doneSpawned", "Task done. Next occurrence added."));
           } else if (done && !checked) {
