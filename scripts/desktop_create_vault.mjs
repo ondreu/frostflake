@@ -193,7 +193,8 @@ try {
 
   // 3. The same create from the welcome screen (no vault named on launch).
   window = await launch({ pick });
-  await create(window, { name: "Created from welcome", starter: true, fromWelcome: true });
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Created empty'");
+  await create(window, { name: "Created from welcome", starter: true });
   await verify(window, { target: join(places, "Created from welcome"), name: "Created from welcome", starter: true });
 
   if (extras) {
