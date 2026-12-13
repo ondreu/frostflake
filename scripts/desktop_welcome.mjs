@@ -316,7 +316,7 @@ try {
   } });
   assert.ok(daily.ok, JSON.stringify(daily));
   const withDaily = await files(obsidian);
-  assert.ok(withDaily["Diary/11.12.2026.md"], "a new daily note follows the vault's own format");
+  assert.ok("Diary/11.12.2026.md" in withDaily, "a new daily note follows the vault's own format");
 
   // Restart: the decision survived, and the vault opens writable with no
   // confirmation. Revoking makes it read-only again, byte for byte.
