@@ -103,8 +103,9 @@ fn kit_passphrase(arguments: &mut Vec<String>) -> Result<String, String> {
             if position + 1 >= arguments.len() {
                 return Err("--passphrase-file needs a file".into());
             }
-            arguments.remove(position + 1);
-            arguments.remove(position)
+            let path = arguments.remove(position + 1);
+            arguments.remove(position);
+            path
         };
         Some(PathBuf::from(path))
     } else {
