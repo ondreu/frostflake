@@ -1577,6 +1577,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const typeForm = "form[aria-label='New type']";
   await setSheetValue(`${typeForm} input[placeholder='Person']`, "Project");
   await setSheetValue(`${typeForm} input[placeholder='People']`, "Projects");
+  await setSheetValue(`${typeForm} input[placeholder='Templates/Person.md']`, "Templates/Project.md");
   await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add a property")));
   await setSheetValue("input[aria-label='Property 1 key']", "status");
   await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add type")));
