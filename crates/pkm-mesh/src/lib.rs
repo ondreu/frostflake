@@ -49,7 +49,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 11;
+pub const MERGE_ALGORITHM: u16 = 12;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -2013,6 +2013,57 @@ impl Replica {
             for head in &heads {
                 for parent in &self.versions[head].parents {
                     keep.insert(*parent);
+                }
+            }
+        }
+        // MESH-STRESS-06: a version that is not a head today becomes a
+        // merge base as soon as a concurrent head arrives, and
+        // `merge`/`conflict_live` read base bytes through local content
+        // cells: a device that dropped them shows the fallback side
+        // while a peer that kept them merges. Keep every join (a
+        // version with 2+ parents) plus a bounded window of recent
+        // ancestors of every live head — the versions a later edit is
+        // based on. The window is small (16) and bounded by path, so a
+        // tight budget still compacts a long linear edit chain.
+        for (id, version) in &self.versions {
+            if version.parents.len() >= 2 && version.has_content() {
+                keep.insert(*id);
+            }
+        }
+        const ANCESTOR_WINDOW: usize = 16;
+        for key in self.by_path.keys() {
+            let mut queue: std::collections::VecDeque<(VersionId, usize)> =
+                self.heads(key).into_iter().map(|id| (id, 0)).collect();
+            let mut seen: BTreeSet<VersionId> = BTreeSet::new();
+            while let Some((id, depth)) = queue.pop_front() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let Some(version) = self.versions.get(&id) else {
+                    continue;
+                };
+                if version.has_content() && path_key(&version.path).ends_with(".md") {
+                    keep.insert(id);
+                }
+                if depth < ANCESTOR_WINDOW {
+                    queue.extend(
+                        version
+                            .parents
+                            .iter()
+                            .copied()
+                            .map(|parent| (parent, depth + 1)),
+                    );
+                }
+            }
+        }
+        // Rename collapse merges over the tombstone's base bytes too;
+        // keep them so it cannot depend on local retention either.
+        for key in self.by_path.keys() {
+            for head in self.heads(key) {
+                if !self.versions[&head].has_content() {
+                    for base in self.deleted_base(head) {
+                        keep.insert(base);
+                    }
                 }
             }
         }

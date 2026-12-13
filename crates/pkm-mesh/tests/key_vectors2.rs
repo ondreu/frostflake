@@ -92,7 +92,8 @@ fn session_proof_message_layout_is_pinned() {
     // 9: B2 compaction (lazy content) + step 3 rename collapse combined.
     // 10: artifact state append union.
     // 11: criss-cross virtual merge base (mesh stress hunt, seed 7).
-    assert_eq!(MERGE_ALGORITHM, 11);
+    // 12: text merge bases stay resident across compaction (MESH-STRESS-06).
+    assert_eq!(MERGE_ALGORITHM, 12);
 }
 
 #[test]
