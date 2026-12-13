@@ -47,7 +47,6 @@ type Exports = {
   pkm_index_remove(ptr: number, len: number): number;
   pkm_index_search(ptr: number, len: number): number;
   pkm_base_view_edit(ptr: number, len: number): number;
-  pkm_template_from_fields(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -237,8 +236,6 @@ export type Core = {
   queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[], path?: string): BaseResult;
   /** Minimal byte patches for one view definition edit; throws `{message}`. */
   planBaseViewEdit(source: string, edit: BaseViewEdit): Patch[];
-  /** Renders a template note from a type name and its fields; throws `{message}`. */
-  templateFromFields(typeName: string, properties: [string, string][]): string;
   /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a structural Markdown table edit in the unit at `start..end`; throws `{message}`. */
@@ -421,6 +418,7 @@ type SheetsExports = {
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_sheet_formulas(ptr: number, len: number): number;
   pkm_xlsx_export(ptr: number, len: number): number;
+  pkm_template_from_fields(ptr: number, len: number): number;
 };
 
 let sheetsModule: Promise<SheetsExports> | null = null;
@@ -431,7 +429,7 @@ let sheetsModule: Promise<SheetsExports> | null = null;
  * except the result stays bytes so an XLSX workbook is not decoded as text.
  */
 export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): Promise<{
-  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   sheetsModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -453,7 +451,9 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
             ? swasm.pkm_cell_edit(args[0], args[1], args[2], args[3])
             : name === "pkm_sheet_formulas"
               ? swasm.pkm_sheet_formulas(args[0], args[1])
-              : swasm.pkm_xlsx_export(args[0], args[1]);
+              : name === "pkm_xlsx_export"
+                ? swasm.pkm_xlsx_export(args[0], args[1])
+                : swasm.pkm_template_from_fields(args[0], args[1]);
       } finally {
         for (const [ptr, len] of allocations) swasm.pkm_free(ptr, len);
       }
@@ -817,13 +817,6 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       return (output.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
         startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
       }));
-    },
-    templateFromFields(typeName, properties) {
-      const request = new TextEncoder().encode(JSON.stringify({ type_name: typeName, properties }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_template_from_fields(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
-      if (status !== 0 || typeof output !== "string") throw { message: output?.error ?? "The template could not be rendered." };
-      return output;
     },
     graph(notes, center, depth) {
       const request = new TextEncoder().encode(JSON.stringify({ notes, center, depth }));

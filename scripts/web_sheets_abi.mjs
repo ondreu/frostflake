@@ -8,7 +8,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_sheets.wasm")
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the sheets module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_sheet", "pkm_cell_edit", "pkm_sheet_formulas", "pkm_xlsx_export"]) {
+for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_sheet", "pkm_cell_edit", "pkm_sheet_formulas", "pkm_xlsx_export", "pkm_template_from_fields"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -56,4 +56,11 @@ const [xlsxCode, xlsx] = call("pkm_xlsx_export", JSON.stringify({
 assert.equal(xlsxCode, 0);
 assert.equal(decode(xlsx.subarray(0, 2)), "PK");
 assert.ok(decode(xlsx).includes("<f>A2*3</f><v>6</v>"));
-console.log("web_sheets_abi: sheet formulas and XLSX export OK");
+const [tplCode, tplBytes] = call("pkm_template_from_fields", JSON.stringify({
+  type_name: "Person", properties: [["age", "number"], ["name", "text"]],
+}));
+assert.equal(tplCode, 0);
+const tpl = JSON.parse(decode(tplBytes));
+assert.ok(tpl.startsWith("---\ntype: Person\n"), tpl);
+assert.ok(tpl.includes("age:"), tpl);
+console.log("web_sheets_abi: sheet formulas, XLSX export and templates OK");

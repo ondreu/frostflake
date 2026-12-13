@@ -876,7 +876,12 @@ export function browserHost(
       return core.planBaseViewEdit(source, edit);
     },
     async templateFromFields(typeName, properties) {
-      return core.templateFromFields(typeName, properties);
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify({ type_name: typeName, properties }));
+      const [status, bytes] = sheets.call("pkm_template_from_fields", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0 || typeof output !== "string") throw { message: output?.error ?? "The template could not be rendered." };
+      return output;
     },
     async planCellEdit(source, row, column, value) {
       const sheets = await loadSheets();

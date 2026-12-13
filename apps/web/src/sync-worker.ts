@@ -126,9 +126,6 @@ const noCore: Core = {
   planBaseViewEdit() {
     throw new Error("the sync worker does not edit bases");
   },
-  templateFromFields() {
-    throw new Error("the sync worker does not render templates");
-  },
   graph() {
     throw new Error("the sync worker does not build graphs");
   },

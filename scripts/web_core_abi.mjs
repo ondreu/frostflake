@@ -142,12 +142,6 @@ const viewAfter = new TextDecoder().decode(viewBefore.subarray(0, viewPatch.star
   + new TextDecoder().decode(viewBefore.subarray(viewPatch.end_byte));
 assert.equal(viewAfter, baseSource.replace("type: table", "type: cards"));
 assert.ok(viewAfter.includes("    groupOrder:\n      - status\n"));
-const [tplCode, tpl] = callRaw("pkm_template_from_fields", JSON.stringify({
-  type_name: "Person", properties: [["age", "number"], ["name", "text"]],
-}));
-assert.equal(tplCode, 0);
-assert.ok(tpl.startsWith("---\ntype: Person\n"), tpl);
-assert.ok(tpl.includes("age:"), tpl);
 // Markdown tables: a cell edit inside the table unit, pipes escaped.
 const md = "| a | b |\n|---|---|\n| x |  |\n";
 const [tableCode, tablePlan] = callRaw("pkm_table_cell_edit", md,

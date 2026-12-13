@@ -54,8 +54,14 @@ pub fn cell_edit(source: &[u8], request: &[u8]) -> (i32, String) {
         return (3, String::new());
     };
     match serde_json::from_slice::<CellEdit>(request) {
-        Ok(edit) => (0, pkm_core::sheet::cell_edit_json(source, edit.row, edit.column, &edit.value)),
-        Err(_) => (5, serde_json::json!({ "code": "invalid_request" }).to_string()),
+        Ok(edit) => (
+            0,
+            pkm_core::sheet::cell_edit_json(source, edit.row, edit.column, &edit.value),
+        ),
+        Err(_) => (
+            5,
+            serde_json::json!({ "code": "invalid_request" }).to_string(),
+        ),
     }
 }
 
@@ -72,6 +78,53 @@ pub fn xlsx_export(request: &[u8]) -> (i32, Vec<u8>) {
         Ok(bytes) => (0, bytes),
         Err(message) => (5, message.into_bytes()),
     }
+}
+
+/// Renders a template note from a type's fields; the request is
+/// `{"type_name", "properties": [["key", "kind"]]}`, the result a JSON string.
+pub fn template_from_fields(request: &[u8]) -> (i32, String) {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        type_name: String,
+        properties: Vec<(String, String)>,
+    }
+    let Ok(request) = serde_json::from_slice::<Request>(request) else {
+        return (
+            5,
+            serde_json::json!({ "error": "invalid request" }).to_string(),
+        );
+    };
+    let mut properties = Vec::with_capacity(request.properties.len());
+    for (key, kind) in &request.properties {
+        let kind = match kind.as_str() {
+            "text" => pkm_objects::PropertyKind::Text,
+            "number" => pkm_objects::PropertyKind::Number,
+            "date" => pkm_objects::PropertyKind::Date,
+            "checkbox" => pkm_objects::PropertyKind::Checkbox,
+            "list" => pkm_objects::PropertyKind::List,
+            "link" => pkm_objects::PropertyKind::Link,
+            _ => {
+                return (
+                    5,
+                    serde_json::json!({ "error": format!("unknown property kind: {kind}") })
+                        .to_string(),
+                );
+            }
+        };
+        properties.push((key.clone(), kind));
+    }
+    let text = pkm_objects::template_from_fields(&request.type_name, &properties);
+    (0, serde_json::json!(text).to_string())
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_template_from_fields(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = template_from_fields(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
 }
 
 /// # Safety
@@ -128,7 +181,12 @@ pub unsafe extern "C" fn pkm_cell_edit(
     request_len: usize,
 ) -> i32 {
     // SAFETY: guaranteed by the caller.
-    let (code, json) = unsafe { cell_edit(input(source_ptr, source_len), input(request_ptr, request_len)) };
+    let (code, json) = unsafe {
+        cell_edit(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
     set_result(json.into_bytes());
     code
 }
