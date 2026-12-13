@@ -941,3 +941,4 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
 - Group creation now opens the pairing window before leaving setup, so the first device shows its code at once; joining shows progress and a clear result. The browser, which has no mesh transport, shows a desktop-app note instead of a disabled planned control.
 - New evidence: `packages/ui/tests/sync-local-flow.test.ts` (stable keys, English defaults, no secrets in status) and `scripts/desktop_mesh_two_apps.mjs` in the desktop gate (two app instances, loopback, byte-exact note).
 - Next: exact-SHA six-job branch gate; record run ids in `docs/verification.md` after the gate, then merge through the coding agent.
+- First branch gate 49049139670 on `221fcf2`: five jobs green, desktop red at the two-app step (`Maximum number of active sessions`); fixed by starting a second tauri-driver for the second window and re-gating.

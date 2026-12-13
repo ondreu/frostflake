@@ -2156,3 +2156,7 @@ a reload / window restart.
 `scripts/desktop_mesh_two_apps.mjs` was added to `scripts/desktop_checks.sh`: two real desktop windows on one machine pair over loopback and compare the synced note byte for byte; pairing codes and recovery words stay out of logs and captures. `scripts/web_welcome.mjs` asserts the browser note and captures the sync panel in both themes, both densities and four viewport sizes under `test-results/ui-b-welcome/`.
 
 The exact-SHA check, web, desktop, docker, windows and supply-chain job results belong here after the branch gate finishes; they are not claimed here.
+
+### 2026-12-13, first branch gate 49049139670 on `221fcf2`
+
+check, web, docker, windows and supply-chain succeeded; `desktop` failed in the new two-app step with `POST /session: session not created — Maximum number of active sessions`. tauri-driver allows one active session per process, so the harness now starts a second driver on port 4445 (native port 4455) for the second window. Re-gated on the exact fix SHA below.

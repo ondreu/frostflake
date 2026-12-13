@@ -19,10 +19,12 @@ import { join, resolve } from "node:path";
 const [desktopBinary] = process.argv.slice(2).map((path) => resolve(path));
 assert.ok(desktopBinary, "usage: desktop_mesh_two_apps.mjs PKM_DESKTOP");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
+// tauri-driver serves one session at a time. Two windows need two drivers.
+const secondDriver = process.env.TAURI_DRIVER_URL_2 ?? "http://127.0.0.1:4445";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
-async function webdriver(method, path, body) {
-  const response = await fetch(`${driver}${path}`, {
+async function webdriver(url, method, path, body) {
+  const response = await fetch(`${url}${path}`, {
     method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body),
   });
   const { value } = await response.json();
@@ -31,8 +33,8 @@ async function webdriver(method, path, body) {
 }
 
 class Window {
-  constructor(id) { this.id = id; }
-  call(method, path, body) { return webdriver(method, `/session/${this.id}${path}`, body); }
+  constructor(url, id) { this.url = url; this.id = id; }
+  call(method, path, body) { return webdriver(this.url, method, `/session/${this.id}${path}`, body); }
   async find(using, value) {
     for (let attempt = 0; ; attempt++) {
       try { return (await this.call("POST", "/element", { using, value }))[ELEMENT]; } catch (error) {
@@ -76,8 +78,25 @@ async function waitFor(check, what, tries = 300) {
 
 const workspace = await mkdtemp(join(tmpdir(), "pkm-two-apps-"));
 const sessions = [];
+let secondDriverProcess;
+let secondDriverError = "";
 
-async function launch(config, places) {
+async function startSecondDriver() {
+  secondDriverProcess = spawn("tauri-driver", ["--port", "4445", "--native-port", "4455"]);
+  secondDriverProcess.stderr.on("data", (chunk) => {
+    secondDriverError = (secondDriverError + chunk).slice(-2000);
+  });
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      const response = await fetch(`${secondDriver}/status`);
+      if (response.ok) return;
+    } catch { /* not listening yet */ }
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(`the second tauri-driver did not start on port 4445: ${secondDriverError}`);
+}
+
+async function launch(config, places, url = driver) {
   const wrapper = join(workspace, `app-${config}.sh`);
   await writeFile(wrapper, "#!/bin/sh\n"
     + `export PKM_CONFIG_DIR='${join(workspace, config)}'\n`
@@ -87,11 +106,11 @@ async function launch(config, places) {
     + "export PKM_TEST_MESH_DISCOVERY=off\n"
     + `exec '${desktopBinary}' 2>>'${join(workspace, config + ".log")}'\n`);
   await chmod(wrapper, 0o755);
-  const session = (await webdriver("POST", "/session", {
+  const session = (await webdriver(url, "POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
   })).sessionId;
-  sessions.push(session);
-  return new Window(session);
+  sessions.push({ url, id: session });
+  return new Window(url, session);
 }
 
 async function createVault(window, name) {
@@ -112,13 +131,14 @@ async function openSync(window) {
 }
 
 try {
+  await startSecondDriver();
   const firstPlaces = join(workspace, "First");
   const secondPlaces = join(workspace, "Second");
   await mkdir(firstPlaces);
   await mkdir(secondPlaces);
 
   const first = await launch("first-config", firstPlaces);
-  const second = await launch("second-config", secondPlaces);
+  const second = await launch("second-config", secondPlaces, secondDriver);
   assert.notEqual(first.id, second.id, "both apps run in their own driver session");
 
   await createVault(first, "First notes");
@@ -188,6 +208,7 @@ try {
 
   console.log("Two desktop apps paired over loopback and synced a note byte for byte.");
 } finally {
-  for (const session of sessions) await webdriver("DELETE", `/session/${session}`).catch(() => {});
+  for (const { url, id } of sessions) await webdriver(url, "DELETE", `/session/${id}`).catch(() => {});
+  if (secondDriverProcess) secondDriverProcess.kill("SIGKILL");
   await rm(workspace, { recursive: true, force: true });
 }
