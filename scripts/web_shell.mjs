@@ -96,8 +96,11 @@ async function checkDesktop() {
   assert.deepEqual(await results.boundingBox(), original, "Quick access results keep their geometry during filtering");
   await quick.press("Enter");
   await page.getByRole("tab", { name: "Start here", selected: true }).waitFor();
-  await file(page, "Knowledge").click();
-  const knowledge = page.getByRole("tab", { name: "Knowledge" });
+  // Navigation replaces the active tab; a second tab comes from +.
+  await page.getByRole("button", { name: "New tab", exact: true }).click();
+  await quick.fill("Knowledge");
+  await quick.press("Enter");
+  const knowledge = page.getByRole("tab", { name: "Knowledge", selected: true });
   await knowledge.waitFor();
   await knowledge.focus();
   await knowledge.press("ArrowLeft");
