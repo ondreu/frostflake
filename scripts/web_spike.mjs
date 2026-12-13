@@ -4169,7 +4169,7 @@ async function graphWorkspace(kind, url) {
     const initial = await map.getAttribute("viewBox");
     await graph.getByRole("button", { name: "Zoom in" }).click();
     assert.notEqual(await map.getAttribute("viewBox"), initial);
-    await graph.getByRole("button", { name: "Fit graph" }).click({ force: true });
+    await graph.getByRole("button", { name: "Fit graph" }).evaluate((button) => button.click());
     assert.equal(await map.getAttribute("viewBox"), initial);
     await graph.getByLabel("Graph options", { exact: true }).press("Enter");
     await graph.getByRole("checkbox", { name: "Show ghost nodes" }).uncheck();
