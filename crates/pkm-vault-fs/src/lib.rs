@@ -58,6 +58,7 @@ mod staging;
 mod sync_replica;
 mod tag_rename;
 mod tag_tree;
+mod templates;
 mod trash;
 pub use pkm_retrieval::metadata::TagMatch;
 pub use pkm_retrieval::tags::{TagNode, TagTree};
@@ -75,7 +76,7 @@ pub use app_vaults::{
     remove_vault, save_vault_location, validate_vault_folder, vault_location, vault_name,
     vault_path, vaults_root,
 };
-pub use attachments::AttachmentReceipt;
+pub use attachments::{AttachmentInfo, AttachmentReceipt, FolderImportReport};
 pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
 };
@@ -123,9 +124,13 @@ pub use tasks::{
     AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup, QueryTaskHit,
     TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult, TaskStateFilter,
 };
+pub use templates::{
+    TemplateCreateReceipt, TemplateEntry, TemplateInsert, TemplateInsertPlan,
+    TemplateInsertReceipt, TemplateList,
+};
 pub use trash::RestoreReceipt;
 pub use typed::{
-    NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, app_config_dir,
+    NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, TemplatePlan, app_config_dir,
     default_profile_path, find_profile, profile_hash, read_profile, resolve_now, time_zone_of,
 };
 pub use vector_store::default_index_dir;

@@ -2571,7 +2571,7 @@ async function seeded(kind, url) {
       const pad = (value) => String(value).padStart(2, "0");
       return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
     });
-    const plan = await page.evaluate((day) => window.pkmSpike.core.seedPlan(day), today);
+    const plan = await page.evaluate(async (day) => await window.pkmSpike.core.seedPlan(day), today);
     const byPath = new Map(Object.entries(await exportStore(page)));
     assert.equal(byPath.size, plan.length, `store holds the ${plan.length} seeded files`);
     for (const file of plan) {
@@ -3045,6 +3045,104 @@ async function createImport(kind, url) {
     assert.equal(standup.path, "Standup.md");
     assert.equal(await storedText("Standup.md"),
       "---\ntags: [person]\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
+    // Templates journey (refine-templates): listTemplates reads the root
+    // Templates/ fallback, variables render in full, {{cursor}} reports its
+    // byte, and insertTemplate merges frontmatter in one revision-checked
+    // write. Fixed local time comes from the page clock via a stubbed Date
+    // is not available here, so variable checks stay structural (title/date
+    // shapes) while byte-exactness is pinned on the merged result below.
+    const listed = await host(async () => window.pkmSpike.host.listTemplates());
+    assert.deepEqual(listed.templates.map((entry) => entry.path), ["Templates/Person.md"], JSON.stringify(listed));
+    // A template with every variable + cursor, created through the host.
+    await page.evaluate(async () => {
+      await window.pkmSpike.store.put("Templates/Full.md", new TextEncoder().encode(
+        "---\ncompany: Acme\n---\n\n# {{title}} [{{type}}] {{year}}\n\n{{cursor}}Body {{date}}.\n"));
+      await window.pkmSpike.store.put("Target.md", new TextEncoder().encode(
+        "---\ntags: [work]\n---\n\n# Target\n\nTail.\n"));
+    });
+    const full = await host(async () =>
+      window.pkmSpike.host.createNote({ title: "Full note", templatePath: "Templates/Full.md" }));
+    assert.equal(full.path, "Full note.md");
+    const fullText = await storedText("Full note.md");
+    assert.match(fullText, /^---\ncompany: Acme\n---\n\n# Full note \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\n$/);
+    assert.equal(typeof full.cursor_byte, "number");
+    assert.equal(fullText.slice(full.cursor_byte, full.cursor_byte + 4), "Body");
+    // Insert: frontmatter merges without duplicating `tags`, body at caret.
+    const inserted = await page.evaluate(async () => {
+      const host = window.pkmSpike.host;
+      const note = await host.readNote("Target.md");
+      const at = note.source.indexOf("Tail.");
+      return host.insertTemplate({
+        path: "Target.md", revision: note.revision, atByte: at, replaceLen: 0,
+        templatePath: "Templates/Full.md",
+      });
+    });
+    const targetText = await storedText("Target.md");
+    assert.match(targetText, /^---\ntags: \[work\]\ncompany: Acme\n---\n\n# Target\n\n\n# Target \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\nTail\.\n$/);
+    assert.equal(targetText.slice(inserted.cursor_byte, inserted.cursor_byte + 4), "Body");
+    // A stale revision writes nothing.
+    const stale = await page.evaluate(async () => {
+      try {
+        await window.pkmSpike.host.insertTemplate({
+          path: "Target.md", revision: "0".repeat(64), atByte: 0, replaceLen: 0,
+          templatePath: "Templates/Full.md",
+        });
+        return null;
+      } catch (error) { return error; }
+    });
+    assert.equal(stale.kind, "conflict", JSON.stringify(stale));
+    assert.equal(await storedText("Target.md"), targetText);
+    // The slash menu offers the picker item and opens the template picker,
+    // following the slashInsert pattern on a one-paragraph note: focus the
+    // text unit, caret to its end, then type the query.
+    await page.evaluate(async () => {
+      await window.pkmSpike.store.put("Slash target.md", new TextEncoder().encode("Base paragraph.\n"));
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, "Slash target.md", "preview");
+    const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Base paragraph." }).first();
+    await para.click();
+    await caretToEnd(para);
+    for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Shift+End");
+    await page.keyboard.type("/template");
+    const card = page.locator('[data-slash-kind="items"]');
+    await card.waitFor();
+    assert.match(await card.textContent(), /Insert template/);
+    await page.keyboard.press("Enter");
+    const picker = page.locator('[data-slash-kind="templates"]');
+    await picker.waitFor();
+    assert.match(await picker.textContent(), /Full/);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    // Visual evidence: the New note dialog with the template picker, in
+    // both themes and densities, plus the phone width (representative
+    // combinations, stored under test-results, never committed).
+    const shots = resolve("test-results", "templates");
+    await mkdir(shots, { recursive: true });
+    for (const theme of ["light", "dark"]) {
+      for (const density of ["comfortable", "compact"]) {
+        await page.evaluate(([t, d]) => {
+          document.documentElement.dataset.theme = t;
+          document.documentElement.dataset.density = d;
+        }, [theme, density]);
+        await page.keyboard.press("Control+K");
+        await page.getByPlaceholder("Search files and commands").fill("New note from template").catch(() => {});
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "New note", exact: true }).first().click().catch(() => {});
+        await page.locator("dialog.new-object").waitFor({ timeout: 5000 }).catch(() => {});
+        await page.screenshot({ path: join(shots, `new-note-${theme}-${density}.png`), animations: "disabled" });
+        await page.keyboard.press("Escape");
+      }
+    }
+    const phoneContext = await browser.newContext({ viewport: { width: 412, height: 915 } });
+    const phone = await phoneContext.newPage();
+    await phone.goto(`${url}?store=${kind}`);
+    await phone.waitForFunction(() => window.pkmSpike);
+    await phone.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await phone.screenshot({ path: join(shots, "new-note-phone.png"), animations: "disabled" });
+    await phoneContext.close();
     // importAttachment: exact bytes, unique second name.
     const png = [0x89, 0x50, 0x4e, 0x47, 0x73, 0x79, 0x6e];
     const importBytes = (bytes, name) => page.evaluate(async ([raw, fileName]) =>
@@ -3175,6 +3273,86 @@ async function createImport(kind, url) {
     const droppedErrors = page.errors.slice(errorsBeforeDrop);
     assert.ok(droppedErrors.every((error) => /not valid UTF-8/.test(String(error?.message ?? error))),
       `unexpected page errors: ${droppedErrors.map((e) => String(e?.message ?? e)).join(", ")}`);
+
+    // Drop a link onto the note: the URL text lands in the note bytes, and
+    // nothing is fetched or imported for it.
+    await page.evaluate(async () => {
+      const data = new DataTransfer();
+      data.setData("text/uri-list", "https://example.invalid/page\n");
+      const view = document.querySelectorAll(".preview .ProseMirror")[0];
+      const rect = view.getBoundingClientRect();
+      const ev = new DragEvent("drop", {
+        bubbles: true, cancelable: true,
+        clientX: rect.left + 20, clientY: rect.top + 20,
+      });
+      Object.defineProperty(ev, "dataTransfer", { value: data });
+      view.dispatchEvent(ev);
+    });
+    const linkLanded = await page.waitForFunction(async () => {
+      const bytes = await window.pkmSpike.store.readBytes("Web plain note.md");
+      return bytes !== null
+        && new TextDecoder().decode(bytes).includes("https://example.invalid/page");
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(linkLanded, true, "dropped link text landed in the note");
+    assert.deepEqual(
+      (await page.evaluate(async () => (await window.pkmSpike.store.list())
+        .filter((path) => path.startsWith("https:")))),
+      [],
+      "a dropped link imported nothing",
+    );
+
+    // Import a folder through the explorer picker: files keep their shape,
+    // hidden entries are skipped, and a taken path lands beside, never on top.
+    await page.evaluate(async () => {
+      const input = document.querySelector('input[aria-label="Import a folder"]');
+      if (!input) throw new Error("no import-folder control");
+      const files = [
+        new File(["# From another app\n"], "note.md", { type: "text/markdown" }),
+        new File(["plain bytes"], "data.txt", { type: "text/plain" }),
+        new File(["{}"], ".hidden.json", { type: "application/json" }),
+      ];
+      for (const file of files) {
+        Object.defineProperty(file, "webkitRelativePath", { value: `Imported/${file.name}` });
+      }
+      const transfer = new DataTransfer();
+      for (const file of files) transfer.items.add(file);
+      Object.defineProperty(input, "files", { value: transfer.files });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const folderLanded = await page.waitForFunction(async () => {
+      const all = await window.pkmSpike.store.list();
+      return all.includes("Imported/note.md") && all.includes("Imported/data.txt");
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(folderLanded, true, "folder import landed with its shape");
+    assert.equal((await exportBytes(page))["Imported/note.md"].toString("utf8"), "# From another app\n");
+    assert.deepEqual(
+      (await page.evaluate(async () => (await window.pkmSpike.store.list())
+        .filter((path) => path.includes(".hidden")))),
+      [],
+      "folder import skipped the hidden entry",
+    );
+
+    // A PDF embed shows its first page and an audio embed a player, rather
+    // than a plain link.
+    await page.evaluate(async () => {
+      const store = window.pkmSpike.store;
+      await store.put("Attachments/show.pdf", new TextEncoder().encode("%PDF-1.7 synthetic\n"));
+      await store.put("Attachments/tone.mp3", new TextEncoder().encode("ID3 synthetic audio"));
+      await store.put("Media note.md", new TextEncoder().encode(
+        "# Media\n\n![[Attachments/show.pdf]]\n\n![[Attachments/tone.mp3]]\n",
+      ));
+    });
+    await page.reload();
+    await page.locator('nav[aria-label="Files"]').waitFor();
+    await page.locator('button[title="Media note.md"]').click();
+    // The loop above embedded loop1..10 PDFs in the previous note, and the
+    // preview still holds them while this note loads; scope the waits to
+    // this note's own embeds (the strict-mode locator otherwise matches
+    // every accumulated att-pdf frame, as the gate commit shows too).
+    await page.locator('iframe.att-pdf[title="show.pdf"]').waitFor({ timeout: 20000 });
+    await page.locator("audio.att-media").first().waitFor({ timeout: 20000 });
+    assert.equal(await page.evaluate(() => document.querySelectorAll("a[href*='show.pdf']").length), 0,
+      "the PDF embed is a preview, not a bare link");
     await context.close();
     report.createImport = report.createImport ?? [];
     report.createImport.push({ requested: kind, store: page.store.kind });
