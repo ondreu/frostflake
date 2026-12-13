@@ -103,6 +103,29 @@ struct Log {
 /// framed history before the log is rewritten as checkpoint + tail.
 pub const LOG_BUDGET: usize = 32 * 1024 * 1024;
 
+/// The compaction budget as a named default, so tests and the stress
+/// harness can state the production bound without hardcoding it.
+pub const DEFAULT_LOG_BUDGET: usize = LOG_BUDGET;
+
+/// Parses a candidate budget override: a positive byte count wins,
+/// anything else (unset text, `0`, garbage) keeps the default. `0`
+/// never disables compaction: silently rewriting at any size would
+/// starve sessions (the doubling rule in [`MeshState::flush`] exists
+/// for that reason); a tight positive budget is the stress knob.
+pub fn log_budget_from(text: Option<&str>) -> usize {
+    text.and_then(|text| text.trim().parse::<usize>().ok())
+        .filter(|budget| *budget > 0)
+        .unwrap_or(DEFAULT_LOG_BUDGET)
+}
+
+/// The compaction budget for this process: `PKM_MESH_LOG_BUDGET_BYTES`
+/// overrides [`DEFAULT_LOG_BUDGET`] (mesh stress hunt: tight budgets
+/// force frequent compaction so fetch-on-demand and floor-crossing
+/// peers are exercised in short runs).
+pub fn log_budget() -> usize {
+    log_budget_from(std::env::var("PKM_MESH_LOG_BUDGET_BYTES").ok().as_deref())
+}
+
 impl Log {
     fn write(&mut self, device: &mut Device) -> io::Result<()> {
         device.sync();
@@ -117,17 +140,47 @@ impl Log {
 
     /// Rewrites the log file from the device's compacted bytes (written
     /// aside, synced, renamed — the same discipline as `applied`).
+    ///
+    /// Crash safety (mesh stress hunt, finding MESH-STRESS-01): the
+    /// rename is the atomic commit point. `sync_folder` after it makes
+    /// the rename itself durable before anything else. A kill between
+    /// the rename and the folder sync can still lose the rename and
+    /// resurrect the old log, but that log loses nothing: its framed
+    /// bytes are a prefix of the same history, and the torn tail (if
+    /// any) is cut on open. The append handle is reopened on the NEW
+    /// file only after a successful rename; on failure it is reopened
+    /// on the old file at its end, so later appends never land in an
+    /// unlinked inode (the pre-existing handle-reopen order reopened
+    /// the old path BEFORE the rename and silently discarded the
+    /// successful first reopen — the append handle then pointed at
+    /// whichever file the rename left behind, and `persisted` no
+    /// longer matched the file).
     fn rewrite(&mut self, dir: &Path, bytes: &[u8]) -> io::Result<()> {
         let aside = dir.join(format!("{LOG}.new"));
         let _ = fs::remove_file(&aside);
         create_private(&aside, bytes)?;
         // Close the append handle before replacing the file (required
         // on Windows; harmless elsewhere).
-        self.file = File::open(dir.join(LOG))?;
-        fs::rename(&aside, dir.join(LOG))?;
-        sync_folder(dir)?;
-        self.file = open_log(&dir.join(LOG))?;
-        self.persisted = bytes.len();
+        drop(std::mem::replace(
+            &mut self.file,
+            File::open(dir.join(LOG))?,
+        ));
+        match fs::rename(&aside, dir.join(LOG)) {
+            Ok(()) => {
+                sync_folder(dir)?;
+                self.file = open_log(&dir.join(LOG))?;
+                self.persisted = bytes.len();
+            }
+            Err(error) => {
+                // Rename failed: the old log is still there. Reopen the
+                // append handle on it at its end so later appends go to
+                // the file that survives, and drop the aside file.
+                let _ = fs::remove_file(&aside);
+                self.file = open_log(&dir.join(LOG))?;
+                self.persisted = self.file.metadata().map(|m| m.len() as usize).unwrap_or(0);
+                return Err(error);
+            }
+        }
         Ok(())
     }
 }
@@ -303,7 +356,7 @@ impl MeshState {
     /// device.
     pub fn flush(&mut self) -> io::Result<()> {
         self.log.write(&mut self.device)?;
-        if self.device.bytes().len() > LOG_BUDGET
+        if self.device.bytes().len() > log_budget()
             && self.device.bytes().len() >= self.log.compacted_at.saturating_mul(2).max(1)
         {
             self.compact().map_err(|error| match error {
@@ -410,4 +463,78 @@ impl MeshState {
         fs::rename(&aside, self.dir.join(APPLIED))?;
         sync_folder(&self.dir)
     }
+}
+
+/// One pending conflict as the status reader reports it: the path and
+/// the two version ids it was made from. The full record (sides, ranges)
+/// stays in the replica; the harness only needs to know that a pending
+/// conflict survived, where, and from which heads.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct PendingPath {
+    pub path: String,
+    pub heads: Vec<String>,
+}
+
+/// A read-only snapshot of a device's mesh state for inspection tools
+/// (mesh stress hunt): pending conflicts, per-path version listings,
+/// and resident content size. Never writes anything and never takes
+/// the state lock, so it works while the owning process runs.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct StateStatus {
+    /// Pending conflicts, sorted by path.
+    pub pending: Vec<PendingPath>,
+    /// `(path, revisions)`: every version the log retains for each
+    /// path, newest first — exactly what `note_versions` lists.
+    pub versions: Vec<(String, Vec<String>)>,
+    /// Bytes of version content currently resident in RAM.
+    pub resident_bytes: usize,
+    /// Framed `mesh.log` size on disk.
+    pub log_bytes: usize,
+}
+
+/// Opens a device's state read-only: reads the key and the whole log,
+/// replays it in memory, and never truncates, appends, or takes the
+/// owner lock (a torn tail is simply not replayed, which is exactly
+/// what the next exclusive `open` would cut). Used by the `status`
+/// and `history` CLI commands and the stress harness assertions.
+pub fn status(dir: &Path) -> Result<StateStatus, StateError> {
+    let mut secret = Vec::new();
+    File::open(dir.join(KEY))?.read_to_end(&mut secret)?;
+    let secret: [u8; 32] = secret.try_into().map_err(|_| StateError::BadKey)?;
+    let key = Arc::new(DeviceKey::from_secret(secret));
+    let bytes = fs::read(dir.join(LOG))?;
+    let log_bytes = bytes.len();
+    let (device, _) = Device::open(key, &bytes).map_err(StateError::Open)?;
+    let replica = &device.replica;
+    let mut pending = Vec::new();
+    for record in replica.pending_conflicts() {
+        pending.push(PendingPath {
+            path: record.path,
+            heads: record.heads,
+        });
+    }
+    // Version listing per path: `note_versions` follows rename lineages,
+    // so listing every view path (what `view` shows) plus every path the
+    // replica knows gives each lineage exactly once under its winner.
+    let mut paths: std::collections::BTreeSet<String> = replica.view().keys().cloned().collect();
+    for path in replica.paths() {
+        paths.insert(path);
+    }
+    let mut versions = Vec::new();
+    for path in paths {
+        let revisions: Vec<String> = replica
+            .note_versions(&path)
+            .into_iter()
+            .map(|version| version.revision)
+            .collect();
+        if !revisions.is_empty() {
+            versions.push((path, revisions));
+        }
+    }
+    Ok(StateStatus {
+        pending,
+        versions,
+        resident_bytes: replica.resident_content_bytes(),
+        log_bytes,
+    })
 }

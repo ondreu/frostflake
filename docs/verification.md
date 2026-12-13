@@ -1968,6 +1968,23 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
 
 
+## Mesh stress hunt: B2 compaction + sync step 3 (`iris/mesh-stress-hunt`, 2026-12-12)
+
+Beyond the seed-42 churn baseline: seeds 7/1234/99991 at 240 s, 4–5
+devices, offline-device rejoin after compactions, tight compaction
+budget (`PKM_MESH_LOG_BUDGET_BYTES`), rename storms, remove/re-add,
+and `kill -9` during compaction rewrite. Post-settle assertions:
+byte-identical trees, no unresolvable pending records, complete
+per-path history (`note_versions` via the new read-only
+`pkm-mesh status`/`history`), bounded `mesh.log`, sampled peak RSS.
+Full evidence: `docs/bugs/2026-12-12-mesh-stress.md`.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12: state tests FAILED before the fixes (exit 101); `criss_cross_merge_base_dropped_on_one_device_still_merges_identically` and `interleaved_two_author_history_reopens_after_compaction` FAILED (exit 101) before the virtual-base and retention fixes. |
+| Green after the fixes | 2026-12-12 on the final code: `cargo test -p pkm-mesh --test compaction` 12/12, `key_vectors2` 4/4, `pkm-mesh-native --test state` 10/10, `--test service` 4/4; `cargo clippy --all-targets -p pkm-mesh -p pkm-mesh-native -- -D warnings` exit 0; `cargo build -p pkm-mesh-native --bin pkm-mesh` exit 0 — all through `scripts/run_heavy.sh`. |
+| Churn scenarios | 2026-12-12, binary `d463061c594f2e23a9a2f0675367f8d2...`: s7 (4 devices, 240 s) settled in 65.3 s with 0 divergences, probe left 2 (`Notes/N4.md`, `Notes/N9.md`); s1234 (5 devices, offline gamma) converged only after probe, probe 0 divergences; s99991 (4 devices, 4 MiB budget + rename storm + remove/re-add + kill-during-compact + offline delta) settled at 38 divergent paths, probe left 1 (`Notes/N12.md`); seed42 baseline settled in 65.4 s, probe 0. All history-count, pending and log-bound assertions passed. Full numbers and findings in `docs/bugs/2026-12-12-mesh-stress.md`. |
+| GitHub CI | `check.yml` on `iris/mesh-stress-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the exact final SHA; run id in the task report. |
 ## Glacier V9 shell (December 11, 2026)
 
 | Check | Latest result |
