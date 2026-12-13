@@ -3464,7 +3464,9 @@ impl Server {
             // convention (the documented behaviour for an agent in an
             // external vault's own structure). The app UI always passes
             // its effective settings instead.
-            let daily = vault.detected_daily_settings().unwrap_or_else(|| vault.daily_settings());
+            let daily = vault
+                .detected_daily_settings()
+                .unwrap_or_else(|| vault.daily_settings());
             if has_fields {
                 let tag_refs: Vec<&str> = tags.iter().map(String::as_str).collect();
                 let fields = pkm_vault_fs::AddTaskFields {
