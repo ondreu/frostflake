@@ -343,7 +343,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       {layout !== "list" && layout !== "cards" && <div className="base-scroll">
         <table className="base-grid">
           <thead>
-            <tr>{selectable && <th scope="col"><span className="sr-only">{t("bases.selectRows", "Select rows")}</span></th>}{result.columns.map((column) => <th key={column.id} scope="col" title={column.id}>{column.name}</th>)}</tr>
+            <tr>{selectable && <th scope="col" aria-label={t("bases.selectRows", "Select rows")} />}{result.columns.map((column) => <th key={column.id} scope="col" title={column.id}>{column.name}</th>)}</tr>
           </thead>
           {result.groups.map((group, groupIndex) => (
             <tbody key={groupIndex}>
