@@ -318,7 +318,7 @@ export function precheckLinkTarget(form: TypeForm, types: ObjectType[]): string 
     if (property.kind !== "link") continue;
     const target = property.target.trim();
     if (!target) return `Property ${property.key.trim() || "(no key yet)"} needs a target type.`;
-    if (!known.has(target)) return `Property ${property.key.trim() || "(no key yet)"} points at ${target}, which is not a type here.`;
+    if (!known.has(target)) return `Property ${property.key.trim() || "(no key yet)"} points at ${target}, which is not a declared type.`;
   }
   return null;
 }
