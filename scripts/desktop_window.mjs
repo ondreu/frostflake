@@ -1216,7 +1216,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     "---\ntype: Contact\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n",
     "rename rewrites only the type line");
   assert.equal(JSON.parse(await readFile(typesPath, "utf8")).types[0].name, "Contact");
-  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Close settings")));
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
   // Leave the explorer on Files, as a fresh install starts.
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
 
