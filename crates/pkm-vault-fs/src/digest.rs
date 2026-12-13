@@ -1091,7 +1091,10 @@ impl Vault {
             apply(vec![item], &format!("{undo_id}-del-{index}"))?;
         }
         for undo in items.iter().filter(|undo| undo.action == "move") {
-            let trash_path = undo.trash_path.as_ref().expect("move names its trash entry");
+            let trash_path = undo
+                .trash_path
+                .as_ref()
+                .expect("move names its trash entry");
             self.restore_from_trash(trash_path).map_err(|error| {
                 if error.code() == "conflict" {
                     VaultError::UndoConflict(vec![undo.path.clone()])

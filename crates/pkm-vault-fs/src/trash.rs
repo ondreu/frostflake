@@ -112,14 +112,18 @@ impl Vault {
             let parent = from.parent().ok_or(VaultError::InvalidTrashPath)?;
             (
                 cap_std::fs::Dir::open_ambient_dir(parent, ambient_authority())?,
-                from.file_name().ok_or(VaultError::InvalidTrashPath)?.to_owned(),
+                from.file_name()
+                    .ok_or(VaultError::InvalidTrashPath)?
+                    .to_owned(),
             )
         };
         let (to_dir, to_name) = {
             let parent = to.parent().ok_or(VaultError::InvalidTrashPath)?;
             (
                 cap_std::fs::Dir::open_ambient_dir(parent, ambient_authority())?,
-                to.file_name().ok_or(VaultError::InvalidTrashPath)?.to_owned(),
+                to.file_name()
+                    .ok_or(VaultError::InvalidTrashPath)?
+                    .to_owned(),
             )
         };
         self.audited(
@@ -172,7 +176,10 @@ impl Vault {
             let parent = target.parent().ok_or(VaultError::InvalidTrashPath)?;
             (
                 cap_std::fs::Dir::open_ambient_dir(parent, ambient_authority())?,
-                target.file_name().ok_or(VaultError::InvalidTrashPath)?.to_owned(),
+                target
+                    .file_name()
+                    .ok_or(VaultError::InvalidTrashPath)?
+                    .to_owned(),
             )
         };
         self.audited(

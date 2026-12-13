@@ -1259,15 +1259,12 @@ impl Vault {
                         },
                         None => Vec::new(),
                     };
-                    let trash_path = self
-                        .list_trash()
-                        .ok()
-                        .and_then(|entries| {
-                            entries
-                                .into_iter()
-                                .find(|entry| entry.original_path == item.path)
-                                .map(|entry| entry.trash_path)
-                        });
+                    let trash_path = self.list_trash().ok().and_then(|entries| {
+                        entries
+                            .into_iter()
+                            .find(|entry| entry.original_path == item.path)
+                            .map(|entry| entry.trash_path)
+                    });
                     Some(BatchOutcome::Applied {
                         revision: after_revision.clone(),
                         recovery_id: None,
@@ -1949,8 +1946,12 @@ impl Vault {
                 let _ = std::fs::create_dir_all(parent);
             }
             let parent = target.parent().ok_or(VaultError::InvalidNotePath)?;
-            let parent_dir = cap_std::fs::Dir::open_ambient_dir(parent, cap_std::ambient_authority())?;
-            let file_name = target.file_name().ok_or(VaultError::InvalidNotePath)?.to_owned();
+            let parent_dir =
+                cap_std::fs::Dir::open_ambient_dir(parent, cap_std::ambient_authority())?;
+            let file_name = target
+                .file_name()
+                .ok_or(VaultError::InvalidNotePath)?
+                .to_owned();
             (parent_dir, file_name)
         };
         self.audited(
@@ -3616,12 +3617,18 @@ mod tests {
             applied.items[0].outcome,
             crate::BatchOutcome::Applied { .. }
         ));
-        assert_eq!(fs::read_to_string(root.path().join(".trash/A/Note.md"))?, text);
+        assert_eq!(
+            fs::read_to_string(root.path().join(".trash/A/Note.md"))?,
+            text
+        );
         // The dry-run plan moves the trashed file back; it writes nothing.
         let plan = vault.undo_batch("undo-trash", None, true, None)?;
         assert_eq!(plan.items.len(), 1, "{plan:?}");
         assert_eq!(plan.items[0].action, "move");
-        assert_eq!(plan.items[0].trash_path.as_deref(), Some(".trash/A/Note.md"));
+        assert_eq!(
+            plan.items[0].trash_path.as_deref(),
+            Some(".trash/A/Note.md")
+        );
         assert!(!root.path().join("A/Note.md").exists());
         let done = vault.undo_batch("undo-trash", None, false, None)?;
         assert_eq!(done.items[0].action, "move");
@@ -3666,7 +3673,10 @@ mod tests {
             "{applied}"
         );
         assert!(!root.path().join("Research/Café sources.md").exists());
-        assert_eq!(fs::read(root.path().join(".trash/Research/Café sources.md"))?, bytes);
+        assert_eq!(
+            fs::read(root.path().join(".trash/Research/Café sources.md"))?,
+            bytes
+        );
         let listed = vault.list_trash()?;
         assert_eq!(listed.len(), 1, "{listed:?}");
         assert_eq!(listed[0].original_path, "Research/Café sources.md");
@@ -3675,12 +3685,17 @@ mod tests {
         let receipt = vault.restore_from_trash(".trash/Research/Café sources.md")?;
         assert_eq!(receipt.path, "Research/Café sources.md");
         assert!(!receipt.taken);
-        assert_eq!(fs::read(root.path().join("Research/Café sources.md"))?, bytes);
+        assert_eq!(
+            fs::read(root.path().join("Research/Café sources.md"))?,
+            bytes
+        );
         assert!(!root.path().join(".trash/Research/Café sources.md").exists());
-        assert!(!root
-            .path()
-            .join(".trash-meta/Research/Café sources.md.json")
-            .exists());
+        assert!(
+            !root
+                .path()
+                .join(".trash-meta/Research/Café sources.md.json")
+                .exists()
+        );
         Ok(())
     }
 
@@ -3701,14 +3716,28 @@ mod tests {
                 &base,
             ))?)?;
             assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
-            trash_paths.push(applied["items"][0]["trash_path"].as_str().unwrap().to_owned());
+            trash_paths.push(
+                applied["items"][0]["trash_path"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
         }
         assert_eq!(
             trash_paths,
-            vec![".trash/A/Note.md".to_owned(), ".trash/A/Note (2).md".to_owned()]
+            vec![
+                ".trash/A/Note.md".to_owned(),
+                ".trash/A/Note (2).md".to_owned()
+            ]
         );
-        assert_eq!(fs::read_to_string(root.path().join(".trash/A/Note.md"))?, "one\n");
-        assert_eq!(fs::read_to_string(root.path().join(".trash/A/Note (2).md"))?, "two\n");
+        assert_eq!(
+            fs::read_to_string(root.path().join(".trash/A/Note.md"))?,
+            "one\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join(".trash/A/Note (2).md"))?,
+            "two\n"
+        );
         // A new note takes the original path: the restore is numbered,
         // the occupant is untouched, and the receipt says so.
         fs::write(root.path().join("A/Note.md"), "occupant\n")?;
@@ -3716,8 +3745,14 @@ mod tests {
         assert_eq!(receipt.original_path, "A/Note.md");
         assert_eq!(receipt.path, "A/Note (2).md");
         assert!(receipt.taken);
-        assert_eq!(fs::read_to_string(root.path().join("A/Note (2).md"))?, "one\n");
-        assert_eq!(fs::read_to_string(root.path().join("A/Note.md"))?, "occupant\n");
+        assert_eq!(
+            fs::read_to_string(root.path().join("A/Note (2).md"))?,
+            "one\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("A/Note.md"))?,
+            "occupant\n"
+        );
         Ok(())
     }
 
@@ -3725,8 +3760,17 @@ mod tests {
     fn an_external_vault_trash_option_still_uses_the_vault_trash()
     -> Result<(), Box<dyn std::error::Error>> {
         use pkm_core::trash::obsidian_trash_option;
-        assert_eq!(format!("{:?}", obsidian_trash_option("{\"trashOption\":\"local\"}")), "Local");
-        assert_eq!(format!("{:?}", obsidian_trash_option("{\"trashOption\":\"system\"}")), "System");
+        assert_eq!(
+            format!("{:?}", obsidian_trash_option("{\"trashOption\":\"local\"}")),
+            "Local"
+        );
+        assert_eq!(
+            format!(
+                "{:?}",
+                obsidian_trash_option("{\"trashOption\":\"system\"}")
+            ),
+            "System"
+        );
         let root = tempfile::tempdir()?;
         let state = tempfile::tempdir()?;
         fs::create_dir_all(root.path().join(".obsidian"))?;
@@ -3737,13 +3781,21 @@ mod tests {
         fs::write(root.path().join("Note.md"), "# Note\n")?;
         let vault = Vault::open_with_batch_state(root.path(), state.path())?;
         let base = vault.read_movable("Note.md")?.revision().to_string();
-        let applied = serde_json::to_value(
-            vault.apply_batch(delete_request("trash-system", "Note.md", &base))?,
-        )?;
+        let applied = serde_json::to_value(vault.apply_batch(delete_request(
+            "trash-system",
+            "Note.md",
+            &base,
+        ))?)?;
         assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
         // "system" still lands in the vault's .trash, never the OS trash.
-        assert_eq!(applied["items"][0]["trash_path"], ".trash/Note.md", "{applied}");
-        assert_eq!(fs::read_to_string(root.path().join(".trash/Note.md"))?, "# Note\n");
+        assert_eq!(
+            applied["items"][0]["trash_path"], ".trash/Note.md",
+            "{applied}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join(".trash/Note.md"))?,
+            "# Note\n"
+        );
         Ok(())
     }
 

@@ -20,13 +20,19 @@ pub const TRASH_FOLDER: &str = ".trash";
 /// a rewrite of the user's name.
 pub fn trash_path_for(path: &str, taken: &[String]) -> String {
     let base = format!("{TRASH_FOLDER}/{path}");
-    if !taken.iter().any(|t| crate::paths::path_key(t) == crate::paths::path_key(&base)) {
+    if !taken
+        .iter()
+        .any(|t| crate::paths::path_key(t) == crate::paths::path_key(&base))
+    {
         return base;
     }
     let (stem, ext) = split_extension(path);
     for n in 2.. {
         let candidate = format!("{TRASH_FOLDER}/{stem} ({n}){ext}");
-        if !taken.iter().any(|t| crate::paths::path_key(t) == crate::paths::path_key(&candidate)) {
+        if !taken
+            .iter()
+            .any(|t| crate::paths::path_key(t) == crate::paths::path_key(&candidate))
+        {
             return candidate;
         }
     }
@@ -96,13 +102,19 @@ fn unstrip_counter(path: &str) -> String {
 /// original stem numbered (`Note (2).md`, …) until free. `taken` holds
 /// vault-relative paths (folded here), never the trashed entry itself.
 pub fn restore_target_for(original: &str, taken: &[String]) -> String {
-    if !taken.iter().any(|t| crate::paths::path_key(t) == crate::paths::path_key(original)) {
+    if !taken
+        .iter()
+        .any(|t| crate::paths::path_key(t) == crate::paths::path_key(original))
+    {
         return original.to_owned();
     }
     let (stem, ext) = split_extension(original);
     for n in 2.. {
         let candidate = format!("{stem} ({n}){ext}");
-        if !taken.iter().any(|t| crate::paths::path_key(t) == crate::paths::path_key(&candidate)) {
+        if !taken
+            .iter()
+            .any(|t| crate::paths::path_key(t) == crate::paths::path_key(&candidate))
+        {
             return candidate;
         }
     }
@@ -189,7 +201,10 @@ mod tests {
 
     #[test]
     fn first_delete_keeps_the_relative_path() {
-        assert_eq!(trash_path_for("Research/Note.md", &[]), ".trash/Research/Note.md");
+        assert_eq!(
+            trash_path_for("Research/Note.md", &[]),
+            ".trash/Research/Note.md"
+        );
         assert_eq!(trash_path_for("Note.md", &[]), ".trash/Note.md");
         assert_eq!(trash_path_for("A/B/C.canvas", &[]), ".trash/A/B/C.canvas");
     }
@@ -197,23 +212,44 @@ mod tests {
     #[test]
     fn a_repeat_delete_is_numbered_never_overwritten() {
         let once = taken(&[".trash/Research/Note.md"]);
-        assert_eq!(trash_path_for("Research/Note.md", &once), ".trash/Research/Note (2).md");
+        assert_eq!(
+            trash_path_for("Research/Note.md", &once),
+            ".trash/Research/Note (2).md"
+        );
         let twice = taken(&[".trash/Research/Note.md", ".trash/Research/Note (2).md"]);
-        assert_eq!(trash_path_for("Research/Note.md", &twice), ".trash/Research/Note (3).md");
+        assert_eq!(
+            trash_path_for("Research/Note.md", &twice),
+            ".trash/Research/Note (3).md"
+        );
     }
 
     #[test]
     fn numbered_names_compare_case_folded() {
         let t = taken(&[".TRASH/research/note.md"]);
-        assert_eq!(trash_path_for("Research/Note.md", &t), ".trash/Research/Note (2).md");
+        assert_eq!(
+            trash_path_for("Research/Note.md", &t),
+            ".trash/Research/Note (2).md"
+        );
     }
 
     #[test]
     fn original_path_strips_the_counter() {
-        assert_eq!(original_path_for(".trash/Research/Note.md").as_deref(), Some("Research/Note.md"));
-        assert_eq!(original_path_for(".trash/Research/Note (2).md").as_deref(), Some("Research/Note.md"));
-        assert_eq!(original_path_for(".trash/Note (2) (2).md").as_deref(), Some("Note (2).md"));
-        assert_eq!(original_path_for(".trash/Note (1).md").as_deref(), Some("Note (1).md"));
+        assert_eq!(
+            original_path_for(".trash/Research/Note.md").as_deref(),
+            Some("Research/Note.md")
+        );
+        assert_eq!(
+            original_path_for(".trash/Research/Note (2).md").as_deref(),
+            Some("Research/Note.md")
+        );
+        assert_eq!(
+            original_path_for(".trash/Note (2) (2).md").as_deref(),
+            Some("Note (2).md")
+        );
+        assert_eq!(
+            original_path_for(".trash/Note (1).md").as_deref(),
+            Some("Note (1).md")
+        );
         assert_eq!(original_path_for("Research/Note.md"), None);
         assert_eq!(original_path_for(".trash"), None);
         assert_eq!(original_path_for(".trash/"), None);
@@ -221,25 +257,52 @@ mod tests {
 
     #[test]
     fn restore_target_numbers_only_when_taken() {
-        assert_eq!(restore_target_for("Research/Note.md", &[]), "Research/Note.md");
+        assert_eq!(
+            restore_target_for("Research/Note.md", &[]),
+            "Research/Note.md"
+        );
         let t = taken(&["Research/Note.md"]);
-        assert_eq!(restore_target_for("Research/Note.md", &t), "Research/Note (2).md");
+        assert_eq!(
+            restore_target_for("Research/Note.md", &t),
+            "Research/Note (2).md"
+        );
         let t = taken(&["Research/Note.md", "Research/Note (2).md"]);
-        assert_eq!(restore_target_for("Research/Note.md", &t), "Research/Note (3).md");
+        assert_eq!(
+            restore_target_for("Research/Note.md", &t),
+            "Research/Note (3).md"
+        );
     }
 
     #[test]
     fn meta_path_mirrors_the_relative_path() {
-        assert_eq!(trash_meta_path(".trash/Research/Note (2).md").as_deref(), Some(".trash-meta/Research/Note (2).md.json"));
+        assert_eq!(
+            trash_meta_path(".trash/Research/Note (2).md").as_deref(),
+            Some(".trash-meta/Research/Note (2).md.json")
+        );
         assert_eq!(trash_meta_path("Research/Note.md"), None);
     }
 
     #[test]
     fn trash_option_reads_the_obsidian_declaration() {
-        assert_eq!(obsidian_trash_option(r#"{"trashOption":"local"}"#), ObsidianTrashOption::Local);
-        assert_eq!(obsidian_trash_option(r#"{"trashOption":"system"}"#), ObsidianTrashOption::System);
-        assert_eq!(obsidian_trash_option(r#"{"trashOption":"none"}"#), ObsidianTrashOption::Undeclared);
-        assert_eq!(obsidian_trash_option(r#"{}"#), ObsidianTrashOption::Undeclared);
-        assert_eq!(obsidian_trash_option("{oops"), ObsidianTrashOption::Undeclared);
+        assert_eq!(
+            obsidian_trash_option(r#"{"trashOption":"local"}"#),
+            ObsidianTrashOption::Local
+        );
+        assert_eq!(
+            obsidian_trash_option(r#"{"trashOption":"system"}"#),
+            ObsidianTrashOption::System
+        );
+        assert_eq!(
+            obsidian_trash_option(r#"{"trashOption":"none"}"#),
+            ObsidianTrashOption::Undeclared
+        );
+        assert_eq!(
+            obsidian_trash_option(r#"{}"#),
+            ObsidianTrashOption::Undeclared
+        );
+        assert_eq!(
+            obsidian_trash_option("{oops"),
+            ObsidianTrashOption::Undeclared
+        );
     }
 }
