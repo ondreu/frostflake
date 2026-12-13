@@ -221,14 +221,22 @@ fn create_vault(root: &std::path::Path) -> Vault {
 
 #[test]
 fn create_object_uses_the_shipped_template_when_the_file_is_missing() {
+    // The seed plan ships each default type's definition template, so a
+    // seeded vault creates objects from those files.
+    let plan = seed_plan(TODAY);
+    let person = plan
+        .iter()
+        .find(|file| file.path == "Templates/Person.md")
+        .expect("the seed ships the Person definition");
+    let text = std::str::from_utf8(&person.bytes).unwrap();
+    assert!(text.contains("frostflake:\n  name: Person\n"), "{text}");
+    assert!(
+        !plan.iter().any(|file| file.path == ".frostflake/types.json"),
+        "definitions live in templates, not types.json"
+    );
     let fixture = tempfile::tempdir().unwrap();
-    fs::create_dir_all(fixture.path().join(".frostflake")).unwrap();
-    fs::write(
-        fixture.path().join(".frostflake/types.json"),
-        pkm_objects::default_types_json(),
-    )
-    .unwrap();
     let vault = create_vault(fixture.path());
+    vault.seed_with(TODAY, &seed_plan(TODAY)).unwrap();
     let created = vault
         .create_object(
             "seed-fallback-1",
@@ -240,5 +248,4 @@ fn create_object_uses_the_shipped_template_when_the_file_is_missing() {
         .unwrap();
     let text = fs::read_to_string(fixture.path().join(&created.path)).unwrap();
     assert!(text.contains("type: Person"), "{text}");
-    assert!(!fixture.path().join("Templates/Person.md").exists());
 }

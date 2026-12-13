@@ -713,6 +713,18 @@ impl Vault {
         self.write_hidden_text(PROPERTY_TYPES_PATH, &next, revision.as_deref())
     }
 
+    /// The revision of `.obsidian/types.json`, or None when missing.
+    pub fn property_types_revision(&self) -> Result<Option<String>, VaultError> {
+        match self.read_vault_file(PROPERTY_TYPES_PATH, MAX_BYTES)? {
+            Some(bytes) => Ok(Some(
+                Note::from_source(String::from_utf8_lossy(&bytes).into_owned())
+                    .revision()
+                    .to_string(),
+            )),
+            None => Ok(None),
+        }
+    }
+
     /// The notes whose value for `property` does not fit `kind`.
     pub fn property_type_mismatches(&self, property: &str, kind: &str) -> Vec<String> {
         let mut out = Vec::new();
