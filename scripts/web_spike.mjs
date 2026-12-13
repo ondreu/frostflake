@@ -3824,6 +3824,26 @@ async function taskSettings(kind, url) {
     const text = afterDaily.toString("utf8");
     assert.ok(text.includes("- [ ] Call Ada daily #todo\n"), text);
 
+    // UI daily writes pass the effective settings: with the device's
+    // Daily/YYYY-MM-DD the task lands in Daily/ even in a vault that
+    // detects Diary/DD.MM.YYYY — never open the Day view, never silently
+    // follow the detected convention (that fallback is MCP only).
+    await putExternal(page, ".obsidian/daily-notes.json",
+      encode(JSON.stringify({ folder: "Diary", format: "DD.MM.YYYY", template: "" })));
+    const detected = await page.evaluate(() => window.pkmSpike.host.detectConventions());
+    assert.equal(detected.daily.folder, "Diary");
+    assert.equal(detected.daily.date_format, "DD.MM.YYYY");
+    const storeNow = await exportStore(page);
+    assert.equal(Object.keys(storeNow).some((path) => path.startsWith("Diary/")), false, "no Diary note may exist yet");
+    const deviceSettings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false };
+    const uiReceipt = await page.evaluate((settings) =>
+      window.pkmSpike.host.addTask("Call Ada ui daily", undefined, settings), deviceSettings);
+    assert.equal(uiReceipt.path, dailyPath, "the UI task lands where the Daily view (device settings) shows it");
+    const afterUi = (await exportStore(page))[dailyPath];
+    assert.ok(afterUi.toString("utf8").includes("- [ ] Call Ada ui daily #todo\n"), afterUi.toString("utf8"));
+    assert.equal(Object.keys(await exportStore(page)).some((path) => path.startsWith("Diary/")), false,
+      "no note is created under the detected convention the user did not choose");
+
     const tasks = await page.evaluate(() => window.pkmSpike.host.listTasks({ globalFilter: "#todo" }));
     assert.ok(tasks.some((task) => task.text === "Call Ada"), JSON.stringify(tasks));
     assert.ok(tasks.some((task) => task.text === "Call Ada daily"), JSON.stringify(tasks));

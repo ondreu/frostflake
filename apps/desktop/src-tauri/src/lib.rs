@@ -2603,17 +2603,16 @@ async fn add_task(
     let session = session.current()?;
     require_writable(&session)?;
     let vault = Arc::clone(&session.vault);
-    let result =
-        vault_task(move || {
-            vault.add_task(
-                &request.text,
-                request.target.as_deref(),
-                None,
-                true,
-                request.daily_settings.as_ref(),
-            )
-        })
-            .await;
+    let result = vault_task(move || {
+        vault.add_task(
+            &request.text,
+            request.target.as_deref(),
+            None,
+            true,
+            request.daily_settings.as_ref(),
+        )
+    })
+    .await;
     if result.is_ok() {
         session.wrote();
     }
