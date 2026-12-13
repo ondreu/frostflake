@@ -2334,10 +2334,15 @@ class NoteController {
       const done = !checked;
       const today = localDate(new Date());
       // The planner works on whole lines; a list item's unit may span
-      // continuation lines, so plan against its first line only.
+      // continuation lines, so plan against its first line only. Ranges
+      // here are UTF-8 bytes (units, patches, the core), never string
+      // indices - find the line end in the raw bytes.
       const itemStart = current.start;
-      const nl = base.source.indexOf("\n", itemStart);
-      const lineEnd = (nl === -1 ? base.source.length : nl) - (nl > itemStart && base.source[nl - 1] === "\r" ? 1 : 0);
+      let lineEnd = base.bytes.length;
+      for (let i = itemStart; i < base.bytes.length; i++) {
+        if (base.bytes[i] === 10) { lineEnd = i; break; }
+      }
+      if (lineEnd > itemStart && base.bytes[lineEnd - 1] === 13) lineEnd -= 1;
       const itemRange = { start_byte: itemStart, end_byte: lineEnd };
       try {
         // The one completion semantics: mark + completion stamp, and the
