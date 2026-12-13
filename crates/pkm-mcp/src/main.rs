@@ -365,6 +365,19 @@ struct Capture {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ProcessInbox {
+    /// Vault-relative path of the capture (from list_inbox).
+    path: String,
+    /// The capture's revision, as list_inbox/read_note returned it.
+    revision: String,
+    /// flag, replace, move, or archive.
+    mode: String,
+    /// For move/archive: the folder the capture goes to (default
+    /// Inbox/Processed); created when missing.
+    folder: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct CreateObject {
     /// The object type's name, from list_object_types.
     #[serde(rename = "type")]
@@ -1167,8 +1180,9 @@ impl DailySettingsInput {
 struct DailyNoteInput {
     /// The day, YYYY-MM-DD.
     date: String,
-    /// Where daily notes live and how their paths are named.
-    settings: DailySettingsInput,
+    /// Where daily notes live and how their paths are named. Omit for
+    /// this vault's own daily settings (detected convention, else defaults).
+    settings: Option<DailySettingsInput>,
     /// The time for {{time}} in the template, RFC 3339 with the UTC offset
     /// (2026-12-09T08:15:00+01:00). Default: the server's local time.
     now: Option<String>,
@@ -1176,8 +1190,9 @@ struct DailyNoteInput {
 
 #[derive(Deserialize, JsonSchema)]
 struct ListDailyNotesInput {
-    /// Where daily notes live and how their paths are named.
-    settings: DailySettingsInput,
+    /// Where daily notes live and how their paths are named. Omit for
+    /// this vault's own daily settings (detected convention, else defaults).
+    settings: Option<DailySettingsInput>,
     /// `next` from the previous page of the same settings.
     cursor: Option<String>,
     /// Paths per page, 1-100 (default 100).
@@ -2658,7 +2673,9 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             vault.daily_note(
                 &input.date,
-                &input.settings.settings(),
+                &input
+                    .settings
+                    .map_or_else(|| vault.daily_settings(), |s| s.settings()),
                 input.now.as_deref(),
                 writable,
             )
@@ -2680,7 +2697,9 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             vault
                 .list_daily_notes(
-                    &input.settings.settings(),
+                    &input
+                        .settings
+                        .map_or_else(|| vault.daily_settings(), |s| s.settings()),
                     input.cursor.as_deref(),
                     input.limit.unwrap_or(100),
                 )
@@ -2689,6 +2708,59 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Daily note list task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "List the vault's unprocessed inbox captures, grouped by source: the same definition and order as the apps' Inbox view (a note whose `inbox` property names a source other than `processed` and which carries no `processed: true`), newest first inside each group, groups by their newest note. Each note carries its path, source, `created`, and a one-line preview. Only notes in this client's read scope appear. Read-only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_inbox(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.list_inbox())
+            .await
+            .map_err(|_| ErrorData::internal_error("Inbox list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Process one inbox capture at `path`, still at `revision`: mode `flag` adds `processed: true`, `replace` sets `inbox: processed`, `move` moves it (with `folder`, default Inbox/Processed) rewriting inbound links or refusing with link_problems, and `archive` moves it there and only then flags it. Turn it into a task with add_task first, then flag it here; move its body into a note with apply_batch, then flag it here. A stale revision refuses with a conflict and nothing is written. Returns the capture's path, revision, and whether it is processed. Writing needs --allow-write and a batch journal.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn process_inbox(
+        &self,
+        Parameters(input): Parameters<ProcessInbox>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        if !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "batch_unavailable",
+                "message": "Processing is written through the batch journal; start the server with batch state.",
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let writable = self.allow_write;
+        let result = tokio::task::spawn_blocking(move || {
+            vault.process_inbox_note(
+                &input.path,
+                &input.revision,
+                &input.mode,
+                input.folder.as_deref().unwrap_or(""),
+                writable,
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Inbox process task failed", None))?;
+        self.written(vault_result(result))
     }
 
     #[tool(
@@ -2881,7 +2953,7 @@ impl Server {
             now,
         } = input;
         let source = source.unwrap_or_else(|| "agent".to_owned());
-        if !valid_capture_source(&source) {
+        if !pkm_inbox::valid_source(&source) {
             return Ok(CallToolResult::structured_error(json!({
                 "error": "invalid_source",
                 "message": "The source is one word of letters, digits, and `-`.",
@@ -4531,13 +4603,6 @@ impl Server {
 }
 
 /// One word of ASCII letters, digits, and `-`.
-fn valid_capture_source(source: &str) -> bool {
-    !source.is_empty()
-        && source
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-')
-}
-
 /// A fresh batch id for one capture attempt.
 fn capture_batch_id() -> String {
     let nanos = std::time::SystemTime::now()
@@ -4652,31 +4717,8 @@ fn capture_note(
         let fingerprint =
             pkm_vault_fs::batch_fingerprint(&(title, body, source, folder, tags, number))?;
         let created = vault.batch_time(&attempt_id, &fingerprint, now)?;
-        let mut metadata = vec![
-            (
-                "title".to_owned(),
-                pkm_profile::Value::Text(title.to_owned()),
-            ),
-            (
-                "inbox".to_owned(),
-                pkm_profile::Value::Text(source.to_owned()),
-            ),
-            (
-                "created".to_owned(),
-                pkm_profile::Value::Text(created.clone()),
-            ),
-        ];
-        if !tags.is_empty() {
-            metadata.push(("tags".to_owned(), pkm_profile::Value::List(tags.to_vec())));
-        }
-        let mut text = pkm_profile::frontmatter_block(&metadata);
-        if !body.is_empty() {
-            text.push('\n');
-            text.push_str(body);
-            if !body.ends_with('\n') {
-                text.push('\n');
-            }
-        }
+        let text = pkm_inbox::render_capture(title, body, source, &created, tags)
+            .map_err(VaultError::Capture)?;
         let file = if number == 1 {
             format!("{name}.md")
         } else {
