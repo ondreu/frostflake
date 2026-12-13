@@ -26,3 +26,4 @@ pkm-pairing = { path = "../pkm-pairing" }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 tempfile = "3"
 ureq = "3"
+proptest = "1"
