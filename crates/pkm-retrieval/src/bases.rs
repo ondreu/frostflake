@@ -1983,3 +1983,172 @@ pub fn query_json(request: &str) -> Result<String, String> {
     let result = base.query(request.view, &request.notes, request.now_ms);
     serde_json::to_string(&result).map_err(|error| error.to_string())
 }
+
+
+// ---------------------------------------------------------------------------
+// View-definition editing
+
+/// One edit of a saved base's view definition. `None` leaves a field alone;
+/// `limit: Some(None)` removes the limit. Expressions in `filters` are
+/// written as an `and:` list, the same form the evaluator reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct ViewEdit {
+    pub view: usize,
+    pub kind: Option<String>,
+    pub name: Option<String>,
+    pub filters: Option<Vec<String>>,
+    pub order: Option<Vec<String>>,
+    pub sort: Option<Vec<(String, bool)>>,
+    /// Some(None) removes the `limit` key.
+    pub limit: Option<Option<usize>>,
+}
+
+/// A byte patch: replace `start..end` with `replacement`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BasePatch {
+    pub start: usize,
+    pub end: usize,
+    pub replacement: String,
+}
+
+fn yaml_scalar(text: &str) -> String {
+    let needs = text.is_empty()
+        || text.trim() != text
+        || text.contains([':', '#', '\n', '\r', '"', '\''])
+        || text.starts_with(['-', '?', '!', '&', '*', '{', '[', '|', '>', '%', '@', '`']);
+    if needs {
+        format!("'{}'", text.replace('\'', "''"))
+    } else {
+        text.to_owned()
+    }
+}
+
+fn line_at(lines: &[&str], start: usize, end: usize, key: &str) -> Option<usize> {
+    (start..end).find(|&index| {
+        let line = lines[index].trim_end_matches(['\n', '\r']);
+        line.trim_start().strip_prefix(key).is_some_and(|rest| rest.starts_with(':'))
+            && line.len() - line.trim_start().len() == 4
+    })
+}
+
+/// The byte offset of a line in `source`.
+fn offset(lines: &[&str], index: usize) -> usize {
+    lines[..index].iter().map(|line| line.len()).sum()
+}
+
+/// The end of a key's YAML block: the next key at the same indentation, or
+/// the end of the view.
+fn block_end(lines: &[&str], start: usize, end: usize) -> usize {
+    (start + 1..end).find(|&index| {
+        let line = lines[index].trim_end_matches(['\n', '\r']);
+        let indent = line.len() - line.trim_start().len();
+        indent <= 4 && !line.trim_start().starts_with('-')
+    }).unwrap_or(end)
+}
+
+fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
+    let indent = if first { "  - " } else { "    " };
+    let plain = |text: String| format!("{indent}{key}: {text}\n");
+    match key {
+        "type" => edit.kind.as_ref().map(|text| plain(yaml_scalar(text))),
+        "name" => edit.name.as_ref().map(|text| plain(yaml_scalar(text))),
+        "limit" => match edit.limit {
+            None => None,
+            Some(None) => Some(String::new()),
+            Some(Some(value)) => Some(plain(value.to_string())),
+        },
+        "filters" => edit.filters.as_ref().map(|items| {
+            let mut out = format!("{indent}filters:\n      and:\n");
+            for item in items {
+                out.push_str(&format!("        - '{}'\n", item.replace('\'', "''")));
+            }
+            out
+        }),
+        "order" => edit.order.as_ref().map(|items| {
+            let mut out = format!("{indent}order:\n");
+            for item in items {
+                out.push_str(&format!("      - {}\n", yaml_scalar(item)));
+            }
+            out
+        }),
+        "sort" => edit.sort.as_ref().map(|items| {
+            let mut out = format!("{indent}sort:\n");
+            for (property, ascending) in items {
+                out.push_str(&format!("      - property: {}\n        direction: {}\n",
+                    yaml_scalar(property), if *ascending { "asc" } else { "desc" }));
+            }
+            out
+        }),
+        _ => None,
+    }
+}
+
+/// Plans the smallest set of byte patches that applies `edit` to a saved
+/// base. Only the edited keys are replaced: unknown keys, comments, other
+/// views and line endings outside those spans stay byte-for-byte.
+pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, String> {
+    let lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let views_line = lines.iter().position(|line| line.trim_end_matches(['\n', '\r']) == "views:")
+        .ok_or("this base has no views")?;
+    let is_view = |index: usize| {
+        let line = lines[index].trim_end_matches(['\n', '\r']);
+        line.starts_with("  - ") && line.len() > 4
+    };
+    let starts: Vec<usize> = (views_line + 1..lines.len())
+        .filter(|&index| is_view(index))
+        .collect();
+    let start = *starts.get(edit.view).ok_or("this base has no such view")?;
+    let end = starts.get(edit.view + 1).copied().unwrap_or_else(|| {
+        (start + 1..lines.len())
+            .find(|&index| {
+                let line = lines[index].trim_end_matches(['\n', '\r']);
+                !line.is_empty() && line.len() - line.trim_start().len() == 0
+            })
+            .unwrap_or(lines.len())
+    });
+
+    let mut patches = Vec::new();
+    for key in ["type", "name", "filters", "order", "sort", "limit"] {
+        let Some(replacement) = render_value(key, edit, false) else { continue };
+        let found = if key == "type" && is_view(start) {
+            let line = lines[start].trim_end_matches(['\n', '\r']);
+            line.strip_prefix("  - ").and_then(|rest| rest.strip_prefix("type:")).map(|_| start)
+        } else {
+            line_at(&lines, start, end, key)
+        };
+        match found {
+            Some(index) => {
+                let stop = block_end(&lines, index, end);
+                let mut from = offset(&lines, index);
+                let mut replacement = replacement;
+                if key == "type" && index == start {
+                    // Keep the leading `  - ` of the first key of the view.
+                    from += 4;
+                    replacement = replacement.trim_start_matches("  - ").to_owned();
+                }
+                let to = offset(&lines, stop);
+                if source[from..to] != replacement {
+                    patches.push(BasePatch { start: from, end: to, replacement });
+                }
+            }
+            None => {
+                // Add a key that was not there at the end of the view block,
+                // before any trailing blank line.
+                let mut insert = end;
+                while insert > start && lines[insert - 1].trim().is_empty() {
+                    insert -= 1;
+                }
+                if !replacement.is_empty() {
+                    patches.push(BasePatch {
+                        start: offset(&lines, insert),
+                        end: offset(&lines, insert),
+                        replacement,
+                    });
+                }
+            }
+        }
+    }
+    patches.sort_by_key(|patch| patch.start);
+    Ok(patches)
+}
+

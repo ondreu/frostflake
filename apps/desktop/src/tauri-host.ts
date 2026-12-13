@@ -1,6 +1,6 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, BaseViewEdit, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { appPlatform } from "./tauri-vaults";
 
@@ -229,6 +229,16 @@ export const tauriHost: NoteHost = {
   async exportXlsx(name, rows) {
     const bytes = await invoke<number[]>("export_xlsx", { request: JSON.stringify({ name, rows }) });
     return new Uint8Array(bytes);
+  },
+  async templateFromFields(typeName: string, properties: [string, string][]) {
+    return invoke<string>("template_from_fields", { typeName, properties });
+  },
+  async planBaseViewEdit(source: string, edit: BaseViewEdit) {
+    const result = JSON.parse(await invoke<string>("plan_base_view_edit", { source, edit }));
+    if (result?.error) throw { message: result.error };
+    return (result.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
+      startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
+    }));
   },
   async planTableCellEdit(source, unit, row, column, value) {
     const plan = JSON.parse(await invoke<string>("plan_table_cell_edit", {

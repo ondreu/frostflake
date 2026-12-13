@@ -693,6 +693,27 @@ pub fn xlsx_export(request: &[u8]) -> (i32, Vec<u8>) {
     }
 }
 
+/// Plans a minimal YAML patch of one view of a `.base` file. The request is
+/// `{"source", "edit"}`; the result is `{"patches"}` or `{"error"}`.
+pub fn base_view_edit(request: &[u8]) -> (i32, String) {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        source: String,
+        edit: pkm_retrieval::bases::ViewEdit,
+    }
+    let Ok(request) = serde_json::from_slice::<Request>(request) else {
+        return (status::INVALID_REQUEST, serde_json::json!({ "error": "invalid request" }).to_string());
+    };
+    match pkm_retrieval::bases::plan_view_edit(&request.source, &request.edit) {
+        Ok(patches) => (status::OK, serde_json::json!({
+            "patches": patches.iter().map(|patch| serde_json::json!({
+                "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
+            })).collect::<Vec<_>>(),
+        }).to_string()),
+        Err(error) => (status::INVALID_REQUEST, serde_json::json!({ "error": error }).to_string()),
+    }
+}
+
 /// The request [`cell_edit`] reads.
 #[derive(serde::Deserialize)]
 struct CellEdit {
@@ -2369,6 +2390,18 @@ pub unsafe extern "C" fn pkm_xlsx_export(ptr: *const u8, len: usize) -> i32 {
     code
 }
 
+/// Plans a minimal YAML patch of a base's view definition.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_base_view_edit(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = base_view_edit(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 /// Plans a cell edit; inputs are the CSV text and the JSON request.
 ///
 /// # Safety
@@ -3737,3 +3770,46 @@ mod table_edit_tests {
         assert_eq!(output, r#"{"error":"This is not a table any more."}"#);
     }
 }
+
+/// Renders a template note from a type's fields with the shared object
+/// engine. The request is `{"type_name", "properties": [["key", "kind"]]}`;
+/// the result is the note text as JSON.
+pub fn template_from_fields(request: &[u8]) -> (i32, String) {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        type_name: String,
+        properties: Vec<(String, String)>,
+    }
+    let Ok(request) = serde_json::from_slice::<Request>(request) else {
+        return (status::INVALID_REQUEST, serde_json::json!({ "error": "invalid request" }).to_string());
+    };
+    let mut properties = Vec::with_capacity(request.properties.len());
+    for (key, kind) in &request.properties {
+        let kind = match kind.as_str() {
+            "text" => pkm_objects::PropertyKind::Text,
+            "number" => pkm_objects::PropertyKind::Number,
+            "date" => pkm_objects::PropertyKind::Date,
+            "checkbox" => pkm_objects::PropertyKind::Checkbox,
+            "list" => pkm_objects::PropertyKind::List,
+            "link" => pkm_objects::PropertyKind::Link,
+            _ => return (status::INVALID_REQUEST,
+                serde_json::json!({ "error": format!("unknown property kind: {kind}") }).to_string()),
+        };
+        properties.push((key.clone(), kind));
+    }
+    let text = pkm_objects::template_from_fields(&request.type_name, &properties);
+    (status::OK, serde_json::json!(text).to_string())
+}
+
+/// Renders a template note from a type's fields; the input is the JSON request.
+///
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_template_from_fields(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = template_from_fields(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+

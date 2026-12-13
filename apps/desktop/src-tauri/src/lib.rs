@@ -2394,6 +2394,26 @@ fn export_xlsx(request: String) -> Result<Vec<u8>, String> {
     pkm_core::xlsx_export::export(request.as_bytes())
 }
 
+/// Plans minimal YAML patches for one view definition edit.
+#[tauri::command]
+fn plan_base_view_edit(source: String, edit: serde_json::Value) -> String {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        source: String,
+        edit: pkm_retrieval::bases::ViewEdit,
+    }
+    let request = serde_json::json!({ "source": source, "edit": edit }).to_string();
+    match serde_json::from_str::<Request>(&request) {
+        Ok(request) => match pkm_retrieval::bases::plan_view_edit(&request.source, &request.edit) {
+            Ok(patches) => serde_json::json!({ "patches": patches.iter().map(|patch| serde_json::json!({
+                "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
+            })).collect::<Vec<_>>() }).to_string(),
+            Err(error) => serde_json::json!({ "error": error }).to_string(),
+        },
+        Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
+    }
+}
+
 /// Plans one cell edit as a byte patch (JSON, `null` for no change, or
 /// `{"error"}`); the grid writes it with `edit_note`.
 #[tauri::command]
@@ -3299,6 +3319,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sheet_grid,
         sheet_formulas,
         export_xlsx,
+        plan_base_view_edit,
+        template_from_fields,
         plan_cell_edit,
         plan_table_cell_edit,
         plan_table_edit,
@@ -3710,3 +3732,23 @@ mod closed_stderr_tests {
         }
     }
 }
+
+/// Renders a template note from a type name and `[key, kind]` fields.
+#[tauri::command]
+fn template_from_fields(type_name: String, properties: Vec<(String, String)>) -> Result<String, String> {
+    let mut fields = Vec::with_capacity(properties.len());
+    for (key, kind) in properties {
+        let kind = match kind.as_str() {
+            "text" => pkm_objects::PropertyKind::Text,
+            "number" => pkm_objects::PropertyKind::Number,
+            "date" => pkm_objects::PropertyKind::Date,
+            "checkbox" => pkm_objects::PropertyKind::Checkbox,
+            "list" => pkm_objects::PropertyKind::List,
+            "link" => pkm_objects::PropertyKind::Link,
+            other => return Err(format!("unknown property kind: {other}")),
+        };
+        fields.push((key, kind));
+    }
+    Ok(pkm_objects::template_from_fields(&type_name, &fields))
+}
+

@@ -154,6 +154,25 @@ const [xlsxCode, xlsx] = callBytesRaw("pkm_xlsx_export", JSON.stringify({
 assert.equal(xlsxCode, 0);
 assert.equal(new TextDecoder().decode(xlsx.subarray(0, 2)), "PK");
 assert.ok(new TextDecoder().decode(xlsx).includes("<f>A2*3</f><v>6</v>"));
+// A base view edit patches only the edited bytes, keeping unknown keys.
+const baseSource = 'views:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n';
+const [viewCode, viewEdit] = callRaw("pkm_base_view_edit", JSON.stringify({
+  source: baseSource, edit: { view: 0, kind: "cards" },
+}));
+assert.equal(viewCode, 0);
+assert.equal(viewEdit.patches.length, 1);
+const viewBefore = new TextEncoder().encode(baseSource);
+const viewPatch = viewEdit.patches[0];
+const viewAfter = new TextDecoder().decode(viewBefore.subarray(0, viewPatch.start_byte)) + viewPatch.replacement
+  + new TextDecoder().decode(viewBefore.subarray(viewPatch.end_byte));
+assert.equal(viewAfter, baseSource.replace("type: table", "type: cards"));
+assert.ok(viewAfter.includes("    groupOrder:\n      - status\n"));
+const [tplCode, tpl] = callRaw("pkm_template_from_fields", JSON.stringify({
+  type_name: "Person", properties: [["age", "number"], ["name", "text"]],
+}));
+assert.equal(tplCode, 0);
+assert.ok(tpl.startsWith("---\ntype: Person\n"), tpl);
+assert.ok(tpl.includes("age:"), tpl);
 const [cellCode, cell] = callRaw("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 1, value: "a; b" }));
 assert.equal(cellCode, 0);
 const csvBytes = new TextEncoder().encode(csv);

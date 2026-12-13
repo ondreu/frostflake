@@ -126,6 +126,12 @@ const noCore: Core = {
   exportXlsx() {
     throw new Error("the sync worker does not export workbooks");
   },
+  planBaseViewEdit() {
+    throw new Error("the sync worker does not edit bases");
+  },
+  templateFromFields() {
+    throw new Error("the sync worker does not render templates");
+  },
   planCellEdit() {
     throw new Error("the sync worker does not edit sheets");
   },

@@ -157,7 +157,7 @@ pub fn workbook(sheets: &[Sheet]) -> Vec<u8> {
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
          <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
          <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>\
-         </Relationships>".into_bytes()));
+         </Relationships>".to_owned().into_bytes()));
     parts.push(("xl/workbook.xml".into(), workbook_xml(sheets).into_bytes()));
     parts.push(("xl/_rels/workbook.xml.rels".into(), workbook_rels(sheets).into_bytes()));
     for (index, sheet) in sheets.iter().enumerate() {

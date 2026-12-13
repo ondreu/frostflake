@@ -73,9 +73,10 @@ function KindDefault({ property, label, onChange }: { property: PropertyForm; la
   );
 }
 
-function TypeFormView({ editing, state, saving, problem, onChange, onSave, onCancel, onRemove, onReload }: {
+function TypeFormView({ editing, state, saving, problem, onChange, onSave, onCancel, onRemove, onReload, onGenerateTemplate }: {
   editing: Editing; state: ObjectTypesState; saving: boolean; problem: { text: string; conflict: boolean } | null;
   onChange: (form: TypeForm) => void; onSave: () => void; onCancel: () => void; onRemove: () => void; onReload: () => void;
+  onGenerateTemplate?: () => void;
 }) {
   const { form, original } = editing;
   const listId = useId();
@@ -105,7 +106,9 @@ function TypeFormView({ editing, state, saving, problem, onChange, onSave, onCan
         <label className="wide">Template note
           <input value={form.template} placeholder="Templates/Person.md" onChange={(event) => patch({ template: event.currentTarget.value })} />
         </label>
-        <small className="wide planned-feature">{t("objects.templateFromFieldsPlanned", "Generate a template from these fields · Planned")}</small>
+        {onGenerateTemplate && <button type="button" className="secondary wide" onClick={onGenerateTemplate}>
+          {t("objects.templateFromFields", "Generate a template from these fields")}
+        </button>}
       </div>
       <h3 className="obj-sub">Properties</h3>
       {form.properties.length === 0 && <p className="instruction">No properties yet. A property becomes a frontmatter key of every object.</p>}
@@ -192,6 +195,26 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
     }
   }
 
+  /** Writes Templates/<Type>.md with the form's fields as frontmatter. */
+  async function generateTemplate() {
+    if (!editing || !host.templateFromFields || !host.createNote) return;
+    const form = editing.form;
+    const name = form.name.trim();
+    if (!name) { setProblem({ text: "Name the type first.", conflict: false }); return; }
+    try {
+      const text = await host.templateFromFields(name,
+        form.properties.map((property) => [property.key, property.kind] as [string, string]));
+      const receipt = await host.createNote({ title: name, folder: "Templates", body: "" });
+      const note = await host.readNote(receipt.path);
+      const length = new TextEncoder().encode(note.source).length;
+      await host.editNote({ path: receipt.path, revision: note.revision,
+        patches: [{ startByte: 0, endByte: length, replacement: text }] });
+      setEditing({ ...editing, form: { ...form, template: receipt.path } });
+    } catch (error) {
+      setProblem({ text: objectErrorMessage(error), conflict: false });
+    }
+  }
+
   function save() {
     if (!editing) return;
     const early = precheckType(editing.form);
@@ -256,7 +279,8 @@ export function ObjectsSettingsSection({ host, state, canWrite }: { host: NoteHo
         <TypeFormView editing={editing} state={state} saving={saving} problem={problem}
           onChange={(form) => setEditing({ ...editing, form })} onSave={save} onRemove={remove}
           onCancel={() => { setEditing(null); setProblem(null); }}
-          onReload={() => { void state.reload().then(() => { setProblem(null); setEditing(null); }); }} />
+          onReload={() => { void state.reload().then(() => { setProblem(null); setEditing(null); }); }}
+          onGenerateTemplate={host.templateFromFields && host.createNote && edit ? generateTemplate : undefined} />
       )}
       {edit && !editing && (
         <div className="set-actions">
