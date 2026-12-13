@@ -4651,7 +4651,7 @@ fn capture_note(
             pkm_vault_fs::batch_fingerprint(&(title, body, source, folder, tags, number))?;
         let created = vault.batch_time(&attempt_id, &fingerprint, now)?;
         let text = pkm_inbox::render_capture(title, body, source, &created, tags)
-            .map_err(|error| VaultError::Capture(error))?;
+            .map_err(VaultError::Capture)?;
         let file = if number == 1 {
             format!("{name}.md")
         } else {
