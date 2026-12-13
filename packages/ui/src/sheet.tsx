@@ -52,7 +52,6 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
       (next) => { if (live) setGrid(next); },
       (error) => { if (live) setGrid({ error: errorMessage(error) }); },
     );
-    return () => { live = false; };
     // Values are display-only: the CSV is never rewritten with them.
     host.sheetFormulas(note.source).then(
       (next) => { if (live) setFormulas(next); },

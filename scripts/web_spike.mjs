@@ -3896,11 +3896,6 @@ async function sheetAndBases(kind, url) {
     await page.reload();
     await openNote(page, "Budget.csv", "grid");
     await page.locator(".sheet-grid").waitFor();
-    // Diagnostics for a red scenario: show what the sheet actually rendered.
-    console.log("SHEET DOM:", (await page.locator(".sheet-grid").innerHTML()).slice(0, 1600));
-    console.log("SHEET STATUS:", await page.locator("p.status").textContent(),
-      "ERRORS:", page.errors.map(String));
-    console.log("FORMULA BAR:", await page.locator(".formula-bar").textContent());
     const cell = page.locator('.sheet-formula-cell[title="=A2*B2"]');
     await cell.waitFor();
     assert.equal(await cell.textContent(), "6");
