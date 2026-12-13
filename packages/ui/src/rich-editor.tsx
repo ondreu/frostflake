@@ -2602,6 +2602,17 @@ class NoteController {
   }
 
   /**
+   * A deferred focus retry may only re-assert the caret while the user has not
+   * claimed focus elsewhere. Opening a control (View options, a dialog) right
+   * after a note loads otherwise gets its focus stolen a frame later; that
+   * control's blur handler then closes the menu the user just opened.
+   */
+  private focusStillWanted(view: EditorView): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    return !active || active === document.body || active === document.documentElement || view.dom.contains(active);
+  }
+
+  /**
    * A click's own default action (mousedown focusing the scroll container)
    * runs after the pointerdown handler and the microtask, and would take the
    * focus back from a synchronous focus. So the caret is placed in a
@@ -2611,7 +2622,7 @@ class NoteController {
     queueMicrotask(() => this.focusPendingCaret());
     const generation = this.syncGeneration;
     requestAnimationFrame(() => {
-      if (generation !== this.syncGeneration || this.editor.isDestroyed || this.editor.view.hasFocus()) return;
+      if (generation !== this.syncGeneration || this.editor.isDestroyed || this.editor.view.hasFocus() || !this.focusStillWanted(this.editor.view)) return;
       this.focusPendingCaret();
     });
   }
@@ -2643,7 +2654,7 @@ class NoteController {
     if (view.hasFocus()) return;
     const generation = this.syncGeneration;
     requestAnimationFrame(() => {
-      if (generation !== this.syncGeneration || this.editor.isDestroyed || view.hasFocus()) return;
+      if (generation !== this.syncGeneration || this.editor.isDestroyed || view.hasFocus() || !this.focusStillWanted(view)) return;
       if (this.entries[index]?.kind === "pending") place();
     });
   }
@@ -2684,7 +2695,7 @@ class NoteController {
           view.focus();
           const generation = this.syncGeneration;
           requestAnimationFrame(() => {
-            if (generation !== this.syncGeneration || this.editor.isDestroyed) return;
+            if (generation !== this.syncGeneration || this.editor.isDestroyed || !this.focusStillWanted(view)) return;
             if (!view.hasFocus()) {
               view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
                 .setMeta("frostflake", "local"));
