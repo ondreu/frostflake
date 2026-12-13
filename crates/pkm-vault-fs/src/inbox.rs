@@ -267,7 +267,7 @@ impl Vault {
                 })
             }
             pkm_inbox::ProcessPlan::Archive(new_path) => {
-                let (_, revision) = self.move_note_previewed(path, expected_revision, &new_path)?;
+                self.move_note_previewed(path, expected_revision, &new_path)?;
                 let current = self.read_note(&new_path)?;
                 let patch = pkm_retrieval::metadata::frontmatter_edit_json(
                     current.source(),
