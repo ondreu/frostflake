@@ -693,7 +693,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   }
   function structure(label: string, edit: TableEdit, disabled = false) {
     return <button type="button" role="menuitem" disabled={disabled}
-      onClick={() => { onPlanEdit?.(unit, edit); setHandleMenu(null); }}>{label}</button>;
+      onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); onPlanEdit?.(unit, edit); setHandleMenu(null); }}>{label}</button>;
   }
   useEffect(() => {
     if (!handleMenu) return;
@@ -797,13 +797,13 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
           style={{ left: handleMenu.x, top: handleMenu.y }}
           onPointerDown={(event) => event.stopPropagation()}>
           {handleMenu.kind === "row" ? <>
-            <button type="button" role="menuitem" onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); structure(t("grid.insertRowAbove", "Insert row above"), { op: "insert_row", row: handleMenu.index }); }}>{t("grid.insertRowAbove", "Insert row above")}</button>
-            <button type="button" role="menuitem" onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); structure(t("grid.insertRowBelow", "Insert row below"), { op: "insert_row", row: handleMenu.index + 1 }); }}>{t("grid.insertRowBelow", "Insert row below")}</button>
-            <button type="button" role="menuitem" disabled={bodyRows <= 1} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); structure(t("grid.deleteRow", "Delete row"), { op: "delete_row", row: handleMenu.index }); }}>{t("grid.deleteRow", "Delete row")}</button>
+            {structure(t("grid.insertRowAbove", "Insert row above"), { op: "insert_row", row: handleMenu.index })}
+            {structure(t("grid.insertRowBelow", "Insert row below"), { op: "insert_row", row: handleMenu.index + 1 })}
+            {structure(t("grid.deleteRow", "Delete row"), { op: "delete_row", row: handleMenu.index }, bodyRows <= 1)}
           </> : <>
-            <button type="button" role="menuitem" onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); structure(t("grid.insertColumnLeft", "Insert column left"), { op: "insert_column", column: handleMenu.index }); }}>{t("grid.insertColumnLeft", "Insert column left")}</button>
-            <button type="button" role="menuitem" onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); structure(t("grid.insertColumnRight", "Insert column right"), { op: "insert_column", column: handleMenu.index + 1 }); }}>{t("grid.insertColumnRight", "Insert column right")}</button>
-            <button type="button" role="menuitem" disabled={head.length <= 1} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); structure(t("grid.deleteColumn", "Delete column"), { op: "delete_column", column: handleMenu.index }); }}>{t("grid.deleteColumn", "Delete column")}</button>
+            {structure(t("grid.insertColumnLeft", "Insert column left"), { op: "insert_column", column: handleMenu.index })}
+            {structure(t("grid.insertColumnRight", "Insert column right"), { op: "insert_column", column: handleMenu.index + 1 })}
+            {structure(t("grid.deleteColumn", "Delete column"), { op: "delete_column", column: handleMenu.index }, head.length <= 1)}
           </>}
         </div>
       )}
