@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8"><main><h2>Tasks</h2><label for="preset">Show</label><select id="preset"><option value="all">All</option><option value="today">Today</option><option value="upcoming">Upcoming</option><option value="overdue">Overdue</option></select><label><input id="completed" type="checkbox"> Show completed</label><p id="status">Choose a view and load tasks.</p><div id="rows"></div><button id="refresh" type="button">Load tasks</button><button id="open-tasks" type="button">Open task list</button></main><script>
+const $ = id => document.getElementById(id);
+const make = (tag, text, attrs = {}) => {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const button = (parent, text, handler, attrs = {}) => {
+  const node = make("button", text, attrs);
+  parent.appendChild(node);
+  if (handler) node.addEventListener("click", handler);
+  return node;
+};
+const line = (parent, text) => parent.appendChild(make("p", text));
+const clear = node => { node.textContent = ""; };
+const fail = (node, error) => { node.textContent = error && error.message ? error.message : "Unable to load this card."; };
+
+
+const status = $("status"), rows = $("rows");
+const preset = $("preset"), completed = $("completed");
+async function load() {
+  clear(rows); status.textContent = "Loading tasks…";
+  try {
+    const filters = [];
+    if (!completed.checked) filters.push("not done");
+    if (preset.value === "today") filters.push("due on today");
+    if (preset.value === "upcoming") filters.push("due after today");
+    if (preset.value === "overdue") filters.push("due before today");
+    filters.push("sort by due asc");
+    const tasks = await frostflake.query.tasks({ query: filters.join("\n") });
+    status.textContent = tasks.length ? "" : "No matching tasks.";
+    for (const task of tasks) {
+      const row = make("div", undefined, { style: "display:flex;gap:8px;align-items:center;padding:4px" });
+      row.appendChild(make("span", task.text));
+      button(row, "Done", async () => {
+        try { await frostflake.action.toggleTask({ token: task.token }); await load(); }
+        catch (error) { fail(status, error); }
+      }, { "aria-label": "Complete task" });
+      rows.appendChild(row);
+    }
+  } catch (error) { fail(status, error); }
+}
+$("refresh").addEventListener("click", load);
+$("open-tasks").addEventListener("click", () => frostflake.action.openTasks({}));
+</script>
+<script type="application/json" data-frostflake-state="ndjson">
+</script>

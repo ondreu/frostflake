@@ -1,0 +1,160 @@
+# Hearth handoff
+
+The supplied Hearth mockups and interaction specification establish the visual and layout direction. This page reconciles that direction with the Frostflake implementation. The attached `hearth-design-handoff.zip` contains the reference renderer, overview, and 20 screenshots. They are design references. Production verification belongs in [COVERAGE](COVERAGE.md). The [artifact contract](artifacts.md#home-page) governs storage, sync and trust.
+
+## Workspace and visual direction
+
+Hearth warms only the workspace inside the existing Glacier shell. Keep existing panel chrome, commands, shortcuts and responsive collapse. The home preference offers Hearth or Quick access, with separate desktop and phone choices. New Frostflake vaults default to Hearth. Preserve existing workspace restoration and user choices. Quick access remains available and does not mount Hearth cards. Keep the existing new-tab and no-tab Quick access behavior.
+
+Use the supplied [Flamefold master](../../assets/brand/flamefold.svg) and [symbolic mark](../../assets/brand/flamefold-symbolic.svg). Flamefold identifies the feature. Hexafold remains the application mark. Use Inter, a 24 px / 650 populated heading and a 28 px / 650 empty heading. The marks are 32 px and roughly 88 px respectively. Check the mark at 16, 24 and 32 px.
+
+| Scoped Glacier role | Dark | Light |
+| --- | --- | --- |
+| Canvas | `#192229` | `#E8E4DE` |
+| Artifact surface | `#292E2E` | `#FFFAF2` |
+| Decorative border | `#50443A` | `#BCAE9E` |
+| Strong input boundary | `#96806B` | `#887464` |
+| Primary ink | `#EEE6DB` | `#30261E` |
+| Muted ink | `#C0B5A7` | `#665244` |
+| Ember accent | `#FFB36B` | `#94451E` |
+| On ember | `#211810` | `#FFFAF2` |
+| Ambient tint reference | `#D3753638` | `#E3A15C17` |
+
+Use shared semantic fallbacks for other themes and for focus, interaction and status roles. Check composed contrast after applying light and hover layers. Clip the warm radial light to Hearth and anchor it at the mark. Use sparse, slow embers with a much less luminous light mode. Reduced motion stops particles. Turning ambient effects off removes the particles and glow. Keep effects behind all controls and pause off-screen work.
+
+## Layout and interactions
+
+- With cards, keep the mark, Hearth title, compact search and trailing settings control in a fixed header. Use 32 px top, 24 px horizontal and 28 px bottom padding on desktop. The search caps at 320 px and uses 32 px compact or 36 px comfortable height. Phone puts title and settings on the first row and full-width search on the next, with 16 px horizontal padding and 44–48 px targets.
+- At zero cards, center the large mark, title and search, preserving the top-right settings anchor. Settings remains the way to add or restore cards. Preserve focus when the first card is added or the last is removed.
+- Use Quick access search, recents and commands, including the actual configured shortcut and the existing Deep search destination. Anchor bounded results to the field without changing dashboard geometry. Handle empty, loading, no matches and failure, plus pointer, keyboard, touch and IME behavior.
+- Project the saved layout into a 12-column wide or 8-column medium grid using the workspace's actual width. Phone is one independently ordered scrolling column. Cards use 8 px gaps, 12 px radius and about 16 px padding. Default desktop geometry is a two-by-two grid.
+- Fixed is the desktop default. When insufficient space would hide a card, allow temporary vertical scrolling without persisting projected geometry. Explicit Scrollable mode permits vertical growth and keeps the header fixed. Preserve cards when switching modes and offer rearrangement when the fixed layout overflows.
+- Settings contains Add artifact, Edit layout, Scrollable dashboard, Ambient effects and Restore default layout. Show handles only while editing. Commit completed moves and resizes, support keyboard equivalents, cancel an active gesture on Escape and offer Undo. Phone reorders without resize. New cards append to phone order. Removing a card leaves its referenced note and any saved library definition intact. Preview and confirm a default restore that affects custom cards and preserve their recoverable source and state.
+- Card menus expose applicable source edit, configure, export, copy to note, copy to another vault, permissions, Save to My artifacts and Remove. Use the existing permission and preview paths. Display public sharing as Planned.
+
+## Default cards and library
+
+Seed a new Frostflake vault once. An intentionally empty dashboard stays empty. Each starter is an independent artifact.
+
+| Starter | Behavior |
+| --- | --- |
+| Tasks | Open tasks across the vault, including undated, in All by default. Today, Upcoming and Overdue use local due dates. Optionally show completed. Toggle through the existing task plan and offer Undo. |
+| Notes | Recent uses actual note opens. Frequent is planned to rank opens in a rolling 30-day window, breaking ties by recency. Keep raw history local and exclude unavailable notes. |
+| Quick capture | One input into the existing Inbox model. Keep the draft on failure or read-only refusal. Clear only when a revision-checked write succeeds. |
+| Daily note | Preview today's configured note. Open it or offer explicit creation if absent. Refresh on local date rollover or resume. A selected-note card remains a separate template. |
+
+Add artifact opens an accessible desktop dialog or mobile sheet, with search, Templates and My artifacts. Curated templates are the four starters, Pinned notes, selected Note, Habit tracker, Upcoming dates and Resurface a note. My artifacts uses independently reusable definitions. Re-add creates a new instance and defaults to clean state. Restoring a saved state snapshot is explicit and grants never travel. Start with vault-local library behavior once its storage contract is defined. Cross-vault personal history and library retention are open policy details. Explicit export/copy stays in scope through the normal permission and review paths.
+
+Import accepts local supported HTML or self-contained exports, validates them and previews metadata and requested access before creating a new instance. Library previews never execute guest code. Newly inserted first-party templates may run under existing permission rules. Synced, imported and agent-produced cards require Run. Use the existing agent entry with the card-making skill only when review and insertion work end to end. Until then, show Create with AI as Planned.
+
+## Implementation order and dependencies
+
+| Slice | Reuse and remaining work |
+| --- | --- |
+| Shell | Reuse `packages/ui/src/editor.tsx`, `shell.tsx`, `settings.tsx`, `workspace.css` and `switcher.tsx`. The editor restores desktop tabs; the shared settings have no Hearth/Quick access startup preference. Add the preference without replacing restored tabs. Expose a shared search presentation suitable for the anchored results and preserve the existing palette. Use a focused test fixture for previewing shell states. |
+| Layout and data | Add a shared, validated layout/operation contract and a bounded host API that addresses cards by ID. The normal artifact path validators in the web and Tauri hosts reject hidden paths. Route this specific directory through dedicated Hearth operations, using core write plans, revision checks and the per-card merge contract. Apply layout operations as user actions. Dashboard overflow is a view projection. |
+| Artifacts and library | Reuse `artifact-view.tsx`, the worker and scoped permissions. Preserve visible-path validation and generic MCP isolation. Extend the named bridge where required for Inbox capture and bounded Daily/Note interactions. The current bridge exposes recent note tokens rather than a 30-day history. Add local usage tracking only for the Frequent behavior. Define vault-local catalog and recovery behavior before persisting reusable definitions. |
+| Release evidence | Pair the reference states with actual app captures on synthetic vaults. Require green check, web, desktop, docker, windows and supply-chain CI on the exact candidate commit. Record results in `COVERAGE.md`, `docs/verification.md`, `plan.md` and the README. |
+
+Use a session-only Hearth for an external vault before editing consent. Guest state, layout edits and card previews must leave vault files untouched. Run cards near the viewport and stop workers when leaving Hearth. Keep state, trust and failure isolated per card. Preserve content when layout merges, writes fail or card sources disappear. See the [Hearth brief](../briefs/codex-hearth.md) for tooling and delivery requirements.
+
+## Acceptance coverage
+
+Pair reference states 01–20 with production captures at 1440×900, 1280×720, 412×915 and 360×800, including light/dark, comfortable/compact and 320 CSS px reflow where applicable. Include populated/empty, Quick access, search, settings, edit mode, both library tabs, import, scrollable and fixed overflow, read-only and untrusted cards. Verify 200% zoom, keyboard/focus, touch and IME, screen reader behavior, composited contrast and reduced motion. Verify separate desktop and phone layout, settings persistence, concurrent add/add and remove/move, reset and recovery, failed writes, permission revocation, per-card watchdog and runtime teardown. Inspect native Linux and physical Android where the interaction depends on the platform.
+
+## Implementation status (December 13)
+
+First slice merged from `claude/hearth-ui` (Codex) onto current `main` as
+`iris/hearth-ui`. Each item below is judged against the sections above
+(Workspace and visual direction, Layout and interactions, Default cards and
+library, Acceptance coverage). Done means implemented and exercised on a
+synthetic vault in this gate; Partial means present but bounded or missing
+one behaviour from the contract; Missing means not implemented.
+
+### Workspace and visual direction
+
+| Item | Status | Note |
+| --- | --- | --- |
+| Hearth warms only the workspace inside the Glacier shell | Done | Scoped `.hearth` canvas/surface/border/ink/ember roles; panel chrome unchanged. |
+| Home preference Hearth/Quick access, separate desktop/phone | Done | `desktopHome`/`phoneHome` in shared settings with Vault default; restored workspace wins. |
+| New Frostflake vaults default to Hearth | Done | Device flag set at create (`initializeHearthOnDevice`); editor starts in Hearth. |
+| Quick access remains available, does not mount cards | Done | Quick tab/panel renders the switcher only; Hearth screens unmount with the tab. |
+| Flamefold master + symbolic marks at 32/~88 px | Partial | Marks wired (32 px header, 88 px empty); 16 px check not exercised. |
+| Scoped colour table (dark/light) | Done | Exact canvas/surface/border/boundary/ink/muted/ember/on-ember values. |
+| Ambient radial light clipped to Hearth, anchored at the mark | Done | Radial gradient clipped to the workspace, anchored top-left. |
+| Sparse slow embers, reduced motion stops them | Done | 10 slow embers; `prefers-reduced-motion` hides them. |
+| Ambient effects off removes particles and glow | Done | `hearthAmbient` setting hides `.hearth-light`. |
+| Composited contrast check | Partial | Solid pairs checked in preparation; composited hover/light layers unverified. |
+
+### Layout and interactions
+
+| Item | Status | Note |
+| --- | --- | --- |
+| Fixed header: mark, title, compact search, settings | Done | 32/24/28 px desktop padding; search caps at 320 px, 32 px compact / 36 px comfortable. |
+| Phone header rows and 44-48 px targets | Done | Title+settings row, full-width search row, 44 px minimum targets. |
+| Empty state: centered mark/title/search, settings anchor | Done | Centered 88 px mark and 28 px heading; focus preserved on add/remove via React. |
+| Quick access search/recents/commands in header | Done | Anchored switcher reuses recents, commands and body search without reflowing the grid. |
+| Actual configured shortcut shown | Partial | Placeholder shows the switcher hint; the configured shortcut text is not read in Hearth. |
+| Deep search destination from Hearth search | Partial | Body hits open notes; no explicit Deep search entry from the anchored results. |
+| Search empty/loading/no-match/failure, keyboard/touch/IME | Partial | Keyboard (arrows/Enter/Escape) and failure line covered; touch/IME and loading state unverified. |
+| 12-column wide / 8-column medium projection, phone column | Done | Projection derives medium from wide and repacks collisions without mutating saved rects. |
+| 8 px gaps, 12 px radius, ~16 px padding, 2x2 default | Done | CSS grid tokens; default layout is two-by-two on desktop. |
+| Fixed default with temporary overflow scroll | Done | Fixed mode scrolls the view without persisting projected geometry. |
+| Scrollable mode toggle | Done | Persisted on the layout (`scrollable`); header stays fixed. |
+| Edit mode: add/move/resize/remove, handles only while editing | Done | Pointer grips plus keyboard equivalents; handles render only in edit mode. |
+| Keyboard equivalents, Escape cancels gesture, Undo | Done | Arrow-key grips, Escape cancels drag, Undo restores the previous layout. |
+| Phone reorder without resize; new cards append to phone order | Done | Phone order buttons move entries; adds append with the next phoneOrder. |
+| Removing a card leaves referenced note and library definition | Done | Layout CAS only; card file and referenced notes untouched (hearth_safety test). |
+| Restore default with confirm, custom cards recoverable | Done | Confirm prompt; previous card files stay on disk for recovery. |
+| Card menus: source/configure/export/copy/permissions/save/remove | Done | All present in card actions; configure wires the selected-note path. |
+| Public sharing shown as Planned | Done | Disabled Planned entry in the card menu. |
+
+### Default cards and library
+
+| Item | Status | Note |
+| --- | --- | --- |
+| Seed once; intentionally empty stays empty | Done | Seed plan writes starters once; empty layout is a valid saved state. |
+| Tasks starter (All/Today/Upcoming/Overdue, completed, toggle+undo) | Done | Guest presets map to the shared task query; toggle is revision-checked with undo. |
+| Notes starter Recent (actual opens) | Done | Recent opens recorded on the device and filtered to visible notes. |
+| Notes Frequent 30-day ranking, ties by recency | Done | Local 30-day window, count then recency; raw history stays on device. |
+| Quick capture into Inbox, draft kept on failure | Done | Create-only note plus Inbox metadata; text clears only after success. |
+| Daily note preview/open/create, date rollover refresh | Partial | Preview/open/create work; refresh on date rollover relies on reload/resume re-read. |
+| Selected-note card as separate template | Done | Configure dialog sets the note path; bounded preview via token. |
+| Pinned notes template | Done | Pinned list query with tokens; opens on click. |
+| Habit tracker template | Done | In-card state streaks; no vault query needed. |
+| Upcoming dates template | Done | Scans recent-note frontmatter date-like keys. |
+| Resurface a note template | Done | Random recent note with Show another. |
+| Add artifact dialog/sheet with search | Done | Native dialog on desktop, sheet layout on phone; search filters both tabs. |
+| Templates tab: four starters + five curated templates | Done | All nine templates listed with not-executed source previews. |
+| My artifacts: reusable definitions, re-add clean, snapshot explicit | Done | Device-local vault-scoped catalog; grants never stored; snapshot opt-in only. |
+| Import HTML: validate + preview before creating | Done | Size/type/external-code checks; metadata, hosts and bridge calls previewed; starts inert. |
+| Library previews never execute guest code | Done | Source shown as text only. |
+| First-party templates may run; synced/imported/agent cards need Run | Done | Trusted-template autorun is hash-verified; imports start click-to-run. |
+| Create with AI | Missing | Shown as Planned; no chat/skill insertion path yet. |
+| Export/copy stays in normal permission/review paths | Done | Export downloads a file; copy-to-note and copy-to-vault go through batch/host checks. |
+| Cross-vault personal history / retention policy | Missing | Open policy detail from the handoff; library is vault-local only. |
+
+### Acceptance coverage
+
+| Item | Status | Note |
+| --- | --- | --- |
+| Reference states paired with production captures (1440/1280/412/360, themes, densities, 320 px) | Partial | web_hearth captures desktop/phone light/dark + 360/1280; full 01-20 pairing and density matrix pending. |
+| Populated/empty, search, settings, edit, both tabs, import, overflow, read-only/untrusted | Partial | Covered by web_hearth.mjs except scrollable-overflow state and density captures. |
+| 200% zoom, keyboard/focus, touch/IME, screen reader, reduced motion | Partial | Keyboard/focus and reduced-motion covered; zoom, touch/IME and SR pass pending. |
+| Separate desktop/phone layout + settings persistence | Done | Independent home preferences and phone order verified in browser. |
+| Concurrent add/add and remove/move merge | Done | Core merge tests (disjoint fields, geometry clocks, remove-vs-edit). |
+| Reset and recovery | Partial | Restore keeps files recoverable; full recovery-id flow unverified for Hearth. |
+| Failed writes | Done | Stale-revision refusals leave external bytes untouched (hearth_safety test). |
+| Permission revocation | Partial | Named grants revocable in Settings; revocation-mid-session recheck unverified. |
+| Per-card watchdog and runtime teardown | Partial | Worker watchdog exists in the runner; off-screen termination and leave-Hearth teardown unverified end-to-end. |
+| Native Linux / physical Android inspection | Partial | Native desktop gate runs in CI; physical Android pending. |
+| Session-only external vault writes nothing | Done | Read-before-consent stays in memory; tree-byte test proves no writes. |
+
+### Follow-up slices suggested by the gaps
+
+1. Search reach: configured-shortcut label, Deep search entry, loading state.
+2. Daily-note rollover refresh and trustworthy resume re-read.
+3. Full acceptance matrix: 20 reference states, densities, 200% zoom, touch/IME, screen reader.
+4. Create-with-AI insertion path (chat + card-making skill under AI write mode).
+5. Cross-vault library policy (history, retention, import of definitions).
+6. Composited contrast pass and 16 px mark check.

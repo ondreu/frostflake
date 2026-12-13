@@ -61,6 +61,17 @@ dated history, with the bugs each run found, is in `plan.md` under
 **Status**. Update the table below whenever a check is run on a new
 commit. Use synthetic vaults only.
 
+## Hearth UI candidate (December 13, 2026)
+
+| Check | Coverage |
+| --- | --- |
+| `cargo test --locked -p pkm-core --test hearth` | Exit 0, six tests. Safe card IDs, validation, concurrent card additions and geometry clock merge, remove versus edit, exact path dispatch, and card-state union. |
+| `node --experimental-strip-types --test packages/ui/tests/hearth-*.test.ts packages/ui/tests/artifact-bridge.test.ts packages/ui/tests/artifact-permissions.test.ts` | Grid projection and phone ordering, built-in guest queries, bounded and revocable permissions, and checked write actions. |
+| `node scripts/web_hearth.mjs --screenshots` | Production browser probe for empty and populated Hearth, search geometry, click-to-run imports, stale source refusal, layout resize and Undo, mobile order, and a session-only read-only home. |
+| `scripts/desktop_create_vault.mjs` | Native starter files match layout and launch as four cards. Starter content off keeps the new vault empty. |
+
+Create with AI and public sharing are marked Planned. The My artifacts catalog is device-local and vault-scoped. Hearth MCP uses preview and explicit apply, and its tools require full-vault scope. Layout and card writes use separate compare-and-swap updates. Card creation writes the file before publishing the layout, so a failed second write leaves a recoverable unlinked file.
+
 ## Artifact runtime integration (December 12, 2026)
 
 The runtime landed through the [combined six-job gate](https://github.com/ondreu/frostflake/actions/runs/49014761541)

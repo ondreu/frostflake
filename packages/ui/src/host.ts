@@ -6,6 +6,7 @@ import { workerFailedMessage } from "./worker-failed";
 
 import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
+import type { HearthLayout, HearthSnapshot } from "./hearth-types";
 import type { Patch, Step, Unit } from "./units";
 import type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
 
@@ -413,6 +414,13 @@ export interface NoteHost {
   readArtifact?(path: string, selection: ArtifactSelection): Promise<ArtifactSnapshot>;
   writeArtifactState?(path: string, selection: ArtifactSelection, fileRevision: string,
     edit: ArtifactStateEdit): Promise<ArtifactSnapshot>;
+  /** Hearth persistence is a dedicated, ID-only API; no generic hidden path is exposed. */
+  hearthRead?(): Promise<HearthSnapshot | null>;
+  hearthWrite?(layout: HearthLayout, expectedRevision: string | null): Promise<HearthSnapshot>;
+  hearthCardRead?(id: string): Promise<Snapshot>;
+  hearthCardWrite?(id: string, source: string, expectedRevision: string | null): Promise<Snapshot>;
+  hearthArtifactRead?(id: string): Promise<ArtifactSnapshot>;
+  hearthArtifactWrite?(id: string, fileRevision: string, edit: ArtifactStateEdit): Promise<ArtifactSnapshot>;
   /**
    * The conventions the open vault already uses, detected by the shared core.
    * Read-only: this never creates, changes, or deletes a vault file, and it

@@ -144,6 +144,10 @@ async function verify(window, { target, name, starter, nesting = 1, structure = 
     assert.ok(seeded["Start here.md"], `starter note in ${target}: ${Object.keys(seeded)}`);
     assert.ok(seeded[".frostflake/types.json"], `object types in ${target}`);
     assert.ok(Object.keys(seeded).some((path) => path.startsWith("Daily/")), `daily note in ${target}`);
+    const layout = JSON.parse(Buffer.from(seeded[".frostflake/home/layout.json"], "hex").toString("utf8"));
+    assert.deepEqual(layout.cards.map(({title}) => title), ["Tasks", "Notes", "Quick capture", "Daily note"]);
+    for (const { id } of layout.cards) assert.ok(seeded[`.frostflake/home/cards/${id}.html`]);
+    await window.until("return document.querySelectorAll('.hearth .hearth-card').length === 4");
   } else {
     assert.deepEqual(seeded, {}, "starter content off leaves the new vault empty");
   }
