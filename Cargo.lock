@@ -188,6 +188,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "argon2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c"
+dependencies = [
+ "base64ct",
+ "blake2",
+ "cpufeatures 0.3.1",
+ "password-hash",
+]
+
+[[package]]
 name = "arraydeque"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3615,6 +3627,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "password-hash"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aab41826031698d6ffcd9cff78ef56ef998e39dc7e5067cdfebe373842d4723b"
+dependencies = [
+ "phc",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3659,6 +3680,16 @@ checksum = "e9567389417feee6ce15dd6527a8a1ecac205ef62c2932bcf3d9f6fc5b78b414"
 dependencies = [
  "futures",
  "rustc_version",
+]
+
+[[package]]
+name = "phc"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44dc769b75f93afdddd8c7fa12d685292ddeff1e66f7f0f3a234cf1818afe892"
+dependencies = [
+ "base64ct",
+ "ctutils",
 ]
 
 [[package]]
@@ -3859,37 +3890,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "argon2"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c"
-dependencies = [
- "base64ct",
- "blake2",
- "cpufeatures 0.3.1",
- "password-hash",
-]
-
-[[package]]
-name = "password-hash"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aab41826031698d6ffcd9cff78ef56ef998e39dc7e5067cdfebe373842d4723b"
-dependencies = [
- "phc",
-]
-
-[[package]]
-name = "phc"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44dc769b75f93afdddd8c7fa12d685292ddeff1e66f7f0f3a234cf1818afe892"
-dependencies = [
- "base64ct",
- "ctutils",
-]
-
-[[package]]
 name = "pkm-mesh"
 version = "0.1.0"
 dependencies = [
@@ -3983,6 +3983,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-sheets-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "pkm-objects",
+ "pkm-retrieval",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-sync"
 version = "0.1.0"
 dependencies = [
@@ -3992,6 +4003,7 @@ dependencies = [
  "futures-executor",
  "getrandom 0.3.4",
  "pkm-core",
+ "proptest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4063,6 +4075,7 @@ dependencies = [
  "pkm-pairing",
  "pkm-sync",
  "pkm-sync-keys",
+ "proptest",
  "rusqlite",
  "serde",
  "serde_json",
@@ -4179,17 +4192,6 @@ dependencies = [
 [[package]]
 name = "pkm-xlsx"
 version = "0.1.0"
-
-[[package]]
-name = "pkm-sheets-web"
-version = "0.1.0"
-dependencies = [
- "pkm-core",
- "pkm-objects",
- "pkm-retrieval",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "plist"
