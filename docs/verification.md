@@ -2148,3 +2148,11 @@ a reload / window restart.
   and the task report; no commit follows that run.
 - All heavy execution was on GitHub runners; no builds or desktop jobs ran on
   the NAS, and no local Bazzite launch was needed.
+
+## Local network sync UI (December 13, 2026, branch gate pending)
+
+`node --experimental-strip-types --test packages/ui/tests/sync-local-flow.test.ts` passes with four tests (stable i18n keys, the browser desktop-app note, plain pairing states, no code or fingerprint in status text). The same test failed with `ERR_MODULE_NOT_FOUND` before the shared copy module was added.
+
+`scripts/desktop_mesh_two_apps.mjs` was added to `scripts/desktop_checks.sh`: two real desktop windows on one machine pair over loopback and compare the synced note byte for byte; pairing codes and recovery words stay out of logs and captures. `scripts/web_welcome.mjs` asserts the browser note and captures the sync panel in both themes, both densities and four viewport sizes under `test-results/ui-b-welcome/`.
+
+The exact-SHA check, web, desktop, docker, windows and supply-chain job results belong here after the branch gate finishes; they are not claimed here.

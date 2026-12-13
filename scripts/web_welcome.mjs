@@ -111,6 +111,16 @@ try {
   // The sidebar header carries the vault's name, not its storage.
   assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 
+  // Local device sync needs the desktop mesh transport. The browser explains
+  // that plainly instead of offering a disabled "Planned" control.
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+  await page.locator(".sync-setup-note").waitFor();
+  assert.equal(await page.locator(".sync-setup-note").textContent(),
+    "Local network sync works in the desktop app. Use the desktop app on both devices.");
+  assert.equal(await page.getByRole("button", { name: "Set up local network sync" }).count(), 0);
+  await page.locator('.settings-workspace button[aria-label="Close settings"]').click();
+
   // 3. Settings → Vault → Switch vault returns to the list; a duplicate name
   // is refused, and a second vault does not see the first one's notes.
   await switchVault();
@@ -292,6 +302,16 @@ try {
           assert.ok(await app.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "create vault overflows horizontally");
           await app.screenshot({ path: join(evidence, `${name}-create-app.png`), animations: "disabled" });
           await v9.screenshot({ path: join(evidence, `${name}-create-v9.png`), animations: "disabled" });
+          // The shared sync panel in the browser: both themes, both densities,
+          // desktop and phone widths, with the desktop-app note.
+          await app.getByRole("button", { name: "Create vault", exact: true }).click();
+          await app.waitForFunction(() => window.pkmSpike?.store);
+          await app.getByRole("button", { name: "Settings" }).click();
+          await app.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+          await app.locator(".sync-setup-note").waitFor();
+          await app.locator(".settings-workspace").screenshot({
+            path: join(evidence, `${name}-sync-app.png`), animations: "disabled",
+          });
           await sample.close();
         }
       }

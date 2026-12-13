@@ -934,3 +934,10 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
 - The Tauri/WASM host wiring for the digest planners is deferred (`docs/mcp-http.md`).
 - Nightly 50d8583 is published with the TYP-01 typing fix.
 - UI connect tasks running: tags/search, tasks, mermaid, sheets/bases. Queued: vault features, local network sync UI.
+
+### Status 2026-12-13: local network sync UI connected (branch, gate pending)
+
+- `iris/ui-connect-localsync` replaces the planned local options with Settings → Sync choices on desktop: "Set up local network sync" and "Join over the local network", with one plain sentence explaining that notes go directly between the user's devices, encrypted.
+- Group creation now opens the pairing window before leaving setup, so the first device shows its code at once; joining shows progress and a clear result. The browser, which has no mesh transport, shows a desktop-app note instead of a disabled planned control.
+- New evidence: `packages/ui/tests/sync-local-flow.test.ts` (stable keys, English defaults, no secrets in status) and `scripts/desktop_mesh_two_apps.mjs` in the desktop gate (two app instances, loopback, byte-exact note).
+- Next: exact-SHA six-job branch gate; record run ids in `docs/verification.md` after the gate, then merge through the coding agent.

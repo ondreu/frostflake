@@ -201,10 +201,10 @@ async function openSync(window) {
     .find((button) => button.textContent === 'Sync').click()`);
 }
 
-/** Settings → Sync → This is my first device, named `name`; returns the kit's words and asked positions. */
+/** Settings → Sync → Set up local network sync, named `name`; returns the kit's words and asked positions. */
 async function beginGroup(window, name) {
   await openSync(window);
-  await window.click(await window.button("This is my first device"));
+  await window.click(await window.button("Set up local network sync"));
   await window.fill("form[aria-label='Set up the first device'] input", name);
   await window.click(await window.button("Continue"));
   await window.until("return document.querySelectorAll('.kit-words li').length === 24");
@@ -225,7 +225,6 @@ try {
   await writeFile(join(vault, "Inbox.md"), "\uFEFF- [ ] Call the plumber\n");
   const words = await beginGroup(window, "Desktop");
   assert.equal(new Set(words).size > 1, true);
-  await snap(window, "desktop-recovery-kit");
   await window.click(await window.button("I wrote them down"));
   await window.until("return document.querySelectorAll(\"form[aria-label='Check the recovery kit'] input\").length === 3");
   const asked = await window.run(`return [...document.querySelectorAll("form[aria-label='Check the recovery kit'] label")]
@@ -261,13 +260,12 @@ try {
   assert.equal((await stat(join(syncDir, "mesh.json"))).mode & 0o777, 0o600);
   assert.equal((await stat(join(syncDir, "mesh"))).mode & 0o777, 0o700);
 
-  // 2. Add a device: the laptop types the code; the desktop approves it.
-  await window.click(await window.button("Add a device"));
+  // 2. Group creation already opened the pairing window; the laptop types
+  // the code and the desktop approves it. Never capture a screen with a code.
   await window.until("return /^\\d{3} \\d{3}$/.test(document.querySelector('.pairing-code')?.textContent ?? '')");
   const code = (await window.run("return document.querySelector('.pairing-code').textContent")).replace(" ", "");
   const address = await window.run("return document.querySelector('.pairing-address')?.textContent ?? ''");
   assert.match(address, /^127\.0\.0\.1:\d+$/);
-  await snap(window, "desktop-add-device");
   const laptop = { state: join(workspace, "laptop.mesh"), vault: join(workspace, "Laptop") };
   await mkdir(laptop.vault);
   const joining = start(["join", "--state", laptop.state, "--vault", laptop.vault, "--peer", address,
@@ -323,7 +321,7 @@ try {
   const pairCode = pairing.lines.find((line) => line.startsWith("pairing code: ")).slice("pairing code: ".length);
   const pairAddress = pairing.lines.find((line) => line.startsWith("listening on ")).slice("listening on ".length);
   await openSync(window);
-  await window.click(await window.button("Join my other device"));
+  await window.click(await window.button("Join over the local network"));
   await window.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent === 'No device is waiting on this network yet.'");
   await window.click(await window.button("Type its address"));
   await window.fill("form[aria-label='Join your other device'] input[placeholder]", pairAddress);
