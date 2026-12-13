@@ -438,13 +438,13 @@ impl Vault {
             .iter()
             .map(|(path, reason)| (path.as_str(), reason.as_str()));
         for (source, bytes) in files {
-            if let Some((skipped_source, _)) = skipped.clone().next() {
-                if skipped_source == source.as_str() {
-                    // The planner already reported it; the source column
-                    // keeps the caller's spelling.
-                    skipped.next();
-                    continue;
-                }
+            if let Some((skipped_source, _)) = skipped.clone().next()
+                && skipped_source == source.as_str()
+            {
+                // The planner already reported it; the source column
+                // keeps the caller's spelling.
+                skipped.next();
+                continue;
             }
             let Some(target) = copied.next() else {
                 continue;
