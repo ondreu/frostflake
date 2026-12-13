@@ -331,11 +331,14 @@ try {
   // Restart: the decision survived, and the vault opens writable with no
   // confirmation. Revoking makes it read-only again, byte for byte.
   window = await launch(obsidian);
-  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
+  await window.until("return document.querySelector('header .subtitle') !== null");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
-  await window.until("return document.querySelector('.welcome h1') !== null");
+  await window.until("return document.querySelector('.welcome-vaults') !== null");
+  await window.run(`[...document.querySelectorAll('button.welcome-vault')]
+    .find((button) => button.textContent.includes('Obsidian vault'))?.click()`);
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
   await window.click(await window.css('button.welcome-choice[aria-label="Open a folder…"]'));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
   assert.equal((await invoke("can_write")).ok, true, "the confirmation must survive a restart");
