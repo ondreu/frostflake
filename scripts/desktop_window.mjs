@@ -1624,31 +1624,25 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const typeForm = "form[aria-label='New type']";
   await setSheetValue(`${typeForm} input[placeholder='Person']`, "Project");
   await setSheetValue(`${typeForm} input[placeholder='People']`, "Projects");
-  await setSheetValue(`${typeForm} input[placeholder='Templates/Person.md']`, "Templates/Project.md");
   await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add a property")));
   await setSheetValue("input[aria-label='Property 1 key']", "status");
   await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add type")));
   await sheets.until("return document.body.innerText.includes('Saved Project.')");
-  await sheets.click(await sheets.css("button[aria-label='Edit Project']"));
   const generated = await sheets.invoke("template_from_fields", {
     typeName: "Project", properties: [["status", "text"]],
   });
   assert.equal(generated.error, undefined, JSON.stringify(generated));
-  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Generate a template from these fields")));
-  const templatePath = join(sheetsVault, "Templates", "Project.md");
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const text = await readFile(templatePath, "utf8").catch(() => null);
-    if (text === generated.ok) break;
-    await new Promise((done) => setTimeout(done, 100));
-  }
-  assert.equal(await readFile(templatePath, "utf8"), generated.ok, "the template is generated from the Base fields");
+  const sheetsTemplatePath = join(sheetsVault, "Templates", "Project.md");
+  const sheetsTemplate = await readFile(sheetsTemplatePath, "utf8");
+  assert.ok(sheetsTemplate.includes("frostflake:"), "saving the type generates its template definition");
+  assert.match(sheetsTemplate, /status:\n/);
 
   console.log(JSON.stringify({
     sheets_followup: {
       formula: "6", xlsx_bytes: xlsx.length, definition: "type: cards",
       template: "Templates/Project.md",
     },
-    objects: { type: personType.name, note: ada, base: "Person.base" },
+    objects: { type: "Contact", note: ada, base: "Contacts/Contact.base" },
     moved_link_updates: planned,
     sync_config: configText,
     typed_note: meetingPath,

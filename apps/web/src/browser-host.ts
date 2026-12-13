@@ -1774,7 +1774,7 @@ export function browserHost(
           const patch = await core.planPropertyEdit(source, { set: { type: to } }, JSON.stringify({ version: 1, types: set.types }));
           if (!patch) continue;
           const snapshot = await store.read(path);
-          await store.edit({ path, revision: snapshot.revision, patches: [patch as any] });
+          await store.edit({ path, expectedRevision: snapshot.revision, patches: [patch as any] });
           updated += 1;
         } catch (error) {
           skipped.push(`${path}: ${describe(error)}`);
@@ -1894,7 +1894,7 @@ export function browserHost(
       if (!types || typeof types !== "object" || Array.isArray(types)) {
         throw failed("invalid_json", ".obsidian/types.json must be a JSON object of property types");
       }
-      return { types, revision: core.revision(bytes) };
+      return { types: types as Record<string, string>, revision: core.revision(bytes) };
     },
     async setPropertyType(request: any) {
       if (readOnly) throw failed("read_only", "This vault is open read-only.");
@@ -1905,7 +1905,7 @@ export function browserHost(
       if (kind !== null && !kinds.includes(kind)) {
         throw failed("invalid_type", `${JSON.stringify(kind)} is not a property type`);
       }
-      const mismatches = kind ? await propertyMismatches(store, property, kind) : [];
+      const mismatches = kind ? await propertyMismatches(store, core, property, kind) : [];
       if (dryRun) return { property, kind, mismatches, dry_run: true };
       const current = await store.readBytes(PROPERTY_TYPES_PATH);
       let map: Record<string, string> = {};

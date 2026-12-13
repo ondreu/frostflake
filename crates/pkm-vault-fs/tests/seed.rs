@@ -243,7 +243,7 @@ fn create_object_uses_the_shipped_template_when_the_file_is_missing() {
         .create_object(
             "seed-fallback-1",
             "Person",
-            "Ada Example",
+            "Bea Example",
             "2026-12-11T09:00:00+01:00",
             &BTreeMap::new(),
         )

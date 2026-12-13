@@ -3767,13 +3767,13 @@ impl Server {
                         if let Ok((_, revision)) =
                             vault_clone.type_template_file(&set.types()[index].template)
                         {
-                            entry.as_object_mut().map(|object| {
+                            if let Some(object) = entry.as_object_mut() {
                                 object.insert(
                                     "template_path".into(),
                                     json!(set.types()[index].template),
                                 );
                                 object.insert("template_revision".into(), json!(revision));
-                            });
+                            }
                         }
                     }
                 }
@@ -5505,10 +5505,6 @@ fn object_batch_id() -> String {
 /// The create result, with the base status the docs name: `created`,
 /// `unchanged`, `base_modified` (the core's tag for a hand-edited base is
 /// `modified`), or `failed` with the message.
-fn property_default_fallback(_property: &TypeProperty) -> Option<serde_json::Value> {
-    None
-}
-
 fn type_kind_from(
     name: String,
     plural: Option<String>,
