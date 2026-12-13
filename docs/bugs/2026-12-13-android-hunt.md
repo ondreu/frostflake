@@ -97,3 +97,121 @@ product defects:
   `hunt_arm64.avd`, `hunt_arm64.ini` removed from that scratch AVD home.
 
 Screenshots (all synthetic content): `docs/bugs/assets/android-1213-*.png`.
+# Android nightly x86_64 APK — hunt 2026-12-13
+
+Branch `iris/android-x86` from `origin/main` (`8ea6fdb2`). Synthetic data only.
+No opencode subagents were used; no sleep inhibitor was started.
+
+## Change under test
+
+`.github/workflows/nightly.yml` now installs `x86_64-linux-android`, builds both
+Android targets in the nightly Android job and publishes two signed APKs:
+
+- `frostflake-nightly-<sha7>-aarch64.apk` — unchanged asset name and ABI
+  (`lib/arm64-v8a/`), sha256 `ed384d3be727…`
+- `frostflake-nightly-<sha7>-x86_64.apk` — new asset, ABI `lib/x86_64/`,
+  sha256 `840337010f44…`
+
+Both are signed with the same dedicated `ANDROID_TEST_KEYSTORE_B64` test key and
+verified with `apksigner verify --verbose --print-certs` in CI.
+
+Root cause found on the first test dispatch: Tauri writes *both* targets to
+`app/build/outputs/apk/universal/release/app-universal-release.apk`. The first
+version looked for target-named paths and failed (`No signed aarch64 release
+APK produced`). The fix stages and verifies each APK immediately after its own
+build, asserts the expected `lib/<abi>/` directory, and keeps the arm64 asset
+name unchanged. A forced `workflow_dispatch` now builds the dispatched ref's
+SHA, so a branch dispatch exercises the branch instead of main.
+
+Evidence: test run `49097297596` on SHA `963958e9` failed in staging as above;
+test run `49099729490` after the fix (SHA `32e0fa55`) has all six jobs
+`success` (`decide`, `linux`, `windows`, `android`, `web`, `publish`) and
+publishes both APKs to the **draft** `nightly-test` release. The real `nightly`
+release and tag were never touched. Both APKs were downloaded and their ABI
+directories checked locally.
+
+## Emulator setup
+
+Bazzite desktop via `ssh-bazzite`; every emulator/build/server action ran
+inside `scripts/run_heavy.sh --exclusive --wait`. Private AVD copied from the
+shared API 35 `google_apis;x86_64` profile (1080x2340, 440 dpi, 1536 MB, 2
+cores, 4 GB data partition). The nightly release APK
+`frostflake-nightly-32e0fa5-x86_64.apk` (80 MB, sha256
+`840337010f44efe01802443c5359dfde3b222565eab0acb018a8688ba6e39507`) was
+installed with `adb install -r`; `pm clear`; app `cz.frostflake.desktop`.
+The release build is not debuggable, so on-disk reads used `adb root` (userdebug
+image) and `adb exec-out cat /data/data/<pkg>/vaults/...` instead of `run-as`.
+
+## Check 1 — fast typing with Enter, force-stop and reopen: PASS
+
+Vault `TypeVault` was created through the welcome screen with adb taps and
+`input text`. Note `FastTyping.md` was created through the app host
+(`create_note` via the WebView host), opened from the explorer, and typed with
+adb only after the CDP forward was removed.
+
+Reliable input method: `adb shell input text <letters>` followed by
+`adb shell input keyevent 160` (`KEYCODE_NUMPAD_ENTER`). Plain `keyevent 66`
+(KEYCODE_ENTER), a long-press of 66, tapping the soft keyboard return key,
+`keyevent 4`/111 before Enter, `KEYCODE_NUMPAD_ENTER` alternatives and
+clipboard paste were measured against the file on disk and did **not** create
+separate lines in this WebView. `keyevent 160` did; it is the method recorded.
+
+Bytes on disk before force-stop (sha/dump abbreviated):
+
+```
+---
+type: Note
+created: 2026-12-13
+---
+# FastTyping
+
+beforecliafterclibeforecdbeforenum
+
+afternum
+
+alpha
+
+bravo
+
+charlie
+
+delta
+
+echo
+
+beforekeyafterkey
+```
+
+Then `adb shell am force-stop cz.frostflake.desktop`, `am start`, open the vault
+from Recent vaults and reopen the note from the explorer. The file read back
+byte-identically: all five words `alpha`, `bravo`, `charlie`, `delta`, `echo`
+are present as separate lines both before and after the restart. Screenshots:
+`01-after-typing.png`, `02-after-reopen.png` (Bazzite
+`~/iris-android-verify/hunt/`). Result: PASS.
+
+## Check 2 — recovery-kit restore with a passphrase: BLOCKED (not exercised)
+
+Two synthetic `pkm-sync-server` instances were started on Bazzite loopback
+ports (44617 and 44031 in the final attempt) with `--allowed-host 10.0.2.2`
+and `--allowed-host 127.0.0.1`; each had a fresh 64-character setup code kept
+in 0700 state dirs. The intended flow was: first device sets up the server
+with a synthetic passphrase, captures the 24 kit words in harness memory,
+answers the three-word challenge, then a second vault restores the same kit
+with its passphrase against the second server.
+
+This flow did **not** run: opening Settings → Sync timed out. The phone shell's
+Settings control is an unlabelled `.phone-icon` button; the driver's first
+selector found no button and the follow-up attempt still reached no
+`.settings-workspace`. No kit words, setup codes or passphrases were printed
+to a log or written to a file; the servers were stopped and their state
+directories were removed with the harness work directory. This check remains
+unverified and must not be reported as a pass.
+
+## Cleanup
+
+Emulator stopped with `adb emu kill` in the harness trap after every run; no
+`emulator`/`qemu` processes from this task remain. Both synthetic sync servers
+terminated by PID. The private `pkm_verify` AVD and its config were removed;
+the shared `pkm_test` AVD and the Android SDK were left untouched. No sleep
+inhibitor was ever started, so none needed releasing. Build output created by
+this task lives under `~/iris-android-x86-verify/` and `~/iris-android-verify/`.
