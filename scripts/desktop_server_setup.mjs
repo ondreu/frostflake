@@ -196,7 +196,8 @@ async function openSync(window) {
 
 async function setInput(window, selector, value) {
   await window.run(`const input = document.querySelector(arguments[0]);
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, arguments[1]);
+    const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(input, arguments[1]);
     input.dispatchEvent(new Event('input', { bubbles: true }));`, selector, value);
 }
 
