@@ -546,24 +546,24 @@ mod tests {
 
     #[test]
     fn a_folder_setting_names_the_default() {
-        assert_eq!(folder_setting(None), FolderSetting::Default);
-        assert_eq!(folder_setting(Some("/")), FolderSetting::VaultRoot);
-        assert_eq!(folder_setting(Some("./")), FolderSetting::BesideNote);
+        assert_eq!(folder_setting(None).unwrap(), FolderSetting::Default);
+        assert_eq!(folder_setting(Some("/")).unwrap(), FolderSetting::VaultRoot);
+        assert_eq!(folder_setting(Some("./")).unwrap(), FolderSetting::BesideNote);
         assert_eq!(
-            folder_setting(Some("./assets")),
+            folder_setting(Some("./assets")).unwrap(),
             FolderSetting::BesideNoteSubfolder("assets".into())
         );
         assert_eq!(
-            folder_setting(Some("Media")),
+            folder_setting(Some("Media")).unwrap(),
             FolderSetting::Named("Media".into())
         );
         assert_eq!(
-            folder_setting(Some("Deep/Nested")),
+            folder_setting(Some("Deep/Nested")).unwrap(),
             FolderSetting::Named("Deep/Nested".into())
         );
         // A trailing slash on a named folder is spelling, not meaning.
         assert_eq!(
-            folder_setting(Some("Media/")),
+            folder_setting(Some("Media/")).unwrap(),
             FolderSetting::Named("Media".into())
         );
     }
