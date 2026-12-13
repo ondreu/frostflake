@@ -581,3 +581,37 @@ fn a_symlinked_settings_folder_is_not_followed() {
     assert!(vault.save_object_types(SMALL, None, true).is_err());
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn ensure_object_base_creates_only_a_missing_base_and_never_overwrites() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    // No base yet (no object was ever created): the browse action creates it.
+    let created = vault.ensure_object_base("Person").unwrap();
+    match &created {
+        BaseOutcome::Created { path, .. } => assert_eq!(path, "Person.base"),
+        other => panic!("expected a created base, got {other:?}"),
+    }
+    let base_path = fixture.root.path().join("Person.base");
+    let generated = fs::read_to_string(&base_path).unwrap();
+    assert!(generated.contains("type == \"Person\""), "{generated}");
+    // A second call is unchanged and writes nothing.
+    let before = snapshot(fixture.root.path());
+    match vault.ensure_object_base("Person").unwrap() {
+        BaseOutcome::Unchanged { path } => assert_eq!(path, "Person.base"),
+        other => panic!("expected an unchanged base, got {other:?}"),
+    }
+    assert_eq!(snapshot(fixture.root.path()), before);
+    // A hand-edited base is reported, never overwritten.
+    fs::write(&base_path, format!("{generated}# mine\n")).unwrap();
+    let edited_before = snapshot(fixture.root.path());
+    match vault.ensure_object_base("Person").unwrap() {
+        BaseOutcome::Modified { path } => assert_eq!(path, "Person.base"),
+        other => panic!("expected a modified base, got {other:?}"),
+    }
+    assert_eq!(snapshot(fixture.root.path()), edited_before);
+    // An unknown type is refused in words, with nothing written.
+    let error = vault.ensure_object_base("Nobody").unwrap_err();
+    assert_eq!(code(error), "unknown_type");
+    assert_eq!(snapshot(fixture.root.path()), edited_before);
+}

@@ -451,6 +451,23 @@ impl Vault {
         Ok(Some(bytes))
     }
 
+    /// Writes the named type's `.base` when it is missing, with the same
+    /// never-overwrite rule as object creation: identical stays
+    /// `Unchanged`, a hand-edited base is reported `Modified` and left
+    /// alone. This is the browse action for a type whose base was never
+    /// created (no object yet, a hand-written `types.json`, a deleted
+    /// base); creation writes no note. An unknown type is `unknown_type`.
+    pub fn ensure_object_base(&self, type_name: &str) -> Result<BaseOutcome, VaultError> {
+        let set = self.object_types()?;
+        let kind = set.get(type_name).ok_or_else(|| {
+            object_error(
+                "unknown_type",
+                format!("no object type is called {type_name:?}"),
+            )
+        })?;
+        Ok(self.ensure_type_base(kind))
+    }
+
     fn ensure_type_base(&self, kind: &ObjectType) -> BaseOutcome {
         let path = kind.base.clone();
         if let Err(error) = self.check_write(Path::new(&path)) {

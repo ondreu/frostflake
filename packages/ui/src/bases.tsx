@@ -5,6 +5,7 @@ import { Icon } from "./icons";
 import { useSettings } from "./settings";
 import { t } from "./i18n";
 import { dateLink, relativeDate } from "./units";
+import { bulkEditPlan, kindLabel, type BulkValue } from "./objects-model";
 
 // Bases: tables of notes by their properties, evaluated by the shared core
 // (the same evaluator as MCP's query_base). A single cell edit applies at
@@ -104,6 +105,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [editing, setEditing] = useState<{ path: string; column: number } | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selectable = canWrite && !embedded;
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [version, setVersion] = useState(0);
   const [filter, setFilter] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
@@ -123,6 +128,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     return { ...loaded, groups, total: query ? groups.reduce((count, group) => count + group.rows.length, 0) : loaded.total };
   }, [loaded, filter, sortRows]);
 
+  useEffect(() => { setSelected(new Set()); setBulkOpen(false); }, [target.base, target.view]);
   useEffect(() => {
     let live = true;
     host.queryBase(target.base, target.view).then(
@@ -148,6 +154,34 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     }
   }
 
+  async function applyBulk(property: string, value: BulkValue) {
+    setBulkBusy(true);
+    const plan = bulkEditPlan([...selected].map((path) => ({ path })), { property, value });
+    if (plan.length === 0) {
+      setStatus(t("bases.bulkBadValue", "That value does not match the property's kind, so nothing was changed."));
+      setBulkBusy(false);
+      return;
+    }
+    let applied = 0;
+    const failed: string[] = [];
+    for (const item of plan) {
+      try {
+        if (applyProperty) await applyProperty(item.path, { set: item.set });
+        else await writeProperty(host, item.path, { set: item.set });
+        applied += 1;
+      } catch (problem) {
+        failed.push(`${item.path}: ${errorMessage(problem)}`);
+      }
+    }
+    setBulkBusy(false);
+    setBulkOpen(false);
+    setSelected(new Set());
+    setStatus(failed.length
+      ? t("bases.bulkPartial", "Set {property} on {applied} of {total} notes. Failed: {failed}", { property, applied, total: plan.length, failed: failed.join("; ") })
+      : t("bases.bulkDone", "Set {property} on {count} notes.", { property, count: applied }));
+    setVersion((count) => count + 1);
+  }
+
   if (error) return <p className="notice" role="alert">{error}</p>;
   if (!result) return <p className="instruction">Loading…</p>;
   const grouped = result.groups.length > 1 || result.groups.some((group) => group.key !== null);
@@ -162,6 +196,18 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       <button type="button" className="link base-open base-item-title" title={row.path} onClick={() => onOpen(row.path)}>
         <Icon name="file" /><span>{name}</span>
       </button>
+    );
+  }
+
+  /** The row's selection checkbox, riding in the name cell so the table keeps its exact column shape. */
+  function rowCheckbox(path: string) {
+    return (
+      <input type="checkbox" className="prop-check" checked={selected.has(path)} aria-label={`Select ${path}`}
+        onChange={(event) => { const on = event.currentTarget.checked; setSelected((now) => {
+          const next = new Set(now);
+          if (on) next.add(path); else next.delete(path);
+          return next;
+        }); }} />
     );
   }
 
@@ -242,6 +288,18 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         placeholder={t("bases.filterPlaceholder", "Find a row…")} autoFocus value={filter}
         onChange={(event) => setFilter(event.currentTarget.value)}
         onKeyDown={(event) => { if (event.key === "Escape") { setFilterOpen(false); setFilter(""); filterTrigger.current?.focus(); } }} />}
+      {selectable && selected.size > 0 && (
+        <p className="base-count" role="status">
+          {t("bases.selectedCount", "{count} selected.", { count: selected.size })}
+          <button type="button" className="secondary" aria-expanded={bulkOpen} onClick={() => setBulkOpen(!bulkOpen)}>
+            {t("bases.setPropertyOn", "Set a property…")}
+          </button>
+        </p>
+      )}
+      {bulkOpen && selectable && selected.size > 0 && (
+        <BulkEditForm columns={result.columns} disabled={bulkBusy} onApply={(property, value) => void applyBulk(property, value)}
+          onCancel={() => setBulkOpen(false)} />
+      )}
       {result.unsupported.length > 0 && (
         <p className="notice base-unsupported">
           Not supported yet, so left out: {result.unsupported.join("; ")}.
@@ -329,11 +387,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
                     }
                     if (isName && !/\.(md|base)$/i.test(row.path)) {
                       // Other files have no view here yet: name only.
-                      return <th key={column.id} scope="row" title={row.path}>{String(value ?? row.path)}</th>;
+                      return <th key={column.id} scope="row" title={row.path}>{selectable && rowCheckbox(row.path)}{String(value ?? row.path)}</th>;
                     }
                     if (isName) {
                       return (
                         <th key={column.id} scope="row">
+                          {selectable && rowCheckbox(row.path)}
                           <button type="button" className="link base-open" title={row.path}
                             onClick={() => onOpen(row.path)}>
                             <Icon name="file" /><span>{String(value ?? row.path)}</span>
@@ -404,5 +463,62 @@ export function BasesNav({ host, current, refresh, onTarget }: {
         </button>
       ))}
     </nav>
+  );
+}
+
+/** "Set a property on these objects": one property, one value, applied note by note. */
+function BulkEditForm({ columns, disabled, onApply, onCancel }: {
+  columns: { id: string; name: string }[];
+  disabled: boolean;
+  onApply: (property: string, value: BulkValue) => void;
+  onCancel: () => void;
+}) {
+  const properties = columns.filter((column) => columnProperty(column.id) !== null);
+  const [property, setProperty] = useState(properties[0]?.id.replace(/^note\./, "") ?? "");
+  const [text, setText] = useState("");
+  const [checked, setChecked] = useState(false);
+  const [kind, setKind] = useState<BulkValue["kind"]>("text");
+  useEffect(() => { setKind("text"); setText(""); setChecked(false); }, [property]);
+  return (
+    <form className="base-bulk" aria-label={t("bases.bulkForm", "Set a property on these objects")} onSubmit={(event) => {
+      event.preventDefault();
+      onApply(property, kind === "checkbox" ? { kind, checked } : { kind, text } as BulkValue);
+    }}>
+      <label>{t("bases.bulkProperty", "Property")}
+        <select aria-label={t("bases.bulkProperty", "Property")} value={property} disabled={disabled}
+          onChange={(event) => setProperty(event.currentTarget.value)}>
+          {properties.map((column) => (
+            <option key={column.id} value={columnProperty(column.id) ?? column.id}>{column.name}</option>
+          ))}
+        </select>
+      </label>
+      <label>{t("bases.bulkKind", "Kind")}
+        <select aria-label={t("bases.bulkKind", "Kind")} value={kind} disabled={disabled}
+          onChange={(event) => setKind(event.currentTarget.value as BulkValue["kind"])}>
+          {(["text", "number", "date", "checkbox", "list", "link"] as const).map((option) => (
+            <option key={option} value={option}>{kindLabel(option)}</option>
+          ))}
+        </select>
+      </label>
+      {kind === "checkbox" ? (
+        <label className="obj-check">
+          <input type="checkbox" checked={checked} disabled={disabled}
+            onChange={(event) => setChecked(event.currentTarget.checked)} />
+          <span>{t("bases.bulkChecked", "Checked")}</span>
+        </label>
+      ) : (
+        <label>{t("bases.bulkValue", "Value")}
+          <input aria-label={t("bases.bulkValue", "Value")} value={text} disabled={disabled}
+            type={kind === "date" ? "date" : kind === "number" ? "number" : "text"}
+            step={kind === "number" ? "any" : undefined}
+            placeholder={kind === "list" ? "a, b, c" : ""}
+            onChange={(event) => setText(event.currentTarget.value)} />
+        </label>
+      )}
+      <div className="actions">
+        <button type="submit" disabled={disabled || !property}>{t("bases.bulkApply", "Set on selected")}</button>
+        <button type="button" className="secondary" disabled={disabled} onClick={onCancel}>{t("common.cancel", "Cancel")}</button>
+      </div>
+    </form>
   );
 }

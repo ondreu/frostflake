@@ -3,7 +3,7 @@ import { errorMessage, type NoteHost, type ObjectProperty, type ObjectReceipt, t
 import { TemplatePicker, templateFolder, useTemplates } from "./templates";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
-import { createdSentence, objectErrorMessage, precheckObject, propertyValues, startingInputs, startingTypeName } from "./objects-model";
+import { createdSentence, linkSuggestions, objectErrorMessage, precheckObject, propertyValues, startingInputs, startingTypeName } from "./objects-model";
 
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
@@ -159,16 +159,12 @@ export function NewNoteDialog({ host, onClose, onCreated, onCreatedReceipt }: {
   );
 }
 
-/** The names of the notes a link property can point at: the target type's folder, when it has no variables. */
+/** The names of the notes a link property can point at (see objects-model). */
 function suggestions(paths: string[] | null, target: ObjectType | undefined): string[] {
-  if (!paths || !target || target.folder.includes("{{")) return [];
-  const prefix = target.folder ? `${target.folder}/` : "";
-  return paths
-    .filter((path) => /\.md$/i.test(path) && path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
-    .map((path) => path.slice(prefix.length).replace(/\.md$/i, ""))
-    .sort((a, b) => a.localeCompare(b))
-    .slice(0, 200);
+  if (!paths || !target) return [];
+  return linkSuggestions(paths, [target], { key: "", kind: "link", target: target.name });
 }
+
 
 function PropertyInput({ property, value, targets, paths, onChange }: {
   property: ObjectProperty; value: string | boolean; targets: ObjectType[]; paths: string[] | null;

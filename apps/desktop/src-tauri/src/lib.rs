@@ -932,6 +932,25 @@ async fn create_object(
     result
 }
 
+/// Writes the named type's base when it is missing (the Objects list's
+/// "create the list" action), reporting the same outcomes as creation.
+/// The base is hand-edited user data: a differing file is never replaced.
+#[tauri::command]
+async fn ensure_object_base(
+    session: tauri::State<'_, Session>,
+    type_name: String,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result =
+        vault_task(move || vault.ensure_object_base(&type_name).map(object_base_value)).await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
 /// What `create_note` takes (T5): the title, an optional vault folder, an
 /// optional body, and an optional template note path.
 #[derive(serde::Deserialize)]
@@ -1227,6 +1246,22 @@ async fn import_paths(
 /// The create result, with the base status the docs name: `created`,
 /// `unchanged`, `base_modified` (the core's tag for a hand-edited base is
 /// `modified`), or `failed` with the message.
+fn object_base_value(base: pkm_vault_fs::BaseOutcome) -> serde_json::Value {
+    use pkm_vault_fs::BaseOutcome;
+    match &base {
+        BaseOutcome::Created { path, revision } => {
+            serde_json::json!({"status": "created", "path": path, "revision": revision})
+        }
+        BaseOutcome::Unchanged { path } => serde_json::json!({"status": "unchanged", "path": path}),
+        BaseOutcome::Modified { path } => {
+            serde_json::json!({"status": "base_modified", "path": path})
+        }
+        BaseOutcome::Failed { path, message } => {
+            serde_json::json!({"status": "failed", "path": path, "message": message})
+        }
+    }
+}
+
 fn object_receipt(created: pkm_vault_fs::ObjectCreate) -> serde_json::Value {
     use pkm_vault_fs::BaseOutcome;
     let base = match &created.base {
@@ -3650,6 +3685,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         unpin_note,
         move_pinned,
         create_object,
+        ensure_object_base,
         create_note,
         list_templates,
         insert_template,
