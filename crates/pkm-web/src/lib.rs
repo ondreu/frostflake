@@ -2104,6 +2104,9 @@ pub unsafe extern "C" fn pkm_task_edit(
 }
 
 /// [`task_completion`] over the WebAssembly ABI.
+///
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pkm_task_completion(
     source_ptr: *const u8,
