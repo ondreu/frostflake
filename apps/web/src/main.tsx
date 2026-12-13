@@ -323,7 +323,7 @@ async function start() {
   // `?store=` opens the spike's store, for the automated checks.
   const legacy = params.get("store");
   const vault = legacy === null ? vaults.touch(params.get("vault") ?? "") : null;
-  if (legacy === null && !vault) {
+  if (legacy === null && !vault && !directory) {
     root.render(
       <SettingsProvider>
         <Welcome host={webVaultHost(vaults, () => core.presets(), undefined, core)} onOpened={() => {}} />
