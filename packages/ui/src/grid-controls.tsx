@@ -13,6 +13,7 @@ export function csvText(rows: string[][]): string {
 }
 
 export function downloadGrid(name: string, type: string, text: string) {
+  (window as unknown as { __lastDownload?: string }).__lastDownload = name;
   const url = URL.createObjectURL(new Blob([text], { type }));
   const link = document.createElement("a");
   link.href = url;
