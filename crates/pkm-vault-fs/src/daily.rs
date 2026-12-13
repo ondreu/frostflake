@@ -295,23 +295,17 @@ impl Vault {
         }
     }
 
-    /// The daily-notes settings of this vault itself: the detected
-    /// convention (`.obsidian/daily-notes.json`, the Periodic Notes
-    /// plugin, or the date-named notes this vault already has) when one
-    /// was found, else the defaults. This is the reading MCP
-    /// `daily_note`/`list_daily_notes` use when the caller omits
-    /// settings, and the one `add_task` targets: an external vault
-    /// keeps its own daily setup, and no surface ever invents a foreign
-    /// `Daily/` folder for it. Explicit caller settings are untouched.
+    /// The daily-notes settings a caller who passes none gets: the
+    /// defaults (`Daily/`, `YYYY-MM-DD`), never the detected convention.
+    /// A detected vault convention (`.obsidian/daily-notes.json`, the
+    /// Periodic Notes plugin, or the date-named notes this vault already
+    /// has) is adopted only by an explicit choice — the desktop's
+    /// "Use them" action or a caller passing settings — because creating
+    /// a note under a convention nobody chose would invent a note the
+    /// user never asked for. Note the desktop passes the UI's settings
+    /// explicitly; this fallback serves only callers that pass none
+    /// (MCP `daily_note`/`list_daily_notes`, `add_task`).
     pub fn daily_settings(&self) -> DailySettings {
-        match self.detect_conventions().daily {
-            Some(detected) => DailySettings {
-                folder: detected.folder,
-                format: detected.date_format,
-                template: detected.template,
-                carry_over: false,
-            },
-            None => DailySettings::default(),
-        }
+        DailySettings::default()
     }
 }

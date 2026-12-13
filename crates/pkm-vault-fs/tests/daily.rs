@@ -243,7 +243,10 @@ fn settings_and_dates_are_validated_before_anything_is_read() -> Result<()> {
 }
 
 #[test]
-fn omitted_settings_read_the_vault_daily_convention() -> Result<()> {
+fn omitted_settings_use_defaults_explicit_settings_use_the_convention() -> Result<()> {
+    // A detected convention is adopted only by passing it explicitly:
+    // omitted settings are the defaults, so nothing is created under the
+    // vault's convention before the user chooses it.
     let (root, _state, vault) = fixture()?;
     write(
         &root,
@@ -251,12 +254,18 @@ fn omitted_settings_read_the_vault_daily_convention() -> Result<()> {
         "{\"folder\":\"Journal\",\"format\":\"YYYY/MM/DD\",\"template\":\"Templates/Day.md\"}\n",
     )?;
     write(&root, "Templates/Day.md", "# Day {{date}}\n")?;
-    let settings = vault.daily_settings();
-    assert_eq!(settings.folder, "Journal");
-    assert_eq!(settings.format, "YYYY/MM/DD");
-    assert_eq!(settings.template.as_deref(), Some("Templates/Day.md"));
-    // And opening today under the vault's own settings lands there.
-    let receipt = vault.daily_note("2026-12-09", &settings, Some(&at(8)), true)?;
+    let detected = vault.detect_conventions().daily.expect("a detected convention");
+    assert_eq!(detected.folder, "Journal");
+    // Omitted settings: the defaults, never the detected convention.
+    assert_eq!(vault.daily_settings(), DailySettings::default());
+    // Explicit settings (the user's choice, e.g. "Use them") land there.
+    let chosen = DailySettings {
+        folder: detected.folder,
+        format: detected.date_format,
+        template: detected.template,
+        carry_over: false,
+    };
+    let receipt = vault.daily_note("2026-12-09", &chosen, Some(&at(8)), true)?;
     assert_eq!(receipt.path, "Journal/2026/12/09.md");
     Ok(())
 }
@@ -291,5 +300,25 @@ fn capture_creates_the_mcp_bytes_and_never_overwrites() -> Result<()> {
     );
     // The first note is untouched by the second capture.
     assert!(String::from_utf8(read(&root, "In/Pump check.md")?)?.contains("Photograph it."));
+    Ok(())
+}
+
+#[test]
+fn omitted_settings_use_defaults_never_the_detected_convention() -> Result<()> {
+    // A vault with a detected Diary convention and no explicit settings:
+    // the fallback settings must be the defaults, so nothing is created
+    // under the detected convention before the user is offered it.
+    let (root, _state, vault) = fixture()?;
+    write(
+        &root,
+        ".obsidian/daily-notes.json",
+        "{\"folder\":\"Diary\",\"format\":\"DD.MM.YYYY\",\"template\":\"\"}\n",
+    )?;
+    let settings = vault.daily_settings();
+    assert_eq!(settings, DailySettings::default());
+    let receipt = vault.daily_note("2026-12-13", &settings, Some(&at(8)), true)?;
+    assert_eq!(receipt.path, "Daily/2026-12-13.md");
+    assert!(root.path().join("Daily/2026-12-13.md").exists());
+    assert!(!root.path().join("Diary").exists());
     Ok(())
 }

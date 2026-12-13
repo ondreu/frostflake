@@ -1024,6 +1024,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await calendar.until(dailyDay(today));
   assert.equal(await readFile(join(dailyVault, `Daily/${today}.md`), "utf8"), "", "today's note is created empty");
   assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${today}.md`].sort(), "today's note is one new file");
+  // Data safety: opening Daily creates exactly that one note — nothing else,
+  // and in particular nothing under a convention this vault detects.
+  assert.deepEqual(Object.keys(await files(dailyVault)).filter((path) => path.startsWith("Diary/")), [],
+    "no note is created under a detected convention the user did not choose");
   const afterToday = await files(dailyVault);
   delete afterToday[`Daily/${today}.md`];
   assert.deepEqual(afterToday, dailyOriginal, "opening Daily changes no other file");

@@ -73,3 +73,21 @@ fn add_task_in_a_read_only_vault_writes_nothing() {
     assert_eq!(error.code(), "read_only");
     assert!(!root.path().join("Daily/2026-12-10.md").exists());
 }
+
+#[test]
+fn add_task_uses_the_default_daily_settings_not_the_detected_convention() {
+    let root = tempfile::tempdir().unwrap();
+    let batch = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+    fs::write(
+        root.path().join(".obsidian/daily-notes.json"),
+        "{\"folder\":\"Diary\",\"format\":\"DD.MM.YYYY\",\"template\":\"\"}\n",
+    )
+    .unwrap();
+    let vault = Vault::open_with_batch_state(root.path(), batch.path()).unwrap();
+
+    let receipt = vault.add_task("Call Ada", None, Some(NOW), true).unwrap();
+    assert_eq!(receipt.path, "Daily/2026-12-10.md");
+    assert!(root.path().join("Daily/2026-12-10.md").exists());
+    assert!(!root.path().join("Diary").exists());
+}
