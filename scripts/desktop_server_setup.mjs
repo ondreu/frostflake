@@ -330,8 +330,25 @@ try {
 
   // 6. First-run restore: a new vault restores the synthetic kit from its
   // words and passphrase through Settings → Sync → Restore from recovery kit.
-  const restoreCode = spawnSync(serverBinary, [serverState, "setup-code"], { encoding: "utf8" });
+  // A server issues only one setup code, so the restore claims a second,
+  // separate server with its own code.
+  const restoreServerState = join(workspace, "restore-server-state");
+  await mkdir(restoreServerState, { mode: 0o700 });
+  const restoreCode = spawnSync(serverBinary, [restoreServerState, "setup-code"], { encoding: "utf8" });
   assert.equal(restoreCode.status, 0, restoreCode.stderr);
+  const restoreProcess = spawn(serverBinary, [restoreServerState, "serve", "127.0.0.1:0"], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  children.push(restoreProcess);
+  const restoreAddress = await new Promise((resolveLine, reject) => {
+    let buffered = "";
+    restoreProcess.stderr.on("data", (chunk) => {
+      buffered += chunk;
+      const line = buffered.split("\n").slice(0, -1).find((part) => part.includes("listening on "));
+      if (line) resolveLine(line.match(/listening on (\S+)/)[1]);
+    });
+    restoreProcess.once("exit", (code) => reject(new Error(`restore server exited with ${code}`)));
+  });
   const restoreConfig = join(workspace, "restore-config");
   const restorePlaces = join(workspace, "Restore");
   await mkdir(restorePlaces);
@@ -343,7 +360,7 @@ try {
   const kitForm = "form[aria-label='Restore from recovery kit']";
   await restored.window.until(`return document.querySelector("${kitForm}") !== null`);
   await setInput(restored.window, `${kitForm} label:nth-of-type(1) input`, "Restored desktop");
-  await setInput(restored.window, `${kitForm} label:nth-of-type(2) input`, proxy.address);
+  await setInput(restored.window, `${kitForm} label:nth-of-type(2) input`, `http://${restoreAddress}`);
   await setInput(restored.window, `${kitForm} label:nth-of-type(3) input`, restoreCode.stdout.trim());
   await setInput(restored.window, `${kitForm} textarea`, words.join(" "));
   await setInput(restored.window, `${kitForm} input[type=password]`, KIT_PASSPHRASE);

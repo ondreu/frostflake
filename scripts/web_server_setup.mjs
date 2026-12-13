@@ -160,6 +160,7 @@ async function scanStorage(page, needles) {
 
 const workspace = await mkdtemp(join(tmpdir(), "pkm-web-server-setup-"));
 const state = join(workspace, "server");
+const restoreState = join(workspace, "restore-server");
 const secrets = join(workspace, "secrets");
 const server = await (async () => {
   await mkdir(state, { mode: 0o700 });
@@ -183,6 +184,7 @@ browser.on("request", (request) => {
 });
 page.on("console", (message) => message.type() === "error" && consoleErrors.push(message.text()));
 let joined;
+let restoreServer;
 
 try {
   const serverUrl = `http://${server.address}`;
@@ -422,9 +424,13 @@ try {
   console.log("reload: a damaged saved key is reported, not silent");
 
   // First-run restore: a fresh browser vault restores the synthetic kit from
-  // its 24 words and passphrase, using a new one-time server setup code.
-  const secondCode = spawnSync(serverBinary, [state, "setup-code"], { encoding: "utf8" });
+  // its 24 words and passphrase. A server issues only one setup code, so the
+  // restore claims a second, separate server with its own code.
+  await mkdir(restoreState, { mode: 0o700 });
+  const secondCode = spawnSync(serverBinary, [restoreState, "setup-code"], { encoding: "utf8" });
   assert.equal(secondCode.status, 0, secondCode.stderr ?? secondCode.stdout ?? "the second setup code failed");
+  restoreServer = new SyncServer(restoreState, server.origin);
+  const restoreAddress = await restoreServer.address();
   const restorePage = await browser.newPage();
   await restorePage.goto(`${server.origin}/?store=opfs-restore`);
   await until("the web app on the restore page", () => restorePage.evaluate(() => Boolean(window.pkmSpike)));
@@ -432,7 +438,7 @@ try {
   await restorePage.getByRole("button", { name: "Restore from recovery kit" }).click();
   const restoreForm = restorePage.locator("form[aria-label='Restore from recovery kit']");
   await restoreForm.getByLabel("Name this device").fill("Restored browser");
-  await restoreForm.getByLabel("Sync server address").fill(serverUrl);
+  await restoreForm.getByLabel("Sync server address").fill(`http://${restoreAddress}`);
   await restoreForm.getByLabel("One-time setup code").fill(secondCode.stdout.trim());
   await restoreForm.getByLabel("Recovery words").fill(phrase);
   await restoreForm.getByLabel("Recovery passphrase (optional)").fill(KIT_PASSPHRASE);
@@ -449,6 +455,7 @@ try {
   console.log("Web server setup passed: browser claim through the kit download, native join, exact bytes both ways, reload, Remove, no plaintext secrets.");
 } finally {
   await browser.close();
+  restoreServer?.stop();
   server.sync.stop();
   server.web.close();
   await rm(workspace, { recursive: true, force: true });
