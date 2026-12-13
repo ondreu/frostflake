@@ -108,7 +108,7 @@ try {
     await page.getByRole("button", { name: "Open a folder…" }).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("dir"));
     await page.waitForFunction(() => typeof window.pkmSpike?.host?.capabilities === "function");
-    assert.equal(await page.evaluate(() => window.pkmSpike.host.capabilities().write), false);
+        assert.equal(await page.evaluate(async () => (await window.pkmSpike.host.capabilities()).write), false);
     const externalNote = await page.evaluate(() => window.pkmSpike.host.readNote("Note.md"));
     assert.match(externalNote.source, /External note/);
     const refused = await page.evaluate(() => window.pkmSpike.host.editNote({
@@ -121,7 +121,7 @@ try {
     await settings.getByRole("button", { name: "Allow editing this folder…" }).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("write") === "1");
     await page.waitForFunction(() => typeof window.pkmSpike?.host?.capabilities === "function");
-    assert.equal(await page.evaluate(() => window.pkmSpike.host.capabilities().write), true);
+        assert.equal(await page.evaluate(async () => (await window.pkmSpike.host.capabilities()).write), true);
     assert.match(await page.evaluate(() => window.pkmSpike.host.readNote("Note.md").then((n) => n.source)), /External note/);
     await page.evaluate(async () => {
       const root = await navigator.storage.getDirectory();
