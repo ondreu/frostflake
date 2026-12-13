@@ -159,3 +159,32 @@ fn keeping_unknown_renders_date_formats_and_leaves_the_rest() {
         "{{type}}"
     );
 }
+
+#[test]
+fn note_templates_render_every_variable_and_track_the_cursor() {
+    // The plain note-template set (create-from and insert): every built-in,
+    // the date format, and `{{cursor}}` removed with its byte position kept.
+    let vars = Vars::new("Ada Lovelace", "Person", NOW).with_time("14:05");
+    let rendered = pkm_template::render_note_template(
+        "# {{title}} [{{type}}]\n{{year}}-{{month}}-{{day}} {{date}} {{time}} {{datetime}} {{date:dddd}}\n{{cursor}}After {{weather}}\n",
+        &vars,
+    )
+    .unwrap();
+    assert_eq!(rendered.text,
+        "# Ada Lovelace [Person]\n2026-03-07 2026-03-07 14:05 2026-03-07T09:05 Saturday\nAfter {{weather}}\n");
+    // The cursor sits where `{{cursor}}` was: after the rendered prefix.
+    let prefix = "# Ada Lovelace [Person]\n2026-03-07 2026-03-07 14:05 2026-03-07T09:05 Saturday\n";
+    assert_eq!(rendered.cursor_byte, Some(prefix.len()));
+    // A second marker is removed too, but only the first positions the caret.
+    let twice = pkm_template::render_note_template("A{{cursor}}B{{cursor}}C", &vars).unwrap();
+    assert_eq!(twice.text, "ABC");
+    assert_eq!(twice.cursor_byte, Some(1));
+    // No marker: no cursor position.
+    assert_eq!(
+        pkm_template::render_note_template("plain", &vars).unwrap().cursor_byte,
+        None
+    );
+    // An unsupported date-format letter is still an error, never silent text.
+    let error = pkm_template::render_note_template("{{date:HH}}", &vars).unwrap_err();
+    assert_eq!(error.code(), "invalid_template");
+}
