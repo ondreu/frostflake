@@ -108,7 +108,7 @@ try {
 
   await window.goTo("Similar A.md");
   await window.until("return document.querySelector('.ctx-score') !== null");
-  assert.match(await window.run("return document.querySelector('.ctx-score').textContent"), /\d\.\d\d/,
+  assert.match(await window.run("return document.querySelector('.ctx-score').textContent"), /^\d+%$/,
     "similar notes are ranked by score");
 
   await window.run("[...document.querySelectorAll('.explorer-head .seg button')].find(b => b.textContent === 'Tags').click()");
