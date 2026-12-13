@@ -246,7 +246,7 @@ impl Vault {
         if kind.template_body.is_none() {
             kind.template_body = body;
         }
-        let receipt = TypeReceipt {
+        let mut receipt = TypeReceipt {
             name: kind.name.clone(),
             template_path: kind.template.clone(),
             template: "created".into(),
@@ -319,7 +319,7 @@ impl Vault {
             .collect();
         types.push(next.clone());
         validate_type_set(&types)?;
-        let mut receipt = TypeReceipt {
+        let receipt = TypeReceipt {
             name: next.name.clone(),
             template_path: next.template.clone(),
             template: if dry_run {
