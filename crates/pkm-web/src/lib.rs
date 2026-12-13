@@ -267,9 +267,9 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
     (status::OK, result.to_string())
 }
 
-/// Inserting a template is planned in the lazily loaded `pkm_template`
-/// module (`crates/pkm-template-web`): the shared `pkm_daily` planner, kept
-/// out of this size-capped module. The host loads it on first insert.
+// Inserting a template is planned in the lazily loaded `pkm_template`
+// module (`crates/pkm-template-web`): the shared `pkm_daily` planner, kept
+// out of this size-capped module. The host loads it on first insert.
 
 /// The presets a new vault can start from, with where each puts the
 /// sliders, and the sliders' highest value, as JSON
