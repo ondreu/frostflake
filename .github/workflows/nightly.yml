@@ -222,6 +222,17 @@ jobs:
           scripts/android_share_intent.sh
           scripts/android_open_intent.sh
           scripts/android_secret_store.sh
+      # Gradle's dependencies come from Maven Central, which answered
+      # "429 Too Many Requests" to two nightly runs on December 13. Keep them
+      # between runs; the key follows the generated Gradle files.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('apps/desktop/src-tauri/gen/android/**/*.gradle*', 'apps/desktop/src-tauri/gen/android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
       - name: Set up the dedicated Android nightly test key
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_TEST_KEYSTORE_B64 }}
