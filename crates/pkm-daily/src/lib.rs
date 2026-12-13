@@ -899,7 +899,7 @@ mod tests {
         // the caret exactly as written; the merged key joins the frontmatter.
         assert_eq!(
             applied(target, &plan),
-            "---\ntags: [work]\ncompany: Acme\n---\n\n# Ada\n\n\n# Ada\n\nBody.Tail.\n"
+            "---\ntags: [work]\ncompany: Acme\n---\n\n# Ada\n\n\n# Ada\n\nBody.\nTail.\n"
         );
         // `{{cursor}}` sat before `Body.`, so the caret lands there,
         // shifted by the one merged frontmatter line.
