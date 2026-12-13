@@ -1,5 +1,37 @@
 # Verification
 
+## Recovery-kit restore rejoins its vault (December 13, 2026, iris/android-kit-restore)
+
+Bug: Restore from recovery kit claimed a brand-new vault on a fresh
+server instead of rejoining the kit's vault, so a wrong passphrase was
+silently accepted into an empty vault whose notes never synced to the
+real one. Fix: `POST /v1/recover` (`store.recover_vault`,
+`recover_device`), rotated epoch keys unwrapped from recovery wraps at
+restore time and persisted by the host, and a root-admitted device
+admitted by the server for every epoch blob. Protocol note:
+`docs/crypto.md` 4.11.
+
+Tests that pin it:
+
+- `crates/pkm-sync-native/tests/setup.rs`:
+  `a_passphrase_kit_restores_the_same_vault_and_its_notes` (wrong
+  passphrase and a foreign kit refused, nothing admitted; right
+  passphrase rejoins the same vault and its note arrives byte for
+  byte) and `a_rotated_vault_restores_its_notes_from_the_kit` (fails
+  without either epoch gate: no persisted recovery-unwrapped keys, or
+  the server refusing pre-join epoch blobs).
+- `scripts/desktop_server_setup.mjs` step 6: same-server restore after
+  the removal rotation, wrong passphrase refused in words first, right
+  passphrase re-admits, earlier note byte for byte.
+- `scripts/android_kit_restore.sh`: the emulator end-to-end check
+  (claim, sync a synthetic note, fresh install, wrong passphrase
+  writes nothing, right passphrase restores byte for byte).
+
+Gate on the exact final SHA (check, web, desktop, docker, windows,
+supply-chain): see the task report for that SHA; no commit follows a
+green run except this documentation.
+
+
 ## CMR-04 follow-up: passphrase on every kit restore (December 13, 2026)
 
 The restore screen in Settings → Sync and in first-run "Join a synced vault"
