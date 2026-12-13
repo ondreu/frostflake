@@ -7,6 +7,7 @@ import init, { RotationPolicy, rotateKeys, syncOnce, waitForChanges, listPending
 import { IndexedDbStore, type NoteStore, sha256 } from "./storage.ts";
 import { sealSecret, useSecret } from "./server-keys.ts";
 import { nextBackoffMs, parseRetryAfter, planRotation, retryDelayMs } from "./rotation-plan.ts";
+import type { SyncState } from "./sync-state.ts";
 
 /** One device's settings. The token and the vault key stay in this browser's storage. */
 export type SyncSettings = {
@@ -99,120 +100,10 @@ export function loadSyncModule() {
   return loaded;
 }
 
-/** The sync state of one vault: `state.json`, `bases/`, `outgoing/`. */
-export interface SyncState {
-  read(folder: string | null, name: string): Promise<Uint8Array | null>;
-  write(folder: string | null, name: string, bytes: Uint8Array): Promise<void>;
-  clear(folder: string): Promise<void>;
-  reset(): Promise<void>;
-}
-
-/** The sync state of one vault in OPFS. */
-export class OpfsSyncState implements SyncState {
-  private constructor(private root: FileSystemDirectoryHandle) {}
-
-  static async open(name: string): Promise<OpfsSyncState> {
-    const origin = await navigator.storage.getDirectory();
-    const all = await origin.getDirectoryHandle("rust-pkm-sync", { create: true });
-    return new OpfsSyncState(await all.getDirectoryHandle(name, { create: true }));
-  }
-
-  private async folder(name: string | null) {
-    return name === null ? this.root : this.root.getDirectoryHandle(name, { create: true });
-  }
-
-  async read(folder: string | null, name: string): Promise<Uint8Array | null> {
-    try {
-      const file = await (await (await this.folder(folder)).getFileHandle(name)).getFile();
-      return new Uint8Array(await file.arrayBuffer());
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "NotFoundError") return null;
-      throw error;
-    }
-  }
-
-  /** Replaces the file as a whole: the writable stream swaps it in on close. */
-  async write(folder: string | null, name: string, bytes: Uint8Array) {
-    const handle = await (await this.folder(folder)).getFileHandle(name, { create: true });
-    const writable = await handle.createWritable({ keepExistingData: false });
-    try {
-      await writable.write(bytes as Uint8Array<ArrayBuffer>);
-      await writable.close();
-    } catch (error) {
-      await writable.abort().catch(() => undefined);
-      throw error;
-    }
-  }
-
-  async clear(folder: string) {
-    await this.root.removeEntry(folder, { recursive: true }).catch((error) => {
-      if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
-    });
-  }
-
-  /** Removes everything, for a device that leaves the vault. */
-  async reset() {
-    for await (const name of this.root.keys()) await this.root.removeEntry(name, { recursive: true });
-  }
-}
-
-/** The same sync state in IndexedDB, for browsers without OPFS. */
-export class IndexedDbSyncState implements SyncState {
-  private constructor(private db: IDBDatabase, readonly name: string) {}
-
-  static open(name: string): Promise<IndexedDbSyncState> {
-    return new Promise((resolve, reject) => {
-      const request = indexedDB.open(`rust-pkm-sync:${name}`, 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("state");
-      request.onsuccess = () => resolve(new IndexedDbSyncState(request.result, name));
-      request.onerror = () => reject(request.error);
-    });
-  }
-
-  private key(folder: string | null, name: string) {
-    return folder === null ? name : `${folder}/${name}`;
-  }
-
-  private transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, done: (value: T) => void) => void) {
-    return new Promise<T>((resolve, reject) => {
-      const transaction = this.db.transaction("state", mode, { durability: "strict" });
-      let value: T;
-      run(transaction.objectStore("state"), (result) => (value = result));
-      transaction.oncomplete = () => resolve(value);
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-  }
-
-  read(folder: string | null, name: string) {
-    return this.transaction<Uint8Array | null>("readonly", (store, done) => {
-      const request = store.get(this.key(folder, name));
-      request.onsuccess = () => done(request.result instanceof ArrayBuffer ? new Uint8Array(request.result) : null);
-    });
-  }
-
-  write(folder: string | null, name: string, bytes: Uint8Array) {
-    return this.transaction<void>("readwrite", (store, done) => {
-      store.put(bytes.slice().buffer, this.key(folder, name)).onsuccess = () => done();
-    });
-  }
-
-  clear(folder: string) {
-    return this.transaction<void>("readwrite", (store, done) => {
-      const keys = store.getAllKeys();
-      keys.onsuccess = () => {
-        for (const key of keys.result as string[]) if (key.startsWith(`${folder}/`)) store.delete(key);
-        done();
-      };
-    });
-  }
-
-  reset() {
-    return this.transaction<void>("readwrite", (store, done) => {
-      store.clear().onsuccess = () => done();
-    });
-  }
-}
+// The state folder is shared by the sync worker's rounds and the panel's
+// pending queries. Its two implementations live in sync-state.ts so their
+// Web-Lock serialization is testable without the WASM engine.
+export { IndexedDbSyncState, OpfsSyncState, type SyncState } from "./sync-state.ts";
 
 function checkName(name: string) {
   if (!/^[0-9a-f]{64}$/.test(name)) throw new Error("That revision or blob name is not valid.");

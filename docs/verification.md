@@ -2286,3 +2286,16 @@ are in the task report (the CI run is valid only for the pushed tip).
   tests for the default folder, plus the desktop and web welcome scenarios.
   Full gates and screenshots are recorded in the task report for the exact
   pushed SHA.
+
+## Shared-state lock audit (iris/state-locks-audit)
+
+- Table of every web and native shared store, its readers/writers, its
+  serialization and the two-writer outcome: `docs/design/state-locks.md`.
+- SL-01: OPFS/IndexedDB sync state now takes a Web Lock by vault name;
+  `apps/web/tests/sync-state.test.ts` (two handles, read vs write) failed with
+  `InvalidStateError` without the lock and passes with it.
+- SL-02: the browser vault list merges at write time with forgotten-id
+  tombstones; `apps/web/tests/vaults.test.ts` lost the other tab's vault
+  without the fix and passes with it.
+- `node --experimental-strip-types --test packages/ui/tests/*.test.ts apps/web/tests/*.test.ts`:
+  324/324 pass on the audit tree (SHA recorded in the task report).
