@@ -790,8 +790,8 @@ views also use) is bound.
 
 ## Home page
 
-**Status: decided (December 12, user decisions; see the end).** The home
-page, **Hearth**, is a **grid of artifact
+**Hearth** follows the [approved visual and layout handoff](hearth.md). The home
+page is a **grid of artifact
 cards**, stored in `.frostflake/home/`. The user chose a grid of several
 cards over one large artifact holding everything, because one big artifact
 loses modularity: a card can be added, removed, replaced, moved or
@@ -819,8 +819,8 @@ survive, one trailing newline):
     {
       "id": "c_8f3a",
       "artifact": "cards/c_8f3a.html",
-      "title": "Today's tasks",
-      "template": "tasks-today",
+      "title": "Tasks",
+      "template": "tasks",
       "grid": {
         "wide":   { "x": 0, "y": 0, "w": 6, "h": 4 },
         "medium": { "x": 0, "y": 0, "w": 8, "h": 4 }
@@ -890,9 +890,11 @@ any card (a template is just an artifact the host copies into
 
 | Template | What it does | Needs |
 | --- | --- | --- |
-| Today's tasks | Tasks due or scheduled today, tick to complete | query: tasks; action: toggle task |
-| Recent notes | The last edited notes, open on click | query: recent notes |
-| Quick capture | One line into the inbox or the daily note | action: append to daily note / inbox |
+| Tasks | Open tasks including undated, with local due-date presets and completion | query: tasks; action: toggle task |
+| Notes | Recent opens, with a planned Frequent view over local usage | query: recent notes; bounded note navigation |
+| Quick capture | Text captured in the vault Inbox | named Inbox capture action |
+| Daily note | Preview and open today’s configured note, with explicit creation when absent | bounded daily query, navigation and create |
+| Selected note | Preview an explicitly selected note | bounded selected-note preview and navigation |
 | Pinned notes | The pinned list (`.frostflake/pinned.json`), open on click | query: pinned |
 | Habit tracker | Streaks and a tick grid; data in its own section | none (in-artifact state) |
 | Upcoming dates | Birthdays, deadlines and reviews from frontmatter dates | query: frontmatter/Base |
@@ -933,7 +935,7 @@ code change.
   their last static snapshot or a placeholder, and an off-screen card is
   suspended, so a home of twelve cards costs a few live frames.
 - The same limits as any artifact: 2 MB size cap, about 5 s CPU watchdog,
-  one frame per card, the strict frame CSP, and **no network by default**
+  one bounded guest worker per active card and **no network by default**
   (a card that asks for hosts needs the named per-artifact network
   permission, like any artifact).
 - Click-to-run applies: a card that arrived by sync, or from an agent,
@@ -949,9 +951,9 @@ code change.
 
 ### New vault and external vault
 
-- A **new Frostflake vault** is seeded with a default home (for example
-  Today's tasks, Recent notes and Quick capture); the home folder is part
-  of the seed plan (`pkm_objects::seed::seed_plan`), so the existing seed
+- A **new Frostflake vault** gets Tasks, Notes, Quick capture and Daily
+  note. Search lives in the Hearth header. Add the home folder through
+  `pkm_objects::seed::seed_plan` so that the existing seed
   safety rules apply (a non-empty folder is refused with nothing
   written).
 - An **opened external vault** gets nothing: `.frostflake/` inside an
@@ -959,8 +961,7 @@ code change.
   confirms editing and then opts in (Add card, or "Set up home page"); until
   then the home shows a read-only empty state with the offer. Cards that
   need only reads (tasks, recent notes) can render from a read-only vault
-  held in memory only if the user keeps them session-only; this is an
-  open question below.
+  held in memory as session-only cards.
 
 ## Open questions for the user
 
@@ -1002,10 +1003,10 @@ Decided December 12, about the home page (user answers, `plan.md`):
 3. **Read-only external vault: decided.** Cards may run session-only
    (layout and card state in memory, nothing written) until the user
    confirms editing.
-4. **Where it shows: decided.** A setting; Hearth is the default start
-   screen.
-5. **Seed cards: decided.** A new vault starts with Today's tasks, Recent
-   notes and Quick capture, plus a quick access bar (the same as today's).
+4. **Where it shows: decided.** Hearth is the default for new Frostflake
+   vaults. Desktop and phone may independently choose Quick access.
+5. **Seed cards: decided in the handoff.** Tasks, Notes, Quick capture and
+   Daily note. Search is part of the Hearth header.
 6. **Sync and sharing: decided.** Cards sync with the vault. Sharing a
    card to another vault, and publicly, should be possible; permissions
    are asked again on the receiving side and a shared card carries no

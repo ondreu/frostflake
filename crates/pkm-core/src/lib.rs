@@ -8,6 +8,7 @@ pub mod comments;
 pub mod compare;
 pub mod conventions;
 pub mod file_kind;
+pub mod hearth;
 pub mod merge;
 pub mod paths;
 pub mod pinned;

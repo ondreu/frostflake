@@ -3038,11 +3038,14 @@ pub unsafe extern "C" fn pkm_detect_conventions(ptr: *const u8, len: usize) -> i
     code
 }
 
-/// The files a new vault starts with, as JSON `[{"path", "bytes"}]` with
-/// the bytes as UTF-8 text: the same plan `Vault::seed` writes on native
-/// hosts, for the injected `today` (`YYYY-MM-DD`). The web host writes each
-/// file through its store and nothing else; a non-empty store is refused by
-/// the host before it writes (the native check lives in `Vault::seed`).
+/// The object-seed files a new vault starts with, as JSON
+/// `[{"path", "bytes"}]` with the bytes as UTF-8 text, for the injected
+/// `today` (`YYYY-MM-DD`): the `pkm_objects::seed::seed_plan` part of the
+/// plan `Vault::seed` writes on native hosts. The Hearth starter files
+/// are planned by the lazily loaded Hearth module (`pkm-hearth-web`) and
+/// appended by the web host. The web host writes each file through its
+/// store and nothing else; a non-empty store is refused by the host
+/// before it writes (the native check lives in `Vault::seed`).
 pub fn seed_plan(request: &[u8]) -> (i32, String) {
     let request: serde_json::Value = match serde_json::from_slice(request) {
         Ok(request) => request,
@@ -3226,14 +3229,16 @@ mod object_tests {
     }
 
     #[test]
-    fn seed_plan_export_returns_the_native_plan_byte_for_byte() {
+    fn seed_plan_export_returns_the_object_seed_part_of_the_native_plan() {
         let request = br#"{"today": "2026-12-11"}"#;
         let (code, output) = seed_plan(request);
         assert_eq!(code, status::OK, "{output}");
         let value = json(&(code, output));
         let files = value["files"].as_array().unwrap();
+        // The native plan appends the Hearth starter files after the
+        // object seed; those come from the lazily loaded Hearth module.
         let native = pkm_vault_fs::seed_plan("2026-12-11");
-        assert_eq!(files.len(), native.len());
+        assert_eq!(files.len() + 5, native.len());
         for (planned, expected) in files.iter().zip(&native) {
             assert_eq!(planned["path"], expected.path);
             assert_eq!(
@@ -3241,6 +3246,14 @@ mod object_tests {
                 expected.bytes.as_slice(),
                 "{}",
                 expected.path
+            );
+        }
+        for tail in &native[files.len()..] {
+            assert!(
+                tail.path == pkm_core::hearth::LAYOUT_PATH
+                    || pkm_core::hearth::is_card_path(&tail.path),
+                "the native tail is Hearth-only: {}",
+                tail.path
             );
         }
         let (code, _) = seed_plan(br#"{}"#);

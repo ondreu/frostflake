@@ -8,6 +8,8 @@ import { URGENT_DAYS } from "./tasks-model";
 
 // App settings: kept on this device (app config), never in the vault.
 
+export type HomeStart = "auto" | "hearth" | "quick";
+
 export type ThemeMode = "system" | "light" | "dark";
 
 export { ACCENTS, CANVASES, THEMES, themeVariables, type BaseColors, type ThemePreset } from "./theme";
@@ -23,6 +25,9 @@ export type Settings = {
   shadows: boolean;
   density: "comfortable" | "compact";
   welcomeSnow: boolean;
+  desktopHome: HomeStart;
+  phoneHome: HomeStart;
+  hearthAmbient: boolean;
   uiSize: 13 | 15 | 17;
   /** Show date links such as [[2026-12-05]] as Today, Yesterday, ... */
   relativeDates: boolean;
@@ -57,6 +62,7 @@ export type Settings = {
 export const DEFAULT_SETTINGS: Settings = {
   mode: "system", theme: "default", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, bodySize: 16, lineWidth: 760,
   density: "comfortable", uiSize: 13, welcomeSnow: true, propertyPlacement: "side",
+  desktopHome: "auto", phoneHome: "auto", hearthAmbient: true,
   loadRemote: true,
   inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
   inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
@@ -80,6 +86,12 @@ function load(defaults: Partial<Settings>): Settings {
     if (theme === "light" || theme === "dark") return { ...base, mode: theme };
   } catch { /* unreadable: defaults */ }
   return base;
+}
+
+export function readHomeStart(phone: boolean): HomeStart {
+  const saved = load({});
+  const preferred = phone ? saved.phoneHome : saved.desktopHome;
+  return preferred === "hearth" || preferred === "quick" ? preferred : "auto";
 }
 
 /** A settings section an app adds, such as Sync. */
@@ -258,6 +270,12 @@ export function SettingsWorkspace({ initial, extra }: SettingsViewProps) {
   </section>;
 }
 
+const HOME_CHOICES: { value: HomeStart; label: string }[] = [
+  { value: "auto", label: t("hearth.settings.automatic", "Vault default") },
+  { value: "hearth", label: t("workspace.hearth", "Hearth") },
+  { value: "quick", label: t("workspace.quick", "Quick access") },
+];
+
 function SettingsContent({ initial, extra, onClose, phone = false }: SettingsViewProps & { onClose: () => void; phone?: boolean }) {
   const { settings, update, lineMode, setLineMode } = useSettings();
   const dark = useDarkMode();
@@ -274,6 +292,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
 
   const sections: { id: string; name: string; icon: IconName }[] = [
     { id: "appearance", name: "Appearance", icon: "palette" },
+    { id: "workspace", name: t("settings.workspace", "Workspace"), icon: "panel" },
     { id: "editor", name: "Editor", icon: "type" },
     { id: "inbox", name: "Inbox", icon: "inbox" },
     ...extra,
@@ -301,6 +320,16 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
           </div>
           <div className="set-scroll">
             {added?.render()}
+            {section === "workspace" && <>
+              <Row title={t("hearth.settings.desktop", "Desktop home page")} hint={t("hearth.settings.desktopHint", "Choose the home shown when there is no workspace to restore.")}>
+                <Choice label={t("hearth.settings.desktop", "Desktop home page")} value={settings.desktopHome}
+                  onChange={(desktopHome) => update({ desktopHome })} options={HOME_CHOICES} />
+              </Row>
+              <Row title={t("hearth.settings.phone", "Phone home page")} hint={t("hearth.settings.phoneHint", "Choose what opens on the phone after restarting the app.")}>
+                <Choice label={t("hearth.settings.phone", "Phone home page")} value={settings.phoneHome}
+                  onChange={(phoneHome) => update({ phoneHome })} options={HOME_CHOICES} />
+              </Row>
+            </>}
             {section === "appearance" && (
               <>
                 <Row title="Theme" hint="System follows your device's light or dark setting.">

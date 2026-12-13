@@ -1,7 +1,11 @@
 /** Device-local, per-vault and per-artifact grants for sandboxed artifacts. */
 
-export type ArtifactQuery = "tasks" | "search" | "recent-notes" | "frontmatter" | "base";
-export type ArtifactAction = "append-daily" | "toggle-task" | "create-from-template";
+export type ArtifactQuery =
+  | "tasks" | "search" | "recent-notes" | "frequent-notes" | "pinned-notes" | "selected-note"
+  | "daily-note" | "frontmatter" | "base";
+export type ArtifactAction =
+  | "append-daily" | "toggle-task" | "create-from-template" | "open-note" | "open-daily"
+  | "create-daily" | "capture-inbox" | "open-tasks";
 export type ArtifactCapability = "run" | `network:${string}` | `vault:query:${ArtifactQuery}` | `vault:action:${ArtifactAction}`;
 
 export type ArtifactPermissionGrant = {
@@ -48,8 +52,8 @@ function validCapability(capability: string): capability is ArtifactCapability {
       return !parsed.username && !parsed.password && parsed.host === host && parsed.pathname === "/" && !parsed.search && !parsed.hash;
     } catch { return false; }
   }
-  return /^vault:query:(tasks|search|recent-notes|frontmatter|base)$/.test(capability) ||
-    /^vault:action:(append-daily|toggle-task|create-from-template)$/.test(capability);
+  return /^vault:query:(tasks|search|recent-notes|frequent-notes|pinned-notes|selected-note|daily-note|frontmatter|base)$/.test(capability) ||
+    /^vault:action:(append-daily|toggle-task|create-from-template|open-note|open-daily|create-daily|capture-inbox|open-tasks)$/.test(capability);
 }
 function validContentHash(contentHash: string): boolean { return /^[0-9a-f]{64}$/i.test(contentHash); }
 

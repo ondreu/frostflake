@@ -19,7 +19,23 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 | preview-parts.tsx, comments.tsx | Note/heading/block embeds, math/footnotes, code, images, tables, comments with a range underline and Context review | Tested byte-preserving add, edit and delete. Native focus still needs the branch gate. | Knowledge.md, Mathematics.md, `WEB_SPIKE_ONLY=comment-workspace node scripts/web_spike.mjs` |
 | agent-dock.tsx | Resizable AI dock and an AI workspace with collapsible history. Both report Not connected. | Client integration, tools, skills, connections, scope and conversation history are planned. | `web_shell.mjs` and `web_mobile.mjs` assert the disconnected state |
 | graph/canvas/Mermaid/Excalidraw | Full-panel graph with focusable links, ghost and similarity toggles, scope, pan and zoom. Canvas retains its edit and view tools. | Visual Mermaid editing is Planned. | Canvas and Mermaid seeds; `WEB_SPIKE_ONLY=graph-workspace node scripts/web_spike.mjs` |
-| explorer, search, daily, inbox, object creation | Files and Objects, ordered vault-backed pins, Quick access, Deep search, existing Daily and Inbox, native search with citations | Nested tags show distinct note counts. Tagged note lists, tag renaming and browser semantic search are marked Planned. Template selection continues in chunk B. | `web_shell.mjs` exercises pin persistence, reordering and removal, results, empty and invalid filters. `web_spike.mjs` retains host-filter and citation tests. |
+| explorer, search, daily, inbox, object creation | Files and Objects, ordered vault-backed pins, Quick access, Deep search with Text/Semantic modes, existing Daily and Inbox, native search with citations. Nested tags open tagged note lists; a previewed subtree rename writes one revision-checked batch and reports its recovery id; similar notes are ranked in Context and the graph. | Both themes, both densities and phone layout follow the example values. Template selection continues in chunk B. | `web_shell.mjs` exercises pins, filters, results and the semantic fallback; `web_tags_search.mjs` and `desktop_tags_search.mjs` cover nested tags, byte-exact rename, ranked similar notes and the fallback. |
+
+## Hearth preparation
+
+Reviewed the handoff contact sheet and mapped its 20 reference states to the [Hearth design and verification scope](hearth.md#acceptance-coverage). The Flamefold SVGs match the supplied source assets byte for byte. Solid reference colors passed text and control contrast for the checked pairs, with the input boundary at 3.67:1 dark and 4.27:1 light. Composited contrast, live interactions and production captures are pending.
+
+## Hearth implementation evidence
+
+The shared surface covers populated and empty Hearth, anchored Quick access search, local home preferences, fixed and scrolling grid projection, keyboard layout controls, phone order, artifact permissions, and the library's templates, saved definitions and import preview. `scripts/web_hearth.mjs --screenshots` uses a synthetic vault and writes captures to `test-results/hearth/`. `scripts/desktop_create_vault.mjs` verifies the native seed files and opens the default home in the real window. The production verification record tracks executed checks and remaining device coverage.
+
+## Tag and search connection evidence
+
+The four `Planned` placeholders in `packages/ui/src` are gone. The Tags explorer lists nested tags with descendant note counts, opens the notes of a tag through `host.tagNotes`, filtered by the same shared descendant rule the tree counts, and previews a subtree rename before applying it. Desktop plans and applies rename as one standalone native batch item, so the plan hash, revision checks, journal and recovery id are the core's; the browser plans through the same `pkm-retrieval` core in WASM, journals the plan locally and applies revision-checked byte edits. Notes outside the read scope stay untouched, and read-only vaults see a browse-only tag tree.
+
+Deep search always offers Semantic. It reports when the core answered with a lexical ranking because no local model is available instead of implying semantic ranking happened. Similar notes in Context and the graph use the existing shared TF-IDF core and show scores in rank order.
+
+`packages/ui/tests/tag-actions.test.ts` pins the descendant filter, the rename summary and the fallback rule. `crates/pkm-retrieval/tests/tag_rename_json.rs` and `scripts/web_core_abi.mjs` pin byte-exact plans and the plan hash in both builds. The web and desktop scenarios run on disposable Snowbox copies, including both themes and densities and a phone viewport for the visual review.
 
 ## Design-first interpretation
 
@@ -136,3 +152,37 @@ geometry (child centre spread ≤ 2 px) and captures the toolbar, its open menu
 and the definition form at 1440×900 and 412×915 in Glacier Light/Dark and
 Comfortable/Compact under `test-results/ui-j-sheets-gaps/`. Physical touch is
 still unexercised; the phone captures use an emulated 412×915 viewport.
+## Hearth takeover evidence (December 13, 2026)
+
+Branch `iris/hearth-ui` carries Codex branch `claude/hearth-ui` (`6db9b667`)
+merged onto current `main`, with the three red CI jobs fixed without raising
+any cap: the Hearth wasm entry points moved to the lazily loaded
+`pkm-hearth-web` module (`pkm_hearth.wasm`, 177,788 raw / 54,561 Brotli bytes,
+inside its 57,500-byte cap; `pkm_web.wasm` back to 566,732 Brotli under the
+unchanged 570,000 cap), the missing safety docs went in with the move, and
+the library tabs iteration uses `Array.from`. A template-autorun bug found
+by the browser gate (plain-profile cards never autoran) is fixed in
+`artifact-view.tsx` behind `hearth-autorun.ts` with a regression test.
+
+`scripts/web_hearth.mjs --screenshots` exercised empty and populated Hearth,
+anchored search geometry, import click-to-run, stale-source refusal,
+keyboard resize and Undo, independent phone order, the session-only
+read-only home and reload persistence on a synthetic vault. Captures live in
+`test-results/hearth/` (not committed): `desktop-home-dark` and
+`desktop-empty-dark` at 1440x900, `desktop-home-light-1280` at 1280x720,
+`phone-home-light-412` and `phone-home-dark-412` at 412x915 plus
+`phone-home-light-360`, `desktop-library-dark` and `desktop-edit-dark`.
+Visually inspected: four running starter cards in a two-by-two grid with the
+warm scoped canvas, centered empty state with the 88 px Flamefold mark,
+single-column phone layout in both themes, and the library dialog with
+Templates/My artifacts, Import HTML and Create with AI marked Planned.
+Remaining: the full 01-20 pairing, density/zoom/touch/screen-reader matrix
+and physical Android (see the gap list in `hearth.md`).
+
+Data safety on a synthetic vault (`crates/pkm-vault-fs/tests/hearth_safety.rs`):
+layout and card writes are revision-checked (stale revisions refuse and
+write nothing), an artifact state append preserves every byte before the
+state section, reading an external vault before editing consent creates no
+`.frostflake/home` files, and removing a card from the layout leaves its
+file and referenced notes byte-identical. The six-job CI gate result for
+the exact final SHA is recorded in `docs/verification.md` and `plan.md`.

@@ -1,0 +1,37 @@
+<!doctype html><meta charset="utf-8"><main><h2>Quick capture</h2><label for="capture-text">Add a note to Inbox</label><textarea id="capture-text" rows="3" placeholder="Write a quick note"></textarea><button id="capture" type="button">Capture</button><p id="status" role="status"></p><div id="actions"></div></main><script>
+const $ = id => document.getElementById(id);
+const make = (tag, text, attrs = {}) => {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const button = (parent, text, handler, attrs = {}) => {
+  const node = make("button", text, attrs);
+  parent.appendChild(node);
+  if (handler) node.addEventListener("click", handler);
+  return node;
+};
+const line = (parent, text) => parent.appendChild(make("p", text));
+const clear = node => { node.textContent = ""; };
+const fail = (node, error) => { node.textContent = error && error.message ? error.message : "Unable to load this card."; };
+
+
+const input = $("capture-text"), status = $("status"), actions = $("actions");
+$("capture").addEventListener("click", async () => {
+  const text = input.value.trim();
+  if (!text) { status.textContent = "Write something first."; return; }
+  status.textContent = "Saving…";
+  try {
+    const result = await frostflake.action.captureInbox({ text });
+    input.value = "";
+    status.textContent = result && result.warning ? result.warning
+      : result && result.inboxFiled === false ? "Captured, but could not add it to Inbox." : "Saved to Inbox.";
+    clear(actions);
+    if (result && result.token) button(actions, "Open captured note", () => frostflake.action.openNote({ token: result.token }));
+  }
+  catch (error) { fail(status, error); }
+});
+</script>
+<script type="application/json" data-frostflake-state="ndjson">
+</script>

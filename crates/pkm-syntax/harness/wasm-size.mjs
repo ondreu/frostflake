@@ -65,10 +65,17 @@ const MERMAID_BROTLI_CAP = 120_000;
 // raw / 99,128 Brotli bytes with zero imports. The cap is that plus ~5%,
 // mirroring the other modules.
 const SHEETS_BROTLI_CAP = 104_000;
+// The Hearth module is lazily loaded like Mermaid and Sheets (fetched by
+// apps/web only when a Hearth layout is read or written). Measured on the
+// Bazzite desktop (December 13, 2026, release wasm profile): 177,788 raw
+// / 54,561 Brotli bytes with zero imports. The cap is that plus ~5%,
+// mirroring the other modules.
+const HEARTH_BROTLI_CAP = 57_500;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
   "pkm_sheets_web.wasm": SHEETS_BROTLI_CAP,
+  "pkm_hearth_web.wasm": HEARTH_BROTLI_CAP,
 };
 const name = basename(path);
 if (name in CAPS) {
