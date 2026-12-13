@@ -2333,6 +2333,12 @@ class NoteController {
       const { checked } = current.task;
       const done = !checked;
       const today = localDate(new Date());
+      // The planner works on whole lines; a list item's unit may span
+      // continuation lines, so plan against its first line only.
+      const itemStart = current.start;
+      const nl = base.source.indexOf("\n", itemStart);
+      const lineEnd = (nl === -1 ? base.source.length : nl) - (nl > itemStart && base.source[nl - 1] === "\r" ? 1 : 0);
+      const itemRange = { start_byte: itemStart, end_byte: lineEnd };
       try {
         // The one completion semantics: mark + completion stamp, and the
         // next occurrence after a recurring line - planned by the core
@@ -2341,18 +2347,15 @@ class NoteController {
         let patches: Patch[] | null = null;
         let spawned = false;
         if (host.planTaskCompletion) {
-          const wire = await host.planTaskCompletion(base.source, {
-            start_byte: current.start, end_byte: current.end,
-          }, done, today);
+          const wire = await host.planTaskCompletion(base.source, itemRange, done, today);
           if (!wire) return;
           patches = foldCompletion(
             { startByte: wire.startByte, endByte: wire.endByte, replacement: wire.replacement },
             wire.nextLine ?? null, base.source);
           spawned = !!wire.nextLine;
         } else if (host.planTaskEdit) {
-          const patch = await host.planTaskEdit(base.source, {
-            start_byte: current.start, end_byte: current.end,
-          }, { kind: "status", status: done ? "done" : "open", today });
+          const patch = await host.planTaskEdit(base.source, itemRange,
+            { kind: "status", status: done ? "done" : "open", today });
           if (!patch) return;
           patches = [patch];
         } else {
