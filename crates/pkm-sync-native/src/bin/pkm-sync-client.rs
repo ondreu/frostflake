@@ -632,11 +632,14 @@ fn main() -> ExitCode {
     }
     if let [command, path, rest @ ..] = arguments.as_slice()
         && command == "kit-key"
-        && rest.iter().all(|value| {
+        && rest.iter().enumerate().all(|(index, value)| {
             value == "--passphrase-file"
                 || value.starts_with("--passphrase-file=")
                 || value == "--expect-fingerprint"
                 || value.starts_with("--expect-fingerprint=")
+                || (index > 0
+                    && (rest[index - 1] == "--passphrase-file"
+                        || rest[index - 1] == "--expect-fingerprint"))
         })
     {
         let mut args = arguments.clone();
