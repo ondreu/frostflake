@@ -1935,7 +1935,32 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
-        Ok(found.is_some())
+        if found.is_some() {
+            return Ok(true);
+        }
+        // A device the recovery-kit owner admitted directly (a
+        // root-signed Create/Add in the chain, still a member) proves
+        // the kit, which unwraps every epoch's recovery wrap — the
+        // exact keys this check exists to gate. Let it read and write
+        // blobs at any epoch; a removed device is not a member and
+        // stays refused.
+        let (ops, owner) = self.chain_ops(vault)?;
+        let Some(owner) = owner else {
+            return Ok(false);
+        };
+        let root_admitted = ops.iter().any(|op| {
+            op.signer == owner
+                && match &op.change {
+                    ChainChange::Create { device: d, .. } | ChainChange::Add { device: d, .. } => {
+                        *d == device
+                    }
+                    ChainChange::Remove { .. } => false,
+                }
+        });
+        if !root_admitted {
+            return Ok(false);
+        }
+        Ok(chain::replay_members(&owner, &ops).is_ok_and(|members| members.contains_key(&device)))
     }
 
     /// The device a token belongs to, if it may use `vault`.
