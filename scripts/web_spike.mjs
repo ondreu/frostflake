@@ -3634,8 +3634,8 @@ async function taskSettings(kind, url) {
     // Daily/YYYY-MM-DD the task lands in Daily/ even in a vault that
     // detects Diary/DD.MM.YYYY — never open the Day view, never silently
     // follow the detected convention (that fallback is MCP only).
-    await page.evaluate(() => window.pkmSpike.host.writeConfig(
-      ".obsidian/daily-notes.json", JSON.stringify({ folder: "Diary", format: "DD.MM.YYYY", template: "" })));
+    await putExternal(page, ".obsidian/daily-notes.json",
+      encode(JSON.stringify({ folder: "Diary", format: "DD.MM.YYYY", template: "" })));
     const detected = await page.evaluate(() => window.pkmSpike.host.detectConventions());
     assert.equal(detected.daily.folder, "Diary");
     assert.equal(detected.daily.date_format, "DD.MM.YYYY");
