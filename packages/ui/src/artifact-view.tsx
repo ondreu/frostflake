@@ -273,7 +273,9 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   }
 
   const profile = profileOverride ?? fence?.profile;
-  const templateTrusted = Boolean(hearthId && !profile && templateId && snapshot && isTrustedHearthTemplate(templateId, snapshot.source));
+  // Hearth passes profileOverride "plain" for every non-Preact card; the
+  // trust gate must key on the Preact profile, not on any profile value.
+  const templateTrusted = Boolean(hearthId && profile !== "preact-htm" && templateId && snapshot && isTrustedHearthTemplate(templateId, snapshot.source));
 
   useEffect(() => {
     if (!hearthId || !templateTrusted || !allowTemplateAutorun || !hash) return;
