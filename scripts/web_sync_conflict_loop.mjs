@@ -26,6 +26,9 @@ const { values: options, positionals } = parseArgs({
     runs: { type: "string", default: "50" },
     throttle: { type: "string", default: "6" },
     timeout: { type: "string", default: "30000" },
+    // "fixed" mirrors the shipped web_sync.mjs round 2 (server down for both
+    // edits); "old" is the original ordering that let the browser push first.
+    mode: { type: "string", default: "fixed" },
   },
 });
 const runs = Number(options.runs);
@@ -33,6 +36,7 @@ const timeout = Number(options.timeout);
 const rate = Number(options.throttle);
 const storeKind = options.store;
 assert.ok(runs > 0 && (storeKind === "opfs" || storeKind === "indexeddb"), "bad options");
+assert.ok(options.mode === "fixed" || options.mode === "old", "mode must be fixed or old");
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const bin = resolve(positionals[0] ?? "target/debug");
@@ -101,6 +105,7 @@ async function files(folder) {
 const work = await mkdtemp(join(tmpdir(), "pkm-conflict-loop-"));
 let syncServer;
 let context;
+let failed = 0;
 try {
   const laptop = join(work, "laptop");
   await mkdir(join(laptop, "Projects"), { recursive: true });
@@ -175,15 +180,26 @@ try {
   await until("the first pull", async () => (await status())?.state === "idle" && (await browserText()) === base, 60_000);
 
   let passed = 0;
-  let failed = 0;
   for (let run = 1; run <= runs; run++) {
     await writeFile(join(laptop, path), base);
     laptopSync();
     await until(`baseline ${run}`, async () => (await status())?.state === "idle"
       && (await browserText()) === base && (await pending()).length === 0);
     const started = Date.now();
-    await editInBrowser("archiving", "cataloguing");
-    await writeFile(join(laptop, path), shelving);
+    if (options.mode === "fixed") {
+      await syncServer.stop();
+      await editInBrowser("archiving", "cataloguing");
+      await writeFile(join(laptop, path), shelving);
+      await until("the browser backing off again", async () => {
+        const current = await status();
+        return current.state === "retrying" && current.pending;
+      });
+      syncServer = new SyncServer(state, origin, port);
+      await syncServer.port();
+    } else {
+      await editInBrowser("archiving", "cataloguing");
+      await writeFile(join(laptop, path), shelving);
+    }
     laptopSync();
     let error = null;
     try {
@@ -196,7 +212,7 @@ try {
     }
     if (error) {
       failed++;
-      console.log(`FAIL run=${run} store=${storeKind} ms=${Date.now() - started} status=${JSON.stringify(await status())} pending=${JSON.stringify(await pending())} files=${JSON.stringify(Object.keys(await files(laptop)))} browser=${JSON.stringify(await browserText())} err=${error.message}`);
+      console.log(`FAIL run=${run} store=${storeKind} mode=${options.mode} ms=${Date.now() - started} status=${JSON.stringify(await status())} pending=${JSON.stringify(await pending())} files=${JSON.stringify(Object.keys(await files(laptop)))} browser=${JSON.stringify(await browserText())} err=${error.message}`);
       break;
     }
     const resolved = await tab.evaluate(async (p) => window.pkmSpike.host.resolvePendingConflict(p, "keep_both"), path);
@@ -207,12 +223,12 @@ try {
       return (await readFile(join(laptop, path), "utf8")) === cataloguing && (await pending()).length === 0;
     });
     passed++;
-    console.log(`PASS run=${run} store=${storeKind} ms=${Date.now() - started}`);
+    console.log(`PASS run=${run} store=${storeKind} mode=${options.mode} ms=${Date.now() - started}`);
   }
-  console.log(JSON.stringify({ store: storeKind, throttle: rate, runs, passed, failed }));
-  if (failed) process.exitCode = 1;
+  console.log(JSON.stringify({ store: storeKind, mode: options.mode, throttle: rate, runs, passed, failed }));
 } finally {
-  if (context) await context.close();
-  if (syncServer) await syncServer.stop();
+  if (context) await Promise.race([context.close().catch(() => {}), sleep(4000)]);
+  if (syncServer) await Promise.race([syncServer.stop().catch(() => {}), sleep(2000)]);
   await rm(work, { recursive: true, force: true });
 }
+process.exit(failed ? 1 : 0);

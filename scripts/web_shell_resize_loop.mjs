@@ -124,3 +124,4 @@ try {
   server.close();
   await rm(temp, { recursive: true, force: true });
 }
+process.exit(failed ? 1 : 0);
