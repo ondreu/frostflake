@@ -227,8 +227,8 @@ impl Vault {
             ));
         }
         types.push(kind.clone());
-        validate_type_set(&types)?;
-        kind = types.into_iter().find(|value| value.name == kind.name).unwrap();
+        let parsed = validate_type_set(&types)?;
+        kind = parsed.get(&kind.name).unwrap().clone();
         let mut receipt = TypeReceipt {
             name: kind.name.clone(),
             template_path: kind.template.clone(),
@@ -600,6 +600,10 @@ impl Vault {
 
     /// The notes carrying `type_name`, by their frontmatter `type:`.
     pub fn notes_with_type(&self, type_name: &str) -> Vec<String> {
+        let template_path = self
+            .object_types()
+            .ok()
+            .and_then(|set| set.get(type_name).map(|kind| kind.template.clone()));
         let mut out = Vec::new();
         for path in self.all_note_paths() {
             if let Ok(Some(bytes)) = self.read_vault_file(&path, MAX_BYTES)
@@ -607,6 +611,7 @@ impl Vault {
                 && let Some(block) = pkm_retrieval::metadata::frontmatter(&source)
                 && let Some(values) = block.value
                 && values.get("type").and_then(Json::as_str) == Some(type_name)
+                && template_path.as_deref() != Some(path.as_str())
             {
                 out.push(path);
             }
