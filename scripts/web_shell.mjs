@@ -388,7 +388,9 @@ try {
     files.push(["Definitions.base", Array.from(Buffer.from(definition, "utf8"))]);
   }
   await collect(temp);
-  await checkDesktop();
+  // The sheet pass only needs the app and its seeded files; the full shell
+  // focus walk is a separate check and its timing is unrelated to the grid.
+  if (!values["sheets-screenshots"]) await checkDesktop();
   if (screenshots) await captureMatrix();
   console.log("Snowbox workspace checks passed.");
 } finally {
