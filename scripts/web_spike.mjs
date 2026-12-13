@@ -3181,7 +3181,8 @@ async function createImport(kind, url) {
     }, null, { timeout: 20000 }).then(() => true).catch(() => false);
     assert.equal(linkLanded, true, "dropped link text landed in the note");
     assert.deepEqual(
-      (await window.pkmSpike.store.list()).filter((path) => path.startsWith("https:")),
+      (await page.evaluate(async () => (await window.pkmSpike.store.list())
+        .filter((path) => path.startsWith("https:")))),
       [],
       "a dropped link imported nothing",
     );
@@ -3211,7 +3212,8 @@ async function createImport(kind, url) {
     assert.equal(folderLanded, true, "folder import landed with its shape");
     assert.equal((await exportBytes(page))["Imported/note.md"].toString("utf8"), "# From another app\n");
     assert.deepEqual(
-      (await window.pkmSpike.store.list()).filter((path) => path.includes(".hidden")),
+      (await page.evaluate(async () => (await window.pkmSpike.store.list())
+        .filter((path) => path.includes(".hidden")))),
       [],
       "folder import skipped the hidden entry",
     );
