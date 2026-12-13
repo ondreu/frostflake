@@ -568,7 +568,7 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
       <div className="task-create-grid">
         <label>{t("tasks.due", "Due")}<input type="date" value={due} disabled={saving} onChange={(event) => setDue(event.currentTarget.value)} /></label>
         <label>{t("tasks.scheduled", "Scheduled")}<input type="date" value={scheduled} disabled={saving} onChange={(event) => setScheduled(event.currentTarget.value)} /></label>
-        <label>{t("tasks.priority", "Priority")}<select value={priority} disabled={saving} onChange={(event) => setPriority(event.currentTarget.value)}>
+        <label>{t("tasks.priority", "Priority")}<select aria-label={t("tasks.priority", "Priority")} value={priority} disabled={saving} onChange={(event) => setPriority(event.currentTarget.value)}>
           <option value="">{t("tasks.noPriority", "None")}</option>
           <option value="highest">{t("tasks.priorityHighest", "Highest")}</option>
           <option value="high">{t("tasks.priorityHigh", "High")}</option>
