@@ -305,7 +305,7 @@ fn the_graph_covers_readable_notes_only() {
 #[test]
 fn a_base_definition_edit_is_a_revision_checked_note_edit() {
     let root = fixture();
-    let mut vault = Vault::open(root.path()).unwrap();
+    let vault = Vault::open(root.path()).unwrap();
     let path = "Bases/Projects.base";
     let note = vault.read_note(path).unwrap();
     let source = note.source();
