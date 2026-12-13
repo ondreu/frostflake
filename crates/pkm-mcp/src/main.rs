@@ -4758,14 +4758,14 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             let current = vault.trash_revision(&trash_path)?.to_string();
-            if let Some(expected) = &expected {
-                if *expected != current {
-                    return Ok(json!({
-                        "error": "conflict",
-                        "current_revision": current,
-                        "trash_path": trash_path,
-                    }));
-                }
+            if let Some(expected) = &expected
+                && *expected != current
+            {
+                return Ok(json!({
+                    "error": "conflict",
+                    "current_revision": current,
+                    "trash_path": trash_path,
+                }));
             }
             if dry_run {
                 let original = vault
@@ -4828,14 +4828,14 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             let current = vault.trash_revision(&trash_path)?.to_string();
-            if let Some(expected) = &expected {
-                if *expected != current {
-                    return Ok(json!({
-                        "error": "conflict",
-                        "current_revision": current,
-                        "trash_path": trash_path,
-                    }));
-                }
+            if let Some(expected) = &expected
+                && *expected != current
+            {
+                return Ok(json!({
+                    "error": "conflict",
+                    "current_revision": current,
+                    "trash_path": trash_path,
+                }));
             }
             if dry_run {
                 let entry = vault
