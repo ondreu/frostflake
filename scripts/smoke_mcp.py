@@ -124,7 +124,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-            "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since",
+            "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
             "suggest_links", "weekly_review", "complete_task", "restore_kit", "read_attachment"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
@@ -143,6 +143,13 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert search["hits"][0]["excerpt"] == "Résumé text.", search
         similar = (await client.tool("similar_pairs", {}))["structuredContent"]
         assert similar == {"pairs": []}, similar
+        # Today.md links to the unresolved [[Research]], so the graph has the note
+        # plus that ghost target and the one edge between them.
+        graph = (await client.tool("graph", {}))["structuredContent"]
+        assert graph["total"] == 2, graph
+        assert {node["id"] for node in graph["nodes"]} == {note.name, "Research"}, graph
+        assert any(node["id"] == "Research" and node["ghost"] is True for node in graph["nodes"]), graph
+        assert len(graph["edges"]) == 1, graph
         listing = (await client.tool("list_notes", {}))["structuredContent"]
         entry = next(item for item in listing["entries"] if item["path"] == note.name)
         assert entry["kind"] == "note" and entry["title"] == "Today", listing
@@ -343,7 +350,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
-                    "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs",
+                    "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs", "graph",
                     "list_pinned", "pin_note", "unpin_note", "query_tasks", "changes_since",
                     "suggest_links", "weekly_review", "complete_task", "restore_kit"}
         if batches:

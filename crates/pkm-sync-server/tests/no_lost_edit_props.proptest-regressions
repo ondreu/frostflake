@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d6d2a393398699b9980e0797f08cd6cefcd9a4cd07deee43859f0fab788347c9 # shrinks to ops = [Edit { device: 2, slot: 2, token: 0 }, KillPull { device: 2 }, Delete { device: 2, slot: 2 }]
