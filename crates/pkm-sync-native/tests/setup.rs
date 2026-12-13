@@ -939,11 +939,8 @@ async fn a_passphrase_kit_restores_the_same_vault_and_its_notes() {
     let restored = recover_with(&h, &restored_kit, PASS).unwrap();
     assert_eq!(restored.vault_id, first.vault_id);
     assert_eq!(restored.key.as_bytes(), first.key.as_bytes());
-    let names: Vec<&str> = setup::devices(&h.base, first.vault_id, &first.token)
-        .unwrap()
-        .iter()
-        .map(|d| d.name.as_str())
-        .collect();
+    let devices = setup::devices(&h.base, first.vault_id, &first.token).unwrap();
+    let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
     assert!(names.contains(&"Restored"), "devices: {names:?}");
 
     let dir_b = tempfile::tempdir().unwrap();
