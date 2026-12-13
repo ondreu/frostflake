@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage, type BaseResult, type BaseViewEdit, type NoteHost } from "./host";
 import { t } from "./i18n";
 
@@ -66,18 +66,21 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
   const [limit, setLimit] = useState("");
   const [problem, setProblem] = useState("");
   const [saving, setSaving] = useState(false);
+  const groupTouched = useRef(false);
 
   // The evaluator reports groupOrder as unsupported, so it is not in the
-  // query result. Read the saved source to show the value we will patch.
+  // query result. Read the saved source to show the value we will patch; a
+  // value typed before the read resolves must not be overwritten.
   useEffect(() => {
     let live = true;
+    groupTouched.current = false;
     if (!path) return;
     host.readNote(path).then(
       (note) => {
         if (live) {
           const value = readGroupOrder(note.source, view).join(", ");
-          setGroupOrder(value);
           setInitialGroupOrder(value);
+          if (!groupTouched.current) setGroupOrder(value);
         }
       },
       () => {},
@@ -140,7 +143,7 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
         </label>
         <label className="wide">{t("bases.viewGroupOrder", "Group order (comma separated)")}
           <input value={groupOrder} placeholder={t("bases.defaultGroupOrder", "Default")}
-            onChange={(event) => setGroupOrder(event.currentTarget.value)} />
+            onChange={(event) => { groupTouched.current = true; setGroupOrder(event.currentTarget.value); }} />
         </label>
         <label>{t("bases.viewSort", "Sort by")}
           <select value={sortProperty} onChange={(event) => setSortProperty(event.currentTarget.value)}>

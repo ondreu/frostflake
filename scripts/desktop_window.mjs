@@ -1569,7 +1569,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
 
   // 3b. The group order is editable through the same byte-exact patch path.
   await sheets.click(await sheets.button("Edit view definition"));
-  await sheets.until("return document.querySelector('.base-definition input[placeholder=\"Default\"]') !== null");
+  await sheets.until("return document.querySelector('.base-definition input[placeholder=\"Default\"]')?.value === 'status'");
   const groupField = await sheets.css(".base-definition input[placeholder='Default']");
   await sheets.run(`const field = arguments[0];
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'priority, status');
