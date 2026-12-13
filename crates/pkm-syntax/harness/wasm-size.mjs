@@ -72,8 +72,12 @@ const MERMAID_BROTLI_CAP = 120_000;
 // The sheets module is lazily loaded like Mermaid. Measured on the Bazzite
 // desktop with the CI lockfile regeneration (release wasm profile): 298,159
 // raw / 99,128 Brotli bytes with zero imports. The cap is that plus ~5%,
-// mirroring the other modules.
-const SHEETS_BROTLI_CAP = 104_000;
+// mirroring the other modules. Raised on December 13, 2026: the base
+// evaluator (filters, grouping, view-definition planning) joined the
+// module so an automatic view can be saved as a `.base` file from the
+// browser — real code mass (987,555 raw / 283,410 Brotli measured in CI),
+// not bloat. The cap is the measurement plus ~5%.
+const SHEETS_BROTLI_CAP = 298_000;
 // The tasks module is lazily loaded like Mermaid and Sheets (fetched by
 // apps/web only when a task is completed or a natural date is parsed).
 // It carries the completion planner and the natural-date/recurrence
