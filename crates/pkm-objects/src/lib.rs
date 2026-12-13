@@ -733,14 +733,13 @@ fn assemble(
         }
         // A caller-supplied value wins over the template's line for a
         // declared property (the preset is a default, the variable is
-        // prompted); the caller's line is written below with the rest.
-        if declared.iter().any(|key| is_key_line(content, key)) {
-            if let Some(key) = declared.iter().find(|key| is_key_line(content, key)) {
-                if checked.contains_key(*key) {
-                    in_definition = false;
-                    continue;
-                }
-            }
+        // prompted), written at the template line's own position.
+        if let Some(key) = declared.iter().find(|key| is_key_line(content, key))
+            && let Some(value) = checked.get(*key)
+        {
+            let written = yaml_line(key, value, eol);
+            kept.push_str(&written);
+            continue;
         }
         kept.push_str(line);
     }
