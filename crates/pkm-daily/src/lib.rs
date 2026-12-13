@@ -493,6 +493,50 @@ mod tests {
     }
 
     #[test]
+    fn carry_over_survives_a_skipped_day_without_resurrecting_settled_tasks() {
+        // Day -1 settled "- [ ] Pump check" (it is [x] there); day -3 still
+        // has it open. The settled copy blocks the older one. A task only
+        // on day -3 still carries.
+        let latest = "# Day\n\n- [x] Pump check\n- [ ] Latest only\n";
+        let older = "# Day\n\n- [ ] Pump check\n- [ ] Older only\n";
+        let plan = plan_daily_note(
+            &carry_over_settings(),
+            "2026-12-09",
+            "08:00",
+            Some("# Daily\n"),
+            &[
+                ("Daily/2026-12-08.md".into(), latest.into()),
+                ("Daily/2026-12-06.md".into(), older.into()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(plan.carried, 2);
+        let source = &plan.source;
+        assert!(source.contains("- [ ] Latest only"), "{source}");
+        assert!(source.contains("- [ ] Older only"), "{source}");
+        assert!(!source.contains("- [ ] Pump check"), "{source}");
+    }
+
+    #[test]
+    fn carry_over_dedupes_the_same_task_across_days() {
+        let latest = "- [ ] Same task\n";
+        let older = "- [ ] Same task\n- [ ] Other task\n";
+        let plan = plan_daily_note(
+            &carry_over_settings(),
+            "2026-12-09",
+            "08:00",
+            Some(""),
+            &[
+                ("Daily/2026-12-08.md".into(), latest.into()),
+                ("Daily/2026-12-07.md".into(), older.into()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(plan.carried, 2, "{}", plan.source);
+        assert_eq!(plan.source.matches("Same task").count(), 1, "{}", plan.source);
+    }
+
+    #[test]
     fn carry_over_reads_crlf_and_bom_notes() {
         let earlier =
             "\u{feff}---\r\ntags: [daily]\r\n---\r\n\r\n- [ ] Pump check\r\n- [x] Done\r\n";
