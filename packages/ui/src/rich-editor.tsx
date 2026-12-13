@@ -2609,7 +2609,11 @@ class NoteController {
    */
   private focusStillWanted(view: EditorView): boolean {
     const active = document.activeElement as HTMLElement | null;
-    return !active || active === document.body || active === document.documentElement || view.dom.contains(active);
+    if (!active || active === document.body || active === document.documentElement || view.dom.contains(active)) return true;
+    // A click inside the document sets focus on the scroll container before
+    // the caret is placed; that is still the editor's own focus, not a
+    // control the user chose instead of the editor.
+    return active === view.dom.closest(".doc-scroll");
   }
 
   /**
