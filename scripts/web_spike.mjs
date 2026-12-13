@@ -2863,8 +2863,24 @@ async function renameDelete(kind, url) {
       return host.deleteNote({ path, expectedRevision: snap.revision });
     }, "Archive/Renamed note.md");
     assert.equal(deleted.brokenLinks.length, 5, JSON.stringify(deleted));
-    assert.ok(!(await storePaths()).includes("Archive/Renamed note.md"), "the note is gone");
+    assert.ok(!(await storePaths()).includes("Archive/Renamed note.md"), "the note left its path");
+    // The delete moved it to the trash with its bytes intact.
+    assert.equal(deleted.trashPath, ".trash/Archive/Renamed note.md", JSON.stringify(deleted));
+    assert.ok((await storePaths()).includes(".trash/Archive/Renamed note.md"), "the note waits in the trash");
+    const listedTrash = await page.evaluate(() => window.pkmSpike.host.listTrash());
+    assert.equal(listedTrash.length, 1, JSON.stringify(listedTrash));
+    assert.equal(listedTrash[0].originalPath, "Archive/Renamed note.md", JSON.stringify(listedTrash));
+    const restoredTrash = await page.evaluate(async (trashPath) => window.pkmSpike.host.restoreFromTrash(trashPath), ".trash/Archive/Renamed note.md");
+    assert.equal(restoredTrash.path, "Archive/Renamed note.md", JSON.stringify(restoredTrash));
+    assert.ok((await storePaths()).includes("Archive/Renamed note.md"), "the note is back: links resolve again");
     assert.ok((await exportStore(page))[linker].equals(before), "the linking note is byte-identical after the delete");
+    // Delete it again (for the pinned-note steps below): a repeat goes
+    // to a numbered trash entry, never overwriting the first restore.
+    await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(path);
+      return host.deleteNote({ path, expectedRevision: snap.revision });
+    }, "Archive/Renamed note.md");
 
     // A stale delete revision refuses and removes nothing.
     const staleDeleted = "Links/Own links.md";
