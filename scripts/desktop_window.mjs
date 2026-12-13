@@ -1576,7 +1576,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     field.dispatchEvent(new Event('input', { bubbles: true }));`, { [ELEMENT]: groupInput });
   await sheets.click(await sheets.button("Add"));
   await sheets.click(await sheets.button("Save"));
-  const groupPatched = patched.replace("      - status\n", "      - priority\n      - status\n");
+  const groupPatched = patched.replace("      - status\n", "      - status\n      - priority\n");
   for (let attempt = 0; attempt < 100 && (await readFile(join(sheetsVault, basePath), "utf8")) !== groupPatched; attempt += 1) {
     await new Promise((done) => setTimeout(done, 100));
   }
