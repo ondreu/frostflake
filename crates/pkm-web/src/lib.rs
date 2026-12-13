@@ -667,30 +667,6 @@ pub fn comment_remove(source: &[u8], request: &[u8]) -> (i32, String) {
     }
 }
 
-/// Plans a minimal YAML patch of one view of a `.base` file. The request is
-/// `{"source", "edit"}`; the result is `{"patches"}` or `{"error"}`.
-pub fn base_view_edit(request: &[u8]) -> (i32, String) {
-    #[derive(serde::Deserialize)]
-    struct Request {
-        source: String,
-        edit: pkm_retrieval::bases::ViewEdit,
-    }
-    let Ok(request) = serde_json::from_slice::<Request>(request) else {
-        return (
-            status::INVALID_REQUEST,
-            serde_json::json!({ "error": "invalid request" }).to_string(),
-        );
-    };
-    match pkm_retrieval::bases::plan_view_edit(&request.source, &request.edit) {
-        Ok(patches) => (status::OK, serde_json::json!({
-            "patches": patches.iter().map(|patch| serde_json::json!({
-                "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
-            })).collect::<Vec<_>>(),
-        }).to_string()),
-        Err(error) => (status::INVALID_REQUEST, serde_json::json!({ "error": error }).to_string()),
-    }
-}
-
 /// The request [`table_cell_edit`] reads: the table unit's byte range and
 /// the cell.
 #[derive(serde::Deserialize)]
@@ -2331,18 +2307,6 @@ pub unsafe extern "C" fn pkm_index_search(ptr: *const u8, len: usize) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pkm_search(ptr: *const u8, len: usize) -> i32 {
     let (code, json) = search(unsafe { input(ptr, len) });
-    set_result(json.into_bytes());
-    code
-}
-
-/// Plans a minimal YAML patch of a base's view definition.
-///
-/// # Safety
-/// The pointer must point to `len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_base_view_edit(ptr: *const u8, len: usize) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let (code, json) = base_view_edit(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
 }

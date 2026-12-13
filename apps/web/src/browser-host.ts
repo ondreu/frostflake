@@ -873,7 +873,14 @@ export function browserHost(
       return bytes;
     },
     async planBaseViewEdit(source, edit) {
-      return core.planBaseViewEdit(source, edit);
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify({ source, edit }));
+      const [status, bytes] = sheets.call("pkm_base_view_edit", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0 || output?.error) throw { message: output?.error ?? "The view could not be changed." };
+      return (output.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
+        startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
+      }));
     },
     async templateFromFields(typeName, properties) {
       const sheets = await loadSheets();

@@ -129,19 +129,7 @@ assert.deepEqual(callRaw("pkm_frontmatter_edit", propNote, JSON.stringify({ set:
 // Sheets: the grid and a cell edit planned as one patch, quoted as needed.
 // Formula evaluation and XLSX export live in pkm_sheets.wasm, loaded on
 // first use (scripts/web_sheets_abi.mjs checks that module).
-// A base view edit patches only the edited bytes, keeping unknown keys.
-const baseSource = 'views:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n';
-const [viewCode, viewEdit] = callRaw("pkm_base_view_edit", JSON.stringify({
-  source: baseSource, edit: { view: 0, kind: "cards" },
-}));
-assert.equal(viewCode, 0);
-assert.equal(viewEdit.patches.length, 1);
-const viewBefore = new TextEncoder().encode(baseSource);
-const viewPatch = viewEdit.patches[0];
-const viewAfter = new TextDecoder().decode(viewBefore.subarray(0, viewPatch.start_byte)) + viewPatch.replacement
-  + new TextDecoder().decode(viewBefore.subarray(viewPatch.end_byte));
-assert.equal(viewAfter, baseSource.replace("type: table", "type: cards"));
-assert.ok(viewAfter.includes("    groupOrder:\n      - status\n"));
+// Base view edits live in pkm_sheets.wasm, loaded on first use.
 // Markdown tables: a cell edit inside the table unit, pipes escaped.
 const md = "| a | b |\n|---|---|\n| x |  |\n";
 const [tableCode, tablePlan] = callRaw("pkm_table_cell_edit", md,
@@ -375,7 +363,7 @@ assert.ok(Array.isArray(blockPlan.steps) && blockPlan.steps.length > 0, JSON.str
 assert.deepEqual(callRaw("pkm_plan_block", blockSource, "{}")[1], { error: "invalid_request" });
 
 console.log("Web core transactions passed: the shared fixture's steps plan its patches, which apply to its expected bytes and SHA-256; a stale revision conflicts and overlapping patches are refused.");
-console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, bases as native, table cell edits, table formula recalculation as native, the note graph, similar-note pairs, the tag tree as native (with a prefix too), the vault presets; no imports");
+console.log("Web core ABI passed: typed note, plain default, error code, type list, edit units as native, properties and their edits, table cell edits, table formula recalculation as native, the note graph, similar-note pairs, the tag tree as native (with a prefix too), the vault presets; no imports");
 
 
 // Daily notes: the same path, template, and carry-over as the native core.

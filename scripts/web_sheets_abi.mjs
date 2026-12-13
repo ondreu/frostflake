@@ -8,7 +8,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_sheets.wasm")
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the sheets module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_sheet", "pkm_cell_edit", "pkm_sheet_formulas", "pkm_xlsx_export", "pkm_template_from_fields"]) {
+for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_sheet", "pkm_cell_edit", "pkm_sheet_formulas", "pkm_xlsx_export", "pkm_template_from_fields", "pkm_base_view_edit"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -63,4 +63,17 @@ assert.equal(tplCode, 0);
 const tpl = JSON.parse(decode(tplBytes));
 assert.ok(tpl.startsWith("---\ntype: Person\n"), tpl);
 assert.ok(tpl.includes("age:"), tpl);
-console.log("web_sheets_abi: sheet formulas, XLSX export and templates OK");
+const baseSource = 'views:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n';
+const [viewCode, viewBytes] = call("pkm_base_view_edit", JSON.stringify({
+  source: baseSource, edit: { view: 0, kind: "cards" },
+}));
+assert.equal(viewCode, 0);
+const viewEdit = JSON.parse(decode(viewBytes));
+assert.equal(viewEdit.patches.length, 1);
+const viewPatch = viewEdit.patches[0];
+const viewBefore = new TextEncoder().encode(baseSource);
+const viewAfter = decode(viewBefore.subarray(0, viewPatch.start_byte)) + viewPatch.replacement
+  + decode(viewBefore.subarray(viewPatch.end_byte));
+assert.equal(viewAfter, baseSource.replace("type: table", "type: cards"));
+assert.ok(viewAfter.includes("    groupOrder:\n      - status\n"));
+console.log("web_sheets_abi: sheets, XLSX, templates and Base view edits OK");

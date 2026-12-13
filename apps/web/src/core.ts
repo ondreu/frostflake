@@ -46,7 +46,6 @@ type Exports = {
   pkm_index_upsert(ptr: number, len: number): number;
   pkm_index_remove(ptr: number, len: number): number;
   pkm_index_search(ptr: number, len: number): number;
-  pkm_base_view_edit(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_table_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -129,7 +128,7 @@ export type TemplateNoteRequest = {
 };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { BaseViewEdit, Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, SheetGrid, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Files the browser store read, passed to the shared detection rules. */
 export type DetectionRequest = {
@@ -234,8 +233,6 @@ export type Core = {
    * is the local wall-clock time. Throws `{message}` in words.
    */
   queryBase(base: string | null, view: number, nowMs: number, notes: BaseNote[], path?: string): BaseResult;
-  /** Minimal byte patches for one view definition edit; throws `{message}`. */
-  planBaseViewEdit(source: string, edit: BaseViewEdit): Patch[];
   /** One byte patch for a Markdown table cell edit in the unit at `start..end`; throws `{message}`. */
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a structural Markdown table edit in the unit at `start..end`; throws `{message}`. */
@@ -419,6 +416,7 @@ type SheetsExports = {
   pkm_sheet_formulas(ptr: number, len: number): number;
   pkm_xlsx_export(ptr: number, len: number): number;
   pkm_template_from_fields(ptr: number, len: number): number;
+  pkm_base_view_edit(ptr: number, len: number): number;
 };
 
 let sheetsModule: Promise<SheetsExports> | null = null;
@@ -429,7 +427,7 @@ let sheetsModule: Promise<SheetsExports> | null = null;
  * except the result stays bytes so an XLSX workbook is not decoded as text.
  */
 export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): Promise<{
-  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   sheetsModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -453,7 +451,9 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
               ? swasm.pkm_sheet_formulas(args[0], args[1])
               : name === "pkm_xlsx_export"
                 ? swasm.pkm_xlsx_export(args[0], args[1])
-                : swasm.pkm_template_from_fields(args[0], args[1]);
+                : name === "pkm_template_from_fields"
+                  ? swasm.pkm_template_from_fields(args[0], args[1])
+                  : swasm.pkm_base_view_edit(args[0], args[1]);
       } finally {
         for (const [ptr, len] of allocations) swasm.pkm_free(ptr, len);
       }
@@ -808,15 +808,6 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: output?.message ?? "The base could not be evaluated." };
       return output as BaseResult;
-    },
-    planBaseViewEdit(source, edit) {
-      const request = new TextEncoder().encode(JSON.stringify({ source, edit }));
-      const status = withInputs([request], ([ptr, len]) => wasm.pkm_base_view_edit(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
-      if (status !== 0 || output?.error) throw { message: output?.error ?? "The view could not be changed." };
-      return (output.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
-        startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
-      }));
     },
     graph(notes, center, depth) {
       const request = new TextEncoder().encode(JSON.stringify({ notes, center, depth }));

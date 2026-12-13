@@ -87,9 +87,9 @@ Both hosts typechecked. Chromium passed the selected-range add, edit and delete 
 The Snowbox Knowledge note exercises inline code, a nested callout and existing note embeds. The rendering harness also edits a folded callout and checks that every surrounding byte survives. The Mermaid harness checks the unboxed figure and the Planned visual editor entry. Chromium passed the focused rendering and embed scenarios on OPFS and IndexedDB, plus the standalone attachment and web embed suites. `web_shell.mjs --rendering-screenshots` wrote 32 paired images to `test-results/ui-d-rendering`. The reference note and the disposable Snowbox note have different sample content. Native rendering and physical touch remain in the branch gate and device checks.
 ## Sheet follow-up evidence (December 13, 2026)
 
-The whole sheet surface (grid, cell patches, formula values and XLSX export) now lives in `crates/pkm-sheets-web`,
+The whole sheet and Base-edit surface (grid, cell patches, formula values, XLSX export, template generation and view-definition patches) now lives in `crates/pkm-sheets-web`,
 shipped as `pkm_sheets.wasm` and fetched by `apps/web/src/core.ts` on the first
-sheet read, cell edit, formula read or workbook export. `pkm_web.wasm` keeps the same `pkm_sheet` and
+sheet read, cell edit, formula read, workbook export, template generation or view-definition edit. `pkm_web.wasm` keeps the same `pkm_sheet` and
 grid API and the unchanged 570,000-byte Brotli cap; the new lazy module has its
 own cap in `crates/pkm-syntax/harness/wasm-size.mjs`. Both modules have zero
 WASM imports. Desktop still calls the same shared `pkm_core` functions through
