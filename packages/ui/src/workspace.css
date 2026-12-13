@@ -343,8 +343,7 @@ form (or the board below it) down. */
 .glacier-callout > summary { cursor: pointer; min-height: var(--control-height); }
 .glacier-callout > div { min-width: 0; }
 .glacier-callout p + p { margin-block-start: var(--space-2); }
-.base-view { position: relative; }
-.base-view .base-head { padding: var(--space-2); }
+.base-view .base-head { position: relative; padding: var(--space-2); }
 .base-status-tag { display: inline-block; padding: 1px var(--space-2); border-radius: var(--radius-pill); color: var(--color-accent-ink); background: var(--color-accent-soft); }
 .base-popover { position: absolute; left: auto; right: var(--space-2); top: calc(100% - var(--space-2)); z-index: 6;
   width: min(480px, calc(100% - var(--space-4))); max-height: min(70dvh, 640px); overflow: auto; background: var(--color-surface);
