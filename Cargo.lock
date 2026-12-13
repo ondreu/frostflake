@@ -3758,6 +3758,7 @@ version = "0.1.0"
 dependencies = [
  "pkm-formula",
  "pkm-syntax",
+ "pkm-xlsx",
  "proptest",
  "schemars",
  "serde",
@@ -4173,6 +4174,10 @@ dependencies = [
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "pkm-xlsx"
+version = "0.1.0"
 
 [[package]]
 name = "plist"

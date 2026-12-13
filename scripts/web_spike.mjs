@@ -256,8 +256,8 @@ async function openNote(page, path, view = "source") {
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
   // A drawing's preview is its Excalidraw editor, named "Drawing" in the toggle.
-  const previewName = isDrawingFile(path) ? "Drawing" : "Preview";
-  const wanted = view === "source" ? "Source" : previewName;
+  const previewName = isDrawingFile(path) ? "Drawing" : /\.(csv|tsv)$/i.test(path) ? "Grid" : "Preview";
+  const wanted = view === "source" ? "Source" : view === "grid" ? "Grid" : previewName;
   const selected = page.locator('.editor-options .seg button[aria-pressed="true"]');
   if ((await selected.textContent()) !== wanted) {
     await page.getByLabel("View options", { exact: true }).click();
@@ -4026,6 +4026,49 @@ async function markdownGrid(kind, url) {
   }
 }
 
+async function sheetAndBases(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await openPage(context, url, kind);
+
+    // A CSV sheet shows the computed value of a formula without writing it.
+    const csv = "Qty,Price,Total\r\n2,3,=A2*B2\r\n";
+    await putExternal(page, "Budget.csv", encode(csv));
+    await page.reload();
+    await openNote(page, "Budget.csv", "grid");
+    await page.locator(".sheet-grid").waitFor();
+    const cell = page.locator('.sheet-formula-cell[title="=A2*B2"]');
+    await cell.waitFor();
+    assert.equal(await cell.textContent(), "6");
+    assert.equal((await exportStore(page))["Budget.csv"].toString("utf8"), csv);
+    const pending = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export XLSX", exact: true }).click();
+    const download = await pending;
+    assert.equal(download.suggestedFilename(), "sheet.xlsx");
+    const xlsx = await readFile(await download.path());
+    assert.equal(xlsx.subarray(0, 2).toString(), "PK");
+    assert.ok(xlsx.toString("latin1").includes("<f>A2*B2</f><v>6</v>"));
+
+    // Editing a base's view definition patches only that key.
+    const basePath = "Definitions.base";
+    const base = 'filters:\n  and:\n    - \'type == "Project"\'\nviews:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n';
+    await putExternal(page, basePath, encode(base));
+    await page.reload();
+    // A .base opens as a Base tab, which has no note header to wait for.
+    await page.locator('nav[aria-label="Files"] button[title="Definitions.base"]').click();
+    await page.locator(".base-view").waitFor();
+    await page.getByRole("button", { name: "Edit view definition" }).click();
+    const form = page.locator(".base-definition");
+    await form.getByLabel("View type").selectOption("cards");
+    await form.getByRole("button", { name: "Save" }).click();
+    await waitForBytes(page, basePath, encode(base.replace("type: table", "type: cards")));
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 async function embeddedBases(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -4293,6 +4336,7 @@ try {
     if (only === "mermaid-editor") { await mermaidEditor(kind, url); continue; }
     if (only === "markdown-grid") { await markdownGrid(kind, url); continue; }
     if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
+    if (only === "sheet-bases") { await sheetAndBases(kind, url); continue; }
     if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
     if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
     if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
@@ -4312,6 +4356,7 @@ try {
     await mermaidEditor(kind, url);
     await markdownGrid(kind, url);
     await embeddedBases(kind, url);
+    await sheetAndBases(kind, url);
     await graphWorkspace(kind, url);
     await tasksWorkspace(kind, url);
     await commentWorkspace(kind, url);

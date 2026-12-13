@@ -854,6 +854,18 @@ export function browserHost(
     async sheet(source) {
       return core.sheet(source);
     },
+    async sheetFormulas(source) {
+      return core.sheetFormulas(source);
+    },
+    async exportXlsx(name, rows) {
+      return core.exportXlsx(name, rows);
+    },
+    async planBaseViewEdit(source, edit) {
+      return core.planBaseViewEdit(source, edit);
+    },
+    async templateFromFields(typeName, properties) {
+      return core.templateFromFields(typeName, properties);
+    },
     async planCellEdit(source, row, column, value) {
       return core.planCellEdit(source, row, column, value);
     },

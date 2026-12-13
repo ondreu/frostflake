@@ -12,6 +12,7 @@ schemars = ["dep:schemars"]
 
 [dependencies]
 pkm-formula = { path = "../pkm-formula" }
+pkm-xlsx = { path = "../pkm-xlsx" }
 pkm-syntax = { path = "../pkm-syntax" }
 schemars = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"] }
