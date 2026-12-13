@@ -311,8 +311,8 @@ fn a_base_definition_edit_is_a_revision_checked_note_edit() {
     let source = note.source();
     let start = source.find("type: table").unwrap();
     let patches = [pkm_core::transaction::Patch {
-        start,
-        end: start + "type: table".len(),
+        start_byte: start,
+        end_byte: start + "type: table".len(),
         replacement: "type: cards".into(),
     }];
     let receipt = vault.edit_note_patches(path, note.revision(), &patches, None).unwrap();
