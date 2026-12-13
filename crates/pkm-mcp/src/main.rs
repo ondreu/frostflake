@@ -6464,6 +6464,142 @@ mod tests {
         assert_eq!(after, format!("{before}\r\n- [ ] Call Ada #task\r\n"));
     }
 
+    #[tokio::test]
+    async fn templates_list_create_and_insert_match_the_desktop_contract() {
+        let root = tempfile::tempdir().unwrap();
+        let batch = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Templates")).unwrap();
+        fs_write(
+            &root.path().join("Templates/Full.md"),
+            "---\ncompany: Acme\n---\n\n# {{title}} [{{type}}] {{year}}\n\n{{cursor}}Body {{date}}.\n",
+        );
+        let target = "---\ntags: [work]\n---\n\n# Target\n\nTail.\n";
+        fs_write(&root.path().join("Target.md"), target);
+        let server = Server::new(
+            Vault::open_with_batch_state(root.path(), batch.path()).unwrap(),
+            true,
+            None,
+            None,
+        );
+        for name in ["list_templates", "create_from_template", "insert_template"] {
+            assert!(server.tool_router.has_route(name), "missing {name}");
+        }
+        // list_templates: root Templates/ fallback, sorted.
+        let listed = server
+            .list_templates()
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(listed["templates_folder"], Value::Null);
+        assert_eq!(listed["templates"][0]["path"], "Templates/Full.md");
+        assert_eq!(listed["templates"][0]["name"], "Full");
+        let now = "2026-12-09T14:05:00+01:00";
+        // dry_run renders without writing.
+        let dry = server
+            .create_from_template(Parameters(
+                serde_json::from_value(json!({
+                    "title": "Ada", "template": "Templates/Full.md",
+                    "batch_id": "tpl-dry", "now": now, "dry_run": true
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(dry["path"], "Ada.md");
+        assert_eq!(
+            dry["source"],
+            "---\ncompany: Acme\n---\n\n# Ada [] 2026\n\nBody 2026-12-09.\n"
+        );
+        assert!(!root.path().join("Ada.md").exists());
+        // create writes once; a resend with the same batch_id replays.
+        let request = json!({
+            "title": "Ada", "template": "Templates/Full.md",
+            "batch_id": "tpl-create", "now": now
+        });
+        let created = server
+            .create_from_template(Parameters(serde_json::from_value(request.clone()).unwrap()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(created["path"], "Ada.md", "{created}");
+        let source = dry["source"].as_str().unwrap();
+        assert_eq!(
+            created["cursor_byte"].as_u64().unwrap() as usize,
+            source.find("Body").unwrap()
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Ada.md")).unwrap(),
+            source
+        );
+        let replay = server
+            .create_from_template(Parameters(serde_json::from_value(request).unwrap()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(replay["path"], "Ada.md");
+        // insert merges frontmatter without duplicating `tags`.
+        let revision = Revision::of(target.as_bytes()).to_string();
+        let at = target.find("Tail.").unwrap();
+        let dry_insert = server
+            .insert_template(Parameters(
+                serde_json::from_value(json!({
+                    "path": "Target.md", "template": "Templates/Full.md",
+                    "expected_revision": revision, "at_byte": at, "now": now,
+                    "dry_run": true
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(dry_insert["patches"].as_array().unwrap().len(), 2);
+        let inserted = server
+            .insert_template(Parameters(
+                serde_json::from_value(json!({
+                    "path": "Target.md", "template": "Templates/Full.md",
+                    "expected_revision": revision, "at_byte": at, "now": now
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let after = std::fs::read_to_string(root.path().join("Target.md")).unwrap();
+        assert_eq!(
+            after,
+            "---\ntags: [work]\ncompany: Acme\n---\n\n# Target\n\n\n# Target [] 2026\n\nBody 2026-12-09.\nTail.\n"
+        );
+        assert_eq!(
+            inserted["cursor_byte"].as_u64().unwrap() as usize,
+            after.find("Body").unwrap()
+        );
+        // A stale revision writes nothing and answers conflict.
+        let stale = server
+            .insert_template(Parameters(
+                serde_json::from_value(json!({
+                    "path": "Target.md", "template": "Templates/Full.md",
+                    "expected_revision": revision, "at_byte": 0, "now": now
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(stale.is_error, Some(true));
+        let stale_value = stale.structured_content.unwrap();
+        assert_eq!(stale_value["error"], "conflict", "{stale_value}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Target.md")).unwrap(),
+            after
+        );
+    }
+
     const PARTS: &str = "# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n| Valve | 2 | 10 | 0 %% =B2*C2 %% |\n| Sum | | | %% =SUM(D2:D2) %% |\n\nEnd.\n";
     const RECALCULATED: &str = "# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n| Valve | 2 | 10 | 20 %% =B2*C2 %% |\n| Sum | | | 20 %% =SUM(D2:D2) %% |\n\nEnd.\n";
 

@@ -3029,6 +3029,63 @@ async function createImport(kind, url) {
     assert.equal(standup.path, "Standup.md");
     assert.equal(await storedText("Standup.md"),
       "---\ntags: [person]\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
+    // Templates journey (refine-templates): listTemplates reads the root
+    // Templates/ fallback, variables render in full, {{cursor}} reports its
+    // byte, and insertTemplate merges frontmatter in one revision-checked
+    // write. Fixed local time comes from the page clock via a stubbed Date
+    // is not available here, so variable checks stay structural (title/date
+    // shapes) while byte-exactness is pinned on the merged result below.
+    const listed = await host(async () => window.pkmSpike.host.listTemplates());
+    assert.deepEqual(listed.templates.map((entry) => entry.path), ["Templates/Person.md"], JSON.stringify(listed));
+    // A template with every variable + cursor, created through the host.
+    await page.evaluate(async () => {
+      await window.pkmSpike.store.put("Templates/Full.md", new TextEncoder().encode(
+        "---\ncompany: Acme\n---\n\n# {{title}} [{{type}}] {{year}}\n\n{{cursor}}Body {{date}}.\n"));
+      await window.pkmSpike.store.put("Target.md", new TextEncoder().encode(
+        "---\ntags: [work]\n---\n\n# Target\n\nTail.\n"));
+    });
+    const full = await host(async () =>
+      window.pkmSpike.host.createNote({ title: "Full note", templatePath: "Templates/Full.md" }));
+    assert.equal(full.path, "Full note.md");
+    const fullText = await storedText("Full note.md");
+    assert.match(fullText, /^---\ncompany: Acme\n---\n\n# Full note \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\n$/);
+    assert.equal(typeof full.cursor_byte, "number");
+    assert.equal(fullText.slice(full.cursor_byte, full.cursor_byte + 4), "Body");
+    // Insert: frontmatter merges without duplicating `tags`, body at caret.
+    const inserted = await page.evaluate(async () => {
+      const host = window.pkmSpike.host;
+      const note = await host.readNote("Target.md");
+      const at = note.source.indexOf("Tail.");
+      return host.insertTemplate({
+        path: "Target.md", revision: note.revision, atByte: at, replaceLen: 0,
+        templatePath: "Templates/Full.md",
+      });
+    });
+    const targetText = await storedText("Target.md");
+    assert.match(targetText, /^---\ntags: \[work\]\ncompany: Acme\n---\n\n# Target\n\n\n# Target \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\nTail\.\n$/);
+    assert.equal(targetText.slice(inserted.cursor_byte, inserted.cursor_byte + 4), "Body");
+    // A stale revision writes nothing.
+    const stale = await page.evaluate(async () => {
+      try {
+        await window.pkmSpike.host.insertTemplate({
+          path: "Target.md", revision: "0".repeat(64), atByte: 0, replaceLen: 0,
+          templatePath: "Templates/Full.md",
+        });
+        return null;
+      } catch (error) { return error; }
+    });
+    assert.equal(stale.kind, "conflict", JSON.stringify(stale));
+    assert.equal(await storedText("Target.md"), targetText);
+    // The slash menu offers the picker item.
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, "Target.md", "preview");
+    await page.waitForFunction(() => document.querySelector(".preview .ProseMirror"));
+    await page.locator(".preview .ProseMirror").click();
+    await page.keyboard.type("/template");
+    await page.locator(".slash-menu").waitFor();
+    assert.match(await page.locator(".slash-menu").textContent(), /Insert template/);
+    await page.keyboard.press("Escape");
     // importAttachment: exact bytes, unique second name.
     const png = [0x89, 0x50, 0x4e, 0x47, 0x73, 0x79, 0x6e];
     const importBytes = (bytes, name) => page.evaluate(async ([raw, fileName]) =>
