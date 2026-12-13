@@ -315,7 +315,9 @@ fn a_base_definition_edit_is_a_revision_checked_note_edit() {
         end_byte: start + "type: table".len(),
         replacement: "type: cards".into(),
     }];
-    let receipt = vault.edit_note_patches(path, note.revision(), &patches, None).unwrap();
+    let receipt = vault
+        .edit_note_patches(path, note.revision(), &patches, None)
+        .unwrap();
     assert!(receipt.note.source().contains("type: cards"));
     assert_eq!(
         fs::read_to_string(root.path().join(path)).unwrap(),
