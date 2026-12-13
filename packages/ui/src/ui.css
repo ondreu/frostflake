@@ -741,6 +741,8 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .pairing-code { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
 .pairing-address { font-family: var(--mono); user-select: all; }
 .add-device { margin-top: 16px; }
+.sync-setup-note { margin: 0; padding: 10px 12px; border-radius: var(--r-card); background: var(--panel-2); color: var(--muted); }
+.sync-setup-result { margin: 0; padding: 9px 12px; border-radius: var(--r-card); background: var(--green-soft, var(--accent-soft)); color: var(--green, var(--accent-ink)); }
 
 /* Server sync setup: a link to copy, a code to type, and the device list. */
 .server-join-link { display: block; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: var(--r-card); font-family: var(--mono); font-size: 12px; background: var(--panel-2); }

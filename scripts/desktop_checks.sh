@@ -3,7 +3,7 @@
 # frontend, starts Xvfb (unless DISPLAY is set) and tauri-driver, and runs
 # scripts/desktop_window.mjs, desktop_attachments.mjs, desktop_embeds.mjs,
 # desktop_sync.mjs, desktop_welcome.mjs, desktop_mesh.mjs, desktop_mesh_setup.mjs,
-# and desktop_server_setup.mjs on synthetic vaults.
+# desktop_mesh_two_apps.mjs, and desktop_server_setup.mjs on synthetic vaults.
 #
 # Needs WebKitGTK 4.1 (libwebkit2gtk-4.1-dev), WebKitWebDriver
 # (webkit2gtk-driver), Xvfb, Node 22, and tauri-driver (cargo install
@@ -58,6 +58,8 @@ step "desktop mesh"
 node scripts/desktop_mesh.mjs "$desktop" target/debug
 step "desktop mesh setup"
 node scripts/desktop_mesh_setup.mjs "$desktop" target/debug
+step "desktop mesh, two app instances"
+node scripts/desktop_mesh_two_apps.mjs "$desktop"
 step "desktop server setup"
 node scripts/desktop_server_setup.mjs "$desktop" target/debug
 

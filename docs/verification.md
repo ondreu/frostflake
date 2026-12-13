@@ -2274,6 +2274,21 @@ the retained-content bound; peak RSS 1.4–2.0 GiB per device. The
 `a_flush_past_a_tight_budget_compacts_the_log` smoke test stayed
 green with its original 100 KiB bound. Final SHA and per-job CI run ids
 are in the task report (the CI run is valid only for the pushed tip).
+## Local network sync UI (December 13, 2026, branch gate pending)
+
+`node --experimental-strip-types --test packages/ui/tests/sync-local-flow.test.ts` passes with four tests (stable i18n keys, the browser desktop-app note, plain pairing states, no code or fingerprint in status text). The same test failed with `ERR_MODULE_NOT_FOUND` before the shared copy module was added.
+
+`scripts/desktop_mesh_two_apps.mjs` was added to `scripts/desktop_checks.sh`: two real desktop windows on one machine pair over loopback and compare the synced note byte for byte; pairing codes and recovery words stay out of logs and captures. `scripts/web_welcome.mjs` asserts the browser note and captures the sync panel in both themes, both densities and four viewport sizes under `test-results/ui-b-welcome/`.
+
+The exact-SHA check, web, desktop, docker, windows and supply-chain job results belong here after the branch gate finishes; they are not claimed here.
+
+### 2026-12-13, first branch gate 49049139670 on `221fcf2`
+
+check, web, docker, windows and supply-chain succeeded; `desktop` failed in the new two-app step with `POST /session: session not created — Maximum number of active sessions`. tauri-driver allows one active session per process, so the harness now starts a second driver on port 4445 (native port 4455) for the second window. Re-gated on the exact fix SHA below.
+
+Gate 49051027209 on `3c137229`: check, web, docker, windows and supply-chain green; desktop still red at the second window's `POST /session` on 4445 — that port is the first driver's native WebDriver, so both sessions reached the same one-session driver. The harness now uses 4555/4556 for the second driver pair. The screenshot matrix also needed the phone Settings dialog rather than `.settings-workspace`; all 16 captures passed on the desktop host (`EXIT:0`).
+
+Gate 49053066723 on `e13a326`: all five other jobs green; desktop reached the two-app step with both sessions created but timed out waiting for the pairing code on the first window. The harness now retries by opening the pairing window explicitly and prints only redacted boolean diagnostics if the hand-off fails.
 
 ## Visual Mermaid editor (iris/ui-connect-mermaid)
 
@@ -2318,3 +2333,5 @@ are in the task report (the CI run is valid only for the pushed tip).
   without the fix and passes with it.
 - `node --experimental-strip-types --test packages/ui/tests/*.test.ts apps/web/tests/*.test.ts`:
   324/324 pass on the audit tree (SHA recorded in the task report).
+
+Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop apps paired over loopback and synced a note byte for byte") but the Node process stayed alive because the second tauri-driver's WebKit child kept a stdio pipe open; CI cancelled the job at its timeout. The harness now kills the driver's process group and exits cleanly. Final gate is dispatched on the exact fix SHA; no further commit follows a green run.

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "./host";
 import { KIT_RESTORE_WRONG_KEY, kitRestoreError, submitRestoreKit, type KitRestore } from "./kit-restore";
 import { t } from "./i18n";
+import { localSyncLabels, pairingStatusText } from "./sync-local-flow";
 
 export type { KitRestore } from "./kit-restore";
 
@@ -92,7 +93,7 @@ function DeviceName({ value, onChange }: { value: string; onChange: (name: strin
 
 /** The first device: a name, the recovery kit (saved or re-typed), then the group. */
 function CreateGroup({ host, suggested, onDone, onBack }: {
-  host: SyncSetupHost; suggested: string; onDone: () => void; onBack: () => void;
+  host: SyncSetupHost; suggested: string; onDone: (name: string) => void; onBack: () => void;
 }) {
   const [name, setName] = useState(suggested);
   const [passphrase, setPassphrase] = useState("");
@@ -122,7 +123,7 @@ function CreateGroup({ host, suggested, onDone, onBack }: {
     await host.createGroup(name, typed);
     used.current = true;
     setKit(null);
-    onDone();
+    onDone(name);
   });
 
   if (!kit) {
@@ -285,6 +286,7 @@ function JoinGroup({ host, suggested, onDone, onBack }: {
   const [typed, setTyped] = useState(false);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
+  const [done, setDone] = useState(false);
 
   const look = () => {
     setFound(null);
@@ -304,7 +306,9 @@ function JoinGroup({ host, suggested, onDone, onBack }: {
     setMessage("");
     try {
       await host.join(address, code, name);
-      onDone();
+      setDone(true);
+      // The result stays readable before the settings view replaces this form.
+      window.setTimeout(onDone, 1500);
     } catch (error) {
       setMessage(errorMessage(error));
       setWorking(false);
@@ -313,8 +317,11 @@ function JoinGroup({ host, suggested, onDone, onBack }: {
 
   return (
     <form className="sync-setup" aria-label="Join your other device" onSubmit={(event) => void submit(event)}>
-      <h3>Join your other device</h3>
+      <h3>{t("sync.localJoin", "Join over the local network")}</h3>
       <p className="instruction">On your other device, open Settings → Sync and choose Add a device. It shows a code.</p>
+      {done && <p className="sync-setup-result" role="status" data-state="joined">
+        {t("sync.localJoinReady", "Your notes are now syncing with your other device.")}
+      </p>}
       <DeviceName value={name} onChange={setName} />
       <fieldset className="sync-setup-found">
         <legend>Your other device</legend>
@@ -333,7 +340,7 @@ function JoinGroup({ host, suggested, onDone, onBack }: {
         {typed ? (
           <label>
             Its address
-            <input value={address} placeholder="192.168.1.20:41000" spellCheck={false}
+            <input value={address} placeholder="Device or server address" spellCheck={false}
               onChange={(event) => setAddress(event.target.value)} />
             <span className="instruction">Shown under the code on your other device.</span>
           </label>
@@ -348,13 +355,16 @@ function JoinGroup({ host, suggested, onDone, onBack }: {
       <label>
         Code
         <input value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={7} required
+          placeholder="Code from other device"
           onChange={(event) => setCode(event.target.value)} />
       </label>
-      {working && <p className="instruction" role="status">Waiting for your other device to approve this one…</p>}
+      {working && <p className="instruction" role="status">
+        {t("sync.localJoinProgress", "Waiting for your other device to approve this one…")}
+      </p>}
       {message && <p role="alert">{message}</p>}
       <div className="sync-setup-actions">
-        <button type="submit" disabled={working || !address.trim() || !code.trim() || !name.trim()}>Join</button>
-        <button type="button" className="ghost" onClick={onBack} disabled={working}>Back</button>
+        <button type="submit" disabled={done || working || !address.trim() || !code.trim() || !name.trim()}>Join</button>
+        <button type="button" className="ghost" onClick={onBack} disabled={done || working}>Back</button>
       </div>
     </form>
   );
@@ -631,7 +641,7 @@ export function ServerAddDevice({ host, onAdded }: { host: SyncSetupHost; onAdde
       case "failed":
         return (
           <>
-            <p role="alert">{status.reason}</p>
+            <p role="alert" data-state="failed">{pairingStatusText(status, t)}</p>
             <button type="button" className="secondary" onClick={start}>Try again</button>
           </>
         );
@@ -693,9 +703,23 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
     joining ? (peerAvailable ? "choose-join" : "server-join") : "choose",
   );
   const [message, setMessage] = useState("");
+  const labels = localSyncLabels(t, peerAvailable);
   useEffect(() => {
     void host.state().then(setState, (error) => setMessage(errorMessage(error)));
   }, [host]);
+
+  // Create the group, then open the pairing window before leaving setup: the
+  // first device shows its code at once, without a second trip to Settings.
+  const created = () => {
+    void (async () => {
+      try {
+        await host.addDevice();
+        onStarted();
+      } catch (error) {
+        setMessage(errorMessage(error));
+      }
+    })();
+  };
 
   if (message) return <p role="alert">{message}</p>;
   if (!state) return null;
@@ -709,7 +733,7 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
     <section className="sync-setup" aria-label={t("welcome.join", "Join a synced vault")}>
       <h3>{t("welcome.join", "Join a synced vault")}</h3>
       <div className="sync-setup-actions">
-        <button type="button" className="secondary" onClick={() => setStep("join")}>{t("sync.joinOtherDevice", "Join my other device")}</button>
+        <button type="button" className="secondary" onClick={() => setStep("join")}>{labels.join}</button>
         <button type="button" className="secondary" onClick={() => setStep("server-join")}>{t("sync.joinServerVault", "Join a server vault")}</button>
         <button type="button" className="secondary" onClick={() => setStep("restore")}>{t("sync.restore.heading", "Restore from recovery kit")}</button>
         <button type="button" className="ghost" onClick={() => setStep("choose")}>{t("common.back", "Back")}</button>
@@ -717,7 +741,7 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
     </section>
   );
   if (step === "create") {
-    return <CreateGroup host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose")} />;
+    return <CreateGroup host={host} suggested={state.suggested_name} onDone={created} onBack={() => setStep("choose")} />;
   }
   if (step === "join") {
     return <JoinGroup host={host} suggested={state.suggested_name} onDone={onStarted} onBack={() => setStep("choose")} />;
@@ -735,17 +759,15 @@ export function SyncSetup({ host, onStarted, joining = false, peerAvailable = tr
     <section className="sync-setup" aria-label="Set up sync">
       {problem}
       <h3>Sync this vault</h3>
-      <p className="instruction">
-        Sync directly with your devices on the local network, or through your own sync server.
-      </p>
-      <div className="sync-setup-actions">
-        <button type="button" disabled={!peerAvailable} onClick={() => setStep("create")}>
-          {peerAvailable ? "This is my first device" : t("sync.localFirstPlanned", "Set up local network sync · Planned")}
-        </button>
-        <button type="button" className="secondary" disabled={!peerAvailable} onClick={() => setStep("join")}>
-          {peerAvailable ? "Join my other device" : t("sync.localJoinPlanned", "Join over the local network · Planned")}
-        </button>
-      </div>
+      <p className="instruction">{labels.explain}</p>
+      {peerAvailable ? (
+        <div className="sync-setup-actions">
+          <button type="button" onClick={() => setStep("create")}>{labels.setup}</button>
+          <button type="button" className="secondary" onClick={() => setStep("join")}>{labels.join}</button>
+        </div>
+      ) : (
+        <p className="sync-setup-note" role="status">{labels.webNote}</p>
+      )}
       <div className="sync-setup-actions">
         <button type="button" className="secondary" onClick={() => setStep("server-create")}>Set up this server</button>
         <button type="button" className="secondary" onClick={() => setStep("server-join")}>Join a server vault</button>
@@ -789,7 +811,9 @@ export function AddDevice({ host }: { host: SyncSetupHost }) {
       return (
         <>
           <button type="button" className="secondary" onClick={start}>Add a device</button>
-          {status?.state === "ended" && <p className="instruction" role="status">The code expired or was cancelled.</p>}
+          {status?.state === "ended" && <p className="instruction" role="status" data-state="ended">
+            {pairingStatusText(status, t)}
+          </p>}
         </>
       );
     }
@@ -797,7 +821,7 @@ export function AddDevice({ host }: { host: SyncSetupHost }) {
       case "waiting":
         return (
           <>
-            <p className="instruction">On the new device, choose Join my other device and type this code:</p>
+            <p className="instruction">{pairingStatusText(status, t)}</p>
             <p className="pairing-code" aria-label="Pairing code">{status.code.replace(/^(\d{3})(\d{3})$/, "$1 $2")}</p>
             <p className="instruction" role="status">Waiting for the new device…</p>
             {status.addresses.length > 0 && (
@@ -829,7 +853,7 @@ export function AddDevice({ host }: { host: SyncSetupHost }) {
       case "added":
         return (
           <>
-            <p role="status">{status.name} was added. It now syncs with your devices.</p>
+            <p role="status" data-state="added">{pairingStatusText(status, t)}</p>
             <button type="button" className="secondary" onClick={close}>Done</button>
           </>
         );
