@@ -3886,7 +3886,7 @@ async function mermaidEditor(kind, url) {
     // Unsupported kind: the source editor opens with the original bytes shown.
     await figures.nth(1).locator(".diagram-options summary").click();
     await figures.nth(1).getByRole("button", { name: "Visual editor" }).click();
-    const draft = figures.nth(1).getByRole("textbox", { name: "Block Markdown" });
+    const draft = page.getByRole("textbox", { name: "Block Markdown" });
     await draft.waitFor();
     assert.match(await draft.inputValue(), /sequenceDiagram/);
     assert.match(await status(page).textContent(), /flowcharts/);
