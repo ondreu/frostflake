@@ -282,8 +282,14 @@ pub fn plan_daily_note(
             .collect();
         notes.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(a.1)));
         let key = |line: &str| -> String {
-            line.trim()
-                .split_whitespace()
+            // The task's identity is its text without the checkbox state:
+            // a settled `[x]`/`[-]` copy blocks the older open one.
+            let text = line.trim();
+            let text = text
+                .strip_prefix("- [")
+                .and_then(|rest| rest.split_once(']').map(|(_, tail)| tail))
+                .unwrap_or(text);
+            text.split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")
                 .to_ascii_lowercase()
@@ -584,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn carry_over_uses_the_most_recent_earlier_note_only() {
+    fn carry_over_walks_earlier_notes_newest_first_and_skips_same_day_and_later() {
         let settings = carry_over_settings();
         let earlier = [
             (
@@ -609,7 +615,7 @@ mod tests {
             ),
         ];
         let plan = plan_daily_note(&settings, "2026-12-09", "08:00", None, &earlier).unwrap();
-        assert_eq!(plan.source, "## Carried over\n\n- [ ] From the eighth\n");
+        assert_eq!(plan.source, "## Carried over\n\n- [ ] From the eighth\n- [ ] From the seventh\n");
     }
 
     #[test]
