@@ -79,6 +79,8 @@ export function BlockControls({ unit, up, down, canTransform, onStep, onSource, 
           }}>{editSource}</button>}
         </div>}
       </details>
+      {onSource && <button type="button" className="icobtn block-source-open"
+        aria-label={editSource} title={editSource} onClick={onSource}><Icon name="code" /></button>}
     </div>
   );
 }
