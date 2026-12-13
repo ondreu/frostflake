@@ -99,9 +99,11 @@ export function MermaidDiagram({ code, id, editor }: {
               const fence = result?.fences.find((item) => item.index === editor.index);
               if (fence?.kind === "flowchart") setOpen(true);
               else {
-                editor.openSource();
                 editor.status(t("mermaid.visualUnsupported",
                   "The visual editor supports flowcharts. The source of this diagram is open and unchanged."));
+                // Let the menu click finish: the source form closes on blur if
+                // it is mounted while the clicked button still holds focus.
+                requestAnimationFrame(() => editor.openSource());
               }
             })();
           }}><Icon name="drawing" /> {t("mermaid.visualEditor", "Visual editor")}</button>}

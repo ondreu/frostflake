@@ -3886,12 +3886,6 @@ async function mermaidEditor(kind, url) {
     // Unsupported kind: the source editor opens with the original bytes shown.
     await figures.nth(1).locator(".diagram-options summary").click();
     await figures.nth(1).getByRole("button", { name: "Visual editor" }).click();
-    console.log("MERMAID_UNSUPPORTED", JSON.stringify(await page.evaluate(() => ({
-      status: document.querySelector("p.status")?.textContent,
-      sources: document.querySelectorAll(".block-source").length,
-      figures: document.querySelectorAll(".preview figure.mermaid").length,
-      dialogs: document.querySelectorAll("dialog[open]").length,
-    }))));
     const draft = page.getByRole("textbox", { name: "Block Markdown" });
     await draft.waitFor();
     assert.match(await draft.inputValue(), /sequenceDiagram/);
