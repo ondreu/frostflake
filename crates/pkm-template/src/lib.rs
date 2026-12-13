@@ -240,6 +240,74 @@ pub fn render_keeping_unknown(
     Ok(output)
 }
 
+/// A rendered note template: its text (cursor markers removed) and the
+/// byte offset of the first `{{cursor}}` in that text, when one was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenderedTemplate {
+    pub text: String,
+    /// Byte offset in `text` of the first `{{cursor}}`; later markers are
+    /// removed without moving it.
+    pub cursor_byte: Option<usize>,
+}
+
+/// Renders a plain note template (new-from-template and insert-template):
+/// every built-in variable, `{{date:FORMAT}}`, and `{{cursor}}` (removed,
+/// its position kept — the first marker wins). Unknown variables stay as
+/// written, as Obsidian-core daily templates require; an unsupported date
+/// format is `invalid_template`.
+pub fn render_note_template(
+    pattern: &str,
+    vars: &Vars<'_>,
+) -> Result<RenderedTemplate, TemplateError> {
+    let mut output = String::with_capacity(pattern.len());
+    let mut cursor_byte = None;
+    let mut rest = pattern;
+    while let Some(start) = rest.find("{{") {
+        output.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            // An unclosed `{{` stays as text, as in daily templates.
+            output.push_str(&rest[start..]);
+            return Ok(RenderedTemplate {
+                text: output,
+                cursor_byte,
+            });
+        };
+        let inner = &after[..end];
+        let name = inner.trim();
+        if name == "cursor" {
+            if cursor_byte.is_none() {
+                cursor_byte = Some(output.len());
+            }
+        } else if let Some(format) = name.strip_prefix("date:") {
+            if format.is_empty() {
+                output.push_str("{{");
+                output.push_str(inner);
+                output.push_str("}}");
+            } else {
+                let value = format_date(&vars.date(), format)
+                    .map_err(|error| TemplateError::InvalidFormat(error.to_string()))?;
+                output.push_str(&value);
+            }
+        } else {
+            match vars.get(name) {
+                Some(value) => output.push_str(&value),
+                None => {
+                    output.push_str("{{");
+                    output.push_str(inner);
+                    output.push_str("}}");
+                }
+            }
+        }
+        rest = &after[end + 2..];
+    }
+    output.push_str(rest);
+    Ok(RenderedTemplate {
+        text: output,
+        cursor_byte,
+    })
+}
+
 /// `text` made safe as one path segment on Linux, Windows, Android, and in
 /// browser storage: no separators or characters Windows refuses, no control
 /// characters, no leading dot (hidden files), no trailing dots or spaces,
