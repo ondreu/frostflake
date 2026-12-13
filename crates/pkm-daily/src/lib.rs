@@ -410,27 +410,17 @@ pub fn plan_insert_template(
         Some((_, _, body_end, front_end)) => (true, body_end, front_end),
         None => (false, 0, 0),
     };
-    // The template's own block and body, sliced once. The blank line that
-    // conventionally follows the closing `---` is part of the template's
-    // own layout, not the inserted text: the body starts after it when
-    // present, so inserting never doubles a blank line at a fresh caret.
+    // The template's own block and body, sliced once. The body is inserted
+    // exactly as written after the closing `---` line (its leading blank
+    // line included): the template author controls the bytes, the planner
+    // never trims them away.
     let (template_block, template_body, template_front_end) =
         match frontmatter_range(&rendered.text) {
-            Ok(Some((_, t_body_start, t_body_end, t_end))) => {
-                let after = &rendered.text[t_end..];
-                let (skip, blank) = if let Some(rest) = after.strip_prefix("\r\n\r\n") {
-                    (4, rest)
-                } else if let Some(rest) = after.strip_prefix("\n\n") {
-                    (2, rest)
-                } else {
-                    (0, after)
-                };
-                (
-                    rendered.text[t_body_start..t_body_end].to_owned(),
-                    blank.to_owned(),
-                    t_end + skip,
-                )
-            }
+            Ok(Some((_, t_body_start, t_body_end, t_end))) => (
+                rendered.text[t_body_start..t_body_end].to_owned(),
+                rendered.text[t_end..].to_owned(),
+                t_end,
+            ),
             Ok(None) => (String::new(), rendered.text.clone(), 0),
             Err(DailyError::InvalidFrontmatter(message)) => {
                 return Err(DailyError::InvalidTemplate(message));
@@ -905,13 +895,15 @@ mod tests {
         let target = "---\ntags: [work]\n---\n\n# Ada\n\nTail.\n";
         let at = target.find("Tail.").unwrap();
         let plan = plan_insert_template(target, &rendered, at, 0).unwrap();
+        // The template body (blank line after its `---` included) lands at
+        // the caret exactly as written; the merged key joins the frontmatter.
         assert_eq!(
             applied(target, &plan),
-            "---\ntags: [work]\ncompany: Acme\n---\n\n# Ada\n\n# Ada\n\nBody.Tail.\n"
+            "---\ntags: [work]\ncompany: Acme\n---\n\n# Ada\n\n\n# Ada\n\nBody.Tail.\n"
         );
-        // `{{cursor}}` sat at the body start, so the caret lands there,
+        // `{{cursor}}` sat before `Body.`, so the caret lands there,
         // shifted by the one merged frontmatter line.
-        let expected = applied(target, &plan).find("Body.").unwrap() + 1;
+        let expected = applied(target, &plan).find("Body.").unwrap();
         assert_eq!(plan.cursor_byte, expected);
     }
 
@@ -929,7 +921,7 @@ mod tests {
         let plan = plan_insert_template(target, &rendered, target.len(), 0).unwrap();
         assert_eq!(
             applied(target, &plan),
-            "---\ntags: [person]\n---\n# Ada\nText.\n"
+            "---\ntags: [person]\n---\n# Ada\n\nText.\n"
         );
     }
 
@@ -971,8 +963,10 @@ mod tests {
     fn insert_clamps_a_range_inside_frontmatter_and_replaces_a_selection() {
         let rendered = render_note("X\n", "Ada", "", "09:05", "2026-12-09").unwrap();
         let target = "---\ntags: [a]\n---\n\nKeep me.\n";
+        // Byte 6 is inside the frontmatter: the insert clamps to just after
+        // the closing `---` line (its newline kept), before the blank line.
         let plan = plan_insert_template(target, &rendered, 6, 0).unwrap();
-        assert_eq!(applied(target, &plan), "---\ntags: [a]\n---\n\nX\nKeep me.\n");
+        assert_eq!(applied(target, &plan), "---\ntags: [a]\n---\nX\n\nKeep me.\n");
         let target = "Before OLD after\n";
         let plan = plan_insert_template(target, &rendered, 7, 3).unwrap();
         assert_eq!(applied(target, &plan), "Before X\n after\n");
@@ -991,11 +985,12 @@ mod tests {
         let target = "\u{feff}---\r\ntags: [work]\r\n---\r\n\r\nTail.\r\n";
         let at = target.find("Tail.").unwrap();
         let plan = plan_insert_template(target, &rendered, at, 0).unwrap();
-        // The template body keeps its own (LF) bytes; the merged line uses
-        // the target's CRLF; every other byte is the target's own.
+        // The template body (leading blank line included) keeps its own LF
+        // bytes; the merged line uses the target's CRLF; every other byte is
+        // the target's own.
         assert_eq!(
             applied(target, &plan),
-            "\u{feff}---\r\ntags: [work]\r\ncompany: Acme\r\n---\r\n\r\nBody.\nTail.\r\n"
+            "\u{feff}---\r\ntags: [work]\r\ncompany: Acme\r\n---\r\n\r\n\nBody.\nTail.\r\n"
         );
     }
 }
