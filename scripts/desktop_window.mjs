@@ -1620,7 +1620,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // from a template (full variables + cursor receipt), and insert_template
   // merging frontmatter in one write — all byte-exact against the vault.
   {
-    const vaultForTemplates = workspace;
+    const vaultForTemplates = sheetsVault;
     await mkdir(join(vaultForTemplates, "Templates"), { recursive: true });
     await writeFile(join(vaultForTemplates, "Templates", "Full.md"),
       "---\ncompany: Acme\n---\n\n# {{title}} [{{type}}] {{year}}\n\n{{cursor}}Body {{date}}.\n");

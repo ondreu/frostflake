@@ -3121,8 +3121,9 @@ async function createImport(kind, url) {
       }
     }
     const phoneContext = await browser.newContext({ viewport: { width: 412, height: 915 } });
-    const phone = await openPage(phoneContext, url, kind);
-    await importFixture(phone);
+    const phone = await phoneContext.newPage();
+    await phone.goto(`${url}?store=${kind}`);
+    await phone.waitForFunction(() => window.pkmSpike);
     await phone.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
     await phone.screenshot({ path: join(shots, "new-note-phone.png"), animations: "disabled" });
     await phoneContext.close();
