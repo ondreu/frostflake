@@ -91,7 +91,9 @@ fn a_passphrase_kit_restores_from_a_private_file_and_not_from_argv() {
             !text.contains(&key_of(&kit)),
             "a wrong passphrase derived the key"
         );
-        assert!(!text.contains(wrong), "the passphrase reached the output");
+        if !wrong.is_empty() {
+            assert!(!text.contains(wrong), "the passphrase reached the output");
+        }
         assert!(
             !text.contains(&expected),
             "the fingerprint is not a secret, but needs no display"
