@@ -288,32 +288,6 @@ try {
   assert.deepEqual(known.filter((vault) => vault.name === "Obsidian vault").map((vault) => [vault.kind, vault.writable]),
     [["external", true]]);
 
-  // Restart: the decision survived, and the vault opens writable with no
-  // confirmation. Revoking makes it read-only again, byte for byte.
-  window = await launch(obsidian);
-  await window.until("return document.querySelector('.welcome h1') !== null");
-  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder…"]'));
-  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
-  assert.equal((await invoke("can_write")).ok, true, "the confirmation must survive a restart");
-  const revoked = await invoke("set_vault_writable", { writable: false });
-  assert.ok(revoked.ok, `set_vault_writable must revoke: ${JSON.stringify(revoked)}`);
-  assert.equal(revoked.ok.writable, false);
-  await window.run("window.location.reload()");
-  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Read-only'");
-  assert.equal((await invoke("can_write")).ok, false);
-  assert.equal((await invoke("can_batch")).ok, false);
-  const beforeRevoke = await files(obsidian);
-  const readAgain = (await invoke("read_note", { path: "Plan.md" })).ok;
-  const refusedAgain = await invoke("edit_note", {
-    path: "Plan.md", revision: readAgain.revision,
-    patches: [{ startByte: readAgain.source.length, endByte: readAgain.source.length, replacement: "?" }],
-  });
-  assert.equal(refusedAgain.error?.code, "read_only");
-  assert.deepEqual(await files(obsidian), beforeRevoke, "a revoked vault must not be written");
-  known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
-  assert.deepEqual(known.filter((vault) => vault.name === "Obsidian vault").map((vault) => [vault.kind, vault.writable]),
-    [["external", false]]);
-
   // 5b. Applying detected conventions writes only config, and new notes
   // follow the external vault's own daily format. Existing notes stay intact.
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
@@ -343,6 +317,32 @@ try {
   assert.ok(daily.ok, JSON.stringify(daily));
   const withDaily = await files(obsidian);
   assert.ok(withDaily["Diary/11.12.2026.md"], "a new daily note follows the vault's own format");
+
+  // Restart: the decision survived, and the vault opens writable with no
+  // confirmation. Revoking makes it read-only again, byte for byte.
+  window = await launch(obsidian);
+  await window.until("return document.querySelector('.welcome h1') !== null");
+  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder…"]'));
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
+  assert.equal((await invoke("can_write")).ok, true, "the confirmation must survive a restart");
+  const revoked = await invoke("set_vault_writable", { writable: false });
+  assert.ok(revoked.ok, `set_vault_writable must revoke: ${JSON.stringify(revoked)}`);
+  assert.equal(revoked.ok.writable, false);
+  await window.run("window.location.reload()");
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Read-only'");
+  assert.equal((await invoke("can_write")).ok, false);
+  assert.equal((await invoke("can_batch")).ok, false);
+  const beforeRevoke = await files(obsidian);
+  const readAgain = (await invoke("read_note", { path: "Plan.md" })).ok;
+  const refusedAgain = await invoke("edit_note", {
+    path: "Plan.md", revision: readAgain.revision,
+    patches: [{ startByte: readAgain.source.length, endByte: readAgain.source.length, replacement: "?" }],
+  });
+  assert.equal(refusedAgain.error?.code, "read_only");
+  assert.deepEqual(await files(obsidian), beforeRevoke, "a revoked vault must not be written");
+  known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
+  assert.deepEqual(known.filter((vault) => vault.name === "Obsidian vault").map((vault) => [vault.kind, vault.writable]),
+    [["external", false]]);
 
   // 6. Join enters real sync setup with an empty folder for incoming files.
   window = await launch(places);
