@@ -5,10 +5,9 @@
 //!
 //! This module lives outside the shipped browser module on purpose (see
 //! `docs/design/flows/tasks.md`): it is consumed natively by the vault
-//! and MCP crates, and by the web through the same `pkm-web` exports the
-//! other task planners use. Nothing here is linked into `pkm_web.wasm`
-//! beyond the small JSON front doors, and the size guard there is the
-//! budget for them.
+//! and MCP crates, and by the web only through the lazily loaded
+//! `pkm-tasks-web` module (`pkm_tasks.wasm`), so nothing here is linked
+//! into the size-capped `pkm_web.wasm`.
 
 use serde::{Deserialize, Serialize};
 

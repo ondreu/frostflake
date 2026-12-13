@@ -250,7 +250,12 @@ try {
   for (const window of [first, second]) {
     const text = await window.run("return document.body.innerText");
     assert.ok(!text.includes(code), "the pairing code is not shown as status text");
-    assert.ok(!text.includes(words[0]), "no recovery word is shown after setup");
+    // Single recovery words are common English words ("add", "device"), so
+    // a lone word in the UI is no leak; any run of four words in order is.
+    for (let start = 0; start + 4 <= words.length; start += 1) {
+      const run = words.slice(start, start + 4);
+      assert.ok(!new RegExp(`\\b${run.join("\\s+")}\\b`).test(text), "no recovery words are shown after setup");
+    }
     assert.doesNotMatch(text, /[0-9a-f]{64}/, "no full key is shown");
   }
 

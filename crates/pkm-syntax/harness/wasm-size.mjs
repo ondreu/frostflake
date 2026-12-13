@@ -25,13 +25,10 @@ import { brotliCompressSync, constants } from "node:zlib";
 // User decision, December 9, 2026: with daily notes and task fields the module
 // measured 542,445; the cap is that plus 5% (570,000, rounded down). The
 // per-keystroke latency budget stays the guard against a slower parser.
-// Raised to 600,000 on December 13, 2026 (iris/refine-tasks): the shared task
-// completion planner (plan_task_completion in pkm-retrieval metadata, fronted
-// by pkm_task_completion) and the natural-date/recurrence rules it pulls in
-// measured 570,072 Brotli bytes in CI (2,493,842 raw), 3,705 over the previous
-// main-branch measurement (566,367). The cap is that measurement plus 5%,
-// rounded up; the module still has zero imports.
-const WEB_BROTLI_CAP = 600_000;
+// The cap stays 570,000 (user decision, December 9, 2026). The task
+// completion planner and the natural-date/recurrence rules live in the
+// lazily loaded pkm-tasks-web module instead of raising this cap.
+const WEB_BROTLI_CAP = 570_000;
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/wasm/pkm_web.wasm";
 const bytes = readFileSync(path);
@@ -71,15 +68,25 @@ const MERMAID_BROTLI_CAP = 120_000;
 // raw / 99,128 Brotli bytes with zero imports. The cap is that plus ~5%,
 // mirroring the other modules.
 const SHEETS_BROTLI_CAP = 104_000;
+// The tasks module is lazily loaded like Mermaid and Sheets (fetched by
+// apps/web only when a task is completed or a natural date is parsed).
+// It carries the completion planner and the natural-date/recurrence
+// rules; the cap is the measured module plus ~5%, mirroring the others.
+const TASKS_BROTLI_CAP = 104_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
   "pkm_sheets_web.wasm": SHEETS_BROTLI_CAP,
+  "pkm_tasks_web.wasm": TASKS_BROTLI_CAP,
 };
+// The public/ copies carry short names (pkm_mermaid.wasm, pkm_tasks.wasm);
+// enforce the same caps on them so web_checks.sh is not a silent pass.
+const PUBLIC_ALIASES = { "pkm_mermaid.wasm": "pkm_mermaid_web.wasm", "pkm_tasks.wasm": "pkm_tasks_web.wasm" };
 const name = basename(path);
-if (name in CAPS) {
-  if (brotli.length > CAPS[name]) {
-    console.error(`${name} is ${brotli.length} Brotli bytes; the cap is ${CAPS[name]}.`);
+const capName = PUBLIC_ALIASES[name] ?? name;
+if (capName in CAPS) {
+  if (brotli.length > CAPS[capName]) {
+    console.error(`${name} is ${brotli.length} Brotli bytes; the cap is ${CAPS[capName]}.`);
     process.exitCode = 1;
   }
   if (imports !== 0) {
