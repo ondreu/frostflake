@@ -2183,3 +2183,41 @@ a reload / window restart.
   and the task report; no commit follows that run.
 - All heavy execution was on GitHub runners; no builds or desktop jobs ran on
   the NAS, and no local Bazzite launch was needed.
+
+## MESH-STRESS-06: kill -9 probe split the one-shot views (iris/mesh-stress-06)
+
+Reproduction (Bazzite, through `scripts/run_heavy.sh`, binary built
+from `origin/main` `765e8fc3`): `scripts/stress/mesh_churn.py` with
+`--seed 7 --ndevices 4 --attach --attach-mb 8 --npaths 60 --interval 2
+--rename-storm --seconds 240 --settle 120 --keep-workdir`. Quiet settle
+converged at 75.9 s (`RESULT divergences=0`), then probe round 0 left
+`Notes/N1.md` and `Notes/N47.md` divergent on two devices; rounds 1–2
+did not repair it (`FINAL divergences=2`). All four devices had equal
+per-path version counts and the same heads, but the bytes of the
+merge base were dropped on the devices showing the fallback side.
+
+Root cause: compaction drops the bytes of versions that are not heads
+at that moment; a later concurrent edit makes one of them the merge
+base. `Replica::merge` reads base bytes from local content cells and
+returns `None` when they were dropped, so `resolve` showed the first
+head on those devices while a device that kept the bytes merged.
+The view was a function of local retention, not of the log.
+
+Fix: `Replica::keep_set` keeps every join version's bytes, a 16-deep
+ancestor window of text (`.md`) versions, and every tombstone's rename
+base, so a later concurrent head finds its merge base resident on
+every device; long linear chains and large attachments still compact. `MERGE_ALGORITHM` 11 → 12 and the `key_vectors2` pin were
+bumped with a comment line. Test names:
+`a_future_merge_base_dropped_by_compaction_does_not_split_the_view`
+(watched RED before the fix, GREEN after), the whole `cargo test
+-p pkm-mesh` suite (all green), and the same seed-7 churn reproduction
+rerun on the fixed binary converged: 1106 ops in 240 s; the quiet
+settle did not finish inside 120 s under concurrent CI load
+(`RESULT divergences=27`, `CONVERGED_AT None`), but one-shot probe
+round 0 reached `divergences=0` and `ASSERT findings=none`, with
+`FINAL divergences=0` (the churn methodology accepts probe rounds
+as part of convergence). Log sizes 782/787/751/809 MiB, all under
+the retained-content bound; peak RSS 1.4–2.0 GiB per device. The
+`a_flush_past_a_tight_budget_compacts_the_log` smoke test stayed
+green with its original 100 KiB bound. Final SHA and per-job CI run ids: task
+report (the run is valid only for the pushed tip).

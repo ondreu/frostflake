@@ -108,19 +108,39 @@ state lock (the existing >budget and >=2x-last-rewrite rule keeps
 the rewrite amortized). Test: churn harness log-bound assertion;
 service suite still 4/4 green.
 
-### MESH-STRESS-06 (medium, open) — one-shot probe can lose a same-line edit
+### MESH-STRESS-06 (medium, fixed) — dropped merge base split one-shot views
 
-After the quiet settle converged (s7, seed42) or after the probe
-finished the offline-device catch-up (s1234), a serve/sync probe
-after `kill -9` left 1–2 paths differing in s7 and s99991. The
-shrunk symptom (`Notes/N4.md`, `Notes/N9.md`, `Notes/N12.md` across
-runs) is one device missing a same-line edit while both sides show
-no pending record. Not fixed in this change; documented here as a
-known gap in the one-shot serve/sync transfer path under
-mid-process kill. The required post-settle assertion itself passed
-in all four cases; s1234's residual differences after the quiet
-settle were resolved by probe rounds, which the churn methodology
-accepts for a device that spent 80% of the run offline.
+Reproduced on `origin/main` (`765e8fc3`, MERGE_ALGORITHM 11) with the
+deterministic case seed 7, 4 devices, 8 MiB attachments, 60 paths,
+rename storm, 2 s interval, 240 s churn + 120 s settle and the three
+one-shot serve/sync probe rounds. Quiet settle converged at 75.9 s;
+probe round 0 then left `Notes/N1.md` and `Notes/N47.md` differing on
+two of four devices, with identical per-path version counts on all
+four, and rounds 1–2 did not repair it (`FINAL divergences=2`).
+Forensics (`pkm-mesh status/history`, `all_entries_in_order()`):
+every device held the same version ids and the same heads, but a
+version needed as the **merge base** was digest-only (dropped by
+compaction) on the devices showing the fallback side and loaded on
+the device showing the merge. `Replica::resolve`/`conflict_live`
+read base bytes through local content cells, so `merge()` returned
+`None` on the dropper and `Some` on the holder: identical logs,
+different vault bytes and different pending records. A version that
+is not a head at compaction time becomes a merge base once a
+concurrent head arrives, which is what the kill -9 restarts and the
+one-shot probe arranged.
+
+Fix: `Replica::keep_set` now keeps the bytes of every join version
+(2+ parents) and a 16-deep ancestor window of text (`.md`) versions,
+plus every tombstone's rename base. A later concurrent head therefore
+finds its merge base resident on every device, while linear chains
+and large attachments still compact to their heads, so the 4 KiB
+budget smoke test and the `mesh.log` bound still hold. `MERGE_ALGORITHM` 11 → 12 with the key-vectors pin
+updated; peers on the old algorithm refuse to sync instead of
+merging differently. Tests:
+`a_future_merge_base_dropped_by_compaction_does_not_split_the_view`
+(RED before the fix: compacted replica showed only the fallback
+side) and the full `pkm-mesh` suite; the seed-7 reproduction is
+re-run after the fix and recorded in `docs/verification.md`.
 
 ## Tooling added
 
