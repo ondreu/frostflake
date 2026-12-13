@@ -103,6 +103,12 @@ impl KitDraft {
         self.kit.words()
     }
 
+    /// The kit itself, for a restore unwrapping the vault's epoch keys
+    /// from their recovery wraps at setup time. Never logged or stored.
+    pub fn kit(&self) -> &RecoveryKit {
+        &self.kit
+    }
+
     /// Three distinct random positions (0-based, sorted) the user re-types
     /// when they did not save the file. Fixed for this draft.
     pub fn challenge(&self) -> [usize; 3] {
