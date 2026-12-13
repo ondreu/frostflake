@@ -356,7 +356,7 @@ impl Vault {
         // file is never held whole just to be described; the size counts
         // the same bytes, so a file that grew meanwhile is described as
         // read here.
-        let mut digest = sha2::Sha256::new();
+        let mut digest = sha2::Digest::new();
         sha2::Digest::update(&mut digest, &head);
         let mut total = head.len() as u64;
         let mut rest = [0u8; 8192];
