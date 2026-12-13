@@ -462,6 +462,9 @@ export function browserHost(
       try {
         result = await store.edit({ path, expectedRevision: revision, patches });
       } catch (error) {
+        // An external folder that has not been approved for editing refuses
+        // with a clear code; do not bury it under a generic storage failure.
+        if ((error as { code?: string })?.code === "read_only") throw error;
         throw failed("storage_failed", `The browser could not save the note. The draft is kept. ${describe(error)}`);
       }
       if (result.ok) {
