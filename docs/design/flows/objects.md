@@ -20,6 +20,103 @@ template picker/editor later, the type form's template field is the place it
 plugs in; the adoption flow below only creates the template file through the
 same `templateFromFields` + `createNote` host path Settings already uses.
 
+## Target model (December 13)
+
+Supersedes "Target journey" below where they differ. A type is a name plus
+fields, and everything else is created and kept in step automatically. The
+person defines a type by name, icon, plural and fields only; the app owns
+the rest. This is implemented in the shared core (`pkm-objects`,
+`pkm-template`, `pkm-vault-fs`) so desktop, web, phone and MCP behave
+identically. No restyling: flows, wording, fields and behaviour only.
+
+**The journey (user's words, December 13).** Settings → Objects → New
+object: the user enters the name (singular, "Book"), the plural ("Books",
+which becomes the folder name), and the properties with their types. Each
+property is either a variable (filled in per object) or a preset with a
+fixed/default value (pre-filled every time, so nothing is typed by hand
+twice). The user also writes the body template: ready headings and other
+content. Saving creates the plural folder where the objects live, a `.base`
+file inside that folder showing them, and a template generated from the
+definition. The `.base` is pinned in the Objects explorer, so the user never
+has to look for it in the folder tree. Creating an object of that type (from
+the Objects explorer, the new-note flow, the command palette and MCP)
+always applies that template and saves the note into the plural folder — no
+asking where it goes, no picking the template. Editing the definition in
+Settings regenerates the template and updates the `.base` (columns for the
+properties); renaming updates the folder, `type:` and the `.base` filter,
+with a preview before it writes, through batch writes.
+
+**Where the definition lives.** `.frostflake/types.json` stays the source of
+truth, human-readable JSON in the vault, written atomically and
+revision-checked, and ignored by Obsidian (dot-folder), so no app-only state
+exists anywhere. The alternatives were weighed: the template's frontmatter
+cannot hold the whole definition (link targets, plural/folder, view) without
+inventing a schema inside user-editable YAML, and the file mixes generated
+lines with the user's hand edits, so it cannot be the authoritative copy;
+one note per type would appear in searches, bases and backlinks. The
+generated template and `.base` remain plain vault files derived from that
+one definition. No view config lives in app state, settings or a sidecar:
+every view of objects (list, table, cards, the type's overview) is a real
+Obsidian Bases `.base` file in the vault, next to its folder, filter on
+`type:`. The app reads and renders that file; edits made in the app
+(columns, sort, filters) write back to the `.base` file through the shared
+core planners, byte-preserving outside the edited keys.
+
+**Derivations.** The folder is the plural, shown in the form as an editable
+default and never a required question; in an existing or external vault the
+detected folder for that type wins. The template lives in the vault's
+detected templates folder (Obsidian core Templates, then Templater) or
+`Templates/<Type>.md` otherwise; there is no template path field in the type
+form — "Customize template" opens that generated file. The list view is
+created with the type, not with the first object, so browsing a type never
+dead-ends. A `.base` file edited by hand or in Obsidian keeps working: a
+hand-edited base is never overwritten wholesale. The seeded vault's types
+follow the same rule (their bases sit next to their folders).
+
+**Template kept in step.** The generated template's frontmatter declares
+`type:` plus one line per property: a preset carries its fixed value, a
+variable its kind's empty value (the create dialog prompts for it). The body
+is the user's body template. When the definition changes: added properties
+appear, renamed properties follow (the key changes, the line's value bytes
+stay), removed properties leave existing object notes untouched. If the
+template still is exactly what was generated, regeneration is exact (a
+removed property's line goes). Once the user edits the template by hand,
+regeneration only adds the new properties' lines and renames followed keys;
+every other byte of their text — body, comments, extra keys, hand-written
+values — is preserved. The same in-step rule keeps the `.base` columns in
+step with the properties: added properties gain a column, removed ones lose
+theirs (a column the user edited by hand is left alone), and a hand-edited
+base keeps its other bytes. Existing object notes are never rewritten by a
+definition change.
+
+**Rename and remove.** Renaming a type shows a preview with the exact count
+of notes carrying `type: <old>`. Applying updates those notes' `type:` field
+as one revision-checked batch (byte patch; every other byte preserved; a
+note changed on disk meanwhile is skipped and reported, never forced), link
+targets in other types follow in the same `types.json` write, the template
+follows to its new conventional path when it had the derived one (the old
+file is left in place; the new one is the regenerated template), and the
+`.base` filter is updated to the new name — a generated base is regenerated,
+a hand-edited base gets only its filter patched, every other byte preserved;
+when the base path itself was derived it moves with the type. Removing a
+type says how many notes carry it and leaves those notes, the template and
+the base untouched.
+
+**Fields.** Field kinds use human labels: Text, Number, Date, Yes/No, List,
+Link to… (storage words stay in `types.json`).
+
+**Adoption.** Detected object candidates in an existing vault can be turned
+into a type in one step: a preview (name, folder, inferred fields, template
+and list it will create), confirmed by the user, fields inferred from the
+notes' frontmatter. Existing notes are not rewritten.
+
+**MCP.** The same type operations (create, update, rename with note update,
+remove) are available under MCP's write modes, with dry-run previews that
+write nothing.
+
+Questions for the user are at the end of this document, each with a
+recommendation.
+
 ## Current journey (beginner, desktop and phone)
 
 Discovery. A brand-new vault is seeded with seven types (Note, Person, Project,
@@ -336,3 +433,30 @@ in structure, so phone parity follows from the shared UI.
   under both Glacier themes is the shell task's matrix; this task captures
   its scenarios in the default theme at desktop and phone widths and relies
   on shared components for the rest (recorded in the report).
+
+## Questions for the user (December 13 target model)
+
+1. **Definition storage.** Recommendation implemented: `.frostflake/types.json`
+   stays the single human-readable definition in the vault (justified above;
+   the template frontmatter cannot hold link targets, plural and view
+   without a schema inside user-editable YAML). Reversible only as a format
+   change; say the word and it moves into the template frontmatter instead.
+2. **Renaming moves the folder?** Recommendation implemented: no — notes keep
+   their paths, only `type:` and the `.base` filter change, so existing
+   wikilinks never break. The plural field stays editable for deciding where
+   new objects go. Say if you want a rename to also move the folder (a
+   batch move with link updates).
+3. **Hand-edited template vs. in-step regeneration.** Recommendation
+   implemented: regeneration is additive on a hand-edited template (new
+   fields appear, renamed fields follow, nothing else is touched); a
+   template nobody edited regenerates exactly, including removing a deleted
+   field's line. Say if a removed field's line should also stay forever.
+4. **Presets vs. variables.** Recommendation implemented: a property with a
+   default is a preset (pre-filled, still editable per object); a property
+   without one is a variable (the create dialog prompts, empty stays
+   empty). That is today's `default` field, shown as "preset value" in the
+   form. Say if presets must be locked per object.
+5. **Removing a type.** Recommendation implemented: the notes, template and
+   `.base` stay in the vault untouched; the dialog says how many notes carry
+   the type. Say if removal should also delete those files (it never will
+   silently).
