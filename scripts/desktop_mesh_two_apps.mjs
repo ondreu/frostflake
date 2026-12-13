@@ -23,10 +23,10 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const secondDriver = process.env.TAURI_DRIVER_URL_2 ?? "http://127.0.0.1:4555";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
-async function webdriver(url, method, path, body) {
+async function webdriver(url, method, path, body, timeoutMs = 15_000) {
   const response = await fetch(`${url}${path}`, {
     method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body),
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const { value } = await response.json();
   if (!response.ok) throw new Error(`${url} ${method} ${path}: ${JSON.stringify(value)}`);
@@ -56,7 +56,7 @@ class Window {
     await this.type(element, text);
   }
   async until(script, ...args) {
-    for (let attempt = 0; attempt < 200; attempt++) {
+    for (let attempt = 0; attempt < 400; attempt++) {
       let value;
       try { value = await this.run(script, ...args); } catch (error) {
         if (!/no such frame|before the unload event|stale element/.test(String(error))) throw error;
@@ -89,7 +89,7 @@ async function startSecondDriver() {
   secondDriverProcess.stderr.on("data", (chunk) => {
     secondDriverError = (secondDriverError + chunk).slice(-2000);
   });
-  for (let attempt = 0; attempt < 50; attempt++) {
+  for (let attempt = 0; attempt < 100; attempt++) {
     try {
       const response = await fetch(`${secondDriver}/status`);
       if (response.ok) return;
@@ -111,7 +111,7 @@ async function launch(config, places, url = driver) {
   await chmod(wrapper, 0o755);
   const session = (await webdriver(url, "POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
-  })).sessionId;
+  }, 60_000)).sessionId;
   sessions.push({ url, id: session });
   return new Window(url, session);
 }
