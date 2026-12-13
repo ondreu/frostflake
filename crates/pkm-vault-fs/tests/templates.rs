@@ -20,7 +20,7 @@ fn fixture() -> Fixture {
 }
 
 fn open(fixture: &Fixture) -> Vault {
-    Vault::open_with_batch_state(fixture.root.path(), Some(fixture.state.path())).unwrap()
+    Vault::open_with_batch_state(fixture.root.path(), fixture.state.path()).unwrap()
 }
 
 fn write(fixture: &Fixture, path: &str, text: &str) {

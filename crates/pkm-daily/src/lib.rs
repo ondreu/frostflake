@@ -274,6 +274,12 @@ pub fn render_note(
     let Some((year, month, day)) = parse_date(date) else {
         return Err(DailyError::InvalidDate(date.to_owned()));
     };
+    // The caller's local time as HH:MM also fills the LocalTime, so
+    // `{{datetime}}` carries the real clock time (not midnight).
+    let (hour, minute) = time
+        .split_once(':')
+        .and_then(|(h, m)| Some((h.parse::<u8>().ok()?, m.parse::<u8>().ok()?)))
+        .unwrap_or((0, 0));
     let vars = Vars::new(
         title,
         kind,
@@ -281,8 +287,8 @@ pub fn render_note(
             year: u16::try_from(year).unwrap_or(0),
             month: month as u8,
             day: day as u8,
-            hour: 0,
-            minute: 0,
+            hour,
+            minute,
         },
     )
     .with_time(time);
