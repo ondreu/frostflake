@@ -9,7 +9,6 @@
 
 use std::{
     collections::BTreeMap,
-    ffi::OsStr,
     io::{self, Read, Write},
     path::Path,
 };
@@ -19,7 +18,7 @@ use cap_std::fs::OpenOptions;
 use pkm_core::{EditError, Note, Revision};
 use pkm_core::conventions::templates_from_configs;
 use pkm_objects::{
-    Definition, ObjectError, ObjectTemplate, ObjectType, PropertyKind, PropertyKindMismatch,
+    ObjectError, ObjectTemplate, ObjectType, PropertyKind, PropertyKindMismatch,
     TypeSet, derived_base, generated_template, plan_object, plan_type_base, plural_of,
     sync_template,
 };
@@ -30,7 +29,6 @@ use crate::{
     Vault, VaultError,
     audit::PlannedWrite,
     batch::{BatchItem, BatchOperation, BatchOutcome, BatchRequest, BatchResult},
-    staging::StagedFile,
 };
 
 /// The vault-wide property-type registry in Obsidian's own format.
@@ -807,7 +805,7 @@ impl Vault {
         let (directory, name) = ensure_parent_dir(self, path)?;
         let revision = Note::from_source(String::from_utf8_lossy(bytes).into_owned()).revision();
         let write = || -> Result<(), VaultError> {
-            crate::staging::StagedFile::commit_created(&directory, name, stage, bytes)?;
+            crate::staging::StagedFile::commit_created(&directory, &name, stage, bytes)?;
             crate::durable::sync_directory_after(&directory, "created_file_directory")?;
             Ok(())
         };
@@ -835,8 +833,8 @@ impl Vault {
         let write = || -> Result<(), VaultError> {
             let mut staged = crate::staging::StagedFile::new(&directory)?;
             staged.write_all(bytes)?;
-            crate::durable::sync_file(staged.as_file(), stage)?;
-            staged.replace(name)?;
+            crate::durable::sync_file(staged.as_file(), "replaced_file")?;
+            staged.replace(&name)?;
             crate::durable::sync_directory_after(&directory, "replaced_file_directory")?;
             Ok(())
         };

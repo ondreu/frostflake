@@ -1443,7 +1443,7 @@ fn eol_of(frontmatter: &str) -> &'static str {
     if frontmatter.contains("\r\n") { "\r\n" } else { "\n" }
 }
 
-fn definition_of(source: &str) -> Option<Definition> {
+pub fn definition_of(source: &str) -> Option<Definition> {
     let (_, _, inner) = split_frontmatter(source)?;
     let documents = yaml_rust2::YamlLoader::load_from_str(&inner).ok()?;
     let root = documents.first()?.as_hash()?;
