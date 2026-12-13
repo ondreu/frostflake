@@ -21,17 +21,19 @@ const { values } = parseArgs({ options: {
   "task-screenshots": { type: "boolean" },
   "comment-screenshots": { type: "boolean" },
   "rendering-screenshots": { type: "boolean" },
+  "sheets-screenshots": { type: "boolean" },
 } });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "apps/web/dist");
-const evidence = join(root, "test-results", values["rendering-screenshots"] ? "ui-d-rendering" : values["comment-screenshots"] ? "ui-i-comments"
+const evidence = join(root, "test-results", values["sheets-screenshots"] ? "ui-j-sheets" : values["rendering-screenshots"] ? "ui-d-rendering" : values["comment-screenshots"] ? "ui-i-comments"
   : values["task-screenshots"] ? "ui-h-tasks" : values["graph-screenshots"] ? "ui-f-graph" : values["base-screenshots"] ? "ui-g-bases"
   : values["grid-screenshots"] ? "ui-e-grid" : values["editor-screenshots"] ? "ui-c-editor" : "ui-a-shell");
 const temp = await mkdtemp(join(tmpdir(), "snowbox-shell-"));
 const browser = await playwright[values.browser].launch();
 const screenshots = values.screenshots || values["editor-screenshots"] || values["grid-screenshots"] || values["base-screenshots"]
-  || values["graph-screenshots"] || values["task-screenshots"] || values["comment-screenshots"] || values["rendering-screenshots"];
+  || values["graph-screenshots"] || values["task-screenshots"] || values["comment-screenshots"] || values["rendering-screenshots"]
+  || values["sheets-screenshots"];
 const files = [];
 
 async function collect(folder, prefix = "") {
@@ -221,7 +223,7 @@ async function checkDesktop() {
 
 async function captureMatrix() {
   await mkdir(evidence, { recursive: true });
-  for (const [width, height] of [[1440, 900], [1280, 720], [412, 915], [360, 800]]) {
+  for (const [width, height] of values["sheets-screenshots"] ? [[1440, 900], [412, 915]] : [[1440, 900], [1280, 720], [412, 915], [360, 800]]) {
     for (const theme of ["light", "dark"]) {
       for (const density of ["comfortable", "compact"]) {
         const mobile = width < 500;
@@ -311,6 +313,36 @@ async function captureMatrix() {
           await context.close();
           continue;
         }
+        if (values["sheets-screenshots"]) {
+          // The production grid shows a formula's computed value; the draft
+          // Grid view is the design reference for the same surface.
+          await app.locator('nav[aria-label="Files"] button[title="Budget.csv"]').click();
+          await app.locator(".sheet-grid").waitFor();
+          const cell = app.locator('.sheet-formula-cell[title="=A2*B2"]');
+          await cell.waitFor();
+          assert.equal(await cell.textContent(), "6");
+          const formula = `${width}x${height}-${theme}-${density}-formula`;
+          await noOverflow(app, formula);
+          await app.screenshot({ path: join(evidence, `${formula}-app.png`), animations: "disabled" });
+          const v9 = await context.newPage();
+          await v9.goto(`${url}v9.html?page=${mobile ? "mobile" : "desktop"}&surface=app&view=Grid&theme=${theme}&density=${density}`);
+          await v9.evaluate(({ theme, density }) => Object.assign(document.documentElement.dataset, { theme, density }), { theme, density });
+          await v9.screenshot({ path: join(evidence, `${formula}-v9.png`), animations: "disabled" });
+
+          // The Bases definition editor is opened from a real `.base` file.
+          await app.locator('nav[aria-label="Files"] button[title="Definitions.base"]').click();
+          await app.locator(".base-view").waitFor();
+          await app.getByRole("button", { name: "Edit view definition" }).click();
+          await app.locator(".base-definition").waitFor();
+          const definitionName = `${width}x${height}-${theme}-${density}-definition`;
+          await noOverflow(app, definitionName);
+          await app.screenshot({ path: join(evidence, `${definitionName}-app.png`), animations: "disabled" });
+          await v9.goto(`${url}v9.html?page=${mobile ? "mobile" : "desktop"}&surface=app&view=Bases&theme=${theme}&density=${density}`);
+          await v9.evaluate(({ theme, density }) => Object.assign(document.documentElement.dataset, { theme, density }), { theme, density });
+          await v9.screenshot({ path: join(evidence, `${definitionName}-v9.png`), animations: "disabled" });
+          await context.close();
+          continue;
+        }
         if (!mobile) {
           await file(app, "Start here").click();
           await app.getByRole("tab", { name: "Start here", selected: true }).waitFor();
@@ -349,6 +381,12 @@ async function captureMatrix() {
 
 try {
   await cp(join(root, "scripts/fixtures/snowbox/vault"), temp, { recursive: true });
+  if (values["sheets-screenshots"]) {
+    const budget = "Qty,Price,Total\r\n2,3,=A2*B2\r\n";
+    const definition = `filters:\n  and:\n    - 'type == "Project"'\nviews:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n`;
+    files.push(["Budget.csv", Array.from(Buffer.from(budget, "utf8"))]);
+    files.push(["Definitions.base", Array.from(Buffer.from(definition, "utf8"))]);
+  }
   await collect(temp);
   await checkDesktop();
   if (screenshots) await captureMatrix();
