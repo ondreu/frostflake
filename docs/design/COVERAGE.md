@@ -69,6 +69,12 @@ The shared Welcome screen uses the official Quiet Crystal mark, equal choices an
 
 `web_welcome.mjs` covers the registry, seed files, isolation, duplicate refusal, template bytes, starter opt-out, and entry to server pairing. The native welcome and setup harnesses exercise persisted permissions and the empty destination for pairing, pending the native gate. The 64 Welcome and Create captures in `test-results/ui-b-welcome` compare both apps at all four requested sizes, themes and densities. Full pairing and native captures remain unverified locally.
 
+## Tasks connection evidence (December 13, 2026)
+
+The Tasks view's quick form now takes a title, an optional due date, an optional priority, and an optional target note. It composes Obsidian Tasks fields (`📅 YYYY-MM-DD` and the priority emoji) and appends the line through the core's create path; leaving the note empty uses today's daily note. A `tasks` fence in a note renders its core-evaluated results in the rich editor and preview. Ticking a result asks the core to parse the source note again, plans one checkbox byte at the revision the query read, and writes only that patch; the fence stays editable. The two `…Planned` placeholders no longer render: the Add task control is absent where the host cannot write tasks, and a query block reports unavailability instead.
+
+`packages/ui/tests/tasks-model.test.ts` covers the composed line; `packages/ui/tests/task-toggle.test.ts` covers the revision-checked one-byte plan and its stale/missing cases. `WEB_SPIKE_ONLY=tasksquery` and `tasks-workspace` in `scripts/web_spike.mjs` check a query that lists matches, a tick that changes exactly one byte of the source note, and byte-exact appends to the daily note and a chosen note on both OPFS and IndexedDB. `scripts/desktop_window.mjs` checks the rendered block and tick in the native rich editor. Rendering evidence: 32 paired captures in `test-results/ui-h-tasks/` at 1440×900, 1280×720, 412×915 and 360×800, in Glacier Light/Dark and Comfortable/Compact.
+
 ## Preparation evidence (December 11)
 
 See [QA](QA.md): 12 standalone rendering checks passed; Snowbox manifest, wikilink targets, JSON and canvas references were checked against the remote branch. This does not verify production capabilities, newly added isolated interaction states or native UI.

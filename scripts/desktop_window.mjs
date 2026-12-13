@@ -43,6 +43,10 @@ const fixture = Object.fromEntries(Object.entries(
   JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
   .filter(([path]) => !INBOX_CAPTURES.has(path)));
 const DAILY = "Daily/2026-12-05.md";
+const DESKTOP_QUERY = "Queries/Desktop query.md";
+const DESKTOP_TASKS = "Queries/Desktop tasks.md";
+const DESKTOP_QUERY_SOURCE = "```tasks\nnot done\npath includes Desktop tasks\n```\n";
+const DESKTOP_TASKS_SOURCE = "- [ ] Desktop query task #task\n- [ ] Other desktop task #task\n";
 const ARCHIVED = "Archive/Old survey.md";
 const SOURCES = "Research/Café sources.md";
 const RENAMED = "Research/Survey sources.md";
@@ -980,7 +984,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   session = undefined;
   const dailyVault = join(workspace, "daily-vault");
   const dailyState = join(workspace, "daily-recovery");
-  for (const [path, text] of Object.entries(fixture)) {
+  for (const [path, text] of Object.entries({
+    ...fixture, [DESKTOP_QUERY]: DESKTOP_QUERY_SOURCE, [DESKTOP_TASKS]: DESKTOP_TASKS_SOURCE,
+  })) {
     await mkdir(dirname(join(dailyVault, path)), { recursive: true });
     await writeFile(join(dailyVault, path), encode(text));
   }
@@ -1047,6 +1053,38 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       "the typed pending text reaches the file exactly once");
     assert.equal(await calendar.run("return document.querySelector('[role=alert]')?.textContent?.includes('Your text was not saved') ?? false"), false,
       "saved text is never reported as lost");
+  }
+
+  // A rendered tasks block lists matches in the native rich editor and
+  // ticking one edits only that checkbox byte in the source note through the
+  // shared write path; the query source is untouched and remains editable.
+  {
+    await calendar.goTo(DESKTOP_QUERY);
+    await calendar.until(`return document.querySelector('.note-header[data-path="${DESKTOP_QUERY}"]') !== null`);
+    await calendar.until("return document.querySelector('p.status')?.textContent === 'Note loaded.'");
+    await previewView(calendar);
+    await calendar.until("return document.querySelector('.task-query') !== null");
+    let rows = 0;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      rows = await calendar.run("return document.querySelectorAll('.task-query .task-query-row').length");
+      if (rows) break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.ok(rows, `rendered query: ${await calendar.run("return document.querySelector('.task-query')?.textContent")}`);
+    assert.deepEqual(
+      await calendar.run("return [...document.querySelectorAll('.task-query .ttl')].map((node) => node.textContent)"),
+      ["Desktop query task", "Other desktop task"]);
+    assert.equal(await calendar.run("return document.querySelector('.task-query [role=checkbox]')?.getAttribute('aria-label')"),
+      "Desktop query task: Open");
+    await calendar.click(await calendar.css(".task-query [role=checkbox]"));
+    const expected = DESKTOP_TASKS_SOURCE.replace("- [ ] Desktop query task", "- [x] Desktop query task");
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (await readFile(join(dailyVault, DESKTOP_TASKS), "utf8") === expected) break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.equal(await readFile(join(dailyVault, DESKTOP_TASKS), "utf8"), expected,
+      "ticking a query result changes one checkbox byte only");
+    assert.equal(await readFile(join(dailyVault, DESKTOP_QUERY), "utf8"), DESKTOP_QUERY_SOURCE);
   }
 
   // Objects: a vault with a template note and no types.json. Settings -> Objects

@@ -2985,10 +2985,18 @@ async function tasksQuery(kind, url) {
     await queries.nth(1).getByText("No tasks match this query.").waitFor();
     assert.match(await queries.nth(2).getByRole("alert").textContent(), /frobnicate everything/);
     await live.getByRole("button", { name: "Refresh task query" }).click();
-    await live.getByRole("button", { name: "Soon", exact: true }).click();
-    await page.getByRole("tab", { name: "Query", selected: true }).waitFor();
+
+    // Ticking a rendered result edits only that checkbox byte of the source
+    // note, at the revision the query read; the query block itself is intact.
+    await live.getByRole("checkbox", { name: "Soon: Open", exact: true }).click();
+    await waitForBytes(page, "Query.md", encode(source.replace("- [ ] Soon", "- [x] Soon")));
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
-    assert.deepEqual((await exportStore(page))["Query.md"], encode(source));
+    assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump #ops"]);
+    await openNote(page, queryPath, "source");
+    assert.match(await markdown(page).inputValue(), /```tasks\nnot done/);
+
+    assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
+    assert.deepEqual((await exportStore(page))["Query.md"], encode(source.replace("- [ ] Soon", "- [x] Soon")));
     report.tasksQuery = report.tasksQuery ?? [];
     report.tasksQuery.push({ requested: kind, store: page.store.kind });
     await context.close();
@@ -4156,13 +4164,33 @@ async function tasksWorkspace(kind, url) {
     await tasks.getByRole("button", { name: "Add task", exact: true }).click();
     const add = tasks.getByRole("form", { name: "Add task", exact: true });
     await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Wire the review");
+    await add.getByLabel("Due date", { exact: true }).fill("2026-12-24");
+    await add.getByLabel("Priority", { exact: true }).selectOption("high");
+    // Seed today's daily note so the byte comparison has a known prefix.
+    const today = await page.evaluate(() => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    });
+    await page.evaluate((date) => window.pkmSpike.host.dailyNote(date), today);
+    const dailyPath = `Daily/${today}.md`;
+    const dailyBefore = (await exportStore(page))[dailyPath];
     await add.getByRole("button", { name: "Add task", exact: true }).click();
     await tasks.getByText("Wire the review", { exact: true }).waitFor();
     const stored = await exportStore(page);
-    const daily = Object.keys(stored).find((file) => /^Daily\/\d{4}-\d{2}-\d{2}\.md$/.test(file));
-    assert.ok(daily, "the task was saved to today's daily note");
-    assert.equal(stored[daily].toString().match(/- \[ \] Wire the review #todo/g)?.length, 1);
+    const line = "- [ ] Wire the review 📅 2026-12-24 ⏫ #todo\n";
+    assert.deepEqual(stored[dailyPath], Buffer.concat([
+      dailyBefore,
+      encode(dailyBefore.length && !dailyBefore.toString("utf8").endsWith("\n") ? "\n" : ""),
+      encode(line),
+    ]), "the new task is appended byte-exactly to today's daily note");
     assert.deepEqual(stored[path], encode(expected));
+    await tasks.getByRole("button", { name: "Add task", exact: true }).click();
+    await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Chosen note task");
+    await add.getByLabel("Note", { exact: true }).fill(path);
+    const beforeChosen = (await exportStore(page))[path];
+    const chosenEol = beforeChosen.toString("utf8").includes("\r\n") ? "\r\n" : "\n";
+    await add.getByRole("button", { name: "Add task", exact: true }).click();
+    await waitForBytes(page, path, Buffer.concat([beforeChosen, encode(`- [ ] Chosen note task #todo${chosenEol}`)]));
     await taskFilter("", true);
     await tasks.getByText("Ordinary checkbox", { exact: true }).waitFor();
     assert.equal(await tasks.getByRole("button", { name: "Board", exact: true }).getAttribute("aria-pressed"), "true");
