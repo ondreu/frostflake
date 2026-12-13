@@ -202,7 +202,7 @@ async function checkDesktop() {
     const css = getComputedStyle(document.documentElement);
     return [css.getPropertyValue("--type-ui").trim(), css.getPropertyValue("--body-size").trim(), css.getPropertyValue("--motion-normal").trim()];
   });
-  assert.deepEqual(type, ["17px", "16px", "0ms"]);
+  assert.deepEqual(type, ["17px", "15px", "0ms"]);
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "detached" });
   assert.equal(await settingsButton.evaluate((button) => button === document.activeElement), true, "closing settings restores focus");
