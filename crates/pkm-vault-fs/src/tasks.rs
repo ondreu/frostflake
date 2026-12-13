@@ -432,14 +432,23 @@ impl Vault {
     /// no target is given. A missing daily note is created through the daily
     /// notes path; the append is one revision-checked patch through the
     /// shared write path, so every other byte of the note stays.
+    ///
+    /// `daily_settings` names where today's note lives when no `target` is
+    /// given. The app UI always passes the settings the Daily view uses
+    /// (the device's, or the vault convention only after the user chose
+    /// "Use them"), so a UI task lands in the same file the Daily view
+    /// shows. MCP passes the vault's detected convention when its caller
+    /// omits settings — the documented behaviour for following an external
+    /// vault's own structure, and the only remaining silent fallback.
     pub fn add_task(
         &self,
         text: &str,
         target: Option<&str>,
         now: Option<&str>,
         writable: bool,
+        daily_settings: Option<&pkm_daily::DailySettings>,
     ) -> Result<AddTaskReceipt, VaultError> {
-        self.add_task_fields(text, target, now, writable, None)
+        self.add_task_fields(text, target, now, writable, None, daily_settings)
     }
 
     /// Like [`Vault::add_task`], with structured fields composed into the
@@ -459,6 +468,7 @@ impl Vault {
         now: Option<&str>,
         writable: bool,
         fields: Option<&AddTaskFields<'_>>,
+        daily_settings: Option<&pkm_daily::DailySettings>,
     ) -> Result<AddTaskReceipt, VaultError> {
         if !writable {
             return Err(VaultError::ReadOnly);
@@ -472,10 +482,10 @@ impl Vault {
         let now = crate::typed::resolve_now(now, None)?;
         let clock = crate::typed::local_time(&now)?;
         let today = format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day);
-        // Today's daily note under this vault's own daily settings (the
-        // detected convention, else the defaults) — never a foreign
-        // `Daily/` folder on a vault that keeps its days elsewhere.
-        let settings = self.daily_settings();
+        // Today's daily note under the caller's settings (the app UI's
+        // effective settings, or MCP's vault convention); the defaults
+        // when none are given — never a silent detected convention here.
+        let settings = daily_settings.cloned().unwrap_or_default();
         let daily_path = pkm_daily::daily_path(&today, &settings).map_err(VaultError::Daily)?;
         let path = target
             .map(str::to_owned)

@@ -2707,6 +2707,11 @@ impl Server {
             || repeat.is_some()
             || !tags.is_empty();
         let result = tokio::task::spawn_blocking(move || {
+            // MCP only: omitted settings follow the vault's detected
+            // convention (the documented behaviour for an agent in an
+            // external vault's own structure). The app UI always passes
+            // its effective settings instead.
+            let daily = vault.daily_settings();
             if has_fields {
                 let tag_refs: Vec<&str> = tags.iter().map(String::as_str).collect();
                 let fields = pkm_vault_fs::AddTaskFields {
@@ -2723,9 +2728,16 @@ impl Server {
                     now.as_deref(),
                     writable,
                     Some(&fields),
+                    Some(&daily),
                 )
             } else {
-                vault.add_task(&text, target.as_deref(), now.as_deref(), writable)
+                vault.add_task(
+                    &text,
+                    target.as_deref(),
+                    now.as_deref(),
+                    writable,
+                    Some(&daily),
+                )
             }
         })
         .await
@@ -6454,6 +6466,40 @@ mod tests {
             .unwrap();
         assert_eq!(page["tasks"].as_array().unwrap().len(), 1, "{page}");
         assert_eq!(page["tasks"][0]["text"], json!("Call Ada"));
+    }
+
+    #[tokio::test]
+    async fn add_task_without_settings_follows_the_vault_daily_convention() {
+        // MCP only: omitted settings follow the vault's detected convention
+        // (Diary/DD.MM.YYYY here), the documented behaviour for an agent
+        // working in an external vault's own structure.
+        let root = tempfile::tempdir().unwrap();
+        let batch = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+        fs_write(
+            &root.path().join(".obsidian/daily-notes.json"),
+            "{\"folder\":\"Diary\",\"format\":\"DD.MM.YYYY\",\"template\":\"\"}\n",
+        );
+        let server = Server::new(
+            Vault::open_with_batch_state(root.path(), batch.path()).unwrap(),
+            true,
+            None,
+            None,
+        );
+        let result = server
+            .add_task(Parameters(
+                serde_json::from_value(json!({
+                    "text": "Call Ada", "now": "2026-12-10T09:05:00+01:00"
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(result["path"], json!("Diary/10.12.2026.md"), "{result}");
+        assert!(root.path().join("Diary/10.12.2026.md").exists());
+        assert!(!root.path().join("Daily").exists());
     }
 
     #[tokio::test]

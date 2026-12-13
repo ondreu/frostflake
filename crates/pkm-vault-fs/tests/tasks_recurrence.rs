@@ -91,7 +91,7 @@ fn add_task_fields_composes_natural_dates_and_priority() {
         tags: &["work"],
     };
     let receipt = vault
-        .add_task_fields("Call Ada", None, Some(NOW), true, Some(&fields))
+        .add_task_fields("Call Ada", None, Some(NOW), true, Some(&fields), None)
         .unwrap();
     let after = fs::read_to_string(root.path().join(&receipt.path)).unwrap();
     assert_eq!(
@@ -112,6 +112,7 @@ fn add_task_fields_composes_natural_dates_and_priority() {
             Some(NOW),
             true,
             Some(&fields),
+            None,
         )
         .unwrap();
     let after = fs::read_to_string(root.path().join("Daily/2026-12-11.md")).unwrap();
@@ -129,6 +130,7 @@ fn add_task_fields_composes_natural_dates_and_priority() {
                 due: Some("whenever"),
                 ..AddTaskFields::default()
             }),
+            None,
         )
         .unwrap_err();
     assert!(error.to_string().contains("whenever"), "{error}");

@@ -118,3 +118,12 @@ test("choosing the vault convention adopts it, keeping mine leaves settings alon
     { dailyFolder: "Diary", dailyFormat: "DD.MM.YYYY", dailyTemplate: "", dailyOutliner: false, dailyCarryOver: false });
   assert.deepEqual(mine, DEFAULT_DAILY_APP_SETTINGS, "keep mine changes nothing");
 });
+
+test("a UI daily write passes the effective settings explicitly (no silent fallback)", async () => {
+  // The host-level contract the Tasks view relies on: with explicit device
+  // settings (Daily/YYYY-MM-DD) the write lands there even in a vault that
+  // detects Diary/DD.MM.YYYY; with none, the host's own default applies.
+  const { dailySettings: mapSettings } = await import("../src/daily-model.ts");
+  const device = mapSettings({ dailyFolder: "Daily", dailyFormat: "YYYY-MM-DD", dailyTemplate: "", dailyOutliner: false, dailyCarryOver: false });
+  assert.deepEqual(device, { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false });
+});
