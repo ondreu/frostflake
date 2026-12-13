@@ -181,9 +181,8 @@ async function createVault(window, name) {
 }
 
 async function openRecent(window, name) {
-  await window.until("return document.querySelector('.welcome-vaults') !== null");
-  await window.run(`[...document.querySelectorAll('.welcome-vault')]
-    .find((button) => button.textContent.includes(arguments[0]))?.click();`, name);
+  // The app opens the most recent vault by itself; the welcome list is only
+  // for switching or when there is no vault yet.
   await window.until("return document.querySelector('header .subtitle')?.textContent === arguments[0]", name);
 }
 
