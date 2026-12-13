@@ -3438,7 +3438,8 @@ impl Server {
                 // convention (see Vault::detected_daily_settings).
                 &input.settings.map_or_else(
                     || {
-                        vault.detected_daily_settings()
+                        vault
+                            .detected_daily_settings()
                             .unwrap_or_else(|| vault.daily_settings())
                     },
                     |s| s.settings(),
@@ -3468,7 +3469,8 @@ impl Server {
                     // detected convention (see Vault::detected_daily_settings).
                     &input.settings.map_or_else(
                         || {
-                            vault.detected_daily_settings()
+                            vault
+                                .detected_daily_settings()
                                 .unwrap_or_else(|| vault.daily_settings())
                         },
                         |s| s.settings(),

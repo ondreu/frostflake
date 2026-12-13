@@ -318,11 +318,13 @@ impl Vault {
     /// the convention only after the user chose "Use them".
     #[doc(hidden)]
     pub fn detected_daily_settings(&self) -> Option<DailySettings> {
-        self.detect_conventions().daily.map(|detected| DailySettings {
-            folder: detected.folder,
-            format: detected.date_format,
-            template: detected.template,
-            carry_over: false,
-        })
+        self.detect_conventions()
+            .daily
+            .map(|detected| DailySettings {
+                folder: detected.folder,
+                format: detected.date_format,
+                template: detected.template,
+                carry_over: false,
+            })
     }
 }
