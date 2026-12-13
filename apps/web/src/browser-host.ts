@@ -1,8 +1,9 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { importEmbed, uniqueImportName } from "../../../packages/ui/src/import-names.ts";
+import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions.ts";
 
@@ -1268,11 +1269,10 @@ export function browserHost(
           .sort((a, b) => (a.date === b.date
             ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
             : (a.date < b.date ? 1 : -1)));
-        const latest = before[0];
-        if (latest) {
+        for (const entry of before) {
           const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
-            .decode((await store.read(latest.path)).bytes);
-          earlier = [{ path: latest.path, source }];
+            .decode((await store.read(entry.path)).bytes);
+          earlier.push({ path: entry.path, source });
         }
       }
       const now = new Date();
@@ -1296,6 +1296,111 @@ export function browserHost(
       }
       onWrite();
       return { path: plan.path, created: true };
+    },
+    async captureNote(request: CaptureNoteRequest) {
+      if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only, so the capture was not written.");
+      const source = request.source;
+      if (!source || !/^[A-Za-z0-9-]+$/.test(source)) {
+        throw failed("invalid_source", "The capture source is one word of letters, digits, and `-`.");
+      }
+      const title = request.title.split(/\s+/).filter(Boolean).join(" ");
+      const name = captureFileName(title);
+      if (!name || ![...name].some((ch) => /[0-9A-Za-z]/.test(ch) || ch.charCodeAt(0) > 127)) {
+        throw failed("empty_title", "The title has no name to make a file from.");
+      }
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const offset = -now.getTimezoneOffset();
+      const sign = offset >= 0 ? "+" : "-";
+      const created = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}${sign}${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+      const text = renderCapture(title, request.body, source, created, request.tags ?? []);
+      const folder = (request.folder ?? "Inbox").trim().replace(/^\/+|\/+$/g, "");
+      const bytes = new TextEncoder().encode(text);
+      for (let number = 1; number <= 999; number += 1) {
+        const path = capturePath(folder, name, number);
+        const clash = (await store.list()).find((stored) => sameNameKey(stored) === sameNameKey(path));
+        if (clash !== undefined) continue;
+        try {
+          await store.writeIf(path, bytes, null);
+        } catch {
+          const retry = (await store.list()).find((stored) => sameNameKey(stored) === sameNameKey(path));
+          if (retry !== undefined) continue;
+          throw failed("storage_failed", "The browser could not save the capture.");
+        }
+        onWrite();
+        return { path, revision: core.revision(bytes) };
+      }
+      throw failed("storage_failed", "The browser could not save the capture.");
+    },
+    async listInbox(): Promise<HostInboxGroup[]> {
+      if (typeof this.listPaths !== "function") return [];
+      const paths = (await this.listPaths()).filter((path: string) => /\.md$/i.test(path));
+      const candidates = [];
+      for (const path of paths) {
+        try {
+          const note = await this.readNote(path);
+          const properties = await this.properties(note.source);
+          candidates.push({ path, properties: properties.properties ?? [], source: note.source });
+        } catch { /* deleted or unreadable since listing */ }
+      }
+      return inboxGroups(candidates).map((group) => ({
+        source: group.source,
+        notes: group.notes.map((note) => ({ path: note.path, source: note.source, created: note.created, preview: note.preview })),
+      }));
+    },
+    async processInboxNote(path, revision, mode, folder) {
+      const note = await this.readNote(path);
+      if (note.revision !== revision) throw { kind: "conflict", current_revision: note.revision };
+      if (mode === "flag" || mode === "replace") {
+        const edit = (mode === "flag" ? { set: { processed: true } } : { set: { inbox: "processed" } }) as PropertyEdit;
+        const patch = await this.planPropertyEdit(note.source, edit);
+        if (!patch) return { path, revision: note.revision, processed: true };
+        const saved = await this.editNote({ path, revision: note.revision, patches: [patch] });
+        return { path, revision: saved.revision, processed: true };
+      }
+      if (mode === "move" || mode === "archive") {
+        const newPath = moveTarget(path, folder ?? "");
+        const clash = (await store.list()).find((stored) => sameNameKey(stored) === sameNameKey(newPath));
+        if (clash !== undefined) throw failed("exists", `${newPath} is already in this vault.`);
+        const moved = await this.moveNote!(path, note.revision, newPath);
+        if (mode === "move") return { path: newPath, revision: moved.revision, processed: false };
+        const patch = await this.planPropertyEdit(moved.source, { set: { processed: true } });
+        if (!patch) return { path: newPath, revision: moved.revision, processed: true };
+        const saved = await this.editNote({ path: newPath, revision: moved.revision, patches: [patch] });
+        return { path: newPath, revision: saved.revision, processed: true };
+      }
+      throw failed("invalid_mode", `The processing mode ${mode} is not flag, replace, move, or archive.`);
+    },
+    async turnCaptureIntoTask(path, revision, target) {
+      const note = await this.readNote(path);
+      if (note.revision !== revision) throw { kind: "conflict", current_revision: note.revision };
+      const firstLine = captureBody(note.source).split(/\r\n|\n/).map((line) => line.trim())
+        .find((line) => line && !line.startsWith("#") && line !== "---");
+      if (!firstLine) throw failed("empty_capture_body", "This capture has no line to turn into a task.");
+      const text = firstLine.split(/\s+/).filter(Boolean).join(" ");
+      await this.addTask!(text, target);
+      const fresh = await this.readNote(path);
+      const patch = await this.planPropertyEdit(fresh.source, { set: { processed: true } });
+      if (patch) await this.editNote({ path, revision: fresh.revision, patches: [patch] });
+      const after = await this.readNote(path);
+      return { path, revision: after.revision, processed: true };
+    },
+    async moveCaptureIntoNote(path, revision, targetPath) {
+      const note = await this.readNote(path);
+      if (note.revision !== revision) throw { kind: "conflict", current_revision: note.revision };
+      if (!captureBody(note.source).trim()) throw failed("empty_capture_body", "This capture has no body to move.");
+      const target = await this.readNote(targetPath);
+      const replacement = appendCaptureBody(target.source, note.source);
+      const startByte = new TextEncoder().encode(target.source).length;
+      await this.editNote({
+        path: targetPath, revision: target.revision,
+        patches: [{ startByte, endByte: startByte, replacement }],
+      });
+      const fresh = await this.readNote(path);
+      const patch = await this.planPropertyEdit(fresh.source, { set: { processed: true } });
+      if (patch) await this.editNote({ path, revision: fresh.revision, patches: [patch] });
+      const after = await this.readNote(path);
+      return { path, revision: after.revision, processed: true };
     },
     async listDailyNotes(cursor, limit = 100, chosen) {
       const settings = chosen ?? DEFAULT_DAILY;

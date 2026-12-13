@@ -552,7 +552,7 @@ async fn daily_note(
 ) -> Result<pkm_vault_fs::DailyNoteReceipt, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    let settings = settings.unwrap_or_default();
+    let settings = settings.unwrap_or_else(|| vault.daily_settings());
     // An existing daily note opens without writing; creating a missing one
     // goes through the shared write path, which refuses while read-only.
     let writable = session.allow_write();
@@ -574,9 +574,174 @@ async fn list_daily_notes(
 ) -> Result<pkm_vault_fs::DailyNotePage, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    let settings = settings.unwrap_or_default();
+    let settings = settings.unwrap_or_else(|| vault.daily_settings());
     vault_task(move || vault.list_daily_notes(&settings, cursor.as_deref(), limit.unwrap_or(100)))
         .await
+}
+
+/// What `capture_note` takes: the capture's folder, title, body, source,
+/// and tags. The bytes are planned by the shared inbox core, identical to
+/// MCP `capture`.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureNoteRequest {
+    folder: Option<String>,
+    title: String,
+    body: String,
+    source: String,
+    tags: Option<Vec<String>>,
+}
+
+/// Creates one inbox capture through the shared write path (the same
+/// bytes MCP `capture` writes); a collision takes the next free name.
+/// Refuses `read_only` on a read-only vault and writes nothing.
+#[tauri::command]
+async fn capture_note(
+    session: tauri::State<'_, Session>,
+    request: CaptureNoteRequest,
+) -> Result<pkm_vault_fs::NoteReceipt, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let folder = request.folder.unwrap_or_else(|| "Inbox".to_owned());
+    let tags = request.tags.unwrap_or_default();
+    let result = vault_task(move || {
+        vault.capture_note(
+            &folder,
+            &request.title,
+            &request.body,
+            &request.source,
+            None,
+            &tags,
+        )
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `process_inbox_note` takes: the capture's path and revision, the
+/// processing mode, and the move folder.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProcessInboxRequest {
+    path: String,
+    revision: String,
+    mode: String,
+    folder: Option<String>,
+}
+
+/// Processes one inbox capture (flag / replace / move / archive) through
+/// the shared plans; every act is revision-checked and writes nothing on
+/// refusal.
+#[tauri::command]
+async fn process_inbox_note(
+    session: tauri::State<'_, Session>,
+    request: ProcessInboxRequest,
+) -> Result<pkm_vault_fs::ProcessedReceipt, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let writable = session.allow_write();
+    let result = vault_task(move || {
+        vault.process_inbox_note(
+            &request.path,
+            &request.revision,
+            &request.mode,
+            request.folder.as_deref().unwrap_or(""),
+            writable,
+        )
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `turn_capture_into_task` takes: the capture, its task target
+/// (today's daily note when omitted), and the local time.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TurnCaptureRequest {
+    path: String,
+    revision: String,
+    target: Option<String>,
+    now: Option<String>,
+}
+
+/// Turns one capture into a task (its first body line appended through
+/// the shared task path), then flags it processed. A capture with no
+/// usable line refuses and nothing is written anywhere.
+#[tauri::command]
+async fn turn_capture_into_task(
+    session: tauri::State<'_, Session>,
+    request: TurnCaptureRequest,
+) -> Result<pkm_vault_fs::ProcessedReceipt, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let writable = session.allow_write();
+    let result = vault_task(move || {
+        vault.turn_capture_into_task(
+            &request.path,
+            &request.revision,
+            request.target.as_deref(),
+            request.now.as_deref(),
+            writable,
+        )
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `move_capture_into_note` takes: the capture, its revision, and
+/// the note its body is appended to.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoveCaptureRequest {
+    path: String,
+    revision: String,
+    target_path: String,
+}
+
+/// Moves one capture's body into an existing note (one append patch),
+/// then flags the capture processed. A stale target refuses with a
+/// conflict and the capture stays unprocessed.
+#[tauri::command]
+async fn move_capture_into_note(
+    session: tauri::State<'_, Session>,
+    request: MoveCaptureRequest,
+) -> Result<pkm_vault_fs::ProcessedReceipt, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let writable = session.allow_write();
+    let result = vault_task(move || {
+        vault.move_capture_into_note(
+            &request.path,
+            &request.revision,
+            &request.target_path,
+            writable,
+        )
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// The vault's unprocessed inbox captures, grouped by source — the same
+/// listing MCP `list_inbox` and the Inbox view show.
+#[tauri::command]
+async fn list_inbox(
+    session: tauri::State<'_, Session>,
+) -> Result<Vec<pkm_vault_fs::InboxGroup>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || vault.list_inbox()).await
 }
 
 /// The vault's object types from `.frostflake/types.json`, the definitions
@@ -3387,6 +3552,11 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         apply_batch,
         daily_note,
         list_daily_notes,
+        capture_note,
+        process_inbox_note,
+        turn_capture_into_task,
+        move_capture_into_note,
+        list_inbox,
         note_types,
         object_types,
         object_types_file,

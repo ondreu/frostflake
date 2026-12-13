@@ -137,7 +137,7 @@ fn carry_over_copies_unfinished_tasks_and_keeps_the_earlier_note() -> Result<()>
     assert!(receipt.created);
     assert_eq!(
         String::from_utf8(read(&root, &receipt.path)?)?,
-        "## Carried over\n\n- [ ] Pump check\n- [/] Working\n"
+        "## Carried over\n\n- [ ] Pump check\n- [/] Working\n- [ ] Seventh task\n"
     );
     assert_eq!(read(&root, "Daily/2026-12-08.md")?, eighth.as_bytes());
     assert_eq!(read(&root, "Daily/2026-12-07.md")?, seventh.as_bytes());
@@ -239,5 +239,57 @@ fn settings_and_dates_are_validated_before_anything_is_read() -> Result<()> {
         .unwrap_err();
     assert_eq!(error.code(), "invalid_date");
     assert!(!root.path().join("Daily").exists());
+    Ok(())
+}
+
+#[test]
+fn omitted_settings_read_the_vault_daily_convention() -> Result<()> {
+    let (root, _state, vault) = fixture()?;
+    write(
+        &root,
+        ".obsidian/daily-notes.json",
+        "{\"folder\":\"Journal\",\"format\":\"YYYY/MM/DD\",\"template\":\"Templates/Day.md\"}\n",
+    )?;
+    write(&root, "Templates/Day.md", "# Day {{date}}\n")?;
+    let settings = vault.daily_settings();
+    assert_eq!(settings.folder, "Journal");
+    assert_eq!(settings.format, "YYYY/MM/DD");
+    assert_eq!(settings.template.as_deref(), Some("Templates/Day.md"));
+    // And opening today under the vault's own settings lands there.
+    let receipt = vault.daily_note("2026-12-09", &settings, Some(&at(8)), true)?;
+    assert_eq!(receipt.path, "Journal/2026/12/09.md");
+    Ok(())
+}
+
+#[test]
+fn capture_creates_the_mcp_bytes_and_never_overwrites() -> Result<()> {
+    let (root, _state, vault) = fixture()?;
+    let first = vault.capture_note(
+        "In",
+        "Pump check",
+        "Photograph it.\n",
+        "mobile",
+        Some("2026-12-09T08:15:00+01:00"),
+        &[],
+    )?;
+    assert_eq!(first.path, "In/Pump check.md");
+    // Same title again: a fresh user action takes the next free name.
+    let second = vault.capture_note(
+        "In",
+        "Pump check",
+        "Photograph it.\n",
+        "mobile",
+        Some("2026-12-09T08:16:00+01:00"),
+        &[],
+    )?;
+    assert_eq!(second.path, "In/Pump check 2.md");
+    let bytes = String::from_utf8(read(&root, "In/Pump check.md")?)?;
+    assert!(bytes.contains("inbox: mobile"), "{bytes}");
+    assert!(
+        bytes.contains("created: \"2026-12-09T08:15:00+01:00\""),
+        "{bytes}"
+    );
+    // The first note is untouched by the second capture.
+    assert!(String::from_utf8(read(&root, "In/Pump check.md")?)?.contains("Photograph it."));
     Ok(())
 }

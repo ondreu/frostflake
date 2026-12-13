@@ -89,7 +89,7 @@ impl Vault {
             .map(|template| self.daily_template(template))
             .transpose()?;
         let earlier = if settings.carry_over {
-            self.latest_earlier_daily(settings, date)?
+            self.earlier_daily(settings, date)?
         } else {
             Vec::new()
         };
@@ -184,23 +184,24 @@ impl Vault {
         Ok(found)
     }
 
-    /// The most recent daily note before `date`, with its source, as the
-    /// single entry `plan_daily_note` picks; empty when there is none.
-    fn latest_earlier_daily(
+    /// Every daily note before `date`, newest first, with its source, for
+    /// carry-over: the planner picks tasks newest-first and dedupes them
+    /// (a task skipped for a day is still found in an older note; a
+    /// settled newer copy blocks the older open one).
+    fn earlier_daily(
         &self,
         settings: &DailySettings,
         date: &str,
     ) -> Result<Vec<(String, String)>, VaultError> {
         let mut found = self.daily_paths(settings)?;
         found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-        let Some((_, path)) = found
-            .iter()
-            .find(|(found_date, _)| found_date.as_str() < date)
-        else {
-            return Ok(Vec::new());
-        };
-        let note = self.read_note(path)?;
-        Ok(vec![(path.clone(), note.into_source())])
+        let mut earlier = Vec::new();
+        for (found_date, path) in found {
+            if found_date.as_str() < date {
+                earlier.push((path.clone(), self.read_note(&path)?.into_source()));
+            }
+        }
+        Ok(earlier)
     }
 
     /// The template note's source; a missing folder or file is a typed error,
@@ -274,9 +275,11 @@ impl Vault {
             time_zone: None,
         };
         let result = self.apply_batch(request)?;
-        let Some(item) = result.items.into_iter().next() else {
-            return Err(VaultError::InvalidBatch);
-        };
+        let item = result
+            .items
+            .into_iter()
+            .next()
+            .ok_or(VaultError::InvalidBatch)?;
         match item.outcome {
             BatchOutcome::Applied { .. } => Ok(true),
             BatchOutcome::Rejected { reason, .. } => {
@@ -289,6 +292,26 @@ impl Vault {
                 }
             }
             BatchOutcome::Skipped { reason, .. } => Err(VaultError::DailyRejected(reason)),
+        }
+    }
+
+    /// The daily-notes settings of this vault itself: the detected
+    /// convention (`.obsidian/daily-notes.json`, the Periodic Notes
+    /// plugin, or the date-named notes this vault already has) when one
+    /// was found, else the defaults. This is the reading MCP
+    /// `daily_note`/`list_daily_notes` use when the caller omits
+    /// settings, and the one `add_task` targets: an external vault
+    /// keeps its own daily setup, and no surface ever invents a foreign
+    /// `Daily/` folder for it. Explicit caller settings are untouched.
+    pub fn daily_settings(&self) -> DailySettings {
+        match self.detect_conventions().daily {
+            Some(detected) => DailySettings {
+                folder: detected.folder,
+                format: detected.date_format,
+                template: detected.template,
+                carry_over: false,
+            },
+            None => DailySettings::default(),
         }
     }
 }

@@ -124,13 +124,13 @@ try {
   assert.equal(await page.locator(".phone-list").count(), 1, "the phone shell starts on the list");
   assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
 
-  // The dock: Home, Inbox, Tasks, Daily, and AI, in that order (the web
+  // The dock: Home, Inbox, Capture, Tasks, Daily, and AI, in that order (the web
   // host lists tasks and daily notes, and the inbox is on by default).
   const dock = page.getByRole("navigation", { name: "Main" });
   // Inbox and Tasks gain their counts once the notes load, so the labels are
   // compared without them.
   const dockLabels = async () => (await dock.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, ""));
-  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Tasks", "Daily", "AI"]);
+  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Capture", "Tasks", "Daily", "AI"]);
   const badge = async (name) => Number(await dock.getByRole("button", { name: new RegExp(`^${name}`) }).locator("em.badge").textContent({ timeout: 10_000 }));
   const inboxCount = await badge("Inbox");
   assert.ok(inboxCount > 0, `the Inbox badge counts the unprocessed captures: ${inboxCount}`);

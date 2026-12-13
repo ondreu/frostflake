@@ -472,7 +472,10 @@ impl Vault {
         let now = crate::typed::resolve_now(now, None)?;
         let clock = crate::typed::local_time(&now)?;
         let today = format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day);
-        let settings = pkm_daily::DailySettings::default();
+        // Today's daily note under this vault's own daily settings (the
+        // detected convention, else the defaults) — never a foreign
+        // `Daily/` folder on a vault that keeps its days elsewhere.
+        let settings = self.daily_settings();
         let daily_path = pkm_daily::daily_path(&today, &settings).map_err(VaultError::Daily)?;
         let path = target
             .map(str::to_owned)

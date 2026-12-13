@@ -32,6 +32,7 @@ mod conventions;
 mod daily;
 mod digest;
 mod durable;
+mod inbox;
 mod link_update;
 #[cfg(target_os = "linux")]
 mod linux_metadata;
@@ -92,6 +93,7 @@ pub use digest::{
     MAX_SUGGEST_LIMIT, ReviewTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
 };
 pub use durable::SYNC_POINTS;
+pub use inbox::{InboxEntry, InboxGroup, ProcessedReceipt};
 pub use link_update::{BrokenLink, LinkEdit, LinkPlan, LinkProblem};
 pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;
@@ -181,6 +183,16 @@ pub enum VaultError {
     InvalidConfigPath,
     /// The path is outside the client's folder scope.
     OutOfScope,
+    /// Opening this vault read-only, an Inbox capture or processing act
+    /// would write, so it was refused.
+    InboxReadOnly,
+    /// A capture cannot be planned: its source or title is unusable.
+    Capture(pkm_inbox::CaptureError),
+    /// The processing mode is not flag, replace, move, or archive.
+    InvalidInboxMode(String),
+    /// A capture acting turn-into-a-task or move-into-a-note has nothing
+    /// to act on (no body line, or an empty body).
+    EmptyCaptureBody,
     InvalidScope,
     /// A write could not be recorded in the audit log, so it was not made.
     AuditUnavailable,
@@ -321,6 +333,16 @@ impl fmt::Display for VaultError {
             Self::OutOfScope => {
                 formatter.write_str("the path is outside this client's folder scope")
             }
+            Self::InboxReadOnly => formatter.write_str(
+                "this vault is open read-only, so the capture was not written",
+            ),
+            Self::Capture(error) => fmt::Display::fmt(error, formatter),
+            Self::InvalidInboxMode(mode) => {
+                write!(formatter, "the processing mode {mode:?} is not flag, replace, move, or archive")
+            }
+            Self::EmptyCaptureBody => formatter.write_str(
+                "the capture has no body to act on",
+            ),
             Self::InvalidScope => formatter.write_str(
                 "expected vault-relative folders, with the write scope inside the read scope",
             ),
@@ -468,6 +490,10 @@ impl VaultError {
             Self::RecoveryChanged => "recovery_changed",
             Self::RecoveryRequired { .. } => "recovery_required",
             Self::OutOfScope => "out_of_scope",
+            Self::InboxReadOnly => "read_only",
+            Self::Capture(error) => error.code(),
+            Self::InvalidInboxMode(_) => "invalid_mode",
+            Self::EmptyCaptureBody => "empty_capture_body",
             Self::InvalidScope => "invalid_scope",
             Self::AuditUnavailable => "audit_unavailable",
             Self::InvalidReason => "invalid_reason",

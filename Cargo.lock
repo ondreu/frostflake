@@ -3821,6 +3821,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-inbox"
+version = "0.1.0"
+dependencies = [
+ "pkm-profile",
+ "pkm-template",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-excalidraw"
 version = "0.1.0"
 dependencies = [
@@ -3855,6 +3865,7 @@ dependencies = [
  "pkm-daily",
  "pkm-embed",
  "pkm-excalidraw",
+ "pkm-inbox",
  "pkm-mermaid",
  "pkm-mesh",
  "pkm-mesh-native",
@@ -4161,6 +4172,7 @@ dependencies = [
  "jiff",
  "pkm-core",
  "pkm-daily",
+ "pkm-inbox",
  "pkm-mermaid",
  "pkm-objects",
  "pkm-profile",
