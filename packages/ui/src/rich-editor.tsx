@@ -2692,7 +2692,7 @@ class NoteController {
           const view = this.editor.view;
           view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1))
             .setMeta("frostflake", "local"));
-          view.focus();
+          if (this.focusStillWanted(view)) view.focus();
           const generation = this.syncGeneration;
           requestAnimationFrame(() => {
             if (generation !== this.syncGeneration || this.editor.isDestroyed || !this.focusStillWanted(view)) return;
@@ -2702,7 +2702,7 @@ class NoteController {
               view.focus();
             }
           });
-        } else if (!this.editor.view.hasFocus()) {
+        } else if (!this.editor.view.hasFocus() && this.focusStillWanted(this.editor.view)) {
           this.focusPendingCaret();
         }
       }
@@ -2712,7 +2712,7 @@ class NoteController {
     if (this.entries.length > 0 && !onlyBlank) return;
     this.entries = [];
     this.insertPendingAt(0, null);
-    this.focusPendingCaret();
+    if (this.focusStillWanted(this.editor.view)) this.focusPendingCaret();
   }
 
   /** Kept for tests that drive the pending path directly. */
