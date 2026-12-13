@@ -7,6 +7,7 @@ import { errorMessage, type DailyNoteEntry, type DailySettings, type NoteHost, t
 import { Icon } from "./icons";
 import { Preview, type Anchor } from "./preview";
 import { Row, Toggle, useSettings } from "./settings";
+import { useTemplates } from "./templates";
 
 // The Daily view: one note per day. The editor shows one day with the note's
 // normal editor (`Preview`); the outliner lists every daily note in one
@@ -319,6 +320,8 @@ export function DailyCard({ info, today }: { info: DailyInfo; today: string }) {
  * its message is shown under the fields as soon as they are not valid.
  */
 export function DailySettingsSection({ host }: { host: NoteHost }) {
+  const templates = useTemplates(host);
+  const templateListId = "daily-template-options";
   const { settings, update } = useSettings();
   const [problem, setProblem] = useState("");
   const core = dailySettings(settings);
@@ -348,8 +351,9 @@ export function DailySettingsSection({ host }: { host: NoteHost }) {
           onChange={(event) => update({ dailyFormat: event.currentTarget.value })} />
       </Row>
       <Row title="Template note" hint="A note in the vault whose text starts every new daily note. Empty: start with an empty note.">
-        <input aria-label="Daily note template" value={settings.dailyTemplate} placeholder="Templates/Daily.md"
+        <input aria-label="Daily note template" value={settings.dailyTemplate} placeholder="Templates/Daily.md" list={templateListId}
           onChange={(event) => update({ dailyTemplate: event.currentTarget.value })} />
+        <datalist id={templateListId}>{(templates?.templates ?? []).map((template) => <option key={template.path} value={template.path} />)}</datalist>
       </Row>
       <Row title="Outliner" hint="Show every daily note in one column, newest on top, each day editable in place.">
         <Toggle label="Outliner" on={settings.dailyOutliner} onChange={(dailyOutliner) => update({ dailyOutliner })} />

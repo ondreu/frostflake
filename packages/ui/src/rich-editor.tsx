@@ -572,6 +572,7 @@ class NoteController {
   constructor(env: Env) {
     this.env = env;
     window.addEventListener("pkm-import-paths", this.importPaths);
+    window.addEventListener("pkm-insert-template", this.insertTemplateEvent);
     this.editor = new Editor({
       extensions: this.extensions(),
       editable: env.canWrite,
@@ -896,6 +897,74 @@ class NoteController {
       this.env.onStatus(errorMessage(error));
     }
   };
+
+  /** Quick-switcher "Insert template…": insert at the caret (or selection). */
+  private insertTemplateEvent = async (event: Event) => {
+    const detail = (event as CustomEvent<{ path: string; templatePath: string }>).detail;
+    if (!detail?.templatePath || !this.base || this.base.path !== detail.path) return;
+    await this.insertTemplateAtCaret(detail.templatePath, this.editor.state.selection);
+  };
+
+  /** Loads the vault templates for the slash picker (cached per controller). */
+  private templatesCache: { path: string; name: string }[] | null = null;
+  private async loadTemplates(): Promise<{ path: string; name: string }[]> {
+    if (this.templatesCache) return this.templatesCache;
+    if (typeof this.env.host.listTemplates !== "function") return [];
+    try {
+      const list = await this.env.host.listTemplates();
+      this.templatesCache = list.templates;
+      return this.templatesCache;
+    } catch { return []; }
+  }
+
+  /**
+   * Inserts one template at `sel` (the caret, or the selection it covers)
+   * through the host planner in one revision-checked write, then puts the
+   * caret at the planner's `{{cursor}}` byte. Pending (unsaved) edits flush
+   * first so the byte range is planned against the saved note.
+   */
+  async insertTemplateAtCaret(templatePath: string, sel?: Selection): Promise<void> {
+    if (!this.base || !this.env.canWrite || typeof this.env.host.insertTemplate !== "function") return;
+    const selection = sel ?? this.editor.state.selection;
+    await this.flush();
+    const base = this.base;
+    if (!base || !this.env.canWrite) return;
+    const entries = this.entries;
+    const byteAt = (pos: number): number | undefined => {
+      const $pos = this.editor.state.doc.resolve(Math.max(0, Math.min(pos, this.editor.state.doc.content.size)));
+      if ($pos.depth !== 1) return undefined;
+      const entry = entries[$pos.index(0)];
+      if (!entry?.map || !entry.unit) return undefined;
+      const q = Math.min($pos.parentOffset, entry.map.text.length);
+      const found = findUnit(base.units, entry.unit.hash, entry.unit.start);
+      if (!found) return undefined;
+      let byte = entry.map.right[q];
+      if (Number.isNaN(byte)) byte = entry.map.left[q];
+      return Number.isNaN(byte) ? undefined : byte + (found.start - entry.unit.start);
+    };
+    const from = byteAt(selection.from);
+    const to = byteAt(selection.to);
+    if (from === undefined || to === undefined) {
+      this.env.onStatus(t("templates.noCaret", "Place the caret in the note text first, then insert the template."));
+      return;
+    }
+    try {
+      const receipt = await this.env.host.insertTemplate({
+        path: base.path, revision: base.revision, atByte: from,
+        replaceLen: Math.max(0, to - from), templatePath,
+      });
+      const saved = await this.env.host.readNote(base.path);
+      await this.follow(saved);
+      const pos = positionAt(this.editor.state.doc, this.entries, receipt.cursor_byte, encoder.encode(saved.source));
+      if (pos !== null) {
+        this.editor.view.dispatch(this.editor.state.tr.setSelection(Selection.near(this.editor.state.doc.resolve(pos))));
+      }
+      this.editor.view.focus();
+      this.env.onStatus(t("templates.inserted", "Template inserted."));
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+    }
+  }
 
   /** Imports pasted/dropped files and inserts their embeds at `from..to`, one after another. */
   private async importFiles(view: EditorView, files: File[], from: number, to: number): Promise<void> {
@@ -2966,7 +3035,7 @@ class NoteController {
 
   /** Reads "/query" at the caret, or closes the card when it is not there. */
   updateMenu(): void {
-    if (this.menu?.kind === "languages") return;
+    if (this.menu?.kind === "languages" || this.menu?.kind === "templates") return;
     const { state } = this.editor;
     const sel = state.selection;
     if (!this.editor.isEditable || !(sel instanceof TextSelection) || !sel.empty
@@ -3007,7 +3076,9 @@ class NoteController {
   moveMenu(delta: number): boolean {
     const menu = this.menu;
     if (!menu) return false;
-    const length = menu.kind === "items" ? filterItems(menu.query).length : filterLanguages(menu.query).length;
+    const length = menu.kind === "items" ? filterItems(menu.query).length
+      : menu.kind === "templates" ? (menu.templates ?? []).length
+      : filterLanguages(menu.query).length;
     if (length > 0) {
       this.menu = { ...menu, selected: moveIndex(menu.selected, delta, length) };
       this.env.changed();
@@ -3045,6 +3116,13 @@ class NoteController {
     const sel = state.selection;
     if (!(sel instanceof TextSelection) || !sel.empty || sel.$from.depth !== 1
       || sel.$from.parent.type.name !== "textUnit") return false;
+    if (menu.kind === "templates") {
+      const template = (menu.templates ?? [])[menu.selected];
+      this.menu = null;
+      if (template) void this.insertTemplateAtCaret(template.path);
+      else this.env.changed();
+      return true;
+    }
     if (menu.kind === "languages") {
       const language = filterLanguages(menu.query)[menu.selected];
       const code = SLASH_ITEMS.find((candidate) => candidate.id === "code");
@@ -3060,6 +3138,16 @@ class NoteController {
     if (item.id === "code") {
       this.menu = { ...menu, kind: "languages", query: "", selected: 0 };
       this.env.changed();
+      return true;
+    }
+    if (item.id === "template") {
+      // Second-level picker, like code languages: load the vault list, then
+      // show it at the same card position.
+      void this.loadTemplates().then((templates) => {
+        if (!this.menu) return;
+        this.menu = { ...this.menu, kind: "templates", query: "", selected: 0, templates };
+        this.env.changed();
+      });
       return true;
     }
     this.insertMarkdown(insertFor(item));
@@ -3090,6 +3178,7 @@ class NoteController {
   /** Saves what is open and drops the editor (after the queue is empty). */
   dispose(): void {
     window.removeEventListener("pkm-import-paths", this.importPaths);
+    window.removeEventListener("pkm-insert-template", this.insertTemplateEvent);
     window.clearTimeout(this.timer);
     void this.flush().then(() => this.editor.destroy());
   }
@@ -3338,6 +3427,15 @@ export default function RichEditor(props: PreviewProps) {
       return;
     }
     jumped.current = anchor.nonce;
+    // A byte anchor (a template's `{{cursor}}`) also places the caret there.
+    if (anchor.byte !== undefined) {
+      const pos = positionAt(controller.editor.state.doc, controller.entries, anchor.byte, controller.base.bytes);
+      if (pos !== null) {
+        controller.editor.view.dispatch(
+          controller.editor.state.tr.setSelection(Selection.near(controller.editor.state.doc.resolve(pos))));
+        controller.editor.view.focus();
+      }
+    }
     target.scrollIntoView({ block: "start" });
     target.classList.add("anchored");
     const timer = window.setTimeout(() => target.classList.remove("anchored"), 1600);

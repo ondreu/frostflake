@@ -256,6 +256,62 @@ struct CreateNote {
     dry_run: Option<bool>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct CreateFromTemplate {
+    /// The note's title; the file name is made safe from it.
+    title: String,
+    /// Vault path of the template note, for example `Templates/Person.md`
+    /// (from list_templates).
+    template: String,
+    /// Vault folder for the note, created when missing; omit for the root.
+    folder: Option<String>,
+    /// Markdown appended after the rendered template.
+    body: Option<String>,
+    /// Your ID for this create (letters, digits, `-`, `_`). Resending the
+    /// same request with the same batch_id reports the first outcome and
+    /// never makes a second note; a different request needs a new ID.
+    batch_id: String,
+    /// The local time for date variables, RFC 3339 with the UTC offset
+    /// (2026-03-07T09:05:00+01:00). Default: now in time_zone, or in the
+    /// server's zone.
+    now: Option<String>,
+    /// An IANA time zone (Europe/Prague) for the default now.
+    time_zone: Option<String>,
+    /// Why you create this note, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+    /// Plan only: report the path, rendered source, and cursor byte
+    /// without writing anything.
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct InsertTemplate {
+    /// Path to an existing Markdown note relative to the vault root.
+    path: String,
+    /// Vault path of the template note (from list_templates).
+    template: String,
+    /// Revision returned by read_note for the note being edited. A stale
+    /// revision returns conflict and writes nothing.
+    expected_revision: String,
+    /// Inclusive UTF-8 byte offset in the note where the template body
+    /// lands. Default: the end of the note. A range inside the note's
+    /// frontmatter clamps to just after it.
+    at_byte: Option<usize>,
+    /// Bytes to replace from at_byte (default 0: a pure insertion).
+    replace_len: Option<usize>,
+    /// The local time for date variables, RFC 3339 with the UTC offset.
+    /// Default: now in time_zone, or in the server's zone.
+    now: Option<String>,
+    /// An IANA time zone (Europe/Prague) for the default now.
+    time_zone: Option<String>,
+    /// Why you insert the template, recorded in the audit log: one line of
+    /// at most 200 characters, without note text.
+    reason: Option<String>,
+    /// Plan only: report the patches and cursor byte without writing.
+    dry_run: Option<bool>,
+}
+
 /// A tool argument as parsed, with the JSON the client sent kept beside it,
 /// so a batch fingerprint names exactly what the client asked for. The
 /// schema is the parsed type's (see `schemars(with = ...)` on the field).
@@ -2780,6 +2836,76 @@ impl Server {
     }
 
     #[tool(
+        description = "List the vault's templates: the detected templates folder (Obsidian core Templates, then Templater, else a root Templates/) and the notes directly in it, each with its path and name. Read-only; a vault without templates lists none and templates_folder null. Use this to find a template before create_from_template or insert_template.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_templates(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.list_templates())
+            .await
+            .map_err(|_| ErrorData::internal_error("List templates task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Create a note from a vault template (from list_templates), rendered with the shared note-template variables ({{title}}, {{type}}, {{date}}, {{year}}, {{month}}, {{day}}, {{time}}, {{datetime}}, {{date:FORMAT}}, {{cursor}}) at the caller's local time; unknown variables stay as written. The template's frontmatter becomes the note's. body is appended after the rendered template. A note with the same name anywhere is an error (exists or equivalent_exists), never a second note. Returns the path, revision, and cursor_byte when the template wrote {{cursor}}. Use dry_run to see the rendered source first. After an interrupted reply, resend the exact request with the same batch_id. Writing needs --allow-write and a batch journal.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn create_from_template(
+        &self,
+        Parameters(input): Parameters<CreateFromTemplate>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || create_from_template_value(&vault, input))
+            .await
+            .map_err(|_| ErrorData::internal_error("Create from template task failed", None))?;
+        let result = vault_result(result);
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
+    }
+
+    #[tool(
+        description = "Insert a vault template (from list_templates) into an existing note at a byte range: the template renders with the note's title and type and the caller's local time ({{title}}, {{type}}, {{date}}, {{time}}, {{cursor}} and the other shared variables; unknown variables stay as written), its frontmatter keys merge into the note's frontmatter without duplicating or overwriting existing keys, and its body replaces at_byte..at_byte+replace_len (default: the end of the note, a pure insertion). One revision-checked write; bytes outside the merge and the range are kept exactly. Returns the new revision and cursor_byte (where {{cursor}} landed, else the insertion point). Use dry_run to preview the patches. Errors include conflict (stale expected_revision), invalid_range, invalid_frontmatter, invalid_template, template_missing, template_folder_missing, read_only and out_of_scope. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn insert_template(
+        &self,
+        Parameters(input): Parameters<InsertTemplate>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if pkm_vault_fs::is_sheet_path(&input.path) || pkm_vault_fs::is_not_markdown_path(&input.path) {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_note",
+                "message": "Templates insert into Markdown notes only.",
+            })));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || insert_template_value(&vault, input))
+            .await
+            .map_err(|_| ErrorData::internal_error("Insert template task failed", None))?;
+        let result = vault_result(result);
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
+    }
+
+    #[tool(
         description = "Capture a note into the inbox: create `<folder>/<title>.md` (folder default Inbox, created when missing) with frontmatter `title`, `inbox: <source>`, `created` (ISO date-time in UTC), and `tags` when given, then the Markdown body. The source is one word of letters, digits, and `-` (default agent). A name collision appends ` 2`, ` 3`, and so on; nothing is ever overwritten. Returns the path and the revision. Writing needs --allow-write and a batch journal; a client without the write scope gets out_of_scope.",
         annotations(
             read_only_hint = false,
@@ -5222,6 +5348,185 @@ fn edit_mermaid_value(
     });
     if let Some(status) = index_after_write(vault, vec![path.to_owned()]) {
         value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+    }
+    Ok(value)
+}
+
+/// Creates a note from a vault template through the shared planner and
+/// the caller's batch journal: a resend with the same `batch_id` replays
+/// the first outcome and never makes a second note.
+fn create_from_template_value(
+    vault: &Arc<Vault>,
+    input: CreateFromTemplate,
+) -> Result<serde_json::Value, VaultError> {
+    let CreateFromTemplate {
+        title,
+        template,
+        folder,
+        body,
+        batch_id,
+        now,
+        time_zone,
+        reason,
+        dry_run,
+    } = input;
+    let now = pkm_vault_fs::resolve_now(now.as_deref(), time_zone.as_deref())?;
+    let body = body.unwrap_or_default();
+    let plan = vault.plan_template_note(
+        &title,
+        folder.as_deref(),
+        &body,
+        &template,
+        "",
+        &now,
+    )?;
+    if dry_run.unwrap_or(false) {
+        let mut value = json!({
+            "path": plan.path,
+            "source": plan.source,
+            "now": now,
+            "time_zone": pkm_vault_fs::time_zone_of(&now).or(time_zone),
+        });
+        if let Some(byte) = plan.cursor_byte {
+            value["cursor_byte"] = json!(byte);
+        }
+        return Ok(value);
+    }
+    let request = BatchRequest {
+        batch_id: batch_id.clone(),
+        items: vec![BatchItem {
+            item_id: "note".into(),
+            path: plan.path.clone(),
+            operation: BatchOperation::Create {
+                source: plan.source.clone(),
+                create_folders: true,
+            },
+        }],
+        reason,
+        now: Some(now.clone()),
+        time_zone: None,
+    };
+    let fingerprint = pkm_vault_fs::batch_fingerprint(&serde_json::json!({
+        "title": title,
+        "template": template,
+        "folder": folder,
+        "body": body,
+        "now": now,
+    }))
+    .map_err(|error| VaultError::Io(io::Error::other(error.to_string())))?;
+    let result = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
+    let item = only_item(&result.items)?;
+    let status = index_after_write(vault, vec![item.path.clone()]);
+    let (status_text, revision) = match &item.outcome {
+        BatchOutcome::Applied { revision, .. } => ("applied", Some(revision.clone())),
+        BatchOutcome::Skipped { reason, .. } => {
+            return Err(VaultError::NoteType {
+                item_id: "note".to_owned(),
+                code: "not_created",
+                message: format!("the note was not created: {reason}"),
+            });
+        }
+        BatchOutcome::Rejected { reason, .. } => {
+            return Err(VaultError::NoteType {
+                item_id: "note".to_owned(),
+                code: match reason.as_str() {
+                    "exists" => "exists",
+                    "equivalent_exists" => "equivalent_exists",
+                    "equivalent_folder_exists" => "equivalent_folder_exists",
+                    "case_collision" => "exists",
+                    "out_of_scope" => "out_of_scope",
+                    "unportable_path" | "invalid_note_path" => "unsafe_path",
+                    _ => "not_created",
+                },
+                message: format!("the note was not created: {reason}"),
+            });
+        }
+    };
+    let mut value = json!({
+        "path": item.path,
+        "status": status_text,
+        "now": now,
+        "time_zone": pkm_vault_fs::time_zone_of(&now).or(time_zone),
+    });
+    if let Some(byte) = plan.cursor_byte {
+        value["cursor_byte"] = json!(byte);
+    }
+    if let Some(revision) = revision {
+        value["revision"] = json!(revision);
+    }
+    if let Some(status) = status {
+        value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
+    }
+    Ok(value)
+}
+
+/// Inserts a template into a note: plans with the shared core, then (when
+/// not dry-running) writes with `edit_note_patches` at the caller's
+/// revision. Returns the patches and the final caret byte.
+fn insert_template_value(
+    vault: &Arc<Vault>,
+    input: InsertTemplate,
+) -> Result<serde_json::Value, VaultError> {
+    let InsertTemplate {
+        path,
+        template,
+        expected_revision,
+        at_byte,
+        replace_len,
+        now,
+        time_zone,
+        reason,
+        dry_run,
+    } = input;
+    let revision: Revision = expected_revision
+        .parse()
+        .map_err(|_| VaultError::NoteType {
+            item_id: "template".to_owned(),
+            code: "invalid_revision",
+            message: "expected_revision must be 64 hexadecimal digits".into(),
+        })?;
+    let now = pkm_vault_fs::resolve_now(now.as_deref(), time_zone.as_deref())?;
+    let note = vault.read_note(&path)?;
+    let at_byte = at_byte.unwrap_or_else(|| note.source().len());
+    let plan = vault.plan_insert_template(&path, &template, at_byte, replace_len.unwrap_or(0), &now)?;
+    if plan.revision != revision.to_string() {
+        return Err(VaultError::NoteType {
+            item_id: "template".to_owned(),
+            code: "conflict",
+            message: format!("the note changed; current revision is {}", plan.revision),
+        });
+    }
+    if dry_run.unwrap_or(false) {
+        return Ok(json!({
+            "path": path,
+            "revision": plan.revision,
+            "patches": plan.patches.iter().map(|patch| json!({
+                "start_byte": patch.start_byte,
+                "end_byte": patch.end_byte,
+                "replacement": patch.replacement,
+            })).collect::<Vec<_>>(),
+            "cursor_byte": plan.cursor_byte,
+            "now": now,
+        }));
+    }
+    let receipt = vault.insert_template(
+        &path,
+        &template,
+        revision,
+        at_byte,
+        replace_len.unwrap_or(0),
+        &now,
+        reason.as_deref(),
+    )?;
+    let status = index_after_write(vault, vec![path.clone()]);
+    let mut value = json!({
+        "path": receipt.path,
+        "revision": receipt.revision,
+        "cursor_byte": receipt.cursor_byte,
+        "now": now,
+    });
+    if let Some(status) = status {
+        value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
     }
     Ok(value)
 }

@@ -8,8 +8,8 @@ import {
 const ids = (query) => filterItems(query).map((item) => item.id);
 
 test("every item belongs to a declared group and carries an icon and description", () => {
-  assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks"]);
-  assert.equal(SLASH_ITEMS.length, 12);
+  assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Templates"]);
+  assert.equal(SLASH_ITEMS.length, 13);
   for (const item of SLASH_ITEMS) {
     assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
     assert.ok(item.icon.length > 0, `${item.id} icon`);
@@ -22,7 +22,7 @@ test("items are ordered by group, then by their place in the group", () => {
   assert.deepEqual(SLASH_ITEMS.map((item) => item.id), [
     "h1", "h2", "h3", "quote", "divider",
     "bulleted", "numbered", "task",
-    "code", "table", "mermaid", "math",
+    "code", "table", "mermaid", "math", "template",
   ]);
 });
 
@@ -51,7 +51,7 @@ test("every item inserts exactly its Markdown, and code takes its language", () 
     ["mermaid", "```mermaid\n\n```"], ["math", "$$\n\n$$"],
   ]);
   for (const item of SLASH_ITEMS) {
-    if (item.id === "code") continue;
+    if (item.id === "code" || item.id === "template") continue;
     assert.equal(insertFor(item), expected.get(item.id), `${item.id} Markdown`);
   }
   const code = SLASH_ITEMS.find((item) => item.id === "code");
@@ -59,6 +59,11 @@ test("every item inserts exactly its Markdown, and code takes its language", () 
   assert.equal(insertFor(code, "js"), "```js\n\n```");
   assert.equal(insertFor(code, "python"), "```python\n\n```");
   assert.equal(insertFor(code), "```\n\n```");
+  const template = SLASH_ITEMS.find((item) => item.id === "template");
+  assert.ok(template);
+  assert.equal(template.group, "Templates");
+  assert.equal(insertFor(template), "", "the template item has no static Markdown");
+  assert.deepEqual(ids("template"), ["template"]);
 });
 
 test("languages are a common, filterable list with a stable order", () => {

@@ -1,6 +1,6 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, BaseViewEdit, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, BaseViewEdit, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, InsertTemplateReceipt, InsertTemplateRequest, NoteReceipt, TemplateList, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
 import { appPlatform } from "./tauri-vaults";
@@ -205,6 +205,13 @@ export const tauriHost: NoteHost = {
   createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
   createNote: ({ templatePath, ...request }: CreateNoteRequest) => invoke<NoteReceipt>("create_note", {
     request: { ...request, template_path: templatePath },
+  }),
+  listTemplates: () => invoke<TemplateList>("list_templates"),
+  insertTemplate: (request: InsertTemplateRequest) => invoke<InsertTemplateReceipt>("insert_template", {
+    request: {
+      path: request.path, revision: request.revision, at_byte: request.atByte,
+      replaceLen: request.replaceLen ?? 0, template_path: request.templatePath,
+    },
   }),
   async importAttachment(request: ImportAttachmentRequest): Promise<ImportedAttachment> {
     let binary = "";

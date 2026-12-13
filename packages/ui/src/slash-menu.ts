@@ -2,7 +2,7 @@
 // each one inserts. Self-contained (no imports) so `node --experimental-strip-types`
 // runs the unit tests directly, like edit-map.ts.
 
-export type SlashGroup = "Text" | "Lists" | "Blocks";
+export type SlashGroup = "Text" | "Lists" | "Blocks" | "Templates";
 
 export type SlashItem = {
   id: string;
@@ -16,7 +16,7 @@ export type SlashItem = {
   insert: string;
 };
 
-export const SLASH_GROUPS: SlashGroup[] = ["Text", "Lists", "Blocks"];
+export const SLASH_GROUPS: SlashGroup[] = ["Text", "Lists", "Blocks", "Templates"];
 
 // Declaration order is the menu order: by group, then top to bottom in it.
 export const SLASH_ITEMS: SlashItem[] = [
@@ -47,6 +47,8 @@ export const SLASH_ITEMS: SlashItem[] = [
     insert: "```mermaid\n\n```" },
   { id: "math", label: "Math block", group: "Blocks", icon: "spark",
     description: "A display equation", keywords: ["formula", "latex", "equation"], insert: "$$\n\n$$" },
+  { id: "template", label: "Insert template", group: "Templates", icon: "file",
+    description: "Choose a vault template to insert here", keywords: ["template", "snippet", "boilerplate"], insert: "" },
 ];
 
 /** Common languages for the code picker, in a stable order. */
@@ -75,6 +77,7 @@ export function filterLanguages(query: string): string[] {
  * backticks; no language gives a plain fence.
  */
 export function insertFor(item: SlashItem, language?: string): string {
+  if (item.id === "template") return "";
   if (item.id !== "code") return item.insert;
   return `\`\`\`${language ?? ""}\n\n\`\`\``;
 }

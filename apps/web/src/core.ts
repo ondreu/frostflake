@@ -25,6 +25,7 @@ type Exports = {
   pkm_plan_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_new_note(ptr: number, len: number): number;
   pkm_plan_note(ptr: number, len: number): number;
+  pkm_plan_template_insert(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
   pkm_profile_presets(): number;
   pkm_blocks(ptr: number, len: number): number;
@@ -115,8 +116,8 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
-/** A note rendered from a vault template (T5): its path and source. */
-export type TemplateNote = { path: string; source: string };
+/** A note rendered from a vault template (T5): its path and source, and the `{{cursor}}` byte offset when written. */
+export type TemplateNote = { path: string; source: string; cursor_byte?: number };
 
 /** What `planNote` asks for: the title, folder, body, the template text, and the caller's local time. */
 export type TemplateNoteRequest = {
@@ -125,7 +126,24 @@ export type TemplateNoteRequest = {
   body?: string;
   template: string;
   now: NewNoteRequest["now"];
+  /** The `{{type}}` value (empty for a plain new note). */
+  kind?: string;
 };
+
+/** What `planTemplateInsert` asks for: the target and template texts and the caller's local date/time. */
+export type TemplateInsertRequest = {
+  target: string;
+  template: string;
+  title: string;
+  kind?: string;
+  date: string;
+  time: string;
+  at_byte: number;
+  replace_len?: number;
+};
+
+/** The insert plan: byte patches for the target and the final caret byte. */
+export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
 import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
@@ -166,6 +184,8 @@ export type Core = {
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
   /** Renders one vault template into a plain note; throws `{code, message}`. */
   planNote(request: TemplateNoteRequest): TemplateNote;
+  /** Plans inserting a template into a note; throws `{code, message}`. */
+  planTemplateInsert(request: TemplateInsertRequest): TemplateInsertPlan;
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
   /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
   presets(): { presets: PresetChoice[]; max: number };
@@ -582,12 +602,23 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
     planNote(request) {
       const input = new TextEncoder().encode(JSON.stringify({
         title: request.title, folder: request.folder ?? null, body: request.body ?? "",
-        template: request.template, now: request.now,
+        template: request.template, now: request.now, kind: request.kind ?? "",
       }));
       const status = withInputs([input], ([ptr, len]) => wasm.pkm_plan_note(ptr, len));
       const output = JSON.parse(new TextDecoder().decode(result())) as TemplateNote | NoteTypeError;
       if (status !== 0) throw output as NoteTypeError;
       return output as TemplateNote;
+    },
+    planTemplateInsert(request) {
+      const input = new TextEncoder().encode(JSON.stringify({
+        target: request.target, template: request.template, title: request.title,
+        kind: request.kind ?? "", date: request.date, time: request.time,
+        at_byte: request.at_byte, replace_len: request.replace_len ?? 0,
+      }));
+      const status = withInputs([input], ([ptr, len]) => wasm.pkm_plan_template_insert(ptr, len));
+      const output = JSON.parse(new TextDecoder().decode(result())) as TemplateInsertPlan | NoteTypeError;
+      if (status !== 0) throw output as NoteTypeError;
+      return output as TemplateInsertPlan;
     },
     newNote(request) {
       const input = new TextEncoder().encode(JSON.stringify(request));
