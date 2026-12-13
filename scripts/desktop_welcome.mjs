@@ -360,6 +360,10 @@ try {
 
   // 6. Join enters real sync setup with an empty folder for incoming files.
   window = await launch(places);
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
+  await window.click(await window.css(".side-foot button[aria-label='Settings']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.button("Switch vault…"));
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   await window.click(await window.css('button.welcome-choice[aria-label="Join a synced vault"]'));
   const localName = await window.css("form.welcome-card input:not([type])");
