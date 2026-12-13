@@ -1525,7 +1525,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await sheets.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
 
   // 1. The computed value is displayed; the CSV still holds the formula text.
-  await sheets.goTo(budgetPath);
+  await sheets.click(await sheets.css(`nav[aria-label='Files'] button[title='${budgetPath}']`));
   await sheets.until("return document.querySelector('table.sheet-grid') !== null");
   await sheets.until(`return document.querySelector('.sheet-formula-cell[title="=A2*B2"]') !== null`);
   assert.equal(await sheets.run(`return document.querySelector('.sheet-formula-cell[title="=A2*B2"]').textContent`), "6");

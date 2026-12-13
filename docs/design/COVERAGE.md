@@ -85,3 +85,32 @@ Both hosts typechecked. Chromium passed the selected-range add, edit and delete 
 ## Chunk D evidence (December 12, 2026)
 
 The Snowbox Knowledge note exercises inline code, a nested callout and existing note embeds. The rendering harness also edits a folded callout and checks that every surrounding byte survives. The Mermaid harness checks the unboxed figure and the Planned visual editor entry. Chromium passed the focused rendering and embed scenarios on OPFS and IndexedDB, plus the standalone attachment and web embed suites. `web_shell.mjs --rendering-screenshots` wrote 32 paired images to `test-results/ui-d-rendering`. The reference note and the disposable Snowbox note have different sample content. Native rendering and physical touch remain in the branch gate and device checks.
+## Sheet follow-up evidence (December 13, 2026)
+
+Sheet formula evaluation and XLSX export now live in `crates/pkm-sheets-web`,
+shipped as `pkm_sheets.wasm` and fetched by `apps/web/src/core.ts` on the first
+formula read or workbook export. `pkm_web.wasm` keeps the same `pkm_sheet` and
+grid API and the unchanged 570,000-byte Brotli cap; the new lazy module has its
+own cap in `crates/pkm-syntax/harness/wasm-size.mjs`. Both modules have zero
+WASM imports. Desktop still calls the same shared `pkm_core` functions through
+Tauri, so neither host changed semantics.
+
+Release measurements (Bazzite, `--profile wasm`, quality-11 Brotli):
+`pkm_web.wasm` SIZE_WEB raw / SIZE_WEB_BROTLI Brotli; `pkm_sheets_web.wasm`
+SIZE_SHEETS raw / SIZE_SHEETS_BROTLI Brotli. `scripts/web_core_abi.mjs`,
+`scripts/web_mermaid_abi.mjs` and the new `scripts/web_sheets_abi.mjs` check
+the three modules' exports, formula values and XLSX bytes.
+
+`scripts/desktop_window.mjs` adds a separate synthetic vault that checks all
+four sheet features in the native window: a formula shown as its computed
+value while the CSV keeps the formula text, an XLSX workbook written outside
+the vault through the `PKM_TEST_SAVE_FILE` override (values and formulas in
+the bytes), a `.base` view-definition edit that changes only the selected
+YAML key byte-exactly, and a template generated from an object type's fields
+through the shared core.
+
+`web_shell.mjs --sheets-screenshots` captured 32 production/draft comparisons
+in `test-results/ui-j-sheets/`: the sheet grid with formula results and the
+Bases definition editor at 1440×900 and 412×915, in Glacier Light/Dark and
+Comfortable/Compact (`*-formula-app.png`, `*-formula-v9.png`,
+`*-definition-app.png`, `*-definition-v9.png`). DESIGN_COMPARISON
