@@ -369,6 +369,144 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_setting_names_the_default() {
+        assert_eq!(folder_setting(None), FolderSetting::Default);
+        assert_eq!(folder_setting(Some("/")), FolderSetting::VaultRoot);
+        assert_eq!(folder_setting(Some("./")), FolderSetting::BesideNote);
+        assert_eq!(
+            folder_setting(Some("./assets")),
+            FolderSetting::BesideNoteSubfolder("assets".into())
+        );
+        assert_eq!(
+            folder_setting(Some("Media")),
+            FolderSetting::Named("Media".into())
+        );
+        assert_eq!(
+            folder_setting(Some("Deep/Nested")),
+            FolderSetting::Named("Deep/Nested".into())
+        );
+        // A trailing slash on a named folder is spelling, not meaning.
+        assert_eq!(
+            folder_setting(Some("Media/")),
+            FolderSetting::Named("Media".into())
+        );
+    }
+
+    #[test]
+    fn a_folder_setting_refuses_what_it_cannot_name() {
+        for setting in ["", "../x", "./../x", ".hidden", "a//b", "a/./b", "a/../b"] {
+            assert_eq!(
+                folder_setting(Some(setting)).unwrap_err(),
+                AttachmentError::InvalidName,
+                "{setting:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_setting_resolves_against_the_note() {
+        let note = Some("Research/N.md");
+        assert_eq!(
+            resolve_folder_setting(&FolderSetting::Default, note).unwrap(),
+            "Attachments"
+        );
+        assert_eq!(
+            resolve_folder_setting(&FolderSetting::VaultRoot, note).unwrap(),
+            ""
+        );
+        assert_eq!(
+            resolve_folder_setting(&FolderSetting::BesideNote, note).unwrap(),
+            "Research"
+        );
+        assert_eq!(
+            resolve_folder_setting(&FolderSetting::BesideNote, None).unwrap(),
+            ""
+        );
+        assert_eq!(
+            resolve_folder_setting(
+                &FolderSetting::BesideNoteSubfolder("assets".into()),
+                note
+            )
+            .unwrap(),
+            "Research/assets"
+        );
+        assert_eq!(
+            resolve_folder_setting(
+                &FolderSetting::BesideNoteSubfolder("assets".into()),
+                None
+            )
+            .unwrap(),
+            "assets"
+        );
+        assert_eq!(
+            resolve_folder_setting(&FolderSetting::Named("Media".into()), note).unwrap(),
+            "Media"
+        );
+    }
+
+    #[test]
+    fn the_obsidian_setting_maps_onto_a_folder_setting() {
+        let setting = |app_json: &str| {
+            obsidian_folder_setting(Some(app_json)).unwrap()
+        };
+        assert_eq!(setting("{}"), FolderSetting::Default);
+        assert_eq!(
+            setting("{\"attachmentFolderPath\": \"/\"}"),
+            FolderSetting::VaultRoot
+        );
+        assert_eq!(
+            setting("{\"attachmentFolderPath\": \"./\"}"),
+            FolderSetting::BesideNote
+        );
+        assert_eq!(
+            setting("{\"attachmentFolderPath\": \"./sub\"}"),
+            FolderSetting::BesideNoteSubfolder("sub".into())
+        );
+        assert_eq!(
+            setting("{\"attachmentFolderPath\": \"Assets\"}"),
+            FolderSetting::Named("Assets".into())
+        );
+        assert_eq!(setting("not json"), FolderSetting::Default);
+        assert_eq!(
+            obsidian_folder_setting(Some("{\"attachmentFolderPath\": \"../x\"}")).unwrap_err(),
+            AttachmentError::InvalidName
+        );
+    }
+
+    #[test]
+    fn a_folder_import_plan_keeps_shape_and_never_overwrites() {
+        // `taken` holds the paths already in the vault; `files` is one
+        // imported file's source-relative path. A taken final path gains
+        // ` 1`, ` 2`, … like an attachment; another file in the same import
+        // that would land on it is planned after it, so two planned files
+        // never share a path either.
+        let taken = ["Notes/a.md".to_owned(), "Notes/a 1.md".to_owned()];
+        let plan = plan_folder_import(
+            &taken,
+            &[
+                "a.md".to_owned(),
+                "sub/b.png".to_owned(),
+                ".obsidian/app.json".to_owned(),
+                "sub/../evil.md".to_owned(),
+                "deep/deeper/c.md".to_owned(),
+            ],
+        );
+        assert_eq!(plan.copied, vec!["Notes/a 2.md", "Notes/sub/b.png", "Notes/deep/deeper/c.md"]);
+        assert_eq!(
+            plan.skipped,
+            vec![
+                (".obsidian/app.json".to_owned(), "hidden".to_owned()),
+                ("sub/../evil.md".to_owned(), "invalid_path".to_owned()),
+            ]
+        );
+        // A duplicate delivery of one source path plans the second copy
+        // beside the first, never on top of it.
+        let plan = plan_folder_import(&[], &["x.md".to_owned(), "x.md".to_owned()]);
+        assert_eq!(plan.copied, vec!["x.md", "x 1.md"]);
+        assert!(plan.skipped.is_empty());
+    }
+
+    #[test]
     fn embeds_follow_kind() {
         assert_eq!(
             attachment_embed(
