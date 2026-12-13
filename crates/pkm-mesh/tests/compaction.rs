@@ -5,7 +5,7 @@
 //! pending conflict — both sides and their merge base — survives
 //! compaction on disk and in RAM.
 
-use pkm_mesh::{Device, RecoveryKit, connect};
+use pkm_mesh::{Device, RecoveryKit, Replica, connect};
 
 fn vault_pair() -> (Device, Device) {
     let kit = RecoveryKit::generate();
@@ -550,5 +550,38 @@ fn criss_cross_merge_base_dropped_on_one_device_still_merges_identically() {
         shown.as_deref(),
         Some("beta first\nline two\nline three B\nalpha tail\n"),
         "both disjoint edits must survive, got {shown:?}"
+    );
+}
+
+/// MESH-STRESS-06: compaction drops a version that is not a head yet —
+/// a later concurrent edit turns it into the merge base. The view must
+/// stay a pure function of the log, not of which device compacted when.
+/// Two replicas share a three-step text history; the second one compacts
+/// while it has a single head (dropping the grandparent), then both
+/// record the same concurrent edit on top of the grandparent.
+#[test]
+fn a_future_merge_base_dropped_by_compaction_does_not_split_the_view() {
+    let path = "Notes/Plan.md";
+    let base = b"alpha\nbeta\ngamma\n".to_vec();
+    let mut plain = Replica::new("plain");
+    plain.write(path, Some(base.clone()));
+    let base_id = plain.heads(path)[0];
+    plain.write(path, Some(b"ALPHA\nbeta\ngamma\n".to_vec()));
+    plain.write(path, Some(b"ALPHA\nBETA\ngamma\n".to_vec()));
+
+    let mut compacted = plain.clone();
+    // Before the fix this dropped the grandparent's bytes; after it the
+    // bytes stay resident, which is the point of the regression test.
+    compacted.compact();
+
+    // A concurrent edit based on the grandparent arrives at both replicas.
+    let concurrent = b"alpha\nbeta\nGAMMA\n".to_vec();
+    plain.write_based(path, Some(concurrent.clone()), &[base_id]);
+    compacted.write_based(path, Some(concurrent), &[base_id]);
+
+    assert_eq!(
+        compacted.view(),
+        plain.view(),
+        "identical logs must show byte-identical files after a kill/compact"
     );
 }
