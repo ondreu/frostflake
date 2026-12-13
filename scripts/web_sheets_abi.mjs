@@ -1,0 +1,80 @@
+// Calls the lazily loaded sheets module (pkm_sheets.wasm) the way
+// apps/web/src/core.ts does: no imports, same ABI as pkm_web.
+// Usage: node scripts/web_sheets_abi.mjs WASM_FILE
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+
+const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_sheets.wasm");
+const module = await WebAssembly.compile(bytes);
+assert.equal(WebAssembly.Module.imports(module).length, 0, "the sheets module must have no imports");
+const { exports: wasm } = await WebAssembly.instantiate(module, {});
+for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_sheet", "pkm_cell_edit", "pkm_sheet_formulas", "pkm_xlsx_export", "pkm_template_from_fields", "pkm_base_view_edit"]) {
+  assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
+}
+
+function call(name, ...inputs) {
+  const allocations = inputs.map((text) => {
+    const data = new TextEncoder().encode(text);
+    const at = wasm.pkm_alloc(data.length);
+    new Uint8Array(wasm.memory.buffer, at, data.length).set(data);
+    return [at, data.length];
+  });
+  const code = wasm[name](...allocations.flat());
+  for (const [at, length] of allocations) wasm.pkm_free(at, length);
+  return [code, new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice()];
+}
+const decode = (bytes) => new TextDecoder().decode(bytes);
+
+// The grid and a cell edit come from the same module as the formula engine.
+const csv = "\ufeffItem;Note\r\nPump;\r\n";
+const [gridCode, gridBytes] = call("pkm_sheet", csv);
+assert.equal(gridCode, 0);
+assert.deepEqual(JSON.parse(decode(gridBytes)), { delimiter: ";", rows: [["Item", "Note"], ["Pump", ""]] });
+const [cellCode, cellBytes] = call("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 1, value: "a; b" }));
+assert.equal(cellCode, 0);
+const cell = JSON.parse(decode(cellBytes));
+const csvBytes = new TextEncoder().encode(csv);
+const keepBom = new TextDecoder("utf-8", { ignoreBOM: true });
+assert.equal(keepBom.decode(csvBytes.subarray(0, cell.start_byte)) + cell.replacement
+  + keepBom.decode(csvBytes.subarray(cell.end_byte)), csv.replace("Pump;", "Pump;\"a; b\""));
+assert.deepEqual(JSON.parse(decode(call("pkm_cell_edit", csv, JSON.stringify({ row: 1, column: 0, value: "Pump" }))[1])), null);
+assert.equal(call("pkm_cell_edit", csv, "{}")[0], 5);
+
+// Formulas compute values without rewriting the CSV.
+const formulaCsv = "Qty,Price,Total\n2,3,=A2*B2\n";
+const [formulaCode, formulaBytes] = call("pkm_sheet_formulas", formulaCsv);
+assert.equal(formulaCode, 0);
+assert.deepEqual(JSON.parse(decode(formulaBytes)), { values: [[null, null, null], [null, null, "6"]] });
+
+// XLSX carries the shown values and the formula text.
+const [xlsxCode, xlsx] = call("pkm_xlsx_export", JSON.stringify({
+  name: "Budget",
+  rows: [
+    [{ text: "Qty", formula: null }, { text: "Total", formula: null }],
+    [{ text: "2", formula: null }, { text: "6", formula: "A2*3" }],
+  ],
+}));
+assert.equal(xlsxCode, 0);
+assert.equal(decode(xlsx.subarray(0, 2)), "PK");
+assert.ok(decode(xlsx).includes("<f>A2*3</f><v>6</v>"));
+const [tplCode, tplBytes] = call("pkm_template_from_fields", JSON.stringify({
+  type_name: "Person", properties: [["age", "number"], ["name", "text"]],
+}));
+assert.equal(tplCode, 0);
+const tpl = JSON.parse(decode(tplBytes));
+assert.ok(tpl.startsWith("---\ntype: Person\n"), tpl);
+assert.ok(tpl.includes("age:"), tpl);
+const baseSource = 'views:\n  - type: table\n    name: Projects\n    order:\n      - file.name\n    groupOrder:\n      - status\n';
+const [viewCode, viewBytes] = call("pkm_base_view_edit", JSON.stringify({
+  source: baseSource, edit: { view: 0, kind: "cards" },
+}));
+assert.equal(viewCode, 0);
+const viewEdit = JSON.parse(decode(viewBytes));
+assert.equal(viewEdit.patches.length, 1);
+const viewPatch = viewEdit.patches[0];
+const viewBefore = new TextEncoder().encode(baseSource);
+const viewAfter = decode(viewBefore.subarray(0, viewPatch.start_byte)) + viewPatch.replacement
+  + decode(viewBefore.subarray(viewPatch.end_byte));
+assert.equal(viewAfter, baseSource.replace("type: table", "type: cards"));
+assert.ok(viewAfter.includes("    groupOrder:\n      - status\n"));
+console.log("web_sheets_abi: sheets, XLSX, templates and Base view edits OK");

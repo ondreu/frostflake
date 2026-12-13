@@ -299,3 +299,28 @@ fn the_graph_covers_readable_notes_only() {
         "building the graph writes nothing"
     );
 }
+
+/// A `.base` definition is text like a note: the view-definition editor
+/// reads it at a revision and writes only the planned byte patches.
+#[test]
+fn a_base_definition_edit_is_a_revision_checked_note_edit() {
+    let root = fixture();
+    let vault = Vault::open(root.path()).unwrap();
+    let path = "Bases/Projects.base";
+    let note = vault.read_note(path).unwrap();
+    let source = note.source();
+    let start = source.find("type: table").unwrap();
+    let patches = [pkm_core::transaction::Patch {
+        start_byte: start,
+        end_byte: start + "type: table".len(),
+        replacement: "type: cards".into(),
+    }];
+    let receipt = vault
+        .edit_note_patches(path, note.revision(), &patches, None)
+        .unwrap();
+    assert!(receipt.note.source().contains("type: cards"));
+    assert_eq!(
+        fs::read_to_string(root.path().join(path)).unwrap(),
+        source.replace("type: table", "type: cards"),
+    );
+}

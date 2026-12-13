@@ -3758,6 +3758,7 @@ version = "0.1.0"
 dependencies = [
  "pkm-formula",
  "pkm-syntax",
+ "pkm-xlsx",
  "proptest",
  "schemars",
  "serde",
@@ -4172,6 +4173,21 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "pkm-xlsx"
+version = "0.1.0"
+
+[[package]]
+name = "pkm-sheets-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "pkm-objects",
+ "pkm-retrieval",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

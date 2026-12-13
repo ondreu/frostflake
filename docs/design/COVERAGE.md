@@ -14,22 +14,12 @@ Source audit snapshot: 4a40612 (December 11, 2026). Inspected the shared modules
 | artifact-runner.tsx, artifact-view.tsx, artifact-permissions-settings.tsx | Click-to-run, guest DOM preview, fullscreen, source fallback, named grants and revocation | Runtime controls only. Hearth is pending. | `web_embeds.mjs` and `desktop_embeds.mjs` passed on `b37dcc9eb03c`. Chromium screenshots and clicks checked 1440, 1280, 412 and 360 pixels across both themes and densities. Physical Android and WebView2 interaction are pending. |
 | properties.tsx | Text, number, boolean, date, lists/tags, remove/add, read-only | Cover all types, validation and narrow layout | Projects/Glacier.md |
 | tasks-view.tsx | List, Board and Matrix with editable task details, a vault filter, Add task, and live task query blocks | Phone uses List. Device preferences govern the default desktop view, completed rows in List, and Matrix urgency. Query errors and empty results have explicit states. | Tasks.md; `WEB_SPIKE_ONLY=tasks-workspace`, `WEB_SPIKE_ONLY=tasksquery`, `web_shell.mjs --task-screenshots` (32 captures) |
-| bases.tsx, preview-parts.tsx | Wide Base views with editable note properties and unboxed direct Base embeds | The visual definition editor is marked Planned. Transcluded notes preserve read-only rendering. | Projects/Projects.base; `WEB_SPIKE_ONLY=embedded-bases node scripts/web_spike.mjs` |
-| sheet.tsx, markdown-grid.tsx | Editable sheet with cell bar; full-screen Markdown grid with formula bar, recalculation, row and column operations, and exports | XLSX export and CSV/TSV formula calculation are Planned | Mathematics.md; `WEB_SPIKE_ONLY=markdown-grid node scripts/web_spike.mjs` |
+| bases.tsx, preview-parts.tsx, base-definition.tsx | Wide Base views with editable note properties, a view-definition form and unboxed direct Base embeds | The form edits view type, name, filters, columns, sort and limit as minimal YAML patches; unrelated keys and views keep their bytes. | Projects/Projects.base; `WEB_SPIKE_ONLY=sheet-bases node scripts/web_spike.mjs` |
+| sheet.tsx, markdown-grid.tsx | Editable sheet with cell bar and formula bar; full-screen Markdown grid with formula bar, recalculation, row and column operations, and exports | CSV cells starting with `=` compute with the Markdown engine; values are shown, the CSV keeps the formula text. XLSX export writes values plus formulas. | Mathematics.md, Budget.csv; `WEB_SPIKE_ONLY=markdown-grid` and `WEB_SPIKE_ONLY=sheet-bases node scripts/web_spike.mjs` |
 | preview-parts.tsx, comments.tsx | Note/heading/block embeds, math/footnotes, code, images, tables, comments with a range underline and Context review | Tested byte-preserving add, edit and delete. Native focus still needs the branch gate. | Knowledge.md, Mathematics.md, `WEB_SPIKE_ONLY=comment-workspace node scripts/web_spike.mjs` |
 | agent-dock.tsx | Resizable AI dock and an AI workspace with collapsible history. Both report Not connected. | Client integration, tools, skills, connections, scope and conversation history are planned. | `web_shell.mjs` and `web_mobile.mjs` assert the disconnected state |
-| graph/canvas/Mermaid/Excalidraw | Full-panel graph with focusable links, ghost and similarity toggles, scope, pan and zoom. Canvas retains its edit and view tools. | Flowchart visual editing opens from the diagram menu and writes byte patches through the core; unsupported kinds open the source editor. | Canvas and Mermaid seeds; `WEB_SPIKE_ONLY=graph-workspace node scripts/web_spike.mjs` |
-| explorer, search, daily, inbox, object creation | Files and Objects, ordered vault-backed pins, Quick access, Deep search, existing Daily and Inbox, native search with citations | Nested tags show distinct note counts. Tagged note lists, tag renaming and browser semantic search are marked Planned. Template selection continues in chunk B. | `web_shell.mjs` exercises pin persistence, reordering and removal, results, empty and invalid filters. `web_spike.mjs` retains host-filter and citation tests. |
 | graph/canvas/Mermaid/Excalidraw | Full-panel graph with focusable links, ghost and similarity toggles, scope, pan and zoom. Canvas retains its edit and view tools. | Visual Mermaid editing is Planned. | Canvas and Mermaid seeds; `WEB_SPIKE_ONLY=graph-workspace node scripts/web_spike.mjs` |
-| explorer, search, daily, inbox, object creation | Files and Objects, ordered vault-backed pins, Quick access, Deep search with Text/Semantic modes, existing Daily and Inbox, native search with citations. Nested tags open tagged note lists; a previewed subtree rename writes one revision-checked batch and reports its recovery id; similar notes are ranked in Context and the graph. | Both themes, both densities and phone layout follow the example values. Template selection continues in chunk B. | `web_shell.mjs` exercises pins, filters, results and the semantic fallback; `web_tags_search.mjs` and `desktop_tags_search.mjs` cover nested tags, byte-exact rename, ranked similar notes and the fallback. |
-
-## Tag and search connection evidence
-
-The four `Planned` placeholders in `packages/ui/src` are gone. The Tags explorer lists nested tags with descendant note counts, opens the notes of a tag through `host.tagNotes`, filtered by the same shared descendant rule the tree counts, and previews a subtree rename before applying it. Desktop plans and applies rename as one standalone native batch item, so the plan hash, revision checks, journal and recovery id are the core's; the browser plans through the same `pkm-retrieval` core in WASM, journals the plan locally and applies revision-checked byte edits. Notes outside the read scope stay untouched, and read-only vaults see a browse-only tag tree.
-
-Deep search always offers Semantic. It reports when the core answered with a lexical ranking because no local model is available instead of implying semantic ranking happened. Similar notes in Context and the graph use the existing shared TF-IDF core and show scores in rank order.
-
-`packages/ui/tests/tag-actions.test.ts` pins the descendant filter, the rename summary and the fallback rule. `crates/pkm-retrieval/tests/tag_rename_json.rs` and `scripts/web_core_abi.mjs` pin byte-exact plans and the plan hash in both builds. The web and desktop scenarios run on disposable Snowbox copies, including both themes and densities and a phone viewport for the visual review.
+| explorer, search, daily, inbox, object creation | Files and Objects, ordered vault-backed pins, Quick access, Deep search, existing Daily and Inbox, native search with citations | Nested tags show distinct note counts. Tagged note lists, tag renaming and browser semantic search are marked Planned. Template selection continues in chunk B. | `web_shell.mjs` exercises pin persistence, reordering and removal, results, empty and invalid filters. `web_spike.mjs` retains host-filter and citation tests. |
 
 ## Design-first interpretation
 
@@ -43,7 +33,7 @@ The tables describe current capabilities and gaps, not a requirement to retain t
 | graph.tsx | Local/whole vault, depth and ghost nodes; preserve scope/depth and distinguish unresolved links. Force navigation and semantic edges require runtime/core verification. |
 | canvas-view.tsx | Cards/groups, color and label fields, deletion, keyboard movement, fit and zoom; preserve these controls with compact floating tools. |
 | drawing-editor.tsx | Reload latest / keep my drawing conflict recovery; retain both choices. |
-| mermaid-view.tsx | SVG renderer, error handling and a Visual/Source flowchart editor (core-planned byte patches, undo, external reload); unsupported kinds stay hand-editable. Invalid source stays editable. |
+| mermaid-view.tsx | SVG renderer and error handling; visual editor remains planned. Invalid source must stay editable. |
 | explorer.tsx | Files/Objects; Tags disabled. Preserve tree expansion, drawing creation and object navigation. |
 | new-object.tsx | Typed property form, type picker, Create/Cancel, disabled/busy states; single-column picker must not discard form. |
 | context-panel.tsx | Context link rows and related notes; preserve link navigation and excerpts. |
@@ -75,20 +65,9 @@ The editor uses the merged caret and save fixes, a compact formatting toolbar, a
 
 ## Chunk B evidence (December 12, 2026)
 
-The shared Welcome screen uses the official Quiet Crystal mark, equal choices and reduced-motion behavior. Recent vaults retain reopen and remove or delete. Create keeps the profile settings and offers the shared starter plan. Join opens an empty local copy before showing real sync setup. New object opens the compact type picker and keeps the existing typed form and validation. New note can use an existing vault template and folder. Native external vaults still open read-only and use an explicit confirmation to allow or revoke editing. Browser LAN pairing and template generation from custom fields remain Planned. Browser external folder access and applying detected conventions are now implemented and tested (see the vault connection evidence below); Android folder access is still Planned.
+The shared Welcome screen uses the official Quiet Crystal mark, equal choices and reduced-motion behavior. Recent vaults retain reopen and remove or delete. Create keeps the profile settings and offers the shared starter plan. Join opens an empty local copy before showing real sync setup. New object opens the compact type picker and keeps the existing typed form and validation. New note can use an existing vault template and folder. Native external vaults still open read-only and use an explicit confirmation to allow or revoke editing. Browser and Android external folder access, browser LAN pairing, applying detected conventions is marked Planned where the host cannot do them. Template generation from an object type's fields writes `Templates/<Type>.md` through the shared core.
 
 `web_welcome.mjs` covers the registry, seed files, isolation, duplicate refusal, template bytes, starter opt-out, and entry to server pairing. The native welcome and setup harnesses exercise persisted permissions and the empty destination for pairing, pending the native gate. The 64 Welcome and Create captures in `test-results/ui-b-welcome` compare both apps at all four requested sizes, themes and densities. Full pairing and native captures remain unverified locally.
-
-## Tasks connection evidence (December 13, 2026)
-
-The Tasks view's quick form now takes a title, an optional due date, an optional priority, and an optional target note. It composes Obsidian Tasks fields (`📅 YYYY-MM-DD` and the priority emoji) and appends the line through the core's create path; leaving the note empty uses today's daily note. A `tasks` fence in a note renders its core-evaluated results in the rich editor and preview. Ticking a result asks the core to parse the source note again, plans one checkbox byte at the revision the query read, and writes only that patch; the fence stays editable. The two `…Planned` placeholders no longer render: the Add task control is absent where the host cannot write tasks, and a query block reports unavailability instead.
-
-`packages/ui/tests/tasks-model.test.ts` covers the composed line; `packages/ui/tests/task-toggle.test.ts` covers the revision-checked one-byte plan and its stale/missing cases. `WEB_SPIKE_ONLY=tasksquery` and `tasks-workspace` in `scripts/web_spike.mjs` check a query that lists matches, a tick that changes exactly one byte of the source note, and byte-exact appends to the daily note and a chosen note on both OPFS and IndexedDB. `scripts/desktop_window.mjs` checks the rendered block and tick in the native rich editor. Rendering evidence: 32 paired captures in `test-results/ui-h-tasks/` at 1440×900, 1280×720, 412×915 and 360×800, in Glacier Light/Dark and Comfortable/Compact.
-## Vault connection evidence (December 13, 2026)
-
-The three Planned vault entries are now connected. Detected daily notes, templates, task syntax, object candidates and bases are previewed before "Apply detected conventions"; applying writes only `.frostflake/conventions.json` through the shared config path and updates the device's daily-note settings. Existing notes are never rewritten. The default location for new vaults is a Frostflake folder in Documents, chosen on Welcome and in Settings; changing it never moves a vault. On Chromium, "Open a folder…" uses `showDirectoryPicker`, reads the picked handle in place and stays read-only until the user confirms editing; other browsers keep the disabled choice with a plain explanation.
-
-The shared model and browser picker have failing-first unit tests (`packages/ui/tests/conventions-model.test.ts`, `apps/web/tests/directory-fs.test.ts`); `scripts/desktop_welcome.mjs` covers the default folder, the apply preview, config-only writes and a new daily note in the vault's own `DD.MM.YYYY` folder, while `scripts/web_welcome.mjs` covers a handle read in Chromium, the refused write and the clean refusal elsewhere. Both themes and densities at desktop and phone sizes are captured by the welcome screenshot pass.
 
 ## Preparation evidence (December 11)
 
@@ -106,3 +85,45 @@ Both hosts typechecked. Chromium passed the selected-range add, edit and delete 
 ## Chunk D evidence (December 12, 2026)
 
 The Snowbox Knowledge note exercises inline code, a nested callout and existing note embeds. The rendering harness also edits a folded callout and checks that every surrounding byte survives. The Mermaid harness checks the unboxed figure and the Planned visual editor entry. Chromium passed the focused rendering and embed scenarios on OPFS and IndexedDB, plus the standalone attachment and web embed suites. `web_shell.mjs --rendering-screenshots` wrote 32 paired images to `test-results/ui-d-rendering`. The reference note and the disposable Snowbox note have different sample content. Native rendering and physical touch remain in the branch gate and device checks.
+## Sheet follow-up evidence (December 13, 2026)
+
+The whole sheet and Base-edit surface (grid, cell patches, formula values, XLSX export, template generation and view-definition patches) now lives in `crates/pkm-sheets-web`,
+shipped as `pkm_sheets.wasm` and fetched by `apps/web/src/core.ts` on the first
+sheet read, cell edit, formula read, workbook export, template generation or view-definition edit. `pkm_web.wasm` keeps the same `pkm_sheet` and
+grid API and the unchanged 570,000-byte Brotli cap; the new lazy module has its
+own cap in `crates/pkm-syntax/harness/wasm-size.mjs`. Both modules have zero
+WASM imports. Desktop still calls the same shared `pkm_core` functions through
+Tauri, so neither host changed semantics.
+
+Release measurements (Bazzite, `--profile wasm`, quality-11 Brotli):
+`pkm_web.wasm` 2,474,420 raw / 568,272 Brotli (under the unchanged 570,000 cap);
+`pkm_sheets_web.wasm` 298,159 raw / 99,128 Brotli (cap 104,000). `scripts/web_core_abi.mjs`,
+`scripts/web_mermaid_abi.mjs` and the new `scripts/web_sheets_abi.mjs` check
+the three modules' exports, formula values and XLSX bytes.
+
+`scripts/desktop_window.mjs` adds a separate synthetic vault that checks all
+four sheet features in the native window: a formula shown as its computed
+value while the CSV keeps the formula text, an XLSX workbook written outside
+the vault through the `PKM_TEST_SAVE_FILE` override (values and formulas in
+the bytes), a `.base` view-definition edit that changes only the selected
+YAML key byte-exactly, and a template generated from an object type's fields
+through the shared core.
+
+`web_shell.mjs --sheets-screenshots` captured 32 production/draft comparisons
+in `test-results/ui-j-sheets/`: the sheet grid with formula results and the
+Bases definition editor at 1440×900 and 412×915, in Glacier Light/Dark and
+Comfortable/Compact (`*-formula-app.png`, `*-formula-v9.png`,
+`*-definition-app.png`, `*-definition-v9.png`).
+
+The production captures were compared with the V9 Grid and Bases draft pages
+captured alongside them. No spacing, token, radius or overflow regression was
+visible in either theme or density: the grid keeps its cell borders and thin
+selection ring, and the definition form keeps the shared field, button and
+panel tokens down to 412 px. Remaining differences are content or scope, not
+design drift: the V9 Grid page is a full-screen table with different sample
+data while the production capture is a CSV sheet in the note view; the V9 Bases
+page shows a read-only table and has no definition editor counterpart. The
+production editor still says "Not supported yet, so left out: groupOrder in
+view Projects" — groupOrder is preserved byte-exactly but is not editable. On
+a phone the Base toolbar wraps its overflow ellipsis onto its own row. Physical
+touch was not exercised; the phone captures use an emulated 412×915 viewport.

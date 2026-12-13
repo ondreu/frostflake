@@ -3951,6 +3951,7 @@ version = "0.1.0"
 dependencies = [
  "pkm-formula",
  "pkm-syntax",
+ "pkm-xlsx",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3983,6 +3984,7 @@ dependencies = [
  "pkm-mermaid",
  "pkm-mesh",
  "pkm-mesh-native",
+ "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
  "pkm-sync",
@@ -4153,7 +4155,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305 0.10.1",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek",
  "getrandom 0.3.4",
  "pkm-core",
  "serde",
@@ -4167,7 +4169,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305 0.10.1",
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek",
  "getrandom 0.3.4",
  "pkm-mesh",
  "pkm-sync",
@@ -4260,6 +4262,10 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "pkm-xlsx"
+version = "0.1.0"
 
 [[package]]
 name = "plist"

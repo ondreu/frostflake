@@ -660,7 +660,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
             else void onCellEdit(unit, row, column, value);
           }}
           plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
-          recalculate={onRecalculate && (() => onRecalculate(unit))} undo={onUndo} redo={onRedo} />
+          recalculate={onRecalculate && (() => onRecalculate(unit))} undo={onUndo} redo={onRedo}
+          exportXlsx={ctx.host.exportXlsx && ((name, rows) => ctx.host.exportXlsx!(name, rows))} />
       </FullScreen>}
     </div>
   );
