@@ -254,7 +254,7 @@ async function openNote(page, path, view = "source") {
   }
   await files.locator(`button[title="${path}"]`).click();
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
-  await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null || document.querySelector(".note-header") !== null);
+  await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null || [...document.querySelectorAll("textarea")].some((field) => field.value !== undefined && field.closest("label")?.textContent.trim().startsWith("Markdown")));
   // A drawing's preview is its Excalidraw editor, named "Drawing" in the toggle.
   const previewName = isDrawingFile(path) ? "Drawing" : /\.(csv|tsv)$/i.test(path) ? "Grid" : "Preview";
   const wanted = view === "source" ? "Source" : view === "grid" ? "Grid" : previewName;
@@ -1241,7 +1241,7 @@ async function scenario(kind, url, workspace) {
   assert.ok(await page.getByRole("button", { name: "Save change" }).isDisabled());
   assert.deepEqual((await exportStore(page))[DAILY], external);
   await page.getByRole("button", { name: "Reload latest version" }).click();
-  await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null || document.querySelector(".note-header") !== null);
+  await page.waitForFunction(() => { const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim() === "Save change"); return b !== undefined && !b.disabled; });
   assert.equal(await replacementField(page).inputValue(), "Draft the outline and the summary");
   await selectText(page, "Draft the outline");
   assert.equal(await save(page), "Change saved.");
