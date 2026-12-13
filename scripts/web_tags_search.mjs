@@ -82,7 +82,7 @@ try {
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
   const similar = page.getByRole("group", { name: "Similar notes" });
   await similar.waitFor();
-  assert.match(await similar.locator(".ctx-score").first().innerText(), /\d\.\d\d/,
+  assert.match(await similar.locator(".ctx-score").first().innerText(), /^\d+%$/,
     "similar notes are ranked by score");
 
   await page.getByRole("button", { name: "Tags", exact: true }).click();
