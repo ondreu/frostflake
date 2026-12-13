@@ -948,3 +948,9 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
 - gate-st merged (`fa5edaa`, all six jobs green, run 49047216474): Iris's sync-server stress fixes (SSS-02, 04, 08, 09, 10, 11) and mesh stress fixes (MESH-01, 03, 04, 05) with `MERGE_ALGORITHM` 11 (artifact state union plus criss-cross virtual merge base); the stress transport now serves checkpoints. Open: MESH-STRESS-06 (kill -9 probe divergence).
 - gate-cmr04 re-gated over `fa5edaa` as `e482fe1` (CMR-04 optional Argon2id passphrase; confirmed restore re-baseline in Settings → Sync, MCP `confirm_sync_restore`, CLI `--confirm-restore`); one test fixed for the new `revive` field. Follow-up: passphrase input on the restore screens and in the kit-restore CLI/MCP tools.
 - Iris: sheets task restarted (must keep `WEB_BROTLI_CAP = 570_000`); local network sync UI started; tags/search, tasks, mermaid, vault still running.
+
+### Status — December 13, ~02:00 UTC
+
+- gate-cmr04 merged (`14f741b`; run 49049451336 green on all six jobs, main moved only in docs before the push): CMR-04 optional Argon2id recovery passphrase and the user-confirmed restore re-baseline (Settings → Sync, MCP `confirm_sync_restore`, CLI `--confirm-restore`). Follow-up task running: passphrase input on the restore screens and kit-restore tools.
+- gate-ui1 merged (`a4f1ac9`; green on all six jobs over `14f741b`): visual Mermaid flowchart editor (Visual/Source, every edit a revision-checked core write) and Tasks (Add task quick field, live ```tasks query blocks that tick through one-byte core writes). Both "Planned" placeholders removed.
+- Tags/search connect: desktop window check failed (Files row `Gallery.md` never appeared); restarted with the failure. Flake seen once on the tasks branch: web_sync "second pending conflict" timeout (passed on rerun); watch for a repeat.
