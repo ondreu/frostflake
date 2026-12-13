@@ -316,7 +316,7 @@ async function captureMatrix() {
         if (values["sheets-screenshots"]) {
           // The production grid shows a formula's computed value; the draft
           // Grid view is the design reference for the same surface.
-          await file(app, "Budget.csv").click();
+          await app.locator('nav[aria-label="Files"] button[title="Budget.csv"]').click();
           await app.locator(".sheet-grid").waitFor();
           const cell = app.locator('.sheet-formula-cell[title="=A2*B2"]');
           await cell.waitFor();
@@ -332,7 +332,7 @@ async function captureMatrix() {
           // The Bases definition editor is opened from a real `.base` file.
           // On a phone the explorer closes when a file opens, so go back first.
           if (mobile) await app.getByRole("button", { name: "Back", exact: true }).click();
-          await file(app, "Definitions.base").click();
+          await app.locator('nav[aria-label="Files"] button[title="Definitions.base"]').click();
           await app.locator(".base-view").waitFor();
           await app.getByRole("button", { name: "Edit view definition" }).click();
           await app.locator(".base-definition").waitFor();
