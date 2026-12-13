@@ -45,10 +45,7 @@ pub fn task_completion(source: &[u8], request: &[u8]) -> (i32, String) {
     };
     match pkm_retrieval::metadata::task_completion_json(source, request) {
         Ok(json) => (0, json),
-        Err(code) => (
-            5,
-            serde_json::json!({ "code": code }).to_string(),
-        ),
+        Err(code) => (5, serde_json::json!({ "code": code }).to_string()),
     }
 }
 
@@ -62,10 +59,7 @@ pub fn natural_date(request: &[u8]) -> (i32, String) {
     };
     match pkm_core::task_dates::natural_date_json(request) {
         Ok(json) => (0, json),
-        Err(code) => (
-            5,
-            serde_json::json!({ "code": code }).to_string(),
-        ),
+        Err(code) => (5, serde_json::json!({ "code": code }).to_string()),
     }
 }
 
