@@ -712,7 +712,8 @@ mod tests {
 
         let plain = KitDraft::new();
         let plain_words = plain.words().join(" ");
-        let restored = KitDraft::restore(&plain_words, "").expect("a kit without a passphrase restores");
+        let restored =
+            KitDraft::restore(&plain_words, "").expect("a kit without a passphrase restores");
         assert_eq!(restored.server_content_key(), plain.server_content_key());
         assert_eq!(restored.recovery_public(), plain.recovery_public());
     }

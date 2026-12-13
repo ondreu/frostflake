@@ -1,7 +1,12 @@
 mod http;
 mod mesh;
 
-use std::{collections::BTreeMap, env, io, path::{Path, PathBuf}, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    env, io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pkm_core::{EditError, Note, Revision};
 use pkm_mesh::RecoveryKit;
@@ -2060,13 +2065,18 @@ impl Server {
         Parameters(input): Parameters<RestoreKit>,
     ) -> Result<CallToolResult, ErrorData> {
         let passphrase = match input.passphrase_file.as_deref() {
-            Some(path) => read_private(Path::new(path))
-                .map_err(|_| ErrorData::internal_error("the passphrase file could not be read", None))?,
+            Some(path) => read_private(Path::new(path)).map_err(|_| {
+                ErrorData::internal_error("the passphrase file could not be read", None)
+            })?,
             None => String::new(),
         };
         match kit_fingerprint(&input.words, &passphrase) {
-            Ok(fingerprint) if input.expected_fingerprint.as_deref()
-                .is_some_and(|expected| !fingerprint.eq_ignore_ascii_case(expected.trim())) => {
+            Ok(fingerprint)
+                if input
+                    .expected_fingerprint
+                    .as_deref()
+                    .is_some_and(|expected| !fingerprint.eq_ignore_ascii_case(expected.trim())) =>
+            {
                 Ok(CallToolResult::structured_error(json!({
                     "error": "kit_mismatch",
                     "message": "The words or passphrase do not match."

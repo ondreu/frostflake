@@ -89,9 +89,10 @@ fn expected_fingerprint(arguments: &[String]) -> Option<String> {
 /// Reads a kit passphrase only from a 0600 file or piped stdin. It is never
 /// accepted as a flag value, so it cannot appear in argv, logs or status.
 fn kit_passphrase(arguments: &mut Vec<String>) -> Result<String, String> {
-    let file = if let Some(position) = arguments.iter().position(|value| {
-        value == "--passphrase-file" || value.starts_with("--passphrase-file=")
-    }) {
+    let file = if let Some(position) = arguments
+        .iter()
+        .position(|value| value == "--passphrase-file" || value.starts_with("--passphrase-file="))
+    {
         let equals = arguments[position]
             .strip_prefix("--passphrase-file=")
             .map(str::to_owned);
@@ -632,8 +633,10 @@ fn main() -> ExitCode {
     if let [command, path, rest @ ..] = arguments.as_slice()
         && command == "kit-key"
         && rest.iter().all(|value| {
-            value == "--passphrase-file" || value.starts_with("--passphrase-file=")
-                || value == "--expect-fingerprint" || value.starts_with("--expect-fingerprint=")
+            value == "--passphrase-file"
+                || value.starts_with("--passphrase-file=")
+                || value == "--expect-fingerprint"
+                || value.starts_with("--expect-fingerprint=")
         })
     {
         let mut args = arguments.clone();

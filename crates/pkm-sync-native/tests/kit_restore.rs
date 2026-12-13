@@ -27,7 +27,10 @@ fn kit_file(dir: &Path, kit: &RecoveryKit) -> std::path::PathBuf {
     private_file(
         dir,
         "kit.txt",
-        &format!("Frostflake device group recovery kit.\n{}\n", kit.words().join(" ")),
+        &format!(
+            "Frostflake device group recovery kit.\n{}\n",
+            kit.words().join(" ")
+        ),
     )
 }
 
@@ -53,13 +56,20 @@ fn a_passphrase_kit_restores_from_a_private_file_and_not_from_argv() {
         .args(["--expect-fingerprint", &kit.recovery_public("")[..16]])
         .output()
         .expect("run kit-key");
-    assert!(output.status.success(), "kit-key failed: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "kit-key failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), key_of(&kit));
 
     // The passphrase is not in argv; only the private file's path is. The
     // wrong passphrase and the missing one give the same quiet refusal.
     let err = String::from_utf8_lossy(&output.stderr);
-    assert!(!err.contains("the right phrase"), "the passphrase reached stderr");
+    assert!(
+        !err.contains("the right phrase"),
+        "the passphrase reached stderr"
+    );
     let expected = kit.recovery_public("")[..16].to_owned();
     for wrong in ["a wrong phrase", ""] {
         let wrong_path = private_file(dir.path(), "wrong.txt", &format!("{wrong}\n"));
@@ -77,9 +87,15 @@ fn a_passphrase_kit_restores_from_a_private_file_and_not_from_argv() {
             String::from_utf8_lossy(&refused.stdout),
             String::from_utf8_lossy(&refused.stderr)
         );
-        assert!(!text.contains(&key_of(&kit)), "a wrong passphrase derived the key");
+        assert!(
+            !text.contains(&key_of(&kit)),
+            "a wrong passphrase derived the key"
+        );
         assert!(!text.contains(wrong), "the passphrase reached the output");
-        assert!(!text.contains(&expected), "the fingerprint is not a secret, but needs no display");
+        assert!(
+            !text.contains(&expected),
+            "the fingerprint is not a secret, but needs no display"
+        );
     }
 }
 
@@ -93,7 +109,11 @@ fn a_kit_without_a_passphrase_still_restores_without_a_file() {
         .arg(&kit_path)
         .output()
         .expect("run kit-key");
-    assert!(output.status.success(), "kit-key failed: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "kit-key failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), key_of(&kit));
 }
 
@@ -118,6 +138,10 @@ fn a_passphrase_can_come_from_piped_stdin() {
         .write_all(b"from a pipe\n")
         .expect("write the passphrase to stdin");
     let output = child.wait_with_output().expect("wait for kit-key");
-    assert!(output.status.success(), "kit-key failed: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "kit-key failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), key_of(&kit));
 }
