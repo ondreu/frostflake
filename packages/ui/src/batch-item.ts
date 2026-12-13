@@ -4,7 +4,8 @@ export type Operation =
   | { kind: "append_task"; expected_revision: string; line: string }
   | { kind: "set_frontmatter"; expected_revision: string; set?: Record<string, unknown>; remove?: string[] }
   | { kind: "move"; expected_revision: string; new_path: string; link_updates: LinkUpdate[] }
-  | { kind: "delete"; expected_revision: string };
+  | { kind: "delete"; expected_revision: string }
+  | { kind: "rename_tag"; from: string; to: string; plan: string };
 export type LinkUpdate = {
   path: string; expected_revision: string; start_byte: number; end_byte: number; replacement: string;
 };

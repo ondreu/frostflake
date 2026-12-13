@@ -945,7 +945,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           onOpen={(next) => void openBeside(next, true)} onSummary={setGraphSummary} />
       </div>}
       {workspace.tabs.some((tab) => tab.id === SEARCH.id) && <div hidden={!searchOn}>
-        <DeepSearch host={host} semantic={!!searchExtras} open={(next) => void openPath(next)} />
+        <DeepSearch host={host} open={(next) => void openPath(next)} />
         {searchExtras && capabilities.search && <details className="search-extra">
           <summary>{t("search.citations", "Search with citations")}</summary>{searchExtras(context)}
         </details>}
