@@ -11,6 +11,8 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 use pkm_core::file_kind::{FileKind, SNIFF_LEN, classify};
 
+use sha2::Digest;
+
 use crate::{Vault, VaultError};
 
 /// The receipt of an attachment import: where the file landed and the
@@ -19,6 +21,26 @@ use crate::{Vault, VaultError};
 pub struct AttachmentReceipt {
     pub path: String,
     pub embed: String,
+}
+
+/// What an [`Vault::attachment_info`] read reports: the file's exact size
+/// and revision (the hash of its bytes, as everywhere) and its kind. The
+/// bytes themselves are [`Vault::read_attachment`]'s.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct AttachmentInfo {
+    pub path: String,
+    pub size: u64,
+    pub file_kind: FileKind,
+    pub revision: String,
+}
+
+/// The outcome of an [`Vault::import_folder`]: every source path that
+/// landed and its final vault path, and every source path that did not
+/// with its reason (`hidden`, `invalid_path`, `too_large`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FolderImportReport {
+    pub copied: Vec<String>,
+    pub skipped: Vec<(String, String)>,
 }
 
 fn attachment_error(code: &'static str, message: impl Into<String>) -> VaultError {
@@ -162,7 +184,7 @@ impl Vault {
         folder: Option<&str>,
         note_path: Option<&str>,
     ) -> Result<AttachmentReceipt, VaultError> {
-        self.plan_and_write_attachment(bytes, name, folder, note_path, 64 * 1024 * 1024)
+        self.plan_and_write_attachment(bytes, name, folder, note_path, 64 * 1024 * 1024, None)
     }
 
     /// Like [`Vault::import_attachment`] with the caller's size limit
@@ -175,7 +197,24 @@ impl Vault {
         note_path: Option<&str>,
         limit: u64,
     ) -> Result<AttachmentReceipt, VaultError> {
-        self.plan_and_write_attachment(bytes, name, folder, note_path, limit)
+        self.plan_and_write_attachment(bytes, name, folder, note_path, limit, None)
+    }
+
+    /// Like [`Vault::import_attachment_limited`] with the device's
+    /// attachment-folder setting (Settings → Editor, in the Obsidian
+    /// spellings): it names the folder only in our own vaults, exactly as
+    /// the web host plans it, so an external vault's own
+    /// `attachmentFolderPath` still wins on every host.
+    pub fn import_attachment_with_setting(
+        &self,
+        bytes: &[u8],
+        name: &str,
+        folder: Option<&str>,
+        note_path: Option<&str>,
+        limit: u64,
+        device_setting: Option<&str>,
+    ) -> Result<AttachmentReceipt, VaultError> {
+        self.plan_and_write_attachment(bytes, name, folder, note_path, limit, device_setting)
     }
 
     fn plan_and_write_attachment(
@@ -185,6 +224,7 @@ impl Vault {
         folder: Option<&str>,
         note_path: Option<&str>,
         limit: u64,
+        device_setting: Option<&str>,
     ) -> Result<AttachmentReceipt, VaultError> {
         pkm_core::attachments::check_attachment_name(name)
             .map_err(|error| attachment_error(error.code(), error.to_string()))?;
@@ -207,9 +247,20 @@ impl Vault {
                 .map_err(|error| attachment_error(error.code(), error.to_string()))?,
             None => None,
         };
-        let target_folder =
-            pkm_core::attachments::attachment_folder(folder, obsidian.as_deref(), note_path)
+        let target_folder = if let Some(explicit) = folder {
+            pkm_core::attachments::attachment_folder(Some(explicit), None, note_path)
+        } else if let Some(obsidian_folder) = obsidian.as_deref() {
+            pkm_core::attachments::attachment_folder(None, Some(obsidian_folder), note_path)
+        } else if let Some(setting) = device_setting {
+            // Our own vaults: the device setting names the folder, planned
+            // by the same core rule the web host uses.
+            let parsed = pkm_core::attachments::folder_setting(Some(setting))
                 .map_err(|error| attachment_error(error.code(), error.to_string()))?;
+            pkm_core::attachments::resolve_folder_setting(&parsed, note_path)
+        } else {
+            pkm_core::attachments::attachment_folder(None, None, note_path)
+        }
+        .map_err(|error| attachment_error(error.code(), error.to_string()))?;
         self.check_write(Path::new(&target_folder))?;
         // Names already in use in the target folder, so the planned name
         // is free: a file, a folder, or a link at the candidate path all
@@ -321,6 +372,94 @@ impl Vault {
             return Err(VaultError::InvalidNotePath);
         }
         Ok(file)
+    }
+
+    /// Size, kind and revision of one attachment, without returning its
+    /// bytes: the revision is the hash of the exact bytes, so a caller can
+    /// tell whether the file changed since it last looked. Same path,
+    /// scope and link rules as [`Vault::read_attachment`].
+    pub fn attachment_info(&self, path: &str) -> Result<AttachmentInfo, VaultError> {
+        let mut file = self.open_attachment(path)?;
+        let mut head = Vec::with_capacity(SNIFF_LEN);
+        (&file).take(SNIFF_LEN as u64).read_to_end(&mut head)?;
+        let kind = classify(path, &head);
+        // The revision covers every byte, hashed as it streams so a large
+        // file is never held whole just to be described; the size counts
+        // the same bytes, so a file that grew meanwhile is described as
+        // read here.
+        let mut digest: sha2::Sha256 = Digest::new();
+        digest.update(&head);
+        let mut total = head.len() as u64;
+        let mut rest = [0u8; 8192];
+        loop {
+            let read = file.read(&mut rest)?;
+            if read == 0 {
+                break;
+            }
+            digest.update(&rest[..read]);
+            total += read as u64;
+        }
+        Ok(AttachmentInfo {
+            path: path.to_owned(),
+            size: total,
+            file_kind: kind,
+            revision: format!("{:x}", digest.finalize()),
+        })
+    }
+
+    /// Imports a whole folder's files into the vault, keeping the shape:
+    /// each source-relative path lands at the same vault-relative path,
+    /// never overwriting — a taken path (in the vault, or planned earlier
+    /// in this import) gains ` 1`, ` 2`, …. Hidden entries (any segment
+    /// starting with `.`, so nothing of `.obsidian/` or `.frostflake/`
+    /// comes over) and paths that are not plain relative paths are
+    /// skipped and named; a file over `limit` is skipped as `too_large`.
+    /// Every write goes through the attachment write path (staged,
+    /// link-free, audited), so one file cannot follow a link out of the
+    /// vault or replace another's bytes.
+    pub fn import_folder(
+        &self,
+        files: &[(String, Vec<u8>)],
+        limit: u64,
+    ) -> Result<FolderImportReport, VaultError> {
+        let sources: Vec<String> = files.iter().map(|(path, _)| path.clone()).collect();
+        let taken = self.list_files()?;
+        let plan = pkm_core::attachments::plan_folder_import(&taken, &sources);
+        let mut report = FolderImportReport {
+            copied: Vec::new(),
+            skipped: plan.skipped.clone(),
+        };
+        // Both lists keep the caller's order: walk the sources once,
+        // consuming the plan's copied and skipped entries in order (they
+        // were built in that order), so each file meets its own entry.
+        let mut copied = plan.copied.iter();
+        let mut skipped = plan
+            .skipped
+            .iter()
+            .map(|(path, reason)| (path.as_str(), reason.as_str()));
+        for (source, bytes) in files {
+            if let Some((skipped_source, _)) = skipped.clone().next()
+                && skipped_source == source.as_str()
+            {
+                // The planner already reported it; the source column
+                // keeps the caller's spelling.
+                skipped.next();
+                continue;
+            }
+            let Some(target) = copied.next() else {
+                continue;
+            };
+            if bytes.len() as u64 > limit {
+                report
+                    .skipped
+                    .push((source.clone(), "too_large".to_owned()));
+                continue;
+            }
+            self.check_write(Path::new(target))?;
+            self.write_attachment_file(target, bytes)?;
+            report.copied.push(target.clone());
+        }
+        Ok(report)
     }
 }
 
@@ -519,6 +658,134 @@ mod tests {
             Err(VaultError::InvalidNotePath)
         ));
         assert!(vault.external_path("Attachments/a b.pdf").is_ok());
+    }
+
+    #[test]
+    fn attachment_info_reports_size_kind_and_revision() {
+        let root = fixture();
+        let vault = Vault::open(root.path()).unwrap();
+        let info = vault.attachment_info("Attachments/a b.pdf").unwrap();
+        assert_eq!(info.path, "Attachments/a b.pdf");
+        assert_eq!(info.size, 9);
+        assert_eq!(info.file_kind, FileKind::Pdf);
+        assert_eq!(
+            info.revision,
+            pkm_core::Revision::of(b"%PDF-1.7\n").to_string()
+        );
+        assert!(vault.attachment_info("Attachments/missing.pdf").is_err());
+        assert!(matches!(
+            vault
+                .attachment_info("Attachments/raw.bin")
+                .unwrap()
+                .file_kind,
+            FileKind::Other { .. }
+        ));
+    }
+
+    #[test]
+    fn import_folder_copies_the_shape_and_never_overwrites() {
+        let root = fixture();
+        let vault = Vault::open(root.path()).unwrap();
+        let report = vault
+            .import_folder(
+                &[
+                    ("Imported/a.md".to_owned(), b"# A\n".to_vec()),
+                    ("Imported/pic.png".to_owned(), b"\x89PNG".to_vec()),
+                    (
+                        "Attachments/a b.pdf".to_owned(),
+                        b"replacement bytes".to_vec(),
+                    ),
+                    (".obsidian/app.json".to_owned(), b"{}".to_vec()),
+                ],
+                64 * 1024 * 1024,
+            )
+            .unwrap();
+        assert_eq!(
+            report.copied,
+            vec![
+                "Imported/a.md".to_owned(),
+                "Imported/pic.png".to_owned(),
+                "Attachments/a b 1.pdf".to_owned(),
+            ]
+        );
+        assert_eq!(
+            report.skipped,
+            vec![(".obsidian/app.json".to_owned(), "hidden".to_owned())]
+        );
+        // The existing file kept its bytes; the import landed beside it.
+        assert_eq!(
+            vault.read_attachment("Attachments/a b.pdf", 64).unwrap(),
+            b"%PDF-1.7\n"
+        );
+        assert_eq!(
+            vault.read_attachment("Attachments/a b 1.pdf", 64).unwrap(),
+            b"replacement bytes"
+        );
+        assert_eq!(
+            vault.read_attachment("Imported/a.md", 64).unwrap(),
+            b"# A\n"
+        );
+        // An over-limit file is skipped and named, not written.
+        let report = vault
+            .import_folder(&[("big.bin".to_owned(), vec![0u8; 10])], 4)
+            .unwrap();
+        assert!(report.copied.is_empty());
+        assert_eq!(
+            report.skipped,
+            vec![("big.bin".to_owned(), "too_large".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_device_setting_names_the_folder_only_in_our_own_vaults() {
+        // Our vault: the device setting applies (beside the note).
+        let root = fixture();
+        let vault = Vault::open(root.path()).unwrap();
+        let receipt = vault
+            .import_attachment_with_setting(
+                b"bytes",
+                "pic.png",
+                None,
+                Some("Note.md"),
+                1024,
+                Some("./"),
+            )
+            .unwrap();
+        assert_eq!(receipt.path, "pic.png");
+        assert_eq!(receipt.embed, "![[pic.png]]");
+        // An invalid device setting is refused, never silently replaced.
+        assert!(
+            vault
+                .import_attachment_with_setting(
+                    b"b",
+                    "x.png",
+                    None,
+                    Some("Note.md"),
+                    1024,
+                    Some("../x")
+                )
+                .is_err()
+        );
+        // An external Obsidian vault's own setting wins over the device's.
+        let root = fixture();
+        fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+        fs::write(
+            root.path().join(".obsidian/app.json"),
+            "{\"attachmentFolderPath\": \"Assets\"}",
+        )
+        .unwrap();
+        let vault = Vault::open(root.path()).unwrap();
+        let receipt = vault
+            .import_attachment_with_setting(
+                b"bytes",
+                "pic.png",
+                None,
+                Some("Note.md"),
+                1024,
+                Some("./"),
+            )
+            .unwrap();
+        assert_eq!(receipt.path, "Assets/pic.png");
     }
 
     #[test]

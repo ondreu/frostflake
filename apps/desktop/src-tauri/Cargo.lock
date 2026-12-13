@@ -4269,6 +4269,7 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "unicode-normalization",
  "uuid",
  "windows-sys 0.61.2",

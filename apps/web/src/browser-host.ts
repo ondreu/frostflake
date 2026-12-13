@@ -2,7 +2,7 @@ import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Com
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
-import { importEmbed, uniqueImportName } from "../../../packages/ui/src/import-names.ts";
+import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions.ts";
@@ -90,42 +90,6 @@ function headingAbove(source: string, at: number): string | undefined {
 const APP_JSON_PATH = ".obsidian/app.json";
 /** The largest attachment a host imports, as the desktop caps it (64 MiB). */
 const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
-
-/** The Obsidian `attachmentFolderPath` of `appJson` text, or null: `"/"`, `"./"`, `"./sub"`, or a named folder. Invalid JSON and unusable values name none. */
-function obsidianFolder(appJson: string | null): string | null {
-  if (appJson === null) return null;
-  let parsed: unknown;
-  try { parsed = JSON.parse(appJson); } catch { return null; }
-  const raw = (parsed as { attachmentFolderPath?: unknown })?.attachmentFolderPath;
-  if (typeof raw !== "string") return null;
-  const value = raw.trim();
-  if (value === "" || value === "/") return value === "/" ? "/" : null;
-  if (value === "./") return "./";
-  if (value.startsWith("./")) {
-    const sub = value.slice(2).replace(/\/$/, "");
-    const segments = sub.split("/");
-    if (segments.every((seg) => seg !== "" && seg !== "." && seg !== ".." && !seg.startsWith("."))) return `./${sub}`;
-    return null;
-  }
-  const named = value.replace(/^\/+|\/+$/g, "");
-  if (named === "") return null;
-  if (named.split("/").some((seg) => seg.startsWith("."))) return null;
-  return named;
-}
-
-/** The vault folder an import goes to: an explicit folder wins; otherwise the Obsidian setting against the note; otherwise our default. */
-function importFolder(explicit: string | undefined, obsidian: string | null, notePath: string | undefined): string {
-  if (explicit !== undefined) return explicit.replace(/^\/+|\/+$/g, "");
-  const noteFolder = notePath && notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "";
-  if (obsidian === null) return "Attachments";
-  if (obsidian === "/") return "";
-  if (obsidian === "./") return noteFolder;
-  if (obsidian.startsWith("./")) {
-    const sub = obsidian.slice(2);
-    return noteFolder === "" ? sub : `${noteFolder}/${sub}`;
-  }
-  return obsidian;
-}
 
 /** Refuses a file name that is not one plain name (no separators, no traversal, not hidden), as the core does. */
 function checkImportName(name: string): void {
@@ -288,6 +252,21 @@ export function browserHost(
       ? Promise.resolve(null)
       : openDraftStore(`${store.kind}:${draftVaultId}`).catch(() => null);
     return draftsPromise;
+  };
+  /**
+   * The device's attachment-folder setting (Settings → Editor), read fresh
+   * for each import so a change applies at once. An external vault's own
+   * `attachmentFolderPath` still wins (the planner reads it first); this
+   * names the folder only for our own vaults. Empty means the default.
+   * Returned as app.json-shaped text so the one core planner reads both.
+   */
+  const deviceAttachmentFolderSetting = (): string | null => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("pkm-settings") ?? "null") as
+        { attachmentFolder?: unknown } | null;
+      const folder = typeof saved?.attachmentFolder === "string" ? saved.attachmentFolder.trim() : "";
+      return folder === "" ? null : JSON.stringify({ attachmentFolderPath: folder });
+    } catch { return null; }
   };
   /** Download URLs not yet released; all are revoked when the page goes away. */
   const downloads = new Set<string>();
@@ -1803,35 +1782,111 @@ export function browserHost(
         throw failed("too_large", `The file is ${request.bytes.length} bytes, more than the ${MAX_IMPORT_BYTES}-byte limit.`);
       }
       const appBytes = await store.readBytes(APP_JSON_PATH);
-      const appJson = appBytes === null ? null
+      const appText = appBytes === null ? null
         : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(appBytes);
-      const folder = importFolder(request.folder, obsidianFolder(appJson), request.notePath);
-      const prefix = folder === "" ? "" : `${folder}/`;
-      const taken = (await store.list())
-        .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
-        .map((path) => path.slice(prefix.length));
-      // Taken between the listing and a write (two drops of one name at
-      // once): retry under the next free name, re-listing each time. The
-      // embed is built from the path that actually landed -- never by
-      // string-replacing the first choice inside the embed text, which
-      // mislinked the note to a file that was never written.
+      // The vault's own setting (an external Obsidian vault's
+      // attachmentFolderPath) wins; ours stands in only when the vault
+      // names none. The core planner refuses a setting that would escape
+      // the vault the same way on every host. A malformed app.json names
+      // no folder on any host, so the device setting applies.
+      let vaultSetting: string | null = null;
+      if (appText !== null) {
+        try {
+          if ((JSON.parse(appText) as { attachmentFolderPath?: unknown })?.attachmentFolderPath !== undefined) {
+            vaultSetting = appText;
+          }
+        } catch { /* not JSON: no vault setting */ }
+      }
+      const appJson = vaultSetting ?? deviceAttachmentFolderSetting();
+      // The folder and name come from the shared core planner, so the web,
+      // desktop and MCP agree on where a file goes (including refusing an
+      // external vault setting that would escape the vault).
+      const folderOf = (path: string) => {
+        const index = path.lastIndexOf("/");
+        return index < 0 ? "" : path.slice(0, index);
+      };
+      const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
       let lastError: unknown = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        const current = attempt === 0 ? taken : (await store.list())
-          .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
-          .map((path) => path.slice(prefix.length));
-        const path = `${prefix}${uniqueImportName(request.name, current)}`;
-        const kind = core.fileKind(path, request.bytes.subarray(0, 512)).kind;
+        const paths = await store.list();
+        let plan: { path: string; embed: string };
         try {
-          await store.writeIf(path, request.bytes, null);
+          // A first plan names the folder; the taken names follow from it,
+          // exactly as the vault layer lists the target folder.
+          const probe = await core.planAttachment({
+            name: request.name, size: request.bytes.length, limit: MAX_IMPORT_BYTES,
+            appJson, folder: request.folder, notePath: request.notePath, taken: [],
+          });
+          const folder = folderOf(probe.path);
+          const taken = paths
+            .filter((path) => folderOf(path) === folder)
+            .map(nameOf);
+          plan = await core.planAttachment({
+            name: request.name, size: request.bytes.length, limit: MAX_IMPORT_BYTES,
+            appJson, folder: request.folder, notePath: request.notePath, taken,
+          });
+        } catch (error) {
+          const code = (error as { code?: string })?.code;
+          if (code === "invalid_attachment_name" || code === "too_large") {
+            throw failed(code, (error as { message?: string }).message
+              ?? "The file name must be one plain name: no path, no separators, not hidden.");
+          }
+          lastError = error;
+          continue;
+        }
+        try {
+          await store.writeIf(plan.path, request.bytes, null);
         } catch (error) {
           lastError = error;
           continue;
         }
         onWrite();
-        return { path, embed: importEmbed(path, kind) };
+        return { path: plan.path, embed: plan.embed };
       }
       throw failed("storage_failed", `The browser could not save the file. ${describe(lastError)}`);
+    },
+    async importFolder(files) {
+      const taken = await store.list();
+      const plan = await core.planFolderImport(taken, files.map(([path]) => path));
+      const skipped = [...plan.skipped];
+      const copied: string[] = [];
+      let next = 0;
+      for (const [source, bytes] of files) {
+        const skippedEntry = skipped.find(([path]) => path === source);
+        if (skippedEntry) {
+          skipped.splice(skipped.indexOf(skippedEntry), 1);
+          continue;
+        }
+        const target = plan.copied[next];
+        next += 1;
+        if (target === undefined) continue;
+        if (bytes.length > MAX_IMPORT_BYTES) {
+          skipped.push([source, "too_large"]);
+          continue;
+        }
+        try {
+          await store.writeIf(target, bytes, null);
+        } catch {
+          // Taken between the listing and the write: retry once under the
+          // next free name, as importAttachment does.
+          const folder = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : "";
+          const face = folder === "" ? "" : `${folder}/`;
+          const nowTaken = (await store.list())
+            .filter((path) => path.startsWith(face) && !path.slice(face.length).includes("/"))
+            .map((path) => path.slice(face.length));
+          const retry = `${face}${uniqueImportName(target.slice(face.length), nowTaken)}`;
+          try {
+            await store.writeIf(retry, bytes, null);
+            copied.push(retry);
+          } catch {
+            skipped.push([source, "storage_failed"]);
+          }
+          continue;
+        }
+        copied.push(target);
+      }
+      onWrite();
+      return { copied, skipped };
     },
     async queryBase(base, view) {
       // Every file the browser stores outside hidden folders: notes read as

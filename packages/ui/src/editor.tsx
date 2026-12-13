@@ -846,7 +846,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onTarget={setBase} />
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
-            onImported={(path) => { refreshFiles(); setStatus(t("files.imported", "Imported {path}.", { path })); }}
+            onImported={(message) => { refreshFiles(); setStatus(message); }}
             tools={mobile && <button type="button" className="secondary phone-graph" onClick={() => selectView(GRAPH)}>
               <Icon name="graph" />{GRAPH.label}
             </button>}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { errorMessage, type FolderEntry, type NoteHost, type ObjectType, type VaultTag, type VaultTags } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
@@ -38,6 +38,35 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const { settings } = useSettings();
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(loadOpen);
+  const folderInput = useRef<HTMLInputElement | null>(null);
+
+  /** Imports a chosen folder's files, keeping its shape; the core plans the
+   * paths and nothing is overwritten. Called with the folder's files as
+   * `[path, bytes]` (the web picker) or through `importFolderPath` below. */
+  async function importChosen(files: FileList | null) {
+    if (!files?.length || !host.importFolder || disabled) return;
+    const list: [string, Uint8Array][] = [];
+    for (const file of Array.from(files)) {
+      const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath
+        || file.name;
+      list.push([relative, new Uint8Array(await file.arrayBuffer())]);
+    }
+    try {
+      const report = await host.importFolder(list);
+      const skipped = report.skipped.length;
+      onImported?.(t("files.folderImported", "Imported {copied} files from the folder.", {
+        copied: report.copied.length,
+      }) + (skipped
+        ? ` ${t("files.folderSkipped", "Skipped {count}: {names}.", {
+            count: skipped,
+            names: report.skipped.map(([path]) => path).join(", "),
+          })}`
+        : ""));
+      void load("");
+    } catch (error) {
+      onImported?.(errorMessage(error));
+    }
+  }
 
   const load = useCallback(async (folder: string, cursor?: string | null) => {
     try {
@@ -77,7 +106,18 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   /** A file dropped on the explorer: import it into `folder` (a note row means its folder, empty space the root). */
   async function dropFiles(event: React.DragEvent, folder: string) {
     const files = Array.from(event.dataTransfer?.files ?? []);
-    if (!files.length) return;
+    if (!files.length) {
+      // A dropped link is not a file: say so instead of failing silently.
+      const uriList = event.dataTransfer?.getData("text/uri-list") ?? "";
+      const link = uriList.split(/\r?\n/).map((line: string) => line.trim())
+        .find((line: string) => line && !line.startsWith("#"))
+        ?? (event.dataTransfer?.getData("text/plain") ?? "").trim();
+      if (link) {
+        event.preventDefault();
+        onImported?.(t("files.linkNotImported", "Links are not imported. Open the link and save the file, then drop it here."));
+      }
+      return;
+    }
     event.preventDefault();
     const importer = host.importAttachment;
     if (!importer || disabled) return;
@@ -85,7 +125,10 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const imported = await importer({ bytes, name: file.name, folder });
-        onImported?.(imported.path);
+        onImported?.(t("files.importedTo", "Imported {path} to {folder}.", {
+          path: imported.path,
+          folder: folder === "" ? t("files.vaultRoot", "the vault root") : folder,
+        }));
         void load(folder);
       } catch (error) {
         onImported?.(errorMessage(error));
@@ -164,6 +207,22 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         <div className="explorer-actions">
           <button type="button" className="ghost" disabled={disabled} onClick={() => newDrawing(settings.excalidrawFolder)}>
             <Icon name="drawing" /><span>New drawing</span>
+          </button>
+        </div>
+      )}
+      {host.importFolder && !disabled && (
+        <div className="explorer-actions">
+          <input ref={folderInput} type="file" multiple hidden
+            {...({ webkitdirectory: "" } as Record<string, string>)}
+            aria-label={t("files.importFolder", "Import a folder")}
+            onChange={(event) => {
+              const files = event.currentTarget.files;
+              event.currentTarget.value = "";
+              void importChosen(files);
+            }} />
+          <button type="button" className="ghost" disabled={disabled}
+            onClick={() => folderInput.current?.click()}>
+            <Icon name="folder" /><span>{t("files.importFolder", "Import a folder")}</span>
           </button>
         </div>
       )}

@@ -3784,6 +3784,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "pkm-attachments-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-core"
 version = "0.1.0"
 dependencies = [
@@ -4193,6 +4201,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "unicode-normalization",
  "uuid",
