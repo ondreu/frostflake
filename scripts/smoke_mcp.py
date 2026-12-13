@@ -321,7 +321,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "suggest_links", "weekly_review", "complete_task", "restore_kit"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
-                             "create_drawing", "edit_drawing", "add_task", "explain_change",
+                             "create_drawing", "edit_drawing", "add_task", "edit_task", "explain_change",
                              "undo_batch", "extract_section"})
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",

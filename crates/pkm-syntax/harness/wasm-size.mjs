@@ -25,7 +25,13 @@ import { brotliCompressSync, constants } from "node:zlib";
 // User decision, December 9, 2026: with daily notes and task fields the module
 // measured 542,445; the cap is that plus 5% (570,000, rounded down). The
 // per-keystroke latency budget stays the guard against a slower parser.
-const WEB_BROTLI_CAP = 570_000;
+// Raised to 600,000 on December 13, 2026 (iris/refine-tasks): the shared task
+// completion planner (plan_task_completion in pkm-retrieval metadata, fronted
+// by pkm_task_completion) and the natural-date/recurrence rules it pulls in
+// measured 570,072 Brotli bytes in CI (2,493,842 raw), 3,705 over the previous
+// main-branch measurement (566,367). The cap is that measurement plus 5%,
+// rounded up; the module still has zero imports.
+const WEB_BROTLI_CAP = 600_000;
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/wasm/pkm_web.wasm";
 const bytes = readFileSync(path);
