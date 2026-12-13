@@ -108,32 +108,29 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
           </div>}
           {selected && !comparison && !error && <p role="status">{t("history.comparing", "Loading comparison…")}</p>}
           {comparison && <>
-            <header className="history-preview-head">
-              <div>
-                <h3>{t("history.selected", "Selected version")}</h3>
-                <small>{shownVersion?.time ? new Date(shownVersion.time).toLocaleString() : ""}{shownVersion?.device ? ` · ${shownVersion.device}` : ""}</small>
-              </div>
-              {canWrite && comparison.previous.source !== comparison.current.source && !confirming &&
-                <button type="button" disabled={saving} onClick={() => setConfirming(true)}>{saving
-                  ? t("history.restoring", "Restoring…") : t("history.restore", "Restore this version")}</button>}
-              {canWrite && confirming && <div className="conflict-actions">
-                <p className="instruction">{t("history.confirmRestore", "Replace the note now with this version? The current text stays in history, so this can be undone.")}</p>
-                <button type="button" disabled={saving} onClick={() => void restore()}>{saving
-                  ? t("history.restoring", "Restoring…") : t("history.confirm", "Yes, restore this version")}</button>
-                <button type="button" className="secondary" disabled={saving} onClick={() => setConfirming(false)}>{t("history.cancel", "Cancel")}</button>
-              </div>}
-              {!canWrite && <p className="instruction">{t("history.readOnly", "This app opened the vault read-only, so this version cannot be restored here.")}</p>}
-            </header>
-            <pre className="history-source">{comparison.previous.source}</pre>
-            <details className="history-compare">
-              <summary>{t("history.compare", "Compare with the current note")}</summary>
+            <section className="history-selected" aria-label={t("history.selected", "Selected version")}>
+              <header className="history-preview-head">
+                <div>
+                  <h3>{t("history.selected", "Selected version")}</h3>
+                  <small>{shownVersion?.time ? new Date(shownVersion.time).toLocaleString() : ""}{shownVersion?.device ? ` · ${shownVersion.device}` : ""}</small>
+                </div>
+                {canWrite && comparison.previous.source !== comparison.current.source && !confirming &&
+                  <button type="button" disabled={saving} onClick={() => setConfirming(true)}>{saving
+                    ? t("history.restoring", "Restoring…") : t("history.restore", "Restore this version")}</button>}
+                {canWrite && confirming && <div className="conflict-actions">
+                  <p className="instruction">{t("history.confirmRestore", "Replace the note now with this version? The current text stays in history, so this can be undone.")}</p>
+                  <button type="button" disabled={saving} onClick={() => void restore()}>{saving
+                    ? t("history.restoring", "Restoring…") : t("history.confirm", "Yes, restore this version")}</button>
+                  <button type="button" className="secondary" disabled={saving} onClick={() => setConfirming(false)}>{t("history.cancel", "Cancel")}</button>
+                </div>}
+                {!canWrite && <p className="instruction">{t("history.readOnly", "This app opened the vault read-only, so this version cannot be restored here.")}</p>}
+              </header>
+              <pre className="history-source">{comparison.previous.source}</pre>
+            </section>
+            <section className="history-current" aria-label={t("history.current", "Current note")}>
+              <h4>{t("history.current", "Current note")}</h4>
               {lines === null
-                ? <div className="history-comparison">
-                    <section aria-label={t("history.current", "Current note")}><h4>{t("history.current", "Current note")}</h4>
-                      <pre>{comparison.current.source}</pre></section>
-                    <section aria-label={t("history.selected", "Selected version")}><h4>{t("history.selected", "Selected version")}</h4>
-                      <pre>{comparison.previous.source}</pre></section>
-                  </div>
+                ? <pre>{comparison.current.source}</pre>
                 : !changed
                   ? <p className="instruction">{t("history.same", "This version has the same text as the note now.")}</p>
                   : <ol className="compare" aria-label={t("history.differences", "Differences")}>
@@ -148,7 +145,7 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
                         </li>
                       ))}
                     </ol>}
-            </details>
+            </section>
           </>}
         </div>
       </div>}
