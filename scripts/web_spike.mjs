@@ -3238,7 +3238,8 @@ async function objects(kind, url) {
     await edit.getByLabel("Property 3 target type").fill("Nobody");
     await edit.getByRole("button", { name: "Save type" }).click();
     await page.waitForFunction(() => /not a declared type/.test(document.querySelector(".settings-workspace [role=alert]")?.textContent ?? ""));
-    assert.match(await alert.textContent(), /^This type definition is not valid: .*Nobody/s);
+    assert.match(await alert.textContent(), /(^This type definition is not valid: .*Nobody|points at Nobody, which is not a declared type\.)/s,
+      "refused before the core or by it, in words either way");
     assert.ok((await exportStore(page))[TYPES].equals(saved), "an unknown link target writes nothing");
 
     // The file changed on disk since it was read: a conflict with a Reload button.
