@@ -210,6 +210,7 @@ async function select(window, text) {
 
 async function save(window) {
   const before = await window.status();
+  await window.until("return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Save change' && !b.disabled)");
   await window.run("document.querySelector('.editor textarea[readonly]').dataset.beforeSave = 'true'");
   await window.click(await window.button("Save change"));
   return window.until(`
@@ -608,7 +609,9 @@ try {
 
   // Reload, reselect, and apply the kept draft on top of the agent edit.
   await window.click(await window.button("Reload latest version"));
-  await window.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
+  // The reload remounts the source field and clears the selection; wait
+  // for the mounted field (source view is open here) before reselecting.
+  await window.until("return document.querySelector('.editor textarea[readonly]') !== null || document.querySelector('.preview .ProseMirror') !== null");
   await select(window, "Draft the outline");
   assert.equal(await save(window), "Change saved.");
   daily = daily.replace("Draft the outline", "Draft the outline and the summary");

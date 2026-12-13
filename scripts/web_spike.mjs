@@ -254,7 +254,9 @@ async function openNote(page, path, view = "source") {
   }
   await files.locator(`button[title="${path}"]`).click();
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
-  await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null || [...document.querySelectorAll("textarea")].some((field) => field.value !== undefined && field.closest("label")?.textContent.trim().startsWith("Markdown")));
+  await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null
+    || document.querySelector(".drawing-editor .excalidraw") !== null
+    || [...document.querySelectorAll("textarea")].some((field) => field.closest("label")?.textContent.trim().startsWith("Markdown")));
   // A drawing's preview is its Excalidraw editor, named "Drawing" in the toggle.
   const previewName = isDrawingFile(path) ? "Drawing" : /\.(csv|tsv)$/i.test(path) ? "Grid" : "Preview";
   const wanted = view === "source" ? "Source" : view === "grid" ? "Grid" : previewName;
