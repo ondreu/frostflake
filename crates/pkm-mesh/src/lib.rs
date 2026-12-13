@@ -40,8 +40,8 @@ pub mod session;
 pub mod store;
 
 pub use membership::{
-    Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey, Roster,
-    RosterError, Signer,
+    Argon2Params, Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey,
+    Roster, RosterError, Signer,
 };
 
 use pkm_core::paths::path_key;
@@ -49,7 +49,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 10;
+pub const MERGE_ALGORITHM: u16 = 11;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -592,12 +592,25 @@ impl Replica {
             let held_len = self.logs.get(&entry.author).map_or(0, |log| log.len()) as u64;
             if entry.seq < floor && entry.seq < held_len {
                 // Already held below our floor: only resolve content, and
-                // only from an entry that verifies (CMR-01).
+                // only from an entry that verifies (CMR-01). Resolve the
+                // index cell AND every carrying log twin (mesh stress hunt,
+                // seed 7): compaction replaces cells per holder, so
+                // resolving only `versions[id]` leaves log twins dropped
+                // (and vice versa below) — `view` reads the index,
+                // `entries_for_versions` and the durable rewrite read the
+                // log copies.
                 if Self::verifies_before_resolve(entry)
-                    && let Some(version) = self.versions.get(&id)
                     && let Some(bytes) = entry.version.content.get()
                 {
-                    version.content.resolve(bytes);
+                    if let Some(version) = self.versions.get(&id) {
+                        version.content.resolve(bytes.clone());
+                    }
+                    if let Some(log) = self.logs.get(&entry.author)
+                        && let Some((held, _)) = log.get(entry.seq as usize)
+                        && held.version.id() == id
+                    {
+                        held.version.content.resolve(bytes);
+                    }
                 }
                 continue;
             }
@@ -614,7 +627,14 @@ impl Replica {
                 // Resolve any dropped twin.
                 let twin = log[position].0.version.content.clone();
                 if let Some(bytes) = entry.version.content.get() {
-                    twin.resolve(bytes);
+                    twin.resolve(bytes.clone());
+                    // Index twin too (mesh stress hunt, seed 7): cells
+                    // replaced per holder by compaction are distinct;
+                    // `view`/`merge` read `versions[id]`, so resolving
+                    // only the log twin leaves the shown side dropped.
+                    if let Some(version) = self.versions.get(&entry.version.id()) {
+                        version.content.resolve(bytes);
+                    }
                 }
                 continue;
             }
@@ -714,7 +734,14 @@ impl Replica {
                 // A re-sent entry resolves a dropped content cell.
                 let twin = log[position].0.version.content.clone();
                 if let Some(bytes) = entry.version.content.get() {
-                    twin.resolve(bytes);
+                    twin.resolve(bytes.clone());
+                    // Index twin too (mesh stress hunt, seed 7): cells
+                    // replaced per holder by compaction are distinct;
+                    // `view`/`merge` read `versions[id]`, so resolving
+                    // only the log twin leaves the shown side dropped.
+                    if let Some(version) = self.versions.get(&entry.version.id()) {
+                        version.content.resolve(bytes);
+                    }
                 }
                 continue;
             }
@@ -781,16 +808,28 @@ impl Replica {
                 .push(id);
             self.versions.insert(id, entry.version.clone());
         } else {
-            // The log copy must share the index cell, or compaction
-            // dropping via the index would leave bytes in the log copy.
-            entry.version.content = self.versions[&id].content.clone();
-            // Share one content cell per version id, and resolve a
-            // dropped twin when a fuller copy arrives.
+            // Share one content cell per version id (mesh stress hunt):
+            // keep whichever twin still holds bytes. Assigning the
+            // index cell into the log copy unconditionally overwrote a
+            // loaded log twin with a dropped index cell after a
+            // compaction reopen (entries replay in dependency order,
+            // index first), so `entries_for_versions` and the durable
+            // rewrite saw dropped content the index had already
+            // resolved — and vice versa. Resolve the empty twin from
+            // the loaded one, then share.
             let held = self.versions[&id].content.clone();
             if entry.version.content.same_cell(&held) {
                 // already shared
-            } else if let Some(bytes) = entry.version.content.get() {
+            } else if entry.version.content.is_loaded() && !held.is_loaded() {
+                let bytes = entry.version.content.get().expect("loaded twin bytes");
                 held.resolve(bytes);
+                entry.version.content = held;
+            } else if held.is_loaded() && !entry.version.content.is_loaded() {
+                entry.version.content = held;
+            } else {
+                // Both loaded (same bytes by id) or both dropped
+                // (digest-only): share the index cell.
+                entry.version.content = held;
             }
         }
         self.carriers
@@ -896,6 +935,27 @@ impl Replica {
     /// The authors whose entries this replica holds.
     pub fn authors(&self) -> impl Iterator<Item = &Author> {
         self.logs.keys()
+    }
+
+    /// Every known path in the replica, sorted: view paths and
+    /// tombstone/rename-source paths alike (the `by_path` index keys,
+    /// spelled as the view spells them). Inspection tools use this to
+    /// enumerate history without guessing paths from the vault files.
+    pub fn paths(&self) -> Vec<String> {
+        self.by_path
+            .keys()
+            .map(|key| self.spelling_of(key).unwrap_or_else(|| key.clone()))
+            .collect()
+    }
+
+    /// The spelling of a path-key: the newest spelling any version at
+    /// the key carries (case renames change it under the same key).
+    fn spelling_of(&self, key: &str) -> Option<String> {
+        self.by_path.get(key).and_then(|ids| {
+            ids.iter()
+                .rev()
+                .find_map(|id| self.versions.get(id).map(|version| version.path.clone()))
+        })
     }
 
     /// A note's retained versions (T17), newest first.
@@ -1048,8 +1108,13 @@ impl Replica {
         seen
     }
 
-    /// The single nearest common ancestor of all `heads`, if there is one.
-    fn merge_base(&self, heads: &[VersionId]) -> Option<VersionId> {
+    /// The nearest common ancestors of all `heads`, in version-id order.
+    /// Criss-cross histories have *two* (neither is an ancestor of the
+    /// other — each branch merged the other). [`Replica::merge`] builds
+    /// a virtual base from them (see there); the other callers
+    /// (spelling, keep set, wants, pending record) use the candidates
+    /// directly. Empty when the heads share no ancestor.
+    fn merge_bases(&self, heads: &[VersionId]) -> Vec<VersionId> {
         let mut common: Option<BTreeSet<VersionId>> = None;
         for head in heads {
             let ancestors = self.ancestors(*head);
@@ -1058,9 +1123,11 @@ impl Replica {
                 Some(set) => set.intersection(&ancestors).copied().collect(),
             });
         }
-        let common = common?;
+        let Some(common) = common else {
+            return Vec::new();
+        };
         // Nearest: common ancestors that are not an ancestor of another one.
-        let nearest: Vec<VersionId> = common
+        common
             .iter()
             .copied()
             .filter(|candidate| {
@@ -1068,10 +1135,39 @@ impl Replica {
                     .iter()
                     .any(|other| other != candidate && self.ancestors(*other).contains(candidate))
             })
-            .collect();
+            .collect()
+    }
+
+    /// The single nearest common ancestor of all `heads`, if there is
+    /// one. With several (criss-cross), the smallest-digest candidate —
+    /// a pure function of the log, used only where a single id is
+    /// needed (spelling, keep set, the pending record's base). The
+    /// merge itself uses [`Replica::merge_bases`] and a virtual base.
+    fn merge_base(&self, heads: &[VersionId]) -> Option<VersionId> {
+        let nearest = self.merge_bases(heads);
         match nearest.as_slice() {
+            [] => None,
             [one] => Some(*one),
-            _ => None,
+            many => {
+                let mut best: Option<(Vec<u8>, VersionId)> = None;
+                for candidate in many {
+                    let key = self.versions[candidate]
+                        .content
+                        .content_digest()
+                        .map(|digest| digest.to_vec())
+                        .unwrap_or_default();
+                    let better = match &best {
+                        None => true,
+                        Some((best_key, best_id)) => {
+                            key < *best_key || (key == *best_key && *candidate < *best_id)
+                        }
+                    };
+                    if better {
+                        best = Some((key, *candidate));
+                    }
+                }
+                best.map(|(_, id)| id)
+            }
         }
     }
 
@@ -1099,6 +1195,13 @@ impl Replica {
             };
             seen.insert(key)
         });
+        // Deterministic head order (mesh stress hunt): `heads` is in
+        // by_path arrival order, which a compaction reopen reorders.
+        // The shown side (`first`), the spelling tie-break and the
+        // merge fold must not depend on it, or identical logs show
+        // different files after a restart.
+        live.sort_unstable();
+        live.dedup();
         let first = *live.first()?;
         let shown = self.spelling(&live);
         let content = |id: &VersionId| -> Option<Vec<u8>> {
@@ -1143,12 +1246,69 @@ impl Replica {
         if !path_key(path).ends_with(".md") {
             return None;
         }
-        let base = self.merge_base(live)?;
-        let base_bytes = self.versions[&base].content_bytes()?;
+        // Deterministic fold order (mesh stress hunt): `live` arrives in
+        // by_path arrival order, which a compaction reopen reorders;
+        // merge3 is order-sensitive (ours wins overlaps), so the fold
+        // must be a pure function of the log. Sorted by version id,
+        // the merge result is identical on every device holding the
+        // same entries, before and after any reopen.
+        let mut ordered: Vec<VersionId> = live.to_vec();
+        ordered.sort();
+        ordered.dedup();
+        let bases = self.merge_bases(&ordered);
+        // Virtual base (criss-cross, mesh stress hunt seed 7): with
+        // several nearest bases, merge them pairwise first — each
+        // against their own nearest common ancestor — in version-id
+        // order, so every device holding the same log builds the same
+        // virtual base without communication. A candidate whose bytes
+        // are dropped makes the whole merge `None` (the fallback side
+        // shows identically everywhere until fetch-on-demand refills
+        // it); a candidate that conflicts against its own base keeps
+        // the first candidate (deterministic, identical everywhere).
+        let base_bytes: Vec<u8> = match bases.as_slice() {
+            [] => return None,
+            [one] => self.versions[one].content_bytes()?.to_vec(),
+            many => {
+                let mut text: Option<String> = None;
+                for (index, candidate) in many.iter().enumerate() {
+                    let candidate_bytes = self.versions[candidate].content_bytes()?;
+                    let candidate_text = std::str::from_utf8(&candidate_bytes).ok()?.to_owned();
+                    text = Some(match text {
+                        None => candidate_text,
+                        Some(current) => {
+                            if index == 1 {
+                                // Fold the first two candidates against
+                                // their shared base (the criss-cross
+                                // diamond's root).
+                                let pair_bases = self.merge_bases(&[many[0], *candidate]);
+                                let pair_base = pair_bases
+                                    .first()
+                                    .and_then(|id| self.versions[id].content_bytes())
+                                    .and_then(|b| std::str::from_utf8(&b).ok().map(str::to_owned));
+                                match pair_base {
+                                    Some(ref base) => match pkm_core::merge::merge3(
+                                        base,
+                                        &current,
+                                        &candidate_text,
+                                    ) {
+                                        pkm_core::merge::Merge::Clean(merged) => merged,
+                                        pkm_core::merge::Merge::Conflict => current,
+                                    },
+                                    None => current,
+                                }
+                            } else {
+                                current
+                            }
+                        }
+                    });
+                }
+                text?.into_bytes()
+            }
+        };
         let base = std::str::from_utf8(&base_bytes).ok()?;
-        let first_bytes = self.versions[&live[0]].content_bytes()?;
+        let first_bytes = self.versions[&ordered[0]].content_bytes()?;
         let mut merged = std::str::from_utf8(&first_bytes).ok()?.to_owned();
-        for head in &live[1..] {
+        for head in &ordered[1..] {
             let theirs_bytes = self.versions[head].content_bytes()?;
             let theirs = std::str::from_utf8(&theirs_bytes).ok()?;
             match pkm_core::merge::merge3(base, &merged, theirs) {
@@ -1578,6 +1738,11 @@ impl Replica {
             };
             seen.insert(key)
         });
+        // Same deterministic order as `resolve` (mesh stress hunt):
+        // the pending record's shown/other sides must not depend on
+        // by_path arrival order after a compaction reopen.
+        live.sort_unstable();
+        live.dedup();
         if live.len() < 2 {
             return None;
         }
@@ -1724,31 +1889,133 @@ impl Replica {
     /// both sides of every pending conflict, every merge base of a
     /// live-head set, and every ancestor of those (parent walks and
     /// spelling stay intact). Everything else may drop its bytes.
+    ///
+    /// Retention must be a pure function of the log, never of local
+    /// history (mesh stress hunt, seed 7 Notes/N3.md): a version that
+    /// is not a head *today* can become the merge base tomorrow when a
+    /// concurrent head arrives, and a criss-cross join (a version with
+    /// two parents, each descending from the other branch) is exactly
+    /// such a future base. Keeping only today's conflict bases let one
+    /// device drop the join while a peer kept it: the peer merged the
+    /// two heads cleanly, the dropper could not attempt the merge
+    /// (base bytes gone) and pended the conflict instead — identical
+    /// logs, diverged trees, forever (fetch-on-demand cannot help
+    /// because the base is not in `missing_content_wants` until the
+    /// multi-head set exists, and by then the session's view has
+    /// already been written from the fallback). So the keep set also
+    /// holds every *potential* merge base: every version that is an
+    /// ancestor of a live head (its content may be needed when a
+    /// concurrent sibling head arrives), plus every merge-commit join
+    /// (any version with ≥2 parents — the criss-cross bases). Linear
+    /// ancestors of a single head are kept only when they are such a
+    /// join; a plain chain still compacts to its head.
     pub fn keep_set(&self) -> BTreeSet<VersionId> {
         let mut keep: BTreeSet<VersionId> = BTreeSet::new();
-        let mut seeds: Vec<VersionId> = Vec::new();
         for key in self.by_path.keys() {
-            for head in self.heads(key) {
-                seeds.push(head);
-                keep.insert(head);
+            let heads = self.heads(key);
+            for head in &heads {
+                keep.insert(*head);
             }
             if let Some((_, live)) = self.conflict_live(key) {
                 for head in &live {
                     keep.insert(*head);
-                    seeds.push(*head);
+                }
+                // Every nearest base, not just the single pick: a
+                // criss-cross virtual base needs all candidates (and
+                // their shared pair base) resident. The pair base of
+                // two candidates is the nearest common ancestor of
+                // the pair itself — merging a candidate with itself
+                // would only keep the candidate, so compute pairs.
+                let bases = self.merge_bases(&live);
+                for base in &bases {
+                    keep.insert(*base);
+                }
+                for pair in bases.windows(2) {
+                    for pair_base in self.merge_bases(pair) {
+                        keep.insert(pair_base);
+                    }
                 }
                 if let Some(base) = self.merge_base(&live) {
                     keep.insert(base);
-                    seeds.push(base);
+                }
+            }
+            // Merge bases must be kept for EVERY live multi-head set,
+            // not only for conflicting ones (mesh stress hunt,
+            // interleaved_two_author_history_reopens_after_compaction):
+            // a cleanly merging pair still needs its base's bytes at
+            // view time. Compaction dropped the clean pair's base;
+            // after reopen `merge()` had no base bytes, returned None,
+            // and `resolve()` fell back to the first head — the same
+            // log showed a different file after restart. The conflict
+            // branch above kept conflicting bases only, which was the
+            // hole. Criss-cross: keep all candidates and their shared
+            // pair bases, as the virtual-base fold needs them too.
+            let live: Vec<VersionId> = heads
+                .iter()
+                .copied()
+                .filter(|id| self.versions[id].has_content())
+                .collect();
+            if live.len() >= 2 {
+                // Criss-cross histories can choose any ancestor of a
+                // live head as a merge base. Drop none of them on a
+                // multi-head path: a device that lacks one shows a
+                // fallback side while a peer merges (seed-7 N3 probe
+                // divergence). Linear single-head paths still compact
+                // to the head; only concurrent paths keep ancestors.
+                let mut stack: Vec<VersionId> = live.clone();
+                let mut seen: BTreeSet<VersionId> = BTreeSet::new();
+                while let Some(id) = stack.pop() {
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    keep.insert(id);
+                    if let Some(version) = self.versions.get(&id) {
+                        stack.extend(version.parents.iter().copied());
+                    }
+                }
+                let bases = self.merge_bases(&live);
+                for base in &bases {
+                    keep.insert(*base);
+                }
+                for pair in bases.windows(2) {
+                    for pair_base in self.merge_bases(pair) {
+                        keep.insert(pair_base);
+                    }
+                }
+                if let Some(base) = self.merge_base(&live) {
+                    keep.insert(base);
+                }
+            }
+            // Potential merge bases (see above): every ancestor of a
+            // live head that is itself a join (≥2 parents), and every
+            // direct parent of a live head. A future concurrent head
+            // merges against one of these; dropping its bytes would
+            // make this device's view depend on retention.
+            let mut stack: Vec<VersionId> = Vec::new();
+            for head in &heads {
+                stack.extend(self.versions[head].parents.iter().copied());
+            }
+            let mut seen: BTreeSet<VersionId> = BTreeSet::new();
+            while let Some(id) = stack.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let Some(version) = self.versions.get(&id) else {
+                    continue;
+                };
+                if version.parents.len() >= 2 {
+                    keep.insert(id);
+                }
+                stack.extend(version.parents.iter().copied());
+            }
+            // Direct parents of live heads are the most likely next
+            // merge bases (the single-head edit case): keep them too.
+            for head in &heads {
+                for parent in &self.versions[head].parents {
+                    keep.insert(*parent);
                 }
             }
         }
-        // Ancestor *content* is not kept: parent walks, spelling and
-        // merge-base search need only ids/paths (kept as metadata for
-        // every version), and a merge base's own bytes are kept above
-        // when it belongs to a live-head set. Keeping every ancestor's
-        // bytes would make compaction a no-op on linear histories.
-        let _ = &seeds;
         keep
     }
 
@@ -1774,22 +2041,43 @@ impl Replica {
         // need to show or forward (churn divergence, bug B2 rerun).
         // Replacement leaves every other holder's cell untouched; the
         // durable rewrite below travels digest-only for these ids.
-        let dropped = |version: &Version| {
-            ContentCell::dropped_with_digest(
-                version.has_content(),
-                version.content.content_digest(),
-            )
-        };
+        // One dropped cell per version, shared by the index and every
+        // carrying log entry (mesh stress hunt, seed 7): replacing the
+        // index cell and the log cells with *separate* dropped cells
+        // broke fetch-on-demand — a re-sent entry resolved the log
+        // twin while `versions[id]` (what `view`/`merge` read) stayed
+        // dropped, so the device kept showing the fallback side while
+        // a peer that never dropped the bytes merged. Build each
+        // dropped cell once, then install that same cell everywhere
+        // this replica holds the version.
+        let mut dropped_cells: std::collections::HashMap<VersionId, ContentCell> =
+            std::collections::HashMap::new();
         for (id, version) in self.versions.iter_mut() {
             if !keep.contains(id) && version.content.is_loaded() {
-                version.content = dropped(version);
+                version.content = dropped_cells
+                    .entry(*id)
+                    .or_insert_with(|| {
+                        ContentCell::dropped_with_digest(
+                            version.has_content(),
+                            version.content.content_digest(),
+                        )
+                    })
+                    .clone();
             }
         }
         for log in self.logs.values_mut() {
             for (entry, _) in log.iter_mut() {
                 let id = entry.version.id();
                 if !keep.contains(&id) && entry.version.content.is_loaded() {
-                    entry.version.content = dropped(&entry.version);
+                    entry.version.content = dropped_cells
+                        .entry(id)
+                        .or_insert_with(|| {
+                            ContentCell::dropped_with_digest(
+                                entry.version.has_content(),
+                                entry.version.content.content_digest(),
+                            )
+                        })
+                        .clone();
                 }
             }
         }
@@ -1848,12 +2136,53 @@ impl Replica {
                 .copied()
                 .filter(|id| self.versions[id].has_content())
                 .collect();
-            if live.len() >= 2
-                && let Some(base) = self.merge_base(&live)
-                && self.versions[&base].has_content()
-                && !self.versions[&base].content_loaded()
-            {
-                wants.insert(base);
+            if live.len() >= 2 {
+                // Want every ancestor of a multi-head path, not only
+                // the nearest bases: a criss-cross fold can need a
+                // deeper ancestor that one device dropped. The fetch
+                // makes the view a pure function of the log.
+                let mut stack: Vec<VersionId> = live.clone();
+                let mut seen: BTreeSet<VersionId> = BTreeSet::new();
+                while let Some(id) = stack.pop() {
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    if self.versions[&id].has_content() && !self.versions[&id].content_loaded() {
+                        wants.insert(id);
+                    }
+                    if let Some(version) = self.versions.get(&id) {
+                        stack.extend(version.parents.iter().copied());
+                    }
+                }
+                // Every nearest base (criss-cross: both candidates) — the
+                // virtual base needs all of them loaded, and the pair
+                // fold needs their shared base too. The pair base is an
+                // ancestor of both candidates, not of the heads' nearest
+                // set, so it must be wanted explicitly: without its
+                // bytes the fold silently keeps the first candidate and
+                // this device diverges from a peer holding the root
+                // (mesh stress hunt, criss-cross repro).
+                let bases = self.merge_bases(&live);
+                for base in &bases {
+                    if self.versions[base].has_content() && !self.versions[base].content_loaded() {
+                        wants.insert(*base);
+                    }
+                }
+                for pair in bases.windows(2) {
+                    for base in self.merge_bases(pair) {
+                        if self.versions[&base].has_content()
+                            && !self.versions[&base].content_loaded()
+                        {
+                            wants.insert(base);
+                        }
+                    }
+                }
+                if let Some(base) = self.merge_base(&live)
+                    && self.versions[&base].has_content()
+                    && !self.versions[&base].content_loaded()
+                {
+                    wants.insert(base);
+                }
             }
             // Rename bases (step 3 + B2): a tombstone head beside a
             // content head collapses by merging over the deleted

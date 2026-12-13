@@ -3,7 +3,7 @@
 // and fetch. This file only schedules rounds; the engine decides what to
 // pull, push, merge, and keep as conflict copies, as on native devices.
 
-import init, { RotationPolicy, rotateKeys, syncOnce, waitForChanges, listPending, resolvePending, listNoteVersions, readNoteVersion, type SyncHost } from "./generated/pkm_sync_web.js";
+import init, { RotationPolicy, rotateKeys, syncOnce, waitForChanges, listPending, resolvePending, listNoteVersions, readNoteVersion, confirmRestoreOnce, type SyncHost } from "./generated/pkm_sync_web.js";
 import { IndexedDbStore, type NoteStore, sha256 } from "./storage.ts";
 import { sealSecret, useSecret } from "./server-keys.ts";
 import { nextBackoffMs, parseRetryAfter, planRotation, retryDelayMs } from "./rotation-plan.ts";
@@ -37,6 +37,8 @@ export type SyncStatus = {
   removed?: boolean;
   retry_in_seconds: number | null;
   rewound: boolean;
+  /** A signed older server history awaiting the user's confirmation. */
+  restore_notice?: RestoreNotice | null;
   rounds: number;
   pulled: number;
   pushed: number;
@@ -81,7 +83,9 @@ type Round = {
   /** A rotation checkpoint is saved and not finished. */
   rotation_pending: boolean;
 };
-type Outcome = { ok: Round } | { error: { kind: string; message: string } };
+/** A typed restore decision from the core; only codes and sequence numbers. */
+export type RestoreNotice = { code: string; old_sequence: number; new_sequence: number };
+type Outcome = { ok: Round } | { error: { kind: string; message: string; notice?: RestoreNotice } };
 
 export const DEFAULT_MAX_FILE_BYTES = 100 * 1024 * 1024;
 /** The spacing between fresh rotations and their daily cap, shared with native devices. */
@@ -329,6 +333,8 @@ export type NoteVersion = {
 export interface SyncRunner {
   /** One round; `reads` counts files read for their revision. */
   round(settingsJson: string, nowMs: number): Promise<{ outcome: string; reads: number }>;
+  /** Records the user's confirmation of a restored server. */
+  confirmRestore?(settingsJson: string, notice: RestoreNotice): Promise<boolean>;
   wait(settingsJson: string, after: number, seconds: number): Promise<boolean>;
   /** Pending-conflict records held by this device (no copy files). */
   listPending?(settingsJson: string): Promise<PendingConflict[]>;
@@ -357,6 +363,13 @@ export function localRunner(host: SyncHost & { takeReads(): number }): SyncRunne
     async wait(settingsJson, after, seconds) {
       await loadSyncModule();
       return waitForChanges(settingsJson, host, after, seconds);
+    },
+    async confirmRestore(settingsJson, notice) {
+      await loadSyncModule();
+      const outcome = JSON.parse(await confirmRestoreOnce(settingsJson, host, JSON.stringify(notice))) as
+        | { ok: unknown } | { error: { message: string } };
+      if ("error" in outcome) throw new Error(outcome.error.message);
+      return true;
     },
     async rotate(settingsJson, fresh) {
       await loadSyncModule();
@@ -436,6 +449,7 @@ export function workerRunner(location: SyncLocation): SyncRunner {
       call<NoteVersion[]>({ op: "listVersions", settingsJson, path }),
     readVersion: (settingsJson, path, revision) =>
       call<{ path: string; revision: string; source: string }>({ op: "readVersion", settingsJson, path, revision }),
+    confirmRestore: (settingsJson, notice) => call<boolean>({ op: "confirmRestore", settingsJson, notice }),
   };
 }
 
@@ -498,6 +512,7 @@ export class WebSync {
     this.status = {
       state: "starting", device: settings.device, server_sequence: 0, pending: false,
       last_success_seconds_ago: null, last_error: null, retry_in_seconds: null, rewound: false,
+      restore_notice: null,
       rounds: 0, pulled: 0, pushed: 0, recent_conflicts: [], too_large: [], other_tab: false, files_read: 0,
       key_rotation_pending: false, key_rotation: null,
     };
@@ -604,6 +619,27 @@ export class WebSync {
     this.schedule(0);
   }
 
+  /** Records the user's explicit confirmation of a server restore. */
+  async confirmRestore() {
+    const notice = this.status.restore_notice;
+    if (!notice || !this.runner.confirmRestore) return false;
+    try {
+      await this.runner.confirmRestore(this.settingsJson, notice);
+      this.stopped = false;
+      this.status.restore_notice = null;
+      this.status.last_error = null;
+      this.status.state = "syncing";
+      this.backoff = this.timing.minBackoffMs;
+      this.schedule(0);
+      this.changed();
+      return true;
+    } catch (error) {
+      this.status.last_error = error instanceof Error ? error.message : String(error);
+      this.changed();
+      return false;
+    }
+  }
+
   current(): SyncStatus {
     const now = Date.now();
     return {
@@ -656,7 +692,7 @@ export class WebSync {
         this.lastSuccess = Date.now();
         this.backoff = this.timing.minBackoffMs;
         Object.assign(this.status, {
-          state: "idle", last_error: null, retry_in_seconds: null,
+          state: "idle", last_error: null, retry_in_seconds: null, restore_notice: null,
           server_sequence: round.server_sequence, too_large: round.skipped,
           rewound: this.status.rewound || round.rewound,
           pulled: this.status.pulled + round.pulled, pushed: this.status.pushed + round.pushed,
@@ -680,6 +716,7 @@ export class WebSync {
       } else {
         this.status.state = "stopped";
         this.status.last_error = outcome.error.message;
+        this.status.restore_notice = outcome.error.notice ?? null;
         this.stopped = true;
       }
     } catch (error) {

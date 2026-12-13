@@ -9,6 +9,7 @@ import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings
 import { ServerAddDevice, ServerDevices, SyncSetup } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
+import { t } from "../../../packages/ui/src/i18n.ts";
 import { Welcome } from "../../../packages/ui/src/welcome.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
@@ -214,6 +215,15 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
             {status ? syncSummary(status) : SYNC_STATES.starting}
             {status?.last_error ? `: ${status.last_error}` : ""}
           </p>
+          {status?.restore_notice && (
+            <div className="sync-restore" role="alert">
+              <p>{t("sync.restore.prompt", "The sync server's history is older than this device has seen. If you restored the server from a backup, confirm to continue. A malicious rollback needs the same confirmation: confirm only when you trust the restore.")}</p>
+              <p>{t("sync.restore.sequences", "History sequence {old} on this device, {now} on the server.", { old: status.restore_notice.old_sequence, now: status.restore_notice.new_sequence })}</p>
+              <button type="button" onClick={() => void syncStore.sync()?.confirmRestore()}>
+                {t("sync.restore.confirm", "Confirm restore and continue")}
+              </button>
+            </div>
+          )}
           {status && (
             <dl className="sync-details">
               <dt>This device</dt><dd>{status.device}</dd>

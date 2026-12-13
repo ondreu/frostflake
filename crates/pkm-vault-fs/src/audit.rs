@@ -28,6 +28,11 @@ pub const MAX_REASON_CHARS: usize = 200;
 pub trait AuditSink: Send + Sync {
     /// Stores one record durably before returning.
     fn append(&self, record: &AuditRecord) -> io::Result<()>;
+    /// The file this sink appends to, when it has one (for reading its
+    /// records back). In-memory sinks return `None`.
+    fn path(&self) -> Option<&Path> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -147,6 +152,10 @@ pub(crate) fn valid_reason(reason: Option<&str>) -> Result<(), VaultError> {
 }
 
 impl Audit {
+    pub(crate) fn sink_path(&self) -> Option<&Path> {
+        self.sink.path()
+    }
+
     fn record(&self, planned: &PlannedWrite<'_>, phase: AuditPhase, pair_id: &str) -> AuditRecord {
         AuditRecord {
             v: 1,
@@ -307,6 +316,10 @@ impl FileAuditLog {
 }
 
 impl AuditSink for FileAuditLog {
+    fn path(&self) -> Option<&Path> {
+        Some(&self.path)
+    }
+
     fn append(&self, record: &AuditRecord) -> io::Result<()> {
         let mut line = serde_json::to_vec(record).map_err(io::Error::other)?;
         line.push(b'\n');

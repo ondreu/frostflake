@@ -906,3 +906,37 @@ UI refinement now runs in the user's own Iris session (`docs/design/UI-REFINE.md
   - Adds `npm run dev` in apps/web, `scripts/ui_live.sh` (Vite on :5173 and the draft on :5174), `scripts/ui_compare.mjs` and `docs/design/UI-LIVE.md`.
   - Hot reload of a CSS edit took 16 ms.
 - **Live UI servers.** Running on the Bazzite desktop as the user unit `frostflake-ui-live` (checkout 379cc6b) for the user's own Iris refinement session; stop it when that session ends. It holds no heavy slot: both slots were held when it started.
+
+### Status 2026-12-12 23:30 UTC: connecting the UI's "Planned" features (user)
+
+- The user asked to start with the features the UI is missing. The live UI server has been stopped to free capacity; Iris restarts it for the user's refinement session.
+- 18 placeholders are marked "· Planned" in the UI. Most already have a backend.
+- Running:
+  - **Tags and search** (frostflake-ui-connect-tags-search): tag explorer, tagged lists and rename, similar notes, semantic search.
+  - **Tasks** (frostflake-ui-connect-tasks): add task, rendered task queries.
+  - **Mermaid** (frostflake-ui-connect-mermaid): the visual flowchart editor.
+- Queued:
+  1. **Sheets and Bases**: sheet formulas (pkm-formula), XLSX export, Bases view definition editing, template from fields.
+  2. **Vault**: apply detected conventions, default folder, open a folder on web.
+  3. **Local network sync**: setup and join, over the existing mesh.
+  4. **AI**: planned features. These wait for the AI connection design.
+- Nightly run 49038753569 started on 50d8583, with the TYP-01 typing fix.
+
+### Status 2026-12-13 00:00 UTC: MCP tools 6–10 merged
+
+- Merged gate-mcp 377849f: all six CI jobs green on run 49041823047, merging iris/mcp-tools-6-10 c3182cf.
+- The new MCP tools:
+  - `changes_since`
+  - `suggest_links`
+  - `explain_change` + `undo_batch` (undo is byte-exact, or refused as `undo_conflict`)
+  - `extract_section` (moves a heading section and retargets links, through the batch journal)
+  - `weekly_review` + `complete_task`
+- The Tauri/WASM host wiring for the digest planners is deferred (`docs/mcp-http.md`).
+- Nightly 50d8583 is published with the TYP-01 typing fix.
+- UI connect tasks running: tags/search, tasks, mermaid, sheets/bases. Queued: vault features, local network sync UI.
+
+### Status — December 13, ~01:10 UTC
+
+- gate-st merged (`fa5edaa`, all six jobs green, run 49047216474): Iris's sync-server stress fixes (SSS-02, 04, 08, 09, 10, 11) and mesh stress fixes (MESH-01, 03, 04, 05) with `MERGE_ALGORITHM` 11 (artifact state union plus criss-cross virtual merge base); the stress transport now serves checkpoints. Open: MESH-STRESS-06 (kill -9 probe divergence).
+- gate-cmr04 re-gated over `fa5edaa` as `e482fe1` (CMR-04 optional Argon2id passphrase; confirmed restore re-baseline in Settings → Sync, MCP `confirm_sync_restore`, CLI `--confirm-restore`); one test fixed for the new `revive` field. Follow-up: passphrase input on the restore screens and in the kit-restore CLI/MCP tools.
+- Iris: sheets task restarted (must keep `WEB_BROTLI_CAP = 570_000`); local network sync UI started; tags/search, tasks, mermaid, vault still running.

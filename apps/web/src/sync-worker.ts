@@ -225,7 +225,8 @@ type Request =
   | { id: number; location: SyncLocation; op: "listPending"; settingsJson: string }
   | { id: number; location: SyncLocation; op: "resolvePending"; settingsJson: string; path: string; choice: string }
   | { id: number; location: SyncLocation; op: "listVersions"; settingsJson: string; path: string }
-  | { id: number; location: SyncLocation; op: "readVersion"; settingsJson: string; path: string; revision: string };
+  | { id: number; location: SyncLocation; op: "readVersion"; settingsJson: string; path: string; revision: string }
+  | { id: number; location: SyncLocation; op: "confirmRestore"; settingsJson: string; notice: import("./sync.ts").RestoreNotice };
 
 self.onmessage = async (event: MessageEvent<Request>) => {
   const request = event.data;
@@ -248,6 +249,9 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     } else if (request.op === "readVersion") {
       if (!sync.readVersion) throw new Error("this sync runner cannot read note versions");
       value = await sync.readVersion(request.settingsJson, request.path, request.revision);
+    } else if (request.op === "confirmRestore") {
+      if (!sync.confirmRestore) throw new Error("this sync runner cannot confirm a restore");
+      value = await sync.confirmRestore(request.settingsJson, request.notice);
     } else {
       if (!sync.rotate) throw new Error("this sync runner cannot rotate keys");
       value = await sync.rotate(request.settingsJson, request.fresh);

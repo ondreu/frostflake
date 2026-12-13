@@ -81,6 +81,8 @@ struct Options {
     ca_pem: Option<Vec<u8>>,
     max_file_bytes: Option<u64>,
     watch: Option<Duration>,
+    /// Explicit user confirmation of a restored server (`true` only).
+    confirm_restore: bool,
 }
 
 fn options(arguments: &[String]) -> Result<Options, String> {
@@ -125,6 +127,9 @@ fn options(arguments: &[String]) -> Result<Options, String> {
             )),
             None => None,
         },
+        confirm_restore: values
+            .remove("--confirm-restore")
+            .is_some_and(|value| value == "true"),
     };
     if let Some(flag) = values.keys().next() {
         return Err(format!("unknown option {flag}"));
@@ -678,6 +683,48 @@ fn main() -> ExitCode {
     }
     loop {
         let trust = load_trust(&transport, &state);
+        // A restored server stays refused until the operator explicitly
+        // confirms. Only sync state is written here; note bytes are not.
+        if options.confirm_restore
+            && let Some(pinned) = block_on(state.load())
+                .ok()
+                .flatten()
+                .and_then(|now| now.history_checkpoint)
+        {
+            let served = block_on(transport.checkpoints()).unwrap_or_default();
+            if let Some(newest) = served.iter().max_by_key(|checkpoint| checkpoint.sequence)
+                && newest.sequence < pinned.sequence
+            {
+                let notice = pkm_sync::engine::RestoreNotice {
+                    code: "checkpoint_replay".into(),
+                    old_sequence: pinned.sequence,
+                    new_sequence: newest.sequence,
+                };
+                let confirmed = match &trust {
+                    Some(trust) if !trust.members().is_empty() => {
+                        let guard = DeviceHistory::new(trust, Some(&signing));
+                        block_on(pkm_sync::engine::confirm_restore(
+                            options.vault_id,
+                            &transport,
+                            &state,
+                            &notice,
+                            &guard,
+                        ))
+                    }
+                    _ => block_on(pkm_sync::engine::confirm_restore(
+                        options.vault_id,
+                        &transport,
+                        &state,
+                        &notice,
+                        &pkm_sync::engine::NoGuard,
+                    )),
+                };
+                if let Err(error) = confirmed {
+                    println!("{}", serde_json::json!({ "error": error.to_string() }));
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         let engine = Engine {
             vault: options.vault_id,
             keys: &keys,
@@ -716,6 +763,12 @@ fn main() -> ExitCode {
                 "rewound": report.rewound,
                 "skipped": report.skipped,
             }),
+            Err(error @ pkm_sync::engine::SyncError::RestoreRequired(notice)) => {
+                serde_json::json!({
+                    "error": error.to_string(),
+                    "restore_notice": notice,
+                })
+            }
             Err(error) => serde_json::json!({ "error": error.to_string() }),
         };
         println!("{line}");

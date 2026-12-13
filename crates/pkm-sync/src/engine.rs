@@ -171,6 +171,65 @@ pub trait StateStore {
     async fn clear_outgoing(&self) -> Result<(), SyncError>;
 }
 
+/// The host-side confirmation, without a replica: usable by native, web,
+/// MCP and the CLI. Only state is written; no note bytes are read or changed.
+pub async fn confirm_restore<T: Transport, S: StateStore>(
+    vault: VaultId,
+    transport: &T,
+    store: &S,
+    notice: &RestoreNotice,
+    guard: &dyn HistoryGuard,
+) -> Result<RestoreDecision, SyncError> {
+    let mut state = store
+        .load()
+        .await?
+        .ok_or_else(|| SyncError::State("no sync state to re-baseline".into()))?;
+    let served = transport.checkpoints().await?;
+    let newest = served.iter().max_by_key(|checkpoint| checkpoint.sequence);
+    if notice.new_sequence != newest.map_or(0, |checkpoint| checkpoint.sequence)
+        || notice.old_sequence
+            != state
+                .history_checkpoint
+                .as_ref()
+                .map_or(0, |checkpoint| checkpoint.sequence)
+    {
+        return Err(SyncError::Invalid(
+            "the restore offer changed; check again".into(),
+        ));
+    }
+    // Verify signatures and signer membership, but not the high-water
+    // rule we are deliberately re-baselining with the user's consent.
+    guard.check_served(vault, None, &served)?;
+    let decision = RestoreDecision {
+        code: notice.code.clone(),
+        old_sequence: notice.old_sequence,
+        new_sequence: notice.new_sequence,
+    };
+    state.restore_decisions.push(decision.clone());
+    state.history_checkpoint = newest.cloned();
+    state.restore_rewind = true;
+    store.save(&state).await?;
+    Ok(decision)
+}
+
+/// A signed history listing that is older than this devices pin.
+/// host must show this and ask the user before any restore is accepted.
+/// Carries only sequence numbers and a stable code, never note bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreNotice {
+    pub code: String,
+    pub old_sequence: u64,
+    pub new_sequence: u64,
+}
+
+/// The user's recorded decision to re-baseline after a server restore.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreDecision {
+    pub code: String,
+    pub old_sequence: u64,
+    pub new_sequence: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncError {
     /// The server or the network failed; try again later.
@@ -187,6 +246,9 @@ pub enum SyncError {
     /// The server's epochs, wraps, or chain failed device-side
     /// verification (docs/crypto.md 4.9). The code is stable.
     Untrusted(String),
+    /// The server's history is older than this device has seen. The user
+    /// must explicitly confirm before sync can continue.
+    RestoreRequired(RestoreNotice),
 }
 
 impl std::fmt::Display for SyncError {
@@ -198,6 +260,11 @@ impl std::fmt::Display for SyncError {
             Self::Envelope(message) => write!(formatter, "encryption: {message}"),
             Self::Invalid(message) => write!(formatter, "refused push: {message}"),
             Self::Untrusted(code) => write!(formatter, "untrusted server data: {code}"),
+            Self::RestoreRequired(notice) => write!(
+                formatter,
+                "restore confirmation required: {} ({} -> {})",
+                notice.code, notice.old_sequence, notice.new_sequence
+            ),
         }
     }
 }
@@ -245,6 +312,13 @@ pub struct FileState {
     /// The head's content reference, kept for [`Engine::materialize`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<LazyContent>,
+    /// A local file survived an incoming tombstone (an edit or an
+    /// unpushed rename beat the delete, SSS-02/SSS-10): the next scan
+    /// re-asserts it under the tombstone head even when its revision
+    /// already matches the recorded one. Cleared when the re-assert
+    /// push lands.
+    #[serde(default)]
+    pub revive: bool,
 }
 
 fn default_true() -> bool {
@@ -315,6 +389,13 @@ pub struct SyncState {
     /// resolution would re-pend as a fresh conflict.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resolved: BTreeMap<FileId, String>,
+    /// Decisions to re-baseline after a server restore, with both sequence
+    /// numbers. Written only after the user confirms; never note bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restore_decisions: Vec<RestoreDecision>,
+    /// The confirmed restore still needs one rewind of the local view.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restore_rewind: bool,
 }
 
 impl SyncState {
@@ -446,6 +527,21 @@ pub struct Engine<'a, T, R, S> {
     /// Web server mode: attachments that are pulled as metadata only and
     /// fetched by [`Engine::materialize`] when opened. None everywhere else.
     pub lazy: Option<fn(&Metadata) -> bool>,
+}
+
+/// A signed-history refusal becomes a typed restore decision once we can
+/// name both sides. Every other trust failure stays as it was.
+fn restore_error(error: SyncError, pin: Option<&Checkpoint>, new_sequence: u64) -> SyncError {
+    if let SyncError::Untrusted(code) = &error
+        && matches!(code.as_str(), "checkpoint_replay" | "history_rollback")
+    {
+        return SyncError::RestoreRequired(RestoreNotice {
+            code: code.clone(),
+            old_sequence: pin.map_or(0, |checkpoint| checkpoint.sequence),
+            new_sequence,
+        });
+    }
+    error
 }
 
 pub fn revision_of(bytes: &[u8]) -> String {
@@ -590,6 +686,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             } else {
                                 previous.and_then(|f| f.content)
                             },
+                            revive: false,
                         },
                     );
                 }
@@ -677,8 +774,17 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             epoch: self.keys.current_epoch(),
         };
         let pin = state.history_checkpoint.clone();
-        guard.check_served(self.vault, pin.as_ref(), &served)?;
-        guard.check_listing(self.vault, &listing, &served, pin.as_ref())?;
+        if let Err(error) = guard.check_served(self.vault, pin.as_ref(), &served) {
+            let offered = served
+                .iter()
+                .map(|checkpoint| checkpoint.sequence)
+                .max()
+                .unwrap_or(0);
+            return Err(restore_error(error, pin.as_ref(), offered));
+        }
+        if let Err(error) = guard.check_listing(self.vault, &listing, &served, pin.as_ref()) {
+            return Err(restore_error(error, pin.as_ref(), listing.sequence));
+        }
         for checkpoint in served {
             if state
                 .history_checkpoint
@@ -692,6 +798,18 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         Ok(())
     }
 
+    /// An explicit user confirmation of a restored server: record the old
+    /// and new sequence in sync state, re-base the pin on the offered
+    /// checkpoints, and let the next round push local versions back. This
+    /// never reads, writes, or deletes a note in the replica.
+    pub async fn confirm_restore(
+        &self,
+        notice: &RestoreNotice,
+        guard: &dyn HistoryGuard,
+    ) -> Result<RestoreDecision, SyncError> {
+        confirm_restore(self.vault, self.transport, self.store, notice, guard).await
+    }
+
     async fn pull(
         &self,
         state: &mut SyncState,
@@ -700,8 +818,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         guard: &dyn HistoryGuard,
     ) -> Result<(), SyncError> {
         self.check_history(state, guard).await?;
-        let fresh = state.applied == 0 && state.files.is_empty();
         let mut local = LocalView::new(self.local_revisions(rules).await?);
+        if state.restore_rewind {
+            state.restore_rewind = false;
+            self.rewind(state, report, &mut local, rules).await?;
+            self.store.save(state).await?;
+        }
+        let fresh = state.applied == 0 && state.files.is_empty();
         if state.applied == 0 && state.files.is_empty() {
             // A new device starts from the heads, not the whole history.
             let heads = self.transport.heads().await?;
@@ -732,7 +855,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // rollback even when the heads look current; refuse it
                 // before a single byte is written to the replica.
                 if !fresh && !page.rewound && sequenced.seq <= state.applied {
-                    return Err(SyncError::Untrusted("history_rollback".into()));
+                    return Err(restore_error(
+                        SyncError::Untrusted("history_rollback".into()),
+                        state.history_checkpoint.as_ref(),
+                        page.sequence,
+                    ));
                 }
                 self.apply(state, sequenced, report, &mut local, rules)
                     .await?;
@@ -827,6 +954,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 materialized: file.materialized,
                 size: metadata.size,
                 content: file.content.clone(),
+                revive: false,
             };
         }
         // Files the server lost. Another device may have sent the same note
@@ -1141,6 +1269,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         // Set by the known-file branch when the recorded path after this
         // version differs from the metadata path (a winning local rename).
         let mut state_path_override: Option<String> = None;
+        // Set when the local file survives an incoming tombstone (an edit
+        // or an unpushed rename beat the delete, SSS-02). The state tail
+        // then keeps the file alive under the tombstone head so the next
+        // scan re-asserts it (rename or edit) instead of dropping it.
+        let mut delete_survived = false;
         // Web server mode does not download attachments until they are opened.
         // Keep the head's content reference in the state, and leave the replica
         // without a file; `scan` knows that is not a delete.
@@ -1171,6 +1304,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         materialized: false,
                         size: metadata.size,
                         content: Some(content),
+                        revive: false,
                     },
                 );
                 return Ok(());
@@ -1247,11 +1381,16 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // created from being mistaken for it.
                 let in_flight = match in_flight {
                     Some(found) => Some(found),
-                    // Only against an incoming edit at the old path: against
-                    // an incoming pure rename the revision search above is
-                    // the whole rule (a merely deleted file plus one new
-                    // note must never be read as a move).
-                    None if current.is_none() && !deleted && metadata.path == file.path => {
+                    // Only against an incoming version: against an incoming
+                    // pure rename the revision search above is the whole
+                    // rule (a merely deleted file plus one new note must
+                    // never be read as a move). Against an incoming
+                    // rename+edit the same trial merge attributes a
+                    // moved+edited local file (SSS-04); a brand-new note
+                    // still fails the clean-merge test whenever the
+                    // incoming edit overlaps it, and the single-candidate
+                    // rule keeps the attribution unambiguous.
+                    None if current.is_none() && !deleted => {
                         let claimed: BTreeSet<&str> = state
                             .files
                             .values()
@@ -1305,10 +1444,19 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 let mut final_path = metadata.path.clone();
                 if deleted {
                     if let Some(current) = &current {
-                        if edited {
+                        if edited || in_flight.is_some() {
                             // An edit concurrent with a delete wins: the file
                             // stays at its path (the next scan pushes it as a
-                            // new version); the delete stays in history.
+                            // new version); the delete stays in history. A
+                            // local rename that has not landed yet wins the
+                            // same way (SSS-02): record the file at its OLD
+                            // path so the scan finds it missing there and
+                            // re-asserts the rename under the tombstone head
+                            // (recording the new path with the tombstone's
+                            // revision would look already-synced and the
+                            // rename would never be pushed).
+                            delete_survived = true;
+                            state_path_override = Some(file.path.clone());
                         } else {
                             self.replica.delete(&at, current).await?;
                             local.removed(&at);
@@ -1324,6 +1472,136 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         path_key(large) == path_key(&at)
                             || path_key(large) == path_key(&metadata.path)
                     });
+                    // A different live file already claims the incoming
+                    // target path (a remote rename onto a claimed path,
+                    // SSS-08): renaming or writing onto it would fail in
+                    // the vault and wedge every later round on the same
+                    // version. Resolve the collision here, with the same
+                    // deterministic rule `settle` uses: when this file
+                    // loses, its (merged) bytes land at the sibling name
+                    // and the state records that path; when the occupant
+                    // loses, its replica file moves aside to the sibling
+                    // first and the version applies normally below. A pure
+                    // rename-versus-rename (device-name rule) keeps its
+                    // own branch and is not pre-empted here.
+                    let pure_rename_race = in_flight.is_some()
+                        && metadata.path != at
+                        && metadata.revision == file.revision;
+                    let occupant = if metadata.path != at {
+                        local.occupant(&path_key(&metadata.path))
+                    } else {
+                        None
+                    };
+                    let occupant_tracked = occupant.as_ref().is_some_and(|(path, _)| {
+                        state.files.iter().any(|(other_id, other)| {
+                            *other_id != version.file_id
+                                && !other.deleted
+                                && path_key(&other.path) == path_key(path)
+                        })
+                    });
+                    let target_claimed =
+                        !pure_rename_race && metadata.path != at && occupant_tracked;
+                    let mut handled_collision = false;
+                    if target_claimed && !blocked {
+                        let placed: Vec<Placed> = state
+                            .files
+                            .iter()
+                            .filter(|(_, f)| !f.deleted)
+                            .map(|(id, f)| Placed {
+                                file: *id,
+                                path: if *id == version.file_id {
+                                    metadata.path.clone()
+                                } else {
+                                    f.path.clone()
+                                },
+                                created: f.created,
+                            })
+                            .collect();
+                        let moves = resolve_collisions(&placed);
+                        if let Some(sibling0) = moves.get(&version.file_id).cloned() {
+                            // resolve_collisions only sees state paths. A
+                            // replica may already hold files at the
+                            // deterministic sibling (crash residue or an
+                            // earlier copy), so pick the first name free
+                            // in the replica listing; EEXIST here wedges
+                            // every later round (SSS-11).
+                            let sibling = free_numbered(
+                                if sibling0 == at { &sibling0 } else { &at },
+                                &local.taken(),
+                            );
+                            // This file loses the path: land its bytes at
+                            // the sibling and record that path. The tail
+                            // below still saves the incoming base.
+                            if edited && let Some(cur) = &current {
+                                self.merge_into(
+                                    state,
+                                    version.file_id,
+                                    &file,
+                                    &at,
+                                    cur,
+                                    &theirs,
+                                    report,
+                                    local,
+                                )
+                                .await?;
+                            } else if current.is_none() {
+                                self.write_new(state, version.file_id, &at, &theirs, local, report)
+                                    .await?;
+                            } else if current.as_deref() != Some(metadata.revision.as_str())
+                                && let Some(cur) = &current
+                            {
+                                self.replica.write(&at, &theirs, Some(cur)).await?;
+                                local.wrote(&at, &theirs);
+                            }
+                            if let Some(rev) = local.get(&at).cloned() {
+                                self.replica.rename(&at, &sibling, &rev).await?;
+                                local.renamed(&at, &sibling);
+                            }
+                            if let Some(record) = state.conflicts.get_mut(&version.file_id)
+                                && record.path == at
+                            {
+                                record.path = sibling.clone();
+                            }
+                            state_path_override = Some(sibling);
+                            handled_collision = true;
+                        } else if let Some((_occupant_id, _)) =
+                            state.files.iter().find(|(other_id, other)| {
+                                **other_id != version.file_id
+                                    && !other.deleted
+                                    && path_key(&other.path) == path_key(&metadata.path)
+                            })
+                            && let Some((occupant, occupant_rev)) =
+                                local.occupant(&path_key(&metadata.path))
+                            && occupant != at
+                        {
+                            // Same disk-aware sibling choice as above:
+                            // settle's state-only name may be occupied
+                            // by an untracked copy (SSS-11).
+                            let sibling = free_numbered(&occupant, &local.taken());
+                            // The occupant loses: move its replica file to
+                            // its sibling; settle/scan push its rename.
+                            self.replica
+                                .rename(&occupant, &sibling, &occupant_rev)
+                                .await?;
+                            local.renamed(&occupant, &sibling);
+                        }
+                    }
+                    // An untracked (or deleted-file) occupant at the target
+                    // wedges the same way (SSS-09): move it aside under a
+                    // free sibling, exactly as the unknown-file branch does,
+                    // and let the scan push it as its own file.
+                    if !blocked
+                        && !handled_collision
+                        && let Some((occupant, occupant_rev)) = occupant.clone()
+                        && occupant != at
+                        && !occupant_tracked
+                    {
+                        let aside = free_numbered(&occupant, &local.taken());
+                        self.replica
+                            .rename(&occupant, &aside, &occupant_rev)
+                            .await?;
+                        local.renamed(&occupant, &aside);
+                    }
                     if blocked {
                         // Pend at the path the large file actually holds:
                         // the incoming target when the rename landed on it,
@@ -1339,6 +1617,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         };
                         self.pend_oversized(state, version.file_id, held, &theirs, report)
                             .await?;
+                    } else if handled_collision {
+                        // Bytes already landed at the sibling above; the
+                        // state tail records that path.
                     } else if in_flight.is_some() && metadata.path == file.path {
                         // Rename (ours, unpushed) versus an incoming edit at
                         // the old path: the edit lands at our new name. The
@@ -1369,16 +1650,21 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         }
                     } else if in_flight.is_some()
                         && metadata.path != at
-                        && metadata.revision == file.revision
+                        && (metadata.revision == file.revision || edited)
                     {
                         // Rename versus rename (step 3): this device renamed
                         // locally to `at`, the incoming version renamed to
-                        // `metadata.path`. The smaller device name wins, on
-                        // every device, whatever order the server accepted
-                        // the pushes in: when ours is smaller the local name
+                        // `metadata.path` (purely, or with its own edit on
+                        // top). The smaller device name wins, on every
+                        // device, whatever order the server accepted the
+                        // pushes in: when ours is smaller the local name
                         // stands (and a scan rename or edit push follows it
                         // under the new head); otherwise the incoming name
-                        // takes the file.
+                        // takes the file, merging any local edit there
+                        // (SSS-04). A pure incoming rename against an
+                        // unedited local move still takes the revision
+                        // search above as the whole rule: the `edited` arm
+                        // only fires when this device also edited.
                         let mine_wins = match self.device.cmp(&metadata.device) {
                             std::cmp::Ordering::Less => true,
                             std::cmp::Ordering::Greater => false,
@@ -1473,13 +1759,20 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         }
                     }
                 }
-                // Record the winning path for the state tail below.
-                state_path_override = Some(final_path);
+                // Record the winning path for the state tail below. A
+                // collision handled above already recorded the sibling.
+                if state_path_override.is_none() {
+                    state_path_override = Some(final_path);
+                }
             }
         }
         if !deleted {
             self.store.save_base(&metadata.revision, &theirs).await?;
         }
+        // When the local file survived a tombstone (an edit or a rename
+        // beat the delete), the state keeps it alive at its recorded path
+        // so the next scan re-asserts it under the tombstone head (SSS-02).
+        let survived_delete = deleted && delete_survived;
         state.files.insert(
             version.file_id,
             FileState {
@@ -1489,11 +1782,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 version: version.version_id,
                 revision: metadata.revision,
                 created: sequenced.file_created,
-                deleted,
+                deleted: deleted && !survived_delete,
                 pushed: false,
                 materialized: true,
                 size: metadata.size,
                 content: None,
+                revive: survived_delete,
             },
         );
         Ok(())
@@ -2166,7 +2460,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             match local.get(&file.path) {
                 Some(revision) => {
                     claimed.insert(&file.path);
-                    if *revision != file.revision {
+                    // A file that survived an incoming tombstone is
+                    // re-asserted even when its bytes already match the
+                    // recorded revision (SSS-10): the server head is the
+                    // tombstone, so silence would leave this device
+                    // holding a file every other device deleted.
+                    if *revision != file.revision || file.revive {
                         changes.push(Change::Edit {
                             file: *id,
                             parent: file.version,
@@ -2177,7 +2476,38 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 None => missing.push((*id, file)),
             }
         }
+        // A lone missing file with a lone unclaimed local file is a
+        // rename+edit, not a delete plus a create (SSS-04): the moved
+        // file's bytes changed, so the revision search below cannot
+        // attribute it, and pushing delete+create would split one file
+        // into two ids that never reunite. With several missing or
+        // several unclaimed files the attribution is ambiguous and the
+        // revision search (then delete+create) decides as before.
+        let lone_move = if missing.len() == 1 {
+            let unclaimed: Vec<&String> = local
+                .keys()
+                .filter(|path| !claimed.contains(path.as_str()))
+                .collect();
+            match unclaimed.as_slice() {
+                [only] if **only != missing[0].1.path => Some((*only).clone()),
+                _ => None,
+            }
+        } else {
+            None
+        };
         for (id, file) in missing {
+            if let Some(to) = &lone_move {
+                // The lone unclaimed file is this file, moved and edited:
+                // one edit version at the new path (prepare reads the
+                // bytes there).
+                claimed.insert(local.get_key_value(to).expect("listed").0);
+                changes.push(Change::Edit {
+                    file: id,
+                    parent: file.version,
+                    path: to.clone(),
+                });
+                continue;
+            }
             // Gone from its path: renamed if a new path holds its bytes.
             let renamed = local
                 .iter()
@@ -2657,6 +2987,7 @@ mod tests {
                 materialized: true,
                 size: shown.len() as u64,
                 content: None,
+                revive: false,
             },
         );
         state.conflicts.insert(
@@ -2745,6 +3076,7 @@ mod tests {
                 materialized: true,
                 size: shown.len() as u64,
                 content: None,
+                revive: false,
             },
         );
         state.conflicts.insert(
@@ -2886,6 +3218,7 @@ mod tests {
                 materialized: true,
                 size: shown.len() as u64,
                 content: None,
+                revive: false,
             },
         );
         state.conflicts.insert(
@@ -3024,6 +3357,7 @@ mod tests {
                 materialized: true,
                 size: second.len() as u64,
                 content: None,
+                revive: false,
             },
         );
         futures_executor::block_on(store.save(&state)).unwrap();
@@ -3050,5 +3384,232 @@ mod tests {
         assert_eq!(bytes, first);
         // A path this device has never synced has no history to read.
         assert!(futures_executor::block_on(engine.list_note_versions("Other.md")).is_err());
+    }
+
+    // CMR-04 follow-up. A server restored from an older backup is a typed
+    // state the host shows; without an explicit confirmation no round
+    // writes a byte, and after confirmation local versions go back to it.
+    struct RollbackGuard;
+
+    impl HistoryGuard for RollbackGuard {
+        fn check_served(
+            &self,
+            _vault: VaultId,
+            pin: Option<&Checkpoint>,
+            served: &[Checkpoint],
+        ) -> Result<(), SyncError> {
+            let newest = served
+                .iter()
+                .map(|checkpoint| checkpoint.sequence)
+                .max()
+                .unwrap_or(0);
+            if pin.is_some_and(|pinned| pinned.sequence > newest) {
+                return Err(SyncError::Untrusted("checkpoint_replay".into()));
+            }
+            Ok(())
+        }
+
+        fn check_listing(
+            &self,
+            vault: VaultId,
+            listing: &HistoryListing,
+            served: &[Checkpoint],
+            pin: Option<&Checkpoint>,
+        ) -> Result<(), SyncError> {
+            self.check_served(vault, pin, served)?;
+            if pin.is_some_and(|pinned| pinned.sequence > listing.sequence) {
+                return Err(SyncError::Untrusted("history_rollback".into()));
+            }
+            Ok(())
+        }
+
+        fn sign(
+            &self,
+            _vault: VaultId,
+            _sequence: u64,
+            _head_digest: &str,
+            _epoch: KeyEpoch,
+        ) -> Option<Checkpoint> {
+            None
+        }
+    }
+
+    struct RollbackTransport {
+        inner: FakeTransport,
+        served: Vec<Checkpoint>,
+        pushed: RefCell<Vec<crate::Push>>,
+    }
+
+    impl Transport for RollbackTransport {
+        async fn heads(&self) -> Result<Heads, SyncError> {
+            let mut heads = self.inner.heads().await?;
+            heads.sequence = 1;
+            Ok(heads)
+        }
+        async fn changes(
+            &self,
+            after: u64,
+            checkpoint: Option<(u64, VersionId)>,
+        ) -> Result<Changes, SyncError> {
+            let mut page = self.inner.changes(after, checkpoint).await?;
+            page.rewound = checkpoint.is_some_and(|(sequence, _)| sequence > 1);
+            page.sequence = 1;
+            Ok(page)
+        }
+        async fn missing_blobs(
+            &self,
+            blobs: &[(BlobId, KeyEpoch)],
+        ) -> Result<Vec<(BlobId, KeyEpoch)>, SyncError> {
+            self.inner.missing_blobs(blobs).await
+        }
+        async fn put_blob(
+            &self,
+            blob: BlobId,
+            epoch: KeyEpoch,
+            bytes: &[u8],
+        ) -> Result<(), SyncError> {
+            self.inner.put_blob(blob, epoch, bytes).await
+        }
+        async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError> {
+            self.inner.get_blob(blob, epoch).await
+        }
+        async fn push(&self, push: &crate::Push) -> Result<PushResult, SyncError> {
+            self.pushed.borrow_mut().push(push.clone());
+            Ok(PushResult::Accepted {
+                seqs: push.versions.iter().map(|_| 1).collect(),
+            })
+        }
+        async fn file_versions(&self, file: FileId) -> Result<Vec<Sequenced>, SyncError> {
+            self.inner.file_versions(file).await
+        }
+        async fn checkpoints(&self) -> Result<Vec<Checkpoint>, SyncError> {
+            Ok(self.served.clone())
+        }
+        async fn publish_checkpoint(&self, _checkpoint: &Checkpoint) -> Result<(), SyncError> {
+            Ok(())
+        }
+    }
+
+    fn rollback_fixture() -> (
+        RollbackTransport,
+        KeyRing,
+        VaultId,
+        MemoryState,
+        CountingReplica,
+        FileId,
+    ) {
+        let (inner, keys, vault) = network(1);
+        let head = inner.heads[0].clone();
+        let served = vec![Checkpoint {
+            vault,
+            sequence: 1,
+            head_digest: "00".repeat(32),
+            epoch: KeyEpoch::INITIAL,
+            signer: "11".repeat(32),
+            signature: String::new(),
+        }];
+        let transport = RollbackTransport {
+            inner,
+            served,
+            pushed: RefCell::new(Vec::new()),
+        };
+        let store = MemoryState::default();
+        let replica = CountingReplica::default();
+        let old = b"old server bytes\n".to_vec();
+        let newer = b"newer device bytes\n".to_vec();
+        replica.files.borrow_mut().insert("Plan.md".into(), newer);
+        let mut state = SyncState {
+            applied: 2,
+            checkpoint: Some((2, head.version.version_id)),
+            history_checkpoint: Some(Checkpoint {
+                sequence: 2,
+                head_digest: "22".repeat(32),
+                ..transport.served[0].clone()
+            }),
+            ..Default::default()
+        };
+        state.files.insert(
+            head.version.file_id,
+            FileState {
+                path: "Plan.md".into(),
+                version: head.version.version_id,
+                revision: revision_of(&old),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: old.len() as u64,
+                content: None,
+                revive: false,
+            },
+        );
+        futures_executor::block_on(store.save(&state)).unwrap();
+        (transport, keys, vault, store, replica, head.version.file_id)
+    }
+
+    #[test]
+    fn a_restored_server_is_refused_without_confirmation_and_writes_nothing() {
+        let (transport, keys, vault, store, replica, _) = rollback_fixture();
+        let engine = Engine {
+            vault,
+            keys: &keys,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let error = futures_executor::block_on(engine.sync_with(&RollbackGuard)).unwrap_err();
+        let SyncError::RestoreRequired(notice) = error else {
+            panic!("expected a typed restore decision, got {error:?}");
+        };
+        assert_eq!(notice.old_sequence, 2);
+        assert_eq!(notice.new_sequence, 1);
+        assert_eq!(
+            replica.files.borrow()["Plan.md"],
+            b"newer device bytes\n".to_vec()
+        );
+        assert!(transport.pushed.borrow().is_empty());
+        let state = futures_executor::block_on(store.load()).unwrap().unwrap();
+        assert!(state.restore_decisions.is_empty());
+    }
+
+    #[test]
+    fn a_confirmed_restore_resumes_sync_and_sends_the_newer_note() {
+        let (transport, keys, vault, store, replica, file) = rollback_fixture();
+        let engine = Engine {
+            vault,
+            keys: &keys,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let SyncError::RestoreRequired(notice) =
+            futures_executor::block_on(engine.sync_with(&RollbackGuard)).unwrap_err()
+        else {
+            panic!("the restored server must first be refused");
+        };
+        let decision =
+            futures_executor::block_on(engine.confirm_restore(&notice, &RollbackGuard)).unwrap();
+        assert_eq!((decision.old_sequence, decision.new_sequence), (2, 1));
+        futures_executor::block_on(engine.sync_with(&RollbackGuard)).unwrap();
+        let pushed = transport.pushed.borrow();
+        assert_eq!(pushed.len(), 1);
+        assert!(
+            pushed[0]
+                .versions
+                .iter()
+                .any(|version| version.file_id == file)
+        );
+        let state = futures_executor::block_on(store.load()).unwrap().unwrap();
+        assert_eq!(state.restore_decisions.len(), 1);
+        assert_eq!(
+            replica.files.borrow()["Plan.md"],
+            b"newer device bytes\n".to_vec()
+        );
     }
 }

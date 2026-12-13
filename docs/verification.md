@@ -1,5 +1,29 @@
 # Verification
 
+## CMR-04 passphrase and confirmed restore (December 12, 2026)
+
+Branch `iris/cmr04-restore` from `origin/iris/checkpoint-wiring` (`8ffc5e2`),
+because `origin/main` does not contain the checkpoint wiring yet.
+
+- RED: tests committed at `c21ac5eb5358a01207f18b3279ed288bb9865c97`,
+  GitHub Actions run 49029424417. The `check` job is red on that exact SHA:
+  the passphrase and restore tests call APIs that do not exist on the base.
+  The local heavy-job guard refused `cargo test` with exit 77, so GitHub CI
+  is the machine for this change.
+- The passphrase suite is `crates/pkm-mesh/tests/recovery_passphrase.rs`:
+  wrong passphrase refused, missing passphrase refused, correct passphrase
+  restores every derived key, no-passphrase kits unchanged, and documented
+  production Argon2id parameters (64 MiB, t=3, p=1).
+- The restore suite is in `crates/pkm-sync/src/engine.rs` (module `tests`):
+  a restored server is refused as `RestoreRequired` and writes nothing
+  (no pushed version, no decision recorded); after confirmation the pin is
+  re-based and the device's newer note is pushed back with local bytes
+  unchanged.
+- `scripts/docker_sync_server.py` now checks both halves of the Docker
+  backup/restore path: refusal with `checkpoint_replay`, then the explicit
+  `--confirm-restore true` round that sends the newer bytes back.
+- Final six-job gate on the exact final SHA: see the task report.
+
 ## V9 shell gate (December 12, 2026)
 
 GitHub Actions run 48906593678 passed check, web, desktop, docker, windows and supply-chain on `d5611f8be32db007eaccb2776345f4be9d0d9009`. The native run exercised citation search, batch and recovery access, and dropping a file into a second editor while preserving the original note. The latest shell rebase includes the mesh removal fix and requires a fresh exact-commit gate.
@@ -47,7 +71,7 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Format, Clippy | `cargo fmt --check`, `cargo clippy -D warnings` | Style and lints |
 | Unit and integration tests | `cargo test --workspace` | Core edits and byte preservation, merge, sync engine (including server rewinds, lost pushes, and the size limit), sync store, vault writes, scopes, audit, batches, recovery, search |
 | WASM, Windows | `cargo check` for `wasm32-unknown-unknown` and `x86_64-pc-windows-gnu`; CI job `windows` (`windows-latest`, NTFS) runs `cargo test -p pkm-core -p pkm-vault-fs -p pkm-mcp` | Web and Windows builds keep compiling; durable writes, locks, sharing retries, and path rules on real Windows |
-| MCP smoke | `scripts/smoke_mcp.py` (plain, batch state, recovery state) | Read-only mode, saves, external edits, batches and replay, moves, scopes and audit, recovery review |
+| MCP smoke | `scripts/smoke_mcp.py` (plain, batch state, recovery state) | Read-only mode, saves, external edits, batches and replay, moves, scopes and audit, recovery review, digest tools (`changes_since`, `suggest_links`, `explain_change`/`undo_batch`, `extract_section`, `complete_task`, `weekly_review`) |
 | MCP over HTTP | `scripts/smoke_mcp_http.py` | Tokens, Host and Origin checks, sessions, per-client scopes |
 | Crash points | `scripts/crash_mcp.py` | Process aborts at 9 points of a write; old-or-new bytes, `--check`, replay |
 | Sync failures | `scripts/sync_fault_mcp.py` | fsync failures at 8 points |
@@ -58,6 +82,77 @@ Run it before pushing; `scripts/check.sh --quick` runs only the Rust checks. Fir
 | Self-hosting image | `scripts/docker_sync_server.py` (CI job `docker`, not in `check.sh`) | The image: non-root private `/data`, admin through `docker exec`, no tokens in logs, allowed hosts, sync, prompt `docker stop`, restart; the Compose file with Caddy internal TLS for an IP address (no SNI), ports from `.env`, CA required, long poll through Caddy, the guide's backup and restore commands (private archive; devices send back what a restored server lost) |
 | Table formulas | `cargo test -p pkm-formula`, `pkm_core::table_recalc` tests, `pkm-mcp` `recalculate_table` tests, `scripts/web_core_abi.mjs` golden case | Formula language, number format round trip, cycles, order independence; recalculation patches only value parts (BOM, CRLF, escaped pipes, code spans, diacritics, emoji), idempotent; native and WASM patches byte-identical |
 | Frontend types | `tsc --noEmit` in `apps/desktop` and `apps/web` | Frontend type checks |
+
+## MCP digest tools 6-10 (changes_since, suggest_links, explain/undo, extract, weekly review)
+
+Branch `iris/mcp-tools-6-10`. Core logic in `pkm-vault-fs` (`digest.rs`),
+MCP as a thin layer; the batch journal now keeps the full request and the
+bytes each item replaced (`before_bytes`), so `undo_batch` restores
+byte-exactly and refuses with `undo_conflict` when a note changed since.
+Tests: `pkm-mcp` `new_tools_are_gated_by_write_and_batch`,
+`suggest_links_finds_unlinked_mentions_and_reverse_mentions`,
+`weekly_review_buckets_tasks_and_counts_inbox`,
+`complete_task_dry_run_then_write_preserves_other_bytes` (BOM/CRLF/emoji due
+form), `undo_batch_restores_byte_exact_and_refuses_conflict`,
+`extract_section_dry_run_then_apply`; `scripts/smoke_mcp.py` `digest_smoke`
+(batch state runs) and the updated tool sets in `smoke`/`batch_smoke`.
+Desktop/web hosts: the planners are shared-core calls; wiring them into the
+Tauri/WASM hosts is left for later (noted in `docs/mcp-http.md`).
+
+### Merge with current main (December 12)
+
+`origin/main` at `748caf8` was merged into the branch in `684ff8c`; the
+README conflict was resolved as a union (main's Android first-run fix and the
+digest-tool MCP row). Both sides' intent stays: main's signed membership
+chain, mesh signature checks, V9 UI and crypto keychain, and the branch's
+shared-core digest module. Main advanced again to `f583875` during the run
+(artifact runtime, crypto 18, draft store); that was merged in `a553b48e`,
+keeping main's artifact tools and this branch's audit-log parameter on
+`Server::new` (the conflict was resolved as a union, and every call site
+already passes four arguments). Main advanced once more to `0f74e77f`
+(desktop panic log, web explore fixes); the clean merge is `a2959b8c`.
+
+- Tools 6-10: `changes_since` (paged change digest by date or revision),
+  `suggest_links` (unlinked mentions and reverse mentions), `explain_change`
+  (journal + audit explanation, with `undo_batch` to reverse byte-exactly),
+  `extract_section` (reviewed section move with link updates), and
+  `weekly_review` (task/change digest, with `complete_task` for byte-exact
+  task edits). Every write goes through `pkm-vault-fs`; dry runs and all five
+  digests work without `--allow-write`, and external vaults stay read-only.
+- RED after the merge: CI run `49009351149`, `check` and `windows` jobs failed
+  with E0063 at `crates/pkm-vault-fs/src/batch.rs:2616/2622` and
+  `2704/2710` — main's replay-conflict fixtures omitted the digest branch's
+  `Journal.request` and `Entry.before_bytes` fields. Fixed in `41135d1`,
+  which also asserts the crafted interrupted journal keeps its request and
+  has no replaced bytes, the state undo must refuse.
+- NAS gate NOT RUN: `~/bin/frostflake-nas-build.sh` refused with exit 77 while
+  the desktop port looked up; no cargo or npm was run directly on the NAS.
+  The desktop later proved reachable, and its local gates ran through
+  `scripts/run_heavy.sh` (below).
+- RED after the format fix: CI run `49011860637`, `check` job, `digest_smoke`
+  died with `KeyError: 'dry_run'`; the local batch smoke at `19e1035f` printed
+  `DRYRESP {"error": "invalid_task_text"}`. The fixture asked `complete_task`
+  for line 3, but its checkbox is on line 4 (line 3 is prose). Fixed in
+  `0d69254`: the line is read from `list_tasks` and asserted to be 4.
+- RED after the line fix: the batch smoke at `761ad55f` failed at
+  `smoke_mcp.py:1248` with an empty `done` bucket (`AssertionError`):
+  `weekly_review` buckets a done task by its recorded completion date, not
+  the older due date, and the fixture's range ended before that date. Fixed
+  in `6fcd48e`, which derives the review week from the completion field in
+  the note; plain, batch-state and recovery smokes then exited 0 on the
+  Bazzite desktop.
+- Local gates on the Bazzite desktop through `scripts/run_heavy.sh` at
+  `19e1035f`: `cargo fmt --all -- --check` exit 0,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings` exit 0,
+  `cargo test --locked -p pkm-vault-fs -p pkm-mcp` exit 0.
+- Web flake on the merged tree: CI run `49018229130` attempt 1 timed out in
+  `scripts/web_shell.mjs:175` (`page.waitForFunction`, no assertion error)
+  while the other five jobs were green. The same `scripts/web_checks.sh`
+  exited 0 on the Bazzite desktop at `a553b48e` ("Snowbox workspace checks
+  passed"), and attempt 2 of the web job was green on the same SHA.
+- CI gate: all six jobs (`check`, `web`, `desktop`, `docker`, `windows`,
+  `supply-chain`) on the exact final head SHA; run id and per-job results are
+  in the task report. Checked code tree: `a2959b8c`.
 
 ## Crypto issue 4: pre-auth message cap (mesh transports)
 
@@ -1783,7 +1878,6 @@ a draft is unsaved.
 
 Code tree verified by CI: see the branch's final SHA in the report; this
 row is docs-only on top of it.
-=======
 ## Bughunt A2/A3 (December 12, 2026, branch `iris/bughunt-a2-a3`)
 
 A2: a wikilink keeps the form it was written in — a path-styled link
@@ -1865,6 +1959,24 @@ under filters.
 | --- | --- |
 | Parity tests | `t3_desktop_core_and_wasm_recalculate_identically_on_the_golden_fixture`, `t3_sum_cells_recalculate_identically_across_hosts` (`crates/pkm-web/tests/table_recalc_parity.rs`); `t4_filters_give_the_same_path_set_on_vault_web_and_index`, `t4_cursor_stays_stable_under_filters_and_expires_on_criteria_change` (`crates/pkm-web/tests/search_parity.rs`). Desktop command and MCP call the same core planners the WASM boundary wraps. |
 
+## Server-path sync stress (branch `iris/sync-server-stress`, 2026-12-12)
+
+Seeded randomized process-level stress of the server path
+(`scripts/stress/server_churn.py`, 3 devices, edits/renames/
+rename-vs-rename/rename-vs-edit/deletes/binary 1–8 MiB/offline
+periods/server restarts/kill -9 mid-pull, 240 s churn + 120 s settle
+per seed) on `origin/main` + `iris/sync-step3`. Details and defects
+SSS-02/04/08/09/10/11 (fixed) in `docs/bugs/2026-12-12-sync-server-stress.md`;
+minimal deterministic tests in `crates/pkm-sync-server/tests/stress_minimal.rs`
+(SSS-01..11, red first).
+
+| Check | Latest result |
+| --- | --- |
+| Unfixed seeds | 2026-12-12: seeds 1/2/3 × 240 s all diverged (exit 1; devices wedged on `vault: note_exists`, trees split 13/16/31, 31/23/19, 24/22/22). |
+| Final seeds | 2026-12-12, final branch SHA after the keychain and Android gate merges: seeds 1/2/3/42/7 × 240 s churn + 120 s settle all `ok=True`, no divergent paths, no conflict copies, all one-shot probes converged (settle times 8.2s, 16.5s, 4.1s, 8.3s, 40.1s). |
+| Minimal tests | `cargo test -p pkm-sync-server --test stress_minimal`: 11 passed (SSS-02/04/08/09/10/11 red before their fixes). |
+| Affected crates | 2026-12-12: `cargo test --locked -p pkm-sync -p pkm-sync-server -p pkm-sync-native` exit 0 on the Bazzite desktop through `scripts/run_heavy.sh --wait` (incl. the 27 existing engine tests). |
+| GitHub CI | `check.yml` on the exact final `iris/sync-server-stress` SHA: all six jobs (check, web, desktop, docker, windows, supply-chain) green; run id and per-job conclusions in the task report. |
 ## Security hunt: MCP + sync server (`iris/mcp-security-hunt`, 2026-12-12)
 
 Findings and live-probe evidence: `docs/bugs/2026-12-12-security-hunt.md`
@@ -1879,6 +1991,24 @@ loopback sync server through `scripts/run_heavy.sh --wait`.
 | Live probes | 2026-12-12: symlink/traversal/hidden writes refused after the fix; sync-server cross-vault token use, bad Host, and oversized blob refused; read-only mode refuses every mutating tool (dry runs allowed). |
 | GitHub CI | `check.yml` on `iris/mcp-security-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the final SHA; run id in the task report. |
 
+
+## Mesh stress hunt: B2 compaction + sync step 3 (`iris/mesh-stress-hunt`, 2026-12-12)
+
+Beyond the seed-42 churn baseline: seeds 7/1234/99991 at 240 s, 4–5
+devices, offline-device rejoin after compactions, tight compaction
+budget (`PKM_MESH_LOG_BUDGET_BYTES`), rename storms, remove/re-add,
+and `kill -9` during compaction rewrite. Post-settle assertions:
+byte-identical trees, no unresolvable pending records, complete
+per-path history (`note_versions` via the new read-only
+`pkm-mesh status`/`history`), bounded `mesh.log`, sampled peak RSS.
+Full evidence: `docs/bugs/2026-12-12-mesh-stress.md`.
+
+| Check | Latest result |
+| --- | --- |
+| Red first | 2026-12-12: state tests FAILED before the fixes (exit 101); `criss_cross_merge_base_dropped_on_one_device_still_merges_identically` and `interleaved_two_author_history_reopens_after_compaction` FAILED (exit 101) before the virtual-base and retention fixes. |
+| Green after the fixes | 2026-12-12 on the final code: `cargo test -p pkm-mesh --test compaction` 12/12, `key_vectors2` 4/4, `pkm-mesh-native --test state` 10/10, `--test service` 4/4; `cargo clippy --all-targets -p pkm-mesh -p pkm-mesh-native -- -D warnings` exit 0; `cargo build -p pkm-mesh-native --bin pkm-mesh` exit 0 — all through `scripts/run_heavy.sh`. |
+| Churn scenarios | 2026-12-12, binary `d463061c594f2e23a9a2f0675367f8d2...`: s7 (4 devices, 240 s) settled in 65.3 s with 0 divergences, probe left 2 (`Notes/N4.md`, `Notes/N9.md`); s1234 (5 devices, offline gamma) converged only after probe, probe 0 divergences; s99991 (4 devices, 4 MiB budget + rename storm + remove/re-add + kill-during-compact + offline delta) settled at 38 divergent paths, probe left 1 (`Notes/N12.md`); seed42 baseline settled in 65.4 s, probe 0. All history-count, pending and log-bound assertions passed. Full numbers and findings in `docs/bugs/2026-12-12-mesh-stress.md`. |
+| GitHub CI | `check.yml` on `iris/mesh-stress-hunt`: all six jobs (check, web, desktop, docker, windows, supply-chain) on the exact final SHA; run id in the task report. |
 ## Glacier V9 shell (December 11, 2026)
 
 | Check | Latest result |
