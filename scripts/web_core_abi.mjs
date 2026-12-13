@@ -129,6 +129,8 @@ assert.deepEqual(callRaw("pkm_frontmatter_edit", propNote, JSON.stringify({ set:
 // Sheets: the grid and a cell edit planned as one patch, quoted as needed.
 // Formula evaluation and XLSX export live in pkm_sheets.wasm, loaded on
 // first use (scripts/web_sheets_abi.mjs checks that module).
+// Attachment planning lives in pkm_attachments.wasm, loaded on first use
+// (scripts/web_attachments_abi.mjs checks that module).
 // Base view edits live in pkm_sheets.wasm, loaded on first use.
 // Markdown tables: a cell edit inside the table unit, pipes escaped.
 const md = "| a | b |\n|---|---|\n| x |  |\n";

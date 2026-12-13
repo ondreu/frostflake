@@ -65,10 +65,18 @@ const MERMAID_BROTLI_CAP = 120_000;
 // raw / 99,128 Brotli bytes with zero imports. The cap is that plus ~5%,
 // mirroring the other modules.
 const SHEETS_BROTLI_CAP = 104_000;
+// The attachments module is lazily loaded like Mermaid and Sheets: the two
+// import planners moved here (December 13) rather than raising the main
+// module's cap, which the folder merge had pushed 757 bytes over 570,000.
+// Measured on the Bazzite desktop (opt-level "z", with the locked
+// lockfile): 256,750 raw / 90,386 Brotli bytes with zero imports. The cap
+// is that plus ~5%, mirroring the other modules.
+const ATTACHMENTS_BROTLI_CAP = 95_000;
 const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
   "pkm_sheets_web.wasm": SHEETS_BROTLI_CAP,
+  "pkm_attachments_web.wasm": ATTACHMENTS_BROTLI_CAP,
 };
 const name = basename(path);
 if (name in CAPS) {

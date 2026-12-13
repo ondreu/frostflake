@@ -1708,7 +1708,7 @@ export function browserHost(
         try {
           // A first plan names the folder; the taken names follow from it,
           // exactly as the vault layer lists the target folder.
-          const probe = core.planAttachment({
+          const probe = await core.planAttachment({
             name: request.name, size: request.bytes.length, limit: MAX_IMPORT_BYTES,
             appJson, folder: request.folder, notePath: request.notePath, taken: [],
           });
@@ -1716,7 +1716,7 @@ export function browserHost(
           const taken = paths
             .filter((path) => folderOf(path) === folder)
             .map(nameOf);
-          plan = core.planAttachment({
+          plan = await core.planAttachment({
             name: request.name, size: request.bytes.length, limit: MAX_IMPORT_BYTES,
             appJson, folder: request.folder, notePath: request.notePath, taken,
           });
@@ -1742,7 +1742,7 @@ export function browserHost(
     },
     async importFolder(files) {
       const taken = await store.list();
-      const plan = core.planFolderImport(taken, files.map(([path]) => path));
+      const plan = await core.planFolderImport(taken, files.map(([path]) => path));
       const skipped = [...plan.skipped];
       const copied: string[] = [];
       let next = 0;
