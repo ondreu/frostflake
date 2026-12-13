@@ -113,8 +113,8 @@ pub enum ProcessPlan {
 /// that are empty, `.`, or `..` are dropped; backslashes become slashes,
 /// so a Windows-typed folder lands the same everywhere.
 pub fn move_target(path: &str, folder: &str) -> String {
-    let segments: Vec<&str> = folder
-        .replace('\\', "/")
+    let replaced = folder.replace('\\', "/");
+    let segments: Vec<&str> = replaced
         .split('/')
         .map(str::trim)
         .filter(|segment| !segment.is_empty() && *segment != "." && *segment != "..")
@@ -241,7 +241,7 @@ pub fn body_of(source: &str) -> &str {
         return source;
     }
     for (start, end) in &mut lines {
-        if text[*start..*end].trim_end_matches(['\r', '\n']) == "---" {
+        if text[start..end].trim_end_matches(['\r', '\n']) == "---" {
             let rest = &source[offset + end..];
             return rest.trim_start_matches(['\r', '\n']);
         }
