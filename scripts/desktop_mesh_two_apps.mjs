@@ -156,11 +156,12 @@ try {
   await first.fill("form[aria-label='Set up the first device'] input", "Desk");
   await first.click(await first.button("Continue"));
   await first.until("return document.querySelectorAll('.kit-words li').length === 24");
+  const words = await first.run("return [...document.querySelectorAll('.kit-words li')].map((li) => li.textContent)");
   await first.click(await first.button("I wrote them down"));
   await first.until("return document.querySelectorAll(\"form[aria-label='Check the recovery kit'] input\").length === 3");
   const asked = await first.run(`return [...document.querySelectorAll("form[aria-label='Check the recovery kit'] label")]
     .map((label) => Number(label.textContent.match(/Word (\\d+)/)[1]))`);
-  const words = await first.run("return [...document.querySelectorAll('.kit-words li')].map((li) => li.textContent)");
+  assert.equal(words.length, 24);
   assert.equal(new Set(asked).size, 3);
   // Real keystrokes, not DOM value writes: React must see every word.
   const typeWords = async () => {
