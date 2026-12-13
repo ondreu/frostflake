@@ -879,9 +879,10 @@ impl Vault {
     /// The folder and file name of a note, sheet, or canvas.
     fn note_location<'path>(&self, path: &'path Path) -> Result<(Dir, &'path OsStr), VaultError> {
         // Notes, sheets (CSV), canvases (JSON Canvas), Excalidraw drawings,
-        // and standalone HTML artifacts: text files read and written with
-        // the same revision and path rules.
-        self.location(path, &["md", "csv", "canvas", "excalidraw", "html"])
+        // standalone HTML artifacts and Base definitions (`.base`): text
+        // files read and written with the same revision and path rules.
+        // The Base definition editor plans byte patches through this path.
+        self.location(path, &["md", "csv", "canvas", "excalidraw", "html", "base"])
     }
 
     /// The folder and file name of a file a batch `move` may move: a note,

@@ -1554,15 +1554,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await sheets.run(`const field = arguments[0];
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(field, 'cards');
     field.dispatchEvent(new Event('change', { bubbles: true }));`, { [ELEMENT]: kindSelect });
-  console.log("BASE_PLAN", JSON.stringify(await sheets.invoke("plan_base_view_edit", {
-    source: baseText, edit: { view: 0, kind: "cards" },
-  })));
   await sheets.click(await sheets.button("Save"));
-  console.log("BASE_STATUS", JSON.stringify(await sheets.run(`return {
-    status: document.querySelector("p.status")?.textContent,
-    alerts: [...document.querySelectorAll("[role=alert]")].map((n) => n.textContent),
-    select: document.querySelector(".base-definition select")?.value
-  }`)));
   const patched = baseText.replace("type: table", "type: cards");
   for (let attempt = 0; attempt < 100 && (await readFile(join(sheetsVault, basePath), "utf8")) !== patched; attempt++) {
     await new Promise((done) => setTimeout(done, 100));
