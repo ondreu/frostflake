@@ -19,6 +19,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   gap: { type: "string", default: "0" },
   mode: { type: "string", default: "old" },
   probe: { type: "boolean", default: false },
+  trace: { type: "boolean", default: false },
 } });
 const runs = Number(values.runs);
 const gap = Number(values.gap);
@@ -93,7 +94,8 @@ async function diagnose(window) {
       hit: mid ? mid.outerHTML.slice(0, 160) : null,
       active: document.activeElement?.outerHTML?.slice(0, 160),
       status: document.querySelector('p.status')?.textContent,
-      sourceField: !!document.querySelector('.editor textarea[readonly]') };`).catch((e) => String(e));
+      sourceField: !!document.querySelector('.editor textarea[readonly]'),
+      focusCalls: (window.__focusCalls ?? []).slice(-8) });`).catch((e) => String(e));
 }
 const workspace = await mkdtemp(join(tmpdir(), "pkm-sourceview-loop-"));
 const fixture = Object.fromEntries(Object.entries(
@@ -127,6 +129,15 @@ try {
       await window.goTo(SOURCES);
       await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
       await window.until("return document.body.innerText.toLowerCase().includes('batch changes')");
+      if (values.trace) await window.run(`
+        window.__focusCalls = [];
+        const original = HTMLElement.prototype.focus;
+        HTMLElement.prototype.focus = function (...args) {
+          window.__focusCalls.push({ tag: this.tagName, cls: String(this.className).slice(0, 60),
+            stack: (new Error()).stack?.split('\\n').slice(1, 6).join(' | ') });
+          return original.apply(this, args);
+        };
+        return true;`);
       await sourceView(window);
     } catch (caught) {
       error = caught;
