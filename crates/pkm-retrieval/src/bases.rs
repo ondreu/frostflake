@@ -1449,6 +1449,12 @@ fn parse_filter(yaml: &Yaml) -> Result<Filter, String> {
     if let Some(text) = yaml_text(yaml) {
         return Ok(Filter::Expr(text));
     }
+    // A bare list of expressions is the same as an `and:` group of them:
+    // the definition editor writes filters this way.
+    if let Yaml::Array(items) = yaml {
+        let expressions: Vec<Filter> = items.iter().map(parse_filter).collect::<Result<_, _>>()?;
+        return Ok(Filter::And(expressions));
+    }
     let Yaml::Hash(hash) = yaml else {
         return Err("a filter is an expression or an and, or, or not list".into());
     };
