@@ -83,16 +83,16 @@ fn strip_trash_prefix(path: &str) -> Option<&str> {
 /// Removes one trailing ` (n)` counter (n >= 2) a repeat delete added.
 fn unstrip_counter(path: &str) -> String {
     let (stem, ext) = split_extension(path);
-    if let Some(inner) = stem.strip_suffix(')') {
-        if let Some(open) = inner.rfind(" (") {
-            let digits = &inner[open + 2..];
-            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-                if let Ok(n) = digits.parse::<u32>() {
-                    if n >= 2 {
-                        return format!("{}{}", &stem[..open], ext);
-                    }
-                }
-            }
+    if let Some(inner) = stem.strip_suffix(')')
+        && let Some(open) = inner.rfind(" (")
+    {
+        let digits = &inner[open + 2..];
+        if !digits.is_empty()
+            && digits.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(n) = digits.parse::<u32>()
+            && n >= 2
+        {
+            return format!("{}{}", &stem[..open], ext);
         }
     }
     path.to_owned()
