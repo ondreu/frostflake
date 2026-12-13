@@ -647,6 +647,7 @@ impl Store {
                 .query_row(
                     "SELECT 1 FROM chain_ops WHERE vault_id = ?1 AND op_id = ?2",
                     params![vault.to_string(), parent],
+                    |row| row.get(0),
                 )
                 .optional()?;
             if known.is_none() {
@@ -657,6 +658,7 @@ impl Store {
             .query_row(
                 "SELECT 1 FROM devices WHERE vault_id = ?1 AND device_id = ?2",
                 params![vault.to_string(), device.to_string()],
+                |row| row.get(0),
             )
             .optional()?;
         if duplicate.is_some() {
@@ -674,6 +676,7 @@ impl Store {
         let count: i64 = transaction.query_row(
             "SELECT COUNT(*) FROM chain_ops WHERE vault_id = ?1",
             params![vault.to_string()],
+            |row| row.get(0),
         )?;
         transaction.execute(
             "INSERT INTO chain_ops (vault_id, op_id, body, inserted) VALUES (?1, ?2, ?3, ?4)",
