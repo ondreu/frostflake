@@ -254,7 +254,10 @@ fn omitted_settings_use_defaults_explicit_settings_use_the_convention() -> Resul
         "{\"folder\":\"Journal\",\"format\":\"YYYY/MM/DD\",\"template\":\"Templates/Day.md\"}\n",
     )?;
     write(&root, "Templates/Day.md", "# Day {{date}}\n")?;
-    let detected = vault.detect_conventions().daily.expect("a detected convention");
+    let detected = vault
+        .detect_conventions()
+        .daily
+        .expect("a detected convention");
     assert_eq!(detected.folder, "Journal");
     // Omitted settings: the defaults, never the detected convention.
     assert_eq!(vault.daily_settings(), DailySettings::default());
