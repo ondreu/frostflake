@@ -217,27 +217,23 @@ impl Vault {
     }
 
     pub(crate) fn trash_original(&self, trash_path: &str) -> Option<String> {
-        if let Some(meta_path) = trash_meta_path(trash_path) {
-            if let Ok(Some(bytes)) = self.read_vault_file(&meta_path, 64 * 1024) {
-                if let Ok(meta) = serde_json::from_slice::<TrashMeta>(&bytes) {
-                    if !meta.original_path.is_empty()
-                        && !meta.original_path.split('/').any(|p| p.starts_with('.'))
-                    {
-                        return Some(meta.original_path);
-                    }
-                }
-            }
+        if let Some(meta_path) = trash_meta_path(trash_path)
+            && let Ok(Some(bytes)) = self.read_vault_file(&meta_path, 64 * 1024)
+            && let Ok(meta) = serde_json::from_slice::<TrashMeta>(&bytes)
+            && !meta.original_path.is_empty()
+            && !meta.original_path.split('/').any(|part| part.starts_with('.'))
+        {
+            return Some(meta.original_path);
         }
         original_path_for(trash_path)
     }
 
     pub(crate) fn trash_deleted_at(&self, trash_path: &str, fallback_mtime_ms: i64) -> i64 {
-        if let Some(meta_path) = trash_meta_path(trash_path) {
-            if let Ok(Some(bytes)) = self.read_vault_file(&meta_path, 64 * 1024) {
-                if let Ok(meta) = serde_json::from_slice::<TrashMeta>(&bytes) {
-                    return meta.deleted_at_ms;
-                }
-            }
+        if let Some(meta_path) = trash_meta_path(trash_path)
+            && let Ok(Some(bytes)) = self.read_vault_file(&meta_path, 64 * 1024)
+            && let Ok(meta) = serde_json::from_slice::<TrashMeta>(&bytes)
+        {
+            return meta.deleted_at_ms;
         }
         fallback_mtime_ms
     }
