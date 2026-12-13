@@ -46,21 +46,25 @@ Settings regenerates the template and updates the `.base` (columns for the
 properties); renaming updates the folder, `type:` and the `.base` filter,
 with a preview before it writes, through batch writes.
 
-**Where the definition lives.** `.frostflake/types.json` stays the source of
-truth, human-readable JSON in the vault, written atomically and
-revision-checked, and ignored by Obsidian (dot-folder), so no app-only state
-exists anywhere. The alternatives were weighed: the template's frontmatter
-cannot hold the whole definition (link targets, plural/folder, view) without
-inventing a schema inside user-editable YAML, and the file mixes generated
-lines with the user's hand edits, so it cannot be the authoritative copy;
-one note per type would appear in searches, bases and backlinks. The
-generated template and `.base` remain plain vault files derived from that
-one definition. No view config lives in app state, settings or a sidecar:
-every view of objects (list, table, cards, the type's overview) is a real
-Obsidian Bases `.base` file in the vault, next to its folder, filter on
-`type:`. The app reads and renders that file; edits made in the app
-(columns, sort, filters) write back to the `.base` file through the shared
-core planners, byte-preserving outside the edited keys.
+**Where the definition lives.** The template file in the templates folder
+IS the definition. Its frontmatter carries the real object properties plus
+one namespaced block, `frostflake:`, holding the definition: `name`,
+`plural`, `icon`, `folder` (derived from the plural unless set), `base`,
+`file_name`, and `properties` (key, kind, `target` for links, and `preset`
+with its value — a property with a preset is pre-filled every time, a
+property without one is a variable the create dialog prompts for). The body
+below the frontmatter is the object body template. Applying the template
+strips the `frostflake:` block and writes only the object's real properties
+into the new note; definition keys never leak into created objects.
+`.frostflake/types.json` as the object store goes away (no migration code,
+per the no-compatibility rule); Settings → Objects reads and writes the
+template files. The generated template and `.base` remain plain vault files
+derived from that one definition, and no view config lives in app state,
+settings or a sidecar: every view of objects (list, table, cards, the type's
+overview) is a real Obsidian Bases `.base` file in the vault, next to its
+folder, filter on `type:`. The app reads and renders that file; edits made
+in the app (columns, sort, filters) write back to the `.base` file through
+the shared core planners, byte-preserving outside the edited keys.
 
 **Derivations.** The folder is the plural, shown in the form as an editable
 default and never a required question; in an existing or external vault the
@@ -434,18 +438,20 @@ in structure, so phone parity follows from the shared UI.
   its scenarios in the default theme at desktop and phone widths and relies
   on shared components for the rest (recorded in the report).
 
+Vault-wide property types (decision B) are designed in
+`docs/design/flows/properties.md` and build on this model: an object
+property's type and the vault-wide registry entry agree.
+
 ## Questions for the user (December 13 target model)
 
-1. **Definition storage.** Recommendation implemented: `.frostflake/types.json`
-   stays the single human-readable definition in the vault (justified above;
-   the template frontmatter cannot hold link targets, plural and view
-   without a schema inside user-editable YAML). Reversible only as a format
-   change; say the word and it moves into the template frontmatter instead.
-2. **Renaming moves the folder?** Recommendation implemented: no — notes keep
-   their paths, only `type:` and the `.base` filter change, so existing
-   wikilinks never break. The plural field stays editable for deciding where
-   new objects go. Say if you want a rename to also move the folder (a
-   batch move with link updates).
+1. **Definition storage.** Decided December 13: the template frontmatter is
+   the definition (see above); `.frostflake/types.json` goes away with no
+   migration code.
+2. **Renaming moves the folder?** The user decision of December 13 asks that a
+   rename update the folder. Recommendation implemented: the folder follows
+   the plural through a batch move with link updates, previewed with the
+   note count, one revision-checked move per note; the old folder stays when
+   empty (folders are never deleted). Say if moves should not happen.
 3. **Hand-edited template vs. in-step regeneration.** Recommendation
    implemented: regeneration is additive on a hand-edited template (new
    fields appear, renamed fields follow, nothing else is touched); a
