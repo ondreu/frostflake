@@ -464,54 +464,64 @@ pub async fn server_setup(
             let recovery_public = kit.recovery_public();
             let owner_secret = kit.owner_signing_key();
             drop(setup);
-            save_server_key(&files.id, key)?;
+            // A claim spends the one-time setup code, so the key is saved
+            // before it is used. A restore spends nothing and must write
+            // nothing when the kit is refused, so its key is saved only
+            // after the server admits this device.
+            if !restoring {
+                save_server_key(&files.id, key)?;
+            }
             (key, Some(recovery_public), owner_secret)
         };
         let credentials = {
             let recovery = recovery_public.expect("kit recovery public");
-            let owner = pkm_sync_native::DeviceSigningKey::from_bytes(owner_secret);
-            let signing = pkm_sync_native::DeviceSigningKey::generate()
-                .map_err(|error| failed("server_setup_failed", error.to_string()))?;
-            let wrapping = pkm_sync_native::WrappingKey::generate()
-                .map_err(|error| failed("server_setup_failed", error.to_string()))?;
-            let device_id = pkm_sync::DeviceId::from_bytes({
-                let mut bytes = [0u8; 16];
-                getrandom::fill(&mut bytes)
-                    .map_err(|error| failed("server_setup_failed", format!("{error}")))?;
-                bytes
-            });
-            let genesis = owner.sign_create(
-                &owner.public_hex(),
-                device_id,
-                &signing.public_hex(),
-                &wrapping.public_hex(),
-            );
-            server_setup::first_device_genesis(
-                server_setup::ClaimParams {
-                    server,
-                    setup_code,
-                    device_name: name.clone(),
-                    key,
-                    recovery_public: Some(recovery),
-                },
-                genesis,
-                server_setup::ClaimKeys {
-                    wrapping,
-                    signing,
+            if restoring {
+                // Re-admit this device to the vault the kit names: the
+                // owner-signed Add is the credential, and a wrong
+                // passphrase derives a kit no vault here knows. Every
+                // refusal gets the one plain kit answer.
+                server_setup::recover_device(&server, &name, key, &recovery, owner_secret)
+                    .map_err(|_| failed("kit_mismatch", KIT_MISMATCH))?
+            } else {
+                let owner = pkm_sync_native::DeviceSigningKey::from_bytes(owner_secret);
+                let signing = pkm_sync_native::DeviceSigningKey::generate()
+                    .map_err(|error| failed("server_setup_failed", error.to_string()))?;
+                let wrapping = pkm_sync_native::WrappingKey::generate()
+                    .map_err(|error| failed("server_setup_failed", error.to_string()))?;
+                let device_id = pkm_sync::DeviceId::from_bytes({
+                    let mut bytes = [0u8; 16];
+                    getrandom::fill(&mut bytes)
+                        .map_err(|error| failed("server_setup_failed", format!("{error}")))?;
+                    bytes
+                });
+                let genesis = owner.sign_create(
+                    &owner.public_hex(),
                     device_id,
-                },
-                None,
-            )
-            .map_err(|error| {
-                if restoring {
-                    // A refused claim is the only local signal that the
-                    // passphrase did not make the kit the vault knows.
-                    failed("kit_mismatch", KIT_MISMATCH)
-                } else {
-                    failed("server_setup_failed", error.to_string())
-                }
-            })?
+                    &signing.public_hex(),
+                    &wrapping.public_hex(),
+                );
+                server_setup::first_device_genesis(
+                    server_setup::ClaimParams {
+                        server,
+                        setup_code,
+                        device_name: name.clone(),
+                        key,
+                        recovery_public: Some(recovery),
+                    },
+                    genesis,
+                    server_setup::ClaimKeys {
+                        wrapping,
+                        signing,
+                        device_id,
+                    },
+                    None,
+                )
+                .map_err(|error| failed("server_setup_failed", error.to_string()))?
+            }
         };
+        if restoring {
+            save_server_key(&files.id, key)?;
+        }
         // `credentials.server` is the normalized URL (a typed bare address
         // gains its http:// scheme there); keep that form in the config.
         let meta = server_meta(credentials.server.clone(), &credentials, &name);

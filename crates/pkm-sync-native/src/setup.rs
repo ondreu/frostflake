@@ -48,6 +48,7 @@ pub enum SetupError {
     Declined,
     TooMany,
     Revoked,
+    RecoverRefused,
     Protocol,
     DeviceList,
     DeviceRemove,
@@ -68,6 +69,7 @@ impl fmt::Display for SetupError {
             Self::Declined => "The other device declined this one.",
             Self::TooMany => "Too many pairing attempts. Try again later.",
             Self::Revoked => "This device was removed from the vault.",
+            Self::RecoverRefused => "The words or passphrase do not match. Check both and try again.",
             Self::Protocol => "The server sent something this app did not understand.",
             Self::DeviceList => "The device list could not be read.",
             Self::DeviceRemove => "The device could not be removed.",
@@ -92,6 +94,7 @@ impl From<pkm_sync_setup::SetupError> for SetupError {
             pkm_sync_setup::SetupError::Declined => Self::Declined,
             pkm_sync_setup::SetupError::TooMany => Self::TooMany,
             pkm_sync_setup::SetupError::Revoked => Self::Revoked,
+            pkm_sync_setup::SetupError::RecoverRefused => Self::RecoverRefused,
             pkm_sync_setup::SetupError::Protocol => Self::Protocol,
             pkm_sync_setup::SetupError::DeviceList => Self::DeviceList,
             pkm_sync_setup::SetupError::DeviceRemove => Self::DeviceRemove,
@@ -408,6 +411,77 @@ pub fn first_device_genesis(
                 trust.members = members;
             }
             out.trust = Some(trust);
+            Ok(out)
+        }
+        _ => Err(SetupError::Protocol),
+    }
+}
+
+/// Restores an existing vault from its recovery kit (docs 4.9): the
+/// caller derives `key`, `recovery_public` and the owner secret from the
+/// kit words and passphrase; this device signs an `Add` for itself with
+/// the owner key and the server admits it to the vault those derivations
+/// name. A wrong passphrase derives different material, matches no
+/// vault, and is refused as [`SetupError::RecoverRefused`] — the same
+/// answer wrong words get. Trust is seeded from the kit's root public
+/// (never adopted from the server); the first sync completes the member
+/// set from the fetched chain, as for a pairing joiner.
+pub fn recover_device(
+    server: &str,
+    device_name: &str,
+    key: [u8; 32],
+    recovery_public: &str,
+    owner_secret: [u8; 32],
+) -> Result<ServerCredentials, SetupError> {
+    recover_device_with_ca(server, device_name, key, recovery_public, owner_secret, None)
+}
+
+/// Like [`recover_device`], trusting an additional private CA.
+pub fn recover_device_with_ca(
+    server: &str,
+    device_name: &str,
+    key: [u8; 32],
+    recovery_public: &str,
+    owner_secret: [u8; 32],
+    ca_pem: Option<&[u8]>,
+) -> Result<ServerCredentials, SetupError> {
+    let client = Client::new_with_ca(server, ca_pem)?;
+    let signing_key = crate::DeviceSigningKey::generate().map_err(|_| SetupError::Failed)?;
+    let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
+    let device_id = DeviceId::from_bytes({
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|_| SetupError::Failed)?;
+        bytes
+    });
+    let owner = crate::DeviceSigningKey::from_bytes(owner_secret);
+    let add = owner.sign_add(
+        Vec::new(),
+        device_id,
+        &signing_key.public_hex(),
+        &wrapping_key.public_hex(),
+    );
+    let state = SetupState::recover(
+        server,
+        device_name,
+        key,
+        recovery_public.to_owned(),
+        add,
+    )
+    .map_err(core_error)?;
+    match drive(state, &client)? {
+        SetupResult::Claimed(found) => {
+            let mut out = credentials(client.base, found, wrapping_key, signing_key);
+            out.device_id = Some(device_id);
+            let mut trust = crate::PinnedTrust::new_from_root(owner.public_hex());
+            trust.members.insert(
+                device_id,
+                pkm_sync::chain::MemberKeys {
+                    signing: out.signing_key.public_hex(),
+                    wrapping: out.wrapping_key.public_hex(),
+                },
+            );
+            out.trust = Some(trust);
+            out.root_signing_public = Some(owner.public_hex());
             Ok(out)
         }
         _ => Err(SetupError::Protocol),

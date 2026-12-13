@@ -585,6 +585,109 @@ impl Store {
         Ok((vault, device, token))
     }
 
+    /// Re-admits a fresh device to the vault whose recovery kit it proves
+    /// it holds: `recovery_public` names the vault, and the owner-signed
+    /// `Add` op is the proof — only the kit derives the owner key that
+    /// signed it. A wrong passphrase derives a different recovery public
+    /// and owner key, so no vault matches and nothing is admitted. The
+    /// `Add` carries no parents (the recovering device has not fetched
+    /// the chain yet); root-signed ops count in replay regardless, and a
+    /// device with a `Remove` anywhere in the chain stays removed.
+    pub fn recover_vault(
+        &self,
+        name: &str,
+        recovery_public: &str,
+        chain: &ChainOp,
+    ) -> Result<(VaultId, DeviceId, String)> {
+        if !valid_hex_pub(recovery_public) {
+            return Err(StoreError::InvalidEpoch);
+        }
+        if !chain.verifies() {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let ChainChange::Add {
+            device,
+            signing,
+            wrapping,
+        } = &chain.change
+        else {
+            return Err(StoreError::InvalidEpoch);
+        };
+        if !valid_hex_pub(signing) || !valid_hex_pub(wrapping) {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let mut statement = transaction.prepare(
+            "SELECT vault_id, owner_signing_public FROM vaults WHERE recovery_public = ?1",
+        )?;
+        let rows = statement.query_map(params![recovery_public.to_ascii_lowercase()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+        let mut found: Vec<(String, Option<String>)> = Vec::new();
+        for row in rows {
+            found.push(row?);
+        }
+        drop(statement);
+        if found.len() != 1 {
+            // No vault knows this kit (wrong words or passphrase), or the
+            // kit claims more than one vault here: refuse either way.
+            return Err(StoreError::NotFound);
+        }
+        let (vault_text, owner) = found.pop().expect("one vault matched");
+        let Some(owner) = owner else {
+            return Err(StoreError::InvalidEpoch);
+        };
+        if chain.signer != owner {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let vault: VaultId = vault_text.parse().map_err(|_| StoreError::InvalidEpoch)?;
+        for parent in &chain.parents {
+            let known: Option<i64> = transaction
+                .query_row(
+                    "SELECT 1 FROM chain_ops WHERE vault_id = ?1 AND op_id = ?2",
+                    params![vault.to_string(), parent],
+                )
+                .optional()?;
+            if known.is_none() {
+                return Err(StoreError::InvalidEpoch);
+            }
+        }
+        let duplicate: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM devices WHERE vault_id = ?1 AND device_id = ?2",
+                params![vault.to_string(), device.to_string()],
+            )
+            .optional()?;
+        if duplicate.is_some() {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let (device, token) = insert_device_with_id(
+            &transaction,
+            vault,
+            *device,
+            name,
+            &NewDevice::durable(self.now()),
+            Some(&signing.to_ascii_lowercase()),
+            Some(&wrapping.to_ascii_lowercase()),
+        )?;
+        let count: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM chain_ops WHERE vault_id = ?1",
+            params![vault.to_string()],
+        )?;
+        transaction.execute(
+            "INSERT INTO chain_ops (vault_id, op_id, body, inserted) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                vault.to_string(),
+                chain.id(),
+                serde_json::to_string(chain).map_err(|_| StoreError::InvalidEpoch)?,
+                count + 1
+            ],
+        )?;
+        transaction.commit()?;
+        Ok((vault, device, token))
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

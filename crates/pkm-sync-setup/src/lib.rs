@@ -33,6 +33,7 @@ pub enum SetupError {
     Declined,
     TooMany,
     Revoked,
+    RecoverRefused,
     Protocol,
     DeviceList,
     DeviceRemove,
@@ -53,6 +54,7 @@ impl fmt::Display for SetupError {
             Self::Declined => "The other device declined this one.",
             Self::TooMany => "Too many pairing attempts. Try again later.",
             Self::Revoked => "This device was removed from the vault.",
+            Self::RecoverRefused => "The words or passphrase do not match. Check both and try again.",
             Self::Protocol => "The server sent something this app did not understand.",
             Self::DeviceList => "The device list could not be read.",
             Self::DeviceRemove => "The device could not be removed.",
@@ -331,6 +333,9 @@ struct Claim {
     key: [u8; 32],
     recovery_public: Option<String>,
     chain: Option<Box<ChainOp>>,
+    /// Kit restore instead of a first-device claim: the request goes to
+    /// `/v1/recover` with the owner-signed `Add` op and no setup code.
+    recover: bool,
 }
 
 struct Join {
@@ -557,6 +562,38 @@ impl SetupState {
                 key,
                 recovery_public,
                 chain: Some(Box::new(chain)),
+                recover: false,
+            }),
+        })
+    }
+
+    /// Restores an existing vault from its recovery kit (docs 4.9):
+    /// `chain` is the owner-signed `Add` op for this device, and
+    /// `recovery_public` names the vault. A kit that derives different
+    /// material matches no vault and is refused with
+    /// [`SetupError::RecoverRefused`]; nothing is admitted either way
+    /// until the server accepts the owner signature.
+    pub fn recover(
+        server: &str,
+        name: &str,
+        key: [u8; 32],
+        recovery_public: String,
+        chain: ChainOp,
+    ) -> Result<Self, SetupError> {
+        if recovery_public.len() != 64
+            || !recovery_public.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(SetupError::RecoverRefused);
+        }
+        Ok(Self {
+            inner: Inner::Claim(Claim {
+                server: clean_base(server)?,
+                code: String::new(),
+                name: name.to_owned(),
+                key,
+                recovery_public: Some(recovery_public),
+                chain: Some(Box::new(chain)),
+                recover: true,
             }),
         })
     }
@@ -853,10 +890,19 @@ impl SetupState {
             return Err(SetupError::PairingExpired);
         }
         match &self.inner {
-            Inner::Claim(claim) => Ok(HttpRequest {
-                method: "POST", path: "/v1/setup".into(), headers: Vec::new(),
-                body: Some(serde_json::to_vec(&serde_json::json!({"setup_code": claim.code, "device_name": claim.name, "recovery_public": claim.recovery_public, "chain": claim.chain})).map_err(|_| SetupError::Protocol)?),
-            }),
+            Inner::Claim(claim) => {
+                if claim.recover {
+                    Ok(HttpRequest {
+                        method: "POST", path: "/v1/recover".into(), headers: Vec::new(),
+                        body: Some(serde_json::to_vec(&serde_json::json!({"device_name": claim.name, "recovery_public": claim.recovery_public, "chain": claim.chain})).map_err(|_| SetupError::Protocol)?),
+                    })
+                } else {
+                    Ok(HttpRequest {
+                        method: "POST", path: "/v1/setup".into(), headers: Vec::new(),
+                        body: Some(serde_json::to_vec(&serde_json::json!({"setup_code": claim.code, "device_name": claim.name, "recovery_public": claim.recovery_public, "chain": claim.chain})).map_err(|_| SetupError::Protocol)?),
+                    })
+                }
+            }
             Inner::Join(join) => match join.phase {
                 JoinPhase::Discover => Ok(HttpRequest { method: "GET", path: "/v1/pairing".into(), headers: Vec::new(), body: None }),
                 JoinPhase::SendStart => {
@@ -904,23 +950,35 @@ impl SetupState {
         body: &[u8],
     ) -> Next {
         match &mut self.inner {
-            Inner::Claim(claim) => match json(status, body, SetupError::InvalidSetupCode) {
-                Ok(value) => match parse_credentials(&claim.server, &value, claim.key) {
-                    Ok(mut credentials) => {
-                        if let Some(genesis) = &claim.chain {
-                            let gid = genesis.id();
-                            let bytes = pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
-                            credentials.trust = Some(pkm_sync_keys::chain_trust::PinnedTrust::new(
-                                genesis.signer.clone(),
-                                bytes,
-                            ));
+            Inner::Claim(claim) => {
+                let not_found = if claim.recover {
+                    SetupError::RecoverRefused
+                } else {
+                    SetupError::InvalidSetupCode
+                };
+                match json(status, body, not_found) {
+                    Ok(value) => match parse_credentials(&claim.server, &value, claim.key) {
+                        Ok(mut credentials) => {
+                            // A claim pins its genesis; a restore seeds
+                            // trust from the kit's root instead (the host
+                            // completes the member set from the chain).
+                            if !claim.recover {
+                                if let Some(genesis) = &claim.chain {
+                                    let gid = genesis.id();
+                                    let bytes = pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
+                                    credentials.trust = Some(pkm_sync_keys::chain_trust::PinnedTrust::new(
+                                        genesis.signer.clone(),
+                                        bytes,
+                                    ));
+                                }
+                            }
+                            Next::Done(SetupResult::Claimed(credentials))
                         }
-                        Next::Done(SetupResult::Claimed(credentials))
-                    }
+                        Err(error) => Next::Failed(error),
+                    },
                     Err(error) => Next::Failed(error),
-                },
-                Err(error) => Next::Failed(error),
-            },
+                }
+            }
             Inner::Join(_join) => self.handle_join(status, body),
             Inner::Host(_host) => self.handle_host(status, body),
             Inner::Devices(_devices) => match json(status, body, SetupError::Revoked) {
