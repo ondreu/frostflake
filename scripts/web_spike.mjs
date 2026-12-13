@@ -3875,7 +3875,7 @@ async function markdownGrid(kind, url) {
     await dialog.waitFor();
     const downloadPending = page.waitForEvent("download");
     await dialog.getByText("Export", { exact: true }).click();
-    await dialog.getByRole("button", { name: "Export Markdown" }).click();
+    await dialog.getByRole("button", { name: "Export Markdown" }).evaluate((button) => button.click());
     console.log("EXPORT FLAG", await page.evaluate(() => window.__lastDownload ?? "(none)"));
     const download = await downloadPending;
     assert.equal(download.suggestedFilename(), "table.md");
