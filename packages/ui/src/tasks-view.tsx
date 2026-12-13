@@ -629,6 +629,7 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   const { settings } = useSettings();
   const phone = useIsMobile();
   const [creating, setCreating] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
   const [scheduled, setScheduled] = useState("");

@@ -281,14 +281,18 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
             </button>}
           </div>
         </div>
-      </header>
-      {definitionOpen && host.planBaseViewEdit && <BaseDefinitionEditor host={host} path={target.base}
-        result={result} view={result.view} onCancel={() => setDefinitionOpen(false)}
-        onSaved={() => { setDefinitionOpen(false); setVersion((count) => count + 1); }} />}
-      {filterOpen && <input className="base-filter" aria-label={t("bases.filterRows", "Filter displayed rows")}
-        placeholder={t("bases.filterPlaceholder", "Find a row…")} autoFocus value={filter}
-        onChange={(event) => setFilter(event.currentTarget.value)}
-        onKeyDown={(event) => { if (event.key === "Escape") { setFilterOpen(false); setFilter(""); filterTrigger.current?.focus(); } }} />}
+      {definitionOpen && host.planBaseViewEdit && <div className="base-popover" role="dialog" aria-label={t("bases.definition", "Edit view definition")}
+        onKeyDown={(event) => { if (event.key === "Escape") setDefinitionOpen(false); }}>
+        <BaseDefinitionEditor host={host} path={target.base}
+          result={result} view={result.view} onCancel={() => setDefinitionOpen(false)}
+          onSaved={() => { setDefinitionOpen(false); setVersion((count) => count + 1); }} />
+      </div>}
+      {filterOpen && <div className="base-popover base-popover-filter">
+        <input className="base-filter" aria-label={t("bases.filterRows", "Filter displayed rows")}
+          placeholder={t("bases.filterPlaceholder", "Find a row…")} autoFocus value={filter}
+          onChange={(event) => setFilter(event.currentTarget.value)}
+          onKeyDown={(event) => { if (event.key === "Escape") { setFilterOpen(false); setFilter(""); filterTrigger.current?.focus(); } }} />
+      </div>}
       {selectable && selected.size > 0 && (
         <p className="base-count" role="status">
           {t("bases.selectedCount", "{count} selected.", { count: selected.size })}
@@ -301,6 +305,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         <BulkEditForm columns={result.columns} disabled={bulkBusy} onApply={(property, value) => void applyBulk(property, value)}
           onCancel={() => setBulkOpen(false)} />
       )}
+      </header>
       {result.unsupported.length > 0 && (
         <p className="notice base-unsupported">
           Not supported yet, so left out: {result.unsupported.join("; ")}.
