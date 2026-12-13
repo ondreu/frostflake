@@ -7,7 +7,7 @@ import { QuickSwitcher, type SwitcherCommand } from "./switcher";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { clearHearthRecovery, loadHearthRecovery, planDefaultRestore, saveHearthRecovery, type HearthRecovery } from "./hearth-recovery";
 import { createCardWatchdog, type CardLifecycleState, type CardStopReason } from "./hearth-watchdog";
-import { subscribeArtifactPermissions } from "./artifact-permissions";
+import { hasArtifactPermission, subscribeArtifactPermissions } from "./artifact-permissions";
 import { HearthCardContent } from "./hearth-card";
 import { HEARTH_TEMPLATES as hearthTemplates } from "./hearth-templates";
 import { HearthCardActions, HearthLibrary, saveArtifactToLibrary, type HearthAddItem, type HearthAddMeta } from "./hearth-library";
@@ -220,11 +220,25 @@ export function Hearth(props: Props) {
   }, []);
 
   // Permission changes revoke running cards at once: the bridge guard
-  // already rechecks every request, and the watchdog mirrors the stop so
-  // the card shows its stopped state instead of spinning.
+  // already rechecks every request, and the watchdog mirrors the stop only
+  // for cards whose run grant actually disappeared (a grant elsewhere,
+  // e.g. a template autorun, must not stop healthy cards).
+  const grantedRuns = useRef(new Set<string>());
+  useEffect(() => {
+    for (const card of layout.cards) {
+      if (hasArtifactPermission(vaultKey, `hearth:${card.id}`, "run")) grantedRuns.current.add(card.id);
+    }
+  }, [layout.cards, vaultKey]);
   useEffect(() => subscribeArtifactPermissions(() => {
-    for (const card of layout.cards) watchdog.current.revoke(card.id);
-  }), [layout.cards]);
+    for (const card of layout.cards) {
+      const instance = `hearth:${card.id}`;
+      const granted = hasArtifactPermission(vaultKey, instance, "run");
+      const was = grantedRuns.current.has(card.id);
+      if (was && !granted) watchdog.current.revoke(card.id);
+      else if (!was && granted) grantedRuns.current.add(card.id);
+      else if (!granted) grantedRuns.current.delete(card.id);
+    }
+  }), [layout.cards, vaultKey]);
 
   async function save(next: HearthLayout, cardSources = new Map<string, string>(), undoing = false) {
     if (!snapshot || pending.current) throw new Error(t("hearth.busy", "Wait for the current Hearth change to finish."));
