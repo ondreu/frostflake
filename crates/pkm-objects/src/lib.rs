@@ -10,7 +10,7 @@ pub mod seed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pkm_template::{LocalTime, VARIABLES, Vars, file_name_part, render, yaml_scalar};
+use pkm_template::{LocalTime, VARIABLES, Vars, file_name_part, render, yaml_key, yaml_scalar};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
@@ -1459,7 +1459,7 @@ fn definition_of(source: &str) -> Option<Definition> {
         file_name: text("file_name"),
         properties: Vec::new(),
     };
-    if let Some(items) = get("properties").and_then(|value| value.as_array()) {
+    if let Some(items) = get("properties").and_then(|value| value.as_vec()) {
         for item in items {
             let Some(map) = item.as_hash() else { continue };
             let field = |key: &str| map.get(&yaml_rust2::Yaml::String(key.into()));
