@@ -406,7 +406,7 @@ try {
   assert.ok(box && box.x >= 0 && box.x + box.width <= 412, `the card fits 412 px: ${JSON.stringify(box)}`);
   await card.screenshot({ path: join(outDir, "slash-phone.png") });
   await card.getByRole("option", { name: /Task/ }).tap();
-  await waitForBytes(slash.page, todayPath, Buffer.from("- [ ] \n"));
+  await waitForBytes(slash.page, todayPath, Buffer.from("- [ ] #task \n"));
   assert.deepEqual(slash.page.errors, []);
   await slash.context.close();
 

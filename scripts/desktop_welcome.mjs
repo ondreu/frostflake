@@ -210,7 +210,7 @@ try {
 
   // 4. A folder from another app opens read-only and stays as it was.
   window = await launch(obsidian);
-  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
@@ -331,7 +331,7 @@ try {
   // Restart: the decision survived, and the vault opens writable with no
   // confirmation. Revoking makes it read-only again, byte for byte.
   window = await launch(obsidian);
-  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
+  await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
   await window.click(await window.button("Switch vault…"));
