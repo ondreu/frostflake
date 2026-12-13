@@ -14,12 +14,10 @@ pub struct SeedFile {
 /// order. Pure and deterministic: the same date plans the same bytes on
 /// every host. Only the daily note's path and heading carry the date.
 pub fn seed_plan(today: &str) -> Vec<SeedFile> {
-    let mut files: Vec<SeedFile> = vec![
-        SeedFile {
-            path: ".frostflake/tasks.json".into(),
-            bytes: b"{\"filter\":\"#task\"}\n".to_vec(),
-        },
-    ];
+    let mut files: Vec<SeedFile> = vec![SeedFile {
+        path: ".frostflake/tasks.json".into(),
+        bytes: b"{\"filter\":\"#task\"}\n".to_vec(),
+    }];
     let set = crate::default_types();
     for kind in set.types() {
         files.push(SeedFile {

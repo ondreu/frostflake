@@ -3758,11 +3758,19 @@ impl Server {
             Ok(set) => {
                 let mut value = serde_json::to_value(&set)
                     .map_err(|_| ErrorData::internal_error("Result serialization failed", None))?;
-                if let Some(types) = value.get_mut("types").and_then(|types| types.as_array_mut()) {
+                if let Some(types) = value
+                    .get_mut("types")
+                    .and_then(|types| types.as_array_mut())
+                {
                     for (index, entry) in types.iter_mut().enumerate() {
-                        if let Ok((_, revision)) = vault.type_template_file(&set.types()[index].template) {
+                        if let Ok((_, revision)) =
+                            vault.type_template_file(&set.types()[index].template)
+                        {
                             entry.as_object_mut().map(|object| {
-                                object.insert("template_path".into(), json!(set.types()[index].template));
+                                object.insert(
+                                    "template_path".into(),
+                                    json!(set.types()[index].template),
+                                );
                                 object.insert("template_revision".into(), json!(revision));
                             });
                         }
@@ -3830,27 +3838,58 @@ impl Server {
 
     #[tool(
         description = "Create an object type: writes its generated template (frontmatter with type:, the frostflake definition block, preset values and the body) into the vault's templates folder and its .base beside the plural folder. The folder defaults to the plural of the name. dry_run writes nothing and previews the paths. Properties: key, kind (text, number, date, checkbox, list, link), optional target for links, optional preset (a fixed default pre-filled per object).",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
-    async fn create_object_type(&self, Parameters(input): Parameters<CreateType>) -> Result<CallToolResult, ErrorData> {
+    async fn create_object_type(
+        &self,
+        Parameters(input): Parameters<CreateType>,
+    ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
-            return Ok(CallToolResult::structured_error(json!({"error": "read_only", "message": "Start the server with --allow-write to write."})));
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
-        let kind = type_kind_from(input.name, input.plural, input.icon, input.properties, input.body);
+        let kind = type_kind_from(
+            input.name,
+            input.plural,
+            input.icon,
+            input.properties,
+            input.body,
+        );
         let vault = Arc::clone(&self.vault);
-        let result = tokio::task::spawn_blocking(move || vault.create_type(kind, dry_run).map(|receipt| serde_json::to_value(receipt).unwrap_or_default()))
-            .await.map_err(|_| ErrorData::internal_error("Type create task failed", None))?;
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .create_type(kind, dry_run)
+                .map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Type create task failed", None))?;
         self.written(vault_result(result))
     }
 
     #[tool(
         description = "Update an object type's definition: regenerates its template in step (added properties appear, renamed properties follow, hand edits preserved) and updates the base columns. expected_revision is the template revision from list_object_types. dry_run writes nothing.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
-    async fn update_object_type(&self, Parameters(input): Parameters<UpdateType>) -> Result<CallToolResult, ErrorData> {
+    async fn update_object_type(
+        &self,
+        Parameters(input): Parameters<UpdateType>,
+    ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
-            return Ok(CallToolResult::structured_error(json!({"error": "read_only", "message": "Start the server with --allow-write to write."})));
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
         let name = input.type_name.clone();
@@ -3858,74 +3897,145 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
             let set = vault.object_types()?;
-            let before = set.get(&name).cloned().ok_or_else(|| pkm_vault_fs::VaultError::Object { code: "unknown_type", message: format!("no object type is called {name:?}"), related_path: None, detail: None })?;
+            let before =
+                set.get(&name)
+                    .cloned()
+                    .ok_or_else(|| pkm_vault_fs::VaultError::Object {
+                        code: "unknown_type",
+                        message: format!("no object type is called {name:?}"),
+                        related_path: None,
+                        detail: None,
+                    })?;
             let mut next = before.clone();
             if let Some(properties) = input.properties {
-                next.properties = properties.into_iter().map(|property| pkm_objects::Property {
-                    key: property.key,
-                    kind: match property.kind.as_str() {
-                        "number" => pkm_objects::PropertyKind::Number,
-                        "date" => pkm_objects::PropertyKind::Date,
-                        "checkbox" => pkm_objects::PropertyKind::Checkbox,
-                        "list" => pkm_objects::PropertyKind::List,
-                        "link" => pkm_objects::PropertyKind::Link,
-                        _ => pkm_objects::PropertyKind::Text,
-                    },
-                    target: property.target,
-                    default: property.preset.or_else(|| property_default_fallback(&property)),
-                }).collect();
+                next.properties = properties
+                    .into_iter()
+                    .map(|property| pkm_objects::Property {
+                        key: property.key,
+                        kind: match property.kind.as_str() {
+                            "number" => pkm_objects::PropertyKind::Number,
+                            "date" => pkm_objects::PropertyKind::Date,
+                            "checkbox" => pkm_objects::PropertyKind::Checkbox,
+                            "list" => pkm_objects::PropertyKind::List,
+                            "link" => pkm_objects::PropertyKind::Link,
+                            _ => pkm_objects::PropertyKind::Text,
+                        },
+                        target: property.target,
+                        default: property
+                            .preset
+                            .or_else(|| property_default_fallback(&property)),
+                    })
+                    .collect();
             }
-            if let Some(plural) = input.plural { next.plural = plural; }
-            if let Some(icon) = input.icon { next.icon = icon; }
-            vault.update_type(&name, next, &expected, dry_run).map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
-        }).await.map_err(|_| ErrorData::internal_error("Type update task failed", None))?;
+            if let Some(plural) = input.plural {
+                next.plural = plural;
+            }
+            if let Some(icon) = input.icon {
+                next.icon = icon;
+            }
+            vault
+                .update_type(&name, next, &expected, dry_run)
+                .map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Type update task failed", None))?;
         self.written(vault_result(result))
     }
 
     #[tool(
         description = "Rename an object type: updates every carrying note's type: field as one revision-checked batch, moves the plural folder with link updates when the folder was the plural, writes the new template at its conventional path (the old file stays), follows link targets, and updates the .base filter (regenerated when generated, filter-patched when hand-edited). expected_revision is the template revision. dry_run previews notes and paths, writing nothing.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
-    async fn rename_object_type(&self, Parameters(input): Parameters<RenameType>) -> Result<CallToolResult, ErrorData> {
+    async fn rename_object_type(
+        &self,
+        Parameters(input): Parameters<RenameType>,
+    ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write || !self.vault.can_batch() {
-            return Ok(CallToolResult::structured_error(json!({"error": "read_only", "message": "Renames need --allow-write with batch state."})));
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Renames need --allow-write with batch state."}),
+            ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
         let batch_id = input.batch_id.unwrap_or_else(object_batch_id);
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            vault.rename_type(&input.type_name, &input.new_name, &input.expected_revision, &batch_id, dry_run).map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
-        }).await.map_err(|_| ErrorData::internal_error("Type rename task failed", None))?;
+            vault
+                .rename_type(
+                    &input.type_name,
+                    &input.new_name,
+                    &input.expected_revision,
+                    &batch_id,
+                    dry_run,
+                )
+                .map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Type rename task failed", None))?;
         self.written(vault_result(result))
     }
 
     #[tool(
         description = "Remove an object type: deletes its template when it is still exactly the generated one; notes carrying the type and its .base stay untouched, and the result reports how many notes carry it. dry_run writes nothing.",
-        annotations(read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
-    async fn remove_object_type(&self, Parameters(input): Parameters<RemoveType>) -> Result<CallToolResult, ErrorData> {
+    async fn remove_object_type(
+        &self,
+        Parameters(input): Parameters<RemoveType>,
+    ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
-            return Ok(CallToolResult::structured_error(json!({"error": "read_only", "message": "Start the server with --allow-write to write."})));
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
         let vault = Arc::clone(&self.vault);
-        let result = tokio::task::spawn_blocking(move || vault.remove_type(&input.type_name, &input.expected_revision, dry_run).map(|receipt| serde_json::to_value(receipt).unwrap_or_default()))
-            .await.map_err(|_| ErrorData::internal_error("Type remove task failed", None))?;
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .remove_type(&input.type_name, &input.expected_revision, dry_run)
+                .map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Type remove task failed", None))?;
         self.written(vault_result(result))
     }
 
     #[tool(
         description = "Turn a detected object candidate (from detect_conventions) into a type in one step: fields inferred from the notes' frontmatter, generated template and base created, existing notes untouched. dry_run writes nothing.",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
-    async fn adopt_object_candidate(&self, Parameters(input): Parameters<AdoptCandidate>) -> Result<CallToolResult, ErrorData> {
+    async fn adopt_object_candidate(
+        &self,
+        Parameters(input): Parameters<AdoptCandidate>,
+    ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
-            return Ok(CallToolResult::structured_error(json!({"error": "read_only", "message": "Start the server with --allow-write to write."})));
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
         let vault = Arc::clone(&self.vault);
-        let result = tokio::task::spawn_blocking(move || vault.adopt_candidate(&input.name, &input.folder, dry_run).map(|receipt| serde_json::to_value(receipt).unwrap_or_default()))
-            .await.map_err(|_| ErrorData::internal_error("Adopt task failed", None))?;
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .adopt_candidate(&input.name, &input.folder, dry_run)
+                .map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Adopt task failed", None))?;
         self.written(vault_result(result))
     }
 
@@ -3939,17 +4049,29 @@ impl Server {
             let types = vault.property_types()?;
             let revision = vault.property_types_revision()?;
             Ok::<_, pkm_vault_fs::VaultError>(json!({"types": types, "revision": revision}))
-        }).await.map_err(|_| ErrorData::internal_error("Property types task failed", None))?;
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Property types task failed", None))?;
         vault_result(result)
     }
 
     #[tool(
         description = "Set (or clear, with kind omitted) one vault-wide property type in .obsidian/types.json, preserving every other key. Changing a type never rewrites existing values; mismatches(notes) in the result name notes whose values do not fit. expected_revision comes from list_property_types (omit only when the file does not exist).",
-        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = false, open_world_hint = false)
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
     )]
-    async fn set_property_type(&self, Parameters(input): Parameters<SetPropertyType>) -> Result<CallToolResult, ErrorData> {
+    async fn set_property_type(
+        &self,
+        Parameters(input): Parameters<SetPropertyType>,
+    ) -> Result<CallToolResult, ErrorData> {
         if !self.allow_write {
-            return Ok(CallToolResult::structured_error(json!({"error": "read_only", "message": "Start the server with --allow-write to write."})));
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
         }
         let dry_run = input.dry_run.unwrap_or(false);
         let vault = Arc::clone(&self.vault);
@@ -5384,7 +5506,9 @@ fn object_batch_id() -> String {
 /// The create result, with the base status the docs name: `created`,
 /// `unchanged`, `base_modified` (the core's tag for a hand-edited base is
 /// `modified`), or `failed` with the message.
-fn property_default_fallback(_property: &TypeProperty) -> Option<serde_json::Value> { None }
+fn property_default_fallback(_property: &TypeProperty) -> Option<serde_json::Value> {
+    None
+}
 
 fn type_kind_from(
     name: String,
@@ -5401,19 +5525,22 @@ fn type_kind_from(
         file_name: "{{title}}".into(),
         template: String::new(),
         base: String::new(),
-        properties: (properties.unwrap_or_default()).into_iter().map(|property| pkm_objects::Property {
-            key: property.key,
-            kind: match property.kind.as_str() {
-                "number" => pkm_objects::PropertyKind::Number,
-                "date" => pkm_objects::PropertyKind::Date,
-                "checkbox" => pkm_objects::PropertyKind::Checkbox,
-                "list" => pkm_objects::PropertyKind::List,
-                "link" => pkm_objects::PropertyKind::Link,
-                _ => pkm_objects::PropertyKind::Text,
-            },
-            target: property.target,
-            default: property.preset,
-        }).collect(),
+        properties: (properties.unwrap_or_default())
+            .into_iter()
+            .map(|property| pkm_objects::Property {
+                key: property.key,
+                kind: match property.kind.as_str() {
+                    "number" => pkm_objects::PropertyKind::Number,
+                    "date" => pkm_objects::PropertyKind::Date,
+                    "checkbox" => pkm_objects::PropertyKind::Checkbox,
+                    "list" => pkm_objects::PropertyKind::List,
+                    "link" => pkm_objects::PropertyKind::Link,
+                    _ => pkm_objects::PropertyKind::Text,
+                },
+                target: property.target,
+                default: property.preset,
+            })
+            .collect(),
         view: Default::default(),
         template_body: body,
     }

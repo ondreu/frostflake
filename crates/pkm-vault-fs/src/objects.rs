@@ -15,12 +15,11 @@ use std::{
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::OpenOptions;
-use pkm_core::{EditError, Note, Revision};
 use pkm_core::conventions::templates_from_configs;
+use pkm_core::{EditError, Note, Revision};
 use pkm_objects::{
-    ObjectError, ObjectTemplate, ObjectType, PropertyKind, PropertyKindMismatch,
-    TypeSet, derived_base, generated_template, plan_object, plan_type_base, plural_of,
-    sync_template,
+    ObjectError, ObjectTemplate, ObjectType, PropertyKind, PropertyKindMismatch, TypeSet,
+    derived_base, generated_template, plan_object, plan_type_base, plural_of, sync_template,
 };
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
@@ -182,7 +181,10 @@ impl Vault {
     }
 
     /// The body's text of one definition template, for editing flows.
-    pub fn type_definition(&self, type_name: &str) -> Result<Option<(ObjectType, String, String)>, VaultError> {
+    pub fn type_definition(
+        &self,
+        type_name: &str,
+    ) -> Result<Option<(ObjectType, String, String)>, VaultError> {
         let set = self.object_types()?;
         let Some(kind) = set.get(type_name) else {
             return Ok(None);
@@ -210,7 +212,11 @@ impl Vault {
     /// missing) and the type's base (created only when missing; a
     /// hand-edited base is reported, never overwritten). `dry_run` writes
     /// nothing and previews the paths.
-    pub fn create_type(&self, mut kind: ObjectType, dry_run: bool) -> Result<TypeReceipt, VaultError> {
+    pub fn create_type(
+        &self,
+        mut kind: ObjectType,
+        dry_run: bool,
+    ) -> Result<TypeReceipt, VaultError> {
         if kind.template.is_empty() {
             kind.template = self.conventional_template_path(&kind.name);
         }
@@ -261,9 +267,9 @@ impl Vault {
                 "the base {} was edited by hand, so it was left as it is",
                 kind.base
             )),
-            BaseOutcome::Failed { message, .. } => {
-                receipt.warnings.push(format!("the base could not be written: {message}"))
-            }
+            BaseOutcome::Failed { message, .. } => receipt
+                .warnings
+                .push(format!("the base could not be written: {message}")),
             _ => {}
         }
         Ok(receipt)
@@ -316,7 +322,11 @@ impl Vault {
         let mut receipt = TypeReceipt {
             name: next.name.clone(),
             template_path: next.template.clone(),
-            template: if dry_run { "would_update".into() } else { "updated".into() },
+            template: if dry_run {
+                "would_update".into()
+            } else {
+                "updated".into()
+            },
             base: next.base.clone(),
             notes_updated: 0,
             notes_skipped: Vec::new(),
@@ -411,7 +421,9 @@ impl Vault {
                 } else {
                     let mut kind = value.clone();
                     for property in &mut kind.properties {
-                        if property.kind == PropertyKind::Link && property.target.as_deref() == Some(from) {
+                        if property.kind == PropertyKind::Link
+                            && property.target.as_deref() == Some(from)
+                        {
                             property.target = Some(to.to_owned());
                         }
                     }
@@ -424,7 +436,11 @@ impl Vault {
         let mut receipt = TypeReceipt {
             name: to.to_owned(),
             template_path: next.template.clone(),
-            template: if dry_run { "would_rename".into() } else { "renamed".into() },
+            template: if dry_run {
+                "would_rename".into()
+            } else {
+                "renamed".into()
+            },
             base: next.base.clone(),
             notes_updated: 0,
             notes_skipped: Vec::new(),
@@ -466,12 +482,12 @@ impl Vault {
             for item in result.items {
                 match item.outcome {
                     BatchOutcome::Applied { .. } => receipt.notes_updated += 1,
-                    BatchOutcome::Skipped { reason, .. } => {
-                        receipt.notes_skipped.push(format!("{}: {reason}", item.path))
-                    }
-                    BatchOutcome::Rejected { reason, .. } => {
-                        receipt.notes_skipped.push(format!("{}: {reason}", item.path))
-                    }
+                    BatchOutcome::Skipped { reason, .. } => receipt
+                        .notes_skipped
+                        .push(format!("{}: {reason}", item.path)),
+                    BatchOutcome::Rejected { reason, .. } => receipt
+                        .notes_skipped
+                        .push(format!("{}: {reason}", item.path)),
                 }
             }
         }
@@ -485,15 +501,26 @@ impl Vault {
                     continue;
                 }
                 let target = format!("{}/{name}", next.folder);
-                if self.read_vault_file(&target, MAX_BYTES).ok().flatten().is_some() {
-                    receipt.notes_skipped.push(format!("{path}: a note already stands at {target}"));
+                if self
+                    .read_vault_file(&target, MAX_BYTES)
+                    .ok()
+                    .flatten()
+                    .is_some()
+                {
+                    receipt
+                        .notes_skipped
+                        .push(format!("{path}: a note already stands at {target}"));
                     continue;
                 }
                 if ensure_parent_dir(self, &format!("{target}.keep")).is_err() {
-                    receipt.notes_skipped.push(format!("{path}: the new folder could not be created"));
+                    receipt
+                        .notes_skipped
+                        .push(format!("{path}: the new folder could not be created"));
                     continue;
                 }
-                let Ok(note) = self.read_note(path) else { continue };
+                let Ok(note) = self.read_note(path) else {
+                    continue;
+                };
                 let move_batch = BatchRequest {
                     batch_id: format!("{batch_id}-move-{}", target.replace('/', "-")),
                     items: vec![BatchItem {
@@ -566,7 +593,11 @@ impl Vault {
             }
             if let Ok((linked_text, linked_revision)) = self.type_template_file(&value.template) {
                 let linked_synced = sync_template(&linked_text, value, &linked);
-                let _ = self.write_template_text(&value.template, &linked_synced, Some(&linked_revision));
+                let _ = self.write_template_text(
+                    &value.template,
+                    &linked_synced,
+                    Some(&linked_revision),
+                );
             }
         }
         // Base filter.
@@ -623,7 +654,9 @@ impl Vault {
             self.delete_vault_file(&before.template)?;
         } else {
             receipt.template = "kept".into();
-            receipt.warnings.push("the template was edited by hand, so it was kept".into());
+            receipt
+                .warnings
+                .push("the template was edited by hand, so it was kept".into());
         }
         Ok(receipt)
     }
@@ -848,7 +881,12 @@ impl Vault {
         }
     }
 
-    pub(crate) fn create_file_bytes(&self, path: &str, bytes: &[u8], stage: &str) -> Result<(), VaultError> {
+    pub(crate) fn create_file_bytes(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        stage: &str,
+    ) -> Result<(), VaultError> {
         let (directory, name) = ensure_parent_dir(self, path)?;
         let revision = Note::from_source(String::from_utf8_lossy(bytes).into_owned()).revision();
         let write = || -> Result<(), VaultError> {
@@ -874,7 +912,12 @@ impl Vault {
         )
     }
 
-    pub(crate) fn replace_file_bytes(&self, path: &str, bytes: &[u8], stage: &str) -> Result<(), VaultError> {
+    pub(crate) fn replace_file_bytes(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        stage: &str,
+    ) -> Result<(), VaultError> {
         let (directory, name) = ensure_parent_dir(self, path)?;
         let revision = Note::from_source(String::from_utf8_lossy(bytes).into_owned()).revision();
         let write = || -> Result<(), VaultError> {
@@ -1238,9 +1281,10 @@ pub(crate) fn validate_type_set(types: &[ObjectType]) -> Result<TypeSet, VaultEr
         if index > 0 {
             json.push(',');
         }
-        json.push_str(&serde_json::to_string(kind).map_err(|error| {
-            VaultError::Io(std::io::Error::other(error.to_string()))
-        })?);
+        json.push_str(
+            &serde_json::to_string(kind)
+                .map_err(|error| VaultError::Io(std::io::Error::other(error.to_string())))?,
+        );
     }
     json.push_str("]}");
     TypeSet::parse(&json).map_err(|error| object_error(error.code(), error.to_string()))
@@ -1260,7 +1304,11 @@ pub(crate) fn split_frontmatter(source: &str) -> Option<(usize, String, String)>
     while start <= rest.len() {
         let end = rest[start..].find('\n')? + start;
         if rest[start..end].trim_end_matches('\r') == "---" {
-            return Some((offset, rest[end + 1..].to_owned(), rest[open..start].to_owned()));
+            return Some((
+                offset,
+                rest[end + 1..].to_owned(),
+                rest[open..start].to_owned(),
+            ));
         }
         start = end + 1;
     }
@@ -1271,11 +1319,17 @@ pub(crate) fn ensure_base_file(vault: &Vault, kind: &ObjectType) -> BaseOutcome 
     vault.ensure_type_base(kind)
 }
 
-pub(crate) fn ensure_parent_dir(vault: &Vault, path: &str) -> Result<(cap_std::fs::Dir, std::ffi::OsString), VaultError> {
+pub(crate) fn ensure_parent_dir(
+    vault: &Vault,
+    path: &str,
+) -> Result<(cap_std::fs::Dir, std::ffi::OsString), VaultError> {
     dir_and_name(vault, path)
 }
 
-pub(crate) fn dir_and_name(vault: &Vault, path: &str) -> Result<(cap_std::fs::Dir, std::ffi::OsString), VaultError> {
+pub(crate) fn dir_and_name(
+    vault: &Vault,
+    path: &str,
+) -> Result<(cap_std::fs::Dir, std::ffi::OsString), VaultError> {
     let mut parts = path.split('/');
     let Some(name) = parts.next_back() else {
         return Err(VaultError::InvalidNotePath);
@@ -1346,7 +1400,12 @@ pub(crate) fn sync_base_columns(vault: &Vault, before: &ObjectType, mut next_own
         .properties
         .iter()
         .map(|property| property.key.as_str())
-        .filter(|key| !before.properties.iter().any(|property| property.key == *key))
+        .filter(|key| {
+            !before
+                .properties
+                .iter()
+                .any(|property| property.key == *key)
+        })
         .collect();
     let mut out = String::new();
     for line in text.split_inclusive('\n') {
@@ -1370,10 +1429,7 @@ pub(crate) fn sync_base_columns(vault: &Vault, before: &ObjectType, mut next_own
                 last_order = Some(index);
             }
         }
-        let additions: Vec<String> = added
-            .iter()
-            .map(|key| format!("      - {key}\n"))
-            .collect();
+        let additions: Vec<String> = added.iter().map(|key| format!("      - {key}\n")).collect();
         if let Some(at) = last_order {
             for (offset, addition) in additions.iter().enumerate() {
                 lines.insert(at + 1 + offset, addition.as_str());
@@ -1393,12 +1449,16 @@ pub(crate) fn sync_base_after_rename(vault: &Vault, before: &ObjectType, next: &
         if !text.contains(&needle) {
             return None;
         }
-        Some(text.replace(&needle, &format!(r#"type == "{}""#, next.name)).into_bytes())
+        Some(
+            text.replace(&needle, &format!(r#"type == "{}""#, next.name))
+                .into_bytes(),
+        )
     };
     if next.base != before.base {
         match current {
             Some(bytes) => {
-                let moved = renamed_filter(&bytes).unwrap_or_else(|| plan_type_base(next).into_bytes());
+                let moved =
+                    renamed_filter(&bytes).unwrap_or_else(|| plan_type_base(next).into_bytes());
                 let _ = vault.create_file_bytes(&next.base, &moved, "base");
             }
             None => {
@@ -1411,7 +1471,8 @@ pub(crate) fn sync_base_after_rename(vault: &Vault, before: &ObjectType, next: &
         Some(bytes) => {
             let generated_before = plan_type_base(before);
             if bytes == generated_before.as_bytes() {
-                let _ = vault.replace_file_bytes(&next.base, plan_type_base(next).as_bytes(), "base");
+                let _ =
+                    vault.replace_file_bytes(&next.base, plan_type_base(next).as_bytes(), "base");
             } else if let Some(patched) = renamed_filter(&bytes) {
                 let _ = vault.replace_file_bytes(&next.base, &patched, "base");
             }
@@ -1422,7 +1483,9 @@ pub(crate) fn sync_base_after_rename(vault: &Vault, before: &ObjectType, next: &
     }
 }
 
-pub(crate) fn preview_link_updates(preview: &crate::batch::BatchPreview) -> Vec<crate::moves::LinkUpdate> {
+pub(crate) fn preview_link_updates(
+    preview: &crate::batch::BatchPreview,
+) -> Vec<crate::moves::LinkUpdate> {
     let mut out = Vec::new();
     for item in &preview.items {
         if let crate::batch::PreviewOutcome::WouldApply { link_updates, .. } = &item.outcome {
@@ -1476,7 +1539,9 @@ pub(crate) fn value_fits_kind(value: &Json, kind: &str) -> bool {
         "number" => value.is_number(),
         "checkbox" => value.is_boolean(),
         "date" => value.as_str().is_some_and(|text| {
-            text.len() == 10 && text.as_bytes().get(4) == Some(&b'-') && text.as_bytes().get(7) == Some(&b'-')
+            text.len() == 10
+                && text.as_bytes().get(4) == Some(&b'-')
+                && text.as_bytes().get(7) == Some(&b'-')
         }),
         "datetime" => value.as_str().is_some_and(|text| text.contains('T')),
         "list" | "tags" | "aliases" => value.is_array(),
@@ -1498,7 +1563,11 @@ pub(crate) fn parse_property_types(text: &str) -> Result<Map<String, Json>, Vaul
 
 /// The `.obsidian/types.json` text with one entry set or removed; every
 /// other key is carried over.
-pub(crate) fn set_property_type_text(current: Option<&str>, property: &str, kind: Option<&str>) -> String {
+pub(crate) fn set_property_type_text(
+    current: Option<&str>,
+    property: &str,
+    kind: Option<&str>,
+) -> String {
     let mut map = match current {
         Some(text) => serde_json::from_str::<Map<String, Json>>(text).unwrap_or_default(),
         None => Map::new(),
@@ -1511,7 +1580,8 @@ pub(crate) fn set_property_type_text(current: Option<&str>, property: &str, kind
             map.remove(property);
         }
     }
-    let mut text = serde_json::to_string_pretty(&Json::Object(map)).expect("property types serialize");
+    let mut text =
+        serde_json::to_string_pretty(&Json::Object(map)).expect("property types serialize");
     text.push('\n');
     text
 }

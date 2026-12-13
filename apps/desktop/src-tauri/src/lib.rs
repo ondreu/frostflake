@@ -772,15 +772,22 @@ async fn object_template_file(
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || {
-        vault.type_template_file(&path).map(|(source, revision)| {
-            serde_json::json!({"source": source, "revision": revision})
-        })
+        vault
+            .type_template_file(&path)
+            .map(|(source, revision)| serde_json::json!({"source": source, "revision": revision}))
     })
     .await
 }
 
-fn type_kind_from_request(request: &serde_json::Value) -> Result<pkm_objects::ObjectType, CommandError> {
-    let text = |key: &str| request.get(key).and_then(|value| value.as_str()).map(str::to_owned);
+fn type_kind_from_request(
+    request: &serde_json::Value,
+) -> Result<pkm_objects::ObjectType, CommandError> {
+    let text = |key: &str| {
+        request
+            .get(key)
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+    };
     let properties = request
         .get("properties")
         .and_then(|value| value.as_array())
@@ -788,7 +795,11 @@ fn type_kind_from_request(request: &serde_json::Value) -> Result<pkm_objects::Ob
             items
                 .iter()
                 .map(|item| {
-                    let key = item.get("key").and_then(|value| value.as_str()).unwrap_or("").to_owned();
+                    let key = item
+                        .get("key")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("")
+                        .to_owned();
                     let kind = match item.get("kind").and_then(|value| value.as_str()) {
                         Some("number") => pkm_objects::PropertyKind::Number,
                         Some("date") => pkm_objects::PropertyKind::Date,
@@ -800,8 +811,14 @@ fn type_kind_from_request(request: &serde_json::Value) -> Result<pkm_objects::Ob
                     pkm_objects::Property {
                         key,
                         kind,
-                        target: item.get("target").and_then(|value| value.as_str()).map(str::to_owned),
-                        default: item.get("preset").cloned().or_else(|| item.get("default").cloned()),
+                        target: item
+                            .get("target")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_owned),
+                        default: item
+                            .get("preset")
+                            .cloned()
+                            .or_else(|| item.get("default").cloned()),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -816,8 +833,13 @@ fn type_kind_from_request(request: &serde_json::Value) -> Result<pkm_objects::Ob
         template: text("template").unwrap_or_default(),
         base: text("base").unwrap_or_default(),
         properties,
-        view: serde_json::from_value(request.get("view").cloned().unwrap_or(serde_json::json!({})))
-            .unwrap_or_default(),
+        view: serde_json::from_value(
+            request
+                .get("view")
+                .cloned()
+                .unwrap_or(serde_json::json!({})),
+        )
+        .unwrap_or_default(),
         template_body: text("body"),
     })
 }
@@ -843,10 +865,18 @@ async fn create_object_type(
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
-    let dry_run = request.get("dry_run").and_then(|value| value.as_bool()).unwrap_or(false);
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
     let kind = type_kind_from_request(&request)?;
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || vault.create_type(kind, dry_run).map(|receipt| type_receipt_value(&receipt))).await;
+    let result = vault_task(move || {
+        vault
+            .create_type(kind, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
     if result.is_ok() {
         session.wrote();
     }
@@ -861,15 +891,31 @@ async fn update_object_type(
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
-    let dry_run = request.get("dry_run").and_then(|value| value.as_bool()).unwrap_or(false);
-    let original = request.get("type").and_then(|value| value.as_str()).map(str::to_owned).unwrap_or_default();
-    let expected = request.get("expected_revision").and_then(|value| value.as_str()).map(str::to_owned).unwrap_or_default();
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let original = request
+        .get("type")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
     let mut next = type_kind_from_request(&request)?;
     if next.name.is_empty() {
         next.name = original.clone();
     }
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || vault.update_type(&original, next, &expected, dry_run).map(|receipt| type_receipt_value(&receipt))).await;
+    let result = vault_task(move || {
+        vault
+            .update_type(&original, next, &expected, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
     if result.is_ok() {
         session.wrote();
     }
@@ -885,10 +931,25 @@ async fn rename_object_type(
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
-    let dry_run = request.get("dry_run").and_then(|value| value.as_bool()).unwrap_or(false);
-    let from = request.get("type").and_then(|value| value.as_str()).map(str::to_owned).unwrap_or_default();
-    let to = request.get("new_name").and_then(|value| value.as_str()).map(str::to_owned).unwrap_or_default();
-    let expected = request.get("expected_revision").and_then(|value| value.as_str()).map(str::to_owned).unwrap_or_default();
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let from = request
+        .get("type")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let to = request
+        .get("new_name")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|time| time.as_nanos())
@@ -925,11 +986,27 @@ async fn remove_object_type(
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
-    let dry_run = request.get("dry_run").and_then(|value| value.as_bool()).unwrap_or(false);
-    let name = request.get("type").and_then(|value| value.as_str()).map(str::to_owned).unwrap_or_default();
-    let expected = request.get("expected_revision").and_then(|value| value.as_str()).map(str::to_owned).unwrap_or_default();
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let name = request
+        .get("type")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || vault.remove_type(&name, &expected, dry_run).map(|receipt| type_receipt_value(&receipt))).await;
+    let result = vault_task(move || {
+        vault
+            .remove_type(&name, &expected, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
     if result.is_ok() {
         session.wrote();
     }
@@ -944,11 +1021,27 @@ async fn adopt_object_candidate(
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
-    let dry_run = request.get("dry_run").and_then(|value| value.as_bool()).unwrap_or(false);
-    let name = request.get("name").and_then(|value| value.as_str()).map(str::to_owned).unwrap_or_default();
-    let folder = request.get("folder").and_then(|value| value.as_str()).map(str::to_owned).unwrap_or_default();
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let name = request
+        .get("name")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let folder = request
+        .get("folder")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
     let vault = Arc::clone(&session.vault);
-    let result = vault_task(move || vault.adopt_candidate(&name, &folder, dry_run).map(|receipt| type_receipt_value(&receipt))).await;
+    let result = vault_task(move || {
+        vault
+            .adopt_candidate(&name, &folder, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
     if result.is_ok() {
         session.wrote();
     }
@@ -978,10 +1071,23 @@ async fn set_property_type(
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
-    let property = request.get("property").and_then(|value| value.as_str()).map(str::to_owned).unwrap_or_default();
-    let kind = request.get("kind").and_then(|value| value.as_str()).map(str::to_owned);
-    let expected = request.get("expected_revision").and_then(|value| value.as_str()).map(str::to_owned);
-    let dry_run = request.get("dry_run").and_then(|value| value.as_bool()).unwrap_or(false);
+    let property = request
+        .get("property")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let kind = request
+        .get("kind")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         let mismatches = kind

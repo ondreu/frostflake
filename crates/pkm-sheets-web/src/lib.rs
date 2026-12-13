@@ -125,7 +125,10 @@ pub fn object_definitions(request: &[u8]) -> (i32, String) {
         templates: Vec<(String, String)>,
     }
     let Ok(request) = serde_json::from_slice::<Request>(request) else {
-        return (5, serde_json::json!({"error": "invalid request"}).to_string());
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
     };
     let mut types = Vec::new();
     for (path, source) in &request.templates {
@@ -147,7 +150,10 @@ pub fn object_definitions(request: &[u8]) -> (i32, String) {
     json.push_str("]}");
     match pkm_objects::TypeSet::parse(&json) {
         Ok(set) => (0, serde_json::to_string(&set).unwrap_or_default()),
-        Err(error) => (5, serde_json::json!({"error": error.to_string()}).to_string()),
+        Err(error) => (
+            5,
+            serde_json::json!({"error": error.to_string()}).to_string(),
+        ),
     }
 }
 
@@ -170,7 +176,10 @@ pub fn sync_template(request: &[u8]) -> (i32, String) {
         next: pkm_objects::ObjectType,
     }
     let Ok(request) = serde_json::from_slice::<Request>(request) else {
-        return (5, serde_json::json!({"error": "invalid request"}).to_string());
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
     };
     let text = pkm_objects::sync_template(&request.current, &request.before, &request.next);
     (0, serde_json::json!({"text": text}).to_string())
@@ -189,7 +198,10 @@ pub unsafe extern "C" fn pkm_sync_template(ptr: *const u8, len: usize) -> i32 {
 /// The generated template for a type: `{type}` -> `{text}`.
 pub fn generated_template(request: &[u8]) -> (i32, String) {
     let Ok(kind) = serde_json::from_slice::<pkm_objects::ObjectType>(request) else {
-        return (5, serde_json::json!({"error": "invalid request"}).to_string());
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
     };
     let text = pkm_objects::generated_template(&kind);
     (0, serde_json::json!({"text": text}).to_string())
@@ -208,7 +220,10 @@ pub unsafe extern "C" fn pkm_generated_template(ptr: *const u8, len: usize) -> i
 /// The planned base for a type: `{type}` -> `{text}`.
 pub fn planned_base(request: &[u8]) -> (i32, String) {
     let Ok(kind) = serde_json::from_slice::<pkm_objects::ObjectType>(request) else {
-        return (5, serde_json::json!({"error": "invalid request"}).to_string());
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
     };
     let text = pkm_objects::plan_type_base(&kind);
     (0, serde_json::json!({"text": text}).to_string())
@@ -227,10 +242,19 @@ pub unsafe extern "C" fn pkm_planned_base(ptr: *const u8, len: usize) -> i32 {
 /// Whether a template source carries a definition: `{source}` -> `{has}`.
 pub fn has_definition(request: &[u8]) -> (i32, String) {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(request) else {
-        return (5, serde_json::json!({"error": "invalid request"}).to_string());
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
     };
-    let source = value.get("source").and_then(|value| value.as_str()).unwrap_or("");
-    (0, serde_json::json!({"has": pkm_objects::has_definition(source)}).to_string())
+    let source = value
+        .get("source")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    (
+        0,
+        serde_json::json!({"has": pkm_objects::has_definition(source)}).to_string(),
+    )
 }
 
 /// # Safety

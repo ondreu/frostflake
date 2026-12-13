@@ -1156,7 +1156,7 @@ pub fn default_types() -> TypeSet {
                 },
             ],
             view: BaseView::default(),
-        template_body: None,
+            template_body: None,
         },
         ObjectType {
             name: "Person".into(),
@@ -1183,7 +1183,7 @@ pub fn default_types() -> TypeSet {
                 checkbox("active", true),
             ],
             view: BaseView::default(),
-        template_body: None,
+            template_body: None,
         },
         ObjectType {
             name: "Project".into(),
@@ -1205,7 +1205,7 @@ pub fn default_types() -> TypeSet {
                 link("lead", "Person"),
             ],
             view: BaseView::default(),
-        template_body: None,
+            template_body: None,
         },
         ObjectType {
             name: "Meeting".into(),
@@ -1231,7 +1231,7 @@ pub fn default_types() -> TypeSet {
                 text("location", ""),
             ],
             view: BaseView::default(),
-        template_body: None,
+            template_body: None,
         },
         ObjectType {
             name: "Book".into(),
@@ -1258,7 +1258,7 @@ pub fn default_types() -> TypeSet {
                 },
             ],
             view: BaseView::default(),
-        template_body: None,
+            template_body: None,
         },
         ObjectType {
             name: "Idea".into(),
@@ -1278,7 +1278,7 @@ pub fn default_types() -> TypeSet {
                 },
             ],
             view: BaseView::default(),
-        template_body: None,
+            template_body: None,
         },
         ObjectType {
             name: "Task".into(),
@@ -1301,7 +1301,7 @@ pub fn default_types() -> TypeSet {
                 link("project", "Project"),
             ],
             view: BaseView::default(),
-        template_body: None,
+            template_body: None,
         },
     ];
     let _ = property;
@@ -1455,14 +1455,20 @@ fn split_frontmatter(source: &str) -> Option<(String, String, String)> {
 }
 
 fn eol_of(frontmatter: &str) -> &'static str {
-    if frontmatter.contains("\r\n") { "\r\n" } else { "\n" }
+    if frontmatter.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
 }
 
 pub fn definition_of(source: &str) -> Option<Definition> {
     let (_, _, inner) = split_frontmatter(source)?;
     let documents = yaml_rust2::YamlLoader::load_from_str(&inner).ok()?;
     let root = documents.first()?.as_hash()?;
-    let block = root.get(&yaml_rust2::Yaml::String("frostflake".into()))?.as_hash()?;
+    let block = root
+        .get(&yaml_rust2::Yaml::String("frostflake".into()))?
+        .as_hash()?;
     let get = |key: &str| block.get(&yaml_rust2::Yaml::String(key.into()));
     let text = |key: &str| get(key).and_then(|value| value.as_str()).map(str::to_owned);
     let mut definition = Definition {
@@ -1493,7 +1499,9 @@ pub fn definition_of(source: &str) -> Option<Definition> {
             definition.properties.push(DefinitionProperty {
                 key: key.to_owned(),
                 kind,
-                target: field("target").and_then(|value| value.as_str()).map(str::to_owned),
+                target: field("target")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned),
                 preset: node("preset").or_else(|| node("default")),
             });
         }
@@ -1525,10 +1533,21 @@ pub struct DefinitionProperty {
 impl Definition {
     /// The definition as a type, completing derivations from the name and
     /// the template path it was read from.
-    pub fn into_type(self, template_path: &str, all_types: &[String]) -> Result<ObjectType, String> {
+    pub fn into_type(
+        self,
+        template_path: &str,
+        all_types: &[String],
+    ) -> Result<ObjectType, String> {
         let _ = all_types;
-        let plural = if self.plural.is_empty() { plural_of(&self.name) } else { self.plural };
-        let folder = self.folder.filter(|value| !value.is_empty()).unwrap_or_else(|| plural.clone());
+        let plural = if self.plural.is_empty() {
+            plural_of(&self.name)
+        } else {
+            self.plural
+        };
+        let folder = self
+            .folder
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| plural.clone());
         let name = self.name.clone();
         let mut kind = ObjectType {
             name: name.clone(),
@@ -1611,8 +1630,14 @@ pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> S
         .zip(before.properties.iter())
         .filter_map(|(next_property, before_property)| {
             if next_property.key != before_property.key
-                && !next.properties.iter().any(|property| property.key == before_property.key)
-                && !before.properties.iter().any(|property| property.key == next_property.key)
+                && !next
+                    .properties
+                    .iter()
+                    .any(|property| property.key == before_property.key)
+                && !before
+                    .properties
+                    .iter()
+                    .any(|property| property.key == next_property.key)
             {
                 Some((before_property.key.as_str(), next_property.key.as_str()))
             } else {

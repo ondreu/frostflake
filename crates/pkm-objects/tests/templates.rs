@@ -150,14 +150,25 @@ fn book_type(properties: Vec<pkm_objects::Property>) -> ObjectType {
 }
 
 fn prop(key: &str, kind: PropertyKind) -> pkm_objects::Property {
-    pkm_objects::Property { key: key.to_owned(), kind, target: None, default: None }
+    pkm_objects::Property {
+        key: key.to_owned(),
+        kind,
+        target: None,
+        default: None,
+    }
 }
 
 #[test]
 fn syncing_a_generated_template_is_exact() {
-    let before = book_type(vec![prop("author", PropertyKind::Text), prop("rating", PropertyKind::Number)]);
+    let before = book_type(vec![
+        prop("author", PropertyKind::Text),
+        prop("rating", PropertyKind::Number),
+    ]);
     let generated = pkm_objects::generated_template(&before);
-    let after = book_type(vec![prop("author", PropertyKind::Text), prop("pages", PropertyKind::Number)]);
+    let after = book_type(vec![
+        prop("author", PropertyKind::Text),
+        prop("pages", PropertyKind::Number),
+    ]);
     let synced = sync_template(&generated, &before, &after);
     assert!(synced.starts_with("---\ntype: Book\n"), "{synced}");
     assert!(synced.contains("\nauthor:\n"), "{synced}");
@@ -168,7 +179,10 @@ fn syncing_a_generated_template_is_exact() {
 
 #[test]
 fn syncing_a_hand_edited_template_only_adds_and_renames() {
-    let before = book_type(vec![prop("author", PropertyKind::Text), prop("rating", PropertyKind::Number)]);
+    let before = book_type(vec![
+        prop("author", PropertyKind::Text),
+        prop("rating", PropertyKind::Number),
+    ]);
     let hand = "---\ntype: Book\n# my note\nauthor:  \"\"\nrating: 5\ncustom: keep me\n---\n# {{title}}\n\n## Summary\n\nMy own words.\n";
     let mut after = before.clone();
     after.properties = vec![
@@ -190,11 +204,19 @@ fn syncing_a_hand_edited_template_only_adds_and_renames() {
 fn a_generated_template_with_presets_carries_their_values() {
     let mut kind = book_type(vec![]);
     kind.properties = vec![
-        pkm_objects::Property { key: "status".into(), kind: PropertyKind::Text, target: None,
-            default: Some(serde_json::json!("to-read")) },
+        pkm_objects::Property {
+            key: "status".into(),
+            kind: PropertyKind::Text,
+            target: None,
+            default: Some(serde_json::json!("to-read")),
+        },
         prop("rating", PropertyKind::Number),
-        pkm_objects::Property { key: "read".into(), kind: PropertyKind::Checkbox, target: None,
-            default: Some(serde_json::json!(false)) },
+        pkm_objects::Property {
+            key: "read".into(),
+            kind: PropertyKind::Checkbox,
+            target: None,
+            default: Some(serde_json::json!(false)),
+        },
     ];
     let text = pkm_objects::generated_template(&kind);
     assert!(text.starts_with("---\ntype: Book\n"), "{text}");

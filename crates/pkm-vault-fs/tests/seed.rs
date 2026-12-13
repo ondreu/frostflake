@@ -231,7 +231,9 @@ fn create_object_uses_the_shipped_template_when_the_file_is_missing() {
     let text = std::str::from_utf8(&person.bytes).unwrap();
     assert!(text.contains("frostflake:\n  name: Person\n"), "{text}");
     assert!(
-        !plan.iter().any(|file| file.path == ".frostflake/types.json"),
+        !plan
+            .iter()
+            .any(|file| file.path == ".frostflake/types.json"),
         "definitions live in templates, not types.json"
     );
     let fixture = tempfile::tempdir().unwrap();
