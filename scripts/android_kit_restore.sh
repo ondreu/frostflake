@@ -273,6 +273,10 @@ kill "$DRIVER_PID" >/dev/null 2>&1 || true
 kill "$TAIL_PID" >/dev/null 2>&1 || true
 wait "$DRIVER_PID" 2>/dev/null || true
 
+# Secret-store step failures are logged by the app to stderr (step names
+# only, never values); surface them for diagnosis.
+"$ADB" logcat -d 2>/dev/null | grep 'secret store:' | tail -5 || true
+
 if [ $overall -eq 0 ]; then
   ACTUAL_SHA=$(note_bytes KitB | sha256sum | awk '{print $1}')
   if [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ]; then
