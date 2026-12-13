@@ -115,8 +115,8 @@ export type NewNoteRequest = {
 /** The same codes MCP and the desktop report. */
 export type NoteTypeError = { code: string; message: string };
 
-/** A note rendered from a vault template (T5): its path and source. */
-export type TemplateNote = { path: string; source: string };
+/** A note rendered from a vault template (T5): its path and source, and the `{{cursor}}` byte offset when written. */
+export type TemplateNote = { path: string; source: string; cursor_byte?: number };
 
 /** What `planNote` asks for: the title, folder, body, the template text, and the caller's local time. */
 export type TemplateNoteRequest = {
@@ -125,7 +125,24 @@ export type TemplateNoteRequest = {
   body?: string;
   template: string;
   now: NewNoteRequest["now"];
+  /** The `{{type}}` value (empty for a plain new note). */
+  kind?: string;
 };
+
+/** What `planTemplateInsert` asks for: the target and template texts and the caller's local date/time. */
+export type TemplateInsertRequest = {
+  target: string;
+  template: string;
+  title: string;
+  kind?: string;
+  date: string;
+  time: string;
+  at_byte: number;
+  replace_len?: number;
+};
+
+/** The insert plan: byte patches for the target and the final caret byte. */
+export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
 import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
@@ -166,6 +183,8 @@ export type Core = {
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
   /** Renders one vault template into a plain note; throws `{code, message}`. */
   planNote(request: TemplateNoteRequest): TemplateNote;
+  /** Plans inserting a template into a note (lazy module); throws `{code, message}`. */
+  planTemplateInsert(request: TemplateInsertRequest): Promise<TemplateInsertPlan>;
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
   /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
   presets(): { presets: PresetChoice[]; max: number };
@@ -465,6 +484,53 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
   }));
 }
 
+/** The lazily loaded template-insert module: the planner kept out of the size-capped main module. */
+type TemplateExports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_plan_template_insert(ptr: number, len: number): number;
+};
+
+let templateModule: Promise<TemplateExports> | null = null;
+
+/**
+ * Loads `pkm_template.wasm` on first insert (see `loadSheets`). The result
+ * is text JSON, like the main module.
+ */
+export function loadTemplateInsert(url = `${import.meta.env.BASE_URL}pkm_template.wasm`): Promise<{
+  plan(request: TemplateInsertRequest): TemplateInsertPlan;
+}> {
+  templateModule ??= (async () => {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+    return instance.exports as unknown as TemplateExports;
+  })();
+  return templateModule.then((twasm) => ({
+    plan(request) {
+      const input = new TextEncoder().encode(JSON.stringify({
+        target: request.target, template: request.template, title: request.title,
+        kind: request.kind ?? "", date: request.date, time: request.time,
+        at_byte: request.at_byte, replace_len: request.replace_len ?? 0,
+      }));
+      const ptr = twasm.pkm_alloc(input.length);
+      new Uint8Array(twasm.memory.buffer, ptr, input.length).set(input);
+      let status: number;
+      try {
+        status = twasm.pkm_plan_template_insert(ptr, input.length);
+      } finally {
+        twasm.pkm_free(ptr, input.length);
+      }
+      const output = JSON.parse(new TextDecoder().decode(
+        new Uint8Array(twasm.memory.buffer, twasm.pkm_result_ptr(), twasm.pkm_result_len()).slice(),
+      )) as TemplateInsertPlan | NoteTypeError;
+      if (status !== 0) throw output as NoteTypeError;
+      return output as TemplateInsertPlan;
+    },
+  }));
+}
+
 export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`): Promise<Core> {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
   const wasm = instance.exports as unknown as Exports;
@@ -582,12 +648,15 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
     planNote(request) {
       const input = new TextEncoder().encode(JSON.stringify({
         title: request.title, folder: request.folder ?? null, body: request.body ?? "",
-        template: request.template, now: request.now,
+        template: request.template, now: request.now, kind: request.kind ?? "",
       }));
       const status = withInputs([input], ([ptr, len]) => wasm.pkm_plan_note(ptr, len));
       const output = JSON.parse(new TextDecoder().decode(result())) as TemplateNote | NoteTypeError;
       if (status !== 0) throw output as NoteTypeError;
       return output as TemplateNote;
+    },
+    async planTemplateInsert(request) {
+      return (await loadTemplateInsert()).plan(request);
     },
     newNote(request) {
       const input = new TextEncoder().encode(JSON.stringify(request));

@@ -1622,7 +1622,7 @@ export function browserHost(
       return { path: plan.path, revision: core.revision(bytes), base };
     },
     async createNote(request: CreateNoteRequest) {
-      let plan: { path: string; source: string };
+      let plan: { path: string; source: string; cursor_byte?: number };
       if (request.templatePath !== undefined) {
         const bytes = await store.readBytes(request.templatePath);
         if (bytes === null) {
@@ -1690,7 +1690,77 @@ export function browserHost(
         throw failed("storage_failed", `The browser could not save the note. ${describe(error)}`);
       }
       onWrite();
-      return { path: plan.path, revision: core.revision(bytes) };
+      return { path: plan.path, revision: core.revision(bytes), cursor_byte: plan.cursor_byte };
+    },
+    async listTemplates() {
+      // The same convention as the native vault: the detected folder, else
+      // a root Templates/ when one exists. Detection reads the folder
+      // scope-free (its core configs are global); the notes listed here
+      // come from the store, which the scope already filtered.
+      let folder: string | null = null;
+      try {
+        folder = (await this.detectConventions()).templates_folder;
+      } catch { /* fall through to the root fallback below */ }
+      const listed = folder ?? "Templates";
+      const paths = (await store.list()).filter((path) =>
+        path.startsWith(`${listed}/`) && /\.md$/i.test(path)
+        && !path.slice(listed.length + 1).includes("/"));
+      const templates = paths
+        .map((path) => ({ path, name: path.slice(listed.length + 1).replace(/\.md$/i, "") }))
+        .sort((a, b) => a.path.localeCompare(b.path));
+      return { templates_folder: folder, templates };
+    },
+    async insertTemplate(request) {
+      if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
+      let targetBytes: Uint8Array | null;
+      try {
+        targetBytes = await store.readBytes(request.path);
+      } catch { targetBytes = null; }
+      if (targetBytes === null) throw failed("not_found", `The note ${request.path} is not in this vault.`);
+      let target: string;
+      try {
+        target = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(targetBytes);
+      } catch { throw failed("not_found", `The note ${request.path} is not text.`); }
+      if (core.revision(targetBytes) !== request.revision) {
+        throw { kind: "conflict", current_revision: core.revision(targetBytes) };
+      }
+      const templateBytes = await store.readBytes(request.templatePath);
+      if (templateBytes === null) {
+        const tfolder = request.templatePath.split("/").slice(0, -1).join("/");
+        const folderExists = tfolder === ""
+          || (await store.list()).some((stored) => stored.startsWith(`${tfolder}/`));
+        throw failed(
+          folderExists ? "template_missing" : "template_folder_missing",
+          folderExists
+            ? `The template note ${request.templatePath} is not in this vault.`
+            : `The template folder ${tfolder} is not in this vault.`,
+        );
+      }
+      let template: string;
+      try {
+        template = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(templateBytes);
+      } catch { throw failed("template_missing", `The template note ${request.templatePath} is not text.`); }
+      const now = localNow();
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const title = target.match(/^#\s+(.+)$/m)?.[1]?.trim()
+        || request.path.split("/").pop()?.replace(/\.md$/i, "") || "";
+      const kind = target.match(/^type:\s*(.+)$/m)?.[1]?.trim().replace(/^["']|["']$/g, "") || "";
+      let plan: { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
+      try {
+        plan = await core.planTemplateInsert({
+          target, template, title, kind,
+          date: `${now.year}-${pad(now.month)}-${pad(now.day)}`,
+          time: `${pad(now.hour)}:${pad(now.minute)}`,
+          at_byte: request.atByte, replace_len: request.replaceLen ?? 0,
+        });
+      } catch (error) { throw shapedObject(error); }
+      const saved = await this.editNote({
+        path: request.path, revision: request.revision,
+        patches: plan.patches.map((patch) => ({
+          startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
+        })),
+      });
+      return { path: saved.path, revision: saved.revision, cursor_byte: plan.cursor_byte };
     },
     async importAttachment(request) {
       checkImportName(request.name);

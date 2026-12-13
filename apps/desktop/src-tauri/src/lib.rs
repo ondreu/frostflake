@@ -958,15 +958,108 @@ async fn create_note(
     let now = pkm_vault_fs::resolve_now(None, None)?;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
+        if let Some(template_path) = request.template_path.as_deref() {
+            vault
+                .create_from_template(
+                    &request.title,
+                    request.folder.as_deref(),
+                    &request.body,
+                    template_path,
+                    &now,
+                )
+                .map(|receipt| {
+                    let mut value = serde_json::json!({
+                        "path": receipt.path,
+                        "revision": receipt.revision,
+                    });
+                    if let Some(byte) = receipt.cursor_byte {
+                        value["cursor_byte"] = serde_json::json!(byte);
+                    }
+                    value
+                })
+        } else {
+            vault
+                .create_note(
+                    &request.title,
+                    request.folder.as_deref(),
+                    &request.body,
+                    None,
+                    &now,
+                )
+                .map(|receipt| serde_json::json!({"path": receipt.path, "revision": receipt.revision}))
+        }
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// What `insert_template` takes: the target note, its revision, the byte
+/// range to replace, and the template note path.
+#[derive(serde::Deserialize)]
+struct InsertTemplateRequest {
+    path: String,
+    revision: String,
+    at_byte: usize,
+    #[serde(default, rename = "replaceLen")]
+    replace_len: usize,
+    template_path: String,
+}
+
+/// Lists the vault's templates (the detected folder and its notes), for
+/// the shared pickers. Read-only like `detect_conventions`.
+#[tauri::command]
+async fn list_templates(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
         vault
-            .create_note(
-                &request.title,
-                request.folder.as_deref(),
-                &request.body,
-                request.template_path.as_deref(),
-                &now,
-            )
-            .map(|receipt| serde_json::json!({"path": receipt.path, "revision": receipt.revision}))
+            .list_templates()
+            .map(|list| serde_json::to_value(list).expect("a template list serializes"))
+    })
+    .await
+}
+
+/// Inserts one template into a note as one revision-checked write through
+/// the shared core (existing frontmatter keys win; nothing is duplicated).
+#[tauri::command]
+async fn insert_template(
+    session: tauri::State<'_, Session>,
+    request: InsertTemplateRequest,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let revision = request
+        .revision
+        .parse::<Revision>()
+        .map_err(|error| CommandError::Failed {
+            code: "invalid_revision",
+            message: error.to_string(),
+        })?;
+    let now = pkm_vault_fs::resolve_now(None, None)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .insert_template(pkm_vault_fs::TemplateInsert {
+                path: &request.path,
+                template_path: &request.template_path,
+                expected_revision: revision,
+                at_byte: request.at_byte,
+                replace_len: request.replace_len,
+                now: &now,
+                reason: None,
+            })
+            .map(|receipt| {
+                serde_json::json!({
+                    "path": receipt.path,
+                    "revision": receipt.revision,
+                    "cursor_byte": receipt.cursor_byte,
+                })
+            })
     })
     .await;
     if result.is_ok() {
@@ -3558,6 +3651,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         move_pinned,
         create_object,
         create_note,
+        list_templates,
+        insert_template,
         import_attachment,
         import_paths,
         note_blocks,

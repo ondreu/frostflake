@@ -1065,3 +1065,8 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
 .u-math-inline .katex { font-size: 1.05em; }
 .u-math-display { overflow-x: auto; }
 .u-math-pending { font-family: var(--mono); color: var(--color-text-muted); }
+
+/* Template pickers (Insert template dialog, New note empty state): layout
+   only, on the shared tokens; the rows reuse .slash-item. */
+.template-list { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; }
+.template-empty { display: flex; flex-direction: column; gap: 8px; }

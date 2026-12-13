@@ -3029,6 +3029,104 @@ async function createImport(kind, url) {
     assert.equal(standup.path, "Standup.md");
     assert.equal(await storedText("Standup.md"),
       "---\ntags: [person]\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
+    // Templates journey (refine-templates): listTemplates reads the root
+    // Templates/ fallback, variables render in full, {{cursor}} reports its
+    // byte, and insertTemplate merges frontmatter in one revision-checked
+    // write. Fixed local time comes from the page clock via a stubbed Date
+    // is not available here, so variable checks stay structural (title/date
+    // shapes) while byte-exactness is pinned on the merged result below.
+    const listed = await host(async () => window.pkmSpike.host.listTemplates());
+    assert.deepEqual(listed.templates.map((entry) => entry.path), ["Templates/Person.md"], JSON.stringify(listed));
+    // A template with every variable + cursor, created through the host.
+    await page.evaluate(async () => {
+      await window.pkmSpike.store.put("Templates/Full.md", new TextEncoder().encode(
+        "---\ncompany: Acme\n---\n\n# {{title}} [{{type}}] {{year}}\n\n{{cursor}}Body {{date}}.\n"));
+      await window.pkmSpike.store.put("Target.md", new TextEncoder().encode(
+        "---\ntags: [work]\n---\n\n# Target\n\nTail.\n"));
+    });
+    const full = await host(async () =>
+      window.pkmSpike.host.createNote({ title: "Full note", templatePath: "Templates/Full.md" }));
+    assert.equal(full.path, "Full note.md");
+    const fullText = await storedText("Full note.md");
+    assert.match(fullText, /^---\ncompany: Acme\n---\n\n# Full note \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\n$/);
+    assert.equal(typeof full.cursor_byte, "number");
+    assert.equal(fullText.slice(full.cursor_byte, full.cursor_byte + 4), "Body");
+    // Insert: frontmatter merges without duplicating `tags`, body at caret.
+    const inserted = await page.evaluate(async () => {
+      const host = window.pkmSpike.host;
+      const note = await host.readNote("Target.md");
+      const at = note.source.indexOf("Tail.");
+      return host.insertTemplate({
+        path: "Target.md", revision: note.revision, atByte: at, replaceLen: 0,
+        templatePath: "Templates/Full.md",
+      });
+    });
+    const targetText = await storedText("Target.md");
+    assert.match(targetText, /^---\ntags: \[work\]\ncompany: Acme\n---\n\n# Target\n\n\n# Target \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\nTail\.\n$/);
+    assert.equal(targetText.slice(inserted.cursor_byte, inserted.cursor_byte + 4), "Body");
+    // A stale revision writes nothing.
+    const stale = await page.evaluate(async () => {
+      try {
+        await window.pkmSpike.host.insertTemplate({
+          path: "Target.md", revision: "0".repeat(64), atByte: 0, replaceLen: 0,
+          templatePath: "Templates/Full.md",
+        });
+        return null;
+      } catch (error) { return error; }
+    });
+    assert.equal(stale.kind, "conflict", JSON.stringify(stale));
+    assert.equal(await storedText("Target.md"), targetText);
+    // The slash menu offers the picker item and opens the template picker,
+    // following the slashInsert pattern on a one-paragraph note: focus the
+    // text unit, caret to its end, then type the query.
+    await page.evaluate(async () => {
+      await window.pkmSpike.store.put("Slash target.md", new TextEncoder().encode("Base paragraph.\n"));
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, "Slash target.md", "preview");
+    const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Base paragraph." }).first();
+    await para.click();
+    await caretToEnd(para);
+    for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Shift+End");
+    await page.keyboard.type("/template");
+    const card = page.locator('[data-slash-kind="items"]');
+    await card.waitFor();
+    assert.match(await card.textContent(), /Insert template/);
+    await page.keyboard.press("Enter");
+    const picker = page.locator('[data-slash-kind="templates"]');
+    await picker.waitFor();
+    assert.match(await picker.textContent(), /Full/);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    // Visual evidence: the New note dialog with the template picker, in
+    // both themes and densities, plus the phone width (representative
+    // combinations, stored under test-results, never committed).
+    const shots = resolve("test-results", "templates");
+    await mkdir(shots, { recursive: true });
+    for (const theme of ["light", "dark"]) {
+      for (const density of ["comfortable", "compact"]) {
+        await page.evaluate(([t, d]) => {
+          document.documentElement.dataset.theme = t;
+          document.documentElement.dataset.density = d;
+        }, [theme, density]);
+        await page.keyboard.press("Control+K");
+        await page.getByPlaceholder("Search files and commands").fill("New note from template").catch(() => {});
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "New note", exact: true }).first().click().catch(() => {});
+        await page.locator("dialog.new-object").waitFor({ timeout: 5000 }).catch(() => {});
+        await page.screenshot({ path: join(shots, `new-note-${theme}-${density}.png`), animations: "disabled" });
+        await page.keyboard.press("Escape");
+      }
+    }
+    const phoneContext = await browser.newContext({ viewport: { width: 412, height: 915 } });
+    const phone = await phoneContext.newPage();
+    await phone.goto(`${url}?store=${kind}`);
+    await phone.waitForFunction(() => window.pkmSpike);
+    await phone.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await phone.screenshot({ path: join(shots, "new-note-phone.png"), animations: "disabled" });
+    await phoneContext.close();
     // importAttachment: exact bytes, unique second name.
     const png = [0x89, 0x50, 0x4e, 0x47, 0x73, 0x79, 0x6e];
     const importBytes = (bytes, name) => page.evaluate(async ([raw, fileName]) =>

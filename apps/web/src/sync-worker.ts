@@ -81,6 +81,9 @@ const noCore: Core = {
   planNote() {
     throw new Error("the sync worker does not create notes");
   },
+  planTemplateInsert() {
+    throw new Error("the sync worker does not edit notes");
+  },
   noteTypes() {
     throw new Error("the sync worker does not create notes");
   },

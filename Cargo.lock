@@ -4005,6 +4005,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-template-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-daily",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-sync"
 version = "0.1.0"
 dependencies = [

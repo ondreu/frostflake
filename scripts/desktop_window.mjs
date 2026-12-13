@@ -1616,6 +1616,43 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
   assert.equal(await readFile(templatePath, "utf8"), generated.ok, "the template is generated from the Base fields");
 
+  // Templates journey on the native window: list_templates, create_note
+  // from a template (full variables + cursor receipt), and insert_template
+  // merging frontmatter in one write — all byte-exact against the vault.
+  {
+    const vaultForTemplates = sheetsVault;
+    await mkdir(join(vaultForTemplates, "Templates"), { recursive: true });
+    await writeFile(join(vaultForTemplates, "Templates", "Full.md"),
+      "---\ncompany: Acme\n---\n\n# {{title}} [{{type}}] {{year}}\n\n{{cursor}}Body {{date}}.\n");
+    await writeFile(join(vaultForTemplates, "Target.md"), "---\ntags: [work]\n---\n\n# Target\n\nTail.\n");
+    const listed = await sheets.invoke("list_templates", {});
+    assert.equal(listed.error, undefined, JSON.stringify(listed));
+    // The folder also holds Templates/Project.md from the generate step
+    // above, so Full just has to be listed (sorted by path).
+    assert.ok(listed.ok.templates.some((entry) => entry.path === "Templates/Full.md"), JSON.stringify(listed.ok));
+    const created = await sheets.invoke("create_note", {
+      request: { title: "Desktop full", folder: null, body: "", template_path: "Templates/Full.md" },
+    });
+    assert.equal(created.error, undefined, JSON.stringify(created));
+    assert.equal(created.ok.path, "Desktop full.md");
+    const createdText = await readFile(join(vaultForTemplates, "Desktop full.md"), "utf8");
+    assert.match(createdText, /^---\ncompany: Acme\n---\n\n# Desktop full \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\n$/);
+    assert.equal(createdText.slice(created.ok.cursor_byte, created.ok.cursor_byte + 4), "Body");
+    const targetBefore = await readFile(join(vaultForTemplates, "Target.md"), "utf8");
+    const rev = createHash("sha256").update(encode(targetBefore)).digest("hex");
+    const atByte = encode(targetBefore.slice(0, targetBefore.indexOf("Tail."))).length;
+    const inserted = await sheets.invoke("insert_template", {
+      request: {
+        path: "Target.md", revision: rev, at_byte: atByte, replaceLen: 0,
+        template_path: "Templates/Full.md",
+      },
+    });
+    assert.equal(inserted.error, undefined, JSON.stringify(inserted));
+    const targetAfter = await readFile(join(vaultForTemplates, "Target.md"), "utf8");
+    assert.match(targetAfter, /^---\ntags: \[work\]\ncompany: Acme\n---\n\n# Target\n\n\n# Target \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\nTail\.\n$/);
+    assert.equal(targetAfter.slice(inserted.ok.cursor_byte, inserted.ok.cursor_byte + 4), "Body");
+  }
+
   console.log(JSON.stringify({
     sheets_followup: {
       formula: "6", xlsx_bytes: xlsx.length, definition: "type: cards",
