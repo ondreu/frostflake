@@ -35,6 +35,63 @@ export function reviewLabel(count: number): string {
 
 export type Row = { kind: "line"; line: ComparedLine } | { kind: "gap"; count: number };
 
+export type { ComparedLine };
+
+/** More lines than this on both sides together are not diffed (mirrors the core compare cap). */
+export const MAX_DIFF_LINES = 20_000;
+
+function splitLines(text: string): string[] {
+  const stripped = text.startsWith("﻿") ? text.slice(1) : text;
+  if (stripped === "") return [];
+  const body = stripped.endsWith("\n") ? stripped.slice(0, -1) : stripped;
+  return body.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
+}
+
+/**
+ * Line-by-line diff of two texts: each line as same/note/copy, like the
+ * core's compare. `note` is the first text (current/shown), `copy` the
+ * second (selected/other). Returns null when there are too many lines.
+ */
+export function diffLines(note: string, copy: string): ComparedLine[] | null {
+  const ours = splitLines(note);
+  const theirs = splitLines(copy);
+  if (ours.length + theirs.length > MAX_DIFF_LINES) return null;
+  const n = ours.length;
+  const m = theirs.length;
+  // LCS lengths over suffixes, then walk the table.
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      dp[i][j] = ours[i] === theirs[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const lines: ComparedLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (ours[i] === theirs[j]) {
+      lines.push({ side: "same", text: ours[i] });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      lines.push({ side: "note", text: ours[i] });
+      i += 1;
+    } else {
+      lines.push({ side: "copy", text: theirs[j] });
+      j += 1;
+    }
+  }
+  while (i < n) {
+    lines.push({ side: "note", text: ours[i] });
+    i += 1;
+  }
+  while (j < m) {
+    lines.push({ side: "copy", text: theirs[j] });
+    j += 1;
+  }
+  return lines;
+}
+
 /** Long runs of unchanged lines folded to a count, keeping `context` lines around changes. */
 export function foldUnchanged(lines: ComparedLine[], context = 2): Row[] {
   const rows: Row[] = [];

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { diffLines, foldUnchanged } from "./conflicts";
 import type { NoteHost, PendingConflict } from "./host";
 import { errorMessage } from "./host";
 import { FullScreen } from "./fullscreen";
@@ -61,11 +62,31 @@ export function PendingConflictReview({ host, refresh, canWrite, open, onChanged
   const versionError = record && readError && sameVersions(record, readError.record) ? readError.message : null;
   const shown = t("sync.conflictCurrent", "Current version");
   const incoming = t("sync.conflictIncoming", "Incoming version");
+  const lines = useMemo(
+    () => textReady ? diffLines(shownText ?? "", otherText ?? "") : null,
+    [textReady, shownText, otherText],
+  );
+  const bothVersions = textReady && <div className="pending-comparison">
+    <section aria-label={shown}><h4>{shown}</h4><pre>{shownText}</pre></section>
+    <section aria-label={incoming}><h4>{incoming}</h4><pre>{otherText}</pre></section>
+  </div>;
   const comparison = record && (textReady
-    ? <div className="pending-comparison">
-      <section aria-label={shown}><h4>{shown}</h4><pre>{shownText}</pre></section>
-      <section aria-label={incoming}><h4>{incoming}</h4><pre>{otherText}</pre></section>
-    </div> : versionError ? <p role="alert">{versionError}</p>
+    ? (lines === null ? bothVersions
+      : !lines.some((line) => line.side !== "same")
+        ? <><p className="instruction">{t("sync.conflictSame", "Both versions have the same text.")}</p>{bothVersions}</>
+        : <ol className="compare" aria-label={t("sync.differences", "Differences")}>
+          {foldUnchanged(lines).map((row, index) => row.kind === "gap" ? (
+            <li key={index} className="compare-gap">{row.count === 1 ? t("sync.oneUnchanged", "1 unchanged line") : t("sync.unchangedLines", "{count} unchanged lines", { count: row.count })}</li>
+          ) : (
+            <li key={index} className={`compare-${row.line.side}`}>
+              {row.line.side !== "same" && (
+                <span className="compare-side">{row.line.side === "note" ? t("sync.currentShort", "Current") : t("sync.incomingShort", "Incoming")}</span>
+              )}
+              <span className="compare-text">{row.line.text || " "}</span>
+            </li>
+          ))}
+        </ol>)
+    : versionError ? <p role="alert">{versionError}</p>
       : canLoadText ? <p role="status">{t("sync.conflictLoading", "Loading both versions…")}</p>
       : <p className="instruction">{t("sync.binaryConflict", "A text comparison is unavailable for these versions.")}</p>);
 
@@ -119,7 +140,7 @@ export function PendingConflictReview({ host, refresh, canWrite, open, onChanged
             <button type="button" className="secondary" disabled={!textReady}
               onClick={() => setBoth(true)}>{t("sync.openBoth", "Open both versions")}</button>
           </div>
-          {both && <FullScreen title={compareLabel} onClose={() => setBoth(false)}>{comparison}</FullScreen>}
+          {both && <FullScreen title={compareLabel} onClose={() => setBoth(false)}>{bothVersions}</FullScreen>}
         </div>}
       </li>)}
     </ul>

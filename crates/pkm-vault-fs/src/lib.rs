@@ -125,7 +125,7 @@ pub use typed::{
     default_profile_path, find_profile, profile_hash, read_profile, resolve_now, time_zone_of,
 };
 pub use vector_store::default_index_dir;
-pub use versions::{HistoryError, HistorySource};
+pub use versions::{ComparedVersionLine, HistoryError, HistorySource, VersionComparison};
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
