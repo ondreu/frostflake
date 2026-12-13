@@ -1,5 +1,6 @@
-//! Objects on a synthetic vault: creation through the batch path, the type's
-//! base, collisions, read-only clients, and missing templates.
+//! Objects on a synthetic vault: definitions in template frontmatter,
+//! creation through the batch path, the type's base, collisions, renames,
+//! and the vault-wide property-type registry.
 
 use std::{
     collections::BTreeMap,
@@ -12,24 +13,9 @@ use pkm_vault_fs::{BaseOutcome, FolderScope, Vault, VaultError};
 const NOW: &str = "2026-03-07T09:05:00+01:00";
 const NOW_MS: i64 = 20_794 * 86_400_000;
 
-const TYPES: &str = r#"{
-  "version": 1,
-  "types": [
-    {
-      "name": "Person",
-      "icon": "user",
-      "folder": "People",
-      "template": "Templates/Person.md",
-      "properties": [
-        { "key": "company", "kind": "text" },
-        { "key": "active", "kind": "checkbox", "default": true },
-        { "key": "project", "kind": "link", "target": "Project" }
-      ],
-      "view": { "kind": "table", "name": "People", "columns": ["company", "active"] }
-    },
-    { "name": "Project", "folder": "Projects", "template": "Templates/Project.md" }
-  ]
-}"#;
+const PERSON_TEMPLATE: &str = "---\ntype: Person\nfrostflake:\n  name: Person\n  plural: People\n  icon: user\n  properties:\n    - key: company\n      kind: text\n    - key: active\n      kind: checkbox\n      preset: true\n    - key: project\n      kind: link\n      target: Project\ncompany: {{company}}\n---\n# {{title}}\n\nNotes about {{title}}.\n";
+
+const PROJECT_TEMPLATE: &str = "---\ntype: Project\nfrostflake:\n  name: Project\n  plural: Projects\n  icon: folder\n  properties:\n    - key: status\n      kind: text\n      preset: Todo\nstatus: Todo\n---\n# {{title}}\n";
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -39,18 +25,8 @@ struct Fixture {
 fn fixture() -> Fixture {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir(root.path().join("Templates")).unwrap();
-    fs::create_dir(root.path().join(".frostflake")).unwrap();
-    fs::write(root.path().join(".frostflake/types.json"), TYPES).unwrap();
-    fs::write(
-        root.path().join("Templates/Person.md"),
-        "---\ncompany: {{company}}\n---\n# {{title}}\n\nNotes.\n",
-    )
-    .unwrap();
-    fs::write(
-        root.path().join("Templates/Project.md"),
-        "---\n---\n# {{title}}\n",
-    )
-    .unwrap();
+    fs::write(root.path().join("Templates/Person.md"), PERSON_TEMPLATE).unwrap();
+    fs::write(root.path().join("Templates/Project.md"), PROJECT_TEMPLATE).unwrap();
     let state = tempfile::tempdir().unwrap();
     fs::create_dir(state.path().join("batch")).unwrap();
     Fixture { root, state }
@@ -61,10 +37,7 @@ fn open(fixture: &Fixture) -> Vault {
 }
 
 fn vars(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs
-        .iter()
-        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
-        .collect()
+    pairs.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
 }
 
 fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
@@ -85,90 +58,48 @@ fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
-fn code(error: VaultError) -> &'static str {
-    error.code()
-}
+fn code(error: VaultError) -> &'static str { error.code() }
 
 #[test]
 fn an_object_is_created_through_the_batch_and_its_base_lists_it() {
     let fixture = fixture();
     let vault = open(&fixture);
-    let created = vault
-        .create_object(
-            "objects-1",
-            "Person",
-            "Ada Lovelace",
-            NOW,
-            &vars(&[("company", "Acme")]),
-        )
-        .unwrap();
+    let created = vault.create_object("objects-1", "Person", "Ada Lovelace", NOW, &vars(&[("company", "Acme")])).unwrap();
     assert_eq!(created.path, "People/Ada Lovelace.md");
-    assert!(!created.revision.is_empty());
     let note = fs::read_to_string(fixture.root.path().join(&created.path)).unwrap();
     assert!(note.contains("type: Person\n"), "{note}");
     assert!(note.contains("company: Acme\n"), "{note}");
     assert!(note.contains("# Ada Lovelace\n"), "{note}");
+    assert!(!note.contains("frostflake"), "definition keys never leak: {note}");
     match &created.base {
         BaseOutcome::Created { path, revision } => {
-            assert_eq!(path, "Person.base");
+            assert_eq!(path, "People/Person.base");
             assert!(!revision.is_empty());
         }
         other => panic!("expected a created base, got {other:?}"),
     }
-    let base = fs::read_to_string(fixture.root.path().join("Person.base")).unwrap();
-    assert!(base.contains("type == \"Person\""), "{base}");
-
-    // The base is a real base: it parses and lists the object.
-    let result = vault
-        .query_base(Some("Person.base"), 0, NOW_MS, 60)
-        .unwrap();
+    let result = vault.query_base(Some("People/Person.base"), 0, NOW_MS, 60).unwrap();
     assert_eq!(result.total, 1);
     assert_eq!(result.groups[0].rows[0].path, "People/Ada Lovelace.md");
-
-    // A resend with the same batch ID writes nothing and reports the same
-    // note; the base is unchanged.
     let before = snapshot(fixture.root.path());
-    let again = vault
-        .create_object(
-            "objects-1",
-            "Person",
-            "Ada Lovelace",
-            NOW,
-            &vars(&[("company", "Acme")]),
-        )
-        .unwrap();
+    let again = vault.create_object("objects-1", "Person", "Ada Lovelace", NOW, &vars(&[("company", "Acme")])).unwrap();
     assert_eq!(again.path, created.path);
     assert_eq!(again.revision, created.revision);
-    assert_eq!(
-        again.base,
-        BaseOutcome::Unchanged {
-            path: "Person.base".into()
-        }
-    );
-    assert_eq!(
-        snapshot(fixture.root.path()),
-        before,
-        "a resend writes no bytes"
-    );
+    assert_eq!(again.base, BaseOutcome::Unchanged { path: "People/Person.base".into() });
+    assert_eq!(snapshot(fixture.root.path()), before, "a resend writes no bytes");
 }
 
 #[test]
 fn a_taken_name_is_a_collision_and_writes_nothing() {
     let fixture = fixture();
     fs::create_dir(fixture.root.path().join("People")).unwrap();
-    fs::write(
-        fixture.root.path().join("People/Ada.md"),
-        "Mine, not the app's.\n",
-    )
-    .unwrap();
+    fs::write(fixture.root.path().join("People/Ada.md"), "Mine, not the app's.\n").unwrap();
     let vault = open(&fixture);
     let before = snapshot(fixture.root.path());
-    let error = vault
-        .create_object("objects-2", "Person", "Ada", NOW, &BTreeMap::new())
-        .unwrap_err();
+    let error = vault.create_object("objects-2", "Person", "Ada", NOW, &BTreeMap::new()).unwrap_err();
     assert_eq!(code(error), "exists");
     assert_eq!(snapshot(fixture.root.path()), before, "nothing was written");
-    assert!(!fixture.root.path().join("Person.base").exists());
+    assert!(!fixture.root.path().join("People/Person.base").exists());
 }
 
 #[test]
@@ -177,9 +108,7 @@ fn a_name_that_differs_only_by_case_elsewhere_is_a_collision() {
     fs::create_dir(fixture.root.path().join("Research")).unwrap();
     fs::write(fixture.root.path().join("Research/ada.md"), "Earlier.\n").unwrap();
     let vault = open(&fixture);
-    let error = vault
-        .create_object("objects-3", "Person", "Ada", NOW, &BTreeMap::new())
-        .unwrap_err();
+    let error = vault.create_object("objects-3", "Person", "Ada", NOW, &BTreeMap::new()).unwrap_err();
     assert_eq!(code(error), "equivalent_exists");
     assert!(!fixture.root.path().join("People").exists());
 }
@@ -188,16 +117,9 @@ fn a_name_that_differs_only_by_case_elsewhere_is_a_collision() {
 fn a_read_only_client_cannot_create_an_object() {
     let fixture = fixture();
     let mut vault = open(&fixture);
-    vault
-        .set_scopes(
-            Some(FolderScope::new(&[""]).unwrap()),
-            Some(FolderScope::new(&["Archive"]).unwrap()),
-        )
-        .unwrap();
+    vault.set_scopes(Some(FolderScope::new(&[""]).unwrap()), Some(FolderScope::new(&["Archive"]).unwrap())).unwrap();
     let before = snapshot(fixture.root.path());
-    let error = vault
-        .create_object("objects-4", "Person", "Ada", NOW, &BTreeMap::new())
-        .unwrap_err();
+    let error = vault.create_object("objects-4", "Person", "Ada", NOW, &BTreeMap::new()).unwrap_err();
     assert_eq!(code(error), "out_of_scope");
     assert_eq!(snapshot(fixture.root.path()), before, "nothing was written");
 }
@@ -205,413 +127,289 @@ fn a_read_only_client_cannot_create_an_object() {
 #[test]
 fn a_missing_template_is_refused_before_anything_is_written() {
     let fixture = fixture();
-    fs::write(
-        fixture.root.path().join(".frostflake/types.json"),
-        r#"{"version": 1, "types": [{"name": "Person", "folder": "People", "template": "Templates/Missing.md"}]}"#,
-    )
-    .unwrap();
+    fs::remove_file(fixture.root.path().join("Templates/Person.md")).unwrap();
     let vault = open(&fixture);
     let before = snapshot(fixture.root.path());
-    let error = vault
-        .create_object("objects-5", "Person", "Ada", NOW, &BTreeMap::new())
-        .unwrap_err();
-    assert_eq!(code(error), "missing_template");
+    let error = vault.create_object("objects-5", "Person", "Ada", NOW, &BTreeMap::new()).unwrap_err();
+    assert_eq!(code(error), "unknown_type");
     assert_eq!(snapshot(fixture.root.path()), before, "nothing was written");
 }
 
 #[test]
 fn a_hand_edited_base_is_reported_not_overwritten() {
     let fixture = fixture();
+    fs::create_dir(fixture.root.path().join("People")).unwrap();
     let custom = "filters: 'type == \"Person\"'\nviews:\n  - type: list\n    name: My own view\n";
-    fs::write(fixture.root.path().join("Person.base"), custom).unwrap();
+    fs::write(fixture.root.path().join("People/Person.base"), custom).unwrap();
     let vault = open(&fixture);
-    let created = vault
-        .create_object("objects-6", "Person", "Ada", NOW, &BTreeMap::new())
-        .unwrap();
-    assert_eq!(
-        created.base,
-        BaseOutcome::Modified {
-            path: "Person.base".into()
-        }
-    );
-    assert_eq!(
-        fs::read_to_string(fixture.root.path().join("Person.base")).unwrap(),
-        custom,
-        "a hand-edited base is the user's file"
-    );
+    let created = vault.create_object("objects-6", "Person", "Ada", NOW, &BTreeMap::new()).unwrap();
+    assert_eq!(created.base, BaseOutcome::Modified { path: "People/Person.base".into() });
+    assert_eq!(fs::read_to_string(fixture.root.path().join("People/Person.base")).unwrap(), custom);
     assert!(fixture.root.path().join("People/Ada.md").exists());
 }
 
 #[test]
 fn a_vault_without_type_definitions_has_no_objects() {
     let fixture = fixture();
-    fs::remove_file(fixture.root.path().join(".frostflake/types.json")).unwrap();
+    fs::remove_file(fixture.root.path().join("Templates/Person.md")).unwrap();
+    fs::remove_file(fixture.root.path().join("Templates/Project.md")).unwrap();
     let vault = open(&fixture);
-    let error = vault
-        .create_object("objects-7", "Person", "Ada", NOW, &BTreeMap::new())
-        .unwrap_err();
+    let error = vault.create_object("objects-7", "Person", "Ada", NOW, &BTreeMap::new()).unwrap_err();
     assert_eq!(code(error), "unknown_type");
 }
 
 #[test]
 fn broken_type_definitions_are_a_typed_error() {
     let fixture = fixture();
-    fs::write(fixture.root.path().join(".frostflake/types.json"), "{oops").unwrap();
+    fs::write(fixture.root.path().join("Templates/Person.md"), "---\ntype: Person\nfrostflake:\n  name: Person\n  properties:\n    - key: \"bad key\"\n      kind: text\n---\n# {{title}}\n").unwrap();
     let vault = open(&fixture);
-    let error = vault
-        .create_object("objects-8", "Person", "Ada", NOW, &BTreeMap::new())
-        .unwrap_err();
-    assert_eq!(code(error), "invalid_json");
+    let error = vault.create_object("objects-8", "Person", "Ada", NOW, &BTreeMap::new()).unwrap_err();
+    assert_eq!(code(error), "invalid_type");
 }
 
-/// Two minutes apart is long enough for a caller that defaulted `now` to
-/// produce a different request; the first attempt's time must win.
 #[test]
 fn a_late_resend_of_an_object_replays_the_first_result() {
     let fixture = fixture();
     let vault = open(&fixture);
-    let created = vault
-        .create_object(
-            "objects-replay",
-            "Person",
-            "Ada Lovelace",
-            NOW,
-            &vars(&[("company", "Acme")]),
-        )
-        .unwrap();
+    let created = vault.create_object("objects-replay", "Person", "Ada Lovelace", NOW, &vars(&[("company", "Acme")])).unwrap();
     let before = snapshot(fixture.root.path());
     let note_before = fs::read(fixture.root.path().join(&created.path)).unwrap();
-
-    let again = vault
-        .create_object(
-            "objects-replay",
-            "Person",
-            "Ada Lovelace",
-            "2026-03-07T09:07:00+01:00",
-            &vars(&[("company", "Acme")]),
-        )
-        .unwrap();
-
+    let again = vault.create_object("objects-replay", "Person", "Ada Lovelace", "2026-03-07T09:07:00+01:00", &vars(&[("company", "Acme")])).unwrap();
     assert_eq!(again.path, created.path);
     assert_eq!(again.revision, created.revision);
-    assert_eq!(
-        again.base,
-        BaseOutcome::Unchanged {
-            path: "Person.base".into()
-        }
-    );
-    assert_eq!(
-        fs::read(fixture.root.path().join(&created.path)).unwrap(),
-        note_before,
-        "the note's bytes do not change"
-    );
-    assert_eq!(
-        snapshot(fixture.root.path()),
-        before,
-        "a late resend writes no bytes"
-    );
+    assert_eq!(again.base, BaseOutcome::Unchanged { path: "People/Person.base".into() });
+    assert_eq!(fs::read(fixture.root.path().join(&created.path)).unwrap(), note_before);
+    assert_eq!(snapshot(fixture.root.path()), before, "a late resend writes no bytes");
 }
 
 #[test]
 fn a_resend_of_an_object_with_a_different_title_is_refused() {
     let fixture = fixture();
     let vault = open(&fixture);
-    vault
-        .create_object(
-            "objects-different",
-            "Person",
-            "Ada Lovelace",
-            NOW,
-            &vars(&[("company", "Acme")]),
-        )
-        .unwrap();
+    vault.create_object("objects-different", "Person", "Ada Lovelace", NOW, &vars(&[("company", "Acme")])).unwrap();
     let before = snapshot(fixture.root.path());
-
-    let error = vault
-        .create_object(
-            "objects-different",
-            "Person",
-            "Grace Hopper",
-            NOW,
-            &vars(&[("company", "Acme")]),
-        )
-        .unwrap_err();
-
+    let error = vault.create_object("objects-different", "Person", "Grace Hopper", NOW, &vars(&[("company", "Acme")])).unwrap_err();
     assert_eq!(code(error), "idempotency_key_reuse");
     assert_eq!(snapshot(fixture.root.path()), before, "nothing was written");
-}
-
-const TYPES_PATH: &str = ".frostflake/types.json";
-
-const SMALL: &str = "{\n  \"version\": 1,\n  \"types\": [\n    { \"name\": \"Book\", \"folder\": \"Books\", \"template\": \"Templates/Book.md\" }\n  ]\n}\n";
-
-fn types_bytes(fixture: &Fixture) -> Vec<u8> {
-    fs::read(fixture.root.path().join(TYPES_PATH)).unwrap()
-}
-
-#[test]
-fn the_types_file_is_read_raw_with_its_revision() {
-    let fixture = fixture();
-    let vault = open(&fixture);
-    let (source, revision) = vault.object_types_file().unwrap();
-    assert_eq!(source.as_deref(), Some(TYPES));
-    let revision = revision.unwrap();
-    assert_eq!(revision.len(), 64);
-    // A hand-broken file is still shown, not refused.
-    fs::write(fixture.root.path().join(TYPES_PATH), "{ nope").unwrap();
-    assert_eq!(
-        vault.object_types_file().unwrap().0.as_deref(),
-        Some("{ nope")
-    );
-    // No file: both none.
-    fs::remove_dir_all(fixture.root.path().join(".frostflake")).unwrap();
-    assert_eq!(vault.object_types_file().unwrap(), (None, None));
-}
-
-/// Child of [`a_failed_vault_folder_sync_refuses_to_create_the_types_file`].
-/// It runs only when the parent names its vault, so it is a no-op alone.
-#[test]
-#[ignore]
-fn child_saves_types() -> Result<(), Box<dyn std::error::Error>> {
-    let Some(root) = std::env::var_os("PKM_OC_TYPES_CHILD_ROOT") else {
-        return Ok(());
-    };
-    let vault = Vault::open(root)?;
-    let _ = vault.save_object_types(SMALL, None, true);
-    Ok(())
-}
-
-/// Saving `types.json` into a vault with no `.frostflake` folder creates
-/// the folder in the vault root; that creation must be synced before the
-/// file goes in, or a crash can drop the folder (and the file with it)
-/// after the save reported success. With the sync failed at the
-/// `types_folder` point, the save is refused and no file appears.
-#[cfg(debug_assertions)]
-#[test]
-fn a_failed_vault_folder_sync_refuses_to_create_the_types_file()
--> Result<(), Box<dyn std::error::Error>> {
-    let root = tempfile::tempdir()?;
-    let vault_path = root.path();
-    let output = std::process::Command::new(std::env::current_exe()?)
-        .args([
-            "--ignored",
-            "--exact",
-            "child_saves_types",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env("PKM_OC_TYPES_CHILD_ROOT", vault_path)
-        .env("PKM_TEST_FAIL_SYNC", "types_folder")
-        .output()?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("failing sync point types_folder"),
-        "the child must fail the folder sync, not fail elsewhere: {stderr}"
-    );
-    assert!(
-        !vault_path.join(".frostflake/types.json").exists(),
-        "no types file may appear when the folder sync failed"
-    );
-    Ok(())
-}
-
-#[test]
-fn saving_creates_the_types_file_and_its_folder_when_missing() {
-    let fixture = fixture();
-    fs::remove_dir_all(fixture.root.path().join(".frostflake")).unwrap();
-    let vault = open(&fixture);
-    let revision = vault.save_object_types(SMALL, None, true).unwrap();
-    assert_eq!(types_bytes(&fixture), SMALL.as_bytes());
-    let (source, read) = vault.object_types_file().unwrap();
-    assert_eq!(source.as_deref(), Some(SMALL));
-    assert_eq!(read.as_deref(), Some(revision.as_str()));
-    assert_eq!(vault.object_types().unwrap().types[0].name, "Book");
-    // Creating again, with no revision, is a conflict.
-    let error = vault.save_object_types(TYPES, None, true).unwrap_err();
-    assert_eq!(code(error), "conflict");
-    assert_eq!(types_bytes(&fixture), SMALL.as_bytes());
-}
-
-#[test]
-fn saving_replaces_the_file_at_the_right_revision_with_exact_bytes() {
-    let fixture = fixture();
-    let vault = open(&fixture);
-    let (_, revision) = vault.object_types_file().unwrap();
-    let other_note = fixture.root.path().join("Templates/Person.md");
-    let note_before = fs::read(&other_note).unwrap();
-    let new = vault
-        .save_object_types(SMALL, revision.as_deref(), true)
-        .unwrap();
-    assert_eq!(types_bytes(&fixture), SMALL.as_bytes());
-    assert_ne!(Some(new.clone()), revision);
-    assert_eq!(vault.object_types_file().unwrap().1, Some(new));
-    assert_eq!(fs::read(&other_note).unwrap(), note_before);
-    // No staging leftovers.
-    let names: Vec<_> = fs::read_dir(fixture.root.path().join(".frostflake"))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
-    assert_eq!(names, ["types.json"]);
-}
-
-#[test]
-fn a_stale_revision_is_a_conflict_and_leaves_the_file_alone() {
-    let fixture = fixture();
-    let vault = open(&fixture);
-    let (_, revision) = vault.object_types_file().unwrap();
-    fs::write(fixture.root.path().join(TYPES_PATH), SMALL).unwrap();
-    let error = vault
-        .save_object_types(TYPES, revision.as_deref(), true)
-        .unwrap_err();
-    match error {
-        VaultError::Edit(pkm_core::EditError::StaleRevision { actual }) => {
-            assert_eq!(
-                Some(actual.to_string()),
-                vault.object_types_file().unwrap().1
-            );
-        }
-        other => panic!("expected a conflict, got {other:?}"),
-    }
-    assert_eq!(types_bytes(&fixture), SMALL.as_bytes());
-    // An unparsable revision is stale too.
-    let error = vault
-        .save_object_types(TYPES, Some("abc"), true)
-        .unwrap_err();
-    assert_eq!(code(error), "conflict");
-    assert_eq!(types_bytes(&fixture), SMALL.as_bytes());
-}
-
-#[test]
-fn invalid_type_files_are_refused_with_stable_codes_and_write_nothing() {
-    let fixture = fixture();
-    let vault = open(&fixture);
-    let (_, revision) = vault.object_types_file().unwrap();
-    let before = snapshot(fixture.root.path());
-    for (source, expected) in [
-        ("{ not json", "invalid_json"),
-        ("{\"version\": 2, \"types\": []}", "unsupported_version"),
-        (
-            "{\"version\": 1, \"types\": [{\"name\": \"a/b\", \"folder\": \"X\", \"template\": \"T.md\"}]}",
-            "invalid_type",
-        ),
-    ] {
-        let error = vault
-            .save_object_types(source, revision.as_deref(), true)
-            .unwrap_err();
-        assert_eq!(code(error), expected, "{source}");
-        assert_eq!(snapshot(fixture.root.path()), before, "{source}");
-    }
-}
-
-#[test]
-fn a_read_only_or_out_of_scope_client_cannot_save_the_types_file() {
-    let fixture = fixture();
-    let mut vault = open(&fixture);
-    let (_, revision) = vault.object_types_file().unwrap();
-    let before = snapshot(fixture.root.path());
-    let error = vault
-        .save_object_types(SMALL, revision.as_deref(), false)
-        .unwrap_err();
-    assert_eq!(code(error), "read_only");
-    vault
-        .set_scopes(
-            Some(FolderScope::new(&[""]).unwrap()),
-            Some(FolderScope::new(&["Archive"]).unwrap()),
-        )
-        .unwrap();
-    let error = vault
-        .save_object_types(SMALL, revision.as_deref(), true)
-        .unwrap_err();
-    assert_eq!(code(error), "out_of_scope");
-    assert_eq!(snapshot(fixture.root.path()), before);
-}
-
-#[test]
-fn the_normalized_form_the_ui_gets_round_trips_through_save() {
-    let fixture = fixture();
-    let vault = open(&fixture);
-    let set = vault.object_types().unwrap();
-    let normalized = serde_json::to_string_pretty(&set).unwrap();
-    let (_, revision) = vault.object_types_file().unwrap();
-    vault
-        .save_object_types(&normalized, revision.as_deref(), true)
-        .unwrap();
-    assert_eq!(vault.object_types().unwrap(), set);
-}
-
-/// The editor's planner is called before the host writes a patch. With a
-/// wrong declared kind there is no patch, so every file in the vault stays
-/// byte for byte as it was.
-#[test]
-fn a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file() {
-    let fixture = fixture();
-    let _vault = open(&fixture);
-    let types = r#"{
-  "version": 1,
-  "types": [
-    {
-      "name": "Person",
-      "folder": "People",
-      "template": "Templates/Person.md",
-      "properties": [{ "key": "age", "kind": "number" }]
-    }
-  ]
-}"#;
-    fs::write(fixture.root.path().join(".frostflake/types.json"), types).unwrap();
-    let note = "\u{feff}---\r\ntype: Person\r\nage: 41\r\n---\r\nBody\r\n";
-    let path = fixture.root.path().join("Ada.md");
-    fs::write(&path, note.as_bytes()).unwrap();
-    let before = snapshot(fixture.root.path());
-
-    let request = serde_json::json!({"set": {"age": "soon"}, "types": types}).to_string();
-    let error = pkm_retrieval::metadata::frontmatter_edit_json(note, &request).unwrap_err();
-    assert_eq!(error, "property_kind_mismatch");
-    assert_eq!(snapshot(fixture.root.path()), before);
-    assert_eq!(fs::read(&path).unwrap(), note.as_bytes());
-}
-
-#[cfg(unix)]
-#[test]
-fn a_symlinked_settings_folder_is_not_followed() {
-    let fixture = fixture();
-    let outside = tempfile::tempdir().unwrap();
-    fs::remove_dir_all(fixture.root.path().join(".frostflake")).unwrap();
-    std::os::unix::fs::symlink(outside.path(), fixture.root.path().join(".frostflake")).unwrap();
-    let vault = open(&fixture);
-    assert!(vault.save_object_types(SMALL, None, true).is_err());
-    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
 }
 
 #[test]
 fn ensure_object_base_creates_only_a_missing_base_and_never_overwrites() {
     let fixture = fixture();
     let vault = open(&fixture);
-    // No base yet (no object was ever created): the browse action creates it.
     let created = vault.ensure_object_base("Person").unwrap();
     match &created {
-        BaseOutcome::Created { path, .. } => assert_eq!(path, "Person.base"),
+        BaseOutcome::Created { path, .. } => assert_eq!(path, "People/Person.base"),
         other => panic!("expected a created base, got {other:?}"),
     }
-    let base_path = fixture.root.path().join("Person.base");
+    let base_path = fixture.root.path().join("People/Person.base");
     let generated = fs::read_to_string(&base_path).unwrap();
     assert!(generated.contains("type == \"Person\""), "{generated}");
-    // A second call is unchanged and writes nothing.
     let before = snapshot(fixture.root.path());
     match vault.ensure_object_base("Person").unwrap() {
-        BaseOutcome::Unchanged { path } => assert_eq!(path, "Person.base"),
+        BaseOutcome::Unchanged { path } => assert_eq!(path, "People/Person.base"),
         other => panic!("expected an unchanged base, got {other:?}"),
     }
     assert_eq!(snapshot(fixture.root.path()), before);
-    // A hand-edited base is reported, never overwritten.
     fs::write(&base_path, format!("{generated}# mine\n")).unwrap();
     let edited_before = snapshot(fixture.root.path());
     match vault.ensure_object_base("Person").unwrap() {
-        BaseOutcome::Modified { path } => assert_eq!(path, "Person.base"),
+        BaseOutcome::Modified { path } => assert_eq!(path, "People/Person.base"),
         other => panic!("expected a modified base, got {other:?}"),
     }
     assert_eq!(snapshot(fixture.root.path()), edited_before);
-    // An unknown type is refused in words, with nothing written.
     let error = vault.ensure_object_base("Nobody").unwrap_err();
     assert_eq!(code(error), "unknown_type");
     assert_eq!(snapshot(fixture.root.path()), edited_before);
+}
+
+fn book_kind() -> pkm_objects::ObjectType {
+    use pkm_objects::{ObjectType, Property, PropertyKind};
+    ObjectType {
+        name: "Book".into(),
+        icon: "book".into(),
+        plural: "Books".into(),
+        folder: String::new(),
+        file_name: "{{title}}".into(),
+        template: String::new(),
+        base: String::new(),
+        properties: vec![
+            Property { key: "author".into(), kind: PropertyKind::Text, target: None, default: None },
+            Property { key: "status".into(), kind: PropertyKind::Text, target: None, default: Some(serde_json::json!("to-read")) },
+            Property { key: "rating".into(), kind: PropertyKind::Number, target: None, default: None },
+        ],
+        view: Default::default(),
+        template_body: Some("# {{title}}\n\n## Summary\n".into()),
+    }
+}
+
+#[test]
+fn creating_a_type_writes_the_folder_template_and_base() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    let before = snapshot(fixture.root.path());
+    let preview = vault.create_type(book_kind(), true).unwrap();
+    assert_eq!(preview.template_path, "Templates/Book.md");
+    assert_eq!(preview.base, "Books/Book.base");
+    assert_eq!(snapshot(fixture.root.path()), before);
+    let receipt = vault.create_type(book_kind(), false).unwrap();
+    assert_eq!(receipt.template, "created");
+    let template = fs::read_to_string(fixture.root.path().join("Templates/Book.md")).unwrap();
+    assert!(template.contains("frostflake:\n  name: Book\n  plural: Books\n"), "{template}");
+    assert!(template.contains("status: to-read\n"), "{template}");
+    assert!(template.contains("preset: to-read"), "{template}");
+    assert!(template.contains("## Summary\n"), "{template}");
+    let base = fs::read_to_string(fixture.root.path().join("Books/Book.base")).unwrap();
+    assert!(base.contains("type == \"Book\""), "{base}");
+    assert!(base.contains("- author\n"), "{base}");
+    assert!(base.contains("- status\n"), "{base}");
+    let created = vault.create_object("book-1", "Book", "Dune", NOW, &vars(&[("author", "Frank Herbert")])).unwrap();
+    assert_eq!(created.path, "Books/Dune.md");
+    let note = fs::read_to_string(fixture.root.path().join("Books/Dune.md")).unwrap();
+    assert!(note.contains("type: Book\n"), "{note}");
+    assert!(note.contains("author: Frank Herbert\n"), "{note}");
+    assert!(note.contains("status: to-read\n"), "{note}");
+    assert!(note.contains("## Summary\n"), "{note}");
+    assert!(!note.contains("frostflake"), "{note}");
+    assert_eq!(created.base, BaseOutcome::Unchanged { path: "Books/Book.base".into() });
+    let result = vault.query_base(Some("Books/Book.base"), 0, NOW_MS, 60).unwrap();
+    assert_eq!(result.total, 1);
+}
+
+#[test]
+fn updating_a_type_keeps_a_hand_edited_template_in_step() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    vault.create_type(book_kind(), false).unwrap();
+    let path = fixture.root.path().join("Templates/Book.md");
+    let hand = fs::read_to_string(&path).unwrap().replace("## Summary\n", "## Summary\n\nMy own words.\n").replace("rating:\n", "rating: 5\n");
+    fs::write(&path, &hand).unwrap();
+    let (_, revision) = vault.type_template_file("Templates/Book.md").unwrap();
+    let mut next = book_kind();
+    next.properties.push(pkm_objects::Property { key: "pages".into(), kind: pkm_objects::PropertyKind::Number, target: None, default: None });
+    next.properties[0].key = "writer".into();
+    let receipt = vault.update_type("Book", next, &revision, false).unwrap();
+    assert_eq!(receipt.template, "updated");
+    let synced = fs::read_to_string(&path).unwrap();
+    assert!(synced.contains("rating: 5\n"), "{synced}");
+    assert!(synced.contains("## Summary\n\nMy own words.\n"), "{synced}");
+    assert!(synced.contains("pages:\n"), "{synced}");
+    assert!(!synced.contains("\nauthor:"), "{synced}");
+    let base = fs::read_to_string(fixture.root.path().join("Books/Book.base")).unwrap();
+    assert!(base.contains("- pages\n"), "{base}");
+}
+
+#[test]
+fn renaming_a_type_updates_notes_folder_and_base_filter() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    vault.create_type(book_kind(), false).unwrap();
+    vault.create_object("book-2", "Book", "Dune", NOW, &vars(&[("author", "Frank Herbert")])).unwrap();
+    let untouched = fixture.root.path().join("Templates/Person.md");
+    let untouched_before = fs::read(&untouched).unwrap();
+    let (_, revision) = vault.type_template_file("Templates/Book.md").unwrap();
+    let preview = vault.preview_rename_type("Book", "Volume").unwrap();
+    assert_eq!(preview.note_count, 1);
+    assert_eq!(preview.base_path, "Volumes/Volume.base");
+    let receipt = vault.rename_type("Book", "Volume", &revision, "rename-book", false).unwrap();
+    assert_eq!(receipt.notes_updated, 1);
+    assert!(receipt.notes_skipped.is_empty(), "{:?}", receipt.notes_skipped);
+    let note = fs::read_to_string(fixture.root.path().join("Volumes/Dune.md")).unwrap();
+    assert!(note.contains("type: Volume\n"), "{note}");
+    assert!(note.contains("author: Frank Herbert\n"), "{note}");
+    assert!(!fixture.root.path().join("Books/Dune.md").exists());
+    assert!(fixture.root.path().join("Templates/Volume.md").exists());
+    assert!(fixture.root.path().join("Templates/Book.md").exists());
+    let base = fs::read_to_string(fixture.root.path().join("Volumes/Volume.base")).unwrap();
+    assert!(base.contains("type == \"Volume\""), "{base}");
+    assert_eq!(fs::read(&untouched).unwrap(), untouched_before, "untouched files stay");
+}
+
+#[test]
+fn removing_a_type_reports_its_notes_and_keeps_them() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    vault.create_type(book_kind(), false).unwrap();
+    vault.create_object("book-3", "Book", "Dune", NOW, &BTreeMap::new()).unwrap();
+    let (_, revision) = vault.type_template_file("Templates/Book.md").unwrap();
+    let receipt = vault.remove_type("Book", &revision, false).unwrap();
+    assert_eq!(receipt.notes_updated, 1);
+    assert_eq!(receipt.template, "removed");
+    assert!(!fixture.root.path().join("Templates/Book.md").exists());
+    assert!(fixture.root.path().join("Books/Dune.md").exists());
+    assert!(fixture.root.path().join("Books/Book.base").exists());
+    let error = vault.ensure_object_base("Book").unwrap_err();
+    assert_eq!(code(error), "unknown_type");
+}
+
+#[test]
+fn adopting_a_detected_candidate_creates_its_type() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    fs::create_dir(state.path().join("batch")).unwrap();
+    fs::create_dir_all(root.path().join("Reading")).unwrap();
+    for title in ["One", "Two", "Three"] {
+        fs::write(root.path().join(format!("Reading/{title}.md")), format!("---\ntype: Source\nauthor: A. Writer\npages: 12\n---\n# {title}\n")).unwrap();
+    }
+    let vault = Vault::open_with_batch_state(root.path(), state.path().join("batch")).unwrap();
+    let preview = vault.adopt_candidate("Source", "Reading", true).unwrap();
+    assert_eq!(preview.template_path, "Templates/Source.md");
+    assert!(!root.path().join("Templates/Source.md").exists());
+    let receipt = vault.adopt_candidate("Source", "Reading", false).unwrap();
+    assert_eq!(receipt.template, "created");
+    let template = fs::read_to_string(root.path().join("Templates/Source.md")).unwrap();
+    assert!(template.contains("key: author"), "{template}");
+    assert!(template.contains("kind: number"), "{template}");
+    let created = vault.create_object("source-1", "Source", "Four", NOW, &BTreeMap::new()).unwrap();
+    assert_eq!(created.path, "Reading/Four.md");
+}
+
+#[test]
+fn property_types_round_trip_and_preserve_other_keys() {
+    let fixture = fixture();
+    fs::create_dir(fixture.root.path().join(".obsidian")).unwrap();
+    fs::write(fixture.root.path().join(".obsidian/types.json"), "{\n  \"due\": \"date\",\n  \"custom-thing\": \"number\"\n}\n").unwrap();
+    let vault = open(&fixture);
+    let types = vault.property_types().unwrap();
+    assert_eq!(types.get("due").and_then(serde_json::Value::as_str), Some("date"));
+    let revision = pkm_core::Note::from_source(fs::read_to_string(fixture.root.path().join(".obsidian/types.json")).unwrap()).revision().to_string();
+    let new_revision = vault.set_property_type("rating", Some("number"), Some(&revision)).unwrap();
+    let text = fs::read_to_string(fixture.root.path().join(".obsidian/types.json")).unwrap();
+    assert!(text.contains("\"custom-thing\""), "{text}");
+    assert!(text.contains("\"rating\": \"number\""), "{text}");
+    assert_eq!(new_revision, pkm_core::Note::from_source(text).revision().to_string());
+    let before = fs::read(fixture.root.path().join(".obsidian/types.json")).unwrap();
+    let error = vault.set_property_type("rating", Some("text"), Some(&revision)).unwrap_err();
+    assert_eq!(code(error), "conflict");
+    assert_eq!(fs::read(fixture.root.path().join(".obsidian/types.json")).unwrap(), before);
+    let current = pkm_core::Note::from_source(fs::read_to_string(fixture.root.path().join(".obsidian/types.json")).unwrap()).revision().to_string();
+    vault.set_property_type("rating", None, Some(&current)).unwrap();
+    let text = fs::read_to_string(fixture.root.path().join(".obsidian/types.json")).unwrap();
+    assert!(!text.contains("rating"), "{text}");
+    assert!(text.contains("custom-thing"), "{text}");
+}
+
+#[test]
+fn a_mismatched_property_value_is_left_untouched_and_named() {
+    let fixture = fixture();
+    fs::create_dir(fixture.root.path().join("Notes")).unwrap();
+    let bad = "---\ntitle: Bad\nrating: soon\n---\n# Bad\n";
+    let good = "---\ntitle: Good\nrating: 5\n---\n# Good\n";
+    fs::write(fixture.root.path().join("Notes/Bad.md"), bad).unwrap();
+    fs::write(fixture.root.path().join("Notes/Good.md"), good).unwrap();
+    let vault = open(&fixture);
+    let mismatches = vault.property_type_mismatches("rating", "number");
+    assert_eq!(mismatches, ["Notes/Bad.md"]);
+    assert_eq!(fs::read_to_string(fixture.root.path().join("Notes/Bad.md")).unwrap(), bad);
+    assert_eq!(fs::read_to_string(fixture.root.path().join("Notes/Good.md")).unwrap(), good);
+}
+
+#[test]
+fn object_property_types_conflicting_with_the_registry_are_named() {
+    let fixture = fixture();
+    fs::create_dir(fixture.root.path().join(".obsidian")).unwrap();
+    fs::write(fixture.root.path().join(".obsidian/types.json"), "{\"company\": \"number\"}\n").unwrap();
+    let vault = open(&fixture);
+    let conflicts = vault.property_type_conflicts();
+    assert!(conflicts.iter().any(|line| line.contains("company")), "{conflicts:?}");
 }
