@@ -139,7 +139,7 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
   path: string | null;
   result: BaseResult;
   view: number;
-  onSaved: () => void;
+  onSaved: (savedPath?: string) => void;
   onCancel: () => void;
 }) {
   const current = result.views[view];
@@ -218,10 +218,20 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (!path || !host.planBaseViewEdit) return;
+    if (!host.planBaseViewEdit) return;
     setSaving(true);
     setProblem("");
     try {
+      // The automatic base has no file yet: saving first materialises this
+      // view as a `.base` file, then the same edit applies to it. The
+      // caller switches the tab to the new file afterwards.
+      let filePath = path;
+      if (!filePath) {
+        if (!host.createBaseFile) throw { message: "This app cannot save the automatic base as a file yet." };
+        const suggested = `${(name || kind || "Base").replace(/[^\w-]+/g, " ").trim() || "Base"}.base`;
+        const made = await host.createBaseFile({ path: suggested, view });
+        filePath = made.path;
+      }
       // Only fields the user changed are sent: unrelated keys stay untouched.
       const edit: BaseViewEdit = { view };
       if (kind !== (current?.type ?? "table")) edit.kind = kind;
@@ -241,8 +251,8 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
       if (limit.trim() !== initialLimit.trim()) {
         edit.limit = limit.trim() ? Number(limit) : null;
       }
-      if (Object.keys(edit).length === 1) { onSaved(); return; }
-      const note = await host.readNote(path);
+      if (Object.keys(edit).length === 1) { onSaved(filePath ?? undefined); return; }
+      const note = await host.readNote(filePath);
       const patches = await host.planBaseViewEdit(note.source, edit);
       await host.editNote({
         path: note.path,
@@ -251,7 +261,7 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
           startByte: patch.startByte, endByte: patch.endByte, replacement: patch.replacement,
         })),
       });
-      onSaved();
+      onSaved(filePath ?? undefined);
     } catch (error) {
       setProblem(errorMessage(error));
       setSaving(false);
@@ -266,7 +276,7 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
         <h3>{t("bases.definition", "View definition")}</h3>
         <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={onCancel}><Icon name="x" /></button>
       </div>
-      {!path && <p className="instruction">{t("bases.definitionNeedsFile", "This is the automatic base. Save it as a .base file before editing its definition.")}</p>}
+      {!path && <p className="instruction">{t("bases.definitionNeedsFile", "This is the automatic base. Saving creates a .base file for this view.")}</p>}
       <div className="base-definition-grid">
         <label>{t("bases.viewType", "View type")}
           <select value={kind} onChange={(event) => setKind(event.currentTarget.value)}>
@@ -302,7 +312,7 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
           </div>
         ))}
         {rows.some((row) => row.raw) && <p className="instruction">{t("bases.filterAdvanced", "Some saved filters are advanced expressions. They are kept as written until you edit that row.")}</p>}
-        <button type="button" className="secondary" disabled={!path}
+        <button type="button" className="secondary" disabled={saving}
           onClick={() => { filtersTouched.current = true; setRows((currentRows) => [...currentRows, { property: "", operator: "eq", value: "" }]); }}>
           <Icon name="plus" />{t("bases.addFilter", "Add a filter")}
         </button>
@@ -383,7 +393,7 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
 
       {problem && <p className="obj-problem" role="alert">{problem}</p>}
       <div className="actions">
-        <button type="submit" disabled={saving || !path || !host.planBaseViewEdit}>
+        <button type="submit" disabled={saving || !host.planBaseViewEdit || (!path && !host.createBaseFile)}>
           {t("common.save", "Save")}
         </button>
         <button type="button" className="secondary" onClick={onCancel}>{t("common.cancel", "Cancel")}</button>

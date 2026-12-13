@@ -832,6 +832,13 @@ export interface NoteHost {
   exportXlsx?(name: string, rows: { text: string; formula: string | null }[][]): Promise<Uint8Array>;
   /** Minimal byte patches for one view-definition edit of a saved `.base`. */
   planBaseViewEdit?(source: string, edit: BaseViewEdit): Promise<Patch[]>;
+  /**
+   * Materialises one automatic-base view as a saved `.base` file at `path`
+   * (it must not exist) and returns that path. Optional: hosts without it
+   * leave the automatic base's definition read-only, exactly as before.
+   * Throws `{kind: "failed", code}`: exists, invalid_base_path, read_only.
+   */
+  createBaseFile?(request: { path: string; view: number }): Promise<{ path: string; revision: string }>;
   /** Renders a template note from a type name and `[key, kind]` fields. */
   templateFromFields?(typeName: string, properties: [string, string][]): Promise<string>;
   /**

@@ -372,6 +372,9 @@ export const tauriHost: NoteHost = {
       })),
     };
   },
+  async createBaseFile(request: { path: string; view: number }) {
+    return invoke<{ path: string; revision: string }>("create_base_file", { path: request.path, view: request.view });
+  },
   async planBaseViewEdit(source: string, edit: BaseViewEdit) {
     const result = JSON.parse(await invoke<string>("plan_base_view_edit", { source, edit }));
     if (result?.error) throw { message: result.error };

@@ -439,6 +439,7 @@ type SheetsExports = {
   pkm_xlsx_export(ptr: number, len: number): number;
   pkm_template_from_fields(ptr: number, len: number): number;
   pkm_base_view_edit(ptr: number, len: number): number;
+  pkm_automatic_base_source(ptr: number, len: number): number;
 };
 
 let sheetsModule: Promise<SheetsExports> | null = null;
@@ -449,7 +450,7 @@ let sheetsModule: Promise<SheetsExports> | null = null;
  * except the result stays bytes so an XLSX workbook is not decoded as text.
  */
 export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): Promise<{
-  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_automatic_base_source", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   sheetsModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -475,7 +476,9 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
                 ? swasm.pkm_xlsx_export(args[0], args[1])
                 : name === "pkm_template_from_fields"
                   ? swasm.pkm_template_from_fields(args[0], args[1])
-                  : swasm.pkm_base_view_edit(args[0], args[1]);
+                  : name === "pkm_automatic_base_source"
+                    ? swasm.pkm_automatic_base_source(args[0], args[1])
+                    : swasm.pkm_base_view_edit(args[0], args[1]);
       } finally {
         for (const [ptr, len] of allocations) swasm.pkm_free(ptr, len);
       }

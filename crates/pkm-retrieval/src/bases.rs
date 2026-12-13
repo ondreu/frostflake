@@ -1634,6 +1634,10 @@ impl Base {
             all_view.order.insert(1, "note.type".into());
         }
         base.views.push(all_view);
+
+        // Per-type views are appended below; remember where the automatic
+        // views end so one of them can be saved as its own `.base` file.
+        let automatic_views = base.views.len();
         for (kind, members) in types {
             base.views.push(View {
                 kind: "table".into(),
@@ -1647,7 +1651,65 @@ impl Base {
                 ..View::default()
             });
         }
+        let _ = automatic_views;
         base
+    }
+
+    /// The `.base` source that materialises one automatic view (index
+    /// `view`) as a saved file: the automatic base's own filter, one view
+    /// with the view's name, kind, columns and sort. Saving an automatic
+    /// view's definition starts from exactly this text, so the definition
+    /// editor's byte patches apply unchanged.
+    pub fn automatic_view_source(&self, view: usize) -> Option<String> {
+        let view = self.views.get(view)?;
+        let mut out = String::new();
+        let mut base_filters: Vec<String> = Vec::new();
+        match &self.filters {
+            Some(Filter::Expr(expression)) => base_filters.push(expression.clone()),
+            Some(Filter::And(items)) => {
+                for item in items {
+                    if let Filter::Expr(expression) = item {
+                        base_filters.push(expression.clone());
+                    }
+                }
+            }
+            _ => {}
+        }
+        if let Some(Filter::Expr(expression)) = &view.filters {
+            base_filters.push(expression.clone());
+        }
+        if !base_filters.is_empty() {
+            out.push_str("filters:\n");
+            for expression in &base_filters {
+                out.push_str(&format!("  - '{}'\n", expression.replace('\'', "''")));
+            }
+        }
+        out.push_str("views:\n");
+        out.push_str(&format!("  - type: {}\n", yaml_scalar(&view.kind)));
+        out.push_str(&format!("    name: {}\n", yaml_scalar(&view.name)));
+        out.push_str("    order:\n");
+        for column in &view.order {
+            out.push_str(&format!("      - {}\n", yaml_scalar(column)));
+        }
+        if !view.sort.is_empty() {
+            out.push_str("    sort:\n");
+            for (property, ascending) in &view.sort {
+                out.push_str(&format!(
+                    "      - property: {}\n        direction: {}\n",
+                    yaml_scalar(property),
+                    if *ascending { "ASC" } else { "DESC" }
+                ));
+            }
+        }
+        if let Some((property, ascending)) = &view.group_by {
+            out.push_str("    groupBy:\n");
+            out.push_str(&format!(
+                "      property: {}\n        direction: {}\n",
+                yaml_scalar(property),
+                if *ascending { "ASC" } else { "DESC" }
+            ));
+        }
+        Some(out)
     }
 }
 
@@ -2124,6 +2186,16 @@ fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
 /// Plans the smallest set of byte patches that applies `edit` to a saved
 /// base. Only the edited keys are replaced: unknown keys, comments, other
 /// views and line endings outside those spans stay byte-for-byte.
+/// The `.base` source materialising automatic view `view` over `notes`
+/// (the same notes the automatic query saw), or an error in words when the
+/// view does not exist. Saving an automatic view's definition starts from
+/// exactly this text.
+pub fn automatic_view_source_for(notes: &[NoteInput], view: usize) -> Result<String, String> {
+    Base::automatic(notes)
+        .automatic_view_source(view)
+        .ok_or_else(|| "this automatic base has no such view".to_owned())
+}
+
 pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, String> {
     let lines: Vec<&str> = source.split_inclusive('\n').collect();
     let views_line = lines
