@@ -245,9 +245,13 @@ jobs:
           } > apps/desktop/src-tauri/gen/android/keystore.properties
           chmod 600 apps/desktop/src-tauri/gen/android/keystore.properties
           bash scripts/android_nightly_sign.sh
-      - name: Build the signed aarch64 and x86_64 APKs
+      - name: Build and stage the signed aarch64 and x86_64 APKs
+        env:
+          SHA: ${{ needs.decide.outputs.short }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
+          outputs=apps/desktop/src-tauri/gen/android/app/build/outputs/apk
+          mkdir -p dist-nightly
           for target in aarch64 x86_64; do
             built=0
             for attempt in 1 2; do
@@ -261,31 +265,28 @@ jobs:
               sleep 30
             done
             [ "$built" = 1 ] || { echo "Android $target build failed" >&2; exit 1; }
+            # Tauri 2 writes both targets to the same universal/release path.
+            # Stage each one before the next build overwrites it.
+            apk=$(find "$outputs" -type f -name 'app-*-release.apk' \
+              ! -name '*-unsigned.apk' | sort | head -n 1)
+            [ -n "$apk" ] || { echo "No signed release APK for $target" >&2; exit 1; }
+            abi=arm64-v8a
+            [ "$target" = x86_64 ] && abi=x86_64
+            listing=$(unzip -l "$apk")
+            printf '%s\n' "$listing" | grep -q "lib/$abi/" \
+              || { echo "$apk does not contain lib/$abi/" >&2; exit 1; }
+            echo "Verifying $target $apk"
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
+            cp "$apk" "dist-nightly/frostflake-nightly-${SHA}-${target}.apk"
+            rm -f "$apk"
           done
-      - name: Verify and stage both APKs
-        env:
-          SHA: ${{ needs.decide.outputs.short }}
+          ls -l dist-nightly
+      - name: Verify the staged Android assets
         run: |
           set -euo pipefail
-          echo 'APK candidates:'
-          find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print
-          outputs=apps/desktop/src-tauri/gen/android/app/build/outputs/apk
-          apk_arm=$(find "$outputs" -type f -path '*/aarch64/*' -name 'app-*-release.apk' \
-            ! -name '*-unsigned.apk' | sort | head -n 1)
-          apk_x86=$(find "$outputs" -type f -path '*/x86_64/*' -name 'app-*-release.apk' \
-            ! -name '*-unsigned.apk' | sort | head -n 1)
-          [ -n "$apk_arm" ] || { echo 'No signed aarch64 release APK produced' >&2; exit 1; }
-          [ -n "$apk_x86" ] || { echo 'No signed x86_64 release APK produced' >&2; exit 1; }
-          for apk in "$apk_arm" "$apk_x86"; do
-            echo "Verifying $apk"
+          for apk in dist-nightly/*.apk; do
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
           done
-          mkdir -p dist-nightly
-          # The aarch64 asset stays byte-for-byte the same as before; x86_64 is
-          # added for the Bazzite emulator. Both use the same nightly test key.
-          cp "$apk_arm" "dist-nightly/frostflake-nightly-${SHA}-aarch64.apk"
-          cp "$apk_x86" "dist-nightly/frostflake-nightly-${SHA}-x86_64.apk"
-          ls -l dist-nightly
       - uses: actions/upload-artifact@v4
         with:
           name: android
