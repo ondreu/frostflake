@@ -2986,17 +2986,23 @@ async function tasksQuery(kind, url) {
     assert.match(await queries.nth(2).getByRole("alert").textContent(), /frobnicate everything/);
     await live.getByRole("button", { name: "Refresh task query" }).click();
 
-    // Ticking a rendered result edits only that checkbox byte of the source
-    // note, at the revision the query read; the query block itself is intact.
+    // Ticking a rendered result completes through the one planner: the
+    // mark flips and the completion stamp is appended (the line's own
+    // emoji due form is kept), at the revision the query read; the
+    // query block itself is intact.
     await live.getByRole("checkbox", { name: "Soon: Open", exact: true }).click();
-    await waitForBytes(page, "Query.md", encode(source.replace("- [ ] Soon", "- [x] Soon")));
+    const completedSoon = source.replace("- [ ] Soon 📅 2026-12-11 #task", "- [x] Soon 📅 2026-12-11 #task [completion:: " + (await page.evaluate(() => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    })) + "]");
+    await waitForBytes(page, "Query.md", encode(completedSoon));
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
     assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump #ops"]);
     await openNote(page, queryPath, "source");
     assert.match(await markdown(page).inputValue(), /```tasks\nnot done/);
 
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
-    assert.deepEqual((await exportStore(page))["Query.md"], encode(source.replace("- [ ] Soon", "- [x] Soon")));
+    assert.deepEqual((await exportStore(page))["Query.md"], encode(completedSoon));
     report.tasksQuery = report.tasksQuery ?? [];
     report.tasksQuery.push({ requested: kind, store: page.store.kind });
     await context.close();

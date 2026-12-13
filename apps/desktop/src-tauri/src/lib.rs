@@ -2134,6 +2134,15 @@ fn plan_task_edit(source: String, request: String) -> Result<String, String> {
     pkm_retrieval::metadata::task_edit_json(&source, &request).map_err(str::to_owned)
 }
 
+/// Plans a task completion as the completion patch on the task line
+/// (JSON with `next_line` on a recurrence spawn, or `null` for no
+/// change); the caller folds it with `edit_note`. Errors are
+/// `task_completion_json`'s codes.
+#[tauri::command]
+fn plan_task_completion(source: String, request: String) -> Result<String, String> {
+    pkm_retrieval::metadata::task_completion_json(&source, &request).map_err(str::to_owned)
+}
+
 /// Applies one planned comment edit through the vault's revision-checked
 /// write: the note is read, the core plans the edit against those bytes,
 /// and the write re-checks the revision under the save lock, so a change
@@ -3408,6 +3417,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         note_properties,
         plan_property_edit,
         plan_task_edit,
+        plan_task_completion,
         task_filter,
         query_tasks,
         add_task,

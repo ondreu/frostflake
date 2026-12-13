@@ -366,6 +366,13 @@ export type TasksQueryResult = {
   show?: string[];
 };
 
+/**
+ * A planned completion: the byte patch for the completed line, plus
+ * `nextLine` - the next occurrence's line, when a recurring task spawns
+ * one after the completed line.
+ */
+export type TaskPatchWire = Patch & { nextLine?: string | null };
+
 /** What to change on one task; the core plans it as a byte patch. */
 export type TaskEdit =
   | { kind: "status"; status: TaskStatus; today: string }
@@ -516,6 +523,18 @@ export interface NoteHost {
   planTaskEdit?(
     source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit,
   ): Promise<Patch | null>;
+  /**
+   * The one completion plan every surface shares, planned by the core
+   * against `source` (the note at the task's revision): mark + completion
+   * stamp, and - for a recurring task marked done - `nextLine`, the next
+   * occurrence to insert directly after the completed line in the same
+   * note. The caller folds the two into one revision-checked write.
+   * Null when nothing changes. Throws `{code}`. Optional: a host without
+   * the core planner falls back to `planTaskEdit` status edits.
+   */
+  planTaskCompletion?(
+    source: string, task: { start_byte: number; end_byte: number }, done: boolean, today: string,
+  ): Promise<TaskPatchWire | null>;
   /** A note's Obsidian comments, computed by the shared core. Optional: a host without them leaves it out. */
   listComments?(source: string): Promise<Comment[]>;
   /**

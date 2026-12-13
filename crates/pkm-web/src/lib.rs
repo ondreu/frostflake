@@ -529,6 +529,26 @@ pub fn task_edit(source: &[u8], request: &[u8]) -> (i32, String) {
     }
 }
 
+/// Plans a task completion: the completion patch (with `next_line` when
+/// a recurring task spawns its next occurrence), `null` for no change,
+/// or `{"code"}` with `INVALID_REQUEST` (see
+/// [`pkm_retrieval::metadata::task_completion_json`]). Small on purpose:
+/// the date/recurrence rules live in `pkm_core::task_dates`, whose size
+/// is guarded by the module cap in `wasm-size.mjs`.
+pub fn task_completion(source: &[u8], request: &[u8]) -> (i32, String) {
+    let (Ok(source), Ok(request)) = (std::str::from_utf8(source), std::str::from_utf8(request))
+    else {
+        return (status::INVALID_UTF8, String::new());
+    };
+    match pkm_retrieval::metadata::task_completion_json(source, request) {
+        Ok(json) => (status::OK, json),
+        Err(code) => (
+            status::INVALID_REQUEST,
+            serde_json::json!({ "code": code }).to_string(),
+        ),
+    }
+}
+
 /// The note's Obsidian comments as JSON (see
 /// [`pkm_core::comments::comments_json`]): text, byte ranges, the annotated
 /// range or null, the kind, and the containing block.
@@ -2075,6 +2095,25 @@ pub unsafe extern "C" fn pkm_task_edit(
     // SAFETY: guaranteed by the caller.
     let (code, json) = unsafe {
         task_edit(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// [`task_completion`] over the WebAssembly ABI.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_task_completion(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = unsafe {
+        task_completion(
             input(source_ptr, source_len),
             input(request_ptr, request_len),
         )

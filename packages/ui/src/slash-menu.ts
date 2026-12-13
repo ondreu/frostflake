@@ -35,7 +35,7 @@ export const SLASH_ITEMS: SlashItem[] = [
   { id: "numbered", label: "Numbered list", group: "Lists", icon: "list",
     description: "An ordered list item", keywords: ["ordered", "ol", "number"], insert: "1. " },
   { id: "task", label: "Task", group: "Lists", icon: "check",
-    description: "A checkbox you can tick off", keywords: ["checkbox", "todo", "done"], insert: "- [ ] " },
+    description: "A checkbox the Tasks view lists", keywords: ["checkbox", "todo", "done", "task"], insert: "- [ ] " },
   { id: "code", label: "Code block", group: "Blocks", icon: "file",
     description: "Fenced code with a language", keywords: ["fence", "snippet", "programming"],
     insert: "```\n\n```" },
@@ -74,7 +74,11 @@ export function filterLanguages(query: string): string[] {
  * The Markdown an item writes. A code block puts the chosen language after the
  * backticks; no language gives a plain fence.
  */
-export function insertFor(item: SlashItem, language?: string): string {
+export function insertFor(item: SlashItem, language?: string, taskFilter?: string): string {
+  if (item.id === "task" && taskFilter) {
+    const tag = taskFilter.trim();
+    if (tag) return `- [ ] ${tag} `;
+  }
   if (item.id !== "code") return item.insert;
   return `\`\`\`${language ?? ""}\n\n\`\`\``;
 }

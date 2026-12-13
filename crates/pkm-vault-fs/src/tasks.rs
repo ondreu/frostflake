@@ -308,6 +308,108 @@ impl Vault {
     }
 }
 
+/// Structured fields [`Vault::add_task_fields`] composes into a task
+/// line. Dates may be `YYYY-MM-DD` or natural words; see that method.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AddTaskFields<'a> {
+    pub due: Option<&'a str>,
+    pub scheduled: Option<&'a str>,
+    pub start: Option<&'a str>,
+    pub priority: Option<&'a str>,
+    pub repeat: Option<&'a str>,
+    pub tags: &'a [&'a str],
+}
+
+/// Composes structured fields into `text` (see [`Vault::add_task_fields`]).
+fn compose_fields(
+    text: &str,
+    fields: &AddTaskFields<'_>,
+    today: &str,
+) -> Result<String, VaultError> {
+    let mut parts: Vec<String> = vec![text.to_owned()];
+    let date = |name: &str, value: Option<&str>| -> Result<Option<String>, VaultError> {
+        match value {
+            None => Ok(None),
+            Some(value) => pkm_core::task_dates::parse_natural_date(value, today)
+                .map(Some)
+                .ok_or_else(|| {
+                    VaultError::InvalidTaskText(format!(
+                        "the {name} date {value:?} is not a date (try 2026-12-20, tomorrow, or next friday)"
+                    ))
+                }),
+        }
+    };
+    let has = |emoji: &str, key: &str| {
+        text.contains(emoji)
+            || text.contains(&format!("[{key}::"))
+            || text.contains(&format!("({key}::"))
+    };
+    if let Some(due) = date("due", fields.due)? {
+        if !has("\u{1f4c5}", "due") {
+            parts.push(format!("\u{1f4c5} {due}"));
+        }
+    }
+    if let Some(scheduled) = date("scheduled", fields.scheduled)? {
+        if !has("\u{23f3}", "scheduled") {
+            parts.push(format!("\u{23f3} {scheduled}"));
+        }
+    }
+    if let Some(start) = date("start", fields.start)? {
+        if !has("\u{1f6eb}", "start") {
+            parts.push(format!("\u{1f6eb} {start}"));
+        }
+    }
+    if let Some(priority) = fields.priority {
+        let emoji = match priority.trim().to_lowercase().as_str() {
+            "highest" => "\u{1f53a}",
+            "high" => "\u{23eb}",
+            "medium" => "\u{1f53c}",
+            "low" => "\u{23ec}",
+            "lowest" => "\u{1f53d}",
+            other => {
+                return Err(VaultError::InvalidTaskText(format!(
+                    "the priority {other:?} is not one of highest, high, medium, low, lowest"
+                )));
+            }
+        };
+        let any_priority = [
+            "\u{1f53a}",
+            "\u{23eb}",
+            "\u{1f53c}",
+            "\u{23ec}",
+            "\u{1f53d}",
+        ]
+        .iter()
+        .any(|e| text.contains(*e));
+        if !any_priority && !text.contains("[priority::") && !text.contains("(priority::") {
+            parts.push(emoji.to_owned());
+        }
+    }
+    if let Some(repeat) = fields.repeat {
+        let repeat = repeat.trim();
+        if !repeat.is_empty()
+            && !text.contains("\u{1f501}")
+            && !text.contains("[repeat::")
+            && !text.contains("(repeat::")
+        {
+            parts.push(format!("\u{1f501} {repeat}"));
+        }
+    }
+    for tag in fields.tags {
+        let tag = tag.trim();
+        if !tag.is_empty() {
+            let normalized = tag.strip_prefix('#').unwrap_or(tag);
+            if !text
+                .split_whitespace()
+                .any(|word| word.trim_start_matches('#') == normalized)
+            {
+                parts.push(format!("#{normalized}"));
+            }
+        }
+    }
+    Ok(parts.join(" "))
+}
+
 /// What [`Vault::add_task`] wrote.
 #[derive(Debug, Serialize)]
 pub struct AddTaskReceipt {
@@ -336,6 +438,27 @@ impl Vault {
         target: Option<&str>,
         now: Option<&str>,
         writable: bool,
+    ) -> Result<AddTaskReceipt, VaultError> {
+        self.add_task_fields(text, target, now, writable, None)
+    }
+
+    /// Like [`Vault::add_task`], with structured fields composed into the
+    /// line in Obsidian Tasks syntax (emoji dates/priority/repeat, as
+    /// [`pkm_core::tasks::append_line`] writes the filter tag): `due`,
+    /// `scheduled`, `start` accept `YYYY-MM-DD` or natural words
+    /// (`tomorrow`, `fri`, `next week`) resolved against today; `priority`
+    /// is a priority name; `repeat` is the rule text (`every week`); `tags`
+    /// are extra `#tag`s. A field already written in `text` wins and is
+    /// not duplicated; fields are appended in due, scheduled, start,
+    /// priority, repeat, tags order before the filter tag. An unparseable
+    /// date or priority is `InvalidTaskText` naming the field.
+    pub fn add_task_fields(
+        &self,
+        text: &str,
+        target: Option<&str>,
+        now: Option<&str>,
+        writable: bool,
+        fields: Option<&AddTaskFields<'_>>,
     ) -> Result<AddTaskReceipt, VaultError> {
         if !writable {
             return Err(VaultError::ReadOnly);
@@ -366,8 +489,12 @@ impl Vault {
             }
             Err(error) => return Err(error),
         };
+        let text = match fields {
+            Some(fields) => compose_fields(text, fields, &today)?,
+            None => text.to_owned(),
+        };
         let filter = self.task_filter()?;
-        let (start, replacement) = pkm_core::tasks::append_line(&source, text, &filter)
+        let (start, replacement) = pkm_core::tasks::append_line(&source, &text, &filter)
             .map_err(|message| VaultError::InvalidTaskText(message.to_owned()))?;
         let note = self.edit_note(&path, revision, start..start, &replacement)?;
         Ok(AddTaskReceipt {

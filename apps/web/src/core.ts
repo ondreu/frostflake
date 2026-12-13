@@ -36,6 +36,7 @@ type Exports = {
   pkm_task_filter(ptr: number, len: number): number;
   pkm_add_task(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_task_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_task_completion(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_comments(ptr: number, len: number): number;
   pkm_comment_add(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_comment_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
@@ -210,6 +211,8 @@ export type Core = {
    * status or field edit, or null when nothing changes; throws `{code}`.
    */
   planTaskEdit(source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit): Patch | null;
+  /** The completion patch (with `nextLine` on a recurrence spawn), or null. Throws `{code}`. */
+  planTaskCompletion(source: string, task: { start_byte: number; end_byte: number }, done: boolean, today: string): (Patch & { nextLine?: string | null }) | null;
   /** The note's Obsidian comments, with their anchors. Throws `{code}`. */
   comments(source: string): Comment[];
   /** The byte patch that adds a comment on `start..end`; throws `{error, message}`. */
@@ -746,6 +749,18 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = text ? JSON.parse(text) : null;
       if (status !== 0) throw { code: output?.code ?? "invalid_request" };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    planTaskCompletion(source, task, done, today) {
+      const request = { start_byte: task.start_byte, end_byte: task.end_byte, done, today };
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))];
+      const status = withInputs(inputs, ([sp, sl, rp, rl]) => wasm.pkm_task_completion(sp, sl, rp, rl));
+      const text = new TextDecoder().decode(result());
+      const output = text ? JSON.parse(text) : null;
+      if (status !== 0) throw { code: output?.code ?? "invalid_request" };
+      return output ? {
+        startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement,
+        nextLine: output.next_line ?? null,
+      } : null;
     },
     comments(source) {
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_comments(ptr, len));

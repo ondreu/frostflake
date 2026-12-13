@@ -1052,6 +1052,20 @@ struct AddTask {
     target: Option<String>,
     /// Local time as RFC 3339 with a UTC offset, for today's date in tests.
     now: Option<String>,
+    /// Due date: YYYY-MM-DD or natural words (tomorrow, fri, next week).
+    /// Composed in Obsidian Tasks syntax; a due date already in `text`
+    /// wins and is not duplicated.
+    due: Option<String>,
+    /// Scheduled date, as for `due`.
+    scheduled: Option<String>,
+    /// Start date, as for `due`.
+    start: Option<String>,
+    /// Priority: highest, high, medium, low, or lowest.
+    priority: Option<String>,
+    /// Repeat rule text, e.g. "every week" or "every weekday when done".
+    repeat: Option<String>,
+    /// Extra tags for the line (with or without `#`).
+    tags: Option<Vec<String>>,
 }
 
 /// The omitted-argument default for `ListTasks::global_filter`: `None` means
@@ -1474,6 +1488,39 @@ struct CompleteTask {
     /// Why you change the task, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
     reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditTask {
+    /// Path to the note holding the task, relative to the vault root.
+    path: String,
+    /// 1-based line number of the task (from list_tasks). Give line or
+    /// task_id.
+    line: Option<usize>,
+    /// A trailing block id (`^id` or bare id) addressing the task line.
+    task_id: Option<String>,
+    /// due, scheduled, start, priority, or repeat.
+    field: EditTaskField,
+    /// New value: a date (YYYY-MM-DD or natural words like tomorrow or
+    /// next friday) for the date fields, a priority name, or repeat
+    /// rule text. Omit or null removes the field.
+    value: Option<String>,
+    /// Plan only: report the planned line without writing (default
+    /// false). Works without --allow-write.
+    dry_run: Option<bool>,
+    /// Why you change the task, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum EditTaskField {
+    Due,
+    Scheduled,
+    Start,
+    Priority,
+    Repeat,
 }
 
 #[derive(Clone)]
@@ -1945,6 +1992,7 @@ impl Server {
             tool_router.remove_route("create_note");
             tool_router.remove_route("capture");
             tool_router.remove_route("add_task");
+            tool_router.remove_route("edit_task");
             tool_router.remove_route("create_object");
             tool_router.remove_route("create_drawing");
             tool_router.remove_route("edit_drawing");
@@ -2534,7 +2582,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Add a task line to a note through the shared write path. With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs --allow-write and a batch journal.",
+        description = "Add a task line to a note through the shared write path. With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Optional due, scheduled, and start accept YYYY-MM-DD or natural words (tomorrow, fri, next week) and are composed in Obsidian Tasks syntax (a date already in text wins); priority is highest/high/medium/low/lowest, repeat is rule text like \"every week\", tags are extra #tags. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs --allow-write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -2560,13 +2608,43 @@ impl Server {
         }
         let vault = Arc::clone(&self.vault);
         let writable = self.allow_write;
+        // Clone the owned inputs so the blocking closure can be 'static.
+        let text = input.text.clone();
+        let target = input.target.clone();
+        let now = input.now.clone();
+        let due = input.due.clone();
+        let scheduled = input.scheduled.clone();
+        let start = input.start.clone();
+        let priority = input.priority.clone();
+        let repeat = input.repeat.clone();
+        let tags = input.tags.clone().unwrap_or_default();
+        let has_fields = due.is_some()
+            || scheduled.is_some()
+            || start.is_some()
+            || priority.is_some()
+            || repeat.is_some()
+            || !tags.is_empty();
         let result = tokio::task::spawn_blocking(move || {
-            vault.add_task(
-                &input.text,
-                input.target.as_deref(),
-                input.now.as_deref(),
-                writable,
-            )
+            if has_fields {
+                let tag_refs: Vec<&str> = tags.iter().map(String::as_str).collect();
+                let fields = pkm_vault_fs::AddTaskFields {
+                    due: due.as_deref(),
+                    scheduled: scheduled.as_deref(),
+                    start: start.as_deref(),
+                    priority: priority.as_deref(),
+                    repeat: repeat.as_deref(),
+                    tags: &tag_refs,
+                };
+                vault.add_task_fields(
+                    &text,
+                    target.as_deref(),
+                    now.as_deref(),
+                    writable,
+                    Some(&fields),
+                )
+            } else {
+                vault.add_task(&text, target.as_deref(), now.as_deref(), writable)
+            }
         })
         .await
         .map_err(|_| ErrorData::internal_error("Task append failed", None))?;
@@ -4313,7 +4391,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). action done marks it done (adding the planner's completion field in the line's form), open reopens it, reschedule sets the due date (date, YYYY-MM-DD) in the line's own form. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, and due. Writing needs --allow-write.",
+        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). action done marks it done (adding the completion field in the line's form; a recurring task also spawns its next occurrence after the line, returned as next_line), open reopens it, reschedule sets the due date (date: YYYY-MM-DD or natural words like tomorrow or next friday) in the line's own form. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, due, and next_line when one spawned. Writing needs --allow-write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -4383,6 +4461,84 @@ impl Server {
             })
             .await
             .map_err(|_| ErrorData::internal_error("Task completion task failed", None))?;
+        let result = vault_result(result);
+        if dry_run {
+            return result;
+        }
+        self.written(result)
+    }
+
+    #[tool(
+        description = "Set or remove one inline field of a task line through the shared task planner, in the line's own form (Dataview fields, Tasks-plugin emoji, or the line's existing style): field is due, scheduled, start, priority, or repeat; value is a date (YYYY-MM-DD or natural words like tomorrow or next friday) for the date fields, a priority name, or repeat rule text; omit value to remove the field. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, and due. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_task(
+        &self,
+        Parameters(input): Parameters<EditTask>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to change a task field; dry_run works without it.",
+            })));
+        }
+        if input.line.is_none() && input.task_id.is_none() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "Give line or task_id.",
+            })));
+        }
+        let field = match input.field {
+            EditTaskField::Due => pkm_retrieval::metadata::TaskField::Due,
+            EditTaskField::Scheduled => pkm_retrieval::metadata::TaskField::Scheduled,
+            EditTaskField::Start => pkm_retrieval::metadata::TaskField::Start,
+            EditTaskField::Priority => pkm_retrieval::metadata::TaskField::Priority,
+            EditTaskField::Repeat => pkm_retrieval::metadata::TaskField::Repeat,
+        };
+        let vault = Arc::clone(&self.vault);
+        let path = input.path.clone();
+        let reason = input.reason.clone();
+        let value = input.value.clone();
+        let result =
+            tokio::task::spawn_blocking(move || -> Result<serde_json::Value, VaultError> {
+                if dry_run {
+                    let receipt = vault.edit_task(
+                        &path,
+                        input.line,
+                        input.task_id.as_deref(),
+                        field,
+                        value.as_deref(),
+                        reason.as_deref(),
+                        true,
+                    )?;
+                    let mut value =
+                        serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
+                    value["dry_run"] = json!(true);
+                    return Ok(value);
+                }
+                let receipt = vault.edit_task(
+                    &path,
+                    input.line,
+                    input.task_id.as_deref(),
+                    field,
+                    value.as_deref(),
+                    reason.as_deref(),
+                    false,
+                )?;
+                let mut value = serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
+                if let Some(status) = index_after_write(&vault, vec![path.clone()]) {
+                    value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+                }
+                Ok(value)
+            })
+            .await
+            .map_err(|_| ErrorData::internal_error("Task field edit task failed", None))?;
         let result = vault_result(result);
         if dry_run {
             return result;

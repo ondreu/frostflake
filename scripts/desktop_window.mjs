@@ -46,7 +46,7 @@ const DAILY = "Daily/2026-12-05.md";
 const DESKTOP_QUERY = "Queries/Desktop query.md";
 const DESKTOP_TASKS = "Queries/Desktop tasks.md";
 const DESKTOP_QUERY_SOURCE = "```tasks\nnot done\npath includes Desktop tasks\n```\n";
-const DESKTOP_TASKS_SOURCE = "- [ ] Desktop query task #task\n- [ ] Other desktop task #task\n";
+const DESKTOP_TASKS_SOURCE = "- [ ] Desktop query task [due:: 2026-12-11] [repeat:: every week] #task\n- [ ] Other desktop task #task\n";
 const ARCHIVED = "Archive/Old survey.md";
 const SOURCES = "Research/Café sources.md";
 const RENAMED = "Research/Survey sources.md";
@@ -1063,8 +1063,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
 
   // A rendered tasks block lists matches in the native rich editor and
-  // ticking one edits only that checkbox byte in the source note through the
-  // shared write path; the query source is untouched and remains editable.
+  // ticking one completes through the shared planner (mark, completion
+  // stamp, and the recurring task's next occurrence); the query source
+  // is untouched and remains editable.
   {
     await calendar.goTo(DESKTOP_QUERY);
     await calendar.until(`return document.querySelector('.note-header[data-path="${DESKTOP_QUERY}"]') !== null`);
@@ -1084,13 +1085,20 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     assert.equal(await calendar.run("return document.querySelector('.task-query [role=checkbox]')?.getAttribute('aria-label')"),
       "Desktop query task: Open");
     await calendar.click(await calendar.css(".task-query [role=checkbox]"));
-    const expected = DESKTOP_TASKS_SOURCE.replace("- [ ] Desktop query task", "- [x] Desktop query task");
+    const todayIso = await calendar.run(`(() => {
+      const now = new Date();
+      return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+    })()`);
+    const expected =
+      "- [x] Desktop query task [due:: 2026-12-11] [repeat:: every week] #task [completion:: " + todayIso + "]\n" +
+      "- [ ] Desktop query task [due:: 2026-12-18] [repeat:: every week] #task\n" +
+      "- [ ] Other desktop task #task\n";
     for (let attempt = 0; attempt < 100; attempt += 1) {
       if (await readFile(join(dailyVault, DESKTOP_TASKS), "utf8") === expected) break;
       await new Promise((done) => setTimeout(done, 100));
     }
     assert.equal(await readFile(join(dailyVault, DESKTOP_TASKS), "utf8"), expected,
-      "ticking a query result changes one checkbox byte only");
+      "ticking a query result completes through the planner and spawns the next occurrence");
     assert.equal(await readFile(join(dailyVault, DESKTOP_QUERY), "utf8"), DESKTOP_QUERY_SOURCE);
   }
 

@@ -528,4 +528,20 @@ export const tauriHost: NoteHost = {
     const plan = JSON.parse(json);
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
   },
+  async planTaskCompletion(source, task, done, today) {
+    let json: string;
+    try {
+      json = await invoke<string>("plan_task_completion", {
+        source,
+        request: JSON.stringify({ start_byte: task.start_byte, end_byte: task.end_byte, done, today }),
+      });
+    } catch (code) {
+      throw { code };
+    }
+    const plan = JSON.parse(json);
+    return plan ? {
+      startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement,
+      nextLine: plan.next_line ?? null,
+    } as Patch & { nextLine?: string | null } : null;
+  },
 };
