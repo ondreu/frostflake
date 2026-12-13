@@ -45,9 +45,14 @@ impl std::fmt::Display for CaptureError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidSource(source) => {
-                write!(formatter, "the capture source {source:?} is not one word of letters, digits, and `-`")
+                write!(
+                    formatter,
+                    "the capture source {source:?} is not one word of letters, digits, and `-`"
+                )
             }
-            Self::EmptyTitle => formatter.write_str("the title has no characters a file name can use"),
+            Self::EmptyTitle => {
+                formatter.write_str("the title has no characters a file name can use")
+            }
             Self::NoTaskLine => formatter.write_str("the capture has no line to turn into a task"),
         }
     }
@@ -237,7 +242,8 @@ pub fn body_of(source: &str) -> &str {
     let Some((_, first_end)) = first else {
         return source;
     };
-    if text[first.map_or(0, |(start, _)| start)..first_end].trim_end_matches(['\r', '\n']) != "---" {
+    if text[first.map_or(0, |(start, _)| start)..first_end].trim_end_matches(['\r', '\n']) != "---"
+    {
         return source;
     }
     for (start, end) in &mut lines {

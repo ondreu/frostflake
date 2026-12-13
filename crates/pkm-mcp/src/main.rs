@@ -2606,7 +2606,9 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             vault.daily_note(
                 &input.date,
-                &input.settings.map_or_else(|| vault.daily_settings(), |s| s.settings()),
+                &input
+                    .settings
+                    .map_or_else(|| vault.daily_settings(), |s| s.settings()),
                 input.now.as_deref(),
                 writable,
             )
@@ -2628,7 +2630,9 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             vault
                 .list_daily_notes(
-                    &input.settings.map_or_else(|| vault.daily_settings(), |s| s.settings()),
+                    &input
+                        .settings
+                        .map_or_else(|| vault.daily_settings(), |s| s.settings()),
                     input.cursor.as_deref(),
                     input.limit.unwrap_or(100),
                 )

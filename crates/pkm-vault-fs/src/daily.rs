@@ -188,7 +188,11 @@ impl Vault {
     /// carry-over: the planner picks tasks newest-first and dedupes them
     /// (a task skipped for a day is still found in an older note; a
     /// settled newer copy blocks the older open one).
-    fn earlier_daily(&self, settings: &DailySettings, date: &str) -> Result<Vec<(String, String)>, VaultError> {
+    fn earlier_daily(
+        &self,
+        settings: &DailySettings,
+        date: &str,
+    ) -> Result<Vec<(String, String)>, VaultError> {
         let mut found = self.daily_paths(settings)?;
         found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
         let mut earlier = Vec::new();
@@ -271,7 +275,11 @@ impl Vault {
             time_zone: None,
         };
         let result = self.apply_batch(request)?;
-        let item = result.items.into_iter().next().ok_or(VaultError::InvalidBatch)?;
+        let item = result
+            .items
+            .into_iter()
+            .next()
+            .ok_or(VaultError::InvalidBatch)?;
         match item.outcome {
             BatchOutcome::Applied { .. } => Ok(true),
             BatchOutcome::Rejected { reason, .. } => {

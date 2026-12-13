@@ -86,12 +86,15 @@ impl Vault {
                 .map(|(_, value)| value.clone())
                 .unwrap_or_default();
             let preview = pkm_inbox::plan_turn_into_task(note.source()).unwrap_or_default();
-            by_source.entry(source.clone()).or_default().push(InboxEntry {
-                path: path.clone(),
-                source,
-                created,
-                preview,
-            });
+            by_source
+                .entry(source.clone())
+                .or_default()
+                .push(InboxEntry {
+                    path: path.clone(),
+                    source,
+                    created,
+                    preview,
+                });
         }
         let mut groups: Vec<InboxGroup> = by_source
             .into_iter()
@@ -170,7 +173,10 @@ impl Vault {
                     });
                 }
                 BatchOutcome::Rejected { reason, .. }
-                    if matches!(reason.as_str(), "exists" | "equivalent_exists" | "case_collision") =>
+                    if matches!(
+                        reason.as_str(),
+                        "exists" | "equivalent_exists" | "case_collision"
+                    ) =>
                 {
                     number += 1;
                     if number > 999 {
@@ -230,15 +236,13 @@ impl Vault {
                         ),
                     });
                 }
-                let patch = pkm_retrieval::metadata::frontmatter_edit_json(
-                    current.source(),
-                    &request,
-                )
-                .map_err(|code| VaultError::NoteType {
-                    item_id: "inbox".into(),
-                    code,
-                    message: "the capture frontmatter could not be edited".into(),
-                })?;
+                let patch =
+                    pkm_retrieval::metadata::frontmatter_edit_json(current.source(), &request)
+                        .map_err(|code| VaultError::NoteType {
+                            item_id: "inbox".into(),
+                            code,
+                            message: "the capture frontmatter could not be edited".into(),
+                        })?;
                 let patch: serde_json::Value =
                     serde_json::from_str(&patch).map_err(|_| VaultError::InvalidBatch)?;
                 let patches = parse_patch_list(&patch)?;
@@ -263,8 +267,7 @@ impl Vault {
                 })
             }
             pkm_inbox::ProcessPlan::Archive(new_path) => {
-                let (_, revision) =
-                    self.move_note_previewed(path, expected_revision, &new_path)?;
+                let (_, revision) = self.move_note_previewed(path, expected_revision, &new_path)?;
                 let current = self.read_note(&new_path)?;
                 let patch = pkm_retrieval::metadata::frontmatter_edit_json(
                     current.source(),
@@ -290,9 +293,7 @@ impl Vault {
                     processed: true,
                 })
             }
-            pkm_inbox::ProcessPlan::Invalid => {
-                Err(VaultError::InvalidInboxMode(mode.to_owned()))
-            }
+            pkm_inbox::ProcessPlan::Invalid => Err(VaultError::InvalidInboxMode(mode.to_owned())),
         }
     }
 
@@ -366,9 +367,8 @@ impl Vault {
             return Err(VaultError::EmptyCaptureBody);
         }
         let target = self.read_note(target_path)?;
-        let append =
-            pkm_inbox::plan_move_into_note(target_path, target.source(), current.source())
-                .map_err(VaultError::Capture)?;
+        let append = pkm_inbox::plan_move_into_note(target_path, target.source(), current.source())
+            .map_err(VaultError::Capture)?;
         self.edit_note_with_reason(
             target_path,
             target.revision(),
@@ -480,7 +480,9 @@ impl Vault {
 
 /// The core's frontmatter-edit JSON (one patch or a list) as the typed
 /// patches `edit_note_patches` applies.
-fn parse_patch_list(value: &serde_json::Value) -> Result<Vec<pkm_core::transaction::Patch>, VaultError> {
+fn parse_patch_list(
+    value: &serde_json::Value,
+) -> Result<Vec<pkm_core::transaction::Patch>, VaultError> {
     let one = |value: &serde_json::Value| -> Result<pkm_core::transaction::Patch, VaultError> {
         let start = value
             .get("start_byte")

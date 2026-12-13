@@ -297,7 +297,12 @@ pub fn plan_daily_note(
         let mut seen: std::collections::HashSet<String> = source
             .lines()
             .map(key)
-            .filter(|line| line.contains("[ ]") || line.contains("[/]") || line.contains("[x]") || line.contains("[-]"))
+            .filter(|line| {
+                line.contains("[ ]")
+                    || line.contains("[/]")
+                    || line.contains("[x]")
+                    || line.contains("[-]")
+            })
             .collect();
         let mut tasks: Vec<String> = Vec::new();
         for (_, _, earlier_source) in &notes {
@@ -569,7 +574,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.carried, 2, "{}", plan.source);
-        assert_eq!(plan.source.matches("Same task").count(), 1, "{}", plan.source);
+        assert_eq!(
+            plan.source.matches("Same task").count(),
+            1,
+            "{}",
+            plan.source
+        );
     }
 
     #[test]
@@ -615,7 +625,10 @@ mod tests {
             ),
         ];
         let plan = plan_daily_note(&settings, "2026-12-09", "08:00", None, &earlier).unwrap();
-        assert_eq!(plan.source, "## Carried over\n\n- [ ] From the eighth\n- [ ] From the seventh\n");
+        assert_eq!(
+            plan.source,
+            "## Carried over\n\n- [ ] From the eighth\n- [ ] From the seventh\n"
+        );
     }
 
     #[test]
