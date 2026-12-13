@@ -26,6 +26,7 @@ const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 async function webdriver(url, method, path, body) {
   const response = await fetch(`${url}${path}`, {
     method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
   });
   const { value } = await response.json();
   if (!response.ok) throw new Error(`${url} ${method} ${path}: ${JSON.stringify(value)}`);
@@ -55,7 +56,7 @@ class Window {
     await this.type(element, text);
   }
   async until(script, ...args) {
-    for (let attempt = 0; attempt < 400; attempt++) {
+    for (let attempt = 0; attempt < 200; attempt++) {
       let value;
       try { value = await this.run(script, ...args); } catch (error) {
         if (!/no such frame|before the unload event|stale element/.test(String(error))) throw error;
@@ -88,7 +89,7 @@ async function startSecondDriver() {
   secondDriverProcess.stderr.on("data", (chunk) => {
     secondDriverError = (secondDriverError + chunk).slice(-2000);
   });
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 50; attempt++) {
     try {
       const response = await fetch(`${secondDriver}/status`);
       if (response.ok) return;
@@ -139,11 +140,15 @@ try {
   await mkdir(firstPlaces);
   await mkdir(secondPlaces);
 
+  console.log("two-app: first driver session ready");
   const first = await launch("first-config", firstPlaces);
+  console.log("two-app: second driver session ready");
   const second = await launch("second-config", secondPlaces, secondDriver);
   assert.notEqual(first.id, second.id, "both apps run in their own driver session");
 
+  console.log("two-app: creating the first vault");
   await createVault(first, "First notes");
+  console.log("two-app: creating the second vault");
   await createVault(second, "Second notes");
   const firstVault = join(firstPlaces, "First notes");
   const secondVault = join(secondPlaces, "Second notes");
@@ -151,6 +156,7 @@ try {
   await mkdir(join(firstVault, "Projects"), { recursive: true });
   await writeFile(join(firstVault, "Projects", "Pump.md"), note);
 
+  console.log("two-app: opening first device setup");
   await openSync(first);
   await first.click(await first.button("Set up local network sync"));
   await first.fill("form[aria-label='Set up the first device'] input", "Desk");
@@ -171,6 +177,7 @@ try {
       await first.type(input, words[position - 1]);
     }
   };
+  console.log("two-app: submitting the recovery words");
   await typeWords();
   await first.click(await first.button("Finish setup"));
   try {
@@ -201,10 +208,12 @@ try {
     if (add) await first.click(add);
     await first.until(codeShown);
   }
+  console.log("two-app: pairing window is open");
   const code = (await first.run("return document.querySelector('.pairing-code').textContent")).replace(" ", "");
   const address = await first.run("return document.querySelector('.pairing-address')?.textContent ?? ''");
   assert.match(address, /^127\.0\.0\.1:\d+$/, "the first app listens on loopback");
 
+  console.log("two-app: opening join on the second device");
   await openSync(second);
   await second.click(await second.button("Join over the local network"));
   await second.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent === 'No device is waiting on this network yet.'");
@@ -212,16 +221,19 @@ try {
   await second.fill("form[aria-label='Join your other device'] input[placeholder]", address);
   await second.fill("form[aria-label='Join your other device'] input[inputmode=numeric]", code);
   await second.fill("form[aria-label='Join your other device'] label:first-of-type input", "Laptop");
+  console.log("two-app: joining over loopback");
   await second.click(await second.button("Join"));
   await second.until("return document.querySelector(\"form[aria-label='Join your other device'] [role=status]\")?.textContent === 'Waiting for your other device to approve this one…'");
 
   await first.until("return document.querySelector(\"section[aria-label='Add a device'] strong\")?.textContent === 'Laptop'");
+  console.log("two-app: approving on the first device");
   await first.click(await first.button("Add Laptop"));
   await second.until("return document.querySelector('.sync-setup-result[data-state=joined]')?.textContent === 'Your notes are now syncing with your other device.'");
   await first.until("return document.querySelector(\"section[aria-label='Add a device'] [role=status][data-state=added]\") !== null");
   await first.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop')");
   await second.until("return [...document.querySelectorAll('.device-list .device-name')].some((item) => item.textContent === 'Laptop (this device)')");
 
+  console.log("two-app: waiting for the byte-exact note");
   const target = join(secondVault, "Projects", "Pump.md");
   await waitFor(async () => {
     try { return (await readFile(target)).equals(note); } catch { return false; }
