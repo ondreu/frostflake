@@ -134,3 +134,42 @@ fn adding_group_order_to_a_view_without_it_appends_one_key() {
         "      - status\n  - type: list\n    name: Tasks\n    limit: 10\n    groupOrder:\n      - status\n"
     ));
 }
+
+#[test]
+fn editing_group_by_patches_only_the_group_by_key() {
+    let edit: ViewEdit = serde_json::from_value(serde_json::json!({
+        "view": 0,
+        "groupBy": "note.status",
+    }))
+    .unwrap();
+    let patches = plan_view_edit(SOURCE, &edit).unwrap();
+    let edited = apply(SOURCE, &patches);
+    assert!(
+        edited.contains("    groupBy:\n      property: note.status\n"),
+        "expected a groupBy block, got:\n{edited}"
+    );
+    assert!(edited.contains("    groupOrder:\n      - status\n"));
+    assert!(edited.contains("  - type: list\n    name: Tasks\n    limit: 10\n"));
+    // The evaluator reads the new grouping and reports it back.
+    let base = Base::parse(&edited).unwrap();
+    let result = base.query(0, &[], 0);
+    assert_eq!(result.group_by.as_deref(), Some("note.status"));
+}
+
+#[test]
+fn removing_group_by_deletes_only_that_key() {
+    let source = SOURCE.replace(
+        "    groupOrder:\n",
+        "    groupBy:\n      property: status\n    groupOrder:\n",
+    );
+    let edit: ViewEdit = serde_json::from_value(serde_json::json!({
+        "view": 0,
+        "groupBy": null,
+    }))
+    .unwrap();
+    let patches = plan_view_edit(&source, &edit).unwrap();
+    let edited = apply(&source, &patches);
+    assert_eq!(edited, SOURCE, "only the groupBy block is gone");
+    assert!(!edited.contains("groupBy"));
+}
+

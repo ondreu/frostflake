@@ -249,6 +249,8 @@ export type DetectedSkippedFile = { path: string; reason: string };
 /** A base's evaluated view, from the shared core (the same as MCP's `query_base`). */
 export type BaseResult = {
   views: { name: string; type: string }[];
+  /** The current view's `groupBy` property (column id), or null when ungrouped. */
+  groupBy?: string | null;
   view: number;
   columns: { id: string; name: string }[];
   groups: { key: Json; rows: { path: string; cells: Json[] }[] }[];
@@ -285,6 +287,8 @@ export type BaseViewEdit = {
   order?: string[] | null;
   /** YAML `groupOrder`; an empty list removes the key. */
   groupOrder?: string[] | null;
+  /** The view's `groupBy` property (column id); `null` removes the key. */
+  groupBy?: string | null;
   /** `[property, ascending]`; `null` removes the sort key. */
   sort?: [string, boolean][] | null;
   /** `null` removes the limit key. */
