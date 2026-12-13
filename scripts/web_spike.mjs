@@ -4462,12 +4462,14 @@ async function sheetAndBases(kind, url) {
     // A second edit changes only the group order, byte for byte.
     await page.getByRole("button", { name: "Edit view definition" }).click();
     const groupForm = page.locator(".base-definition");
-    const groupField = groupForm.getByLabel("Group order (comma separated)");
-    for (let attempt = 0; attempt < 50 && (await groupField.inputValue()) !== "status"; attempt += 1) {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if ((await groupForm.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status")) break;
       await new Promise((done) => setTimeout(done, 100));
     }
-    assert.equal(await groupField.inputValue(), "status");
-    await groupField.fill("priority, status");
+    assert.ok((await groupForm.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status"),
+      "the saved group order shows as a chip");
+    await groupForm.getByLabel("Add a group value").fill("priority");
+    await groupForm.getByRole("button", { name: "Add", exact: true }).click();
     await groupForm.getByRole("button", { name: "Save" }).click();
     await waitForBytes(page, basePath, encode(base
       .replace("type: table", "type: cards")

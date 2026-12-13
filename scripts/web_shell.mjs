@@ -351,11 +351,12 @@ async function captureMatrix() {
           await app.getByRole("button", { name: "Edit view definition" }).click();
           const editor = app.locator(".base-definition");
           await editor.waitFor();
-          const groupField = editor.getByLabel("Group order (comma separated)");
-          for (let attempt = 0; attempt < 50 && (await groupField.inputValue()) !== "status"; attempt += 1) {
+          for (let attempt = 0; attempt < 50; attempt += 1) {
+            if ((await editor.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status")) break;
             await new Promise((done) => setTimeout(done, 100));
           }
-          assert.equal(await groupField.inputValue(), "status", "the definition form shows the saved group order");
+          assert.ok((await editor.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status"),
+            "the definition form shows the saved group order");
           const gapDefinition = `${width}x${height}-${theme}-${density}-definition`;
           await noOverflow(app, gapDefinition);
           await app.screenshot({ path: join(evidence, `${gapDefinition}-app.png`), animations: "disabled" });

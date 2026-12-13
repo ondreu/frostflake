@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage, type BaseResult, type BaseViewEdit, type NoteHost } from "./host";
 import { t } from "./i18n";
+import { Icon } from "./icons";
 
 // A small form over the saved `.base` file. The core plans byte patches for
 // the fields we change; every other key and every other view stays as it was.
+// Beginners never type filter expressions or comma lists: filters are rows
+// (property, operator, value), columns and group values are chips.
 
 function unquote(text: string): string {
   const value = text.trim();
@@ -12,11 +15,10 @@ function unquote(text: string): string {
   return value;
 }
 
-/** Reads the YAML `groupOrder` of one view for the form's initial value. */
-function readGroupOrder(source: string, view: number): string[] {
+function viewSpan(source: string, view: number): { start: number; end: number; lines: string[] } | null {
   const lines = source.split(/\r?\n/);
   const views = lines.findIndex((line) => line.trim() === "views:");
-  if (views < 0) return [];
+  if (views < 0) return null;
   let seen = -1;
   let start = -1;
   let end = lines.length;
@@ -27,23 +29,109 @@ function readGroupOrder(source: string, view: number): string[] {
       if (seen === view) start = index;
       else if (start >= 0) { end = index; break; }
     } else if (start >= 0 && line.trim() && !line.startsWith("    ")) {
-      end = index;
-      break;
+      end = index; break;
     }
   }
-  if (start < 0) return [];
-  const key = lines.findIndex((line, index) =>
-    index > start && index < end && line.startsWith("    groupOrder:"));
-  if (key < 0) return [];
-  const inline = /^    groupOrder:\s*\[(.*)\]\s*$/.exec(lines[key]);
+  return start >= 0 ? { start, end, lines } : null;
+}
+
+/** Reads one list-valued key (`groupOrder`, `order`) of a view. */
+function readListKey(source: string, view: number, key: string): string[] {
+  const span = viewSpan(source, view);
+  if (!span) return [];
+  const { start, end, lines } = span;
+  const found = lines.findIndex((line, index) => index > start && index < end
+    && line.startsWith(`    ${key}:`));
+  if (found < 0) return [];
+  const inline = new RegExp(`^    ${key}:\\s*\\[(.*)\\]\\s*$`).exec(lines[found]);
   if (inline) return inline[1].split(",").map(unquote).filter(Boolean);
   const values: string[] = [];
-  for (let index = key + 1; index < end; index += 1) {
+  for (let index = found + 1; index < end; index += 1) {
     const item = /^      -\s+(.*)$/.exec(lines[index]);
     if (!item) break;
     values.push(unquote(item[1]));
   }
   return values;
+}
+
+/** Reads the current view's raw filter expressions from the saved source. */
+function readFilters(source: string, view: number): string[] {
+  const span = viewSpan(source, view);
+  if (!span) return [];
+  const { start, end, lines } = span;
+  const line = lines.findIndex((item, index) => index > start && index < end
+    && item.startsWith("    filters:"));
+  if (line < 0) return [];
+  const scalar = /^    filters:\s*(.+)$/.exec(lines[line]);
+  if (scalar) return [unquote(scalar[1])];
+  const expressions: string[] = [];
+  for (let index = line + 1; index < end; index += 1) {
+    const item = /^(\s*)-\s+(.+)$/.exec(lines[index]);
+    if (!item) {
+      if (lines[index].trim() && !lines[index].startsWith("      ")) break;
+      continue;
+    }
+    if (item[1].length >= 8) expressions.push(unquote(item[2]));
+  }
+  return expressions;
+}
+
+/** Reads the current view's `limit`, if any. */
+function readLimit(source: string, view: number): string {
+  const span = viewSpan(source, view);
+  if (!span) return "";
+  const line = span.lines.find((item, index) => index > span.start && index < span.end
+    && item.startsWith("    limit:"));
+  const match = line ? /^    limit:\s*(\d+)\s*$/.exec(line) : null;
+  return match ? match[1] : "";
+}
+
+const OPERATORS = [
+  { id: "eq", label: "is", op: "==" },
+  { id: "ne", label: "is not", op: "!=" },
+  { id: "contains", label: "contains", op: "contains" },
+  { id: "notContains", label: "does not contain", op: "notContains" },
+  { id: "gt", label: "is after", op: ">" },
+  { id: "lt", label: "is before", op: "<" },
+  { id: "gte", label: "is at least", op: ">=" },
+  { id: "lte", label: "is at most", op: "<=" },
+  { id: "has", label: "is set", op: "has" },
+  { id: "missing", label: "is not set", op: "missing" },
+] as const;
+type OperatorId = typeof OPERATORS[number]["id"];
+
+type FilterRow = { property: string; operator: OperatorId; value: string; raw?: string };
+
+function parseFilter(expression: string): FilterRow {
+  const text = expression.trim();
+  const named = /^([\w.]+)\s*(==|!=|<=|>=|>|<)\s*(.*)$/.exec(text);
+  if (named) {
+    const [, property, symbol, rest] = named;
+    const operator = OPERATORS.find((entry) => entry.op === symbol)?.id ?? "eq";
+    return { property, operator, value: unquote(rest) };
+  }
+  const contains = /^(.+?)\.(contains|startsWith|endsWith)\((.*)\)$/.exec(text);
+  if (contains) {
+    const [, property, method, arg] = contains;
+    const operator = method === "contains" ? "contains" : "contains";
+    return { property: property.replace(/^!/, ""), operator, value: unquote(arg) };
+  }
+  return { property: "", operator: "eq", value: "", raw: expression };
+}
+
+function filterExpression(row: FilterRow): string | null {
+  const property = row.property.trim();
+  if (!property) return row.raw?.trim() ? row.raw.trim() : null;
+  const op = OPERATORS.find((entry) => entry.id === row.operator)?.op ?? "==";
+  const value = row.value.trim();
+  const quoted = JSON.stringify(value);
+  switch (op) {
+    case "has": return `${property} != null`;
+    case "missing": return `${property} == null`;
+    case "contains": return `${property}.contains(${quoted})`;
+    case "notContains": return `!${property}.contains(${quoted})`;
+    default: return `${property} ${op} ${quoted}`;
+  }
 }
 
 export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCancel }: {
@@ -57,36 +145,76 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
   const current = result.views[view];
   const [kind, setKind] = useState(current?.type ?? "table");
   const [name, setName] = useState(current?.name ?? "");
-  const [filters, setFilters] = useState("");
-  const [order, setOrder] = useState(result.columns.map((column) => column.id).join(", "));
-  const [groupOrder, setGroupOrder] = useState("");
-  const [initialGroupOrder, setInitialGroupOrder] = useState("");
+  const [rows, setRows] = useState<FilterRow[]>([]);
+  const [initialFilters, setInitialFilters] = useState<string[]>([]);
+  const [order, setOrder] = useState(result.columns.map((column) => column.id));
+  const [initialOrder, setInitialOrder] = useState(result.columns.map((column) => column.id));
+  const [groupOrder, setGroupOrder] = useState<string[]>([]);
+  const [initialGroupOrder, setInitialGroupOrder] = useState<string[]>([]);
+  const [groupBy, setGroupBy] = useState<string>(result.groupBy ?? "");
+  const [initialGroupBy] = useState<string>(result.groupBy ?? "");
   const [sortProperty, setSortProperty] = useState("");
   const [ascending, setAscending] = useState(true);
   const [limit, setLimit] = useState("");
+  const [initialLimit, setInitialLimit] = useState("");
   const [problem, setProblem] = useState("");
   const [saving, setSaving] = useState(false);
+  const [groupDraft, setGroupDraft] = useState("");
+  const filtersTouched = useRef(false);
   const groupTouched = useRef(false);
+  const orderTouched = useRef(false);
 
   // The evaluator reports groupOrder as unsupported, so it is not in the
-  // query result. Read the saved source to show the value we will patch; a
+  // query result. Read the saved source to show the values we will patch; a
   // value typed before the read resolves must not be overwritten.
   useEffect(() => {
     let live = true;
     groupTouched.current = false;
+    filtersTouched.current = false;
+    orderTouched.current = false;
     if (!path) return;
     host.readNote(path).then(
       (note) => {
-        if (live) {
-          const value = readGroupOrder(note.source, view).join(", ");
-          setInitialGroupOrder(value);
-          if (!groupTouched.current) setGroupOrder(value);
+        if (!live) return;
+        const groups = readListKey(note.source, view, "groupOrder");
+        setInitialGroupOrder(groups);
+        if (!groupTouched.current) setGroupOrder(groups);
+        const expressions = readFilters(note.source, view);
+        setInitialFilters(expressions);
+        if (!filtersTouched.current) setRows(expressions.map(parseFilter));
+        const savedLimit = readLimit(note.source, view);
+        setInitialLimit(savedLimit);
+        setLimit(savedLimit);
+        const savedOrder = readListKey(note.source, view, "order");
+        if (savedOrder.length && !orderTouched.current) {
+          setOrder(savedOrder);
+          setInitialOrder(savedOrder);
         }
       },
       () => {},
     );
     return () => { live = false; };
   }, [host, path, view]);
+
+  function updateRow(index: number, patch: Partial<FilterRow>) {
+    filtersTouched.current = true;
+    setRows((currentRows) => currentRows.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch, raw: undefined } : row));
+  }
+
+  function addColumn(id: string) {
+    const value = id.trim();
+    if (!value) return;
+    orderTouched.current = true;
+    setOrder((currentOrder) => currentOrder.includes(value) ? currentOrder : [...currentOrder, value]);
+  }
+
+  function addGroupValue(value: string) {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    groupTouched.current = true;
+    setGroupOrder((currentGroups) => currentGroups.includes(trimmed) ? currentGroups : [...currentGroups, trimmed]);
+    setGroupDraft("");
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -98,14 +226,21 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
       const edit: BaseViewEdit = { view };
       if (kind !== (current?.type ?? "table")) edit.kind = kind;
       if (name !== (current?.name ?? "")) edit.name = name;
-      if (filters.trim()) edit.filters = filters.split("\n").map((line) => line.trim()).filter(Boolean);
-      const initialOrder = result.columns.map((column) => column.id).join(", ");
-      if (order !== initialOrder) edit.order = order.split(",").map((item) => item.trim()).filter(Boolean);
-      if (groupOrder.trim() !== initialGroupOrder.trim()) {
-        edit.groupOrder = groupOrder.split(",").map((item) => item.trim()).filter(Boolean);
+      const expressions = rows.map(filterExpression).filter((entry): entry is string => entry !== null);
+      if (JSON.stringify(expressions) !== JSON.stringify(initialFilters)) {
+        edit.filters = expressions.length ? expressions : [];
       }
+      if (orderTouched.current && JSON.stringify(order) !== JSON.stringify(initialOrder)) {
+        edit.order = order.filter(Boolean);
+      }
+      if (groupTouched.current && JSON.stringify(groupOrder) !== JSON.stringify(initialGroupOrder)) {
+        edit.groupOrder = groupOrder;
+      }
+      if (groupBy !== initialGroupBy) edit.groupBy = groupBy || null;
       if (sortProperty) edit.sort = [[sortProperty, ascending]];
-      if (limit.trim()) edit.limit = Number(limit);
+      if (limit.trim() !== initialLimit.trim()) {
+        edit.limit = limit.trim() ? Number(limit) : null;
+      }
       if (Object.keys(edit).length === 1) { onSaved(); return; }
       const note = await host.readNote(path);
       const patches = await host.planBaseViewEdit(note.source, edit);
@@ -123,8 +258,15 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
     }
   }
 
+  const columnName = (id: string) => result.columns.find((column) => column.id === id)?.name ?? id;
+
   return (
     <form className="base-definition" aria-label={t("bases.definition", "View definition")} onSubmit={(event) => void save(event)}>
+      <div className="base-definition-head">
+        <h3>{t("bases.definition", "View definition")}</h3>
+        <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={onCancel}><Icon name="x" /></button>
+      </div>
+      {!path && <p className="instruction">{t("bases.definitionNeedsFile", "This is the automatic base. Save it as a .base file before editing its definition.")}</p>}
       <div className="base-definition-grid">
         <label>{t("bases.viewType", "View type")}
           <select value={kind} onChange={(event) => setKind(event.currentTarget.value)}>
@@ -132,18 +274,71 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
           </select>
         </label>
         <label>{t("bases.viewName", "Name")}
-          <input value={name} placeholder={kind} onChange={(event) => setName(event.currentTarget.value)} />
+          <input value={name} placeholder={current?.name ?? kind} onChange={(event) => setName(event.currentTarget.value)} />
         </label>
-        <label className="wide">{t("bases.viewFilters", "Filters (one expression per line)")}
-          <textarea rows={2} value={filters} placeholder={'type == "Project"'}
-            onChange={(event) => setFilters(event.currentTarget.value)} />
-        </label>
-        <label className="wide">{t("bases.viewColumns", "Columns (comma separated)")}
-          <input value={order} onChange={(event) => setOrder(event.currentTarget.value)} />
-        </label>
-        <label className="wide">{t("bases.viewGroupOrder", "Group order (comma separated)")}
-          <input value={groupOrder} placeholder={t("bases.defaultGroupOrder", "Default")}
-            onChange={(event) => { groupTouched.current = true; setGroupOrder(event.currentTarget.value); }} />
+      </div>
+
+      <fieldset className="base-definition-filters">
+        <legend>{t("bases.viewFilters", "Show only notes where")}</legend>
+        {rows.map((row, index) => (
+          <div className="base-filter-row" key={index}>
+            <select aria-label={t("bases.filterProperty", "Property")} value={row.property}
+              onChange={(event) => updateRow(index, { property: event.currentTarget.value })}>
+              <option value="">{t("bases.chooseProperty", "Choose a property…")}</option>
+              {result.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
+            </select>
+            <select aria-label={t("bases.filterOperator", "Condition")} value={row.operator}
+              onChange={(event) => updateRow(index, { operator: event.currentTarget.value as OperatorId })}>
+              {OPERATORS.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+            </select>
+            {row.operator !== "has" && row.operator !== "missing"
+              ? <input aria-label={t("bases.filterValue", "Value")} value={row.value} placeholder={t("bases.filterValueHint", "Value")}
+                  onChange={(event) => updateRow(index, { value: event.currentTarget.value })} />
+              : <span className="base-filter-row-note">{t("bases.filterAnyValue", "any value")}</span>}
+            <button type="button" className="icobtn" aria-label={t("bases.removeFilter", "Remove filter")}
+              onClick={() => { filtersTouched.current = true; setRows((currentRows) => currentRows.filter((_, rowIndex) => rowIndex !== index)); }}>
+              <Icon name="x" />
+            </button>
+          </div>
+        ))}
+        {rows.some((row) => row.raw) && <p className="instruction">{t("bases.filterAdvanced", "Some saved filters are advanced expressions. They are kept as written until you edit that row.")}</p>}
+        <button type="button" className="secondary" disabled={!path}
+          onClick={() => { filtersTouched.current = true; setRows((currentRows) => [...currentRows, { property: "", operator: "eq", value: "" }]); }}>
+          <Icon name="plus" />{t("bases.addFilter", "Add a filter")}
+        </button>
+      </fieldset>
+
+      <fieldset className="base-definition-columns">
+        <legend>{t("bases.viewColumns", "Columns")}</legend>
+        <div className="base-chip-list">
+          {order.map((id, index) => (
+            <span className="base-chip" key={`${id}-${index}`}>
+              {columnName(id)}
+              <button type="button" className="icobtn" aria-label={t("bases.removeColumn", "Remove column")}
+                onClick={() => { orderTouched.current = true; setOrder((currentOrder) => currentOrder.filter((_, columnIndex) => columnIndex !== index)); }}>
+                <Icon name="x" />
+              </button>
+            </span>
+          ))}
+        </div>
+        <div className="base-chip-add">
+          <select aria-label={t("bases.addColumn", "Add a column")} value=""
+            onChange={(event) => { if (event.currentTarget.value) addColumn(event.currentTarget.value); }}>
+            <option value="">{t("bases.addColumn", "Add a column…")}</option>
+            {result.columns.filter((column) => !order.includes(column.id)).map((column) => (
+              <option key={column.id} value={column.id}>{column.name}</option>
+            ))}
+          </select>
+        </div>
+        <p className="instruction">{t("bases.columnsHint", "Columns appear left to right in this order.")}</p>
+      </fieldset>
+
+      <div className="base-definition-grid">
+        <label>{t("bases.viewGroupBy", "Group by")}
+          <select value={groupBy} onChange={(event) => setGroupBy(event.currentTarget.value)}>
+            <option value="">{t("bases.noGrouping", "No grouping")}</option>
+            {result.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
+          </select>
         </label>
         <label>{t("bases.viewSort", "Sort by")}
           <select value={sortProperty} onChange={(event) => setSortProperty(event.currentTarget.value)}>
@@ -163,6 +358,29 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
             onChange={(event) => setLimit(event.currentTarget.value)} />
         </label>
       </div>
+
+      <fieldset className="base-definition-groups">
+        <legend>{t("bases.viewGroupOrder", "Group order")}</legend>
+        <div className="base-chip-list">
+          {groupOrder.map((value, index) => (
+            <span className="base-chip" key={`${value}-${index}`}>
+              {value}
+              <button type="button" className="icobtn" aria-label={t("bases.removeGroupValue", "Remove group value")}
+                onClick={() => { groupTouched.current = true; setGroupOrder((currentGroups) => currentGroups.filter((_, groupIndex) => groupIndex !== index)); }}>
+                <Icon name="x" />
+              </button>
+            </span>
+          ))}
+          {groupOrder.length === 0 && <span className="instruction">{t("bases.groupOrderDefault", "Default order")}</span>}
+        </div>
+        <div className="base-chip-add">
+          <input aria-label={t("bases.addGroupValue", "Add a group value")} value={groupDraft} placeholder={t("bases.groupValueHint", "e.g. Todo")}
+            onChange={(event) => setGroupDraft(event.currentTarget.value)}
+            onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addGroupValue(groupDraft); } }} />
+          <button type="button" className="secondary" onClick={() => addGroupValue(groupDraft)}>{t("common.add", "Add")}</button>
+        </div>
+      </fieldset>
+
       {problem && <p className="obj-problem" role="alert">{problem}</p>}
       <div className="actions">
         <button type="submit" disabled={saving || !path || !host.planBaseViewEdit}>
@@ -170,7 +388,6 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
         </button>
         <button type="button" className="secondary" onClick={onCancel}>{t("common.cancel", "Cancel")}</button>
       </div>
-      {!path && <p className="instruction">{t("bases.definitionNeedsFile", "Save the automatic base as a .base file before editing its definition.")}</p>}
     </form>
   );
 }

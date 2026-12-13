@@ -1707,6 +1707,8 @@ pub struct ViewInfo {
 pub struct QueryResult {
     pub views: Vec<ViewInfo>,
     pub view: usize,
+    /// The current view's `groupBy` property (column id), or null.
+    pub group_by: Option<String>,
     pub columns: Vec<Column>,
     pub groups: Vec<Group>,
     /// Matching notes before the view's limit.
@@ -1929,6 +1931,7 @@ impl Base {
                 })
                 .collect(),
             view: index,
+            group_by: self.views[index].group_by.as_ref().map(|(property, _)| property.clone()),
             columns: order
                 .iter()
                 .map(|id| Column {
@@ -2000,6 +2003,10 @@ pub struct ViewEdit {
     /// YAML `groupOrder`; an empty list removes the key.
     #[serde(rename = "groupOrder")]
     pub group_order: Option<Vec<String>>,
+    /// The view's `groupBy` property (a column id such as `note.status`);
+    /// `None` leaves the key alone, `Some(None)` removes it.
+    #[serde(rename = "groupBy")]
+    pub group_by: Option<Option<String>>,
     pub sort: Option<Vec<(String, bool)>>,
     /// Some(None) removes the `limit` key.
     pub limit: Option<Option<usize>>,
@@ -2077,6 +2084,11 @@ fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
             }
             out
         }),
+        "groupBy" => match edit.group_by.as_ref() {
+            None => None,
+            Some(None) => Some(String::new()),
+            Some(Some(property)) => Some(format!("{indent}groupBy:\n{indent}  property: {}\n", yaml_scalar(property))),
+        },
         "groupOrder" => match edit.group_order.as_ref() {
             None => None,
             Some(items) if items.is_empty() => Some(String::new()),
@@ -2136,6 +2148,7 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
         "filters",
         "order",
         "groupOrder",
+        "groupBy",
         "sort",
         "limit",
     ] {
