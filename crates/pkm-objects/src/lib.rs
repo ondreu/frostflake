@@ -1805,7 +1805,7 @@ frostflake:
   name: Meeting
   plural: Meetings
   icon: calendar
-  file_name: "{{date}} {{title}}"
+  file_name: \"{{date}} {{title}}\"
   properties:
     - key: held_on
       kind: date
