@@ -3832,7 +3832,7 @@ async function mermaidEditor(kind, url) {
     const connected = await stored();
     assert.equal(connected.replace(/^[ \t]*D --> C[^\n]*\n/m, ""), renamed.replace(added[0], ""),
       "adding an edge writes only its own line");
-    await editor.locator('[data-mermaid-edge="D-C"]').click();
+    await editor.locator('[data-mermaid-edge="D-C"]').dispatchEvent("click");
     await editor.locator("[data-mermaid-remove-edge]").click();
     await waitForBytes(page, path, encode(renamed.replace(added[0], "")));
 
