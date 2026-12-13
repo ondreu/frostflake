@@ -1137,6 +1137,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until("return document.body.innerText.includes('No object types yet')");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a type")));
   const form = "form[aria-label='New type']";
+  const editForm = "form[aria-label='Edit Person']";
   await setValue(`${form} input[placeholder='Person']`, "Person");
   await setValue(`${form} input[placeholder='People']`, "People");
   await setValue(`${form} input[placeholder='Templates/Person.md']`, TEMPLATE);
@@ -1207,7 +1208,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
-  await setValue(`${form} input[placeholder='Person']`, "Contact");
+  await setValue(`${editForm} input[placeholder='Person']`, "Contact");
   await objectsWindow.until("return /notes have type: Person/.test(document.body.innerText)");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Apply rename")));
   await objectsWindow.until("return /Renamed Person to Contact/.test(document.body.innerText)");
