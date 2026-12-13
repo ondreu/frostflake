@@ -1444,41 +1444,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 let mut final_path = metadata.path.clone();
                 if deleted {
                     if let Some(current) = &current {
-                        // Survival is judged against the version this
-                        // tombstone replaces, not the state revision.
-                        // Within one pull the state revision may already
-                        // have advanced to a version the deleter never
-                        // saw (a clean merge landed merged bytes at the
-                        // path, and `local` tracks them): the merged
-                        // bytes then differ from the state revision's
-                        // parent chain in a way the plain `edited` check
-                        // misses — it compares against `file.revision`,
-                        // which the merge just updated — and the bytes
-                        // would be deleted silently. When the tombstone's
-                        // parent is not the known head, this device holds
-                        // versions past the deleter's view; survive
-                        // unless the local bytes are exactly the parent's
-                        // revision (still carried in the base store).
-                        let parent_revision = match version.parent {
-                            Some(parent) if parent != file.version => {
-                                match self.transport.file_versions(version.file_id).await {
-                                    Ok(history) => history
-                                        .iter()
-                                        .find(|item| item.version.version_id == parent)
-                                        .and_then(|item| {
-                                            open_metadata(self.keys, self.vault, &item.version)
-                                                .ok()
-                                                .map(|meta| meta.revision)
-                                        }),
-                                    Err(_) => None,
-                                }
-                            }
-                            _ => None,
-                        };
-                        let merged_past_parent = parent_revision
-                            .as_deref()
-                            .is_some_and(|revision| revision != current.as_str());
-                        if edited || in_flight.is_some() || merged_past_parent {
+                        if edited || in_flight.is_some() {
                             // An edit concurrent with a delete wins: the file
                             // stays at its path (the next scan pushes it as a
                             // new version); the delete stays in history. A

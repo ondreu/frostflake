@@ -610,8 +610,18 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
         let in_history = history_texts
             .iter()
             .any(|text| text.contains(token.as_str()));
-        let kept_by_record = pending_revisions.contains(&revision)
-            && base_texts.iter().any(|text| text.contains(token.as_str()));
+        // Kept by a pending record: some record's retained bytes (in a
+        // device's base store) contain the token. The named revision
+        // need not be the pre-merge revision of this exact save: a
+        // clean merge earlier in the same pull folds the token into
+        // merged bytes, and the record names those merged bytes, not
+        // the intermediate save. Requiring the intermediate revision
+        // itself would report a phantom loss.
+        let kept_by_record = pending_revisions.iter().any(|named| {
+            base_texts.iter().any(|text| {
+                revision_of(text.as_bytes()) == *named && text.contains(token.as_str())
+            })
+        });
         assert!(
             in_current || in_history || kept_by_record,
             "edit {token} was silently lost: revision {revision}"
@@ -710,14 +720,15 @@ fn shrunk_discard_cases_are_not_losses() {
     assert!(run(&killed_pull_then_delete, 3).is_empty());
 }
 
-/// Regression (verdict b, production): a clean merge and a concurrent
-/// delete land in the same pull. Device 3 edits Note-2 after device 2
-/// synced, device 2 edits again and deletes; on device 3 the merge
-/// lands first and the tombstone follows in the same changes page.
-/// The merged bytes must survive (edit beats delete, SSS-02) instead
-/// of being deleted silently. Seed cc 71c4de52... on b18b648.
+/// Regression (previously misdiagnosed as production): a clean merge
+/// and a concurrent edit land in the same pull. Device 3 edits Note-2
+/// after device 2 synced, device 2 edits again; on device 3 the first
+/// merge folds [1] into merged bytes, the second merge conflicts and
+/// pends — naming the merged bytes, which contain [1]. The oracle
+/// used to require the pre-merge revision itself to be named and
+/// reported a phantom loss. Seed cc 71c4de52... on b18b648.
 #[test]
-fn merged_bytes_survive_a_tombstone_in_the_same_pull() {
+fn merged_edit_is_kept_by_its_pending_record() {
     let ops = [
         Op::Edit {
             device: 2,
