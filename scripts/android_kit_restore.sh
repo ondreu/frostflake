@@ -31,11 +31,11 @@ APK=${1:?usage: android_kit_restore.sh APK}
 ANDROID_HOME=${ANDROID_HOME:-$HOME/pkm-android-build/sdk}
 export ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_HOME
 # run_heavy.sh points ANDROID_AVD_HOME at the Data-disk scratch AVD home,
-# which has no pkm_test; the shared test AVD lives in ~/.android.
-if [ ! -e "${ANDROID_AVD_HOME:-$HOME/.android}/${ANDROID_AVD:-pkm_test}.ini" ]; then
-  if [ -e "$HOME/.android/${ANDROID_AVD:-pkm_test}.ini" ]; then
-    export ANDROID_AVD_HOME=$HOME/.android
-  fi
+# which has no pkm_test; the shared test AVD lives in ~/.android/avd.
+# Unsetting it restores the emulator's default search path.
+if [ ! -e "${ANDROID_AVD_HOME:-$HOME/.android/avd}/${ANDROID_AVD:-pkm_test}.ini" ] \
+  && [ -e "$HOME/.android/avd/${ANDROID_AVD:-pkm_test}.ini" ]; then
+  unset ANDROID_AVD_HOME
 fi
 ADB=${ADB:-$ANDROID_HOME/platform-tools/adb}
 EMULATOR=${EMULATOR:-$ANDROID_HOME/emulator/emulator}
