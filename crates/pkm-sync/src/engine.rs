@@ -3540,6 +3540,7 @@ mod tests {
                 materialized: true,
                 size: old.len() as u64,
                 content: None,
+                revive: false,
             },
         );
         futures_executor::block_on(store.save(&state)).unwrap();
