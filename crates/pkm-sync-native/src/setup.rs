@@ -511,24 +511,17 @@ pub fn recover_epoch_keys(
     ),
     SetupError,
 > {
-    let transport = crate::http_transport(server, vault, token, None)
-        .map_err(|_| SetupError::Failed)?;
-    let epochs = futures_executor::block_on(transport.epochs())
-        .map_err(|_| SetupError::Failed)?;
-    let chain = futures_executor::block_on(transport.chain())
-        .map_err(|_| SetupError::Failed)?;
+    let transport =
+        crate::http_transport(server, vault, token, None).map_err(|_| SetupError::Failed)?;
+    let epochs = futures_executor::block_on(transport.epochs()).map_err(|_| SetupError::Failed)?;
+    let chain = futures_executor::block_on(transport.chain()).map_err(|_| SetupError::Failed)?;
     let mut advanced = trust.clone();
     advanced
         .verify_chain(&chain.ops, vault)
         .map_err(|_| SetupError::Failed)?;
-    let ring = crate::wrapping::keyring_from_recovery(
-        kit,
-        initial.clone(),
-        &epochs,
-        &advanced,
-        vault,
-    )
-    .map_err(|_| SetupError::Failed)?;
+    let ring =
+        crate::wrapping::keyring_from_recovery(kit, initial.clone(), &epochs, &advanced, vault)
+            .map_err(|_| SetupError::Failed)?;
     Ok((ring.keys().clone(), advanced))
 }
 

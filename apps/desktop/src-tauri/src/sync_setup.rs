@@ -567,11 +567,19 @@ pub async fn server_setup(
             )
             .map_err(|_| keys_failed())?;
             let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
-                failed("sync_state", format!("The sync state could not be opened: {error}"))
+                failed(
+                    "sync_state",
+                    format!("The sync state could not be opened: {error}"),
+                )
             })?;
             store
                 .save_epoch_keys(&epoch_keys)
-                .map_err(|error| failed("sync_state", format!("The vault keys could not be saved: {error}")))?;
+                .map_err(|error| {
+                    failed(
+                        "sync_state",
+                        format!("The vault keys could not be saved: {error}"),
+                    )
+                })?;
             store_trust(files, &meta, &advanced)?;
         }
         files.save_server(&meta).map_err(|error| {

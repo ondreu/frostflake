@@ -426,8 +426,7 @@ impl FileStateStore {
     /// wrap once and keeps the keys here. Empty for ordinary devices.
     pub fn load_epoch_keys(
         &self,
-    ) -> Result<std::collections::BTreeMap<pkm_sync::KeyEpoch, pkm_sync::VaultKey>, SyncError>
-    {
+    ) -> Result<std::collections::BTreeMap<pkm_sync::KeyEpoch, pkm_sync::VaultKey>, SyncError> {
         let mut out = std::collections::BTreeMap::new();
         let Some(bytes) = read_optional(&self.root.join("epoch-keys.json")).map_err(state_error)?
         else {

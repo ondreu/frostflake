@@ -1960,7 +1960,10 @@ impl Store {
         if !root_admitted {
             return Ok(false);
         }
-        Ok(chain::replay_members(&owner, &ops).is_ok_and(|members| members.contains_key(&device)))
+        Ok(
+            chain::replay_members(&owner, &ops)
+                .is_ok_and(|members| members.contains_key(&device)),
+        )
     }
 
     /// The device a token belongs to, if it may use `vault`.

@@ -986,20 +986,33 @@ async fn a_rotated_vault_restores_its_notes_from_the_kit() {
     std::fs::write(dir_a.path().join("Note.md"), note).unwrap();
     let service_a = start_service(&h, &first, dir_a.path(), "Desktop", None);
     for _ in 0..200 {
-        if !h.server.store().heads(first.vault_id).unwrap().heads.is_empty() {
+        if !h
+            .server
+            .store()
+            .heads(first.vault_id)
+            .unwrap()
+            .heads
+            .is_empty()
+        {
             break;
         }
         thread::sleep(Duration::from_millis(50));
     }
     assert!(
-        !h.server.store().heads(first.vault_id).unwrap().heads.is_empty(),
+        !h.server
+            .store()
+            .heads(first.vault_id)
+            .unwrap()
+            .heads
+            .is_empty(),
         "the note never reached the server"
     );
     service_a.stop();
 
     // Restore with the kit and persist the recovery-unwrapped epoch keys,
     // exactly as the desktop host does at restore time.
-    let restored_kit = RecoveryKit::from_words_with_passphrase(&kit.words().join(" "), PASS).unwrap();
+    let restored_kit =
+        RecoveryKit::from_words_with_passphrase(&kit.words().join(" "), PASS).unwrap();
     let restored = recover_with(&h, &restored_kit, PASS).unwrap();
     assert_eq!(restored.vault_id, first.vault_id);
     let seeded = restored.trust.clone().expect("recover seeds trust");
@@ -1012,7 +1025,10 @@ async fn a_rotated_vault_restores_its_notes_from_the_kit() {
         &seeded,
     )
     .unwrap();
-    assert!(epoch_keys.contains_key(&epoch), "rotated epoch key missing: {epoch_keys:?}");
+    assert!(
+        epoch_keys.contains_key(&epoch),
+        "rotated epoch key missing: {epoch_keys:?}"
+    );
 
     let dir_b = tempfile::tempdir().unwrap();
     let service_b = start_service(&h, &restored, dir_b.path(), "Restored", Some(&epoch_keys));

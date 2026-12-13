@@ -1043,8 +1043,7 @@ impl SetupState {
                                 && let Some(genesis) = &claim.chain
                             {
                                 let gid = genesis.id();
-                                let bytes =
-                                    pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
+                                let bytes = pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
                                 credentials.trust =
                                     Some(pkm_sync_keys::chain_trust::PinnedTrust::new(
                                         genesis.signer.clone(),
