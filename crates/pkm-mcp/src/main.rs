@@ -3766,14 +3766,11 @@ impl Server {
                     for (index, entry) in types.iter_mut().enumerate() {
                         if let Ok((_, revision)) =
                             vault_clone.type_template_file(&set.types()[index].template)
+                            && let Some(object) = entry.as_object_mut()
                         {
-                            if let Some(object) = entry.as_object_mut() {
-                                object.insert(
-                                    "template_path".into(),
-                                    json!(set.types()[index].template),
-                                );
-                                object.insert("template_revision".into(), json!(revision));
-                            }
+                            object
+                                .insert("template_path".into(), json!(set.types()[index].template));
+                            object.insert("template_revision".into(), json!(revision));
                         }
                     }
                 }

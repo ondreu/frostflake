@@ -493,7 +493,7 @@ impl Vault {
         }
         // Folder move (plural folder only), batch moves with link updates.
         if before.folder == before.plural && next.folder != before.folder && self.can_batch() {
-            for path in &preview.notes {
+            for (index, path) in preview.notes.iter().enumerate() {
                 let Some((folder, name)) = path.rsplit_once('/') else {
                     continue;
                 };
@@ -522,7 +522,7 @@ impl Vault {
                     continue;
                 };
                 let move_batch = BatchRequest {
-                    batch_id: format!("{batch_id}-move-{}", target.replace('/', "-")),
+                    batch_id: format!("{batch_id}-move-{}", index),
                     items: vec![BatchItem {
                         item_id: "move".into(),
                         path: path.clone(),
@@ -541,7 +541,7 @@ impl Vault {
                     Err(_) => Vec::new(),
                 };
                 let request = BatchRequest {
-                    batch_id: format!("{batch_id}-move-{}", target.replace('/', "-")),
+                    batch_id: format!("{batch_id}-move-{index}"),
                     items: vec![BatchItem {
                         item_id: "move".into(),
                         path: path.clone(),
