@@ -3159,6 +3159,80 @@ async function createImport(kind, url) {
     const droppedErrors = page.errors.slice(errorsBeforeDrop);
     assert.ok(droppedErrors.every((error) => /not valid UTF-8/.test(String(error?.message ?? error))),
       `unexpected page errors: ${droppedErrors.map((e) => String(e?.message ?? e)).join(", ")}`);
+
+    // Drop a link onto the note: the URL text lands in the note bytes, and
+    // nothing is fetched or imported for it.
+    await page.evaluate(async () => {
+      const data = new DataTransfer();
+      data.setData("text/uri-list", "https://example.invalid/page\n");
+      const view = document.querySelectorAll(".preview .ProseMirror")[0];
+      const rect = view.getBoundingClientRect();
+      const ev = new DragEvent("drop", {
+        bubbles: true, cancelable: true,
+        clientX: rect.left + 20, clientY: rect.top + 20,
+      });
+      Object.defineProperty(ev, "dataTransfer", { value: data });
+      view.dispatchEvent(ev);
+    });
+    const linkLanded = await page.waitForFunction(async () => {
+      const bytes = await window.pkmSpike.store.readBytes("Web plain note.md");
+      return bytes !== null
+        && new TextDecoder().decode(bytes).includes("https://example.invalid/page");
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(linkLanded, true, "dropped link text landed in the note");
+    assert.deepEqual(
+      (await window.pkmSpike.store.list()).filter((path) => path.startsWith("https:")),
+      [],
+      "a dropped link imported nothing",
+    );
+
+    // Import a folder through the explorer picker: files keep their shape,
+    // hidden entries are skipped, and a taken path lands beside, never on top.
+    await page.evaluate(async () => {
+      const input = document.querySelector('input[aria-label="Import a folder"]');
+      if (!input) throw new Error("no import-folder control");
+      const files = [
+        new File(["# From another app\n"], "note.md", { type: "text/markdown" }),
+        new File(["plain bytes"], "data.txt", { type: "text/plain" }),
+        new File(["{}"], ".hidden.json", { type: "application/json" }),
+      ];
+      for (const file of files) {
+        Object.defineProperty(file, "webkitRelativePath", { value: `Imported/${file.name}` });
+      }
+      const transfer = new DataTransfer();
+      for (const file of files) transfer.items.add(file);
+      Object.defineProperty(input, "files", { value: transfer.files });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const folderLanded = await page.waitForFunction(async () => {
+      const all = await window.pkmSpike.store.list();
+      return all.includes("Imported/note.md") && all.includes("Imported/data.txt");
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(folderLanded, true, "folder import landed with its shape");
+    assert.equal((await exportBytes(page))["Imported/note.md"].toString("utf8"), "# From another app\n");
+    assert.deepEqual(
+      (await window.pkmSpike.store.list()).filter((path) => path.includes(".hidden")),
+      [],
+      "folder import skipped the hidden entry",
+    );
+
+    // A PDF embed shows its first page and an audio embed a player, rather
+    // than a plain link.
+    await page.evaluate(async () => {
+      const store = window.pkmSpike.store;
+      await store.put("Attachments/show.pdf", new TextEncoder().encode("%PDF-1.7 synthetic\n"));
+      await store.put("Attachments/tone.mp3", new TextEncoder().encode("ID3 synthetic audio"));
+      await store.put("Media note.md", new TextEncoder().encode(
+        "# Media\n\n![[Attachments/show.pdf]]\n\n![[Attachments/tone.mp3]]\n",
+      ));
+    });
+    await page.reload();
+    await page.locator('nav[aria-label="Files"]').waitFor();
+    await page.locator('button[title="Media note.md"]').click();
+    await page.locator("iframe.att-pdf").waitFor({ timeout: 20000 });
+    await page.locator("audio.att-media").waitFor({ timeout: 20000 });
+    assert.equal(await page.evaluate(() => document.querySelectorAll("a[href*='show.pdf']").length), 0,
+      "the PDF embed is a preview, not a bare link");
     await context.close();
     report.createImport = report.createImport ?? [];
     report.createImport.push({ requested: kind, store: page.store.kind });
