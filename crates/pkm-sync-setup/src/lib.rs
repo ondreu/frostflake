@@ -1039,17 +1039,17 @@ impl SetupState {
                             // A claim pins its genesis; a restore seeds
                             // trust from the kit's root instead (the host
                             // completes the member set from the chain).
-                            if !claim.recover {
-                                if let Some(genesis) = &claim.chain {
-                                    let gid = genesis.id();
-                                    let bytes =
-                                        pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
-                                    credentials.trust =
-                                        Some(pkm_sync_keys::chain_trust::PinnedTrust::new(
-                                            genesis.signer.clone(),
-                                            bytes,
-                                        ));
-                                }
+                            if !claim.recover
+                                && let Some(genesis) = &claim.chain
+                            {
+                                let gid = genesis.id();
+                                let bytes =
+                                    pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
+                                credentials.trust =
+                                    Some(pkm_sync_keys::chain_trust::PinnedTrust::new(
+                                        genesis.signer.clone(),
+                                        bytes,
+                                    ));
                             }
                             Next::Done(SetupResult::Claimed(credentials))
                         }

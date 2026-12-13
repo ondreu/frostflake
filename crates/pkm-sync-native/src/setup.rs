@@ -491,6 +491,47 @@ pub fn recover_device_with_ca(
     }
 }
 
+/// Unwraps every existing epoch key from its recovery wrap for a device
+/// that just restored its vault from the kit: epochs published before
+/// the restore have no device wrap for this fresh device, so the kit is
+/// the only way in. The served chain is verified against the seeded
+/// trust pin first, and the advanced pin comes back with the keys. The
+/// caller persists both; the words and passphrase never leave the kit.
+pub fn recover_epoch_keys(
+    server: &str,
+    vault: VaultId,
+    token: &str,
+    kit: &RecoveryKit,
+    initial: &VaultKey,
+    trust: &crate::PinnedTrust,
+) -> Result<
+    (
+        std::collections::BTreeMap<pkm_sync::KeyEpoch, VaultKey>,
+        crate::PinnedTrust,
+    ),
+    SetupError,
+> {
+    let transport = crate::http_transport(server, vault, token, None)
+        .map_err(|_| SetupError::Failed)?;
+    let epochs = futures_executor::block_on(transport.epochs())
+        .map_err(|_| SetupError::Failed)?;
+    let chain = futures_executor::block_on(transport.chain())
+        .map_err(|_| SetupError::Failed)?;
+    let mut advanced = trust.clone();
+    advanced
+        .verify_chain(&chain.ops, vault)
+        .map_err(|_| SetupError::Failed)?;
+    let ring = crate::wrapping::keyring_from_recovery(
+        kit,
+        initial.clone(),
+        &epochs,
+        &advanced,
+        vault,
+    )
+    .map_err(|_| SetupError::Failed)?;
+    Ok((ring.keys().clone(), advanced))
+}
+
 /// Opens a pairing slot as a chained member (docs 4.9): the host signs
 /// the joiner's `Add` op and seals the pinned root public key. The
 /// returned offer is also available from [`PairingHost::offer`].

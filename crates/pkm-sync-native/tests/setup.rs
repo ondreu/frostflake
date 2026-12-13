@@ -837,6 +837,7 @@ fn start_service(
     credentials: &setup::ServerCredentials,
     dir: &std::path::Path,
     device_name: &str,
+    epoch_keys: Option<&std::collections::BTreeMap<pkm_sync::KeyEpoch, pkm_sync::VaultKey>>,
 ) -> SyncService {
     let vault = pkm_vault_fs::Vault::open(dir).unwrap();
     let mut replica = vault.view().unwrap();
@@ -847,6 +848,9 @@ fn start_service(
     store.save_signing_key(&credentials.signing_key).unwrap();
     if let Some(trust) = &credentials.trust {
         store.save_trust(trust).unwrap();
+    }
+    if let Some(keys) = epoch_keys {
+        store.save_epoch_keys(keys).unwrap();
     }
     let config = SyncConfig {
         server: h.base.clone(),
@@ -891,7 +895,7 @@ async fn a_passphrase_kit_restores_the_same_vault_and_its_notes() {
     let dir_a = tempfile::tempdir().unwrap();
     let note = b"\xef\xbb\xbf# Kit note\r\n\r\nsynced bytes\r\n";
     std::fs::write(dir_a.path().join("Note.md"), note).unwrap();
-    let service_a = start_service(&h, &first, dir_a.path(), "Desktop");
+    let service_a = start_service(&h, &first, dir_a.path(), "Desktop", None);
     for _ in 0..200 {
         if !h
             .server
@@ -943,7 +947,7 @@ async fn a_passphrase_kit_restores_the_same_vault_and_its_notes() {
     assert!(names.contains(&"Restored"), "devices: {names:?}");
 
     let dir_b = tempfile::tempdir().unwrap();
-    let service_b = start_service(&h, &restored, dir_b.path(), "Restored");
+    let service_b = start_service(&h, &restored, dir_b.path(), "Restored", None);
     let mut arrived = None;
     for _ in 0..200 {
         if let Ok(bytes) = std::fs::read(dir_b.path().join("Note.md")) {
@@ -954,5 +958,72 @@ async fn a_passphrase_kit_restores_the_same_vault_and_its_notes() {
     }
     service_b.stop();
     service_a.stop();
+    assert_eq!(arrived.as_deref(), Some(note.as_slice()));
+}
+
+/// After a rotation, epochs published before a kit restore have no
+/// device wrap for the fresh device. The restore unwraps them from
+/// their recovery wraps and keeps the keys in the sync state; the
+/// service merges them into its ring, so a note synced at the rotated
+/// epoch still arrives byte for byte. Without the persisted keys the
+/// recovered service cannot open the note at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rotated_vault_restores_its_notes_from_the_kit() {
+    const PASS: &str = "the synthetic rotated restore passphrase";
+    let h = Harness::new(Duration::from_secs(300)).await;
+    let kit = RecoveryKit::generate_with_passphrase(PASS);
+    let first = claim_with_passphrase(&h, &kit, PASS);
+
+    // Rotate once (as a device removal would), then sync at the new epoch.
+    let state_dir = tempfile::tempdir().unwrap();
+    let state = FileStateStore::open(state_dir.path()).unwrap();
+    state.save_wrapping_key(&first.wrapping_key).unwrap();
+    let epoch = tokio::task::block_in_place(|| rotate_once(&h, &first, &state));
+    assert!(!epoch.is_initial());
+
+    let dir_a = tempfile::tempdir().unwrap();
+    let note = b"rotated-epoch bytes\r\n";
+    std::fs::write(dir_a.path().join("Note.md"), note).unwrap();
+    let service_a = start_service(&h, &first, dir_a.path(), "Desktop", None);
+    for _ in 0..200 {
+        if !h.server.store().heads(first.vault_id).unwrap().heads.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        !h.server.store().heads(first.vault_id).unwrap().heads.is_empty(),
+        "the note never reached the server"
+    );
+    service_a.stop();
+
+    // Restore with the kit and persist the recovery-unwrapped epoch keys,
+    // exactly as the desktop host does at restore time.
+    let restored_kit = RecoveryKit::from_words_with_passphrase(&kit.words().join(" "), PASS).unwrap();
+    let restored = recover_with(&h, &restored_kit, PASS).unwrap();
+    assert_eq!(restored.vault_id, first.vault_id);
+    let seeded = restored.trust.clone().expect("recover seeds trust");
+    let (epoch_keys, _advanced) = setup::recover_epoch_keys(
+        &h.base,
+        restored.vault_id,
+        &restored.token,
+        &restored_kit,
+        &restored.key,
+        &seeded,
+    )
+    .unwrap();
+    assert!(epoch_keys.contains_key(&epoch), "rotated epoch key missing: {epoch_keys:?}");
+
+    let dir_b = tempfile::tempdir().unwrap();
+    let service_b = start_service(&h, &restored, dir_b.path(), "Restored", Some(&epoch_keys));
+    let mut arrived = None;
+    for _ in 0..200 {
+        if let Ok(bytes) = std::fs::read(dir_b.path().join("Note.md")) {
+            arrived = Some(bytes);
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    service_b.stop();
     assert_eq!(arrived.as_deref(), Some(note.as_slice()));
 }

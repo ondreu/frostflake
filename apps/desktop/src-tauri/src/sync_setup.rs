@@ -431,7 +431,14 @@ pub async fn server_setup(
         // An existing kit restores its keys from the words and optional
         // passphrase. Nothing about it is stored outside the draft on screen.
         let restoring = restore.is_some();
+        // Kept only while this call runs, to unwrap the restored vault's
+        // epoch keys from their recovery wraps below; never stored.
+        let mut restore_material: Option<(String, String)> = None;
         if let Some(restore) = restore {
+            restore_material = Some((
+                restore.words.clone(),
+                restore.passphrase.clone().unwrap_or_default(),
+            ));
             let draft = KitDraft::restore(
                 &restore.words,
                 restore.passphrase.as_deref().unwrap_or(""),
@@ -530,6 +537,42 @@ pub async fn server_setup(
         store_signing_key(files, &meta, &credentials.signing_key)?;
         if let Some(trust) = &credentials.trust {
             store_trust(files, &meta, trust)?;
+        }
+        if restoring {
+            // Epochs published before this restore have no wrap for this
+            // fresh device; unwrap them from their recovery wraps with
+            // the kit while it is still in hand, and keep the keys (and
+            // the chain-verified trust pin) beside the other secrets.
+            let keys_failed = || {
+                failed(
+                    "server_setup_failed",
+                    "The restored vault keys could not be read. Check the server address, then try again.",
+                )
+            };
+            let (words, passphrase) = restore_material.expect("restore material");
+            let kit = if passphrase.is_empty() {
+                pkm_mesh::RecoveryKit::from_words(&words)
+            } else {
+                pkm_mesh::RecoveryKit::from_words_with_passphrase(&words, &passphrase)
+            }
+            .map_err(|_| failed("kit_mismatch", KIT_MISMATCH))?;
+            let seeded = credentials.trust.clone().ok_or_else(keys_failed)?;
+            let (epoch_keys, advanced) = server_setup::recover_epoch_keys(
+                &credentials.server,
+                credentials.vault_id,
+                &credentials.token,
+                &kit,
+                &credentials.key,
+                &seeded,
+            )
+            .map_err(|_| keys_failed())?;
+            let store = FileStateStore::open(files.dir.join(&meta.state)).map_err(|error| {
+                failed("sync_state", format!("The sync state could not be opened: {error}"))
+            })?;
+            store
+                .save_epoch_keys(&epoch_keys)
+                .map_err(|error| failed("sync_state", format!("The vault keys could not be saved: {error}")))?;
+            store_trust(files, &meta, &advanced)?;
         }
         files.save_server(&meta).map_err(|error| {
             failed(
