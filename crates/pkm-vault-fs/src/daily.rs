@@ -300,9 +300,13 @@ impl Vault {
     /// plugin, or the date-named notes this vault already has) when one
     /// was found, else the defaults. This is the reading MCP
     /// `daily_note`/`list_daily_notes` use when the caller omits
-    /// settings, and the one `add_task` targets: an external vault
-    /// keeps its own daily setup, and no surface ever invents a foreign
-    /// `Daily/` folder for it. Explicit caller settings are untouched.
+    /// settings, and the one `add_task` targets when no settings are
+    /// passed explicitly: an external vault keeps its own daily setup,
+    /// and no MCP surface ever invents a foreign `Daily/` folder for it.
+    /// The app UI never relies on this fallback — it always passes the
+    /// settings the Daily view uses (the device's, or the vault
+    /// convention only after the user chose "Use them") — so a UI task
+    /// lands in the same file the Daily view shows.
     pub fn daily_settings(&self) -> DailySettings {
         match self.detect_conventions().daily {
             Some(detected) => DailySettings {

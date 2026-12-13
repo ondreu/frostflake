@@ -230,6 +230,7 @@ fn append_task_batch_and_toggle_paths_keep_other_bytes() {
             Some("Daily.md"),
             Some("2026-03-07T09:05:00+01:00"),
             true,
+            None,
         )
         .unwrap();
     let mut after = vault.read_note("Daily.md").unwrap().into_source();

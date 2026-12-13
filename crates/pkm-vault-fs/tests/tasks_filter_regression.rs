@@ -44,7 +44,9 @@ fn add_task_appends_one_line_and_preserves_every_other_byte() {
     fs::write(root.path().join("Daily/2026-12-10.md"), before).unwrap();
     let vault = Vault::open(root.path()).unwrap();
 
-    let receipt = vault.add_task("Call Ada", None, Some(NOW), true).unwrap();
+    let receipt = vault
+        .add_task("Call Ada", None, Some(NOW), true, None)
+        .unwrap();
     assert_eq!(receipt.path, "Daily/2026-12-10.md");
     let after = fs::read_to_string(root.path().join(&receipt.path)).unwrap();
     let expected = format!("{before}\r\n- [ ] Call Ada #task\r\n");
@@ -57,7 +59,9 @@ fn add_task_creates_a_missing_daily_note() {
     let batch = tempfile::tempdir().unwrap();
     let vault = Vault::open_with_batch_state(root.path(), batch.path()).unwrap();
 
-    let receipt = vault.add_task("Call Ada", None, Some(NOW), true).unwrap();
+    let receipt = vault
+        .add_task("Call Ada", None, Some(NOW), true, None)
+        .unwrap();
     assert_eq!(receipt.path, "Daily/2026-12-10.md");
     let after = fs::read_to_string(root.path().join(&receipt.path)).unwrap();
     assert!(after.contains("- [ ] Call Ada #task\n"), "{after:?}");
@@ -68,8 +72,28 @@ fn add_task_in_a_read_only_vault_writes_nothing() {
     let root = tempfile::tempdir().unwrap();
     let vault = Vault::open(root.path()).unwrap();
     let error = vault
-        .add_task("Call Ada", None, Some(NOW), false)
+        .add_task("Call Ada", None, Some(NOW), false, None)
         .unwrap_err();
     assert_eq!(error.code(), "read_only");
     assert!(!root.path().join("Daily/2026-12-10.md").exists());
+}
+
+#[test]
+fn add_task_uses_the_default_daily_settings_not_the_detected_convention() {
+    let root = tempfile::tempdir().unwrap();
+    let batch = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+    fs::write(
+        root.path().join(".obsidian/daily-notes.json"),
+        "{\"folder\":\"Diary\",\"format\":\"DD.MM.YYYY\",\"template\":\"\"}\n",
+    )
+    .unwrap();
+    let vault = Vault::open_with_batch_state(root.path(), batch.path()).unwrap();
+
+    let receipt = vault
+        .add_task("Call Ada", None, Some(NOW), true, None)
+        .unwrap();
+    assert_eq!(receipt.path, "Daily/2026-12-10.md");
+    assert!(root.path().join("Daily/2026-12-10.md").exists());
+    assert!(!root.path().join("Diary").exists());
 }
