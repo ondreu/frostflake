@@ -67,6 +67,14 @@ impl Transport for Direct<'_> {
     ) -> Result<Vec<pkm_sync::Sequenced>, SyncError> {
         self.store().file_versions(self.vault, file).map_err(server)
     }
+    async fn checkpoints(&self) -> Result<Vec<pkm_sync::Checkpoint>, SyncError> {
+        self.store().checkpoints(self.vault).map_err(server)
+    }
+    async fn publish_checkpoint(&self, checkpoint: &pkm_sync::Checkpoint) -> Result<(), SyncError> {
+        self.store()
+            .publish_checkpoint(self.vault, checkpoint)
+            .map_err(server)
+    }
 }
 
 impl Direct<'_> {
