@@ -54,7 +54,9 @@ impl fmt::Display for SetupError {
             Self::Declined => "The other device declined this one.",
             Self::TooMany => "Too many pairing attempts. Try again later.",
             Self::Revoked => "This device was removed from the vault.",
-            Self::RecoverRefused => "The words or passphrase do not match. Check both and try again.",
+            Self::RecoverRefused => {
+                "The words or passphrase do not match. Check both and try again."
+            }
             Self::Protocol => "The server sent something this app did not understand.",
             Self::DeviceList => "The device list could not be read.",
             Self::DeviceRemove => "The device could not be removed.",
@@ -904,14 +906,37 @@ impl SetupState {
                 }
             }
             Inner::Join(join) => match join.phase {
-                JoinPhase::Discover => Ok(HttpRequest { method: "GET", path: "/v1/pairing".into(), headers: Vec::new(), body: None }),
+                JoinPhase::Discover => Ok(HttpRequest {
+                    method: "GET",
+                    path: "/v1/pairing".into(),
+                    headers: Vec::new(),
+                    body: None,
+                }),
                 JoinPhase::SendStart => {
                     let slot = join.slot.as_deref().ok_or(SetupError::Protocol)?;
-                    Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{slot}/messages"), headers: join.secret.as_ref().map(|s| vec![("X-Pairing-Secret".into(), s.clone())]).unwrap_or_default(), body: Some(mailbox_message(&join.start)) })
+                    Ok(HttpRequest {
+                        method: "POST",
+                        path: format!("/v1/pairing/{slot}/messages"),
+                        headers: join
+                            .secret
+                            .as_ref()
+                            .map(|s| vec![("X-Pairing-Secret".into(), s.clone())])
+                            .unwrap_or_default(),
+                        body: Some(mailbox_message(&join.start)),
+                    })
                 }
                 JoinPhase::WaitHost | JoinPhase::WaitEnvelope => {
                     let slot = join.slot.as_deref().ok_or(SetupError::Protocol)?;
-                    Ok(HttpRequest { method: "GET", path: format!("/v1/pairing/{slot}/messages?after={}", join.after), headers: join.secret.as_ref().map(|s| vec![("X-Pairing-Secret".into(), s.clone())]).unwrap_or_default(), body: None })
+                    Ok(HttpRequest {
+                        method: "GET",
+                        path: format!("/v1/pairing/{slot}/messages?after={}", join.after),
+                        headers: join
+                            .secret
+                            .as_ref()
+                            .map(|s| vec![("X-Pairing-Secret".into(), s.clone())])
+                            .unwrap_or_default(),
+                        body: None,
+                    })
                 }
                 JoinPhase::SendConfirm => {
                     let slot = join.slot.as_deref().ok_or(SetupError::Protocol)?;
@@ -926,20 +951,72 @@ impl SetupState {
                     if join.session {
                         body.push_str(&format!("\n{SESSION_REQUEST}"));
                     }
-                    Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{slot}/messages"), headers: join.secret.as_ref().map(|s| vec![("X-Pairing-Secret".into(), s.clone())]).unwrap_or_default(), body: Some(mailbox_message(&pake.seal(JOINER, body.as_bytes()))) })
+                    Ok(HttpRequest {
+                        method: "POST",
+                        path: format!("/v1/pairing/{slot}/messages"),
+                        headers: join
+                            .secret
+                            .as_ref()
+                            .map(|s| vec![("X-Pairing-Secret".into(), s.clone())])
+                            .unwrap_or_default(),
+                        body: Some(mailbox_message(&pake.seal(JOINER, body.as_bytes()))),
+                    })
                 }
             },
             Inner::Host(host) => match host.phase {
-                HostPhase::CreateSlot => Ok(HttpRequest { method: "POST", path: format!("/v1/vaults/{}/pairing", host.vault), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: Some(b"{}".to_vec()) }),
-                HostPhase::WaitJoiner | HostPhase::WaitConfirm => Ok(HttpRequest { method: "GET", path: format!("/v1/pairing/{}/messages?after={}", host.slot, host.after), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: None }),
-                HostPhase::SendHost => Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{}/messages", host.slot), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: Some(mailbox_message(&host.host_message)) }),
-                HostPhase::Approve => Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{}/approve", host.slot), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: Some(serde_json::to_vec(&approve_body(host)).map_err(|_| SetupError::Protocol)?) }),
-                HostPhase::SendEnvelope => Ok(HttpRequest { method: "POST", path: format!("/v1/pairing/{}/messages", host.slot), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: Some(mailbox_message(&host.envelope)) }),
-                HostPhase::Cancel => Ok(HttpRequest { method: "DELETE", path: format!("/v1/pairing/{}", host.slot), headers: vec![("Authorization".into(), format!("Bearer {}", host.token))], body: None }),
+                HostPhase::CreateSlot => Ok(HttpRequest {
+                    method: "POST",
+                    path: format!("/v1/vaults/{}/pairing", host.vault),
+                    headers: vec![("Authorization".into(), format!("Bearer {}", host.token))],
+                    body: Some(b"{}".to_vec()),
+                }),
+                HostPhase::WaitJoiner | HostPhase::WaitConfirm => Ok(HttpRequest {
+                    method: "GET",
+                    path: format!("/v1/pairing/{}/messages?after={}", host.slot, host.after),
+                    headers: vec![("Authorization".into(), format!("Bearer {}", host.token))],
+                    body: None,
+                }),
+                HostPhase::SendHost => Ok(HttpRequest {
+                    method: "POST",
+                    path: format!("/v1/pairing/{}/messages", host.slot),
+                    headers: vec![("Authorization".into(), format!("Bearer {}", host.token))],
+                    body: Some(mailbox_message(&host.host_message)),
+                }),
+                HostPhase::Approve => Ok(HttpRequest {
+                    method: "POST",
+                    path: format!("/v1/pairing/{}/approve", host.slot),
+                    headers: vec![("Authorization".into(), format!("Bearer {}", host.token))],
+                    body: Some(
+                        serde_json::to_vec(&approve_body(host))
+                            .map_err(|_| SetupError::Protocol)?,
+                    ),
+                }),
+                HostPhase::SendEnvelope => Ok(HttpRequest {
+                    method: "POST",
+                    path: format!("/v1/pairing/{}/messages", host.slot),
+                    headers: vec![("Authorization".into(), format!("Bearer {}", host.token))],
+                    body: Some(mailbox_message(&host.envelope)),
+                }),
+                HostPhase::Cancel => Ok(HttpRequest {
+                    method: "DELETE",
+                    path: format!("/v1/pairing/{}", host.slot),
+                    headers: vec![("Authorization".into(), format!("Bearer {}", host.token))],
+                    body: None,
+                }),
                 HostPhase::Approval => Err(SetupError::Protocol),
             },
-            Inner::Devices(devices) => Ok(HttpRequest { method: "GET", path: format!("/v1/vaults/{}/devices", devices.vault), headers: vec![("Authorization".into(), format!("Bearer {}", devices.token))], body: None }),
-            Inner::Remove(remove) => Ok(HttpRequest { method: "DELETE", path: format!("/v1/vaults/{}/devices/{}", remove.vault, remove.device), headers: vec![("Authorization".into(), format!("Bearer {}", remove.token))], body: None }),
+            Inner::Devices(devices) => Ok(HttpRequest {
+                method: "GET",
+                path: format!("/v1/vaults/{}/devices", devices.vault),
+                headers: vec![("Authorization".into(), format!("Bearer {}", devices.token))],
+                body: None,
+            }),
+            Inner::Remove(remove) => Ok(HttpRequest {
+                method: "DELETE",
+                path: format!("/v1/vaults/{}/devices/{}", remove.vault, remove.device),
+                headers: vec![("Authorization".into(), format!("Bearer {}", remove.token))],
+                body: None,
+            }),
         }
     }
 
@@ -965,11 +1042,13 @@ impl SetupState {
                             if !claim.recover {
                                 if let Some(genesis) = &claim.chain {
                                     let gid = genesis.id();
-                                    let bytes = pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
-                                    credentials.trust = Some(pkm_sync_keys::chain_trust::PinnedTrust::new(
-                                        genesis.signer.clone(),
-                                        bytes,
-                                    ));
+                                    let bytes =
+                                        pkm_sync::chain::decode_hex_32(&gid).unwrap_or([0; 32]);
+                                    credentials.trust =
+                                        Some(pkm_sync_keys::chain_trust::PinnedTrust::new(
+                                            genesis.signer.clone(),
+                                            bytes,
+                                        ));
                                 }
                             }
                             Next::Done(SetupResult::Claimed(credentials))

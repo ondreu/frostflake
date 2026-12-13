@@ -787,9 +787,7 @@ fn claim_with_passphrase(
     kit: &RecoveryKit,
     passphrase: &str,
 ) -> setup::ServerCredentials {
-    let owner = pkm_sync_native::DeviceSigningKey::from_bytes(
-        kit.owner_signing_secret(passphrase),
-    );
+    let owner = pkm_sync_native::DeviceSigningKey::from_bytes(kit.owner_signing_secret(passphrase));
     let signing = pkm_sync_native::DeviceSigningKey::generate().unwrap();
     let wrapping = pkm_sync_native::WrappingKey::generate().unwrap();
     let device_id = DeviceId::from_bytes([0xA1; 16]);
@@ -895,21 +893,39 @@ async fn a_passphrase_kit_restores_the_same_vault_and_its_notes() {
     std::fs::write(dir_a.path().join("Note.md"), note).unwrap();
     let service_a = start_service(&h, &first, dir_a.path(), "Desktop");
     for _ in 0..200 {
-        if !h.server.store().heads(first.vault_id).unwrap().heads.is_empty() {
+        if !h
+            .server
+            .store()
+            .heads(first.vault_id)
+            .unwrap()
+            .heads
+            .is_empty()
+        {
             break;
         }
         thread::sleep(Duration::from_millis(50));
     }
     assert!(
-        !h.server.store().heads(first.vault_id).unwrap().heads.is_empty(),
+        !h.server
+            .store()
+            .heads(first.vault_id)
+            .unwrap()
+            .heads
+            .is_empty(),
         "the note never reached the server"
     );
 
     // Wrong passphrase and a foreign kit are both refused, same answer.
     let renamed = RecoveryKit::from_words_with_passphrase(&kit.words().join(" "), WRONG).unwrap();
-    assert!(recover_with(&h, &renamed, WRONG).is_err(), "a wrong passphrase was admitted");
+    assert!(
+        recover_with(&h, &renamed, WRONG).is_err(),
+        "a wrong passphrase was admitted"
+    );
     let foreign = RecoveryKit::generate_with_passphrase(PASS);
-    assert!(recover_with(&h, &foreign, PASS).is_err(), "a foreign kit was admitted");
+    assert!(
+        recover_with(&h, &foreign, PASS).is_err(),
+        "a foreign kit was admitted"
+    );
     let devices = setup::devices(&h.base, first.vault_id, &first.token).unwrap();
     assert_eq!(devices.len(), 1, "a refused restore admitted a device");
 

@@ -69,7 +69,9 @@ impl fmt::Display for SetupError {
             Self::Declined => "The other device declined this one.",
             Self::TooMany => "Too many pairing attempts. Try again later.",
             Self::Revoked => "This device was removed from the vault.",
-            Self::RecoverRefused => "The words or passphrase do not match. Check both and try again.",
+            Self::RecoverRefused => {
+                "The words or passphrase do not match. Check both and try again."
+            }
             Self::Protocol => "The server sent something this app did not understand.",
             Self::DeviceList => "The device list could not be read.",
             Self::DeviceRemove => "The device could not be removed.",
@@ -433,7 +435,14 @@ pub fn recover_device(
     recovery_public: &str,
     owner_secret: [u8; 32],
 ) -> Result<ServerCredentials, SetupError> {
-    recover_device_with_ca(server, device_name, key, recovery_public, owner_secret, None)
+    recover_device_with_ca(
+        server,
+        device_name,
+        key,
+        recovery_public,
+        owner_secret,
+        None,
+    )
 }
 
 /// Like [`recover_device`], trusting an additional private CA.
@@ -460,14 +469,8 @@ pub fn recover_device_with_ca(
         &signing_key.public_hex(),
         &wrapping_key.public_hex(),
     );
-    let state = SetupState::recover(
-        server,
-        device_name,
-        key,
-        recovery_public.to_owned(),
-        add,
-    )
-    .map_err(core_error)?;
+    let state = SetupState::recover(server, device_name, key, recovery_public.to_owned(), add)
+        .map_err(core_error)?;
     match drive(state, &client)? {
         SetupResult::Claimed(found) => {
             let mut out = credentials(client.base, found, wrapping_key, signing_key);
