@@ -3869,8 +3869,13 @@ async function mermaidEditor(kind, url) {
     await phone.setViewportSize({ width: 390, height: 844 });
     await phone.goto(`${url}?store=${kind}`);
     await phone.waitForFunction(() => window.pkmSpike);
-    await openNote(phone, path, "preview");
-    const phoneFigure = phone.locator(".preview figure.mermaid").first();
+    const phoneFiles = phone.locator('nav[aria-label="Files"]');
+    const dataFolder = phoneFiles.locator('button[title="Data"]');
+    if ((await dataFolder.getAttribute("aria-expanded")) !== "true") await dataFolder.click();
+    await phoneFiles.locator(`button[title="${path}"]`).click();
+    await phone.locator(`.phone-doc .note-header[data-path="${path}"]`).waitFor({ state: "attached" });
+    const phoneFigure = phone.locator(".phone-doc figure.mermaid").first();
+    await phoneFigure.waitFor();
     await phoneFigure.locator(".diagram-options summary").click();
     await phoneFigure.getByRole("button", { name: "Visual editor" }).click();
     await phone.locator(".mermaid-editor").waitFor();
