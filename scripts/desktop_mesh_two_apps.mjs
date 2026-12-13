@@ -85,7 +85,9 @@ let secondDriverError = "";
 async function startSecondDriver() {
   // The first driver owns 4444 and its native WebDriver on 4445; use a
   // separate pair so the two sessions never reach the same native driver.
-  secondDriverProcess = spawn("tauri-driver", ["--port", "4555", "--native-port", "4556"]);
+  secondDriverProcess = spawn("tauri-driver", ["--port", "4555", "--native-port", "4556"], {
+    detached: true, // its WebKitWebDriver child must die with the driver
+  });
   secondDriverProcess.stderr.on("data", (chunk) => {
     secondDriverError = (secondDriverError + chunk).slice(-2000);
   });
@@ -255,6 +257,13 @@ try {
   console.log("Two desktop apps paired over loopback and synced a note byte for byte.");
 } finally {
   for (const { url, id } of sessions) await webdriver(url, "DELETE", `/session/${id}`).catch(() => {});
-  if (secondDriverProcess) secondDriverProcess.kill("SIGKILL");
+  if (secondDriverProcess) {
+    try { process.kill(-secondDriverProcess.pid, "SIGKILL"); } catch { /* already gone */ }
+    secondDriverProcess.stderr?.destroy();
+    secondDriverProcess.stdout?.destroy();
+    secondDriverProcess.unref();
+  }
   await rm(workspace, { recursive: true, force: true });
 }
+// The driver's native child can keep a stdio pipe open; do not hang CI.
+process.exit(0);

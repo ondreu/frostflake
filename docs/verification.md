@@ -2234,3 +2234,5 @@ Gate 49053066723 on `e13a326`: all five other jobs green; desktop reached the tw
   and screenshots for light/dark, both densities and a 390 px phone viewport.
 - Desktop scenario in `desktop_window.mjs`: add node, undo and outside write +
   Reload, each checked against the note bytes on disk.
+
+Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop apps paired over loopback and synced a note byte for byte") but the Node process stayed alive because the second tauri-driver's WebKit child kept a stdio pipe open; CI cancelled the job at its timeout. The harness now kills the driver's process group and exits cleanly. Final gate is dispatched on the exact fix SHA; no further commit follows a green run.
