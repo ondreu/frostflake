@@ -171,6 +171,65 @@ pub trait StateStore {
     async fn clear_outgoing(&self) -> Result<(), SyncError>;
 }
 
+/// The host-side confirmation, without a replica: usable by native, web,
+/// MCP and the CLI. Only state is written; no note bytes are read or changed.
+pub async fn confirm_restore<T: Transport, S: StateStore>(
+    vault: VaultId,
+    transport: &T,
+    store: &S,
+    notice: &RestoreNotice,
+    guard: &dyn HistoryGuard,
+) -> Result<RestoreDecision, SyncError> {
+    let mut state = store
+        .load()
+        .await?
+        .ok_or_else(|| SyncError::State("no sync state to re-baseline".into()))?;
+    let served = transport.checkpoints().await?;
+    let newest = served.iter().max_by_key(|checkpoint| checkpoint.sequence);
+    if notice.new_sequence != newest.map_or(0, |checkpoint| checkpoint.sequence)
+        || notice.old_sequence
+            != state
+                .history_checkpoint
+                .as_ref()
+                .map_or(0, |checkpoint| checkpoint.sequence)
+    {
+        return Err(SyncError::Invalid(
+            "the restore offer changed; check again".into(),
+        ));
+    }
+    // Verify signatures and signer membership, but not the high-water
+    // rule we are deliberately re-baselining with the user's consent.
+    guard.check_served(vault, None, &served)?;
+    let decision = RestoreDecision {
+        code: notice.code.clone(),
+        old_sequence: notice.old_sequence,
+        new_sequence: notice.new_sequence,
+    };
+    state.restore_decisions.push(decision.clone());
+    state.history_checkpoint = newest.cloned();
+    state.restore_rewind = true;
+    store.save(&state).await?;
+    Ok(decision)
+}
+
+/// A signed history listing that is older than this devices pin.
+/// host must show this and ask the user before any restore is accepted.
+/// Carries only sequence numbers and a stable code, never note bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreNotice {
+    pub code: String,
+    pub old_sequence: u64,
+    pub new_sequence: u64,
+}
+
+/// The user's recorded decision to re-baseline after a server restore.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreDecision {
+    pub code: String,
+    pub old_sequence: u64,
+    pub new_sequence: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncError {
     /// The server or the network failed; try again later.
@@ -187,6 +246,9 @@ pub enum SyncError {
     /// The server's epochs, wraps, or chain failed device-side
     /// verification (docs/crypto.md 4.9). The code is stable.
     Untrusted(String),
+    /// The server's history is older than this device has seen. The user
+    /// must explicitly confirm before sync can continue.
+    RestoreRequired(RestoreNotice),
 }
 
 impl std::fmt::Display for SyncError {
@@ -198,6 +260,11 @@ impl std::fmt::Display for SyncError {
             Self::Envelope(message) => write!(formatter, "encryption: {message}"),
             Self::Invalid(message) => write!(formatter, "refused push: {message}"),
             Self::Untrusted(code) => write!(formatter, "untrusted server data: {code}"),
+            Self::RestoreRequired(notice) => write!(
+                formatter,
+                "restore confirmation required: {} ({} -> {})",
+                notice.code, notice.old_sequence, notice.new_sequence
+            ),
         }
     }
 }
@@ -322,6 +389,13 @@ pub struct SyncState {
     /// resolution would re-pend as a fresh conflict.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resolved: BTreeMap<FileId, String>,
+    /// Decisions to re-baseline after a server restore, with both sequence
+    /// numbers. Written only after the user confirms; never note bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restore_decisions: Vec<RestoreDecision>,
+    /// The confirmed restore still needs one rewind of the local view.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restore_rewind: bool,
 }
 
 impl SyncState {
@@ -453,6 +527,21 @@ pub struct Engine<'a, T, R, S> {
     /// Web server mode: attachments that are pulled as metadata only and
     /// fetched by [`Engine::materialize`] when opened. None everywhere else.
     pub lazy: Option<fn(&Metadata) -> bool>,
+}
+
+/// A signed-history refusal becomes a typed restore decision once we can
+/// name both sides. Every other trust failure stays as it was.
+fn restore_error(error: SyncError, pin: Option<&Checkpoint>, new_sequence: u64) -> SyncError {
+    if let SyncError::Untrusted(code) = &error
+        && matches!(code.as_str(), "checkpoint_replay" | "history_rollback")
+    {
+        return SyncError::RestoreRequired(RestoreNotice {
+            code: code.clone(),
+            old_sequence: pin.map_or(0, |checkpoint| checkpoint.sequence),
+            new_sequence,
+        });
+    }
+    error
 }
 
 pub fn revision_of(bytes: &[u8]) -> String {
@@ -685,8 +774,17 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             epoch: self.keys.current_epoch(),
         };
         let pin = state.history_checkpoint.clone();
-        guard.check_served(self.vault, pin.as_ref(), &served)?;
-        guard.check_listing(self.vault, &listing, &served, pin.as_ref())?;
+        if let Err(error) = guard.check_served(self.vault, pin.as_ref(), &served) {
+            let offered = served
+                .iter()
+                .map(|checkpoint| checkpoint.sequence)
+                .max()
+                .unwrap_or(0);
+            return Err(restore_error(error, pin.as_ref(), offered));
+        }
+        if let Err(error) = guard.check_listing(self.vault, &listing, &served, pin.as_ref()) {
+            return Err(restore_error(error, pin.as_ref(), listing.sequence));
+        }
         for checkpoint in served {
             if state
                 .history_checkpoint
@@ -700,6 +798,18 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         Ok(())
     }
 
+    /// An explicit user confirmation of a restored server: record the old
+    /// and new sequence in sync state, re-base the pin on the offered
+    /// checkpoints, and let the next round push local versions back. This
+    /// never reads, writes, or deletes a note in the replica.
+    pub async fn confirm_restore(
+        &self,
+        notice: &RestoreNotice,
+        guard: &dyn HistoryGuard,
+    ) -> Result<RestoreDecision, SyncError> {
+        confirm_restore(self.vault, self.transport, self.store, notice, guard).await
+    }
+
     async fn pull(
         &self,
         state: &mut SyncState,
@@ -708,8 +818,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         guard: &dyn HistoryGuard,
     ) -> Result<(), SyncError> {
         self.check_history(state, guard).await?;
-        let fresh = state.applied == 0 && state.files.is_empty();
         let mut local = LocalView::new(self.local_revisions(rules).await?);
+        if state.restore_rewind {
+            state.restore_rewind = false;
+            self.rewind(state, report, &mut local, rules).await?;
+            self.store.save(state).await?;
+        }
+        let fresh = state.applied == 0 && state.files.is_empty();
         if state.applied == 0 && state.files.is_empty() {
             // A new device starts from the heads, not the whole history.
             let heads = self.transport.heads().await?;
@@ -740,7 +855,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // rollback even when the heads look current; refuse it
                 // before a single byte is written to the replica.
                 if !fresh && !page.rewound && sequenced.seq <= state.applied {
-                    return Err(SyncError::Untrusted("history_rollback".into()));
+                    return Err(restore_error(
+                        SyncError::Untrusted("history_rollback".into()),
+                        state.history_checkpoint.as_ref(),
+                        page.sequence,
+                    ));
                 }
                 self.apply(state, sequenced, report, &mut local, rules)
                     .await?;
@@ -3265,5 +3384,232 @@ mod tests {
         assert_eq!(bytes, first);
         // A path this device has never synced has no history to read.
         assert!(futures_executor::block_on(engine.list_note_versions("Other.md")).is_err());
+    }
+
+    // CMR-04 follow-up. A server restored from an older backup is a typed
+    // state the host shows; without an explicit confirmation no round
+    // writes a byte, and after confirmation local versions go back to it.
+    struct RollbackGuard;
+
+    impl HistoryGuard for RollbackGuard {
+        fn check_served(
+            &self,
+            _vault: VaultId,
+            pin: Option<&Checkpoint>,
+            served: &[Checkpoint],
+        ) -> Result<(), SyncError> {
+            let newest = served
+                .iter()
+                .map(|checkpoint| checkpoint.sequence)
+                .max()
+                .unwrap_or(0);
+            if pin.is_some_and(|pinned| pinned.sequence > newest) {
+                return Err(SyncError::Untrusted("checkpoint_replay".into()));
+            }
+            Ok(())
+        }
+
+        fn check_listing(
+            &self,
+            vault: VaultId,
+            listing: &HistoryListing,
+            served: &[Checkpoint],
+            pin: Option<&Checkpoint>,
+        ) -> Result<(), SyncError> {
+            self.check_served(vault, pin, served)?;
+            if pin.is_some_and(|pinned| pinned.sequence > listing.sequence) {
+                return Err(SyncError::Untrusted("history_rollback".into()));
+            }
+            Ok(())
+        }
+
+        fn sign(
+            &self,
+            _vault: VaultId,
+            _sequence: u64,
+            _head_digest: &str,
+            _epoch: KeyEpoch,
+        ) -> Option<Checkpoint> {
+            None
+        }
+    }
+
+    struct RollbackTransport {
+        inner: FakeTransport,
+        served: Vec<Checkpoint>,
+        pushed: RefCell<Vec<crate::Push>>,
+    }
+
+    impl Transport for RollbackTransport {
+        async fn heads(&self) -> Result<Heads, SyncError> {
+            let mut heads = self.inner.heads().await?;
+            heads.sequence = 1;
+            Ok(heads)
+        }
+        async fn changes(
+            &self,
+            after: u64,
+            checkpoint: Option<(u64, VersionId)>,
+        ) -> Result<Changes, SyncError> {
+            let mut page = self.inner.changes(after, checkpoint).await?;
+            page.rewound = checkpoint.is_some_and(|(sequence, _)| sequence > 1);
+            page.sequence = 1;
+            Ok(page)
+        }
+        async fn missing_blobs(
+            &self,
+            blobs: &[(BlobId, KeyEpoch)],
+        ) -> Result<Vec<(BlobId, KeyEpoch)>, SyncError> {
+            self.inner.missing_blobs(blobs).await
+        }
+        async fn put_blob(
+            &self,
+            blob: BlobId,
+            epoch: KeyEpoch,
+            bytes: &[u8],
+        ) -> Result<(), SyncError> {
+            self.inner.put_blob(blob, epoch, bytes).await
+        }
+        async fn get_blob(&self, blob: BlobId, epoch: KeyEpoch) -> Result<Vec<u8>, SyncError> {
+            self.inner.get_blob(blob, epoch).await
+        }
+        async fn push(&self, push: &crate::Push) -> Result<PushResult, SyncError> {
+            self.pushed.borrow_mut().push(push.clone());
+            Ok(PushResult::Accepted {
+                seqs: push.versions.iter().map(|_| 1).collect(),
+            })
+        }
+        async fn file_versions(&self, file: FileId) -> Result<Vec<Sequenced>, SyncError> {
+            self.inner.file_versions(file).await
+        }
+        async fn checkpoints(&self) -> Result<Vec<Checkpoint>, SyncError> {
+            Ok(self.served.clone())
+        }
+        async fn publish_checkpoint(&self, _checkpoint: &Checkpoint) -> Result<(), SyncError> {
+            Ok(())
+        }
+    }
+
+    fn rollback_fixture() -> (
+        RollbackTransport,
+        KeyRing,
+        VaultId,
+        MemoryState,
+        CountingReplica,
+        FileId,
+    ) {
+        let (inner, keys, vault) = network(1);
+        let head = inner.heads[0].clone();
+        let served = vec![Checkpoint {
+            vault,
+            sequence: 1,
+            head_digest: "00".repeat(32),
+            epoch: KeyEpoch::INITIAL,
+            signer: "11".repeat(32),
+            signature: String::new(),
+        }];
+        let transport = RollbackTransport {
+            inner,
+            served,
+            pushed: RefCell::new(Vec::new()),
+        };
+        let store = MemoryState::default();
+        let replica = CountingReplica::default();
+        let old = b"old server bytes\n".to_vec();
+        let newer = b"newer device bytes\n".to_vec();
+        replica.files.borrow_mut().insert("Plan.md".into(), newer);
+        let mut state = SyncState {
+            applied: 2,
+            checkpoint: Some((2, head.version.version_id)),
+            history_checkpoint: Some(Checkpoint {
+                sequence: 2,
+                head_digest: "22".repeat(32),
+                ..transport.served[0].clone()
+            }),
+            ..Default::default()
+        };
+        state.files.insert(
+            head.version.file_id,
+            FileState {
+                path: "Plan.md".into(),
+                version: head.version.version_id,
+                revision: revision_of(&old),
+                created: 1,
+                deleted: false,
+                pushed: false,
+                materialized: true,
+                size: old.len() as u64,
+                content: None,
+                revive: false,
+            },
+        );
+        futures_executor::block_on(store.save(&state)).unwrap();
+        (transport, keys, vault, store, replica, head.version.file_id)
+    }
+
+    #[test]
+    fn a_restored_server_is_refused_without_confirmation_and_writes_nothing() {
+        let (transport, keys, vault, store, replica, _) = rollback_fixture();
+        let engine = Engine {
+            vault,
+            keys: &keys,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let error = futures_executor::block_on(engine.sync_with(&RollbackGuard)).unwrap_err();
+        let SyncError::RestoreRequired(notice) = error else {
+            panic!("expected a typed restore decision, got {error:?}");
+        };
+        assert_eq!(notice.old_sequence, 2);
+        assert_eq!(notice.new_sequence, 1);
+        assert_eq!(
+            replica.files.borrow()["Plan.md"],
+            b"newer device bytes\n".to_vec()
+        );
+        assert!(transport.pushed.borrow().is_empty());
+        let state = futures_executor::block_on(store.load()).unwrap().unwrap();
+        assert!(state.restore_decisions.is_empty());
+    }
+
+    #[test]
+    fn a_confirmed_restore_resumes_sync_and_sends_the_newer_note() {
+        let (transport, keys, vault, store, replica, file) = rollback_fixture();
+        let engine = Engine {
+            vault,
+            keys: &keys,
+            device: "Phone".into(),
+            now_ms: 0,
+            transport: &transport,
+            replica: &replica,
+            store: &store,
+            lazy: None,
+        };
+        let SyncError::RestoreRequired(notice) =
+            futures_executor::block_on(engine.sync_with(&RollbackGuard)).unwrap_err()
+        else {
+            panic!("the restored server must first be refused");
+        };
+        let decision =
+            futures_executor::block_on(engine.confirm_restore(&notice, &RollbackGuard)).unwrap();
+        assert_eq!((decision.old_sequence, decision.new_sequence), (2, 1));
+        futures_executor::block_on(engine.sync_with(&RollbackGuard)).unwrap();
+        let pushed = transport.pushed.borrow();
+        assert_eq!(pushed.len(), 1);
+        assert!(
+            pushed[0]
+                .versions
+                .iter()
+                .any(|version| version.file_id == file)
+        );
+        let state = futures_executor::block_on(store.load()).unwrap().unwrap();
+        assert_eq!(state.restore_decisions.len(), 1);
+        assert_eq!(
+            replica.files.borrow()["Plan.md"],
+            b"newer device bytes\n".to_vec()
+        );
     }
 }

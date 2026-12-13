@@ -413,6 +413,36 @@ that is the existing withholding limitation, not a new one. A member device
 that is itself compromised can sign a checkpoint over its own view, as it
 can sign membership ops.
 
+### 4.11 Optional recovery passphrase and confirmed server restore
+
+**Optional passphrase (CMR-04, closed).** `RecoveryKit::generate_with_passphrase`
+and `from_words_with_passphrase` make a kit whose seed is Argon2id over the
+passphrase; the salt is `SHA-256("pkm-mesh kit passphrase salt 1\0" ||
+bip39_seed(words))`, so no extra field is stored on the server and the words
+alone derive nothing usable. Production parameters are `m = 65536 KiB,
+t = 3, p = 1, output = 64 bytes`; tests use `Argon2Params::for_test()`.
+`generate()`/`from_words()` remain the original no-passphrase kits. Desktop
+and web setup offer an optional passphrase field with an explicit warning
+that a forgotten passphrase makes the kit useless; the MCP and CLI restore
+paths accept the same kit through the shared core. No key, passphrase or
+recovery word is logged.
+
+**Confirmed restore after a legitimate server backup.** A signed checkpoint
+lower than a device's pin is no longer a dead end and no longer a silent
+rewind. `check_history` returns the typed `SyncError::RestoreRequired`
+notice (code, old sequence, new sequence) before a single remote version is
+applied; nothing is written on refusal. Hosts show "The sync server's
+history is older than this device has seen. If you restored the server from
+a backup, confirm to continue." and say that a malicious rollback needs the
+same confirmation. Confirmation is an explicit action (desktop/web Settings
+→ Sync, MCP `confirm_sync_restore` with `confirm=true`, CLI
+`--confirm-restore true`). `confirm_restore` verifies the offered checkpoints
+again, records a `RestoreDecision` with both sequences in sync state, and
+re-bases the pin; the next round rewinds the local view against the restored
+heads and pushes this device's newer versions back. No local note byte is
+written or deleted by the refusal or the confirmation. Withholding checkpoints
+is still only detectable, not prevented.
+
 ## 5. Threat model by attacker
 
 - **Malicious or compromised sync server.**
@@ -552,7 +582,7 @@ All entries are observation, unverified unless stated.
    - `docs/sync.md:311` says HKDF-SHA-256 for wraps. The code uses a plain SHA-256 of a labelled concatenation (`wrapping.rs:239-250`).
    - `docs/sync.md:260-262` describes an optional Argon2id passphrase lock for the web key. I found no Argon2 in the repository (no crate, no JS), so this looks unbuilt.
    - `docs/p2p.md:329-334` describes the discovery tag privacy as hourly rotation. The tag is not keyed (`discovery.rs:223-229`).
-7. **Recovery kit has no passphrase in practice.** The API supports a BIP39 passphrase, but every call site found passes `""` (`setup.rs:87,92,130`, `wrapping.rs:197`). The 24 words are the only secret for the mesh root, the initial-epoch key and the recovery key. The kit file is plaintext and 0600 only.
+7. **Recovery kit has no passphrase in practice. [CMR-04 CLOSED on `iris/cmr04-restore`.]** An optional passphrase is now part of the kit itself, off by default. When set, every kit key derives from Argon2id over the passphrase with the words seed as a domain-separated salt (m=64 MiB, t=3, p=1, 64-byte output; `Argon2Params::for_test()` lowers only the memory/pass count in tests). A kit made with a passphrase cannot be restored from the words alone, and a wrong or missing passphrase derives different keys; a kit without one is byte-for-byte unchanged, with no migration or compatibility shim. The kit file still holds only the words in plaintext at mode 0600; the passphrase must be kept separately by the user. See 4.11.
 8. **One key for several protocols.** The Ed25519 device key signs membership ops, log entries and session proofs, and also acts as the iroh TLS identity (`pkm-mesh-iroh/src/lib.rs:1-20`). The comment claims domain separation. I did not verify iroh's signed prefixes.
 9. **Ed25519 verification is non-strict. [Break-it: FIXED — now strict.]**
    Membership ops, log entries and session proofs now use `verify_strict` instead of `verify` (`membership.rs`, `lib.rs`, `session.rs`). Test: `a_malleated_membership_signature_is_refused` — an `s + L` malleation of a real removal op is refused with `BadSignature` while the honest op is accepted. Note: ed25519-dalek 2 already rejected non-canonical `s` in plain `verify` for the tested vector, so the practical gain is strict small-order/weak-key rejection; the test pins both.
@@ -564,7 +594,7 @@ All entries are observation, unverified unless stated.
 15. **Server unwrap error text.** `unwrap` returns "the wrap is not for this device or epoch" for any AEAD failure and "invalid wrap" for other shapes (`wrapping.rs:104-125`). Low risk.
 16. **Mesh content sent to the server key holders:** the mesh v2 pairing reply hands the server key to a joining mesh device even if the user wanted a mesh-only device (`pairing.rs:177-182`; the host passes `Some(key)` only when configured). Unclear when `server_key` is `Some` in the UI flow.
 17. **Test runs.** The December 11 break-it review ran the targeted suites (see §6 results); the small fixes merged to `main` as `c79b518` plus rustfmt (`b94de65`) and a Clippy fix (`044d076`). Claims above marked Fixed come from those runs; everything else remains observation from reading.
-18. **Server rollback and replay of old valid versions. [FIXED end to end on `iris/checkpoint-wiring` (see 4.10); primitive fix on `iris/crypto-18`; originally break-it (e), confirmed by reading, medium.]** The server path has no signed, monotonic history: `engine.rs` starts a fresh device from the server's `heads`, replays an existing device from its `checkpoint`, and on the server-set `rewound` flag rebuilds from heads and re-pushes local bytes as edits of the older heads. Every object the server serves is individually valid (AEAD-bound, revision-checked), so a consistent older snapshot is indistinguishable from a legitimately restored server. A malicious server can therefore roll every client back to an earlier vault state without an error, and can withhold or reorder versions within the bounds the head/checkpoint logic tolerates. Implemented: a device-signed checkpoint binds vault, sequence, canonical head digest and epoch; the server stores the latest per signer and serves them, and clients refuse any listing below the pinned high-water or below the newest member-signed checkpoint available to a fresh device. Typed refusals: `checkpoint_replay`, `checkpoint_conflict`, `checkpoint_signer_not_member`, `history_rollback`, `history_trimmed`, `history_mismatch`, `unsigned_checkpoint`, `bad_checkpoint_signature`, `checkpoint_vault_mismatch`. Tests: `history_checkpoint_attacks.rs` (rollback, trimmed history, superseded checkpoint, removed-device checkpoint, unsigned/forged/vault mismatch, plus honest push/pull/add/restore), plus wire-level `history_checkpoints.rs` against a real server over HTTP (rollback, trim for a fresh device, replay, honest two-device round trip), and the `DeviceHistory` guard unit tests. `iris/checkpoint-wiring` wired the same guard into native service/CLI and the web worker (ordinary and server mode): every pull checks before applying, every accepted push signs and POSTs. Withholding service remains detectable only. Backup-restore stays possible only through a user-visible path.
+18. **Server rollback and replay of old valid versions. [FIXED end to end on `iris/checkpoint-wiring` (see 4.10); primitive fix on `iris/crypto-18`; originally break-it (e), confirmed by reading, medium.]** The server path has no signed, monotonic history: `engine.rs` starts a fresh device from the server's `heads`, replays an existing device from its `checkpoint`, and on the server-set `rewound` flag rebuilds from heads and re-pushes local bytes as edits of the older heads. Every object the server serves is individually valid (AEAD-bound, revision-checked), so a consistent older snapshot is indistinguishable from a legitimately restored server. A malicious server can therefore roll every client back to an earlier vault state without an error, and can withhold or reorder versions within the bounds the head/checkpoint logic tolerates. Implemented: a device-signed checkpoint binds vault, sequence, canonical head digest and epoch; the server stores the latest per signer and serves them, and clients refuse any listing below the pinned high-water or below the newest member-signed checkpoint available to a fresh device. Typed refusals: `checkpoint_replay`, `checkpoint_conflict`, `checkpoint_signer_not_member`, `history_rollback`, `history_trimmed`, `history_mismatch`, `unsigned_checkpoint`, `bad_checkpoint_signature`, `checkpoint_vault_mismatch`. Tests: `history_checkpoint_attacks.rs` (rollback, trimmed history, superseded checkpoint, removed-device checkpoint, unsigned/forged/vault mismatch, plus honest push/pull/add/restore), plus wire-level `history_checkpoints.rs` against a real server over HTTP (rollback, trim for a fresh device, replay, honest two-device round trip), and the `DeviceHistory` guard unit tests. `iris/checkpoint-wiring` wired the same guard into native service/CLI and the web worker (ordinary and server mode): every pull checks before applying, every accepted push signs and POSTs. Withholding service remains detectable only. Backup-restore is possible only through the explicit, user-visible confirmation in 4.11.
 
 19. **Discovery hour overflow. [Broken by fuzzing: FIXED.]** The
    `noise_framing` fuzz target fed `u64::MAX` as the hour to

@@ -40,8 +40,8 @@ pub mod session;
 pub mod store;
 
 pub use membership::{
-    Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey, Roster,
-    RosterError, Signer,
+    Argon2Params, Change, DeviceKey, InvalidKit, Member, MemberKey, Op, OpId, RecoveryKit, RootKey,
+    Roster, RosterError, Signer,
 };
 
 use pkm_core::paths::path_key;

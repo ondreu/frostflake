@@ -1264,6 +1264,13 @@ fn index_after_write(vault: &Arc<Vault>, paths: Vec<String>) -> Option<IndexStat
     Some(status)
 }
 
+/// Explicit user confirmation of a restored sync server.
+#[derive(Deserialize, JsonSchema)]
+struct ConfirmSyncRestore {
+    /// Must be true; the tool never confirms on the caller's behalf.
+    confirm: bool,
+}
+
 /// How this process syncs the vault with the user's other devices.
 #[derive(Clone)]
 enum Replica {
@@ -1879,6 +1886,7 @@ impl Server {
         let mut tool_router = Self::tool_router();
         if sync.is_none() {
             tool_router.remove_route("sync_status");
+            tool_router.remove_route("confirm_sync_restore");
             tool_router.remove_route("list_sync_conflicts");
             tool_router.remove_route("list_pending_conflicts");
             tool_router.remove_route("resolve_pending_conflict");
@@ -1979,6 +1987,38 @@ impl Server {
             }
         };
         Ok(CallToolResult::structured(value))
+    }
+
+    #[tool(
+        description = "Confirm that the sync server was legitimately restored from an older backup and continue syncing. Only call this after the user has seen the restore_notice in sync_status and explicitly approved it; a malicious rollback needs the same confirmation. Requires confirm=true. Records the old and new history sequence in sync state and re-publishes this device's newer versions; no local note bytes are written or deleted.",
+        annotations(read_only_hint = false, open_world_hint = false)
+    )]
+    async fn confirm_sync_restore(
+        &self,
+        Parameters(input): Parameters<ConfirmSyncRestore>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !input.confirm {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "confirmation_required",
+                "message": "The user must confirm the restore; pass confirm=true only after asking them."
+            })));
+        }
+        let Some(Replica::Server(service)) = &self.sync else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "no_sync"}),
+            ));
+        };
+        let notice = service.status().restore_notice.ok_or_else(|| {
+            ErrorData::internal_error("there is no pending restore decision", None)
+        })?;
+        let decision = service.confirm_restore(&notice).map_err(|error| {
+            ErrorData::internal_error(format!("the restore could not be confirmed: {error}"), None)
+        })?;
+        Ok(CallToolResult::structured(json!({
+            "confirmed": true,
+            "old_sequence": decision.old_sequence,
+            "new_sequence": decision.new_sequence
+        })))
     }
 
     #[tool(

@@ -33,6 +33,19 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@0.2.130
+      - name: Regenerate lockfiles temporarily
+        run: |
+          cargo generate-lockfile
+          (cd apps/desktop/src-tauri && cargo generate-lockfile)
+          (cd fuzz && cargo generate-lockfile)
+      - name: Upload regenerated locks
+        uses: actions/upload-artifact@v4
+        with:
+          name: regenerated-locks
+          path: |
+            Cargo.lock
+            apps/desktop/src-tauri/Cargo.lock
+            fuzz/Cargo.lock
       - name: Run every rootless check
         run: scripts/check.sh
       - name: Check the syntax harness

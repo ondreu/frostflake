@@ -70,6 +70,18 @@ impl KitDraft {
         }
     }
 
+    /// A draft whose keys need the words and this passphrase. An empty
+    /// passphrase is the ordinary, unprotected kit.
+    pub fn new_with_passphrase(passphrase: &str) -> Self {
+        if passphrase.is_empty() {
+            return Self::new();
+        }
+        Self {
+            kit: RecoveryKit::generate_with_passphrase(passphrase),
+            challenge: random_challenge(),
+        }
+    }
+
     /// The 24 words, for the screen only.
     pub fn words(&self) -> Vec<&'static str> {
         self.kit.words()
