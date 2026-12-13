@@ -35,11 +35,18 @@ const EMPTY_DESKTOP = "Data/Empty desktop.md";
 // TYP-01: fast short bursts separated by Enter, checked after autosaves and a
 // window restart. Written before the app starts so the switcher lists it.
 const BURST_DESKTOP = "Data/Typing burst.md";
+// The visual Mermaid editor scenario opens this note in the same writable window.
+const MERMAID_DESKTOP = "Data/Visual mermaid.md";
+const MERMAID_SOURCE = "# Flow\n\n```mermaid\nflowchart LR\n  A[Order] --> B([Ship])\n```\n";
 const personTemplate = JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files[TEMPLATE];
 const fixture = Object.fromEntries(Object.entries(
   JSON.parse(await readFile(join(root, "scripts/fixtures/web_fixture.json"), "utf8")).files)
   .filter(([path]) => !INBOX_CAPTURES.has(path)));
 const DAILY = "Daily/2026-12-05.md";
+const DESKTOP_QUERY = "Queries/Desktop query.md";
+const DESKTOP_TASKS = "Queries/Desktop tasks.md";
+const DESKTOP_QUERY_SOURCE = "```tasks\nnot done\npath includes Desktop tasks\n```\n";
+const DESKTOP_TASKS_SOURCE = "- [ ] Desktop query task #task\n- [ ] Other desktop task #task\n";
 const ARCHIVED = "Archive/Old survey.md";
 const SOURCES = "Research/Café sources.md";
 const RENAMED = "Research/Survey sources.md";
@@ -850,6 +857,7 @@ try {
   await mkdir(join(emptyVault, "Data"), { recursive: true });
   await writeFile(join(emptyVault, EMPTY_DESKTOP), encode(""));
   await writeFile(join(emptyVault, BURST_DESKTOP), encode(""));
+  await writeFile(join(emptyVault, MERMAID_DESKTOP), encode(MERMAID_SOURCE));
   await mkdir(emptyState, { mode: 0o700 });
   await chmod(emptyState, 0o700);
   const emptyWrapper = join(workspace, "pkm-desktop-empty");
@@ -926,6 +934,45 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await emptyWindow.goTo(BURST_DESKTOP);
   await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
   const restarted = await assertAllLines("after restart");
+  // Visual Mermaid editor on desktop: the same shared core patch path as web.
+  await emptyWindow.goTo(MERMAID_DESKTOP);
+  await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await emptyWindow.until("return document.querySelector('.preview figure.mermaid .mermaid-frame svg') !== null");
+  await emptyWindow.click(await emptyWindow.css(".preview figure.mermaid .diagram-options summary"));
+  await emptyWindow.until("return document.querySelector('[data-mermaid-visual]') !== null");
+  await emptyWindow.click(await emptyWindow.css("[data-mermaid-visual]"));
+  await emptyWindow.until("return document.querySelector('.mermaid-editor [data-mermaid-add]') !== null");
+  assert.deepEqual(await emptyWindow.run("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node]')].map((node) => node.dataset.mermaidNode)"), ["A", "B"]);
+  await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-add]"));
+  {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      if ((await readFile(join(emptyVault, MERMAID_DESKTOP), "utf8")).includes("New node")) break;
+      if (Date.now() >= deadline) throw new Error("the desktop visual editor did not save a node");
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  let mermaidText = await readFile(join(emptyVault, MERMAID_DESKTOP), "utf8");
+  const inserted = mermaidText.match(/^[ \t]*n\d+\[New node\][^\n]*\n/m);
+  assert.ok(inserted, "a node line was inserted");
+  assert.equal(mermaidText.replace(inserted[0], ""), MERMAID_SOURCE, "only the node line changed");
+  await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-undo]"));
+  {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      if ((await readFile(join(emptyVault, MERMAID_DESKTOP), "utf8")) === MERMAID_SOURCE) break;
+      if (Date.now() >= deadline) throw new Error("desktop undo did not restore the diagram");
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+  // An outside write is adopted by Reload, never overwritten by it.
+  const outsideMermaid = MERMAID_SOURCE.replace("A[Order]", "A[Captured]");
+  await writeFile(join(emptyVault, MERMAID_DESKTOP), encode(outsideMermaid));
+  await emptyWindow.click(await emptyWindow.css(".mermaid-editor [data-mermaid-reload]"));
+  await emptyWindow.until("return [...document.querySelectorAll('.mermaid-editor [data-mermaid-node] title')].some((title) => title.textContent === 'Captured')");
+  assert.equal(await readFile(join(emptyVault, MERMAID_DESKTOP), "utf8"), outsideMermaid, "reload is read-only");
+  await emptyWindow.click(await emptyWindow.css(".mermaid-editor button[aria-label='Close editor']"));
+  await emptyWindow.until("return document.querySelector('.mermaid-editor') === null");
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;
 
@@ -937,7 +984,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   session = undefined;
   const dailyVault = join(workspace, "daily-vault");
   const dailyState = join(workspace, "daily-recovery");
-  for (const [path, text] of Object.entries(fixture)) {
+  for (const [path, text] of Object.entries({
+    ...fixture, [DESKTOP_QUERY]: DESKTOP_QUERY_SOURCE, [DESKTOP_TASKS]: DESKTOP_TASKS_SOURCE,
+  })) {
     await mkdir(dirname(join(dailyVault, path)), { recursive: true });
     await writeFile(join(dailyVault, path), encode(text));
   }
@@ -1004,6 +1053,38 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       "the typed pending text reaches the file exactly once");
     assert.equal(await calendar.run("return document.querySelector('[role=alert]')?.textContent?.includes('Your text was not saved') ?? false"), false,
       "saved text is never reported as lost");
+  }
+
+  // A rendered tasks block lists matches in the native rich editor and
+  // ticking one edits only that checkbox byte in the source note through the
+  // shared write path; the query source is untouched and remains editable.
+  {
+    await calendar.goTo(DESKTOP_QUERY);
+    await calendar.until(`return document.querySelector('.note-header[data-path="${DESKTOP_QUERY}"]') !== null`);
+    await calendar.until("return document.querySelector('p.status')?.textContent === 'Note loaded.'");
+    await previewView(calendar);
+    await calendar.until("return document.querySelector('.task-query') !== null");
+    let rows = 0;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      rows = await calendar.run("return document.querySelectorAll('.task-query .task-query-row').length");
+      if (rows) break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.ok(rows, `rendered query: ${await calendar.run("return document.querySelector('.task-query')?.textContent")}`);
+    assert.deepEqual(
+      await calendar.run("return [...document.querySelectorAll('.task-query .ttl')].map((node) => node.textContent)"),
+      ["Desktop query task", "Other desktop task"]);
+    assert.equal(await calendar.run("return document.querySelector('.task-query [role=checkbox]')?.getAttribute('aria-label')"),
+      "Desktop query task: Open");
+    await calendar.click(await calendar.css(".task-query [role=checkbox]"));
+    const expected = DESKTOP_TASKS_SOURCE.replace("- [ ] Desktop query task", "- [x] Desktop query task");
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (await readFile(join(dailyVault, DESKTOP_TASKS), "utf8") === expected) break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.equal(await readFile(join(dailyVault, DESKTOP_TASKS), "utf8"), expected,
+      "ticking a query result changes one checkbox byte only");
+    assert.equal(await readFile(join(dailyVault, DESKTOP_QUERY), "utf8"), DESKTOP_QUERY_SOURCE);
   }
 
   // Objects: a vault with a template note and no types.json. Settings -> Objects

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
+import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
@@ -37,6 +38,8 @@ export type PartsContext = {
   openPath: (path: string, anchor?: Anchor) => void;
   editBaseProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
   taskRefresh?: number;
+  /** Set when the note view can write; opens the visual editor from a block's menu. */
+  mermaid?: MermaidParts;
 };
 
 /** Obsidian's `![alt|300](img.png)` and `![alt|300x200](img.png)` size suffix. */
@@ -676,7 +679,16 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
       const closed = lines.length > 1 && /^\s*(`{3,}|~{3,})\s*$/.test(lines[lines.length - 1]);
       const code = lines.slice(1, closed ? -1 : undefined).join("\n");
       const kind = fenceKind(info);
-      if (kind === "mermaid") return <MermaidDiagram code={code} id={String(unit.start)} />;
+      if (kind === "mermaid") {
+        if (!ctx.mermaid) return <MermaidDiagram code={code} id={String(unit.start)} />;
+        const parts = ctx.mermaid;
+        const index = parts.indexAt(unit.start);
+        return <MermaidDiagram code={code} id={String(unit.start)} editor={{ ...parts, index,
+          apply: (operations) => parts.apply(index, operations),
+          applySource: (body) => parts.applySource(index, body),
+          openSource: () => parts.openSource(unit.start),
+        }} />;
+      }
       if (kind === "artifact") {
         const fence = artifactFence(info);
         if (fence?.legacy && fence.type === "html") return <ArtefactFrame html={code} id={String(unit.start)} />;
