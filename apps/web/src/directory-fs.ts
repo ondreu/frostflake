@@ -2,8 +2,8 @@
 // stays in the browser: nothing is copied and no path is invented. Some
 // browsers have no picker; the UI says so instead of offering a dead choice.
 
-import type { NoteStore } from "./storage.ts";
-import type { Core } from "./core.ts";
+import type { NoteStore } from "./storage";
+import type { Core } from "./core";
 
 export type PickedDirectory = { id: string; name: string; handle: FileSystemDirectoryHandle };
 
@@ -150,6 +150,6 @@ export function readOnlyStore(store: NoteStore): NoteStore {
 export async function directoryStore(entry: PickedDirectory, core: Core): Promise<NoteStore> {
   // Loaded only when a folder is actually opened: the pure picker/read-only
   // rules stay importable by `node --test` without the browser bundle.
-  const { OpfsStore } = await import("./storage.ts");
+  const { OpfsStore } = await import("./storage");
   return new OpfsStore(entry.handle, core, entry.name);
 }

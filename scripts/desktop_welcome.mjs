@@ -323,7 +323,7 @@ try {
   assert.ok(beforeApply[".obsidian/daily-notes.json"]);
   await window.click(await window.button("Apply detected conventions"));
   await window.until("return document.querySelector('dialog.vault-permission[open]') !== null");
-  assert.match(await window.run("return document.querySelector('.convention-preview').textContent"), /Diary · DD.MM.YYYY/);
+  assert.match(await window.run("return document.querySelector('.convention-preview').textContent"), /Diary\/ · DD.MM.YYYY/);
   await window.click(await window.find("xpath", "//dialog[contains(@class,'vault-permission')]//button[normalize-space()='Apply detected conventions']"));
   await window.until("return !!document.querySelector('.vault-conventions .status')");
   const afterApply = await files(obsidian);

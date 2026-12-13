@@ -55,7 +55,9 @@ pub fn validate_vault_folder(folder: &str) -> io::Result<()> {
     let path = Path::new(folder);
     if folder.trim().is_empty()
         || !path.is_absolute()
-        || path.components().any(|part| matches!(part, Component::CurDir | Component::ParentDir))
+        || path
+            .components()
+            .any(|part| matches!(part, Component::CurDir | Component::ParentDir))
         || path.as_os_str().to_string_lossy().trim() != folder.trim()
     {
         return Err(invalid("choose an absolute folder without . or .."));
@@ -168,7 +170,10 @@ mod tests {
             default_folder(Path::new("/home/ondreu/Documents")),
             Path::new("/home/ondreu/Documents/Frostflake")
         );
-        assert_eq!(load_vault_location(Path::new("/no/such/config")), VaultLocation::default());
+        assert_eq!(
+            load_vault_location(Path::new("/no/such/config")),
+            VaultLocation::default()
+        );
     }
 
     #[test]
@@ -181,7 +186,10 @@ mod tests {
             load_vault_location(config.path()).default_folder.as_deref(),
             Some(vaults.path().to_str().unwrap())
         );
-        assert_eq!(fs::read_to_string(vaults.path().join("note.md")).unwrap(), "keep me");
+        assert_eq!(
+            fs::read_to_string(vaults.path().join("note.md")).unwrap(),
+            "keep me"
+        );
         fs::write(config.path().join(VAULT_LOCATION_FILE), "{broken").unwrap();
         assert_eq!(load_vault_location(config.path()), VaultLocation::default());
     }
@@ -190,7 +198,10 @@ mod tests {
     fn an_unsafe_default_folder_is_refused() {
         let config = tempfile::tempdir().unwrap();
         for folder in ["", "Notes", "../outside", "/home/../etc", "relative/../x"] {
-            assert!(save_vault_location(config.path(), folder).is_err(), "{folder:?}");
+            assert!(
+                save_vault_location(config.path(), folder).is_err(),
+                "{folder:?}"
+            );
         }
         assert!(!config.path().join(VAULT_LOCATION_FILE).exists());
     }

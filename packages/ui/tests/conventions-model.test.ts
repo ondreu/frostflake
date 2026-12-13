@@ -34,8 +34,10 @@ test("applying changes only config: the plan holds the vault's own daily format"
 
 test("the preview lists what changes and nothing is written twice", () => {
   const first = changePreview(found(), null);
-  assert.ok(first.some((line) => line.includes("Diary/ · DD.MM.YYYY")));
-  assert.ok(first.some((line) => line.includes("book")));
+    assert.ok(first.some((line) => line.key === "conventions.previewDaily"
+    && line.values.daily === "Diary/ · DD.MM.YYYY"));
+    assert.ok(first.some((line) => line.key === "conventions.previewObjects"
+    && line.values.types === "book"));
   assert.deepEqual(changePreview(found(), fromDetected(found())), []);
 });
 

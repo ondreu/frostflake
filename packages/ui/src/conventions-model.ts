@@ -3,7 +3,6 @@
 // uses them for notes it creates from now on.
 
 import type { Conventions, DailySettings } from "./host";
-import { t } from "./i18n.ts";
 
 export const APPLIED_CONVENTIONS_PATH = ".frostflake/conventions.json";
 
@@ -75,29 +74,32 @@ export function appliedDailySettings(applied: AppliedConventions): DailySettings
   };
 }
 
+/** One preview line: a stable key plus its English default, for any locale. */
+export type PreviewLine = { key: string; english: string; values: Record<string, string> };
+
 /** A short, stable preview shown before anything is written. */
-export function changePreview(found: Conventions, current: AppliedConventions | null): string[] {
+export function changePreview(found: Conventions, current: AppliedConventions | null): PreviewLine[] {
   const next = fromDetected(found);
   const lines: string[] = [];
   const daily = next.daily_folder && next.daily_format
     ? `${next.daily_folder}/ · ${next.daily_format}` : null;
   if (daily && (current?.daily_folder !== next.daily_folder || current?.daily_format !== next.daily_format)) {
-    lines.push(t("conventions.previewDaily", "New daily notes: {daily}", { daily }));
+    lines.push({ key: "conventions.previewDaily", english: "New daily notes: {daily}", values: { daily } });
   }
   if (next.daily_template && current?.daily_template !== next.daily_template) {
-    lines.push(t("conventions.previewTemplate", "New daily notes from: {template}", { template: next.daily_template }));
+    lines.push({ key: "conventions.previewTemplate", english: "New daily notes from: {template}", values: { template: next.daily_template } });
   }
   if (next.templates_folder && current?.templates_folder !== next.templates_folder) {
-    lines.push(t("conventions.previewTemplates", "New notes from templates in: {folder}", { folder: next.templates_folder }));
+    lines.push({ key: "conventions.previewTemplates", english: "New notes from templates in: {folder}", values: { folder: next.templates_folder } });
   }
   if (next.task_syntax !== "none" && current?.task_syntax !== next.task_syntax) {
-    lines.push(t("conventions.previewTasks", "New tasks: {syntax}", { syntax: next.task_syntax }));
+    lines.push({ key: "conventions.previewTasks", english: "New tasks: {syntax}", values: { syntax: next.task_syntax } });
   }
   if (next.object_types.length && current?.object_types.join() !== next.object_types.join()) {
-    lines.push(t("conventions.previewObjects", "Object types: {types}", { types: next.object_types.join(", ") }));
+    lines.push({ key: "conventions.previewObjects", english: "Object types: {types}", values: { types: next.object_types.join(", ") } });
   }
   if (next.bases.length && current?.bases.join() !== next.bases.join()) {
-    lines.push(t("conventions.previewBases", "Bases: {bases}", { bases: next.bases.join(", ") }));
+    lines.push({ key: "conventions.previewBases", english: "Bases: {bases}", values: { bases: next.bases.join(", ") } });
   }
   return lines;
 }

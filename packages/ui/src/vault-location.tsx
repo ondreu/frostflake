@@ -2,8 +2,8 @@
 // never moves an existing vault. Hosts without a folder picker say so plainly.
 
 import { useEffect, useState } from "react";
-import { errorMessage } from "./host.ts";
-import { t } from "./i18n.ts";
+import { errorMessage } from "./host";
+import { t } from "./i18n";
 
 /** Only the folder methods are needed, so a host without the rest still works. */
 export type DefaultFolderHost = {

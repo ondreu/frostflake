@@ -6,10 +6,10 @@ import { useEffect, useRef, useState } from "react";
 import {
   APPLIED_CONVENTIONS_PATH, appliedDailySettings, appliedText, changePreview,
   fromDetected, parseApplied, type AppliedConventions,
-} from "./conventions-model.ts";
-import { errorMessage, type Conventions, type NoteHost } from "./host.ts";
-import { t } from "./i18n.ts";
-import { useSettings } from "./settings.tsx";
+} from "./conventions-model";
+import { errorMessage, type Conventions, type NoteHost } from "./host";
+import { t } from "./i18n";
+import { useSettings } from "./settings";
 
 export function ConventionsPanel({ host, canWrite, onApplied }: {
   host: NoteHost; canWrite: boolean; onApplied?: () => void;
@@ -81,7 +81,7 @@ export function ConventionsPanel({ host, canWrite, onApplied }: {
       {confirming && <dialog ref={dialog} className="vault-permission" aria-label={t("vault.applyConventions", "Apply detected conventions")}
         onCancel={(event) => { if (busy) event.preventDefault(); }} onClose={() => setConfirming(false)}>
         <h3>{t("vault.applyConventions", "Apply detected conventions")}</h3>
-        <ul className="convention-preview">{preview.map((line) => <li key={line}>{line}</li>)}</ul>
+        <ul className="convention-preview">{preview.map((line) => <li key={line.key}>{t(line.key, line.english, line.values)}</li>)}</ul>
         <p>{t("vault.conventionsConsequence", "Only settings for new notes are saved in this vault. Existing notes are not changed.")}</p>
         <div className="vault-settings-actions">
           <button type="button" autoFocus className="secondary" disabled={busy}
