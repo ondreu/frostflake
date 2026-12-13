@@ -361,8 +361,9 @@ fn a_canvas_and_a_base_move_byte_for_byte() {
     expected.insert("Archive/Parts view.base".into(), BASE.as_bytes().to_vec());
     expected.insert("Data/Index.md".into(), index.into_bytes());
     assert_eq!(snapshot(fixture.root.path()), expected);
-    // A base moves but is still not a note.
-    assert!(vault.read_note("Archive/Parts view.base").is_err());
+    // A base moves like a note and is readable at its revision, so the
+    // definition editor can patch it byte-exactly.
+    assert_eq!(vault.read_note("Archive/Parts view.base").unwrap().source(), BASE);
 }
 
 #[test]
