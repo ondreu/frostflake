@@ -65,8 +65,11 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
         : t("vault.opensReadOnly", "This folder comes from another app, so it opens read-only.")}</p>
       <div className="vault-settings-actions">
         {external && vault.id && <button type="button" className="secondary" onClick={() => setConfirming(true)}>{settingLabel}</button>}
-        <button type="button" className="secondary" onClick={() => void closeVault().then(() => window.location.reload(),
-          (problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
+        <button type="button" className="secondary" onClick={() => void closeVault().then(() => {
+          const next = new URL(location.href);
+          next.searchParams.set("welcome", "1");
+          location.assign(next);
+        }, (problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
       </div>
       {!confirming && error && <p role="alert">{error}</p>}
       {external && <section className="vault-conventions" aria-label={t("vault.detectedConventions", "Detected in this vault")}>
@@ -137,14 +140,16 @@ function App({ vault, mobile, joining }: { vault: VaultInfo; mobile: boolean; jo
 // app-storage host (no folder picker); desktop keeps the system picker.
 const url = new URL(location.href);
 const joining = url.searchParams.get("setup") === "join";
-if (joining) {
+const welcomeRequested = url.searchParams.get("welcome") === "1";
+if (joining || welcomeRequested) {
   url.searchParams.delete("setup");
+  url.searchParams.delete("welcome");
   history.replaceState(history.state, "", url);
 }
 void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform]) => {
   let vault = current;
   // Open the most recent vault at launch; the welcome screen is for none.
-  if (!vault && !platform.mobile && !joining) {
+  if (!vault && !platform.mobile && !joining && !welcomeRequested) {
     try {
       const known = await tauriVaults.listVaults();
       if (known[0]) {

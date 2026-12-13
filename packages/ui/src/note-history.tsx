@@ -96,25 +96,22 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
           </div>}
           {selected && !comparison && !error && <p role="status">{t("history.comparing", "Loading comparison…")}</p>}
           {comparison && <>
-            <header className="history-preview-head">
-              <div>
-                <h3>{t("history.selected", "Selected version")}</h3>
-                <small>{shownVersion?.time ? new Date(shownVersion.time).toLocaleString() : ""}{shownVersion?.device ? ` · ${shownVersion.device}` : ""}</small>
-              </div>
-              {canWrite && comparison.previous.source !== comparison.current.source &&
-                <button type="button" disabled={saving} onClick={() => void restore()}>{saving
-                  ? t("history.restoring", "Restoring…") : t("history.restore", "Restore this version")}</button>}
-            </header>
-            <pre className="history-source">{comparison.previous.source}</pre>
-            <details className="history-compare">
-              <summary>{t("history.compare", "Compare with the current note")}</summary>
-              <div className="history-comparison">
-                <section aria-label={t("history.current", "Current note")}><h4>{t("history.current", "Current note")}</h4>
-                  <pre>{comparison.current.source}</pre></section>
-                <section aria-label={t("history.selected", "Selected version")}><h4>{t("history.selected", "Selected version")}</h4>
-                  <pre>{comparison.previous.source}</pre></section>
-              </div>
-            </details>
+            <section className="history-selected" aria-label={t("history.selected", "Selected version")}>
+              <header className="history-preview-head">
+                <div>
+                  <h3>{t("history.selected", "Selected version")}</h3>
+                  <small>{shownVersion?.time ? new Date(shownVersion.time).toLocaleString() : ""}{shownVersion?.device ? ` · ${shownVersion.device}` : ""}</small>
+                </div>
+                {canWrite && comparison.previous.source !== comparison.current.source &&
+                  <button type="button" disabled={saving} onClick={() => void restore()}>{saving
+                    ? t("history.restoring", "Restoring…") : t("history.restore", "Restore this version")}</button>}
+              </header>
+              <pre className="history-source">{comparison.previous.source}</pre>
+            </section>
+            <section className="history-current" aria-label={t("history.current", "Current note")}>
+              <h4>{t("history.current", "Current note")}</h4>
+              <pre>{comparison.current.source}</pre>
+            </section>
           </>}
         </div>
       </div>}

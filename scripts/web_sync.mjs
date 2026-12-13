@@ -514,7 +514,7 @@ try {
   assert.equal(await history.getByRole("region", { name: "Selected version" }).locator("pre").textContent(), shownText);
   assert.equal(await history.getByRole("region", { name: "Current note" }).locator("pre").textContent(),
     "# Atlas\n\nStatus: indexing the river survey.\n");
-  await history.getByRole("button", { name: "Restore as new version" }).click();
+  await history.getByRole("button", { name: "Restore this version" }).click();
   await history.waitFor({ state: "detached" });
   await until("the history restore on both devices", async () => {
     laptopSync();
