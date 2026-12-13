@@ -2262,3 +2262,19 @@ are in the task report (the CI run is valid only for the pushed tip).
   tests for the default folder, plus the desktop and web welcome scenarios.
   Full gates and screenshots are recorded in the task report for the exact
   pushed SHA.
+
+## Web sync lost-edit investigation (iris/web-sync-lost-edit)
+
+- `scripts/web_sync_lost_edit_loop.mjs` replays the original round-2 ordering
+  (server up, browser edit then laptop edit + CLI sync) under CPU throttling on
+  OPFS and dumps the browser note, pending records, retained server versions
+  and raw OPFS `bases/` on a failed round.
+- RED: `apps/web/tests/opfs-sync-state.test.ts` reproduces Chromium's
+  `InvalidStateError` when `state.json` is replaced by `createWritable` while a
+  read holds an older `File` snapshot (`node --experimental-strip-types
+  --test`, 0 pass / 1 fail). GREEN after serializing every `OpfsSyncState`
+  operation with a per-vault Web Lock (1 pass / 0 fail).
+- Browser loops (Bazzite, throttle 6, OPFS, original ordering): before the fix
+  31/32, 2/3 and 22/23 runs passed, each failure the same stale-handle error;
+  the captured failure still had the browser edit in server history and in
+  local `bases/`. After the fix: see the task report for the final loop count.

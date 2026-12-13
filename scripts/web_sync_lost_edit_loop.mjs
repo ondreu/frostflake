@@ -30,6 +30,9 @@ const { values: options, positionals } = parseArgs({
     runs: { type: "string", default: "50" },
     throttle: { type: "string", default: "6" },
     timeout: { type: "string", default: "30000" },
+    // Keep looping after a failed round so a rare lost-edit event is not
+    // masked by an earlier stale-handle error.
+    continue: { type: "boolean", default: false },
     // "fixed" mirrors the shipped web_sync.mjs round 2 (server down for both
     // edits); "old" is the original ordering that let the browser push first.
     // The original ordering is the point of this scenario: server up while
@@ -179,17 +182,17 @@ try {
   // genuinely vanished edit after a conflict round.
   const history = () => tab.evaluate(async (p) => {
     const sync = window.pkmSpike.sync;
-    if (!sync || !sync.listVersions) return { error: "no history API" };
+    if (!sync || !sync.noteVersions) return { error: "no history API" };
     let versions;
     try {
-      versions = await sync.listVersions(p);
+      versions = await sync.noteVersions(p);
     } catch (caught) {
       return { error: String(caught) };
     }
     const out = [];
     for (const version of versions) {
       try {
-        const read = await sync.readVersion(p, version.revision);
+        const read = await sync.readNoteVersion(p, version.revision);
         out.push({ ...version, source: read.source });
       } catch (caught) {
         out.push({ ...version, error: String(caught) });
@@ -197,12 +200,54 @@ try {
     }
     return { versions: out };
   }, path);
+  // Raw sync state and saved local sides in OPFS. This is the evidence for
+  // "the edit survived locally" when no pending record is listed.
+  const localHistory = () => tab.evaluate(async () => {
+    const origin = await navigator.storage.getDirectory();
+    let root;
+    try {
+      root = await origin.getDirectoryHandle("rust-pkm-sync");
+    } catch {
+      return { error: "no rust-pkm-sync folder" };
+    }
+    const devices = [];
+    for await (const [name, handle] of root.entries()) {
+      if (handle.kind !== "directory") continue;
+      const device = { name, state: null, bases: [] };
+      try {
+        const file = await (await handle.getFileHandle("state.json")).getFile();
+        device.state = JSON.parse(await file.text());
+      } catch {
+        // no state yet
+      }
+      try {
+        const bases = await handle.getDirectoryHandle("bases");
+        for await (const [revision, base] of bases.entries()) {
+          if (base.kind !== "file") continue;
+          try {
+            const file = await base.getFile();
+            device.bases.push({ revision, source: await file.text() });
+          } catch (error) {
+            device.bases.push({ revision, error: String(error) });
+          }
+        }
+      } catch {
+        // no bases folder
+      }
+      devices.push(device);
+    }
+    return { devices };
+  });
+  const safe = async (name, fn) => {
+    try { return await fn(); } catch (error) { return { error: String(error) }; }
+  };
   const evidence = async () => ({
-    browser: await browserText(),
-    pending: await pending(),
-    status: await status(),
+    browser: await safe("browser", browserText),
+    pending: await safe("pending", pending),
+    status: await safe("status", status),
     laptop: await readFile(join(laptop, path), "utf8"),
-    history: await history(),
+    history: await safe("history", history),
+    local: await safe("local", localHistory),
   });
   const editInBrowser = (find, replacement) => tab.evaluate(async ({ p, find, replacement }) => {
     const { store, sync } = window.pkmSpike;
@@ -250,10 +295,27 @@ try {
     if (error) {
       failed++;
       const found = await evidence();
-      const lostCandidate = found.browser === shelving && found.pending.length === 0;
+      const noRecord = Array.isArray(found.pending) && found.pending.length === 0;
+      const lostCandidate = found.browser === shelving && noRecord;
+      const staleHandle = /reference to a file was acquired|InvalidStateError/.test(`${error.message} ${JSON.stringify(found)}`);
+      const label = lostCandidate ? "lost_candidate" : staleHandle ? "stale_handle" : "race_or_other";
       if (lostCandidate) lostCandidates++;
-      console.log(`FAIL run=${run} store=${storeKind} mode=${options.mode} ms=${Date.now() - started} class=${lostCandidate ? "lost_candidate" : "race_or_other"} err=${error.message} evidence=${JSON.stringify(found)}`);
-      break;
+      console.log(`FAIL run=${run} store=${storeKind} mode=${options.mode} ms=${Date.now() - started} class=${label} err=${error.message} evidence=${JSON.stringify(found)}`);
+      if (!options.continue || run === runs) break;
+      // Reload the tab, then restore the baseline so the next run is clean.
+      try {
+        await tab.reload();
+        await until(`the reloaded app (run ${run})`, () => tab.evaluate(() => Boolean(window.pkmSpike?.sync?.current())), 60_000);
+        await writeFile(join(laptop, path), base);
+        laptopSync();
+        await until(`the reloaded baseline (run ${run})`, async () => (await status())?.state === "idle"
+          && (await browserText()) === base && Array.isArray(await pending()) && (await pending()).length === 0, 60_000);
+        console.log(`RECOVERED run=${run}`);
+      } catch (caught) {
+        console.log(`RECOVERY_FAILED run=${run} err=${caught.message}`);
+        break;
+      }
+      continue;
     }
     const resolved = await tab.evaluate(async (p) => window.pkmSpike.host.resolvePendingConflict(p, "keep_both"), path);
     assert.equal(resolved, true);
