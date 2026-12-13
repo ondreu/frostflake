@@ -1334,6 +1334,18 @@ struct SimilarPairs {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct GraphQuery {
+    /// Center note path; omit for the whole vault.
+    center: Option<String>,
+    /// Link hops from the center, 1-3 (default 1). Ignored without a center.
+    depth: Option<usize>,
+    /// Include links to notes that do not exist (default true).
+    ghosts: Option<bool>,
+    /// Most nodes returned, best connected first (default 400, at most 2000).
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum ListKindInput {
     All,
@@ -2408,6 +2420,7 @@ impl Server {
             tool_router.remove_route("resolve_pending_conflict");
             tool_router.remove_route("list_note_versions");
             tool_router.remove_route("read_note_version");
+            tool_router.remove_route("compare_note_version");
         }
         if !allow_write {
             tool_router.remove_route("resolve_pending_conflict");
@@ -2726,6 +2739,31 @@ impl Server {
     }
 
     #[tool(
+        description = "Compare the note as it stands now against one retained version: returns path, the selected revision, the current revision, and `lines` — each line marked same (in both), note (only in the current text), or copy (only in the selected version) — so the user can see what changed before restoring. `lines` is null when either side is not UTF-8 text or too long to compare; it is empty when both texts are identical. An unknown revision answers version_not_found; a vault that does not sync answers no_history. Read-only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn compare_note_version(
+        &self,
+        input: Parameters<NoteVersionRead>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let vault = Arc::clone(&self.vault);
+        let source = McpHistory(self.sync.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            let compared = vault.compare_note_version(&source, &input.path, &input.revision)?;
+            serde_json::to_value(compared).map_err(|_| {
+                VaultError::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the comparison could not be written",
+                ))
+            })
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Version compare task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
         description = "Answer a pending conflict at `path`: `keep_shown` keeps the version already at the path (the other stays in history); `keep_other` writes the other version's bytes at the path, revision-checked against the shown version; `keep_both` also writes the other version at the path and keeps the shown version as its parent in history, so both texts survive one version apart and no copy file is made. Returns whether a conflict pended. Check the record with list_sync_conflicts/list_pending_conflicts first and confirm with the user.",
         annotations(destructive_hint = false, open_world_hint = false)
     )]
@@ -2942,6 +2980,35 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Vault similar-pairs task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "The note graph from explicit links over the readable vault: nodes (id is the note path, or the link target as written for a ghost; name is the file name without .md; ghost marks a target with no note behind it; tags and degree count every edge in the whole graph), directed edges (source and target are node indexes; context is the block the link sits in, with its sentence and byte ranges), and total, the nodes in the requested graph before limit. Without center, the whole vault; with center (a note path) and depth (1-3, default 1), only notes within that many hops either direction. ghosts (default true) includes targets with no note; limit (default 400, at most 2000) returns the best-connected nodes first, the center always included. Read-only; nothing is written.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn graph(
+        &self,
+        Parameters(input): Parameters<GraphQuery>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let options = pkm_retrieval::graph::GraphOptions {
+                center: input.center,
+                depth: input.depth.unwrap_or(1).clamp(1, 3),
+                ghosts: input.ghosts.unwrap_or(true),
+                limit: input.limit.unwrap_or(400).clamp(1, 2000),
+            };
+            vault.graph(&options).map(|graph| {
+                json!({
+                    "nodes": graph.nodes,
+                    "edges": graph.edges,
+                    "total": graph.total,
+                })
+            })
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Vault graph task failed", None))?;
         vault_result(result)
     }
 
@@ -6248,6 +6315,69 @@ mod tests {
         let mut vault = Vault::open(root).unwrap().view().unwrap();
         vault.set_scopes(read, write).unwrap();
         Server::new(vault, allow_write, None, None)
+    }
+
+    #[tokio::test]
+    async fn graph_returns_the_explicit_link_graph_read_only() {
+        let root = tempfile::tempdir().unwrap();
+        fs_write(&root.path().join("Alpha.md"), "# Alpha\n\nSee [[Beta]].\n");
+        fs_write(
+            &root.path().join("Beta.md"),
+            "# Beta\n\nBack to [[Alpha]].\n",
+        );
+        fs_write(
+            &root.path().join("Gamma.md"),
+            "# Gamma\n\nSee [[Missing]].\n",
+        );
+        let before = convention_files(root.path());
+        for allow_write in [false, true] {
+            let candidate = server(root.path(), allow_write);
+            assert!(candidate.tool_router.has_route("graph"));
+            let tool = candidate
+                .tool_router
+                .list_all()
+                .into_iter()
+                .find(|tool| tool.name == "graph")
+                .unwrap();
+            assert_eq!(tool.annotations.unwrap().read_only_hint, Some(true));
+        }
+        let readonly = server(root.path(), false);
+        let result = readonly
+            .graph(Parameters(serde_json::from_value(json!({})).unwrap()))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let value = result.structured_content.unwrap();
+        let nodes = value["nodes"].as_array().unwrap();
+        let edges = value["edges"].as_array().unwrap();
+        assert_eq!(nodes.len(), 4, "{value}");
+        assert!(
+            nodes
+                .iter()
+                .any(|node| node["id"] == "Missing" && node["ghost"] == true),
+            "{value}"
+        );
+        assert_eq!(edges.len(), 3, "{value}");
+        assert_eq!(value["total"], 4, "{value}");
+        let focused = readonly
+            .graph(Parameters(
+                serde_json::from_value(json!({"center": "Alpha.md", "depth": 1})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        let focused = focused.structured_content.unwrap();
+        let ids: Vec<&str> = focused["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["id"].as_str().unwrap())
+            .collect();
+        assert!(
+            ids.contains(&"Alpha.md") && ids.contains(&"Beta.md"),
+            "{focused}"
+        );
+        assert!(!ids.contains(&"Gamma.md"), "{focused}");
+        assert_eq!(convention_files(root.path()), before);
     }
 
     #[tokio::test]

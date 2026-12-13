@@ -265,6 +265,17 @@ impl Device<'_> {
         };
         block_on(engine.sync()).ok()
     }
+    /// Whether this attempt actually handed the edit to the server. A
+    /// dropped reply still committed the push, so it counts as synced;
+    /// a killed pull stops the round before the scan, so nothing was
+    /// pushed and the edit is still only local.
+    fn sync_handled(&self, op: Op, result: &Option<Report>) -> bool {
+        match op {
+            Op::Sync { .. } | Op::DropReply { .. } => true,
+            Op::KillPull { .. } => result.is_some(),
+            _ => false,
+        }
+    }
     fn pending(&self) -> Vec<PendingRecord> {
         let engine = Engine {
             vault: self.transport.vault,
@@ -448,8 +459,12 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
             Op::KillPull { device } => {
                 all[device as usize].state.commit();
                 all[device as usize].transport.fail_pull.set(1);
-                all[device as usize].sync();
-                mark_synced(&mut saved, device);
+                let result = all[device as usize].sync();
+                // A killed pull never reaches the scan, so nothing was
+                // handed over; only a round that completed counts as synced.
+                if all[device as usize].sync_handled(Op::KillPull { device }, &result) {
+                    mark_synced(&mut saved, device);
+                }
             }
             Op::Edit {
                 device,
@@ -633,6 +648,11 @@ proptest! {
 /// (directly or after a rename) is a conscious discard, not a lost edit.
 /// The cases stay pinned so the oracle cannot drift back to treating a
 /// deliberate delete as data loss. All bytes are synthetic.
+/// The third shrink below is the same error through a failed round: a
+/// KillPull sync that dies before pushing never hands the edit over, so
+/// the owner's later delete is still a conscious discard. The oracle
+/// used to mark such an edit synced anyway, which hid the delete and
+/// reported a phantom loss (seed cc d6d2a393... on b18b648).
 #[test]
 fn shrunk_discard_cases_are_not_losses() {
     let direct_delete = [
@@ -675,6 +695,19 @@ fn shrunk_discard_cases_are_not_losses() {
         },
     ];
     assert_eq!(run(&superseded, 3), ["[1]\n"]);
+
+    // Edit, a sync killed mid-pull (nothing handed over), then the owner's
+    // delete: still a conscious discard, not a loss.
+    let killed_pull_then_delete = [
+        Op::Edit {
+            device: 2,
+            slot: 2,
+            token: 0,
+        },
+        Op::KillPull { device: 2 },
+        Op::Delete { device: 2, slot: 2 },
+    ];
+    assert!(run(&killed_pull_then_delete, 3).is_empty());
 }
 
 /// Longer seed sweep for nightly / heavy hosts.
