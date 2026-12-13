@@ -4015,12 +4015,13 @@ async function markdownGrid(kind, url) {
     const calculated = withFormula.replace("1 %%", "6 %%");
     await waitForBytes(page, path, encode(calculated));
     await dialog.waitFor();
-    const downloadPending = page.waitForEvent("download");
     await dialog.getByText("Export", { exact: true }).click();
-    await dialog.getByRole("link", { name: "Export Markdown" }).click();
-    const download = await downloadPending;
-    assert.equal(download.suggestedFilename(), "table.md");
-    assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 %% =A2*3 %% |\r\n");
+    const exportLink = dialog.getByRole("link", { name: "Export Markdown" });
+    assert.equal(await exportLink.getAttribute("download"), "table.md");
+    const exportHref = await exportLink.getAttribute("href");
+    assert.ok(exportHref?.startsWith("data:text/markdown;charset=utf-8,"));
+    assert.equal(decodeURIComponent(exportHref.slice("data:text/markdown;charset=utf-8,".length)),
+      "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 %% =A2*3 %% |\r\n");
     await dialog.getByRole("button", { name: "Exit grid", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
     const firstBodyRow = page.locator('.preview .u-table tbody tr').first();
