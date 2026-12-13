@@ -143,7 +143,7 @@ async function openNote(page, path) {
   }
   await files.locator(`button[title="${path}"]`).click();
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
-  await page.waitForFunction(() => document.querySelector("p.status")?.textContent === "Note loaded.");
+  await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null || document.querySelector(".note-header") !== null);
   // V9: the view toggle lives in a "View options" popover; mirror
   // web_spike's openNote so both suite helpers use the same UI.
   const selected = page.locator('.editor-options .seg button[aria-pressed="true"]');

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  OUTLINER_PAGE, addDays, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel, isDay, mergeDailyPage,
+  OUTLINER_PAGE, addDays, dailyDayState, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel, isDay, mergeDailyPage,
   todayString, wordCount,
 } from "./daily-model";
 import { errorMessage, type DailyNoteEntry, type DailySettings, type NoteHost, type Snapshot } from "./host";
@@ -58,7 +58,7 @@ function Problem({ message }: { message: string }) {
   );
 }
 
-/** One day in the editor: opens (creating it when missing) and reads the day's note. */
+/** One day in the editor: opens its note, creating today's when missing; other missing days are offered, not minted. */
 function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onRecovery, openPath, onCreated }: Callbacks & {
   host: NoteHost; canWrite: boolean; day: string; settings: DailySettings; today: string;
   onInfo: (info: DailyInfo | null) => void;
@@ -66,19 +66,37 @@ function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onR
   const [note, setNote] = useState<Snapshot | null>(null);
   const [created, setCreated] = useState(false);
   const [error, setError] = useState("");
+  // Browsing must not mint notes: only today is created on open. Another
+  // day's note is created by the person's explicit choice below.
+  const [missing, setMissing] = useState<DailyInfo["day"] | null>(null);
+  const [offerLabel, setOfferLabel] = useState("");
+  const [creating, setCreating] = useState(false);
   const key = dailySettingsKey(settings);
-  const latest = useRef({ onCreated, onInfo });
-  latest.current = { onCreated, onInfo };
+  const latest = useRef({ onCreated, onInfo, onDay: undefined as ((day: string) => void) | undefined });
+  latest.current = { onCreated, onInfo, onDay: latest.current.onDay };
+
+  const open = useCallback(async (target: string, create: boolean) => {
+    const opened = await host.dailyNote!(target, settings);
+    const read = await host.readNote(opened.path);
+    return { opened, read };
+  }, [host, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let live = true;
     setNote(null);
+    setMissing(null);
     setError("");
     latest.current.onInfo(null);
     void (async () => {
       try {
-        const opened = await host.dailyNote!(day, settings);
-        const read = await host.readNote(opened.path);
+        const state = dailyDayState(day, today, (await host.listDailyNotes!(undefined, 366, settings)).notes, settings);
+        if (!live) return;
+        if (state.kind === "missing") {
+          setMissing(day);
+          setOfferLabel(state.createLabel);
+          return;
+        }
+        const { opened, read } = await open(day, state.kind === "create-today");
         if (!live) return;
         setCreated(opened.created);
         setNote(read);
@@ -90,13 +108,42 @@ function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onR
     return () => { live = false; };
     // `settings` is compared by value through its key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [host, day, key]);
+  }, [host, day, key, today]);
 
   useEffect(() => {
     if (note) latest.current.onInfo({ day, path: note.path, created, words: wordCount(note.source) });
   }, [note, day, created]);
 
+  async function createThisDay() {
+    if (!missing || creating) return;
+    setCreating(true);
+    setError("");
+    try {
+      const { opened, read } = await open(missing, true);
+      setMissing(null);
+      setCreated(opened.created);
+      setNote(read);
+      if (opened.created) latest.current.onCreated();
+    } catch (problem) {
+      setError(dailyErrorMessage(problem));
+    } finally {
+      setCreating(false);
+    }
+  }
+
   if (error) return <Problem message={error} />;
+  if (missing) {
+    return (
+      <div className="daily-problem" role="status">
+        <p>{t("daily.noNoteYet", "There is no note for {day} yet. Looking at a day never creates one.", { day: dayLabel(missing) })}</p>
+        <div className="actions">
+          <button type="button" disabled={creating || !canWrite} onClick={() => void createThisDay()}>
+            {creating ? t("daily.creating", "Creating…") : offerLabel || t("daily.createThisDay", "Create this day's note")}
+          </button>
+        </div>
+      </div>
+    );
+  }
   if (!note) return <p className="instruction" role="status">Opening {dayLabel(day)}…</p>;
   return (
     <article className="daily-editor" data-date={day} data-path={note.path}>
@@ -363,7 +410,7 @@ export function DailyCard({ info, today }: { info: DailyInfo; today: string }) {
       <h3>{dayLabel(info.day)}</h3>
       <p className="ctx-path">{info.path}</p>
       <p className="ctx-meta">
-        <span>{info.created ? "Created now" : "Existing note"}</span>
+        <span>{info.created ? "New note" : "Existing note"}</span>
         <span>{info.words} words</span>
         {info.carried ? <span>{t("daily.carried", "Carried over {count} tasks.", { count: info.carried })}</span> : null}
       </p>
@@ -397,15 +444,15 @@ export function DailySettingsSection({ host }: { host: NoteHost }) {
 
   return (
     <>
-      <Row title="Folder" hint="Where daily notes live. Leave it empty for the vault's top level.">
+      <Row title="Folder" hint="Where daily notes live, for example Daily (each day becomes Daily/2026-12-13.md). Leave it empty for the vault's top level.">
         <input aria-label="Daily notes folder" value={settings.dailyFolder} placeholder="Daily"
           onChange={(event) => update({ dailyFolder: event.currentTarget.value })} />
       </Row>
-      <Row title="File name format" hint="YYYY, MM, DD, ddd, dddd, MMM, and MMMM; a / makes folders. The default is YYYY-MM-DD.">
+      <Row title="File name format" hint="How each day's file is named. YYYY is the year, MM the month, DD the day; a / makes folders. For example, YYYY-MM-DD makes 2026-12-13.md.">
         <input aria-label="Daily note file name format" value={settings.dailyFormat} placeholder="YYYY-MM-DD"
           onChange={(event) => update({ dailyFormat: event.currentTarget.value })} />
       </Row>
-      <Row title="Template note" hint="A note in the vault whose text starts every new daily note. Empty: start with an empty note.">
+      <Row title="Template note" hint="A note in this vault whose text starts every new daily note, for example Templates/Daily.md. It must exist in this vault. Empty: start with an empty note.">
         <input aria-label="Daily note template" value={settings.dailyTemplate} placeholder="Templates/Daily.md"
           onChange={(event) => update({ dailyTemplate: event.currentTarget.value })} />
       </Row>

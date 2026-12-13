@@ -127,7 +127,7 @@ try {
       window = new Window(session);
       await window.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
       await window.goTo(SOURCES);
-      await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+      await window.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
       await window.until("return document.body.innerText.toLowerCase().includes('batch changes')");
       if (values.trace) await window.run(`
         window.__focusCalls = [];

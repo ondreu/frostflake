@@ -88,7 +88,37 @@ export function dayKicker(day: string, today: string): string {
   if (day === today) return "Today";
   if (day === addDays(today, -1)) return "Yesterday";
   if (day === addDays(today, 1)) return "Tomorrow";
-  return "Daily note";
+  const date = utcDate(day);
+  return date ? `${WEEKDAYS[date.getUTCDay()]}, ${MONTHS[date.getUTCMonth()].slice(0, 3)} ${date.getUTCDate()}` : day;
+}
+
+/** What the Daily view does with a day: open its note, create today's, or offer to create it. */
+export type DailyDayState =
+  | { kind: "exists"; path: string }
+  | { kind: "create-today" }
+  | { kind: "missing"; createLabel: string };
+
+/**
+ * Browsing must not mint notes: a day with no note under the vault's own
+ * daily settings is "missing" until the person chooses to create it.
+ * Today is the one exception — opening Daily creates today's note, as
+ * the daily routine expects. `settings` is unused beyond documenting
+ * which convention the listing came from; the core decides paths.
+ */
+export function dailyDayState(
+  day: string,
+  today: string,
+  listed: readonly DailyNoteEntry[],
+  _settings: DailySettings,
+): DailyDayState {
+  const found = listed.find((entry) => entry.date === day);
+  if (found) return { kind: "exists", path: found.path };
+  if (day === today) return { kind: "create-today" };
+  const date = utcDate(day);
+  const label = date
+    ? `${WEEKDAYS[date.getUTCDay()]}, ${MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}`
+    : day;
+  return { kind: "missing", createLabel: `Create ${label}'s note` };
 }
 
 /**

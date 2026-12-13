@@ -3,6 +3,7 @@
 
 import { t } from "./i18n";
 import { workerFailedMessage } from "./worker-failed";
+import { errorSentence } from "./error-sentence";
 
 import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
@@ -1051,34 +1052,12 @@ export type CanvasChange =
 const FALLBACK_ERROR = "Something went wrong. Try again.";
 
 /**
- * A readable sentence for a host failure. Typed failures keep their own
- * message; a bare Error or string is shown only when it already reads as a
- * sentence, never as a dump (an object stringifies to "[object Object]").
+ * A readable sentence for a host failure, in words a person can act on.
+ * The shaping lives in `error-sentence.ts` (self-contained so
+ * `node --test` can run it); this keeps the public name and supplies
+ * the worker sentence. A bare Error or string is shown only when it
+ * already reads as a sentence, never as a dump.
  */
 export function errorMessage(error: unknown): string {
-  const result = error as CommandError | null;
-  if (result?.kind === "worker_failed") return workerFailedMessage(t, result.step);
-  if (result?.kind === "failed") {
-    // Older builds sent worker failures as typed failures without a step.
-    if (result.code === "worker_failed") {
-      const step = (result as { step?: unknown }).step;
-      return workerFailedMessage(t, typeof step === "string" ? step : undefined);
-    }
-    if (result.code === "cursor_expired") return "The results have changed. Search again.";
-    if (result.code === "storage_full") {
-      return "The disk is full. Nothing was changed. Free some space and try again.";
-    }
-    if (result.code === "sync_failed") {
-      return "The change was saved but could not be confirmed on disk, so it may not survive a crash. "
-        + "Reopen the note to check it.";
-    }
-    if (result.code === "damaged_state") {
-      return "A saved recovery or batch file is damaged, so it was not used. Nothing was changed. "
-        + "Run pkm-mcp with --check for details.";
-    }
-    return result.message;
-  }
-  if (error instanceof Error) return error.message || FALLBACK_ERROR;
-  if (typeof error === "string" && error) return error;
-  return FALLBACK_ERROR;
+  return errorSentence(error, workerFailedMessage(t));
 }

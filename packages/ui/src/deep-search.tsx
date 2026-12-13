@@ -100,7 +100,7 @@ export function DeepSearch({ host, open }: { host: NoteHost; open: (path: string
       </form>
       {busy && <p role="status">{t("search.pending", "Searching notes…")}</p>}
       {error && <p role="alert" className="notice">{error}</p>}
-      {!busy && hits?.length === 0 && <p role="status">{t("search.empty", "No notes match.")}</p>}
+      {!busy && hits?.length === 0 && <p role="status">{t("search.empty", "No notes match. Check the spelling, or try Quick access (Ctrl+K) to find it by name.")}</p>}
       {!!hits?.length && <ul className="deep-search-results">
         {hits.map((hit, index) => <li key={`${hit.path}:${index}`}>
           <button type="button" className="row" onClick={() => open(hit.path)}>

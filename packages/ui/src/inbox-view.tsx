@@ -498,7 +498,7 @@ export function CaptureDialog({ host, source, onClose, onCaptured }: {
         }
       }}>
         <h2>{label}</h2>
-        <p className="instruction">{t("inbox.captureHint", "Saved as a capture from {source}.", { source })}</p>
+        <p className="instruction">{t("inbox.captureHint", "Saved to your Inbox from {source}. Open Inbox to process it.", { source })}</p>
         <label>{t("inbox.title", "Title")} <span className="hint">{t("inbox.titleOptional", "(or leave empty for the first line)")}</span>
           <input value={title} autoFocus disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} />
         </label>
@@ -509,7 +509,7 @@ export function CaptureDialog({ host, source, onClose, onCaptured }: {
           <input value={tagsText} disabled={saving} onChange={(event) => setTagsText(event.currentTarget.value)} />
         </label>
         {error && <p role="alert" className="notice">{error}</p>}
-        {saved && <p role="status">{t("inbox.capturedTo", "Captured to {path}.", { path: saved })}</p>}
+        {saved && <p role="status" title={saved}>{t("inbox.capturedTo", "Saved to your Inbox. Open Inbox to process it.")}</p>}
         <div className="actions">
           <button type="submit" disabled={saving}>{saving ? t("inbox.capturing", "Capturing…") : t("inbox.capture", "Capture")}</button>
           <button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>
@@ -535,7 +535,7 @@ export function InboxSummary() {
         <h4>View</h4>
         <dl>
           <dt>Filter</dt>
-          <dd>inbox is set, processed is not true</dd>
+          <dd>Notes you captured that you have not processed yet</dd>
           <dt>Sort</dt>
           <dd>Created, newest first</dd>
           <dt>Group</dt>

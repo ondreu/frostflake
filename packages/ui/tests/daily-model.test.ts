@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  DEFAULT_DAILY_APP_SETTINGS, addDays, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel,
-  isDay, mergeDailyPage, shortDayLabel, todayString, wordCount,
+  DEFAULT_DAILY_APP_SETTINGS, addDays, dailyDayState, dailyErrorMessage, dailySettings, dailySettingsKey,
+  dayKicker, dayLabel, isDay, mergeDailyPage, shortDayLabel, todayString, wordCount,
 } from "../src/daily-model.ts";
 
 test("today is the local calendar day, not the UTC day", () => {
@@ -46,7 +46,27 @@ test("the kicker names yesterday, today, and tomorrow", () => {
   assert.equal(dayKicker("2026-12-10", "2026-12-10"), "Today");
   assert.equal(dayKicker("2026-12-09", "2026-12-10"), "Yesterday");
   assert.equal(dayKicker("2026-12-11", "2026-12-10"), "Tomorrow");
-  assert.equal(dayKicker("2026-12-01", "2026-12-10"), "Daily note");
+  // An ordinary day is not called a "Daily note" — that reads like a type name.
+  assert.equal(dayKicker("2026-12-01", "2026-12-10"), "Tuesday, Dec 1");
+});
+
+test("browsing a day without a note does not create one; today does", () => {
+  const settings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false };
+  const listed = [{ date: "2026-12-09", path: "Daily/2026-12-09.md" }];
+  // Yesterday exists: shown from the listing, nothing to create.
+  assert.equal(dailyDayState("2026-12-09", "2026-12-10", listed, settings).kind, "exists");
+  // Tomorrow has no note: the view offers to create it, it does not mint it.
+  const tomorrow = dailyDayState("2026-12-11", "2026-12-10", listed, settings);
+  assert.equal(tomorrow.kind, "missing");
+  assert.equal(tomorrow.createLabel, "Create Friday, December 11's note");
+  // Today with no note yet is still created on open (the daily routine).
+  assert.equal(dailyDayState("2026-12-10", "2026-12-10", listed, settings).kind, "create-today");
+  // A day whose note exists under the vault's own convention is found there.
+  const foreign = dailyDayState("2026-12-09", "2026-12-10",
+    [{ date: "2026-12-09", path: "Journal/2026-12-09.md" }],
+    { folder: "Journal", format: "YYYY-MM-DD", template: null, carryOver: false });
+  assert.equal(foreign.kind, "exists");
+  assert.equal(foreign.path, "Journal/2026-12-09.md");
 });
 
 test("the app's settings map to the core's: trimmed, an empty template is none", () => {

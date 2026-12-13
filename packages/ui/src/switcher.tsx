@@ -154,8 +154,8 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
           })}
         </ul>
         {paths && !items.length && <p className="instruction">{!onClose && !query
-          ? t("quick.noRecent", "No recent notes")
-          : t("quick.noMatch", "No file matches “{query}”.", { query: query.trim() })}</p>}
+          ? t("quick.noRecent", "No recent notes. Search by name above to find a note.")
+          : t("quick.noMatch", "No file matches “{query}”. Check the spelling, or use Deep search to find words inside notes.", { query: query.trim() })}</p>}
         {!paths && !error && <p className="instruction" role="status">{t("quick.loading", "Loading…")}</p>}
         </div>
       </div>

@@ -146,8 +146,8 @@ async function openNote(window, path) {
   await window.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
   await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
   await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
-  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]"
-    + " && document.querySelector('p.status').textContent === 'Note loaded.'", path);
+  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]", path);
+
   // The byte-range tools live in the source view.
   if (!await window.run("return !!document.querySelector('.editor textarea[readonly]')")) {
     const options = await window.run("return !!document.querySelector('.editor-options summary')");

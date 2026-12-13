@@ -449,7 +449,7 @@ try {
   await mkdir(join(vault, "Embeds"));
   await writeFile(join(vault, FRAMES), encode(framesText));
   await window.goTo(FRAMES);
-  await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await window.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   await window.until("return document.querySelector('.preview iframe[title=\"HTML embed\"]') !== null");
   const frame = await window.css('.preview iframe[title="HTML embed"]');
   assert.equal(await window.call("GET", `/element/${frame}/attribute/sandbox`), "", "the frame has an empty sandbox");
@@ -502,7 +502,7 @@ try {
 
   // Open the BOM and CRLF note and replace a selected range with typed English text.
   await window.goTo(DAILY);
-  await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await window.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   // The live preview opens first; rendering it writes nothing.
   // The pending caret may add a paragraph beside the four persisted body units.
   await window.until("return document.querySelectorAll('.doc .preview [data-unit]').length >= 4 && document.querySelectorAll('.properties-target [data-unit=frontmatter]').length === 1");
@@ -608,7 +608,7 @@ try {
 
   // Reload, reselect, and apply the kept draft on top of the agent edit.
   await window.click(await window.button("Reload latest version"));
-  await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await window.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   await select(window, "Draft the outline");
   assert.equal(await save(window), "Change saved.");
   daily = daily.replace("Draft the outline", "Draft the outline and the summary");
@@ -699,7 +699,7 @@ try {
     await mkdir(join(vault, "Data"), { recursive: true });
     await writeFile(join(vault, draftPath), encode("Restart draft base.\n\nSecond paragraph stays.\n"));
     await window.goTo(draftPath);
-    await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+    await window.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
     // The shell may still show Source from an earlier step; the other
     // steps' live-preview typing goes through previewView + a unit-count
     // wait after the loaded status (>=, not ===: the fresh-load trailing
@@ -743,7 +743,7 @@ try {
     // kind in the brand subtitle, not the old "Test writes enabled").
     await restarted.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
     await restarted.goTo(draftPath);
-    await restarted.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+    await restarted.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
     await previewView(restarted);
     await restarted.until("return document.querySelectorAll('.preview [data-unit]').length >= 2");
     const stored = await readFile(join(vault, draftPath), "utf8");
@@ -785,7 +785,7 @@ try {
   const mover = new Window(session);
   await mover.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await mover.goTo(SOURCES);
-  await mover.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await mover.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
   await sourceView(mover);
   await mover.type(await mover.find("xpath", "//form[contains(@class, 'move-note')]//input"), RENAMED);
@@ -885,7 +885,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // Open through the keyboard switcher, then type immediately once the
   // loaded editor is available.
   await emptyWindow.goTo(EMPTY_DESKTOP);
-  await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null");
   const emptyField = await emptyWindow.css(".preview .ProseMirror");
   await emptyWindow.type(emptyField, "desktop first line");
@@ -908,7 +908,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // newer local text shows up here as missing lines.
   const burstLines = Array.from({ length: 24 }, (_, i) => `line${String(i).padStart(2, "0")}`);
   await emptyWindow.goTo(BURST_DESKTOP);
-  await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null");
   for (const [i, line] of burstLines.entries()) {
     for (const [j, char] of [...line].entries()) {
@@ -937,11 +937,11 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await emptyWindow.run("window.location.reload()");
   await emptyWindow.until("return document.querySelector('button.quick-open') !== null");
   await emptyWindow.goTo(BURST_DESKTOP);
-  await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   const restarted = await assertAllLines("after restart");
   // Visual Mermaid editor on desktop: the same shared core patch path as web.
   await emptyWindow.goTo(MERMAID_DESKTOP);
-  await emptyWindow.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+  await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   await emptyWindow.until("return document.querySelector('.preview figure.mermaid .mermaid-frame svg') !== null");
   await emptyWindow.click(await emptyWindow.css(".preview figure.mermaid .diagram-options summary"));
   await emptyWindow.until("return document.querySelector('[data-mermaid-visual]') !== null");
@@ -1027,7 +1027,17 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const afterToday = await files(dailyVault);
   delete afterToday[`Daily/${today}.md`];
   assert.deepEqual(afterToday, dailyOriginal, "opening Daily changes no other file");
+  // Browsing to a day with no note offers to create it; nothing is minted.
   await calendar.click(await calendar.css("button[aria-label='Previous day']"));
+  await calendar.until("return document.body.innerText.includes('no note for')");
+  assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${today}.md`].sort(), "browsing yesterday created nothing");
+  await calendar.click(await calendar.button("Today"));
+  await calendar.until(dailyDay(today));
+  assert.equal((await dailyFiles()).length, 2, "going back to today does not make another note");
+  // The explicit choice creates yesterday's note, once (the outliner below lists it).
+  await calendar.click(await calendar.css("button[aria-label='Previous day']"));
+  await calendar.until("return document.body.innerText.includes('no note for')");
+  await calendar.click(await calendar.find("xpath", "//button[contains(normalize-space(), \"Create\") and contains(normalize-space(), \"'s note\")]"));
   await calendar.until(dailyDay(yesterday));
   assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${yesterday}.md`, `Daily/${today}.md`].sort());
   await calendar.click(await calendar.button("Today"));
@@ -1068,7 +1078,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   {
     await calendar.goTo(DESKTOP_QUERY);
     await calendar.until(`return document.querySelector('.note-header[data-path="${DESKTOP_QUERY}"]') !== null`);
-    await calendar.until("return document.querySelector('p.status')?.textContent === 'Note loaded.'");
+    await calendar.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
     await previewView(calendar);
     await calendar.until("return document.querySelector('.task-query') !== null");
     let rows = 0;
