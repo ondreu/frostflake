@@ -4445,6 +4445,102 @@ async function csvTables(kind, url) {
   }
 }
 
+/**
+ * A user converting a Markdown table after choosing "Add formula": both
+ * choices must replace exactly the table bytes, undo must restore them, and
+ * the resulting CSV must compute formulas. OPFS and IndexedDB run this via
+ * the normal scenario loop; the desktop harness drives the same shared UI.
+ */
+async function csvConvertRoundTrip(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const table = (eol) => `| Name | Qty |${eol}| --- | --- |${eol}| Pump | 6 |${eol}`;
+    const convert = async (path, choice) => {
+      await putExternal(page, path, encode(table("\n")));
+      await page.reload();
+      await openNote(page, path, "preview");
+      // The table's NodeView mounts its tools a frame after the unit wrapper.
+      // Waiting for the wrapper alone reports a healthy table as missing.
+      const button = page.locator(`.preview [data-add-formula]`).first();
+      await button.waitFor();
+      await button.click();
+      const dialog = page.getByRole("dialog", { name: "Convert table" });
+      await dialog.waitFor();
+      await dialog.getByRole("button", { name: choice, exact: true }).click();
+    };
+    const blockChoice = "Convert to a CSV block in this note";
+    const fileChoice = "Save as a CSV file in attachments";
+
+    // 1. The default: the table becomes a ```csv fence and nothing else moves.
+    const block = "Data/Convert block.md";
+    const fence = "```csv\nName,Qty\nPump,6\n```\n";
+    await convert(block, blockChoice);
+    try {
+      await waitForBytes(page, block, encode(fence));
+    } catch (error) {
+      const status = await page.locator("p.status").textContent().catch(() => null);
+      const dialog = await page.getByRole("dialog", { name: "Convert table" }).count();
+      const detail = page.errors.map((e) => e.stack || e.message || String(e)).join(" | ");
+      throw new Error(`${error}; status=${JSON.stringify(status)}; dialog=${dialog}; page errors=${detail}`);
+    }
+    assert.equal((await exportStore(page))[block].toString("utf8"), fence, "only the table bytes changed");
+    // The note's own undo restores the exact original bytes.
+    await page.locator(".preview .ProseMirror").click();
+    await page.keyboard.press("Control+z");
+    await waitForBytes(page, block, encode(table("\n")));
+
+    // 2. The file choice: an attachment plus an embed, nothing else in the note.
+    const file = "Data/Convert file.md";
+    await convert(file, fileChoice);
+    const embed = "![[Convert file.csv]]\n";
+    await waitForBytes(page, file, encode(embed));
+    const stored = await exportStore(page);
+    assert.equal(stored["Attachments/Convert file.csv"]?.toString("utf8"), "Name,Qty\nPump,6");
+    assert.equal(stored[file].toString("utf8"), embed, "only the table bytes changed");
+
+    // 3. CRLF notes keep their line ending in the note and in the attachment.
+    const crlf = "Data/Convert crlf.md";
+    await putExternal(page, crlf, encode(table("\r\n")));
+    await page.reload();
+    await openNote(page, crlf, "preview");
+    await page.locator(".preview [data-add-formula]").first().waitFor();
+    await page.locator(".preview [data-add-formula]").first().click();
+    await page.getByRole("dialog", { name: "Convert table" })
+      .getByRole("button", { name: fileChoice, exact: true }).click();
+    await waitForBytes(page, crlf, encode("![[Convert crlf.csv]]\r\n"));
+    assert.equal((await exportStore(page))["Attachments/Convert crlf.csv"]?.toString("utf8"),
+      "Name,Qty\r\nPump,6", "the CSV keeps the note's line ending without a trailing CR");
+
+    // 4. A converted CSV block computes a formula entered by the user.
+    const formula = "Data/Convert formula.md";
+    await putExternal(page, formula, encode(table("\n")));
+    await page.reload();
+    await openNote(page, formula, "preview");
+    await page.locator(".preview [data-add-formula]").first().waitFor();
+    await page.locator(".preview [data-add-formula]").first().click();
+    await page.getByRole("dialog", { name: "Convert table" })
+      .getByRole("button", { name: blockChoice, exact: true }).click();
+    await waitForBytes(page, formula, encode(fence));
+    const grid = page.locator('[data-csv-block="0"]');
+    await grid.waitFor();
+    const cell = grid.locator('[data-row="1"][data-column="1"]');
+    await cell.click();
+    await cell.press("Enter");
+    await grid.locator("input.cell-input").fill("=2*4");
+    await grid.locator("input.cell-input").press("Enter");
+    await waitForBytes(page, formula, encode(fence.replace("Pump,6", "Pump,=2*4")));
+    for (let attempt = 0; attempt < 50 && (await cell.textContent())?.trim() !== "8"; attempt += 1) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.equal((await cell.textContent())?.trim(), "8", "the converted CSV computes its formula");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 async function embeddedBases(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -4714,6 +4810,7 @@ try {
     if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
     if (only === "sheet-bases") { await sheetAndBases(kind, url); continue; }
     if (only === "csv-tables") { await csvTables(kind, url); continue; }
+    if (only === "csv-convert") { await csvConvertRoundTrip(kind, url); continue; }
     if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
     if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
     if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
@@ -4738,6 +4835,7 @@ try {
     await embeddedBases(kind, url);
     await sheetAndBases(kind, url);
     await csvTables(kind, url);
+    await csvConvertRoundTrip(kind, url);
     await graphWorkspace(kind, url);
     await tasksWorkspace(kind, url);
     await commentWorkspace(kind, url);
