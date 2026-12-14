@@ -727,8 +727,6 @@ fn a_pending_conflict_is_visible_and_resolvable_on_every_device() {
         assert_eq!(pending[0].kind, "same_words", "{name}");
         assert_eq!(pending[0].shown_revision, device.replica.text(DAILY).map(|t| pkm_sync::engine::revision_of(t.as_bytes())).unwrap_or_default(), "{name}: shown must be at the path");
     }
-    eprintln!("DEBUG history seq={} phone_pending={:?}", world.store.sequence(world.vault).unwrap(), phone.pending());
-    eprintln!("DEBUG shared={}", world.store.conflicts(world.vault).unwrap().len());
     // Tablet (never lost a CAS) resolves keep_other: phone's side wins everywhere.
     assert!(tablet.resolve_pending(DAILY, pkm_sync::engine::ConflictChoice::KeepOther));
     settle(&[&laptop, &phone, &tablet]);

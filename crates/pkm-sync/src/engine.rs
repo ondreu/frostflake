@@ -1956,6 +1956,21 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 self.store.save_base(&revision_of(&ours), &ours).await?;
                 self.pending_conflict(state, file, file_id, path, base.as_deref(), &ours, theirs)
                     .await;
+                // Preserve the losing side as a real server version: seal
+                // and push it under `file.version` (the base head). The
+                // push loses the CAS against the shown head, so the server
+                // keeps it as retained history only; every device can then
+                // fetch the other side. History holds versions the heads
+                // table does not name (file_versions lists them).
+                {
+                    let loser_id = VersionId::random()?;
+                    let blobs = seal_content(self.keys, self.vault, file_id, loser_id, self.keys.current_epoch(), &ours)?;
+                    for (blob, sealed) in &blobs { let _ = self.transport.put_blob(*blob, self.keys.current_epoch(), sealed).await; }
+                    let mut loser = Version { version_id: loser_id, file_id, key_epoch: self.keys.current_epoch(), parent: Some(file.version), group: None, content: Content::Chunks { blobs: blobs.into_iter().map(|(b, _)| b).collect() }, metadata: String::new() };
+                    let metadata = Metadata { path: path.to_owned(), revision: revision_of(&ours), size: ours.len() as u64, device: self.device.clone(), display_time_ms: self.now_ms };
+                    loser.metadata = seal_metadata(self.keys, self.vault, &loser, &metadata)?;
+                    let _ = self.transport.push(&Push::new(vec![loser])).await;
+                }
                 self.replica.write(path, theirs, Some(current)).await?;
                 local.wrote(path, theirs);
                 let kind = state
