@@ -90,9 +90,17 @@ pub fn batch_state_dir(app_data: &Path, vault_id: &str) -> io::Result<PathBuf> {
 pub fn snapshot_root(app_data: &Path, vault_id: &str) -> PathBuf {
     let safe: String = vault_id
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
-    app_data.join("snapshots").join(if safe.is_empty() { "vault" } else { &safe })
+    app_data
+        .join("snapshots")
+        .join(if safe.is_empty() { "vault" } else { &safe })
 }
 
 pub fn open_app_vault(root: &Path, app_data: &Path, vault_id: &str) -> Result<Vault, VaultError> {

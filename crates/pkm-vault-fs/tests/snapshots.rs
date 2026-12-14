@@ -225,7 +225,10 @@ fn a_sync_apply_snapshots_the_bytes_it_replaces() {
         .sync_write("Synced.md", V2, Some(current.revision()))
         .unwrap();
     let rows = vault.note_snapshots("Synced.md");
-    assert!(!rows.is_empty(), "sync apply must snapshot the replaced bytes");
+    assert!(
+        !rows.is_empty(),
+        "sync apply must snapshot the replaced bytes"
+    );
     assert_eq!(rows[0].hash, sha(V1));
     assert_eq!(vault.read_note_snapshot(&rows[0]).unwrap(), V1);
 }

@@ -2592,15 +2592,19 @@ async fn read_local_version(
             .note_snapshots(&path)
             .into_iter()
             .find(|row| row.hash == revision)
-            .ok_or_else(|| VaultError::Io(io::Error::new(
-                io::ErrorKind::NotFound,
-                "that local version is not retained",
-            )))?;
+            .ok_or_else(|| {
+                VaultError::Io(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "that local version is not retained",
+                ))
+            })?;
         let bytes = vault.read_note_snapshot(&row)?;
-        String::from_utf8(bytes).map_err(|_| VaultError::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "this version is not UTF-8 text",
-        )))
+        String::from_utf8(bytes).map_err(|_| {
+            VaultError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "this version is not UTF-8 text",
+            ))
+        })
     })
     .await
 }
@@ -2646,15 +2650,19 @@ async fn restore_deleted(
             .note_snapshots(&path)
             .into_iter()
             .find(|row| row.hash == id && row.deleted)
-            .ok_or_else(|| VaultError::Io(io::Error::new(
-                io::ErrorKind::NotFound,
-                "that deleted file is not retained",
-            )))?;
+            .ok_or_else(|| {
+                VaultError::Io(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "that deleted file is not retained",
+                ))
+            })?;
         let bytes = vault.read_note_snapshot(&row)?;
-        let source = std::str::from_utf8(&bytes).map_err(|_| VaultError::Io(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "this deleted file is not UTF-8 text",
-        )))?;
+        let source = std::str::from_utf8(&bytes).map_err(|_| {
+            VaultError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "this deleted file is not UTF-8 text",
+            ))
+        })?;
         let taken_paths: Vec<String> = vault
             .sync_list()?
             .into_iter()
@@ -4828,9 +4836,7 @@ fn open_vault_at(
     } else {
         Vault::open(path.to_path_buf())?
     };
-    if allow_write
-        && let Some(data) = app_data
-    {
+    if allow_write && let Some(data) = app_data {
         // The same open path serves desktop and Android; the private store is
         // always outside the vault, keyed by this vault's id.
         vault.set_snapshot_root(pkm_vault_fs::snapshot_root(data, vault_id))?;

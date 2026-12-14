@@ -1,5 +1,32 @@
 # Verification
 
+## Local safety net, slice 2 (December 14, 2026, `iris/safety-net-2`)
+
+Branch `iris/safety-net-2` from `origin/main` `561400deca` (slice 1 merged).
+The shared UI now owns one per-note timeline (local snapshots plus sync
+versions, source labels, diff against current, revision-checked restore that
+is itself snapshotted) and a vault-level Recently deleted view (snapshot
+tombstones plus `.trash`, including files deleted outside the app; restore to
+the original or next free path, additive). Snapshot hooks cover sync apply and
+scan-detected external changes in `pkm-vault-fs`; the web host wraps host and
+sync writes over OPFS/IndexedDB; desktop and Android share the Tauri host
+wiring. `pkm_web.wasm` is unchanged: no new WASM export.
+
+- RED at `4b7ef7370e`: `packages/ui/tests/safety-net-model.test.ts` pinned the
+  merged timeline and deleted union (3 assertion failures against the stubs),
+  and `crates/pkm-vault-fs/tests/snapshots.rs` pinned the sync-apply and
+  scan-detected external-change hooks.
+- GREEN at `419e91233a`: `node --experimental-strip-types --test
+  packages/ui/tests/safety-net-model.test.ts` 3/3; `cargo test --locked
+  -p pkm-vault-fs --test snapshots` 10/10 through `scripts/run_heavy.sh` on
+  Bazzite. Browser journey `scripts/web_safety_net.mjs` adds byte-exact
+  restore and undo of the restore on both stores; `scripts/desktop_window.mjs`
+  opens the timeline from the note's More menu and checks a local row and its
+  comparison.
+- Full gates (`check.sh`, `web_checks.sh`, `desktop_checks.sh`) and the six
+  `check.yml` jobs are reported with their exact SHA and run id in the task
+  report. Settings → Safety and the daily ZIP backup stay slice 2.
+
 ## Local safety net, slice 1 (December 14, 2026, `iris/safety-net`)
 
 Branch `iris/safety-net` from `origin/main` `39b6fa4302`. Private
