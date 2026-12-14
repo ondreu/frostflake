@@ -153,7 +153,7 @@ export function ArtifactRunner({
       {snapshot ? artifactDomElements(snapshot, send) : <p role="status">{t("artifact.starting", "Starting artifact…")}</p>}
     </div>}
     <details>
-      <summary>{t("artifact.source", "Show source")}</summary>
+      <summary title={t("artifact.sourcePrecise", "Show source (Markdown)")}>{t("artifact.source", "See raw text")}</summary>
       <pre><code>{source}</code></pre>
     </details>
   </section>;

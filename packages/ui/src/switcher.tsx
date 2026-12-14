@@ -132,12 +132,12 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   const content = (
       <div className={anchored ? "switcher-box switcher-anchored" : "switcher-box"}
         onBlur={(event) => { if (anchored && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false); }}>
-        {!onClose && !anchored && <><img className="quick-mark" src={mark} alt="" /><h1>{t("workspace.quick", "Quick access")}</h1></>}
+        {!onClose && !anchored && <><img className="quick-mark" src={mark} alt="" /><h1 title={t("workspace.quickPrecise", "Quick access (Control + K)")}>{t("workspace.findNote", "Find a note")}</h1></>}
         <label className="switcher-field">
           <Icon name="search" />
           <input autoFocus={!!onClose} role="combobox" aria-label={onClose ? "File name" : t("quick.field", "Find a note or command")} aria-expanded={showResults}
             aria-controls={id} aria-activedescendant={showResults && chosen ? `${id}-${index}` : undefined}
-            placeholder={onClose ? "Type a file name" : t("quick.placeholder", "Find a note or type / for commands…")} value={query}
+            placeholder={onClose ? "Type a file name" : t("quick.placeholder", "Find a note… (type / for commands)")} value={query}
             onFocus={() => { if (anchored) setExpanded(true); }}
             onChange={(event) => { if (anchored) setExpanded(true); setQuery(event.currentTarget.value); setActive(0); }}
             onCompositionStart={() => { composing.current = true; }}

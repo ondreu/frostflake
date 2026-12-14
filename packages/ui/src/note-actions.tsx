@@ -72,7 +72,7 @@ export function RenameMoveDialog({ host, note, onClose, onMoved }: {
           <select aria-label={t("note.folder", "Folder")} value={folder} disabled={saving}
             onChange={(event) => setFolder(event.currentTarget.value)}>
             {folderOptions(paths, initialNoteFolder(note.path)).map((path) => (
-              <option key={path || "root"} value={path}>{path || t("note.vaultRoot", "Vault root")}</option>
+              <option key={path || "root"} value={path}>{path || t("note.vaultRoot", "Main notebook")}</option>
             ))}
           </select>
         </label>

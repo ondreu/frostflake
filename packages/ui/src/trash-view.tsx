@@ -104,7 +104,7 @@ export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
               <span className="trash-main">
                 <span className="trash-name">{entry.name.replace(/\.(md|csv|tsv|base|canvas|excalidraw)$/i, "")}</span>
                 <span className="trash-meta">
-                  {entry.originalFolder || t("trash.rootFolder", "Vault root")}
+                  <span title={t("trash.rootFolderPrecise", "Vault root")}>{entry.originalFolder || t("trash.rootFolder", "Main notebook")}</span>
                   {entry.deletedAtMs ? ` · ${when(entry.deletedAtMs)}` : ""}
                 </span>
               </span>
