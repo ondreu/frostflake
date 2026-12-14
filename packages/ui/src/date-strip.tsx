@@ -34,15 +34,19 @@ export function DateStrip({ day, today, notedDays, onDay }: {
           if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY;
         }}
         onPointerDown={(event) => {
+          // No pointer capture: it retargets the following click to the strip
+          // and a day button would never receive it with a real mouse.
           if (event.pointerType === "mouse") {
             drag.current = { x: event.clientX, left: event.currentTarget.scrollLeft };
-            event.currentTarget.setPointerCapture(event.pointerId);
           }
         }}
         onPointerMove={(event) => {
-          if (drag.current) event.currentTarget.scrollLeft = drag.current.left - (event.clientX - drag.current.x);
+          if (drag.current && event.buttons) {
+            event.currentTarget.scrollLeft = drag.current.left - (event.clientX - drag.current.x);
+          }
         }}
         onPointerUp={() => { drag.current = null; }}
+        onPointerLeave={() => { drag.current = null; }}
         onPointerCancel={() => { drag.current = null; }}>
         {days.map((entry) => (
           <button key={entry.day} type="button" className="date-strip-day" data-date={entry.day}
