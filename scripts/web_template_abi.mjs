@@ -54,7 +54,9 @@ const presetStatus = wasm.pkm_profile_presets();
 const presetOut = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
 const presets = JSON.parse(new TextDecoder().decode(presetOut));
 assert.equal(presetStatus, 0);
-assert.ok(presets.presets.length > 0 && presets.max > 0, JSON.stringify(presets));
+assert.deepEqual(presets.presets.map((choice) => choice.preset), ["kepano", "folders", "para", "johnny_decimal"]);
+assert.equal(presets.max, 3);
+assert.ok(presets.presets.every((choice) => choice.label && choice.nesting <= 3 && choice.structure <= 3));
 
 // A Knap conditional and {{cursor}} rendered into a note, byte for byte.
 const template = "---\ntype: Person\n---\n\n# {{title}}\n\n{% if type %}Kind: {{type}}{% endif %}\n\n{{cursor}}Tail {{date}}.\n";

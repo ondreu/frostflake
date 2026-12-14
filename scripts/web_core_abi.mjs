@@ -160,14 +160,6 @@ assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["A/Spills.
 assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["Data/Parts.csv"], source: "x.md", target: "Data/Parts.csv#^b1" })),
   [0, { path: "Data/Parts.csv", block: "b1" }]);
 assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: [], source: "x.md", target: "Nope" })), [0, null]);
-// The presets a new vault starts from, as the desktop offers them.
-wasm.pkm_profile_presets();
-const presets = JSON.parse(new TextDecoder().decode(
-  new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice()));
-assert.deepEqual(presets.presets.map((choice) => choice.preset), ["kepano", "folders", "para", "johnny_decimal"]);
-assert.equal(presets.max, 3);
-assert.ok(presets.presets.every((choice) => choice.label && choice.nesting <= 3 && choice.structure <= 3));
-
 // Editor transactions: the shared fixture's steps plan its patches, and the
 // patches apply to exactly its expected bytes (revision as SHA-256 of the bytes).
 const transaction = JSON.parse(readFileSync(new URL("../crates/pkm-core/tests/fixtures/transaction/two-unit.json", import.meta.url), "utf8"));
