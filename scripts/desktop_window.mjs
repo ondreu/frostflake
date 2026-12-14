@@ -1023,7 +1023,11 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const settled = await assertAllLines("after settling");
   await emptyWindow.run("window.location.reload()");
   await emptyWindow.until("return document.querySelector('button.quick-open') !== null");
-  await emptyWindow.goTo(BURST_DESKTOP);
+  // After a reload the keyboard shortcut can land before the app's listener
+  // is mounted; use the visible quick-open control for this restart step.
+  await emptyWindow.click(await emptyWindow.css("button.quick-open"));
+  await emptyWindow.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
+  await emptyWindow.type(await emptyWindow.css("dialog.switcher input[aria-label='File name']"), `${BURST_DESKTOP}\uE007`);
   await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   const restarted = await assertAllLines("after restart");
   // Visual Mermaid editor on desktop: the same shared core patch path as web.

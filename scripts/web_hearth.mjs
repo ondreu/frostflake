@@ -295,9 +295,11 @@ try {
     await external.getByRole("article", { name: "Tasks", exact: true }).waitFor();
     assert.equal(await external.evaluate(() => window.pkmSpike.host.hearthRead()), null);
     async function openReadOnlySettings() {
-      if (!(await external.locator("details.hearth-settings").evaluate((menu) => menu.open))) {
+      const addButton = external.getByRole("button", { name: "Add artifact", exact: true });
+      if (!(await addButton.isVisible().catch(() => false))) {
         await external.getByLabel("Hearth settings", { exact: true }).click();
       }
+      await addButton.waitFor();
     }
     await openReadOnlySettings();
     await external.getByRole("button", { name: /Scrollable dashboard/ }).click();
