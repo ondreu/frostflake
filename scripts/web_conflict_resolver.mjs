@@ -85,18 +85,20 @@ try {
   await mkdir(state, { mode: 0o700 });
   server = new SyncServer(state, origin);
   const port = await server.port();
+  console.log(`resolver setup ${options.store}: server`);
   const serverUrl = `http://127.0.0.1:${port}`;
-  const admin = (...args) => execFileSync(join(bin, "pkm-sync-server"), [state, ...args], { encoding: "utf8" });
+  const admin = (...args) => execFileSync(join(bin, "pkm-sync-server"), [state, ...args], { encoding: "utf8", timeout: 30_000 });
   const parseLines = (text) => Object.fromEntries(text.trim().split("\n").filter((line) => line.includes("="))
     .map((line) => line.split(/=(.*)/s).slice(0, 2)));
   const code = admin("setup-code").trim();
   const laptopState = join(work, "laptop.sync");
   const claimed = parseLines(execFileSync(join(bin, "pkm-sync-client"),
-    ["claim", "--state", laptopState, "--server", serverUrl, "--code", code, "--name", "laptop"], { encoding: "utf8" }));
+    ["claim", "--state", laptopState, "--server", serverUrl, "--code", code, "--name", "laptop"], { encoding: "utf8", timeout: 30_000 }));
+  console.log(`resolver setup ${options.store}: claimed`);
   const laptopSync = () => JSON.parse(execFileSync(join(bin, "pkm-sync-client"), [laptop,
     "--state", laptopState, "--server", serverUrl, "--vault-id", claimed.vault_id,
     "--token-file", join(laptopState, "token"), "--key-file", join(laptopState, "key"),
-    "--device", "laptop", "--device-id", claimed.device_id], { encoding: "utf8" }).trim().split("\n").pop());
+    "--device", "laptop", "--device-id", claimed.device_id], { encoding: "utf8", timeout: 30_000 }).trim().split("\n").pop());
   laptopSync();
   const pair = spawn(join(bin, "pkm-sync-client"),
     ["add-session", "--state", laptopState, "--server", serverUrl, "--vault-id", claimed.vault_id,
@@ -115,6 +117,7 @@ try {
     pair.on("error", fail);
     setTimeout(() => fail(new Error("pairing produced no offer")), 30_000);
   });
+  console.log(`resolver setup ${options.store}: pairing`);
   context = await playwright[options.browser].launchPersistentContext(join(work, "profile"));
   const tab = await context.newPage();
   await tab.goto(`${origin}/?store=${options.store}`);
@@ -128,6 +131,7 @@ try {
   await tab.getByRole("button", { name: "Join", exact: true }).click();
   await until("join", () => tab.evaluate(() => window.pkmSpike.sync?.current() != null), 60_000);
   await tab.getByRole("button", { name: "Close settings" }).click();
+  console.log(`resolver setup ${options.store}: joined`);
   const status = () => tab.evaluate(() => window.pkmSpike.sync?.current() ?? null);
   const pending = () => tab.evaluate(async () => window.pkmSpike.host.listPendingConflicts());
   const browserText = (p = path) => tab.evaluate(async (target) => {
@@ -181,6 +185,7 @@ try {
     return host.resolveConflictExit(p, exit, merged, taken);
   }, { p: path, exit });
 
+  console.log(`resolver setup ${options.store}: waiting for first pull`);
   await until("first pull", async () => (await status())?.state === "idle"
     && (await browserText()) === base, 60_000);
   const exits = ["adopt_mine", "adopt_theirs", "keep_both", "discard", "later"];
