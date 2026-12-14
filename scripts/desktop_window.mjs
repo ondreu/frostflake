@@ -1871,30 +1871,29 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 0");
   await habits.click(await habits.button("Hearth"));
   await habits.until("return document.querySelectorAll('article.hearth-card').length === 2");
-  async function inHabitFrame(title, action) {
+  async function inHabitCard(title, action) {
     await habits.run(`document.querySelector("article.hearth-card[aria-label='${title}']")
       ?.scrollIntoView({ block: 'center' });`);
     try {
-      await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] iframe")`);
+      await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] .hearth-card-body button")`);
     } catch (error) {
       const state = await habits.run(`return document.querySelector("article.hearth-card[aria-label='${title}']")?.textContent || 'card missing'`);
       throw new Error(`Habit card ${title} did not start: ${state}`, { cause: error });
     }
-    const frame = await habits.css(`article.hearth-card[aria-label='${title}'] iframe`);
-    await habits.call("POST", "/frame", { id: { [ELEMENT]: frame } });
-    try { return await action(); }
-    finally { await habits.call("POST", "/frame", { id: null }); }
+    return action();
   }
   for (const title of ["Habit tracker · Daily notes", "Habit tracker · CSV file"]) {
     for (const day of [days.today, days.yesterday]) {
-      await inHabitFrame(title, async () => {
-        await habits.click(await habits.find("xpath", `//button[@aria-label='Tick ${day}']`));
-        await habits.until(`return !!document.querySelector("button[aria-label='Untick ${day}']")`);
+      await inHabitCard(title, async () => {
+        await habits.click(await habits.find("xpath",
+          `//article[@aria-label='${title}']//button[@aria-label='Tick ${day}']`));
+        await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] button[aria-label='Untick ${day}']")`);
       });
     }
   }
   for (const title of ["Habit tracker · Daily notes", "Habit tracker · CSV file"]) {
-    await inHabitFrame(title, () => habits.until("return document.body.textContent.includes('Streak: 2 days')"));
+    await habits.until(`return [...document.querySelectorAll("article.hearth-card[aria-label='${title}'] p")]
+      .some((node) => node.textContent.includes('Streak: 2 days'))`);
   }
   assert.equal(await readFile(join(habitVault, "Daily", `${days.today}.md`), "utf8"),
     `---\n"run:read": true\n---\nHabit day ${days.today}\n`);
