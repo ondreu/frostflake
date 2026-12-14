@@ -1146,11 +1146,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {switching && <QuickSwitcher host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
-          {creating && canCreateObject && (
-            <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
-              onClose={() => setCreating(null)}
-              onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
-          )}
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
             onCreated={(path) => void objectCreated(path, t("note.created", "Note created."))} />}
