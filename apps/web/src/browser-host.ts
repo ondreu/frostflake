@@ -1,5 +1,6 @@
 import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
+import type { WebSnapshotStore } from "./snapshots.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
@@ -390,6 +391,8 @@ export function browserHost(
   draftVaultId: string | null = null,
   /** An external folder opened read-only until the user confirms editing. */
   readOnly = false,
+  /** Private local history, opened per vault; null in the server session. */
+  snapshots: WebSnapshotStore | null = null,
 ): NoteHost {
   /**
    * The persistent draft side store (WEX-01/WEX-02), opened lazily beside
@@ -1245,6 +1248,50 @@ export function browserHost(
       }
       const version = await sync.readNoteVersion(path, revision);
       return { path: version.path, source: version.source, revision: version.revision };
+    },
+    listLocalVersions(path) {
+      if (!snapshots) return Promise.resolve([]);
+      return snapshots.list(path).then((rows) => rows.map((row) => ({
+        revision: row.hash,
+        time: row.time,
+        device: "Local",
+        size: row.size,
+        kind: row.kind,
+        deleted: row.deleted,
+      })));
+    },
+    async readLocalVersion(path, revision) {
+      if (!snapshots) throw failed("no_history", "This vault keeps no local history.");
+      const row = (await snapshots.list(path)).find((item) => item.hash === revision);
+      if (!row) throw failed("version_not_found", "That local version is not retained.");
+      const bytes = await snapshots.bytes(row);
+      try {
+        return { path, source: new TextDecoder("utf-8", { fatal: true }).decode(bytes), revision };
+      } catch {
+        throw failed("not_text", "This version is not UTF-8 text.");
+      }
+    },
+    async listRecentlyDeleted() {
+      if (!snapshots) return [];
+      return (await snapshots.recentlyDeleted()).map((row) => ({
+        id: row.hash,
+        path: row.path,
+        time: row.time,
+        size: row.size,
+        source: "snapshot" as const,
+      }));
+    },
+    async restoreDeleted(path, id) {
+      if (!snapshots) throw failed("no_history", "This vault keeps no local history.");
+      const row = (await snapshots.list(path)).find((item) => item.hash === id && item.deleted);
+      if (!row) throw failed("version_not_found", "That deleted file is not retained.");
+      const bytes = await snapshots.bytes(row);
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const taken = await store.list();
+      const target = restoreTargetFor(path, taken);
+      await store.put(target, new TextEncoder().encode(text));
+      onWrite();
+      return { path: target, originalPath: path, taken: target !== path };
     },
     async resolvePendingConflict(path, choice) {
       const sync = pendingSync?.();

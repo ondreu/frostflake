@@ -238,6 +238,19 @@ function parse(line: string): SnapshotRow | null {
   }
 }
 
+/** Opens the private history store for one browser vault, or null when the
+ * store has no durable browser storage (the in-memory test store). */
+export async function openWebSnapshots(
+  name: string,
+  kind: "opfs" | "indexeddb" | "memory",
+): Promise<WebSnapshotStore | null> {
+  if (kind === "memory") return null;
+  const backend = kind === "opfs"
+    ? await OpfsBackend.open(name)
+    : await IndexedDbBackend.open(name);
+  return new WebSnapshotStore(backend);
+}
+
 export class WebSnapshotStore {
   readonly backend: SnapshotBackend;
 

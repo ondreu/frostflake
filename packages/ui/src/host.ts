@@ -1058,6 +1058,18 @@ export interface NoteHost {
    * `version_not_found`, ...).
    */
   restoreNoteVersion?(path: string, revision: string): Promise<Snapshot>;
+  /**
+   * Private local snapshots for this note, newest first, merged with sync
+   * versions into one timeline. Optional: a host without a snapshot store
+   * leaves it out and the timeline shows sync versions only.
+   */
+  listLocalVersions?(path: string): Promise<LocalVersion[]>;
+  /** Exact bytes of one local snapshot, as the note's source text. */
+  readLocalVersion?(path: string, revision: string): Promise<Snapshot>;
+  /** Vault-level deleted files: snapshot tombstones plus the vault trash. */
+  listRecentlyDeleted?(): Promise<DeletedEntry[]>;
+  /** Restores a deleted file additively at its original or next free path. */
+  restoreDeleted?(path: string, id: string): Promise<RestoreResult>;
   /** How the file opens, classified by the shared core (extension and magic bytes). */
   fileKind(path: string): Promise<FileKind>;
   /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */

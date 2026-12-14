@@ -191,6 +191,24 @@ impl Vault {
             rules: &rules,
         };
         self.sync_walk(&self.root, "", &mut walk)?;
+        drop(walk);
+        // A path the previous scan knew but this one did not was deleted
+        // outside the app. Its last retained bytes become a tombstone, which
+        // is what Recently deleted restores. App deletes already wrote one.
+        for (path, _) in &previous {
+            if seen.contains_key(path) {
+                continue;
+            }
+            let Some(last) = self.note_snapshots(path).into_iter().next() else {
+                continue;
+            };
+            if last.deleted {
+                continue;
+            }
+            if let Ok(bytes) = self.read_note_snapshot(&last) {
+                self.snapshot_external_change(path, &bytes, true);
+            }
+        }
         oversized.sort();
         let mut found: Vec<(String, Revision)> = seen
             .iter()
@@ -241,6 +259,12 @@ impl Vault {
                     Some((known, revision)) if *known == stamp => *revision,
                     _ => {
                         let (bytes, file) = load_bytes(directory, OsStr::new(name))?;
+                        // A changed stamp means someone outside the app wrote
+                        // these bytes; keep them so the note still has a
+                        // timeline even though no app write touched it.
+                        if path.ends_with(".md") {
+                            self.snapshot_external_change(&path, &bytes, false);
+                        }
                         let revision = Revision::of(&bytes);
                         // A file that changed while it was read is read
                         // again next time: its revision is not kept.
@@ -275,6 +299,13 @@ impl Vault {
         let Some(expected) = expected else {
             return self.sync_create(path, bytes);
         };
+        // Sync applies a remote write; the bytes it replaces belong in the
+        // private timeline before the note edit path runs. The identical
+        // second hook in `edit_note_with_reason` dedupes, so this row keeps
+        // its `sync` kind.
+        if let Ok(old) = self.sync_read(path) {
+            self.snapshot_before_write(path, &old, "sync", false);
+        }
         let is_note = Path::new(path)
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
@@ -337,6 +368,8 @@ impl Vault {
                     Ok(file)
                 };
                 let original = check(&directory)?;
+                let (old, _) = load_bytes(&directory, name)?;
+                self.snapshot_before_write(path, &old, "sync", false);
                 let mut staged = StagedFile::new(&directory)?;
                 staged.write_all(bytes)?;
                 staged
@@ -464,6 +497,8 @@ impl Vault {
                 if actual != expected {
                     return Err(EditError::StaleRevision { actual }.into());
                 }
+                let (old, _) = load_bytes(&directory, name)?;
+                self.snapshot_before_write(path, &old, "sync", true);
                 directory.remove_file(name)?;
                 durable::sync_directory_after(&directory, "note_directory")?;
                 Ok(())

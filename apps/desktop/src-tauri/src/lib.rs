@@ -2520,6 +2520,168 @@ async fn restore_note_version(
     })
 }
 
+/// A private local snapshot as the shared timeline sees it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalVersionRow {
+    revision: String,
+    time: String,
+    device: String,
+    size: u64,
+    kind: String,
+    deleted: bool,
+}
+
+/// A vault-level deleted file row for the shared Recently deleted view.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeletedRow {
+    id: String,
+    path: String,
+    time: String,
+    size: u64,
+    source: String,
+}
+
+/// What a deleted-file restore did, for the status line.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreDeletedRow {
+    path: String,
+    original_path: String,
+    taken: bool,
+}
+
+/// Local snapshots for one note, newest first (the sync versions come from
+/// `note_versions`). The store is outside the vault on every host.
+#[tauri::command]
+async fn note_local_versions(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Vec<LocalVersionRow>, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    vault_task(move || {
+        Ok(vault
+            .note_snapshots(&path)
+            .into_iter()
+            .map(|row| LocalVersionRow {
+                revision: row.hash,
+                time: row.time,
+                device: "Local".to_owned(),
+                size: row.size,
+                kind: row.kind,
+                deleted: row.deleted,
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Exact bytes of one local snapshot, as text for the diff and restore.
+#[tauri::command]
+async fn read_local_version(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+) -> Result<String, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    vault_task(move || {
+        let row = vault
+            .note_snapshots(&path)
+            .into_iter()
+            .find(|row| row.hash == revision)
+            .ok_or_else(|| VaultError::Io(io::Error::new(
+                io::ErrorKind::NotFound,
+                "that local version is not retained",
+            )))?;
+        let bytes = vault.read_note_snapshot(&row)?;
+        String::from_utf8(bytes).map_err(|_| VaultError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "this version is not UTF-8 text",
+        )))
+    })
+    .await
+}
+
+/// Snapshot tombstones from this private store. The vault trash is listed
+/// separately by `list_trash` and merged in the shared UI.
+#[tauri::command]
+async fn recently_deleted(
+    session: tauri::State<'_, Session>,
+) -> Result<Vec<DeletedRow>, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    vault_task(move || {
+        Ok(vault
+            .recently_deleted_files()
+            .into_iter()
+            .map(|row| DeletedRow {
+                id: row.hash,
+                path: row.path,
+                time: row.time,
+                size: row.size,
+                source: row.source,
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Restores a deleted file's exact bytes at its original path, or at the
+/// next free numbered path. Recovery is additive: the tombstone and any
+/// trash entry stay in place.
+#[tauri::command]
+async fn restore_deleted(
+    session: tauri::State<'_, Session>,
+    path: String,
+    id: String,
+) -> Result<RestoreDeletedRow, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || {
+        let row = vault
+            .note_snapshots(&path)
+            .into_iter()
+            .find(|row| row.hash == id && row.deleted)
+            .ok_or_else(|| VaultError::Io(io::Error::new(
+                io::ErrorKind::NotFound,
+                "that deleted file is not retained",
+            )))?;
+        let bytes = vault.read_note_snapshot(&row)?;
+        let source = std::str::from_utf8(&bytes).map_err(|_| VaultError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "this deleted file is not UTF-8 text",
+        )))?;
+        let taken_paths: Vec<String> = vault
+            .sync_list()?
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        let target = pkm_core::trash::restore_target_for(&path, &taken_paths);
+        let request: pkm_vault_fs::BatchRequest = serde_json::from_value(serde_json::json!({
+            "batch_id": format!("restore-deleted-{}", id),
+            "reason": "restore deleted file",
+            "items": [{"item_id": "restore", "path": target,
+                       "operation": {"kind": "create", "source": source}}]
+        }))
+        .map_err(|error| VaultError::Io(io::Error::other(error.to_string())))?;
+        vault.apply_batch(request)?;
+        Ok(RestoreDeletedRow {
+            path: target.clone(),
+            original_path: path,
+            taken: target != path,
+        })
+    })
+    .await;
+    if result.is_ok() {
+        open.wrote();
+    }
+    result
+}
+
 /// The desktop's history sources (T17): the running sync service, the
 /// running mesh service, or none — an unsynced vault answers
 /// `no_history` through the vault façade.
@@ -4452,6 +4614,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         note_versions,
         read_note_version,
         restore_note_version,
+        note_local_versions,
+        read_local_version,
+        recently_deleted,
+        restore_deleted,
         attachments::file_kind,
         attachments::read_attachment,
         attachments::read_text,
@@ -4662,6 +4828,13 @@ fn open_vault_at(
     } else {
         Vault::open(path.to_path_buf())?
     };
+    if allow_write
+        && let Some(data) = app_data
+    {
+        // The same open path serves desktop and Android; the private store is
+        // always outside the vault, keyed by this vault's id.
+        vault.set_snapshot_root(pkm_vault_fs::snapshot_root(data, vault_id))?;
+    }
     // The vault profile lives in app config, outside the vault, shared with MCP.
     if let Some(profile) = pkm_vault_fs::find_profile(path, profile)? {
         log_line!(
