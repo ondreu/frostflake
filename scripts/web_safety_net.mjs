@@ -74,6 +74,12 @@ try {
             note = { bytes: value.slice(), revision: `r${note.revision.slice(1)}x` };
             return { path: "Plan.md", revision: note.revision };
           },
+          // The wrapper binds the whole NoteStore surface, even when this
+          // journey only exercises writes.
+          remove: async () => undefined,
+          removeIf: async () => undefined,
+          renameIf: async () => undefined,
+          edit: async () => ({ path: "Plan.md", revision: note.revision }),
         };
         const hooked = module.withSnapshots(fake, store, () => ({ at: at++, time: "t" }));
         await hooked.writeIf("Plan.md", bytes(second), fake.current().revision);

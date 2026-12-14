@@ -293,9 +293,31 @@ try {
   await window.until("return !document.querySelector('.beside-editor')");
   assert.deepEqual(await files(vault), original, "opening a second editor must preserve the vault bytes");
 
-  // Safety net: the note's More menu opens one timeline. Local snapshots
-  // (including the scan baseline) and sync versions are merged there, and a
-  // selected row shows a diff against the current note.
+  // Safety net: two writes through the core leave local snapshots outside
+  // the vault. The bytes return to the original, so the byte snapshot below
+  // still holds; the history is additive and survives the round trip.
+  const dailySnap = await window.invoke("read_note", { path: DAILY });
+  assert.equal(dailySnap.error, undefined, JSON.stringify(dailySnap.error));
+  const source = dailySnap.ok.source;
+  const end = Buffer.byteLength(source, "utf8");
+  const added = await window.invoke("edit_note", {
+    path: DAILY, revision: dailySnap.ok.revision,
+    patches: [{ startByte: end, endByte: end, replacement: "\n" }],
+  });
+  assert.equal(added.error, undefined, JSON.stringify(added.error));
+  const removed = await window.invoke("edit_note", {
+    path: DAILY, revision: added.ok.revision,
+    patches: [{ startByte: end, endByte: end + 1, replacement: "" }],
+  });
+  assert.equal(removed.error, undefined, JSON.stringify(removed.error));
+  assert.deepEqual(await files(vault), original, "safety-net history writes leave the bytes intact");
+  const localRows = await window.invoke("note_local_versions", { path: DAILY });
+  assert.equal(localRows.error, undefined, JSON.stringify(localRows.error));
+  assert.ok(localRows.ok.length >= 2, "the desktop host keeps local versions: " + JSON.stringify(localRows));
+
+  // The note's More menu opens one timeline. Local snapshots and sync
+  // versions are merged there, and a selected row shows a diff against the
+  // current note.
   await window.goTo(DAILY);
   await window.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
   await window.click(await window.css("[aria-label='View options']"));
