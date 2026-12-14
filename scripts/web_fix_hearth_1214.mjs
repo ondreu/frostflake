@@ -134,14 +134,16 @@ try {
         throw new Error(`no collapse control: side-control=${await page.locator(".side-control").getAttribute("aria-label")}; body=${(await page.locator("body").innerText()).slice(0, 240)}`);
       }
       const rail = page.locator(".side.rail .side-rail-actions");
-      assert.equal(await rail.locator('button[aria-label="Hearth"]').count(), 1, "the default rail icon is Hearth");
-      assert.equal(await rail.locator('button[aria-label="Quick access"]').count(), 0, "the two homes are mutually exclusive");
+      const railLabels = await rail.locator("button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+      assert.equal(railLabels.filter((label) => label === "Hearth").length, 1, `default rail icon is Hearth: ${JSON.stringify(railLabels)}`);
+      assert.ok(!railLabels.includes("Quick access"), "the two homes are mutually exclusive");
       await setSettings(page, { desktopHome: "quick", phoneHome: "quick" });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
       await page.locator(".side-control").click();
-      assert.equal(await page.locator(".side.rail .side-rail-actions").locator('button[aria-label="Quick access"]').count(), 1);
-      assert.equal(await page.locator(".side.rail .side-rail-actions").locator('button[aria-label="Hearth"]').count(), 0);
+      const quickLabels = await page.locator(".side.rail .side-rail-actions button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+      assert.ok(quickLabels.includes("Quick access"), `Quick access rail icon after the choice: ${JSON.stringify(quickLabels)}`);
+      assert.ok(!quickLabels.includes("Hearth"), "Hearth icon is replaced by the Quick access choice");
       await capture(page, "rail-quick-access-choice");
     } finally { await context.close(); }
     const phone = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
@@ -195,6 +197,9 @@ try {
         const prior = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
         localStorage.setItem("pkm-settings", JSON.stringify({ ...prior,
           dailyFolder: "Daily", dailyFormat: "YYYY-MM-DD", dailyTemplate: "Templates/Daily.md", dailyCarryOver: false }));
+      });
+      await page.evaluate(async () => {
+        await window.pkmSpike.store.put("Templates/Daily.md", new TextEncoder().encode("Daily {{date}}\n"));
       });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
