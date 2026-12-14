@@ -209,7 +209,6 @@ pub enum Binary {
     NotEq,
 }
 
-#[derive(Clone, Copy, Debug)]
 #[derive(Clone, Debug)]
 pub enum Node {
     Text(String),
