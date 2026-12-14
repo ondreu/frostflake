@@ -117,6 +117,14 @@ try {
 
   const convert = async (path, choice) => {
     await window.open(path);
+    await window.until(`return document.querySelector('.note-header') !== null`);
+    // The desktop can open a note in Source view; the table tool lives in the
+    // rich-editor Preview, not in the source editor.
+    const selected = await window.run(`return document.querySelector('.editor-options .seg button[aria-pressed="true"]')?.textContent`);
+    if (selected !== "Preview") {
+      await window.click(await window.css('button[aria-label="View options"]'));
+      await window.click(await window.find("xpath", "//div[@role='group'][@aria-label='View']//button[normalize-space()='Preview']"));
+    }
     // The table's NodeView mounts its tool button a frame after the unit.
     await window.until(`return document.querySelector('.preview [data-add-formula]') !== null`);
     await window.click(await window.css(".preview [data-add-formula]"));
