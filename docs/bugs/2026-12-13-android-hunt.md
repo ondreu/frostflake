@@ -97,6 +97,7 @@ product defects:
   `hunt_arm64.avd`, `hunt_arm64.ini` removed from that scratch AVD home.
 
 Screenshots (all synthetic content): `docs/bugs/assets/android-1213-*.png`.
+
 # Android nightly x86_64 APK — hunt 2026-12-13
 
 Branch `iris/android-x86` from `origin/main` (`8ea6fdb2`). Synthetic data only.
@@ -189,7 +190,7 @@ are present as separate lines both before and after the restart. Screenshots:
 `01-after-typing.png`, `02-after-reopen.png` (Bazzite
 `~/iris-android-verify/hunt/`). Result: PASS.
 
-## Check 2 — recovery-kit restore with a passphrase: BLOCKED (not exercised) [still open — not exercised]
+## Check 2 — recovery-kit restore with a passphrase: BLOCKED (not exercised in this run) [verified on main 2026-12-14 — see below]
 
 Two synthetic `pkm-sync-server` instances were started on Bazzite loopback
 ports (44617 and 44031 in the final attempt) with `--allowed-host 10.0.2.2`
@@ -261,5 +262,73 @@ synthetic vault. Items that were harness limitations are not product bugs:
 | Recovery kit with passphrase (settings form) | NOT APPLICABLE — the fields render and submit; full restore needs a synthetic sync server |
 | `recover_vault` / `/v1/recover` fix (new vault claimed) | FIXED — present in `origin/main` (`crates/pkm-sync-server`, `crates/pkm-sync-setup`) |
 | Fast typing with Enter and force-stop/reopen | NOT APPLICABLE — harness socket issue; the x86_64 section of this document records PASS on `963a6f3`, and this re-check did not add evidence against current main |
-| Check 2 — recovery-kit restore with a passphrase | STILL OPEN (not exercised) — no synthetic server was started; a bounded harness cannot assert it, and the fix above is verified by its Rust and desktop tests rather than by this emulator run |
+| Check 2 — recovery-kit restore with a passphrase | VERIFIED on current main by the 2026-12-14 `iris/android-secret-store` run recorded below (all seven steps PASS); not re-exercised by this re-check |
 | Harness issues 1–5 (badge text, hidden dock in note view, read-only textarea, CDP socket, stale adb/tauri-driver) | NOT APPLICABLE — all are harness-only; the shared smoke harness was updated for the phone More menu, Explorer tab and bounded adb waits |
+
+## Secret store unavailable in the x86_64 nightly (2026-12-14)
+
+Branch `iris/android-secret-store`. Synthetic vaults, loopback server and
+source-built x86_64 APKs on Bazzite; all emulator work through
+`scripts/run_heavy.sh --exclusive --wait`. No user data was touched.
+
+### Evidence and root cause
+
+The nightly-test APK `frostflake-nightly-338a6eb-x86_64.apk` (release build)
+reached Settings → Sync → Set up this server and stopped at the 32-character
+alert, `a_setup: 0`. A bounded logcat capture around the claim printed only
+value-free step names:
+
+    secret store: get failed
+    secret store: pending exception failed
+
+The earlier JNI class-loader fix (`5a50641f58`, already on main and in this
+branch) was present in that APK, so the failure was below class resolution.
+`dexdump` on the release APK showed the helper class as an empty shell —
+`Static fields -`, `Direct methods -`, `Virtual methods -`, source
+`r8-map-id-…` — while the debug APK contained its fields and methods. The
+generated release build enables R8 (`optimization.enable = true`), and Rust
+reaches `FrostflakeSecretStore` only by name through `loadClass`, so no
+compiled reference kept its members. `loadClass` found an empty class; the
+first `get` call raised a Java error, `check()` cleared it and returned the
+typed `SecretError::Unavailable`, which the UI renders as
+`The secret store is unavailable.`
+
+### Fix and failing-first test
+
+`scripts/android_secret_store.sh` now writes an idempotent
+`-keep class cz.frostflake.desktop.FrostflakeSecretStore { *; }` into the
+generated `app/proguard-rules.pro`. `scripts/android_secret_store_test.sh`
+builds a synthetic generated project on the host and asserts the helper
+package, the JNI methods, `allowBackup=false`, the keep rule and idempotence;
+it is invoked from `scripts/check.sh`. RED before the fix: 3 ok / 2 FAIL
+(missing keep rule and idempotence). GREEN after: 5 ok / 0 FAIL, exit 0.
+The earlier sibling asserts (`android_open_intent_test.sh`, `assert_lint.mjs`)
+also stayed exit 0.
+
+The rebuilt release APK `app-universal-release3.apk`, SHA-256
+`1b4ccec3168e0565bb008763dd810927160c82f5fc7c66ecf664bbe31f00377d`,
+now dexdumps real `ALIAS` / `FOLDER` fields on the helper class. The debug
+APK used for the end-to-end check is SHA-256
+`88fc802a3b9689804094e54ed898f5d99b9c4efdc84e4900d6e6758a3ff7efb9`.
+
+### Recovery-kit restore verdicts (all PASS)
+
+`scripts/android_kit_restore.sh` on the rebuilt debug x86_64 APK, exit 0;
+kernel log in `/var/home/ondreu/iris-android-kit-restore/ss-final-run.log`,
+verdict lines also in `$FF_ROOT/last-results.jsonl`:
+
+| Step | Verdict |
+|---|---|
+| Device A vault created, kit shown, server claimed | PASS |
+| Synthetic note written and a new server head observed (baseline compared) | PASS |
+| Fresh install (`pm clear`), device B vault created | PASS |
+| Wrong passphrase refused in words and vault tree hash unchanged | PASS |
+| Right passphrase restores, no secret fields in the UI | PASS |
+| Restored note byte for byte (BOM + CRLF, sha256 compared) | PASS |
+| No passphrase or setup code in the harness's touched logs | PASS |
+
+Harness fixes made along the way: bounded logcat grep, wait for a usable adb
+connection after `adb root`, release the heavy flock slots by stopping the
+job's own adb server in the trap, early exit after a failed claim, UI probes
+that print booleans/labels only, and compare head counts against a fresh
+baseline (server file ids are opaque hashes, not paths).

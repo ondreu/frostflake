@@ -141,6 +141,23 @@ KT
 
 sed -i "s/__PACKAGE__/$package/" "$activity_dir/FrostflakeSecretStore.kt"
 
+# Rust reaches this class only by name through the app class loader, so R8
+# sees no compiled reference: the release APK otherwise contains an empty
+# class and every JNI call fails with the typed unavailable error. Keep the
+# whole class (including its @JvmStatic forwarders) in release builds.
+python3 - "$root/app/proguard-rules.pro" "$package" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+keep = f"-keep class {sys.argv[2]}.FrostflakeSecretStore {{ *; }}"
+text = path.read_text() if path.is_file() else ""
+if keep not in [line.strip() for line in text.splitlines()]:
+    if text and not text.endswith("\n"):
+        text += "\n"
+    path.write_text(text + keep + "\n")
+PY
+
 python3 - "$manifest" <<'PY'
 import re
 import sys
