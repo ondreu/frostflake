@@ -519,10 +519,10 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert refused["isError"] is True and refused["structuredContent"]["error"] == "node_not_found", refused
         canvas.unlink()
 
-        # Table structure: a dry run plans the patch and writes nothing; the
-        # write applies it (here: sorting by quantity, which also rewrites
-        # formula references so each keeps pointing at its own cell), and
-        # recalculating afterwards fills the stored values.
+        # Table structure: a dry run plans the patch and writes nothing;
+        # the write applies it. Markdown tables hold no formulas: a
+        # `%% =… %%` cell is plain text and moves verbatim with its row,
+        # without reference rewriting or recalculation.
         tabled = root / "Tabled.md"
         tabled_source = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
                          "| Pump | 1 | 0 %% =B3*10 %% |\n| Valve | 2 | 0 %% =B2*10 %% |\n")
@@ -539,10 +539,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 "op": "sort", "column": 1, "direction": "descending", "reason": "smoke"}))["structuredContent"]
             assert sorted_table["changed"] is True and sorted_table["patch"] == planned["patch"], sorted_table
             after_sort = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
-                          "| Valve | 2 | 0 %% =B3*10 %% |\n| Pump | 1 | 0 %% =B2*10 %% |\n")
+                          "| Valve | 2 | 0 %% =B2*10 %% |\n| Pump | 1 | 0 %% =B3*10 %% |\n")
             assert tabled.read_bytes() == after_sort.encode(), tabled.read_bytes()
-            # Now move the first row (Valve) down; its formula comment
-            # travels with it and its reference follows the Pump cell.
+            # Move the first row (Valve) down: its cell text travels with it.
             moved = (await client.tool("edit_table", {
                 "path": tabled.name, "expected_revision": sorted_table["revision"], "table_index": 0,
                 "op": "move_row", "from": 1, "to": 2}))["structuredContent"]
@@ -550,27 +549,21 @@ async def smoke(command, root, *, batches=False, recovery=False):
             after_move = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
                           "| Pump | 1 | 0 %% =B3*10 %% |\n| Valve | 2 | 0 %% =B2*10 %% |\n")
             assert tabled.read_bytes() == after_move.encode(), tabled.read_bytes()
-            # Fill down, duplicate, and set alignment (T2/T5) over MCP:
-            # fill the Total formula down (relative A1 copies verbatim),
-            # duplicate the Pump row (references rewrite like an
-            # insert), duplicate the Qty column (uniquely suffixed header),
-            # and center the Qty column's delimiter.
-            after_recalc = after_move.replace("0 %% =B3*10", "20 %% =B3*10").replace(
-                "0 %% =B2*10", "10 %% =B2*10")
+            # Fill down copies the source cell's text verbatim; no recalculation.
             filled = (await client.tool("edit_table", {
-                "path": tabled.name, "expected_revision": recalculated["revision"], "table_index": 0,
+                "path": tabled.name, "expected_revision": moved["revision"], "table_index": 0,
                 "op": "fill_down", "column": 2, "from_row": 1, "to_row": 2}))["structuredContent"]
             assert filled["changed"] is True, filled
-            after_fill = after_recalc.replace("| Valve | 2 | 10 %% =B2*10 %% |",
-                                              "| Valve | 2 | 20 %% =B3*10 %% |")
+            after_fill = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
+                          "| Pump | 1 | 0 %% =B3*10 %% |\n| Valve | 2 | 0 %% =B3*10 %% |\n")
             assert tabled.read_bytes() == after_fill.encode(), tabled.read_bytes()
             duplicated = (await client.tool("edit_table", {
                 "path": tabled.name, "expected_revision": filled["revision"], "table_index": 0,
                 "op": "duplicate_row", "row": 1}))["structuredContent"]
             assert duplicated["changed"] is True, duplicated
             after_dup = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
-                         "| Pump | 1 | 20 %% =B4*10 %% |\n| Pump | 1 | 20 %% =B4*10 %% |\n"
-                         "| Valve | 2 | 20 %% =B4*10 %% |\n")
+                         "| Pump | 1 | 0 %% =B3*10 %% |\n| Pump | 1 | 0 %% =B3*10 %% |\n"
+                         "| Valve | 2 | 0 %% =B3*10 %% |\n")
             assert tabled.read_bytes() == after_dup.encode(), tabled.read_bytes()
             dup_col = (await client.tool("edit_table", {
                 "path": tabled.name, "expected_revision": duplicated["revision"], "table_index": 0,
@@ -581,8 +574,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 "op": "set_alignment", "column": 1, "alignment": "center"}))["structuredContent"]
             assert aligned["changed"] is True, aligned
             after_align = ("# Tabled\n\n| Item | Qty | Qty 2 | Total |\n|---|:--:|--:|--:|\n"
-                           "| Pump | 1 | 1 | 20 %% =B4*10 %% |\n| Pump | 1 | 1 | 20 %% =B4*10 %% |\n"
-                           "| Valve | 2 | 2 | 20 %% =B4*10 %% |\n")
+                           "| Pump | 1 | 1 | 0 %% =B3*10 %% |\n"
+                           "| Pump | 1 | 1 | 0 %% =B3*10 %% |\n"
+                           "| Valve | 2 | 2 | 0 %% =B3*10 %% |\n")
             assert tabled.read_bytes() == after_align.encode(), tabled.read_bytes()
             # Out-of-range requests are refused by code, not by a crash.
             refused = (await client.tool("edit_table", {
