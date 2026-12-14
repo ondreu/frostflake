@@ -548,8 +548,12 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
             Op::DropReply { device } => {
                 all[device as usize].state.commit();
                 all[device as usize].transport.drop_reply.set(true);
+                // A dropped reply is no acknowledgement: the round may be
+                // replaying an older push and never hand this device's
+                // current edits over. Keep them unsynced until a
+                // successful round, so a later delete is a conscious
+                // discard instead of a phantom loss.
                 all[device as usize].sync();
-                mark_synced(&mut saved, device);
             }
             Op::KillPull { device } => {
                 all[device as usize].state.commit();
@@ -899,6 +903,40 @@ fn merged_edit_is_kept_by_its_pending_record() {
     assert!(
         kept.contains(&"[1]\n".to_owned()),
         "merged edit [1] must still be kept: {kept:?}"
+    );
+}
+
+/// Regression from CI run 49247469895 (seed cc 19e86b8..., 2026-12-14):
+/// the reply-dropped round only replayed the earlier Note-0 push, so [1]
+/// was never handed to the server. Its owner then deleted Note-1, a
+/// conscious discard. The old oracle marked every edit of that device
+/// synced on a dropped reply and reported a phantom loss.
+#[test]
+fn unacknowledged_round_then_delete_is_a_discard() {
+    let ops = [
+        Op::DropReply { device: 1 },
+        Op::Edit {
+            device: 1,
+            slot: 0,
+            token: 0,
+        },
+        Op::Sync { device: 1 },
+        Op::Edit {
+            device: 1,
+            slot: 1,
+            token: 1,
+        },
+        Op::DropReply { device: 1 },
+        Op::Delete { device: 1, slot: 1 },
+    ];
+    let kept = run(&ops, 3);
+    // [1] was never pushed: the reply-dropped round replayed the earlier
+    // Note-0 push. The owner's later delete is a conscious discard, so it
+    // must not be reported as a lost edit. `run` itself asserts that every
+    // non-discarded edit is still present somewhere.
+    assert!(
+        !kept.contains(&"[1]\n".to_owned()),
+        "[1] was explicitly deleted: {kept:?}"
     );
 }
 
