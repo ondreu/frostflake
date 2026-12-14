@@ -331,6 +331,16 @@ export type TableEdit =
 export type SheetGrid = { delimiter: string; rows: string[][] } | { error: string };
 /** Computed display values for a sheet's cells; `null` for a plain cell. */
 export type SheetFormulas = { values: (string | null)[][] } | { error: string };
+/** One cell or row edit of a CSV/TSV block in a note. */
+export type CsvBlockEdit =
+  | { op: "set_cell"; row: number; column: number; value: string }
+  | { op: "insert_row"; row: number; values: string[] }
+  | { op: "delete_row"; row: number };
+/** A CSV/TSV fence: its grid, display values and byte range in the note. */
+export type CsvBlockData = {
+  start_byte: number; end_byte: number; info: string; delimiter: string;
+  grid: SheetGrid; values: (string | null)[][];
+};
 /** One field of a saved base's view definition; omitted fields are left alone. */
 export type BaseViewEdit = {
   view: number;
@@ -831,6 +841,16 @@ export interface NoteHost {
   sheet(source: string): Promise<SheetGrid>;
   /** Computed values of the sheet's formulas, shown without writing the CSV. */
   sheetFormulas(source: string): Promise<SheetFormulas>;
+  /** A `csv`/`tsv` fence by index, with its grid and display values. */
+  csvBlock(source: string, index: number): Promise<CsvBlockData>;
+  /** One byte patch for a cell or row edit inside that block. */
+  planCsvBlockEdit(source: string, index: number, edit: CsvBlockEdit): Promise<Patch | null>;
+  /** Wraps a Markdown table range in a CSV/TSV fence as one byte patch. */
+  tableToCsvBlock(source: string, start: number, end: number, info: "csv" | "tsv"): Promise<Patch | null>;
+  /** Converts a block back to a Markdown table of shown values. */
+  csvBlockToTable(source: string, index: number): Promise<Patch | null>;
+  /** CSV text as a Markdown table of shown values (formulas dropped). */
+  csvToMarkdownTable(csv: string, delimiter?: string): Promise<string>;
   /** The bytes of an XLSX workbook with shown values and formulas (export only). */
   exportXlsx?(name: string, rows: { text: string; formula: string | null }[][]): Promise<Uint8Array>;
   /** Minimal byte patches for one view-definition edit of a saved `.base`. */
@@ -859,13 +879,6 @@ export interface NoteHost {
    * nothing changes. Throws `{message}`.
    */
   planTableEdit(source: string, unit: { start: number; end: number }, edit: TableEdit): Promise<Patch | null>;
-  /**
-   * The byte patches that bring the formula cells of the Markdown table
-   * unit at `unit.start..unit.end` up to date (empty when every value is
-   * current), planned by the shared core; the caller writes them covering
-   * the range with `editNote` at the note's revision. Throws `{message}`.
-   */
-  recalculateTable(source: string, unit: { start: number; end: number }): Promise<Patch[]>;
   /**
    * The patch that moves, resizes, or retexts one canvas card, changing
    * only those values in the file, or null when nothing changes. Throws
