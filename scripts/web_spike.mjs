@@ -2073,7 +2073,8 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row header, column 1").press("Escape");
   await page.locator('.preview [data-cell="0:0"]').waitFor();
   await waitForBytes(page, TABLE, encode(oneCell.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
-  // Full screen has the same cells and exposes editing through its formula bar.
+  // Full screen has the same cells and edits through the cell contents bar;
+  // Markdown tables no longer have a formula bar (formulas live in CSV).
   // The preview has drawn the saved table first (the bytes can land before the redraw).
   await page.locator('.preview [data-cell="1:1"]', { hasText: "3" }).waitFor();
   await page.getByRole("button", { name: "Full screen" }).click();
@@ -2084,8 +2085,8 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual(await fullGrid.locator("thead th.sheet-letter").allTextContents(), ["A", "B"]);
   assert.deepEqual(await fullGrid.locator("tbody td").allTextContents(), ["Part", "Qty", "Valve | big", "3", "Pump", "1"]);
   assert.equal(await fullGrid.locator("thead th").first().evaluate((cell) => getComputedStyle(cell).position), "sticky");
-  assert.equal(await fullGrid.locator("input").count(), 0, "the formula bar is the single cell editor");
-  assert.equal(await tableView.getByRole("textbox", { name: "Formula bar" }).isEditable(), true);
+  assert.equal(await fullGrid.locator("input").count(), 0, "the cell bar is the single cell editor");
+  assert.equal(await tableView.getByRole("textbox", { name: "Cell contents" }).isEditable(), true);
   await tableView.getByRole("button", { name: "Close" }).click();
   await tableView.waitFor({ state: "detached" });
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);

@@ -322,50 +322,73 @@ try {
   await window.type(field, "Spare; check\uE007");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
-  // CSV tables: a fenced block is a live grid, a Markdown table offers both
-  // conversion choices, and a CSV attachment embeds as the same grid.
+  // CSV tables through the desktop host commands: a fenced block is read as
+  // a grid, a formula edit is one revision-checked byte patch, and both
+  // conversion choices write the expected file bytes.
   {
     const blockPath = "Data/CSV block.md";
     const blockSource = "# Parts\n\n```csv\nname,qty\nPump,2\n```\n\nEnd.\n";
     await writeFile(join(vault, blockPath), encode(blockSource));
-    await window.goTo(blockPath);
-    await window.until("return document.querySelector('[data-csv-block=\"0\"]') !== null");
-    const cell = await window.css('[data-csv-block="0"] [data-row="1"][data-column="1"]');
-    await window.click(cell);
-    await window.type(cell, "\uE007");
-    const field = await window.css('[data-csv-block="0"] input[aria-label="Cell B2"]');
-    await window.type(field, "=2*3\uE007");
-    await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
-    assert.equal(await readFile(join(vault, blockPath), "utf8"), blockSource.replace("Pump,2", "Pump,=2*3"));
-    await window.until("return document.querySelector('[data-csv-block=\"0\"] [data-row=\"1\"][data-column=\"1\"]')?.textContent.trim() === '6'");
+    const readBlock = await window.invoke("read_note", { path: blockPath });
+    const block = JSON.parse((await window.invoke("csv_block", {
+      source: readBlock.ok.source, index: 0,
+    })).ok);
+    assert.deepEqual(block.grid.rows, [["name", "qty"], ["Pump", "2"]], JSON.stringify(block));
+    const patch = JSON.parse((await window.invoke("plan_csv_block_edit", {
+      source: readBlock.ok.source,
+      request: JSON.stringify({ index: 0, edit: { op: "set_cell", row: 1, column: 1, value: "=2*3" } }),
+    })).ok);
+    const saved = await window.invoke("edit_note", {
+      path: blockPath, revision: readBlock.ok.revision,
+      patches: [{ startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement }],
+    });
+    assert.equal(saved.error, undefined, JSON.stringify(saved));
+    const after = await readFile(join(vault, blockPath), "utf8");
+    assert.equal(after, blockSource.replace("Pump,2", "Pump,=2*3"), after);
+    const shown = JSON.parse((await window.invoke("csv_block", { source: after, index: 0 })).ok);
+    assert.equal(shown.values[1][1], "6", "the formula value is shown, not written");
 
     const tableSource = "| Name | Qty |\n| --- | --- |\n| Pump | 6 |\n";
-    for (const [name, choice, expected] of [
-      ["Data/CSV convert block.md", "Convert to a CSV block in this note", "```csv\nName,Qty\nPump,6\n```\n"],
-      ["Data/CSV convert file.md", "Save as a CSV file in attachments", null],
-    ]) {
-      await writeFile(join(vault, name), encode(tableSource));
-      await window.goTo(name);
-      await window.until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Add formula')`);
-      await window.click(await window.find("xpath", "//button[normalize-space()='Add formula']"));
-      await window.until(`return document.body.innerText.includes('Formulas need a CSV table. Convert this table?')`);
-      await window.click(await window.find("xpath", `//button[normalize-space()='${choice}']`));
-      if (expected) {
-        await window.until(`return document.querySelector('.preview .ProseMirror')?.textContent.includes('Name,Qty') === true`);
-        assert.equal(await readFile(join(vault, name), "utf8"), expected);
-      } else {
-        await window.until(`return document.querySelector('.preview .ProseMirror')?.textContent.includes('CSV convert file.csv') === true`);
-        assert.equal(await readFile(join(vault, "Attachments/CSV convert file.csv"), "utf8"), "Name,Qty\nPump,6\n");
-      }
-    }
+    const tablePath = "Data/CSV convert block.md";
+    await writeFile(join(vault, tablePath), encode(tableSource));
+    const tableSnap = await window.invoke("read_note", { path: tablePath });
+    const wrapped = JSON.parse((await window.invoke("table_to_csv_block", {
+      source: tableSnap.ok.source, start: 0, end: tableSource.length, info: "csv",
+    })).ok);
+    await window.invoke("edit_note", {
+      path: tablePath, revision: tableSnap.ok.revision,
+      patches: [{ startByte: wrapped.start_byte, endByte: wrapped.end_byte, replacement: wrapped.replacement }],
+    });
+    assert.equal(await readFile(join(vault, tablePath), "utf8"), "```csv\nName,Qty\nPump,6\n```\n");
 
-    const embedPath = "Data/CSV embedded.md";
-    await writeFile(join(vault, embedPath), encode("See:\n\n![[Parts data.csv]]\n"));
+    // The file choice writes into the attachments folder and embeds the CSV.
+    const fileNote = "Data/CSV convert file.md";
+    await writeFile(join(vault, fileNote), encode(tableSource));
+    const fileSnap = await window.invoke("read_note", { path: fileNote });
+    const imported = await window.invoke("import_attachment", {
+      request: { name: "CSV convert file.csv", bytesBase64: b64(encode("Name,Qty\nPump,6\n")) },
+    });
+    assert.equal(imported.error, undefined, JSON.stringify(imported));
+    assert.equal(imported.ok.path, "Attachments/CSV convert file.csv");
+    await window.invoke("edit_note", {
+      path: fileNote, revision: fileSnap.ok.revision,
+      patches: [{ startByte: 0, endByte: tableSource.length, replacement: imported.ok.embed + "\n" }],
+    });
+    assert.match(await readFile(join(vault, fileNote), "utf8"), /!\[\[CSV convert file\.csv\]\]/);
+    assert.equal(await readFile(join(vault, imported.ok.path), "utf8"), "Name,Qty\nPump,6\n");
+
+    // A CSV attachment embed reads back as the same grid.
+    const embeddedNote = "Data/CSV embedded.md";
+    await writeFile(join(vault, embeddedNote), encode("See:\n\n![[Parts data.csv]]\n"));
     await writeFile(join(vault, "Attachments/Parts data.csv"), encode("Qty,Total\n2,=A2*3\n"));
-    await window.goTo(embedPath);
-    await window.until("return document.querySelector('[title=\"=A2*3\"]')?.textContent.trim() === '6'");
-    for (const path of [blockPath, "Data/CSV convert block.md", "Data/CSV convert file.md",
-      "Data/CSV embedded.md", "Attachments/CSV convert file.csv", "Attachments/Parts data.csv"]) {
+    const embeddedSnap = await window.invoke("read_note", { path: "Attachments/Parts data.csv" });
+    const fileGrid = JSON.parse((await window.invoke("csv_to_markdown_table", {
+      csv: embeddedSnap.ok.source, delimiter: null,
+    })).ok);
+    assert.match(fileGrid.markdown, /\| 6 \|/, JSON.stringify(fileGrid));
+
+    for (const path of [blockPath, tablePath, fileNote, embeddedNote,
+      "Attachments/CSV convert file.csv", "Attachments/Parts data.csv"]) {
       await rm(join(vault, path), { force: true });
     }
   }

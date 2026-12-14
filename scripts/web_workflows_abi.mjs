@@ -273,4 +273,4 @@ const TYPES = JSON.stringify({ version: 1, types: [{ name: "Person", folder: "Pe
   assert.ok(plan.files.some((f) => f.path === "Daily/2026-12-11.md"), JSON.stringify(plan.files.map((f) => f.path)));
   assert.equal(call("pkm_seed_plan", {})[0], 5);
 }
-console.log("Web workflows ABI passed: Bases as native, daily notes, object types and creation, conventions, tags, graph, similar pairs, conflicts, table recalculation, seed plan; no imports");
+console.log("Web workflows ABI passed: Bases as native, daily notes, object types and creation, conventions, tags, graph, similar pairs, conflicts, seed plan; no Markdown recalculation; no imports");

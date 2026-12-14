@@ -2995,7 +2995,11 @@ struct CsvBlockEditRequest {
 #[tauri::command]
 fn plan_csv_block_edit(source: String, request: String) -> String {
     match serde_json::from_str::<CsvBlockEditRequest>(&request) {
-        Ok(request) => pkm_core::csv_block::edit_json(&source, request.index, &serde_json::to_string(&request.edit).unwrap_or_default()),
+        Ok(request) => pkm_core::csv_block::edit_json(
+            &source,
+            request.index,
+            &serde_json::to_string(&request.edit).unwrap_or_default(),
+        ),
         Err(_) => "{\"error\":\"invalid_request\"}".to_owned(),
     }
 }
@@ -3006,7 +3010,8 @@ fn table_to_csv_block(source: String, start: usize, end: usize, info: String) ->
     match pkm_core::csv_block::table_to_block(&source, start, end, &info) {
         Ok(patch) => serde_json::json!({
             "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
-        }).to_string(),
+        })
+        .to_string(),
         Err(error) => serde_json::json!({ "error": error }).to_string(),
     }
 }
@@ -3017,7 +3022,8 @@ fn csv_block_to_table(source: String, index: usize) -> String {
     match pkm_core::csv_block::block_to_table(&source, index) {
         Ok(patch) => serde_json::json!({
             "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
-        }).to_string(),
+        })
+        .to_string(),
         Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
     }
 }
@@ -3025,7 +3031,8 @@ fn csv_block_to_table(source: String, index: usize) -> String {
 /// CSV text as a Markdown table of shown values (formulas dropped).
 #[tauri::command]
 fn csv_to_markdown_table(csv: String, delimiter: Option<char>) -> String {
-    serde_json::json!({ "markdown": pkm_core::table::csv_to_markdown_table(&csv, delimiter) }).to_string()
+    serde_json::json!({ "markdown": pkm_core::table::csv_to_markdown_table(&csv, delimiter) })
+        .to_string()
 }
 
 /// Plans one Markdown table cell edit in the table unit at `start..end`
