@@ -1,3 +1,5 @@
+import { phoneSetupHint } from "./display-copy.ts";
+
 // Local device-to-device sync is a first-class choice on desktop. The copy
 // lives here so the shared screens, the browser note and the tests use the
 // same stable keys and English defaults; no secret is ever interpolated.
@@ -36,7 +38,7 @@ export function localSyncLabels(t: Translate, peerAvailable: boolean) {
     ),
     webNote: peerAvailable
       ? null
-      : t(localDesktopOnlyKey, "Local network sync works in the desktop app. Use the desktop app on both devices."),
+      : phoneSetupHint(t),
   };
 }
 

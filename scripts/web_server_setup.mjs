@@ -239,7 +239,9 @@ try {
   await page.getByRole("button", { name: "Add a device", exact: true }).click();
   let joinUrl;
   try {
-    joinUrl = await until("the join link", () => page.locator(".server-join-link").textContent());
+    joinUrl = await until("the join link", () => page.locator("a.server-join-link").textContent());
+  assert.equal(await page.locator("a.server-join-link").getAttribute("href"), joinUrl,
+    "the join link is a real link that can be opened on the phone");
   } catch (error) {
     console.log("ADD DEVICE TEXT:", await page.locator(".settings-workspace").innerText().catch(() => "no dialog"));
     throw error;
