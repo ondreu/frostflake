@@ -312,6 +312,12 @@ function shapedObject(error: unknown): CommandError {
   return failed(shaped?.code ?? "object_failed", shaped?.message ?? describe(error));
 }
 
+/** The Rust type parser rejects host-only `template_body`; strip it for core calls. */
+function coreType(kind: any): any {
+  const { template_body: _body, ...clean } = kind;
+  return clean;
+}
+
 /**
  * Writes the type's base when it is missing. A base that differs is the
  * user's file: reported as base_modified, never overwritten.
@@ -1746,7 +1752,7 @@ export function browserHost(
         base: kind.base, notes_updated: 0, notes_skipped: [], warnings: [],
       };
       if (dryRun) return receipt;
-      const text = await core.generatedTemplate(kind);
+      const text = await core.generatedTemplate(coreType(kind));
       const bytes = new TextEncoder().encode(text);
       const existing = await store.readBytes(kind.template);
       if (existing === null) {
@@ -1755,7 +1761,7 @@ export function browserHost(
         receipt.template = "kept";
         receipt.warnings.push(`the template ${kind.template} already exists, so it was left as it is`);
       }
-      const baseBytes = new TextEncoder().encode(await core.plannedBase(kind));
+      const baseBytes = new TextEncoder().encode(await core.plannedBase(coreType(kind)));
       const base = await writeBase(store, core, kind.base, baseBytes as any);
       if (base.status === "base_modified") receipt.warnings.push(`the base ${kind.base} was edited by hand, so it was left as it is`);
       else if (base.status === "failed") receipt.warnings.push(`the base could not be written: ${base.message ?? "unknown error"}`);
@@ -1807,13 +1813,13 @@ export function browserHost(
       };
       if (dryRun) return receipt;
       const resolved = { ...next, view: { ...next.view, columns: next.view.columns.length ? next.view.columns : next.properties.map((p: any) => p.key) } };
-      const synced = await core.syncTemplate(file.source, before as any, resolved);
+      const synced = await core.syncTemplate(file.source, coreType(before), coreType(resolved));
       await store.put(next.template, new TextEncoder().encode(synced));
       // Base columns follow in step (generated bases regenerate).
-      const planned = await core.plannedBase(resolved);
+      const planned = await core.plannedBase(coreType(resolved));
       const currentBase = await store.readBytes(before.base);
       if (currentBase !== null) {
-        const beforeText = await core.plannedBase(before as any);
+        const beforeText = await core.plannedBase(coreType(before));
         if (new TextDecoder().decode(currentBase) === beforeText) {
           await store.put(next.base, new TextEncoder().encode(planned));
         }
@@ -1879,7 +1885,7 @@ export function browserHost(
           }
         }
       }
-      const synced = await core.syncTemplate(file.source, before as any, { ...next, view: (before as any).view });
+      const synced = await core.syncTemplate(file.source, coreType(before), coreType({ ...next, view: (before as any).view }));
       if (next.template !== before.template) {
         if ((await store.readBytes(next.template)) === null) {
           await store.writeIf(next.template, new TextEncoder().encode(synced), null).catch(() => undefined);
@@ -1894,7 +1900,7 @@ export function browserHost(
         const linked: any = { ...other, properties: other.properties.map((p: any) => (p.kind === "link" && p.target === from ? { ...p, target: to } : p)) };
         try {
           const otherFile = await this.objectTemplateFile!(other.template);
-          const linkedSynced = await core.syncTemplate(otherFile.source, other as any, linked);
+          const linkedSynced = await core.syncTemplate(otherFile.source, coreType(other), coreType(linked));
           await store.put(other.template, new TextEncoder().encode(linkedSynced));
         } catch { /* reported by the receipt through notes_skipped below */ }
       }
@@ -1912,7 +1918,7 @@ export function browserHost(
           }
         }
       } else {
-        await writeBase(store, core, basePath, await core.plannedBase(next) as any);
+        await writeBase(store, core, basePath, await core.plannedBase(coreType(next)) as any);
       }
       onWrite();
       return {
@@ -1941,7 +1947,7 @@ export function browserHost(
         notes_updated: notes.length, notes_skipped: [], warnings: [],
       };
       if (dryRun) return receipt;
-      const generated = await core.generatedTemplate(before as any);
+      const generated = await core.generatedTemplate(coreType(before));
       if (file.source === generated) {
         try { await store.removeIf(before.template, file.revision); } catch { /* kept */ }
       } else {
@@ -2121,7 +2127,7 @@ export function browserHost(
       if (type === undefined) {
         throw failed("unknown_type", `This vault has no object type called ${typeName}.`);
       }
-      const planned = await core.plannedBase(type as any);
+      const planned = await core.plannedBase(coreType(type));
       const base = await writeBase(store, core, type.base, planned as any);
       onWrite();
       return base;
