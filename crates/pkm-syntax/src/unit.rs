@@ -168,13 +168,13 @@ fn render(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Inline> {
     let mut at = range.start;
     for (start, end, id) in top {
         if start > at {
-            push_text(&mut out, &source[at..start], at, start);
+            push_text(&mut out, source, &source[at..start], at, start);
         }
         render_node(source, tree, id, &mut out);
         at = end;
     }
     if at < range.end {
-        push_text(&mut out, &source[at..range.end], at, range.end);
+        push_text(&mut out, source, &source[at..range.end], at, range.end);
     }
     out
 }
@@ -450,13 +450,13 @@ fn render_children(source: &str, tree: &Tree, id: NodeId, range: Range<usize>) -
             continue;
         }
         if start > at {
-            push_text(&mut out, &source[at..start], at, start);
+            push_text(&mut out, source, &source[at..start], at, start);
         }
         render_node(source, tree, child, &mut out);
         at = end;
     }
     if at < range.end {
-        push_text(&mut out, &source[at..range.end], at, range.end);
+        push_text(&mut out, source, &source[at..range.end], at, range.end);
     }
     out
 }
@@ -489,7 +489,18 @@ fn split_math(raw: &str) -> Option<(String, bool)> {
     }
 }
 
-fn push_text(out: &mut Vec<Inline>, text: &str, start: usize, end: usize) {
+/** True when the next content byte after a gap already starts with whitespace
+ * (allowing a quote marker in between), so no extra separator is needed. */
+fn next_is_space(source: &str, at: usize) -> bool {
+    let bytes = source.as_bytes();
+    let mut cursor = at;
+    while cursor < bytes.len() && bytes[cursor] == b'>' {
+        cursor += 1;
+    }
+    cursor < bytes.len() && bytes[cursor].is_ascii_whitespace()
+}
+
+fn push_text(out: &mut Vec<Inline>, source: &str, text: &str, start: usize, end: usize) {
     let mut cleaned = String::new();
     // The bytes of the first line break in this gap: a separator space may
     // cover the break itself, but never the container prefix after it.
@@ -507,10 +518,12 @@ fn push_text(out: &mut Vec<Inline>, text: &str, start: usize, end: usize) {
                 _ => false,
             });
         let next_indented = line.starts_with([' ', '\t']);
-        let marked_space = line.trim_start_matches([' ', '\t'])
+        let marked_space = line
+            .trim_start_matches([' ', '\t'])
             .strip_prefix('>')
             .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace));
-        if index > 0 && !after_space && !before_space && !next_indented && !marked_space {
+        let next_space = next_is_space(source, end);
+        if index > 0 && !after_space && !before_space && !next_indented && !marked_space && !next_space {
             cleaned.push(' ');
         }
         let spaces = line.len() - line.trim_start_matches(' ').len();
@@ -548,11 +561,7 @@ fn push_text(out: &mut Vec<Inline>, text: &str, start: usize, end: usize) {
             last.push_str(&text);
             *last_end = end;
         }
-        _ => out.push(Inline::Text {
-            text,
-            start,
-            end,
-        }),
+        _ => out.push(Inline::Text { text, start, end }),
     }
 }
 
