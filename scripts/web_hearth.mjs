@@ -9,7 +9,10 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const { values } = parseArgs({ options: { browser: { type: "string", default: "chromium" }, screenshots: { type: "boolean" } } });
+const { values } = parseArgs({ options: {
+  browser: { type: "string", default: "chromium" }, screenshots: { type: "boolean" },
+  store: { type: "string", default: "opfs" },
+} });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "apps/web/dist");
@@ -23,7 +26,7 @@ const server = createServer(async (request, response) => {
   createReadStream(file).pipe(response);
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const url = `http://127.0.0.1:${server.address().port}/?store=opfs`;
+const url = `http://127.0.0.1:${server.address().port}/?store=${values.store}`;
 const browser = await playwright[values.browser].launch();
 const synthetic = '<!doctype html><button id="probe">Run guest action</button><script>document.getElementById("probe").addEventListener("click", () => { document.getElementById("probe").textContent = "Guest changed"; });</script>';
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });
@@ -291,11 +294,115 @@ try {
     await externalPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
     await external.getByRole("article", { name: "Tasks", exact: true }).waitFor();
     assert.equal(await external.evaluate(() => window.pkmSpike.host.hearthRead()), null);
+    async function openReadOnlySettings() {
+      const addButton = external.getByRole("button", { name: "Add artifact", exact: true });
+      if (!(await addButton.isVisible().catch(() => false))) {
+        await external.getByLabel("Hearth settings", { exact: true }).click();
+      }
+      await addButton.waitFor();
+    }
+    await openReadOnlySettings();
+    await external.getByRole("button", { name: /Scrollable dashboard/ }).click();
+    await openReadOnlySettings();
+    // A read-only vault must give the habit card a clear state, never a
+    // stopped worker or a permission prompt for a write it cannot make.
+    await external.getByRole("button", { name: "Add artifact", exact: true }).click();
+    const externalLibrary = external.getByRole("dialog", { name: "Add artifact" });
+    await externalLibrary.locator('input[type="search"]').fill("Habit tracker · Daily notes");
+    await externalLibrary.locator("article").filter({ hasText: "Habit tracker · Daily notes" }).first()
+      .getByRole("button", { name: "Add", exact: true }).click();
+    const readOnlyHabit = external.getByRole("article", { name: "Habit tracker · Daily notes", exact: true });
+    await readOnlyHabit.scrollIntoViewIfNeeded();
+    const runButton = readOnlyHabit.getByRole("button", { name: "Run artifact", exact: true });
+    if (await runButton.count()) await runButton.click();
+    try {
+      await readOnlyHabit.getByText("This vault is read-only", { exact: true }).waitFor();
+    } catch (error) {
+      throw new Error(`read-only habit card showed: ${await readOnlyHabit.innerText()}`, { cause: error });
+    }
+    assert.equal(await readOnlyHabit.getByText("Stopped:", { exact: false }).count(), 0,
+      "a read-only card reports its state instead of stopping");
   } finally { await readOnly.close(); }
 
   // Slice 3: revocation mid-session stops a looping card at once, a busy
   // card is stopped without freezing Hearth or the other cards, and
   // leaving Hearth stops every worker (Quick access mounts no cards).
+  // Vault-API journey: both storage targets, on this harness's store (OPFS or
+  // IndexedDB). A fresh browser context keeps the Hearth card-count assertions
+  // above untouched and gives the habit cards an empty dashboard.
+  const vaultContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });
+  try {
+    const vpage = await vaultContext.newPage();
+    vpage.setDefaultTimeout(18_000);
+    const prompts = [];
+    vpage.on("pageerror", (error) => errors.push(error.message));
+    vpage.on("dialog", async (dialog) => { prompts.push(dialog.message()); await dialog.accept(); });
+    await vpage.goto(url);
+    await vpage.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+    await vpage.evaluate(async () => {
+      const enc = new TextEncoder();
+      await window.pkmSpike.store.put("Templates/Daily.md", enc.encode("Daily {{date}}\n"));
+      await window.pkmSpike.store.put("Attachments/habits.csv", enc.encode("date,run:read\n"));
+      const prior = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
+      localStorage.setItem("pkm-settings", JSON.stringify({ ...prior,
+        dailyFolder: "Daily", dailyFormat: "YYYY-MM-DD", dailyTemplate: "Templates/Daily.md", dailyCarryOver: false }));
+    });
+    await vpage.reload();
+    await vpage.getByRole("button", { name: "Hearth", exact: true }).click();
+    await vpage.waitForFunction(() => document.querySelector(".hearth")?.dataset.empty === "true");
+    const vhearth = vpage.locator(".hearth");
+    async function addTemplate(title) {
+      await vpage.getByLabel("Hearth settings", { exact: true }).click();
+      await vhearth.getByRole("button", { name: "Add artifact", exact: true }).click();
+      const library = vhearth.getByRole("dialog", { name: "Add artifact" });
+      await library.waitFor();
+      await library.locator('input[type="search"]').fill(title);
+      await library.locator("article").filter({ hasText: title }).first()
+        .getByRole("button", { name: "Add", exact: true }).click();
+      await vhearth.getByRole("article", { name: title, exact: true }).waitFor();
+    }
+    await addTemplate("Habit tracker · Daily notes");
+    await addTemplate("Habit tracker · CSV file");
+    const days = await vpage.evaluate(() => {
+      const iso = (date) => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+      const now = new Date();
+      return { today: iso(now), yesterday: iso(new Date(now.getTime() - 86_400_000)) };
+    });
+    const dailyCard = vhearth.getByRole("article", { name: "Habit tracker · Daily notes", exact: true });
+    const csvCard = vhearth.getByRole("article", { name: "Habit tracker · CSV file", exact: true });
+    await dailyCard.scrollIntoViewIfNeeded();
+    for (const day of [days.today, days.yesterday]) {
+      await dailyCard.getByRole("button", { name: `Tick ${day}` }).click();
+      await dailyCard.getByRole("button", { name: `Untick ${day}` }).waitFor();
+    }
+    await dailyCard.getByText("Streak: 2 days").waitFor();
+    assert.ok(prompts.some((text) => text.includes("run:read") && text.includes("daily notes")),
+      `the daily-note permission prompt names the declared key: ${JSON.stringify(prompts)}`);
+    await csvCard.scrollIntoViewIfNeeded();
+    for (const day of [days.today, days.yesterday]) {
+      await csvCard.getByRole("button", { name: `Tick ${day}` }).click();
+      await csvCard.getByRole("button", { name: `Untick ${day}` }).waitFor();
+    }
+    await csvCard.getByText("Streak: 2 days").waitFor();
+    assert.ok(prompts.some((text) => text.includes("habits.csv") && text.includes("run:read")),
+      `the CSV permission prompt names the fixed path and column: ${JSON.stringify(prompts)}`);
+    const exact = await vpage.evaluate(async (days) => {
+      const host = window.pkmSpike.host;
+      return {
+        today: (await host.readNote(`Daily/${days.today}.md`)).source,
+        yesterday: (await host.readNote(`Daily/${days.yesterday}.md`)).source,
+        csv: (await host.readNote("Attachments/habits.csv")).source,
+      };
+    }, days);
+    assert.deepEqual(exact.today, `---\n"run:read": true\n---\nDaily ${days.today}\n`);
+    assert.deepEqual(exact.yesterday, `---\n"run:read": true\n---\nDaily ${days.yesterday}\n`);
+    assert.deepEqual(exact.csv, `date,run:read\n${days.today},true\n${days.yesterday},true\n`);
+    await vpage.reload();
+    await dailyCard.getByText("Streak: 2 days").waitFor();
+    await csvCard.getByText("Streak: 2 days").waitFor();
+    await capture(`vault-api-habits-${values.store}`);
+  } finally { await vaultContext.close(); }
+
   const safety = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });
   try {
     const spage = await safety.newPage();
@@ -391,7 +498,7 @@ try {
     assert.ok(true, "leaving Hearth unmounts every card worker");
   } finally { await safety.close(); }
 
-  console.log("Hearth web checks passed: empty and populated layouts, anchored search, import gate, stale source refusal, keyboard layout controls, undo, independent phone order, read-only session, reload and responsive containment.");
+  console.log(`Hearth web checks passed (${values.store}): empty and populated layouts, anchored search, import gate, stale source refusal, keyboard layout controls, undo, independent phone order, read-only session, reload, vault habits in daily notes and CSV, and responsive containment.`);
 } finally {
   await context.close();
   await browser.close();

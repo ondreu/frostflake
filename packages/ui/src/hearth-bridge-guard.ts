@@ -1,6 +1,7 @@
 import { createArtifactBridge, type ArtifactBridgeReply } from "./artifact-bridge.ts";
 import type { ArtifactCapability } from "./artifact-permissions.ts";
 import type { NoteHost } from "./host.ts";
+import type { VaultBridgeBinding } from "./artifact-bridge.ts";
 
 /**
  * Per-card bridge guard (Hearth slice 3). Wraps the real artifact bridge and
@@ -39,6 +40,7 @@ export function createArtifactBridgeGuard(options: {
   contentHash: () => string;
   hasPermission: (capability: ArtifactCapability) => boolean;
   approveAction?: (capability: ArtifactCapability, summary: string) => Promise<boolean>;
+  vaultApi?: VaultBridgeBinding | (() => VaultBridgeBinding | undefined);
   maxRequests?: number;
   windowMs?: number;
   now?: () => number;
@@ -62,6 +64,7 @@ export function createArtifactBridgeGuard(options: {
     canWrite: () => true,
     hasPermission: options.hasPermission,
     approveAction: options.approveAction ?? (async () => false),
+    vaultApi: options.vaultApi,
     recentNotes: options.recentNotes,
     frequentNotes: options.frequentNotes,
     selectedNotePath: options.selectedNotePath,
