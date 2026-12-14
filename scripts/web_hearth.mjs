@@ -130,7 +130,12 @@ try {
   assert.ok((await preview.innerText()).includes("Synthetic guest"), "preview named the custom card it replaces");
   assert.ok((await preview.innerText()).includes("kept recoverable"), "preview says the custom card stays recoverable");
   await preview.getByRole("button", { name: "Restore default layout", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector(".hearth-card")?.textContent?.includes("Tasks"));
+  // The old dashboard (with a Tasks card) is still mounted until the save
+  // lands, so wait for the card count itself, not just the Tasks text.
+  await page.waitForFunction(
+    () => document.querySelectorAll(".hearth-card").length === 4
+      && document.querySelector(".hearth-card")?.textContent?.includes("Tasks"),
+    null, { timeout: 18_000 });
   assert.equal(await hearth.locator(".hearth-card").count(), 4, "restore replaced the dashboard with the defaults");
   await settings();
   await option("Edit layout").click();
