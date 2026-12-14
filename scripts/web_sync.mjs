@@ -472,6 +472,11 @@ try {
   syncServer = new SyncServer(state, origin, port);
   await syncServer.port();
   laptopSync();
+  // The browser's retry backoff can reach 60 s and may fire before the
+  // laptop's push, leaving nothing to conflict until the next backoff tick
+  // (past this step's 90 s wait). Drive a round now that the server is back
+  // and the laptop's edit is on it, instead of waiting for the timer.
+  await tab.evaluate(() => window.pkmSpike.sync?.notifyWrite());
   await until("the second pending conflict", async () => {
     const records = await pending();
     return records.length === 1 && records[0].path === "Projects/Atlas.md"
