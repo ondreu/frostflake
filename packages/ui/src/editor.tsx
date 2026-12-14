@@ -939,12 +939,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       </button>}
       docHead={(
         <div className="document-actions">
-          {!base && <p className="status" role="status">{status}
-            {trashUndo && host.restoreFromTrash && (
-              <button type="button" className="secondary trash-undo" disabled={busy}
-                onClick={() => void undoTrashDelete()}>{t("common.undo", "Undo")}</button>
-            )}
-          </p>}
+          {/* The status line keeps a single text child: a live region with a
+              button inside reads poorly, and replacing its text must not
+              strand a separate text node (the desktop sync check clears it). */}
+          {!base && <p className="status" role="status">{status}</p>}
+          {!base && trashUndo && host.restoreFromTrash && (
+            <button type="button" className="secondary trash-undo" disabled={busy}
+              onClick={() => void undoTrashDelete()}>{t("common.undo", "Undo")}</button>
+          )}
           {note && noteShown && (
             <>
               {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
