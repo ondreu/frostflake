@@ -4,11 +4,13 @@
 // other address opens the local-first app unchanged.
 
 import { installStorageGuard } from "./storage-guard.ts";
+import { registerAppServiceWorker } from "./service-worker.ts";
 
 if (new URLSearchParams(location.search).get("mode") === "server") {
   const guard = installStorageGuard();
   Object.assign(window, { frostflakeStorageGuard: guard });
   await import("./server-main.tsx");
 } else {
+  registerAppServiceWorker();
   await import("./main.tsx");
 }
