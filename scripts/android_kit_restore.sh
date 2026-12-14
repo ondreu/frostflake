@@ -79,6 +79,9 @@ cleanup() {
     kill "$EMU_PID" >/dev/null 2>&1 || true
     wait "$EMU_PID" 2>/dev/null || true
   fi
+  # The adb server started by this job inherits both heavy-job flock slots;
+  # leaving it alive blocks the next exclusive run. Stop it with a bound.
+  timeout 20 "$ADB" kill-server >/dev/null 2>&1 || true
   rm -rf "$WORK"
   exit "$code"
 }
@@ -133,8 +136,23 @@ done
 [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] \
   || { tail -20 "$WORK/emulator.log"; die "emulator did not boot"; }
 "$ADB" root >/dev/null 2>&1 || true
-"$ADB" reverse "tcp:$SERVER_PORT" "tcp:$SERVER_PORT" >/dev/null \
-  || die "adb reverse failed"
+# adb root restarts the daemon; the device can report offline for a few
+# seconds. Wait for a usable connection before setting up the loopback.
+state=
+for _ in $(seq 1 60); do
+  state=$("$ADB" get-state 2>/dev/null | tr -d '\r')
+  [ "$state" = device ] && break
+  sleep 2
+done
+[ "$state" = device ] || die "adb device offline after root"
+reversed=0
+for _ in $(seq 1 10); do
+  if "$ADB" reverse "tcp:$SERVER_PORT" "tcp:$SERVER_PORT" >/dev/null 2>&1; then
+    reversed=1; break
+  fi
+  sleep 2
+done
+[ $reversed -eq 1 ] || die "adb reverse failed"
 say "install APK"
 "$ADB" uninstall "$PACKAGE" >/dev/null 2>&1 || true
 "$ADB" install "$APK" >/dev/null || die "APK install failed"
@@ -197,15 +215,9 @@ fi
 if [ $overall -eq 0 ]; then
   # Synthetic note into A's vault (BOM + CRLF), then wait for the server
   # to hold a head for it.
-  printf '\xEF\xBB\xBF# Kit restore note\r\n\r\nSynthetic bytes for the restore check.\r\nSecond line stays.\r\n' > "$WORK/note.md"
-  EXPECTED_SHA=$(sha256sum "$WORK/note.md" | awk '{print $1}')
-  "$ADB" shell mkdir -p "$DATA/vaults/KitA/Inbox" >/dev/null
-  "$ADB" push "$WORK/note.md" "/data/local/tmp/kit-note.md" >/dev/null
-  "$ADB" shell "cp /data/local/tmp/kit-note.md '$DATA/vaults/KitA/$NOTE_REL'; rm /data/local/tmp/kit-note.md" >/dev/null
-  say "wait for the note on the server"
-  synced=0
-  for _ in $(seq 1 90); do
-    heads=$(python3 - "$SERVER_STATE/sync.sqlite3" <<'PY'
+  # Starter content already creates heads, so compare against a baseline
+  # taken immediately before the synthetic note is written.
+  BASE_HEADS=$(python3 - "$SERVER_STATE/sync.sqlite3" <<'PY'
 import sqlite3, sys
 try:
     db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
@@ -214,11 +226,40 @@ except Exception:
     print(0)
 PY
 )
-    [ "${heads:-0}" -ge 1 ] && { synced=1; break; }
+  printf '\xEF\xBB\xBF# Kit restore note\r\n\r\nSynthetic bytes for the restore check.\r\nSecond line stays.\r\n' > "$WORK/note.md"
+  EXPECTED_SHA=$(sha256sum "$WORK/note.md" | awk '{print $1}')
+  "$ADB" shell mkdir -p "$DATA/vaults/KitA/Inbox" >/dev/null
+  "$ADB" push "$WORK/note.md" "/data/local/tmp/kit-note.md" >/dev/null
+  "$ADB" shell "cp /data/local/tmp/kit-note.md '$DATA/vaults/KitA/$NOTE_REL'; rm /data/local/tmp/kit-note.md" >/dev/null
+  say "wait for the note head on the server"
+  synced=0
+  for _ in $(seq 1 90); do
+    note_heads=$(python3 - "$SERVER_STATE/sync.sqlite3" <<'PY'
+import sqlite3, sys
+try:
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    print(db.execute("select count(*) from heads").fetchone()[0])
+except Exception:
+    print(0)
+PY
+)
+    [ "${note_heads:-0}" -gt "${BASE_HEADS:-0}" ] && { synced=1; break; }
     sleep 2
   done
-  [ $synced -eq 1 ] || { verdict a_note_pushed 0; overall=1; }
-  [ $synced -eq 1 ] && verdict a_note_pushed 1
+  if [ $synced -ne 1 ]; then
+    # Counts only; no vault content or credentials.
+    python3 - "$SERVER_STATE/sync.sqlite3" "$BASE_HEADS" <<'PY'
+import sqlite3, sys
+try:
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    print("server heads baseline/current:", sys.argv[2], db.execute("select count(*) from heads").fetchone()[0])
+except Exception as error:
+    print("server head query failed:", type(error).__name__)
+PY
+    verdict a_note_pushed 0; overall=1
+  else
+    verdict a_note_pushed 1
+  fi
   : > "$WORK/note-on-server"
 fi
 
@@ -260,11 +301,15 @@ else
   : > "$WORK/b-snapshot"
 fi
 
-if wait_step b_done 900; then
-  step_ok b_right_restored && verdict right_passphrase_restores 1 || { verdict right_passphrase_restores 0; overall=1; }
-  step_ok b_secrets_absent_ui && verdict secrets_absent_ui 1 || { verdict secrets_absent_ui 0; overall=1; }
-else
-  verdict right_passphrase_restores 0; overall=1
+# The driver waits for shell flag files that only exist on the happy path;
+# do not wait for b_done after an earlier failure (bounded failure runs).
+if [ $overall -eq 0 ]; then
+  if wait_step b_done 900; then
+    step_ok b_right_restored && verdict right_passphrase_restores 1 || { verdict right_passphrase_restores 0; overall=1; }
+    step_ok b_secrets_absent_ui && verdict secrets_absent_ui 1 || { verdict secrets_absent_ui 0; overall=1; }
+  else
+    verdict right_passphrase_restores 0; overall=1
+  fi
 fi
 
 # Driver should exit by itself; give it a moment, then stop it.
@@ -275,7 +320,16 @@ wait "$DRIVER_PID" 2>/dev/null || true
 
 # Secret-store step failures are logged by the app to stderr (step names
 # only, never values); surface them for diagnosis.
-"$ADB" logcat -d 2>/dev/null | grep 'secret store:' | tail -5 || true
+timeout 20 "$ADB" logcat -d 2>/dev/null | grep 'secret store:' | tail -5 || true
+
+# After a successful restore the note still has to sync down; wait for it
+# to appear under KitB before the byte check (bounded, synthetic data).
+if [ $overall -eq 0 ]; then
+  for _ in $(seq 1 150); do
+    [ -n "$(note_bytes KitB 2>/dev/null)" ] && break
+    sleep 2
+  done
+fi
 
 if [ $overall -eq 0 ]; then
   ACTUAL_SHA=$(note_bytes KitB | sha256sum | awk '{print $1}')
@@ -283,6 +337,17 @@ if [ $overall -eq 0 ]; then
     verdict note_byte_for_byte 1
   else
     verdict note_byte_for_byte 0; overall=1
+    # Failure diagnostics: paths and hashes only (synthetic data).
+    "$ADB" shell "ls -la '$DATA/vaults/KitB/Inbox' 2>/dev/null; find '$DATA/vaults' -name 'KitNote.md' -exec ls -l {} + -exec sha256sum {} + 2>/dev/null" 2>/dev/null | tr -d '\r' | head -20 || true
+    python3 - "$SERVER_STATE/sync.sqlite3" "$BASE_HEADS" <<'PY'
+import sqlite3, sys
+try:
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    print("server heads baseline/current:", sys.argv[2], db.execute("select count(*) from heads").fetchone()[0])
+except Exception as error:
+    print("server head query failed:", type(error).__name__)
+PY
+    printf 'expected sha256 %s local note sha256 %s\n' "$EXPECTED_SHA" "$(sha256sum < "$WORK/note.md" | awk '{print $1}')"
   fi
 fi
 
