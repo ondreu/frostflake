@@ -857,6 +857,31 @@ fn merged_edit_is_kept_by_its_pending_record() {
     );
 }
 
+/// Shrunk from a four-device red case (December 2026, cross-device
+/// conflicts): device 3 deletes Note-0 after syncing, device 1 edits the
+/// same slot and syncs, device 3 re-creates Note-0 unsynced. The
+/// re-created bytes must survive device 3's pull of device 1's version.
+#[test]
+fn shrunk_recreate_after_delete_keeps_bytes() {
+    let ops = [
+        Op::Sync { device: 3 },
+        Op::Sync { device: 3 },
+        Op::Edit { device: 3, slot: 0, token: 41466 },
+        Op::Sync { device: 3 },
+        Op::KillPull { device: 2 },
+        Op::Edit { device: 1, slot: 1, token: 27543 },
+        Op::Sync { device: 2 },
+        Op::Delete { device: 2, slot: 0 },
+        Op::Sync { device: 2 },
+        Op::Edit { device: 1, slot: 0, token: 62872 },
+        Op::Delete { device: 3, slot: 0 },
+        Op::Edit { device: 3, slot: 0, token: 16908 },
+        Op::Edit { device: 1, slot: 1, token: 35695 },
+    ];
+    let kept = run(&ops, 4);
+    assert!(kept.contains(&"[16908]\n".to_owned()), "recreated edit must be kept: {kept:?}");
+}
+
 /// Longer seed sweep for nightly / heavy hosts.
 #[test]
 #[ignore = "long sweep: run with PKM_SERVER_PROP_SEEDS on a heavy host"]
