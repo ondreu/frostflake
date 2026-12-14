@@ -166,15 +166,9 @@ fn remove_standalone_tag_lines(tokens: &mut [Token]) {
         }
         if let Some(previous) = index.checked_sub(1).and_then(|i| tokens.get_mut(i)) {
             if let Some(text) = text_mut(previous) {
-                if text.rsplit('\n').next().is_some_and(|line| line.trim().is_empty())
-                    && text.contains('\n')
-                {
-                    let keep = text.trim_end_matches(|character: char| character.is_whitespace());
-                    if keep.ends_with('\n') {
-                        let end = keep.len() - 1;
-                        text.truncate(end);
-                    } else {
-                        text.clear();
+                if text.rsplit('\n').next().is_some_and(|line| line.trim().is_empty()) {
+                    if let Some(newline) = text.rfind('\n') {
+                        text.truncate(newline);
                     }
                 }
             }

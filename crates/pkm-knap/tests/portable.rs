@@ -249,7 +249,11 @@ fn skip_reason(case: &Case) -> Option<String> {
     for filter in template
         .split('|')
         .skip(1)
-        .filter_map(|part| part.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next())
+        .filter_map(|part| {
+            part.trim_start()
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+        })
     {
         if !supported.contains(&filter) {
             return Some(format!("filter {filter:?} is outside slice 1"));
