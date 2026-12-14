@@ -508,6 +508,54 @@ fn renaming_a_type_updates_notes_folder_and_base_filter() {
 }
 
 #[test]
+fn renaming_a_type_moves_the_folder_without_batch_state() {
+    // The desktop opens a vault without batch state when the harness sets
+    // only recovery state; the rename must still move the notes.
+    let fixture = fixture();
+    let vault =
+        Vault::open_with_batch_state(fixture.root.path(), fixture.state.path().join("batch"))
+            .unwrap();
+    vault.create_type(book_kind(), false).unwrap();
+    vault
+        .create_object(
+            "book-nosession",
+            "Book",
+            "Dune",
+            NOW,
+            &vars(&[("author", "Frank Herbert")]),
+        )
+        .unwrap();
+    let (_, revision) = vault.type_template_file("Templates/Book.md").unwrap();
+    drop(vault);
+    let recovery_state = fixture.state.path().join("recovery");
+    fs::create_dir(&recovery_state).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&recovery_state, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let plain = Vault::open_with_recovery(fixture.root.path(), &recovery_state).unwrap();
+    let receipt = plain
+        .rename_type("Book", "Volume", &revision, "rename-nosession", false)
+        .unwrap();
+    assert_eq!(receipt.notes_updated, 1);
+    assert!(
+        receipt.notes_skipped.is_empty(),
+        "{:?}",
+        receipt.notes_skipped
+    );
+    let note = fs::read_to_string(fixture.root.path().join("Volumes/Dune.md")).unwrap();
+    assert!(
+        note.contains(
+            "type: Volume
+"
+        ),
+        "{note}"
+    );
+    assert!(!fixture.root.path().join("Books/Dune.md").exists());
+}
+
+#[test]
 fn removing_a_type_reports_its_notes_and_keeps_them() {
     let fixture = fixture();
     let vault = open(&fixture);

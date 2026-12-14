@@ -10,7 +10,7 @@
 use std::{
     collections::BTreeMap,
     io::{self, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
@@ -28,6 +28,7 @@ use crate::{
     Vault, VaultError,
     audit::PlannedWrite,
     batch::{BatchItem, BatchOperation, BatchOutcome, BatchRequest, BatchResult},
+    rename::rename_no_replace,
 };
 
 /// The vault-wide property-type registry in Obsidian's own format.
@@ -491,10 +492,15 @@ impl Vault {
                 }
             }
         }
-        // Folder move (plural folder only), batch moves with link updates.
-        if before.folder == before.plural && next.folder != before.folder && self.can_batch() {
-            for (index, path) in preview.notes.iter().enumerate() {
-                let Some((folder, name)) = path.rsplit_once('/') else {
+        // Folder move (plural folder only): a direct move under the save
+        // lock, with the same link rewrites a batch move plans. A batch
+        // move is refused in a recovery session (MoveUnavailable) and is
+        // unavailable without batch state, while the desktop session that
+        // renames types runs in exactly that recovery shape; the direct
+        // move works in every session and stays revision-checked.
+        if before.folder == before.plural && next.folder != before.folder {
+            for path in preview.notes.clone() {
+                let Some((folder, name)) = path.rsplit_once("/") else {
                     continue;
                 };
                 if folder != before.folder {
@@ -518,53 +524,8 @@ impl Vault {
                         .push(format!("{path}: the new folder could not be created"));
                     continue;
                 }
-                let Ok(note) = self.read_note(path) else {
-                    continue;
-                };
-                let move_batch = BatchRequest {
-                    batch_id: format!("{batch_id}-move-{}", index),
-                    items: vec![BatchItem {
-                        item_id: "move".into(),
-                        path: path.clone(),
-                        operation: BatchOperation::Move {
-                            expected_revision: note.revision().to_string(),
-                            new_path: target.clone(),
-                            link_updates: Vec::new(),
-                        },
-                    }],
-                    reason: Some(format!("move {from} notes with the renamed type")),
-                    now: None,
-                    time_zone: None,
-                };
-                let link_updates = match self.preview_batch(&move_batch) {
-                    Ok(preview) => preview_link_updates(&preview),
-                    Err(_) => Vec::new(),
-                };
-                let request = BatchRequest {
-                    batch_id: format!("{batch_id}-move-{index}"),
-                    items: vec![BatchItem {
-                        item_id: "move".into(),
-                        path: path.clone(),
-                        operation: BatchOperation::Move {
-                            expected_revision: note.revision().to_string(),
-                            new_path: target.clone(),
-                            link_updates,
-                        },
-                    }],
-                    reason: Some(format!("move {from} notes with the renamed type")),
-                    now: None,
-                    time_zone: None,
-                };
-                match self.apply_batch(request) {
-                    Ok(result) => {
-                        for item in result.items {
-                            if matches!(item.outcome, BatchOutcome::Applied { .. }) {
-                                // moved
-                            } else {
-                                receipt.notes_skipped.push(format!("{path}: not moved"));
-                            }
-                        }
-                    }
+                match self.move_note_direct(&path, &target, batch_id) {
+                    Ok(()) => {}
                     Err(error) => receipt.notes_skipped.push(format!("{path}: {error}")),
                 }
             }
@@ -603,6 +564,99 @@ impl Vault {
         // Base filter.
         sync_base_after_rename(self, &before, &next);
         Ok(receipt)
+    }
+
+    /// Moves one note to its renamed folder without the batch journal:
+    /// plans the move (links included) with the same planner a batch
+    /// uses, then renames under the save lock and applies each link
+    /// update revision-checked. Works in plain, batch, and recovery
+    /// sessions alike, where a batch move would be refused or fail.
+    fn move_note_direct(&self, path: &str, target: &str, batch_id: &str) -> Result<(), VaultError> {
+        let note = self.read_note(path)?;
+        let expected = note.revision().to_string();
+        let item = BatchItem {
+            item_id: "move".into(),
+            path: path.to_owned(),
+            operation: BatchOperation::Move {
+                expected_revision: expected.clone(),
+                new_path: target.to_owned(),
+                link_updates: Vec::new(),
+            },
+        };
+        let read = |p: &Path| self.read_note(p);
+        let planned = self
+            .plan_move(&item, &expected, target, &read)
+            .map_err(|outcome| match outcome {
+                BatchOutcome::Rejected { reason, .. } => VaultError::Io(io::Error::other(format!(
+                    "move of {path} refused: {reason}"
+                ))),
+                BatchOutcome::Skipped { reason, .. } => VaultError::Io(io::Error::other(format!(
+                    "move of {path} skipped: {reason}"
+                ))),
+                BatchOutcome::Applied { .. } => {
+                    VaultError::Io(io::Error::other(format!("move of {path} was not planned")))
+                }
+            })?;
+        let batch = (batch_id.to_owned(), "move".to_owned());
+        let reason = Some("move notes with the renamed type");
+        let _guard = crate::SAVE_LOCK
+            .lock()
+            .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        let (from_dir, from_name) = self.movable_location(Path::new(path))?;
+        let (to_dir, to_name) = self.movable_location(Path::new(target))?;
+        self.audited(
+            PlannedWrite {
+                kind: "move",
+                batch: Some((&batch.0, &batch.1)),
+                path,
+                new_path: Some(target),
+                base: Some(planned.base),
+                planned: planned.base,
+                start: 0,
+                end: 0,
+                inserted: 0,
+                reason,
+            },
+            || {
+                let (current, _) = crate::load_note(&from_dir, from_name)?;
+                if current.revision() != planned.base {
+                    return Err(EditError::StaleRevision {
+                        actual: current.revision(),
+                    }
+                    .into());
+                }
+                rename_no_replace(&from_dir, from_name, &to_dir, to_name)?;
+                crate::durable::sync_directory_after(&from_dir, "move_directories")?;
+                crate::durable::sync_directory_after(&to_dir, "move_directories")?;
+                Ok::<(), VaultError>(())
+            },
+            |_| None,
+        )?;
+        crate::crash_point("move_renamed");
+        let mut grouped: BTreeMap<&str, Vec<&crate::moves::LinkUpdate>> = BTreeMap::new();
+        for update in &planned.updates {
+            grouped
+                .entry(update.path.as_str())
+                .or_default()
+                .push(update);
+        }
+        for (link_path, updates) in grouped {
+            if link_path == target {
+                continue;
+            }
+            self.apply_link_updates(
+                link_path,
+                &updates,
+                (&batch.0, &batch.1),
+                reason,
+                "link_update",
+            )?;
+            crate::crash_point("move_link_updated");
+        }
+        if let Some((base, text)) = &planned.pinned {
+            self.apply_pinned_update(*base, text, (&batch.0, &batch.1), reason)?;
+        }
+        Ok(())
     }
 
     /// Removes a type: deletes its template when it is still exactly the
