@@ -209,12 +209,15 @@ Tasks view.
 ### Daily
 
 One note per day (`Daily/YYYY-MM-DD.md` by default, a template from
-Settings). The header has previous, today, next.
+Settings). The header has a scrollable date strip, Today and the Editor/Outline/Outliner switch.
 
 - **Editor** (default): one day.
+- **Outline**: a block outliner over the open note's Markdown list, with
+  folding, indent/outdent, move up/down, zoom and inline editing that writes
+  byte patches confined to the edited lines (`outliner-model.ts`).
 - **Outliner** (optional, Settings → Daily notes): every daily note in one
   column, newest on top, each day editable in place. This is the "chain of
-  daily notes"; a block outliner with folding and zoom is not planned now.
+  daily notes"; it is separate from the block Outline above.
 - **Carry-over** (optional, off by default): unfinished tasks of the last
   daily note are copied into today's note when it is created.
 

@@ -5,6 +5,9 @@ import {
 } from "./daily-model";
 import { errorMessage, type DailyNoteEntry, type DailySettings, type NoteHost, type Snapshot } from "./host";
 import { Icon } from "./icons";
+import { DateStrip } from "./date-strip.tsx";
+import { OutlinerView } from "./outliner-view.tsx";
+import { openTaskDialog } from "./task-dialog.tsx";
 import { Preview, type Anchor } from "./preview";
 import { Row, Toggle, useSettings } from "./settings";
 import { t } from "./i18n";
@@ -60,8 +63,9 @@ function Problem({ message }: { message: string }) {
 }
 
 /** One day in the editor: opens its note, creating today's when missing; other missing days are offered, not minted. */
-function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onRecovery, openPath, onCreated }: Callbacks & {
+function DayEditor({ host, canWrite, day, settings, today, outline, onInfo, onStatus, onRecovery, openPath, onCreated }: Callbacks & {
   host: NoteHost; canWrite: boolean; day: string; settings: DailySettings; today: string;
+  outline?: boolean;
   onInfo: (info: DailyInfo | null) => void;
 }) {
   const [note, setNote] = useState<Snapshot | null>(null);
@@ -152,8 +156,10 @@ function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onR
         <p className="crumbs daily-kicker">{dayKicker(day, today)}</p>
         <h1>{dayLabel(day)}</h1>
       </header>
-      <Preview key={note.path} host={host} note={note} canWrite={canWrite}
-        onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
+      {outline
+        ? <OutlinerView host={host} note={note} canWrite={canWrite} onNote={setNote} onStatus={onStatus} />
+        : <Preview key={note.path} host={host} note={note} canWrite={canWrite}
+          onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />}
     </article>
   );
 }
@@ -299,19 +305,32 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
   const { settings: app, update } = useSettings();
   const settings = useMemo(() => dailySettings(app), [app]);
   const [status, setStatus] = useState("");
+  const [outlineMode, setOutlineMode] = useState(false);
+  const [notedDays, setNotedDays] = useState<string[]>([]);
   const outliner = app.dailyOutliner;
   const onStatus = useCallback((text: string) => { setStatus(text); callbacks.onStatus(text); },
     // The parent's callback is stable (a state setter).
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [callbacks.onStatus]);
   const shown = { ...callbacks, onStatus };
-  const previous = addDays(day, -1);
-  const following = addDays(day, 1);
 
   // The context card is for one day; the column has none.
   useEffect(() => { if (outliner) onInfo(null); }, [outliner, onInfo]);
 
-  // Jump to an exact day (one step instead of pressing Previous N times).
+  // Days with a note are marked on the strip. This is a read-only list:
+  // browsing never creates a note.
+  useEffect(() => {
+    let live = true;
+    if (!host.listDailyNotes) return;
+    void host.listDailyNotes(undefined, 366, settings).then(
+      (page) => { if (live) setNotedDays(page.notes.map((entry) => entry.date)); },
+      () => { if (live) setNotedDays([]); },
+    );
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host, dailySettingsKey(settings)]);
+
+  // Jump to an exact day (a precise alternative to the strip).
   const [jump, setJump] = useState("");
   const [jumpError, setJumpError] = useState("");
 
@@ -357,16 +376,21 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
         </div>
         <span className="grow" />
         {!outliner && (
-          <div className="daily-nav" role="group" aria-label="Day">
-            <button type="button" className="daily-prev" aria-label="Previous day" title="Previous day"
-              disabled={!previous} onClick={() => previous && onDay(previous)}><Icon name="chevron" /></button>
-            <button type="button" className="today-pill" aria-pressed={day === today} onClick={() => onDay(today)}>Today</button>
-            <button type="button" className="daily-next" aria-label="Next day" title="Next day"
-              disabled={!following} onClick={() => following && onDay(following)}><Icon name="chevron" /></button>
-          </div>
+          <>
+            <DateStrip day={day} today={today} notedDays={notedDays} onDay={onDay} />
+            <button type="button" className="today-pill" aria-label="Today" aria-pressed={day === today}
+              onClick={() => onDay(today)}>Today</button>
+            <button type="button" className="daily-new-task" aria-label={t("tasks.new", "Add task")}
+              disabled={!canWrite} onClick={() => openTaskDialog()}>
+              <Icon name="plus" />{t("tasks.new", "Add task")}
+            </button>
+          </>
         )}
         <div className="daily-switch" role="group" aria-label="Daily view">
-          <button type="button" aria-pressed={!outliner} onClick={() => update({ dailyOutliner: false })}>Editor</button>
+          <button type="button" aria-pressed={!outliner && !outlineMode}
+            onClick={() => { update({ dailyOutliner: false }); setOutlineMode(false); }}>Editor</button>
+          <button type="button" aria-pressed={!outliner && outlineMode}
+            onClick={() => { update({ dailyOutliner: false }); setOutlineMode(true); }}>Outline</button>
           <button type="button" aria-pressed={outliner} onClick={() => update({ dailyOutliner: true })}>Outliner</button>
         </div>
       </header>
@@ -403,7 +427,7 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
           : outliner
             ? <Outliner host={host} canWrite={canWrite} settings={settings} today={today} {...shown} />
             : <DayEditor key={day} host={host} canWrite={canWrite} day={day} settings={settings} today={today}
-              onInfo={onInfo} {...shown} />}
+              outline={outlineMode} onInfo={onInfo} {...shown} />}
       </div>
     </section>
   );
