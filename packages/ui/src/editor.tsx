@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
-import { errorMessage, type Capabilities, type FileKind, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
+import { errorMessage, type Capabilities, type FileKind, type NoteDraft, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
 import { BaseView, BasesNav, type BaseTarget } from "./bases";
@@ -28,7 +28,7 @@ import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
-import { decideDraftAsync } from "./draft-store";
+import { decideDraftAsync, DraftQueue, makeSourceDraft, sourceDraftForOpen, sourceDraftKey } from "./draft-store";
 import { wholeNotePatches } from "./units";
 import { AgentWorkspace } from "./agent-dock";
 import { DeepSearch } from "./deep-search";
@@ -224,6 +224,24 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
   const [selection, setSelection] = useState<Selection>();
   const [replacement, setReplacement] = useState("");
+  // AND-02: the Source replacement travels through the same host draft
+  // store the live-preview editor uses, under a distinct key. A process
+  // killed mid-typing then finds its unsaved words on the next open.
+  const sourceDraftQueue = useRef(new DraftQueue()).current;
+  const sourceDraftTouched = useRef(false);
+  function dropSourceDraft(path: string) {
+    if (!host.clearDraft) return;
+    sourceDraftQueue.enqueueClear((clearedAt: number) => host.clearDraft!(sourceDraftKey(path), clearedAt));
+  }
+  function rememberSourceDraft(value: string) {
+    if (!note || !host.putDraft) return;
+    sourceDraftQueue.enqueuePut(makeSourceDraft(note.path, note.revision, {
+      start: selection?.start ?? 0,
+      end: selection?.end ?? 0,
+      replacement: value,
+      baseRevision: note.revision,
+    }, Date.now()), (draft: NoteDraft) => host.putDraft!(draft));
+  }
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
@@ -401,7 +419,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     try {
       const current = await host.readNote(notePath);
       if (id !== request.current) return;
-      if (current.path !== note?.path) setReplacement("");
+      if (current.path !== note?.path) {
+        setReplacement("");
+        sourceDraftTouched.current = false;
+      }
       setNote(current);
       if (options) recordNoteOpen(vaultKey, current.path);
       setAttachment(null);
@@ -451,6 +472,25 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         // a revision conflict here is benign, and an unhandled rejection
         // would surface as a page error in the browser checks.
       }
+      // AND-02: the Source replacement is persisted by the same host store
+      // under its own key. Restore it after a kill/reload only if the note
+      // is still at the revision it was typed against; a moved file makes
+      // the stored range meaningless, so that draft is invalidated.
+      if (host.getDraft && canWrite) {
+        void (async () => {
+          const key = sourceDraftKey(current.path);
+          const stored = await host.getDraft!(key).catch(() => null);
+          if (!stored || id !== request.current || sourceDraftTouched.current) return;
+          const payload = sourceDraftForOpen(stored, current.path, current.revision,
+            visibleSource(current.source).length);
+          if (!payload) {
+            if (stored) dropSourceDraft(current.path);
+            return;
+          }
+          setReplacement(payload.replacement);
+          setSelection({ start: payload.start, end: payload.end });
+        })().catch(() => undefined);
+      }
       if (options) {
         setNoteActivation(id);
         selectTab(fileTab(current.path, isSheet(current.path) ? "table" : isCanvas(current.path) ? "canvas" :
@@ -474,6 +514,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
     if (nextPath !== note?.path && replacement &&
       !window.confirm("Discard the draft replacement and open another note?")) return;
+    if (nextPath !== note?.path && replacement) dropSourceDraft(note.path);
     const id = ++request.current;
     const basePath = /\.base$/i.test(nextPath);
     if (basePath) {
@@ -521,6 +562,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       if (replacement && id === `file:${note?.path}`) {
         if (!window.confirm(t("workspace.closeDraft", "Discard the draft replacement and close this tab?"))) return;
         setReplacement("");
+        dropSourceDraft(note.path);
       }
       setWorkspace(next);
       if (target.path && target.baseView === undefined) {
@@ -634,6 +676,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       });
       setNote(current);
       setReplacement("");
+      sourceDraftTouched.current = false;
+      dropSourceDraft(note.path);
       setSelection(undefined);
       if (current.recovery_id) setRecoveryId(current.recovery_id);
       setStatus("Change saved.");
@@ -1291,7 +1335,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 {selectedText && <pre className="selection">{selectedText}</pre>}
                 <label>
                   Replacement
-                  <textarea value={replacement} onChange={(event) => setReplacement(event.currentTarget.value)}
+                  <textarea value={replacement} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
+                    const value = event.currentTarget.value;
+                    setReplacement(value);
+                    sourceDraftTouched.current = true;
+                    rememberSourceDraft(value);
+                  }}
                     disabled={busy} spellCheck={false} data-markdown-replacement />
                 </label>
                 <div className="actions">

@@ -98,6 +98,13 @@ export type NoteDraft = {
   text: string;
   /** When the draft was written, ms since the epoch. */
   time: number;
+  /** Source-view replacement, stored under `sourceDraftKey` (see draft-store.ts). */
+  source?: {
+    start: number;
+    end: number;
+    replacement: string;
+    baseRevision: string;
+  };
 };
 
 export type Capabilities = { write: boolean; batch: boolean; recover: boolean; search: boolean };
