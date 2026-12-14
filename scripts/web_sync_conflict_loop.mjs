@@ -6,7 +6,11 @@
 //   node scripts/web_sync_conflict_loop.mjs target/debug [--runs 50]
 //     [--store opfs|indexeddb] [--browser chromium] [--throttle 6]
 //     [--timeout 30000] [--mode old|fixed] [--settle-retries 2]
+//     [--laptop-delay 0]
 //
+// A positive --laptop-delay widens the race by delaying the laptop push after
+// the server restarts. The shipped "old" mode then lets the browser's 1 s
+// retry publish first; "fixed" waits for a longer backoff before the push.
 // Both modes take the server down for both edits, as the shipped step does.
 // "old" then restarts it, pushes from the laptop and calls notifyWrite (a
 // no-op while sync is retrying), exactly as scripts/web_sync.mjs does.
@@ -38,12 +42,14 @@ const { values: options, positionals } = parseArgs({
     // retryNow so the browser pulls the laptop's first version immediately.
     mode: { type: "string", default: "old" },
     settleRetries: { type: "string", default: "2" },
+    laptopDelay: { type: "string", default: "0" },
   },
 });
 const runs = Number(options.runs);
 const timeout = Number(options.timeout);
 const rate = Number(options.throttle);
 const settle = Number(options.settleRetries);
+const laptopDelay = Number(options.laptopDelay);
 const storeKind = options.store;
 assert.ok(runs > 0 && (storeKind === "opfs" || storeKind === "indexeddb"), "bad options");
 assert.ok(options.mode === "fixed" || options.mode === "old", "mode must be fixed or old");
@@ -212,6 +218,8 @@ try {
     const before = await status();
     syncServer = new SyncServer(state, origin, port);
     await syncServer.port();
+    // Widen the race: the browser's backoff timer may fire during this gap.
+    if (laptopDelay > 0) await sleep(laptopDelay);
     const laptopResult = laptopSync();
     if (options.mode === "old") {
       // Exactly web_sync.mjs: notifyWrite is ignored while state is retrying.
@@ -246,7 +254,7 @@ try {
     passed++;
     console.log(`PASS run=${run} store=${storeKind} mode=${options.mode} backoff=${before.retry_in_seconds}s ms=${Date.now() - started}`);
   }
-  console.log(JSON.stringify({ store: storeKind, mode: options.mode, settleRetries: settle, throttle: rate, runs, passed, failed }));
+  console.log(JSON.stringify({ store: storeKind, mode: options.mode, settleRetries: settle, laptopDelay, throttle: rate, runs, passed, failed }));
 } finally {
   if (context) await Promise.race([context.close().catch(() => {}), sleep(4000)]);
   if (syncServer) await Promise.race([syncServer.stop().catch(() => {}), sleep(2000)]);
