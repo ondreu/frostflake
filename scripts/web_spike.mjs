@@ -3504,12 +3504,18 @@ async function objects(kind, url) {
     const storeText = async (path) => {
       const value = (await exportStore(page))[path];
       if (value === undefined) return undefined;
-      // A base written by the host can come back as a raw byte array; decode
-      // that as UTF-8 instead of letting Array#toString comma-join its bytes.
-      if (typeof value === "string" && /^\d+(,\d+)*$/.test(value)) {
-        return Buffer.from(value.split(",").map(Number)).toString("utf8");
+      // A base written by the host can arrive as a typed array whose
+      // toString("utf8") comma-joins bytes; decode the bytes explicitly.
+      if (typeof value === "string") {
+        const digits = value.trim();
+        return /^\d+(,\d+)*$/.test(digits)
+          ? Buffer.from(digits.split(",").map(Number)).toString("utf8")
+          : value;
       }
-      return Buffer.isBuffer(value) ? value.toString("utf8") : Buffer.from(value).toString("utf8");
+      const bytes = Array.from(value);
+      return bytes.length > 0 && bytes.every((byte) => typeof byte === "number")
+        ? Buffer.from(bytes).toString("utf8")
+        : String(value);
     };
     // The fixture's Person definition lives in its template frontmatter.
     assert.match(await storeText("Templates/Person.md"), /frostflake:\n  name: Person\n/);
