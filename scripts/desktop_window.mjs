@@ -1202,6 +1202,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // New object: from the sidebar button, with the type's properties.
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New object\"]') !== null");
   await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
+  await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
+  await objectsWindow.run("document.querySelector('.new-object-menu button')?.focus()");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
   await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
   await setValue("dialog.new-object input[type=text]:not([placeholder='Ada Example'])", "Analytical Engines");
