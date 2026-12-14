@@ -80,7 +80,7 @@ async function importFixture(page) {
   await page.getByText("Imported the synthetic fixture.").waitFor();
 }
 
-async function dockExplorer(page) {
+function dockExplorer(page) {
   return page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" });
 }
 
