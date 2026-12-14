@@ -38,7 +38,7 @@ test("filtering matches the label, the id and the keywords of an item", () => {
   assert.deepEqual(ids("h2"), ["h2"]);
   assert.deepEqual(ids("heading"), ["h1", "h2", "h3"]);
   assert.deepEqual(ids("check"), ["task"]);
-  assert.deepEqual(ids("diagram"), ["mermaid"]);
+  assert.deepEqual(ids("diagram"), ["mermaid", "drawing"]);
   assert.deepEqual(ids("formula"), ["math"]);
 });
 
@@ -48,10 +48,10 @@ test("every item inserts exactly its Markdown, and code takes its language", () 
     ["quote", "> "], ["divider", "---"],
     ["bulleted", "- "], ["numbered", "1. "], ["task", "- [ ] "],
     ["table", "| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |"],
-    ["mermaid", "```mermaid\n\n```"], ["math", "$$\n\n$$"],
+    ["mermaid", "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```"], [ "math", "$$\n\n$$" ],
   ]);
   for (const item of SLASH_ITEMS) {
-    if (item.id === "code" || item.id === "template") continue;
+    if (item.id === "code" || item.id === "template" || item.id === "drawing" || item.id === "canvas") continue;
     assert.equal(insertFor(item), expected.get(item.id), `${item.id} Markdown`);
   }
   const code = SLASH_ITEMS.find((item) => item.id === "code");

@@ -12,6 +12,7 @@ import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKi
 import type { MermaidParts } from "./mermaid-editor";
 import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
 import { PropertiesCard, conflictLines } from "./properties";
+import { createDrawing } from "./drawing-model";
 import { decideDraftAsync, DraftQueue, draftForOpen } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { foldCompletion, localDate } from "./tasks-model";
@@ -97,6 +98,8 @@ type Env = {
   clearConflict: () => void;
   /** Files were imported into the vault: refresh the explorer. */
   onFilesImported?: () => void;
+  /** Creates a file for an Insert block item and returns its vault path. */
+  createEmbedAsset?: (kind: "drawing" | "canvas") => Promise<string | null>;
   /** The document or the entries changed: redraw. */
   changed: () => void;
 };
@@ -3251,6 +3254,17 @@ class NoteController {
       );
       return true;
     }
+    if (item.id === "drawing" || item.id === "canvas") {
+      // The file is created first; the "/query" positions are captured now,
+      // before the await, so a focus change cannot move the insertion.
+      const at = { from: menu.from, to: menu.to };
+      this.menu = null;
+      void this.createBlockAsset(item.id).then((path) => {
+        if (path && this.editor.isEditable) this.insertMarkdownAt(`![[${path}]]`, at.from, at.to);
+        else this.env.changed();
+      });
+      return true;
+    }
     if (item.id === "template") {
       // Second-level picker, like code languages: load the vault list, then
       // show it at the same card position.
@@ -3276,14 +3290,39 @@ class NoteController {
       this.env.changed();
       return;
     }
-    const from = sel.from - before.length + found.from;
-    let tr = state.tr.insertText(markdown, from, sel.from);
-    const at = tr.mapping.map(sel.from);
-    tr = tr.setSelection(Selection.near(tr.doc.resolve(at)));
-    this.editor.view.dispatch(tr);
+    this.insertMarkdownAt(markdown, sel.from - before.length + found.from, sel.from);
+  }
+
+  /** Inserts Markdown at captured document positions (used after an async asset creation). */
+  private insertMarkdownAt(markdown: string, from: number, to: number): void {
+    const { doc, tr } = this.editor.state;
+    if (from < 0 || to < from || to > doc.content.size) {
+      this.env.changed();
+      return;
+    }
+    this.menu = null;
+    let next = tr.insertText(markdown, from, to);
+    const at = next.mapping.map(to);
+    next = next.setSelection(Selection.near(next.doc.resolve(at)));
+    this.editor.view.dispatch(next);
     this.editor.view.focus();
     this.env.changed();
     void this.flush();
+  }
+
+  /** Creates the file behind an Insert block item; the caller embeds the returned path. */
+  private async createBlockAsset(kind: "drawing" | "canvas"): Promise<string | null> {
+    const create = this.env.createEmbedAsset;
+    if (!create) {
+      this.env.onStatus(t("insert.assetUnavailable", "This app cannot create that file here."));
+      return null;
+    }
+    try {
+      return await create(kind);
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+      return null;
+    }
   }
 
   /** Saves what is open and drops the editor (after the queue is empty). */
@@ -3397,6 +3436,23 @@ export default function RichEditor(props: PreviewProps) {
 
   const env: Env = {
     host, canWrite, onNote, onStatus, onRecovery, onFilesImported,
+    createEmbedAsset: async (kind) => {
+      if (!canWrite) return null;
+      if (kind === "drawing") {
+        if (!host.createDrawing) throw { kind: "failed", code: "read_only", message: t("insert.drawingUnavailable", "This app cannot create drawings.") };
+        const made = await createDrawing(host, settings.excalidrawFolder);
+        onFilesImported?.();
+        return made.path;
+      }
+      if (!host.importAttachment) throw { kind: "failed", code: "read_only", message: t("insert.canvasUnavailable", "This app cannot create a Canvas file.") };
+      const made = await host.importAttachment({
+        bytes: encoder.encode('{\n  "nodes": [],\n  "edges": []\n}\n'),
+        name: "Blank canvas.canvas",
+        notePath: note.path,
+      });
+      onFilesImported?.();
+      return made.path;
+    },
     lost: (text) => setLost((previous) => {
       // Never re-report text the banner already holds, and never report a
       // repeat of a save that already reported it (the pending rebase used
