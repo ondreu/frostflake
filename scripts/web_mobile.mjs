@@ -74,6 +74,8 @@ async function waitForBytes(page, path, wanted) {
 }
 
 async function importFixture(page) {
+  const explorer = dockExplorer(page);
+  if (await explorer.count()) await explorer.click();
   await page.getByRole("button", { name: "Import synthetic fixture" }).click();
   await page.getByText("Imported the synthetic fixture.").waitFor();
 }
