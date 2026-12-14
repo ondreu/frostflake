@@ -313,7 +313,13 @@ try {
       .getByRole("button", { name: "Add", exact: true }).click();
     const readOnlyHabit = external.getByRole("article", { name: "Habit tracker · Daily notes", exact: true });
     await readOnlyHabit.scrollIntoViewIfNeeded();
-    await readOnlyHabit.getByText("This vault is read-only", { exact: true }).waitFor();
+    const runButton = readOnlyHabit.getByRole("button", { name: "Run artifact", exact: true });
+    if (await runButton.count()) await runButton.click();
+    try {
+      await readOnlyHabit.getByText("This vault is read-only", { exact: true }).waitFor();
+    } catch (error) {
+      throw new Error(`read-only habit card showed: ${await readOnlyHabit.innerText()}`, { cause: error });
+    }
     assert.equal(await readOnlyHabit.getByText("Stopped:", { exact: false }).count(), 0,
       "a read-only card reports its state instead of stopping");
   } finally { await readOnly.close(); }

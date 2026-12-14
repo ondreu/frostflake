@@ -48,11 +48,12 @@ function isDone(row) { if (!row) return false; const value = row[key]; return va
 async function load() {
   clear(strip); status.textContent = "Loading habits…";
   try {
+    writable = await frostflake.host.canWrite();
+    if (!writable) { streak.textContent = ""; status.textContent = "This vault is read-only"; return; }
     const from = daysAgo(399), to = daysAgo(0);
     const data = target === "daily"
       ? await frostflake.query.dailyProperties({ from, to, keys: [key] })
       : await frostflake.query.csvRows({ from, to, columns: ["date", key] });
-    writable = await frostflake.host.canWrite();
     for (let i = 6; i >= 0; i--) {
       const day = daysAgo(i), done = isDone(data[day]);
       const label = (writable ? (done ? "Untick " : "Tick ") : "Read-only ") + day;

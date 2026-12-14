@@ -111,7 +111,9 @@ class Window {
   }
   /** Opens a file through the quick switcher (the exact path ranks first). */
   async goTo(path) {
-    await this.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
+    // React listens at the document root: the event must bubble, and newer
+    // shells no longer attach the shortcut directly to window.
+    await this.run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true }));");
     await this.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
     await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   }
@@ -1023,16 +1025,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const settled = await assertAllLines("after settling");
   await emptyWindow.run("window.location.reload()");
   await emptyWindow.until("return document.querySelector('button.quick-open') !== null");
-  // After a reload the keyboard shortcut can land before the app's listener
-  // is mounted; use the visible quick-open control for this restart step.
-  let switcherOpen = false;
-  for (let attempt = 0; attempt < 5 && !switcherOpen; attempt++) {
-    await emptyWindow.run("document.querySelector('button.quick-open')?.click()");
-    await new Promise((done) => setTimeout(done, 200));
-    switcherOpen = await emptyWindow.run("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
-  }
-  assert.ok(switcherOpen, `quick switcher did not open after reload: ${await emptyWindow.run("return document.body.innerText.slice(0, 300)")}`);
-  await emptyWindow.type(await emptyWindow.css("dialog.switcher input[aria-label='File name']"), `${BURST_DESKTOP}\uE007`);
+  await emptyWindow.goTo(BURST_DESKTOP);
   await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   const restarted = await assertAllLines("after restart");
   // Visual Mermaid editor on desktop: the same shared core patch path as web.
