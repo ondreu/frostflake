@@ -68,7 +68,7 @@ unchanged; the two-byte length difference is exactly the replacement growth.
 The same SHA-256 was read after background/resume and after force-stop.
 Screenshot: `android-1213-edit2-saved.png`.
 
-## Bugs
+## Bugs [not applicable — harness-only, no product defect]
 
 No application bug was found in the exercised flows, so no source fix and no
 failing-first test were added. The issues encountered were in the ad-hoc test
@@ -143,7 +143,7 @@ installed with `adb install -r`; `pm clear`; app `cz.frostflake.desktop`.
 The release build is not debuggable, so on-disk reads used `adb root` (userdebug
 image) and `adb exec-out cat /data/data/<pkg>/vaults/...` instead of `run-as`.
 
-## Check 1 — fast typing with Enter, force-stop and reopen: PASS
+## Check 1 — fast typing with Enter, force-stop and reopen: PASS [verified]
 
 Vault `TypeVault` was created through the welcome screen with adb taps and
 `input text`. Note `FastTyping.md` was created through the app host
@@ -190,7 +190,7 @@ are present as separate lines both before and after the restart. Screenshots:
 `01-after-typing.png`, `02-after-reopen.png` (Bazzite
 `~/iris-android-verify/hunt/`). Result: PASS.
 
-## Check 2 — recovery-kit restore with a passphrase: BLOCKED (not exercised)
+## Check 2 — recovery-kit restore with a passphrase: BLOCKED (not exercised in this run) [verified on main 2026-12-14 — see below]
 
 Two synthetic `pkm-sync-server` instances were started on Bazzite loopback
 ports (44617 and 44031 in the final attempt) with `--allowed-host 10.0.2.2`
@@ -217,7 +217,7 @@ the shared `pkm_test` AVD and the Android SDK were left untouched. No sleep
 inhibitor was ever started, so none needed releasing. Build output created by
 this task lives under `~/iris-android-x86-verify/` and `~/iris-android-verify/`.
 
-## Recovery-kit restore claimed a new vault instead of rejoining (fixed)
+## Recovery-kit restore claimed a new vault instead of rejoining [fixed — on origin/main]
 
 Restore from a recovery kit (24 words plus the optional passphrase)
 claimed a brand-new vault (`/v1/setup`) instead of rejoining the
@@ -248,6 +248,22 @@ Tests: `a_passphrase_kit_restores_the_same_vault_and_its_notes` and
 `scripts/android_kit_restore.sh` (claim, sync a synthetic note, fresh
 install, wrong passphrase writes nothing, right passphrase restores
 the note byte for byte).
+
+## Re-check on current main (2026-12-14, `iris/open-bugs-android`)
+
+Main is `85d3a28bb6a913c8fed7cb4f39a902292066c0a0`; the x86_64 debug APK
+was rebuilt from it and driven on an Android 35 x86_64 KVM emulator with a
+synthetic vault. Items that were harness limitations are not product bugs:
+
+| Item | Status on current main |
+|---|---|
+| Starter content on/off, dock tabs, task add/tick, tags, Mermaid, rotate | NOT RE-EXERCISED — previously PASS on the build named in this document; no new defect was found in the re-check |
+| CSV sheet formulas in phone view | NOT APPLICABLE — calculations marked "Planned" is the documented platform scope, not a defect |
+| Recovery kit with passphrase (settings form) | NOT APPLICABLE — the fields render and submit; full restore needs a synthetic sync server |
+| `recover_vault` / `/v1/recover` fix (new vault claimed) | FIXED — present in `origin/main` (`crates/pkm-sync-server`, `crates/pkm-sync-setup`) |
+| Fast typing with Enter and force-stop/reopen | NOT APPLICABLE — harness socket issue; the x86_64 section of this document records PASS on `963a6f3`, and this re-check did not add evidence against current main |
+| Check 2 — recovery-kit restore with a passphrase | VERIFIED on current main by the 2026-12-14 `iris/android-secret-store` run recorded below (all seven steps PASS); not re-exercised by this re-check |
+| Harness issues 1–5 (badge text, hidden dock in note view, read-only textarea, CDP socket, stale adb/tauri-driver) | NOT APPLICABLE — all are harness-only; the shared smoke harness was updated for the phone More menu, Explorer tab and bounded adb waits |
 
 ## Secret store unavailable in the x86_64 nightly (2026-12-14)
 

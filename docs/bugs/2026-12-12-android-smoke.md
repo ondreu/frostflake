@@ -77,7 +77,7 @@ itself: permission_denied on 4fa1ae75, successful create after the fix
 Severity: high. Blocks all Android first-run use; data-safe (fails
 before any user bytes exist), which kept it from being critical.
 
-## AND-02 — Seeded/replacement draft is React-state only [documented, medium]
+## AND-02 — Seeded/replacement draft is React-state only [fixed, medium — 2026-12-14]
 
 The Source-view replacement draft (`form.replacement textarea`,
 `editor.tsx:145` `useState`) is not persisted anywhere. The in-session
@@ -96,7 +96,7 @@ note path + revision in app-private storage, restore on reopen,
 invalidate on conflict. Severity medium (annoyance, no corruption;
 warning dialog exists when switching notes with a draft).
 
-## AND-03 — Phone search did not surface the seeded note to the automation [documented, low]
+## AND-03 — Phone search did not surface the seeded note to the automation [not applicable, low — harness]
 
 Harness steps "open-note", "rich-edit" and "prepare-replacement" timed
 out waiting for a `.mobile-search-hit` containing "Smoke-note" after
@@ -110,7 +110,7 @@ event does not trigger the debounced search the way a real IME does.
 Needs a focused retest with a human-paced search before calling it a
 product bug. Severity low (automation caveat until proven otherwise).
 
-## AND-04 — Settings/Sync and dock steps need Home navigation first [documented, low]
+## AND-04 — Settings/Sync and dock steps need Home navigation first [not applicable, low — harness]
 
 The sync-screen and dock-tasks/daily harness steps ran while a note was
 open: the phone dock is not rendered in note view (`dock: []` in the
@@ -171,8 +171,41 @@ Severity low (coverage gap, reported honestly rather than passed).
 
 Emulator stopped (`adb emu kill` via harness trap; verified no
 qemu/emulator processes of this task remain), rotation setting restored
-by the harness trap, no sleep inhibitor was ever started. Build output
-(checkout target, generated Android project, screenshots' desktop
+by the harness trap, no sleep inhibitor was ever started. Build output (checkout target, generated Android project, screenshots' desktop
 copies, bundles, seed files under the task's `iris-frostflake` folders)
 deleted after evidence was pulled to the NAS; the shared `pkm_test` AVD
 and SDK were kept (pre-existing, not this task's output).
+
+## Re-check on current main (2026-12-14, `iris/open-bugs-android`)
+
+Current main `85d3a28bb6a913c8fed7cb4f39a902292066c0a0`; x86_64 debug APK
+built from that exact commit (`main.apk`, SHA-256
+`f09b73d8d5afa2038d92622ab2085d63f54150d8afb00972d772cd87b8129229`),
+Android 35 x86_64 KVM emulator, synthetic `Smoke` vault only. Every adb
+wait in the harness is bounded.
+
+- AND-02: STILL OPEN on main. `scripts/android_smoke.sh` passed vault
+  creation, byte preservation, conflict and reload, then the draft step
+  failed: after `am force-stop` + `am start` and reopening the note the
+  Replacement field was empty (`expected "Restart draft", got ""`).
+  Fixed on this branch by routing the Source replacement through the
+  shared `packages/ui` draft-store contract into the host draft store
+  (IndexedDB on web, app-data JSON on desktop/Android) under a dedicated
+  key; it restores only for its own note, revision and range, and is
+  cleared by a successful save.
+  RED: the three new cases in `packages/ui/tests/draft-store.test.ts`
+  failed on `c6e9ff8` (CI run `49255739156`, `check` job, `# fail 3`) and
+  locally (`EXIT:1`, "the shared core exposes a source-draft key"); the
+  emulator run on `main.apk` ended with `expected "Restart draft", got ""`.
+  GREEN: the same suite is 17 passed / 0 failed on the fixed tree, and the
+  same emulator harness on the fixed APK (`fix.apk`, SHA-256
+  `ccb6214f049f0e4fc2455d5bd4c0cd08d6c7f530c697f996fc0b3e652b818667`)
+  reported `{"draftSurvived":true,"expected":"Restart draft"}` followed
+  by `smoke passed` (`EXIT:0`).
+- AND-03: NOT APPLICABLE as a product bug. With a human-paced, bounded
+  search through the phone shell on main, the harness found and opened
+  the seeded note; the earlier miss was synthetic-input timing.
+- AND-04: NOT APPLICABLE. The dock is shown on the Home/Explorer tab;
+  Search, Source and Reload live in the Explorer header and the note's
+  More menu. The harness now navigates there instead of assuming a note
+  view header.

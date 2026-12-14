@@ -37,7 +37,7 @@ export const tauriHost: NoteHost = {
     return { write, batch, recover, search: true };
   },
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
-  putDraft: (draft: NoteDraft) => invoke<void>("put_draft", { draft: { path: draft.path, baseRevision: draft.baseRevision, baseText: draft.baseText, text: draft.text, time: draft.time } }),
+  putDraft: (draft: NoteDraft) => invoke<void>("put_draft", { draft: { path: draft.path, baseRevision: draft.baseRevision, baseText: draft.baseText, text: draft.text, time: draft.time, source: draft.source ?? null } }),
   getDraft: (path) => invoke<NoteDraft | null>("get_draft", { path }),
   clearDraft: (path, clearedAt) => invoke<void>("clear_draft", { path, clearedAt: clearedAt ?? null }),
   draftTombstone: async (path) => {
