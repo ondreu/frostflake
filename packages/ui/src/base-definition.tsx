@@ -151,7 +151,7 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
   onCancel: () => void;
 }) {
   const current = result.views[view];
-  const [kind, setKind] = useState(current?.type ?? "table");
+  const [kind, setKind] = useState(result.render ?? current?.type ?? "table");
   const [name, setName] = useState(current?.name ?? "");
   const [rows, setRows] = useState<FilterRow[]>([]);
   const [initialFilters, setInitialFilters] = useState<string[]>([]);
@@ -161,6 +161,12 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
   const [initialGroupOrder, setInitialGroupOrder] = useState<string[]>([]);
   const [groupBy, setGroupBy] = useState<string>(result.groupBy ?? "");
   const [initialGroupBy] = useState<string>(result.groupBy ?? "");
+  const [dateField, setDateField] = useState<string>(result.dateField ?? "");
+  const [initialDateField] = useState<string>(result.dateField ?? "");
+  const [endField, setEndField] = useState<string>(result.endField ?? "");
+  const [initialEndField] = useState<string>(result.endField ?? "");
+  const [coverImage, setCoverImage] = useState<string>(result.coverImage ?? "");
+  const [initialCoverImage] = useState<string>(result.coverImage ?? "");
   const [sortProperty, setSortProperty] = useState("");
   const [ascending, setAscending] = useState(true);
   const [limit, setLimit] = useState("");
@@ -280,6 +286,7 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
       // Only fields the user changed are sent: unrelated keys stay untouched.
       const edit: BaseViewEdit = { view };
       if (kind !== (current?.type ?? "table")) edit.kind = kind;
+      if ((result.render ?? null) && kind === (result.render ?? current?.type)) edit.kind = current?.type;
       if (name !== (current?.name ?? "")) edit.name = name;
       const expressions = rows.map(filterExpression).filter((entry): entry is string => entry !== null);
       if (JSON.stringify(expressions) !== JSON.stringify(initialFilters)) {
@@ -292,6 +299,20 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
         edit.groupOrder = groupOrder;
       }
       if (groupBy !== initialGroupBy) edit.groupBy = groupBy || null;
+      const initialRender = (result as { render?: string | null }).render ?? null;
+      if (kind !== (result.render ?? current?.type ?? "table")) {
+        if (kind === "table" || kind === "list" || kind === "cards") {
+          edit.render = null;
+        } else if (kind === "gallery") {
+          edit.kind = "cards";
+          edit.render = null;
+        } else {
+          edit.render = kind;
+        }
+      }
+      if (dateField !== initialDateField) edit.dateField = dateField || null;
+      if (endField !== initialEndField) edit.endField = endField || null;
+      if (coverImage !== initialCoverImage) edit.coverImage = coverImage || null;
       if (sortProperty) edit.sort = [[sortProperty, ascending]];
       if (limit.trim() !== initialLimit.trim()) {
         edit.limit = limit.trim() ? Number(limit) : null;
@@ -325,7 +346,7 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
       <div className="base-definition-grid">
         <label>{t("bases.viewType", "View type")}
           <select value={kind} onChange={(event) => setKind(event.currentTarget.value)}>
-            {["table", "list", "cards"].map((option) => <option key={option} value={option}>{option}</option>)}
+            {["table", "list", "cards", "board", "calendar", "timeline", "pinboard", "gallery"].map((option) => <option key={option} value={option}>{option}</option>)}
           </select>
         </label>
         <label>{t("bases.viewName", "Name")}
@@ -397,6 +418,30 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
             {result.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
           </select>
         </label>
+        {["calendar", "timeline"].includes(kind) && (
+          <label>{t("bases.viewDateField", "Date field")}
+            <select aria-label={t("bases.viewDateField", "Date field")} value={dateField} onChange={(event) => setDateField(event.currentTarget.value)}>
+              <option value="">{t("bases.chooseProperty", "Choose a property…")}</option>
+              {result.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
+            </select>
+          </label>
+        )}
+        {kind === "timeline" && (
+          <label>{t("bases.viewEndField", "End date")}
+            <select aria-label={t("bases.viewEndField", "End date")} value={endField} onChange={(event) => setEndField(event.currentTarget.value)}>
+              <option value="">{t("bases.noEndDate", "None")}</option>
+              {result.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
+            </select>
+          </label>
+        )}
+        {kind === "gallery" && (
+          <label>{t("bases.viewCoverImage", "Cover image")}
+            <select aria-label={t("bases.viewCoverImage", "Cover image")} value={coverImage} onChange={(event) => setCoverImage(event.currentTarget.value)}>
+              <option value="">{t("bases.noCover", "None")}</option>
+              {result.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
+            </select>
+          </label>
+        )}
         <label>{t("bases.viewSort", "Sort by")}
           <select value={sortProperty} onChange={(event) => setSortProperty(event.currentTarget.value)}>
             <option value="">{t("bases.noSort", "None")}</option>

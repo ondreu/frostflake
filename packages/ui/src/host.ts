@@ -147,7 +147,7 @@ export type ObjectProperty = {
 
 /** The base view a type's `.base` file starts with. */
 export type ObjectBaseView = {
-  kind: "table" | "list" | "cards";
+  kind: "table" | "list" | "cards" | "board" | "calendar" | "timeline" | "pinboard" | "gallery";
   name?: string;
   columns: string[];
   sort: { property: string; descending: boolean }[];
@@ -299,6 +299,14 @@ export type BaseResult = {
   views: { name: string; type: string }[];
   /** The current view's `groupBy` property (column id), or null when ungrouped. */
   groupBy?: string | null;
+  /** Effective render: board/calendar/timeline/pinboard hint, or null. */
+  render?: string | null;
+  coverImage?: string | null;
+  dateField?: string | null;
+  endField?: string | null;
+  boardColumnOrder?: string[];
+  pinboardOrder?: string[];
+  pinboardPinned?: string[];
   view: number;
   columns: { id: string; name: string }[];
   groups: { key: Json; rows: { path: string; cells: Json[] }[] }[];
@@ -339,6 +347,14 @@ export type BaseViewEdit = {
   groupBy?: string | null;
   /** `[property, ascending]`; `null` removes the sort key. */
   sort?: [string, boolean][] | null;
+  /** `frostflake.render` hint; `null` removes it (the disk type decides). */
+  render?: string | null;
+  dateField?: string | null;
+  endField?: string | null;
+  coverImage?: string | null;
+  boardColumnOrder?: string[] | null;
+  pinboardOrder?: string[] | null;
+  pinboardPinned?: string[] | null;
   /** `null` removes the limit key. */
   limit?: number | null;
 };

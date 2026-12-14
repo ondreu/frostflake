@@ -1421,6 +1421,20 @@ struct View {
     sort: Vec<(String, bool)>,
     group_by: Option<(String, bool)>,
     limit: Option<usize>,
+    /// Render hint (`frostflake.render`, or the shared `plainva.render` on
+    /// disk): board/calendar/timeline/pinboard in Frostflake and Plainva.
+    render: Option<String>,
+    /// `render: gallery` cover property (a column id) for Gallery views.
+    cover_image: Option<String>,
+    /// Calendar start / Timeline start date property (a column id).
+    date_field: Option<String>,
+    /// Timeline end date property (a column id).
+    end_field: Option<String>,
+    /// Manual board column order (group values; `__UNGROUPED__` = no value).
+    board_column_order: Vec<String>,
+    /// Pinboard manual order of unpinned/pinned card paths.
+    pinboard_order: Vec<String>,
+    pinboard_pinned: Vec<String>,
 }
 
 /// A parsed base: the parts this evaluator uses.
@@ -1551,7 +1565,13 @@ impl Base {
 
     fn parse_view(&mut self, yaml: &Yaml) -> Result<View, String> {
         let kind = yaml["type"].as_str().unwrap_or("table").to_owned();
-        if !matches!(kind.as_str(), "table" | "list" | "cards") {
+        let plainva = &yaml["plainva"];
+        let frostflake = &yaml["frostflake"];
+        let render_hint = yaml_text(&frostflake["render"])
+            .or_else(|| yaml_text(&plainva["render"]));
+        let known = matches!(kind.as_str(), "table" | "list" | "cards" | "board" | "calendar" | "timeline" | "pinboard" | "gallery")
+            || matches!(render_hint.as_deref(), Some("board" | "calendar" | "timeline" | "pinboard"));
+        if !known {
             self.unsupported.push(format!("the {kind} view type"));
         }
         let mut view = View {
@@ -1573,7 +1593,29 @@ impl Base {
         }
         if let Some(property) = yaml_text(&yaml["groupBy"]["property"]) {
             view.group_by = Some((property, direction(&yaml["groupBy"])));
+        } else if let Some(property) = yaml_text(&frostflake["groupBy"])
+            .or_else(|| yaml_text(&plainva["groupBy"])) {
+            view.group_by = Some((property, true));
         }
+        // Render hints and per-view options (Frostflake's own namespace,
+        // with Plainva's shared spelling read as well).
+        view.render = render_hint;
+        let hint_field = |key: &str| {
+            yaml_text(&frostflake[key]).or_else(|| yaml_text(&plainva[key]))
+        };
+        view.date_field = hint_field("dateField");
+        view.end_field = hint_field("endField");
+        view.cover_image = hint_field("coverImage");
+        let hint_list = |key: &str| {
+            frostflake[key]
+                .as_vec()
+                .or_else(|| plainva[key].as_vec())
+                .map(|items| items.iter().filter_map(yaml_text).collect())
+                .unwrap_or_default()
+        };
+        view.board_column_order = hint_list("boardColumnOrder");
+        view.pinboard_order = hint_list("pinboardOrder");
+        view.pinboard_pinned = hint_list("pinboardPinned");
         view.limit = yaml["limit"].as_i64().and_then(|n| usize::try_from(n).ok());
         // Layout settings such as column widths change nothing in the result;
         // anything else read and not applied is reported.
@@ -1715,6 +1757,37 @@ impl Base {
                 if *ascending { "ASC" } else { "DESC" }
             ));
         }
+        let mut hints: Vec<String> = Vec::new();
+        if let Some(render) = &view.render {
+            hints.push(format!("render: {}", yaml_scalar(render)));
+        }
+        if let Some(field) = &view.date_field {
+            hints.push(format!("dateField: {}", yaml_scalar(field)));
+        }
+        if let Some(field) = &view.end_field {
+            hints.push(format!("endField: {}", yaml_scalar(field)));
+        }
+        if let Some(field) = &view.cover_image {
+            hints.push(format!("coverImage: {}", yaml_scalar(field)));
+        }
+        for list in [
+            ("boardColumnOrder", &view.board_column_order),
+            ("pinboardOrder", &view.pinboard_order),
+            ("pinboardPinned", &view.pinboard_pinned),
+        ] {
+            if !list.1.is_empty() {
+                let block = list.1.iter()
+                    .map(|item| format!("\n        - {}", yaml_scalar(item)))
+                    .collect::<String>();
+                hints.push(format!("{}:{}", list.0, block));
+            }
+        }
+        if !hints.is_empty() {
+            out.push_str("    frostflake:\n");
+            for hint in hints {
+                out.push_str(&format!("      {hint}\n"));
+            }
+        }
         Some(out)
     }
 }
@@ -1777,6 +1850,21 @@ pub struct QueryResult {
     pub view: usize,
     /// The current view's `groupBy` property (column id), or null.
     pub group_by: Option<String>,
+    /// The current view's effective kind: the render hint (board, calendar,
+    /// timeline, pinboard) when set, else the on-disk `type` (gallery
+    /// views report `cards`; the UI labels them Gallery by name).
+    pub render: Option<String>,
+    /// Gallery cover property (column id), or null.
+    pub cover_image: Option<String>,
+    /// Calendar/timeline start date property (column id), or null.
+    pub date_field: Option<String>,
+    /// Timeline end date property (column id), or null.
+    pub end_field: Option<String>,
+    /// Manual board column order; empty = the group order as evaluated.
+    pub board_column_order: Vec<String>,
+    /// Pinboard manual orders; empty = evaluated order.
+    pub pinboard_order: Vec<String>,
+    pub pinboard_pinned: Vec<String>,
     pub columns: Vec<Column>,
     pub groups: Vec<Group>,
     /// Matching notes before the view's limit.
@@ -2003,6 +2091,13 @@ impl Base {
                 .group_by
                 .as_ref()
                 .map(|(property, _)| property.clone()),
+            render: self.views[index].render.clone(),
+            cover_image: self.views[index].cover_image.clone(),
+            date_field: self.views[index].date_field.clone(),
+            end_field: self.views[index].end_field.clone(),
+            board_column_order: self.views[index].board_column_order.clone(),
+            pinboard_order: self.views[index].pinboard_order.clone(),
+            pinboard_pinned: self.views[index].pinboard_pinned.clone(),
             columns: order
                 .iter()
                 .map(|id| Column {
@@ -2079,6 +2174,30 @@ pub struct ViewEdit {
     #[serde(default, deserialize_with = "de_group_by", rename = "groupBy")]
     pub group_by: Option<Option<String>>,
     pub sort: Option<Vec<(String, bool)>>,
+    /// The view's `frostflake.render` hint: board/calendar/timeline/
+    /// pinboard, or `gallery` with on-disk `type: cards`. Absent leaves
+    /// the hint alone; `null` removes the `render` key (the on-disk
+    /// `type` then decides alone).
+    #[serde(default, deserialize_with = "de_group_by", rename = "render")]
+    pub render: Option<Option<String>>,
+    /// `frostflake.dateField` (calendar/timeline start). Same null rule.
+    #[serde(default, deserialize_with = "de_group_by", rename = "dateField")]
+    pub date_field: Option<Option<String>>,
+    /// `frostflake.endField` (timeline end). Same null rule.
+    #[serde(default, deserialize_with = "de_group_by", rename = "endField")]
+    pub end_field: Option<Option<String>>,
+    /// `frostflake.coverImage` (gallery cover). Same null rule.
+    #[serde(default, deserialize_with = "de_group_by", rename = "coverImage")]
+    pub cover_image: Option<Option<String>>,
+    /// `frostflake.boardColumnOrder`; an empty list removes the key.
+    #[serde(rename = "boardColumnOrder")]
+    pub board_column_order: Option<Vec<String>>,
+    /// `frostflake.pinboardOrder`; an empty list removes the key.
+    #[serde(rename = "pinboardOrder")]
+    pub pinboard_order: Option<Vec<String>>,
+    /// `frostflake.pinboardPinned`; an empty list removes the key.
+    #[serde(rename = "pinboardPinned")]
+    pub pinboard_pinned: Option<Vec<String>>,
     /// Absent leaves the key alone; `null` removes it; a number sets it.
     #[serde(default, deserialize_with = "de_limit")]
     pub limit: Option<Option<usize>>,
@@ -2189,6 +2308,38 @@ fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
                 Some(out)
             }
         },
+        "frostflake" => {
+            let mut lines: Vec<String> = Vec::new();
+            let scalar = |key: &str, value: &Option<Option<String>>| {
+                if let Some(Some(text)) = value {
+                    lines.push(format!("{indent}  {key}: {}", yaml_scalar(text)));
+                }
+            };
+            scalar("render", &edit.render);
+            scalar("dateField", &edit.date_field);
+            scalar("endField", &edit.end_field);
+            scalar("coverImage", &edit.cover_image);
+            let list = |key: &str, value: &Option<Vec<String>>| {
+                if let Some(items) = value {
+                    if items.is_empty() {
+                        lines.push(format!("__REMOVE__{key}"));
+                    } else {
+                        lines.push(format!("{indent}  {key}:"));
+                        for item in items {
+                            lines.push(format!("{indent}    - {}", yaml_scalar(item)));
+                        }
+                    }
+                }
+            };
+            list("boardColumnOrder", &edit.board_column_order);
+            list("pinboardOrder", &edit.pinboard_order);
+            list("pinboardPinned", &edit.pinboard_pinned);
+            if lines.is_empty() {
+                None
+            } else {
+                Some(format!("{indent}frostflake:\n{}\n", lines.join("\n")))
+            }
+        }
         "sort" => edit.sort.as_ref().map(|items| {
             let mut out = format!("{indent}sort:\n");
             for (property, ascending) in items {
@@ -2241,6 +2392,94 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
     });
 
     let mut patches = Vec::new();
+    // The `frostflake.render` family cannot be planned one key at a time
+    // across two different keys (`type` and the hint block) the way the
+    // other keys are. But the UI sends the view's desired kind together
+    // with the whole hint set, so plan the pair here as one edit: rewrite
+    // the on-disk `type` from the kind (board/calendar/timeline/pinboard
+    // store `table`; gallery stores `cards`; the rest store themselves)
+    // and replace the whole `frostflake:` block (removing it when no hint
+    // survives). A `plainva:` block is never touched: when one carries
+    // the render we keep the disk type `table` and leave the hint there.
+    {
+        let plainva_present = line_at(&lines, start, end, "plainva").is_some();
+        let frostflake_at = line_at(&lines, start, end, "frostflake");
+        let wants_render = edit.kind.is_some() || edit.render.is_some();
+        if wants_render {
+            let disk_type = edit.kind.as_deref().map(|kind| match kind {
+                "board" | "calendar" | "timeline" | "pinboard" | "graph" => "table",
+                "gallery" => "cards",
+                other => other,
+            });
+            let mut hints: Vec<String> = Vec::new();
+            let scalar = |key: &str, value: &Option<Option<String>>| {
+                if let Some(Some(text)) = value {
+                    hints.push(format!("      {key}: {}", yaml_scalar(text)));
+                }
+            };
+            scalar("render", &edit.render);
+            scalar("dateField", &edit.date_field);
+            scalar("endField", &edit.end_field);
+            scalar("coverImage", &edit.cover_image);
+            let list = |key: &str, value: &Option<Vec<String>>| {
+                if let Some(items) = value {
+                    if !items.is_empty() {
+                        hints.push(format!("      {key}:"));
+                        for item in items {
+                            hints.push(format!("        - {}", yaml_scalar(item)));
+                        }
+                    }
+                }
+            };
+            list("boardColumnOrder", &edit.board_column_order);
+            list("pinboardOrder", &edit.pinboard_order);
+            list("pinboardPinned", &edit.pinboard_pinned);
+            let affinity = disk_type.is_some() || !hints.is_empty()
+                || matches!(edit.render, Some(None));
+            if affinity && !plainva_present {
+                if let Some(disk) = disk_type {
+                    if is_view(start) {
+                        let line = lines[start].trim_end_matches(['\n', '\r']);
+                        if line.strip_prefix("  - ").and_then(|rest| rest.strip_prefix("type:")).is_some() {
+                            let from = offset(&lines, start) + 4;
+                            let to = offset(&lines, start + 1);
+                            let replacement = format!("type: {}\n", yaml_scalar(disk));
+                            if source[from..to] != replacement {
+                                patches.push(BasePatch { start: from, end: to, replacement });
+                            }
+                        }
+                    }
+                }
+                let block = if hints.is_empty() {
+                    String::new()
+                } else {
+                    format!("    frostflake:\n{}\n", hints.join("\n"))
+                };
+                match frostflake_at {
+                    Some(index) => {
+                        let stop = block_end(&lines, index, end);
+                        let from = offset(&lines, index);
+                        let to = offset(&lines, stop);
+                        if source[from..to] != block {
+                            patches.push(BasePatch { start: from, end: to, replacement: block });
+                        }
+                    }
+                    None if !hints.is_empty() => {
+                        let mut insert = end;
+                        while insert > start && lines[insert - 1].trim().is_empty() {
+                            insert -= 1;
+                        }
+                        patches.push(BasePatch {
+                            start: offset(&lines, insert),
+                            end: offset(&lines, insert),
+                            replacement: block,
+                        });
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
     for key in [
         "type",
         "name",
@@ -2251,6 +2490,12 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
         "sort",
         "limit",
     ] {
+        // `type` is planned with the frostflake block above whenever a
+        // render edit is present; planning it again here would rewrite
+        // the on-disk spelling from the UI kind (board -> table) twice.
+        if key == "type" && (edit.render.is_some() || edit.kind.is_some()) {
+            continue;
+        }
         // The first key of a view shares its line with the list dash.
         let first = key == "type" && is_view(start);
         let Some(replacement) = render_value(key, edit, first) else {

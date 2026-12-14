@@ -1390,7 +1390,10 @@ async function scenario(kind, url, workspace) {
     "views:\n  - type: table\n    name: Done\n    filters: 'status == \"done\"'\n    order: [file.name, status]\n" +
     "  - type: table\n    name: Base files\n    filters: 'file.ext == \"base\"'\n    order: [file.name, file.size]\n" +
     "  - type: list\n    name: Done list\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n" +
-    "  - type: cards\n    name: Done cards\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n")));
+    "  - type: cards\n    name: Done cards\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n" +
+    "  - type: table\n    name: Done board\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n    groupBy:\n      property: status\n    frostflake:\n      render: board\n" +
+    "  - type: table\n    name: Done calendar\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases, created]\n    frostflake:\n      render: calendar\n      dateField: created\n" +
+    "  - type: table\n    name: Done pinboard\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n    frostflake:\n      render: pinboard\n")));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   const files = page.locator('nav[aria-label="Files"]');
@@ -1406,15 +1409,23 @@ async function scenario(kind, url, workspace) {
   // List and cards views: the name opens the note, set properties show as
   // values, empty ones are left out.
   await page.getByRole("tab", { name: "Done list" }).click();
-  const item = page.locator(`ul.base-list li[data-path="${OLD}"]`);
+  const item = page.locator(`table.base-list tbody tr[data-path="${OLD}"]`);
   await item.waitFor();
   assert.equal(await page.locator("table.base-grid").count(), 0);
-  assert.deepEqual(await item.locator(".base-list-prop").allTextContents(), ["status: done"]);
+  assert.deepEqual(await page.locator("table.base-list thead th").allTextContents(), ["Name", "status", "aliases"]);
+  assert.deepEqual(await item.locator("td .base-list-prop").allTextContents(), ["done"]);
   await page.getByRole("tab", { name: "Done cards" }).click();
   const baseCard = page.locator(`article.base-card[data-path="${OLD}"]`);
   await baseCard.waitFor();
   assert.deepEqual(await baseCard.locator("dt").allTextContents(), ["status"]);
   assert.deepEqual(await baseCard.locator("dd").allTextContents(), ["done"]);
+  // Board by groupBy, calendar by dateField, pinboard cards.
+  await page.getByRole("tab", { name: "Done board" }).click();
+  await page.locator(`.base-board-col[data-path], .base-board-col[aria-label="done"] article[data-path="${OLD}"]`).waitFor();
+  await page.getByRole("tab", { name: "Done calendar" }).click();
+  await page.locator(`.base-calendar-item[data-path="${OLD}"]`).waitFor();
+  await page.getByRole("tab", { name: "Done pinboard" }).click();
+  await page.locator(`.base-pinboard article[data-path="${OLD}"]`).waitFor();
   await baseCard.getByRole("button", { name: "Old survey.md" }).click();
   await page.locator(`.note-header[data-path="${OLD}"]`).waitFor({ state: "attached" });
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
