@@ -519,12 +519,22 @@ impl ExprParser {
                 current.push(token);
             }
             split.push(current);
+            let bare = |tokens: Vec<EToken>| -> Result<Expr, Diagnostic> {
+                if tokens.len() == 1 {
+                    if let EToken::Ident(name) = &tokens[0] {
+                        if !matches!(name.as_str(), "true" | "false" | "null") {
+                            return Ok(Expr::Lit(Value::Str(name.clone())));
+                        }
+                    }
+                }
+                ExprParser { tokens, position: 0 }.parse()
+            };
             if split.len() == 2 {
-                let left = ExprParser { tokens: split.remove(0), position: 0 }.parse()?;
-                let right = ExprParser { tokens: split.remove(0), position: 0 }.parse()?;
+                let left = bare(split.remove(0))?;
+                let right = bare(split.remove(0))?;
                 arguments.push(Expr::Pair(Box::new(left), Box::new(right)));
             } else {
-                arguments.push(ExprParser { tokens: split.remove(0), position: 0 }.parse()?);
+                arguments.push(bare(split.remove(0))?);
             }
         }
         Ok(arguments)

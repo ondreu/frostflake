@@ -104,7 +104,13 @@ impl Registry {
             });
         }
         registry.register("uncamel", |input, _args, _warn| {
-            Some(Value::Str(split_camel(&input.text()).join(" ")))
+            Some(Value::Str(
+                split_camel(&input.text())
+                    .iter()
+                    .map(|word| word.to_lowercase())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ))
         });
         registry.register("join", |input, args, warn| {
             let separator = args.first().map_or(String::new(), Value::text);

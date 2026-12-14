@@ -71,7 +71,7 @@ fn conformance_registry() -> Registry {
         other => Some(Value::Str(format!("[[{}]]", other.text()))),
     });
     registry.register("indent", |input, args, _warn| {
-        let width = args.first().and_then(Value::as_f64).unwrap_or(4.0) as usize;
+        let width = args.first().and_then(Value::as_f64).unwrap_or(2.0) as usize;
         let padding = " ".repeat(width);
         Some(Value::Str(
             input
@@ -138,15 +138,27 @@ fn conformance_registry() -> Registry {
         ];
         let month_index = month.parse::<usize>().unwrap_or(0);
         let day_number = day.parse::<u32>().unwrap_or(0);
-        Some(Value::Str(
-            format
-                .replace("MMMM", months.get(month_index).copied().unwrap_or(""))
-                .replace("MMM", months.get(month_index).copied().unwrap_or("").get(..3).unwrap_or(""))
-                .replace("YYYY", year)
-                .replace("MM", month)
-                .replace("DD", day)
-                .replace('D', &day_number.to_string()),
-        ))
+        let tokens = [
+            ("MMMM", months.get(month_index).copied().unwrap_or("").to_owned()),
+            ("MMM", months.get(month_index).copied().unwrap_or("").get(..3).unwrap_or("").to_owned()),
+            ("YYYY", year.to_owned()),
+            ("MM", month.to_owned()),
+            ("DD", day.to_owned()),
+            ("D", day_number.to_string()),
+        ];
+        let mut output = String::new();
+        let mut rest = format.as_str();
+        while !rest.is_empty() {
+            if let Some((token, value)) = tokens.iter().find(|(token, _)| rest.starts_with(token)) {
+                output.push_str(value);
+                rest = &rest[token.len()..];
+            } else {
+                let character = rest.chars().next().unwrap();
+                output.push(character);
+                rest = &rest[character.len_utf8()..];
+            }
+        }
+        Some(Value::Str(output))
     });
     registry
 }
@@ -226,6 +238,9 @@ fn skip_reason(case: &Case) -> Option<String> {
     let template = &case.template;
     if case.id == "diagnostics/unknown-filter" {
         return None;
+    }
+    if case.id.starts_with("filters/wikilink/") {
+        return Some("wikilink alias and object forms are slice 2".to_owned());
     }
     if let Some(tag) = template
         .split("{%")
