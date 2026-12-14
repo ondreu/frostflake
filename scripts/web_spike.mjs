@@ -233,6 +233,12 @@ async function openPage(context, url, kind) {
   const vaultText = await settings.locator(".vault-settings-view").textContent();
   assert.match(vaultText, state.kind === "opfs" ? /Storage: OPFS\./ : /Storage: IndexedDB/);
   if (state.fallbackReason) assert.ok(vaultText.includes(`fallback: ${state.fallbackReason}`), vaultText);
+  // Web cannot inspect the disk behind its profile: the permanent Settings
+  // line says so in plain words, with a stable state for the harness.
+  assert.match(vaultText, /Encryption at rest/);
+  const atRest = settings.locator(".at-rest-state");
+  assert.equal(await atRest.getAttribute("data-at-rest-state"), "unknown");
+  assert.match(await atRest.textContent(), /browser profile/i);
   await settings.getByRole("button", { name: "Close settings" }).click();
   await settings.waitFor({ state: "detached" });
   return Object.assign(page, { store: state });

@@ -831,9 +831,19 @@ try {
   delete afterTyped[meetingPath];
   assert.deepEqual(afterTyped, moved, "a typed create changes no other file");
 
-  // Settings → Sync: a toggle writes the vault config through the core.
+  // Settings → Vault: the at-rest line is permanent and read-only. Wait for
+  // the native answer, not for the "checking" placeholder.
   await mover.click(await mover.css("button[aria-label='Settings']"));
   await mover.until("return document.querySelector('.settings-workspace') !== null");
+  await mover.click(await mover.find("xpath",
+    "//section[contains(@class,'settings-workspace')]//button[normalize-space()='Vault']"));
+  await mover.until("return document.querySelector('.at-rest-state') !== null && document.querySelector('.at-rest-state').dataset.atRestMethod !== 'checking'");
+  const atRest = await mover.run("return { ...document.querySelector('.at-rest-state').dataset }");
+  assert.ok(["encrypted", "not_encrypted", "unknown"].includes(atRest.atRestState), JSON.stringify(atRest));
+  const atRestText = await mover.run("return document.querySelector('.at-rest-state').textContent");
+  assert.match(atRestText, /Encrypted by this device|Not encrypted on this device|Cannot be determined/);
+
+  // Settings → Sync: still in the same settings workspace, switch section.
   await mover.click(await mover.find("xpath",
     "//section[contains(@class,'settings-workspace')]//button[normalize-space()='Sync']"));
   const trashToggle = await mover.find("xpath", "//button[@role='switch' and @aria-label='Sync trash']");
