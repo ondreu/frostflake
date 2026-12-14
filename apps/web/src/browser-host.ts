@@ -4,6 +4,7 @@ import type { WebSnapshotStore } from "./snapshots.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
+import { workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import {
@@ -1300,6 +1301,11 @@ export function browserHost(
       if (done) onWrite();
       return done;
     },
+    async mergeConflict(base, ours, theirs) { return core.mergeNotes(base, ours, theirs); },
+    async recordConflictWorking(vaultKey, path, source, revision) {
+      workingStore(vaultKey).set(path, { source, revision });
+    },
+    async conflictWorking(vaultKey, path) { return workingStore(vaultKey).get(path); },
     async listConflicts() {
       const paths = await store.list();
       const copies = await core.conflicts(paths);

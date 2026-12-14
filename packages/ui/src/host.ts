@@ -1034,6 +1034,12 @@ export interface NoteHost {
    * shown side as its parent in history). Optional like the list.
    */
   resolvePendingConflict?(path: string, choice: "keep_shown" | "keep_other" | "keep_both"): Promise<boolean>;
+  /** The shared core three-way merge, for the Adopt/Merged exit. */
+  mergeConflict?(base: string, ours: string, theirs: string): Promise<{ clean: boolean; text?: string }>;
+  /** Records bytes typed while a conflict pends, outside the vault. */
+  recordConflictWorking?(vaultKey: string, path: string, source: string, revision: string): Promise<void>;
+  /** The recorded working revision, when one exists. */
+  conflictWorking?(vaultKey: string, path: string): Promise<{ source: string; revision: string } | null>;
   /**
    * A note's retained versions in sync history, newest first: every
    * version the sync source keeps, including both sides of a pending

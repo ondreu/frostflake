@@ -4,6 +4,7 @@ import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hear
 import { invoke } from "@tauri-apps/api/core";
 import type { AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
+import { workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
 import { appPlatform } from "./tauri-vaults";
 
@@ -433,6 +434,11 @@ export const tauriHost: NoteHost = {
   listPendingConflicts: () => invoke<PendingConflict[]>("pending_conflicts"),
   resolvePendingConflict: (path, choice) =>
     invoke<boolean>("resolve_pending", { path, choice }),
+  mergeConflict: (base, ours, theirs) => invoke<{ clean: boolean; text?: string }>("merge_notes", { base, ours, theirs }),
+  async recordConflictWorking(vaultKey, path, source, revision) {
+    workingStore(vaultKey).set(path, { source, revision });
+  },
+  async conflictWorking(vaultKey, path) { return workingStore(vaultKey).get(path); },
   listNoteVersions: (path) => invoke<NoteVersion[]>("note_versions", { path }),
   async readNoteVersion(path, revision) {
     const source = await invoke<string>("read_note_version", { path, revision });
