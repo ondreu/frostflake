@@ -675,7 +675,17 @@ function BaseTemporalView({ layout, result, canWrite, dateField, endField, pinbo
   const dateIndex = dateField ? result.columns.findIndex((column) => column.id === dateField) : -1;
   const endIndex = endField ? result.columns.findIndex((column) => column.id === endField) : -1;
   const [span, setSpan] = useState<"month" | "week" | "day">("month");
-  const [anchor, setAnchor] = useState(() => new Date().toISOString().slice(0, 10));
+  const [anchor, setAnchor] = useState(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (layout !== "calendar" || !dateField || dateIndex < 0) return today;
+    const starts = rows.map((row) => dayOf(row.cells[dateIndex])).filter((day): day is string => day !== null).sort();
+    if (!starts.length) return today;
+    // Open on the period holding the nearest item, so a view whose notes
+    // all sit outside this month still shows something.
+    const nearest = starts.reduce((best, day) =>
+      Math.abs(Date.parse(day) - Date.parse(today)) < Math.abs(Date.parse(best) - Date.parse(today)) ? day : best, starts[0]);
+    return nearest;
+  });
   if (layout === "pinboard") {
     const pinned = new Set(pinboardPinned ?? []);
     const ordered = [...rows].sort((a, b) => {
