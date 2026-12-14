@@ -179,7 +179,16 @@ async function replace(window, text, replacement) {
   // of reporting the refusal. Record the button state on timeout too.
   await window.until(`return [...document.querySelectorAll('button')]
     .find((b) => b.textContent.trim() === 'Save change')?.disabled === false;`);
-  await window.run("document.querySelector('p.status').textContent = ''");
+  await window.run(`
+    window.__pkmStatusSeen = [];
+    const el = document.querySelector('p.status');
+    if (el && !el.__pkmHooked) {
+      el.__pkmHooked = true;
+      new MutationObserver(() => window.__pkmStatusSeen.push(el.textContent))
+        .observe(el, { childList: true, characterData: true, subtree: true });
+    }
+    el.textContent = '';
+  `);
   await window.click(await window.button("Save change"));
   try {
     await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
@@ -188,6 +197,7 @@ async function replace(window, text, replacement) {
     // (a still-full replacement means save() returned early or hung; the
     // setup state names a refused write).
     const state = await window.run(`return JSON.stringify({
+      seen: window.__pkmStatusSeen ?? null,
       status: document.querySelector('p.status')?.textContent ?? null,
       busy: document.querySelector('form.replacement textarea')?.disabled ?? null,
       draft: document.querySelector('form.replacement textarea')?.value ?? null,
