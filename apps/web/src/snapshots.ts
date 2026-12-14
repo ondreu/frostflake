@@ -4,7 +4,8 @@
 // the exact bytes a host write replaced.
 
 import type { NoteStore, StoredNote } from "./storage.ts";
-import type { Patch } from "../../packages/ui/src/units.ts";
+import type { EditResult } from "./core.ts";
+import type { Patch } from "../../../packages/ui/src/units.ts";
 
 export type SnapshotRow = {
   id: string;
@@ -163,7 +164,8 @@ export class OpfsBackend implements SnapshotBackend {
   }
   async readBlob(hash: string) {
     const blobs = await this.root.getDirectoryHandle("blobs");
-    return new Uint8Array(await (await blobs.getFileHandle(hash)).getFile().then((f) => f.arrayBuffer()));
+    const file = await (await blobs.getFileHandle(hash)).getFile();
+    return new Uint8Array((await file.arrayBuffer()) as ArrayBuffer);
   }
   async removeBlob(hash: string) {
     const blobs = await this.root.getDirectoryHandle("blobs");
