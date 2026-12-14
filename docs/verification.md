@@ -1,5 +1,32 @@
 # Verification
 
+## Local safety net, slice 2 (December 14, 2026, `iris/safety-net-2`)
+
+Branch `iris/safety-net-2` from `origin/main` `561400deca` (slice 1 merged).
+The shared UI now owns one per-note timeline (local snapshots plus sync
+versions, source labels, diff against current, revision-checked restore that
+is itself snapshotted) and a vault-level Recently deleted view (snapshot
+tombstones plus `.trash`, including files deleted outside the app; restore to
+the original or next free path, additive). Snapshot hooks cover sync apply and
+scan-detected external changes in `pkm-vault-fs`; the web host wraps host and
+sync writes over OPFS/IndexedDB; desktop and Android share the Tauri host
+wiring. `pkm_web.wasm` is unchanged: no new WASM export.
+
+- RED at `4b7ef7370e`: `packages/ui/tests/safety-net-model.test.ts` pinned the
+  merged timeline and deleted union (3 assertion failures against the stubs),
+  and `crates/pkm-vault-fs/tests/snapshots.rs` pinned the sync-apply and
+  scan-detected external-change hooks.
+- GREEN at `419e91233a`: `node --experimental-strip-types --test
+  packages/ui/tests/safety-net-model.test.ts` 3/3; `cargo test --locked
+  -p pkm-vault-fs --test snapshots` 10/10 through `scripts/run_heavy.sh` on
+  Bazzite. Browser journey `scripts/web_safety_net.mjs` adds byte-exact
+  restore and undo of the restore on both stores; `scripts/desktop_window.mjs`
+  opens the timeline from the note's More menu and checks a local row and its
+  comparison.
+- Full gates (`check.sh`, `web_checks.sh`, `desktop_checks.sh`) and the six
+  `check.yml` jobs are reported with their exact SHA and run id in the task
+  report. Settings → Safety and the daily ZIP backup stay slice 2.
+
 ## Local safety net, slice 1 (December 14, 2026, `iris/safety-net`)
 
 Branch `iris/safety-net` from `origin/main` `39b6fa4302`. Private
@@ -2517,4 +2544,6 @@ Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop 
 
 Local `node --experimental-strip-types --test packages/ui/tests/*.test.ts` on the branch: 399 pass, 0 fail. RED was watched on `c0fdb39e7958dd88c17174e4567238e02ee48fa6` before the fixes: `awd``awdawdaw``**da**XX` instead of `awd``awdawdaw``**da**``XX```, 13 slash items instead of 15, and the soft-break assertion (CI run 49388134376). The exact text/Enter/text/Enter sequence is checked in the browser by `scripts/web_drafts.mjs --enter-lines-only`, wired into `scripts/web_checks.sh`: editor content and file bytes after settling, then after a reload. No change rebuilds or enlarges `pkm_web.wasm`; the cap is untouched.
 
-The final six-job gate result belongs in the task report; no commit follows that gate.
+
+## Combined gate December 14, 2026 (`claude/gate-c4`, `225735c9`)
+Contents: `iris/safety-net-2` (timeline, Recently deleted, write hooks), `iris/offline-flake` (service-worker update checks serialized; table-to-CSV round trip verified on web and desktop), `iris/websync-flake`, `iris/fix-graph-1214` (interactive force graph). Each branch was 6/6 on its own. Run 49409598896: first attempt web failed in `scripts/web_drafts.mjs` `twoTabsMerge` (`page.reload` 30 s timeout); rerun of the failed job on the same SHA green, so all six jobs passed (check, web, desktop, docker, windows, supply-chain). The `twoTabsMerge` reload timeout is a flake candidate to watch.

@@ -2497,13 +2497,13 @@ async function scenario(kind, url, workspace) {
   // The graph around the open note: the daily note links here; a node opens its note.
   await page.getByRole("button", { name: "Graph", exact: true }).click();
   const graphView = page.getByRole("region", { name: "Graph" });
-  await graphView.locator('svg.graph g[data-id="Research/Café sources.md"].current').waitFor();
-  assert.deepEqual(await graphView.locator("svg.graph g[data-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.id).sort()),
+  await graphView.locator('svg.graph circle.graph-node.current[data-id="Research/Café sources.md"]').waitFor();
+  assert.deepEqual(await graphView.locator("svg.graph circle.graph-node[data-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.id).sort()),
     [DAILY, "Research/Café sources.md"]);
-  assert.equal(await graphView.locator("svg.graph line").count(), 1);
+  assert.equal(await graphView.locator(".graph-node").count(), 2);
   await graphView.getByRole("button", { name: "Whole vault" }).click();
   await graphView.getByText("13 notes").waitFor();
-  await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
+  await graphView.getByRole("button", { name: "Open 2026-12-05" }).dispatchEvent("click");
   const beside = page.getByRole("region", { name: "Open beside" });
   await beside.getByRole("heading", { name: "2026-12-05", level: 3 }).waitFor();
   assert.equal(await graphView.count(), 1, "opening a graph node preserves the graph beside the note");
@@ -2692,28 +2692,28 @@ async function daily(kind, url) {
     await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
     await page.waitForFunction(() => /5 words/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
 
-    // Browsing must not mint notes: Previous to a day with no note shows an
+    // Browsing must not mint notes: picking a day with no note shows an
     // offer, not a new file; creating is the person's explicit choice.
-    const nav = page.getByRole("group", { name: "Day" });
-    await nav.getByRole("button", { name: "Previous day" }).click();
+    const nav = page.getByRole("group", { name: "Dates" });
+    await page.locator(`.date-strip button[data-date="${yesterday.iso}"]`).click();
     await page.getByText(/no note for/, { exact: false }).waitFor();
     assert.equal(await page.locator(".daily-top .dsub").textContent(), yesterday.label);
-    assert.equal(await nav.getByRole("button", { name: "Today" }).getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByRole("button", { name: "Today", exact: true }).getAttribute("aria-pressed"), "false");
     assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${today.iso}.md`].sort(),
       "browsing yesterday created nothing");
-    await nav.getByRole("button", { name: "Next day" }).click();
+    await page.locator(`.date-strip button[data-date="${today.iso}"]`).click();
     await editor.waitFor();
     await editor.locator(".preview .unit", { hasText: "Plan the day with Zoë" }).waitFor();
     await page.waitForFunction(() => /Existing note/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
     // The explicit choice creates exactly yesterday's note, once.
-    await nav.getByRole("button", { name: "Previous day" }).click();
+    await page.locator(`.date-strip button[data-date="${yesterday.iso}"]`).click();
     await page.getByRole("button", { name: /Create .*'s note/ }).click();
     await page.locator(`.daily-editor[data-date="${yesterday.iso}"]`).waitFor();
     assert.equal(await page.locator(".daily-editor .daily-kicker").textContent(), "Yesterday");
     assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${yesterday.iso}.md`, `Daily/${today.iso}.md`].sort());
-    await nav.getByRole("button", { name: "Today" }).click();
+    await page.getByRole("button", { name: "Today", exact: true }).click();
     await editor.waitFor();
-    assert.equal(await nav.getByRole("button", { name: "Today" }).getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByRole("button", { name: "Today", exact: true }).getAttribute("aria-pressed"), "true");
     stored = await exportStore(page);
     assert.equal(dailyFiles(stored).length, 3, "visiting a day again does not create another file");
     assert.equal(Buffer.from(stored[`Daily/${today.iso}.md`]).toString("utf8"), "Plan the day with Zoë\n");
@@ -2743,7 +2743,7 @@ async function daily(kind, url) {
     const dates = () => sections.evaluateAll((nodes) => nodes.map((node) => node.dataset.date));
     assert.deepEqual(await dates(), expected.slice(0, 10), "newest first, today on top");
     assert.equal(await page.locator(".daily-top .dsub").textContent(), "Newest first");
-    assert.equal(await page.getByRole("group", { name: "Day" }).count(), 0, "the outliner has no previous / next");
+    assert.equal(await page.getByRole("group", { name: "Dates" }).count(), 0, "the outliner has no date strip");
     // Each day shows its own note, read when its section is drawn.
     await sections.nth(3).locator(".preview .unit", { hasText: `Notes of ${expected[3]}` }).waitFor();
 
@@ -2786,7 +2786,7 @@ async function daily(kind, url) {
     await settings.getByRole("button", { name: "Close settings" }).click();
     await settings.waitFor({ state: "detached" });
     assert.equal(await page.getByRole("group", { name: "Daily view" }).getByRole("button", { name: "Editor" }).getAttribute("aria-pressed"), "true");
-    await page.getByRole("group", { name: "Day" }).getByRole("button", { name: "Next day" }).click();
+    await page.locator(".date-strip button").nth(8).click();
     // Browsing to a missing day offers creation; the missing template is
     // reported when the person chooses to create it, with a way to the setting.
     await page.getByRole("button", { name: /Create .*'s note/ }).click();
@@ -4445,6 +4445,102 @@ async function csvTables(kind, url) {
   }
 }
 
+/**
+ * A user converting a Markdown table after choosing "Add formula": both
+ * choices must replace exactly the table bytes, undo must restore them, and
+ * the resulting CSV must compute formulas. OPFS and IndexedDB run this via
+ * the normal scenario loop; the desktop harness drives the same shared UI.
+ */
+async function csvConvertRoundTrip(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const table = (eol) => `| Name | Qty |${eol}| --- | --- |${eol}| Pump | 6 |${eol}`;
+    const convert = async (path, choice) => {
+      await putExternal(page, path, encode(table("\n")));
+      await page.reload();
+      await openNote(page, path, "preview");
+      // The table's NodeView mounts its tools a frame after the unit wrapper.
+      // Waiting for the wrapper alone reports a healthy table as missing.
+      const button = page.locator(`.preview [data-add-formula]`).first();
+      await button.waitFor();
+      await button.click();
+      const dialog = page.getByRole("dialog", { name: "Convert table" });
+      await dialog.waitFor();
+      await dialog.getByRole("button", { name: choice, exact: true }).click();
+    };
+    const blockChoice = "Convert to a CSV block in this note";
+    const fileChoice = "Save as a CSV file in attachments";
+
+    // 1. The default: the table becomes a ```csv fence and nothing else moves.
+    const block = "Data/Convert block.md";
+    const fence = "```csv\nName,Qty\nPump,6\n```\n";
+    await convert(block, blockChoice);
+    try {
+      await waitForBytes(page, block, encode(fence));
+    } catch (error) {
+      const status = await page.locator("p.status").textContent().catch(() => null);
+      const dialog = await page.getByRole("dialog", { name: "Convert table" }).count();
+      const detail = page.errors.map((e) => e.stack || e.message || String(e)).join(" | ");
+      throw new Error(`${error}; status=${JSON.stringify(status)}; dialog=${dialog}; page errors=${detail}`);
+    }
+    assert.equal((await exportStore(page))[block].toString("utf8"), fence, "only the table bytes changed");
+    // The note's own undo restores the exact original bytes.
+    await page.locator(".preview .ProseMirror").click();
+    await page.keyboard.press("Control+z");
+    await waitForBytes(page, block, encode(table("\n")));
+
+    // 2. The file choice: an attachment plus an embed, nothing else in the note.
+    const file = "Data/Convert file.md";
+    await convert(file, fileChoice);
+    const embed = "![[Convert file.csv]]\n";
+    await waitForBytes(page, file, encode(embed));
+    const stored = await exportStore(page);
+    assert.equal(stored["Attachments/Convert file.csv"]?.toString("utf8"), "Name,Qty\nPump,6");
+    assert.equal(stored[file].toString("utf8"), embed, "only the table bytes changed");
+
+    // 3. CRLF notes keep their line ending in the note and in the attachment.
+    const crlf = "Data/Convert crlf.md";
+    await putExternal(page, crlf, encode(table("\r\n")));
+    await page.reload();
+    await openNote(page, crlf, "preview");
+    await page.locator(".preview [data-add-formula]").first().waitFor();
+    await page.locator(".preview [data-add-formula]").first().click();
+    await page.getByRole("dialog", { name: "Convert table" })
+      .getByRole("button", { name: fileChoice, exact: true }).click();
+    await waitForBytes(page, crlf, encode("![[Convert crlf.csv]]\r\n"));
+    assert.equal((await exportStore(page))["Attachments/Convert crlf.csv"]?.toString("utf8"),
+      "Name,Qty\r\nPump,6", "the CSV keeps the note's line ending without a trailing CR");
+
+    // 4. A converted CSV block computes a formula entered by the user.
+    const formula = "Data/Convert formula.md";
+    await putExternal(page, formula, encode(table("\n")));
+    await page.reload();
+    await openNote(page, formula, "preview");
+    await page.locator(".preview [data-add-formula]").first().waitFor();
+    await page.locator(".preview [data-add-formula]").first().click();
+    await page.getByRole("dialog", { name: "Convert table" })
+      .getByRole("button", { name: blockChoice, exact: true }).click();
+    await waitForBytes(page, formula, encode(fence));
+    const grid = page.locator('[data-csv-block="0"]');
+    await grid.waitFor();
+    const cell = grid.locator('[data-row="1"][data-column="1"]');
+    await cell.click();
+    await cell.press("Enter");
+    await grid.locator("input.cell-input").fill("=2*4");
+    await grid.locator("input.cell-input").press("Enter");
+    await waitForBytes(page, formula, encode(fence.replace("Pump,6", "Pump,=2*4")));
+    for (let attempt = 0; attempt < 50 && (await cell.textContent())?.trim() !== "8"; attempt += 1) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.equal((await cell.textContent())?.trim(), "8", "the converted CSV computes its formula");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 async function embeddedBases(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -4503,44 +4599,133 @@ async function graphWorkspace(kind, url) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await openPage(context, url, kind);
     const prose = "Glacier studies crystal formation through repeated temperature and pressure measurements.";
-    await putExternal(page, "Glacier.md", encode(`# Glacier\n\n${prose}\n\n[[Ice]] and [[Unmade note]].\n`));
-    await putExternal(page, "Ice.md", encode(`# Ice\n\n${prose}\n`));
+    await putExternal(page, "Glacier.md", encode(`---\ntags: [work]\n---\n# Glacier\n\n${prose}\n\n[[Ice]] and [[Unmade note]].\n`));
+    await putExternal(page, "Ice.md", encode(`---\ntags: [home]\n---\n# Ice\n\n${prose}\n`));
+    await putExternal(page, "Inbox/Lonely.md", encode(`# Lonely\n\n${prose}\n`));
     await page.reload();
     await openNote(page, "Glacier.md", "preview");
     const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
     await navigation.getByRole("button", { name: "Graph", exact: true }).click();
     const graph = page.locator("section.glacier-graph");
     const map = graph.locator("svg.graph");
+    const nodes = map.locator(".graph-node");
     await graph.getByRole("button", { name: "This note", pressed: true }).waitFor();
     await map.locator(".graph-node.ghost").waitFor();
-    await map.locator(".graph-similar line").first().waitFor({ state: "attached" });
-    const opacity = Number(await map.locator(".graph-similar line").first().getAttribute("opacity"));
-    assert.ok(opacity > 0 && opacity <= 0.7);
-    assert.equal(await map.locator(".graph-edges line").count(), 2);
-    const initial = await map.getAttribute("viewBox");
+    const initialView = await map.getAttribute("viewBox");
+
+    // Zoom and Fit keep the same contract as the draft.
     await graph.getByRole("button", { name: "Zoom in" }).click();
-    assert.notEqual(await map.getAttribute("viewBox"), initial);
+    assert.notEqual(await map.getAttribute("viewBox"), initialView, "zoom changes the viewBox");
     await graph.getByRole("button", { name: "Fit graph" }).click();
-    assert.equal(await map.getAttribute("viewBox"), initial);
+    assert.equal(await map.getAttribute("viewBox"), initialView, "Fit restores the viewBox");
+
+    // Reduced motion freezes the layout so pointer actions target stable nodes.
+    await page.evaluate(() => { document.documentElement.dataset.motion = "reduce"; });
+    await page.waitForFunction(() => document.documentElement.dataset.motion === "reduce");
+
+    // Hover highlights neighbours and dims unrelated notes.
+    await map.getByRole("button", { name: "Open Ice", exact: true }).hover();
+    await map.locator(".graph-node.dim").first().waitFor();
+    assert.ok(await map.locator(".graph-node.dim").count() >= 1, "hover dims unrelated nodes");
+
+    // Dragging a node pins it under the pointer and the force engine follows.
+    const dragged = map.locator('.graph-node[data-id="Ice.md"]');
+    await dragged.waitFor();
+    await page.waitForFunction(() => {
+      const element = document.querySelector('.graph-node[data-id="Ice.md"]');
+      return element && element.getAttribute("data-x") !== null;
+    });
+    const before = await dragged.evaluate((element) => ({ x: Number(element.dataset.x), y: Number(element.dataset.y) }));
+    const box = await dragged.boundingBox();
+    assert.ok(box, "dragged node has a hit box");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 + 45, { steps: 8 });
+    await page.mouse.up();
+    const after = await dragged.evaluate((element) => ({ x: Number(element.dataset.x), y: Number(element.dataset.y) }));
+    assert.ok(Math.abs(after.x - before.x) + Math.abs(after.y - before.y) > 40,
+      `dragging must move the node: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+
+    // Click opens the note; the relationships list is gone.
+    await graph.getByRole("button", { name: "Open Ice", exact: true }).click();
+    const beside = page.getByRole("region", { name: "Open beside" });
+    await beside.getByRole("heading", { name: "Ice", level: 3 }).waitFor();
+    assert.equal(await graph.locator(".graph-relationships").count(), 0, "no Graph relationships section");
+    await beside.getByRole("button", { name: "Close second editor", exact: true }).click();
+
+    // Filters remove nodes from the canvas hit layer and remap edges.
+    await graph.getByRole("button", { name: "Whole vault" }).click();
+    await map.locator('.graph-node[data-id="Inbox/Lonely.md"]').waitFor();
+    const all = await nodes.count();
+    await graph.getByLabel("Filters", { exact: true }).press("Enter");
+    const panel = graph.locator(".graph-filter-list");
+    await panel.getByRole("checkbox", { name: "work", exact: true }).check();
+    await map.locator('.graph-node[data-id="Ice.md"]').waitFor({ state: "detached" });
+    assert.ok(await nodes.count() < all, "tag filter hides nodes");
+    await panel.getByRole("checkbox", { name: "work", exact: true }).uncheck();
+    await map.locator('.graph-node[data-id="Ice.md"]').waitFor();
+    await panel.getByRole("checkbox", { name: "Hide orphan notes" }).check();
+    await map.locator('.graph-node[data-id="Inbox/Lonely.md"]').waitFor({ state: "detached" });
+    await panel.getByRole("checkbox", { name: "Hide orphan notes" }).uncheck();
     await graph.getByLabel("Graph options", { exact: true }).press("Enter");
     await graph.getByRole("checkbox", { name: "Show ghost nodes" }).uncheck();
     await map.locator(".graph-node.ghost").waitFor({ state: "detached" });
-    assert.equal(await map.locator(".graph-edges line").count(), 1);
-    await graph.getByRole("checkbox", { name: "Show similar notes" }).uncheck();
-    assert.equal(await map.locator(".graph-similar line").count(), 0);
-    await map.getByRole("button", { name: "Open Ice", exact: true }).click();
-    const beside = page.getByRole("region", { name: "Open beside" });
-    await beside.getByRole("heading", { name: "Ice", level: 3 }).waitFor();
-    await beside.getByRole("button", { name: "Close second editor", exact: true }).click();
-    await graph.getByText("Graph relationships", { exact: true }).press("Enter");
-    await graph.locator(".graph-relationships").getByRole("button", { name: "Ice", exact: true }).press("Enter");
-    await page.getByRole("region", { name: "Open beside" }).getByRole("heading", { name: "Ice", level: 3 }).waitFor();
+
+    // Force sliders are present and labelled in the panel.
+    const forceValues = await page.evaluate(() =>
+      [...document.querySelectorAll(".graph-filter-list input[type=range]")].map((input) => [input.getAttribute("aria-label"), input.value]));
+    assert.deepEqual(forceValues.map(([label]) => label), ["Repulsion", "Link distance", "Gravity"]);
+
+    // Both themes and densities, plus a phone-width toolbar pass.
+    const shots = resolve("test-results", "graph-force");
+    await mkdir(shots, { recursive: true });
+    const stage = graph.locator(".graph-stage");
+    const clearHover = async () => {
+      const bounds = await stage.boundingBox();
+      await page.mouse.move(bounds.x + 5, bounds.y + 5);
+      await page.waitForFunction(() => document.querySelectorAll(".graph-node.dim").length === 0, null, { timeout: 4000 });
+    };
+    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+    await clearHover();
+    await graph.locator(".graph-options").evaluate((element) => { element.open = false; });
+    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = false; });
+    await graph.getByRole("button", { name: "Fit graph" }).click();
+    for (const theme of ["light", "dark"]) {
+      for (const density of ["comfortable", "compact"]) {
+        await page.evaluate(([nextTheme, nextDensity]) => {
+          document.documentElement.dataset.theme = nextTheme;
+          document.documentElement.dataset.density = nextDensity;
+        }, [theme, density]);
+        await graph.screenshot({ path: resolve(shots, `graph-desktop-${theme}-${density}.png`), animations: "disabled" });
+      }
+    }
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "light";
+      document.documentElement.dataset.density = "comfortable";
+    });
+    await stage.waitFor();
+    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = true; });
+    const phonePanel = graph.locator(".graph-filter-list");
+    await phonePanel.waitFor();
+    const phoneBefore = await page.evaluate(() => document.querySelectorAll(".graph-node").length);
+    await graph.getByRole("checkbox", { name: "home", exact: true }).check();
+    await page.waitForFunction((before) => document.querySelectorAll(".graph-node").length < before,
+      phoneBefore, { timeout: 4000 });
+    await graph.screenshot({ path: resolve(shots, "graph-phone-light-filters.png"), animations: "disabled" });
+    await graph.getByRole("checkbox", { name: "home", exact: true }).uncheck();
+    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = false; });
+    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+    await clearHover();
+    await graph.getByRole("button", { name: "Fit graph" }).click();
+    await graph.screenshot({ path: resolve(shots, "graph-phone-light.png"), animations: "disabled" });
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await graph.screenshot({ path: resolve(shots, "graph-phone-dark.png"), animations: "disabled" });
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
   }
 }
-
 async function tasksWorkspace(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -4581,7 +4766,7 @@ async function tasksWorkspace(kind, url) {
     const expected = source.replace("Included task #todo", "Included task #todo [due:: 2026-12-24]");
     await waitForBytes(page, path, encode(expected));
     await tasks.getByRole("button", { name: "Add task", exact: true }).click();
-    const add = tasks.getByRole("form", { name: "Add task", exact: true });
+    const add = page.getByRole("dialog", { name: "New task" });
     await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Wire the review");
     await add.getByLabel("Due date", { exact: true }).fill("2026-12-24");
     await add.getByLabel("Priority", { exact: true }).selectOption("high");
@@ -4714,6 +4899,7 @@ try {
     if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
     if (only === "sheet-bases") { await sheetAndBases(kind, url); continue; }
     if (only === "csv-tables") { await csvTables(kind, url); continue; }
+    if (only === "csv-convert") { await csvConvertRoundTrip(kind, url); continue; }
     if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
     if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
     if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
@@ -4738,6 +4924,7 @@ try {
     await embeddedBases(kind, url);
     await sheetAndBases(kind, url);
     await csvTables(kind, url);
+    await csvConvertRoundTrip(kind, url);
     await graphWorkspace(kind, url);
     await tasksWorkspace(kind, url);
     await commentWorkspace(kind, url);

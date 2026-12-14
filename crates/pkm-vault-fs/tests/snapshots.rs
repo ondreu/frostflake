@@ -209,3 +209,53 @@ fn a_file_deleted_outside_the_app_is_recovered_from_its_tombstone() {
     vault.apply_batch(request).unwrap();
     assert_eq!(fs::read(root.join("Outside.md")).unwrap(), V1);
 }
+
+#[test]
+fn a_sync_apply_snapshots_the_bytes_it_replaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("Synced.md"), V1).unwrap();
+    let mut vault = Vault::open(&root).unwrap();
+    vault
+        .set_snapshot_root(dir.path().join("private/snapshots"))
+        .unwrap();
+    let current = vault.read_note("Synced.md").unwrap();
+    vault
+        .sync_write("Synced.md", V2, Some(current.revision()))
+        .unwrap();
+    let rows = vault.note_snapshots("Synced.md");
+    assert!(
+        !rows.is_empty(),
+        "sync apply must snapshot the replaced bytes"
+    );
+    assert_eq!(rows[0].hash, sha(V1));
+    assert_eq!(vault.read_note_snapshot(&rows[0]).unwrap(), V1);
+}
+
+#[test]
+fn a_scan_notices_an_external_edit_and_an_external_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("vault");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("Outside.md"), V1).unwrap();
+    let mut vault = Vault::open(&root).unwrap();
+    vault
+        .set_snapshot_root(dir.path().join("private/snapshots"))
+        .unwrap();
+    vault.sync_scan(None).unwrap();
+    fs::write(root.join("Outside.md"), V2).unwrap();
+    vault.sync_scan(None).unwrap();
+    let rows = vault.note_snapshots("Outside.md");
+    assert!(
+        rows.iter().any(|row| row.hash == sha(V2)),
+        "an external edit must enter the local timeline"
+    );
+    fs::remove_file(root.join("Outside.md")).unwrap();
+    vault.sync_scan(None).unwrap();
+    let deleted = vault.recently_deleted_files();
+    assert!(
+        deleted.iter().any(|row| row.path == "Outside.md"),
+        "a file deleted outside the app must appear in Recently deleted"
+    );
+}

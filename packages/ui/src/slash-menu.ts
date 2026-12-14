@@ -36,6 +36,8 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "An ordered list item", keywords: ["ordered", "ol", "number"], insert: "1. " },
   { id: "task", label: "Task", group: "Lists", icon: "check",
     description: "A checkbox the Tasks view lists", keywords: ["checkbox", "todo", "done", "task"], insert: "- [ ] " },
+  { id: "new-task", label: "New task", group: "Lists", icon: "check",
+    description: "Open the task dialog with dates and recurrence", keywords: ["create", "new", "task", "modal"], insert: "" },
   { id: "code", label: "Code block", group: "Blocks", icon: "file",
     description: "Fenced code with a language", keywords: ["fence", "snippet", "programming"],
     insert: "```\n\n```" },

@@ -776,6 +776,9 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .note-history ul { display: flex; flex-wrap: wrap; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
 .note-history li button { height: auto; min-height: var(--control-height); display: grid; gap: var(--space-1); text-align: start; white-space: normal; }
 .note-history li button[aria-pressed="true"] { border-color: var(--color-accent-ink); background: var(--color-accent-soft); }
+.note-history small[data-version-source] { color: var(--color-text-muted); }
+.note-history small[data-version-source="local"]::before { content: "\25CF "; color: var(--color-accent-ink); }
+.trash-row[data-deleted-source="snapshot"] .trash-meta { color: var(--color-text-muted); }
 .history-comparison { display: grid; justify-items: start; gap: var(--space-3); }
 .history-comparison .pending-comparison { justify-self: stretch; }
 .history-comparison h3 { margin: 0 0 var(--space-2); }

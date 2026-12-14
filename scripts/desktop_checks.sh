@@ -46,6 +46,8 @@ step "desktop attachments"
 node scripts/desktop_attachments.mjs "$desktop"
 step "desktop embeds"
 node scripts/desktop_embeds.mjs "$desktop"
+step "desktop csv conversion"
+node scripts/desktop_csv_convert.mjs "$desktop"
 step "desktop sync"
 node scripts/desktop_sync.mjs "$desktop" target/debug
 step "desktop welcome"

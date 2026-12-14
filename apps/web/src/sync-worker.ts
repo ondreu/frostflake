@@ -3,6 +3,7 @@
 import type { Core } from "./core.ts";
 import { IndexedDbStore, OpfsStore } from "./storage.ts";
 import { IndexedDbSyncState, OpfsSyncState, localRunner, syncHost, type SyncLocation, type SyncRunner } from "./sync.ts";
+import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
 
 // Sync reads and writes exact bytes; it never edits through the core.
 const noCore: Core = {
@@ -243,7 +244,11 @@ function open(location: SyncLocation): Promise<SyncRunner> {
     const state = location.kind === "opfs"
       ? await OpfsSyncState.open(location.state)
       : await IndexedDbSyncState.open(location.state);
-    return localRunner(syncHost(vault, state, location.maxFileBytes, location.secrets));
+    // Sync applies remote bytes through this store; wrapping it snapshots
+    // the replaced bytes before every apply, exactly like an app write.
+    const snapshots = await openWebSnapshots(location.vault, location.kind);
+    const history = snapshots ? withSnapshots(vault, snapshots) : vault;
+    return localRunner(syncHost(history, state, location.maxFileBytes, location.secrets));
   })();
   return runner;
 }

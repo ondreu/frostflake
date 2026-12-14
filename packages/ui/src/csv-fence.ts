@@ -1,3 +1,20 @@
+/** The line ending a note already uses; LF when there is no CRLF in it. */
+export function noteEol(source: string): string {
+  return source.includes("\r\n") ? "\r\n" : "\n";
+}
+
+/**
+ * The CSV body of a generated ```csv/tsv fence: no fence lines, no trailing
+ * line ending, and the fence's own line ending between rows. Splitting on
+ * `\\n` alone left a stray CR at the end of CRLF attachments.
+ */
+export function csvFromTableFence(fenced: string): string {
+  const eol = noteEol(fenced);
+  const lines = fenced.split(eol);
+  const tail = lines[lines.length - 1] === "" ? 2 : 1;
+  return lines.slice(1, lines.length - tail).join(eol);
+}
+
 /** Which `csv`/`tsv` fence contains `byte` in a note. Mirrors pkm-core's block scan. */
 export function csvFenceIndex(source: string, byte: number): number | undefined {
   const lines: { start: number; end: number; next: number }[] = [];
