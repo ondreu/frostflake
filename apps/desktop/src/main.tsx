@@ -4,8 +4,9 @@ import { Editor } from "../../../packages/ui/src/editor";
 import { errorMessage } from "../../../packages/ui/src/host";
 import { AtRestSection, checkingAtRest, type AtRestStatus } from "../../../packages/ui/src/at-rest";
 import { TagRenameTool } from "../../../packages/ui/src/tag-rename-tool";
+import { BackupGuidance } from "../../../packages/ui/src/backup-guidance";
 import { t } from "../../../packages/ui/src/i18n";
-import { SettingsProvider } from "../../../packages/ui/src/settings";
+import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings";
 import { Welcome } from "../../../packages/ui/src/welcome";
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel";
 import { DefaultFolderSection } from "../../../packages/ui/src/vault-location";
@@ -45,6 +46,7 @@ function VaultAtRest({ vaultKey }: { vaultKey: string }) {
 /** Settings for a vault and its editing permission. */
 function VaultSettings({ vault }: { vault: VaultInfo }) {
   const [confirming, setConfirming] = useState(false);
+  const { open } = useSettings();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -73,6 +75,7 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
       <p className="instruction"><code>{vault.path}</code></p>
       <VaultAtRest vaultKey={vault.id ?? vault.path} />
       <TagRenameTool host={tauriHost} />
+      <BackupGuidance onOpenKit={() => open("sync")} />
       <p className="instruction">{vault.writable ? t("vault.editable", "Notes in this vault can be edited here.")
         : t("vault.opensReadOnly", "This folder comes from another app, so it opens read-only.")}</p>
       <div className="vault-settings-actions">

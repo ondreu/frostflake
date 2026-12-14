@@ -238,7 +238,9 @@ async function openPage(context, url, kind) {
   assert.match(vaultText, /Encryption at rest/);
   const atRest = settings.locator(".at-rest-state");
   assert.equal(await atRest.getAttribute("data-at-rest-state"), "unknown");
-  assert.match(await atRest.textContent(), /browser profile/i);
+  assert.match(await atRest.textContent(), /browser profile|recovery kit/i);
+  assert.match(vaultText, /If your phone is lost/);
+  await settings.getByRole("button", { name: "Create a recovery kit" }).waitFor();
   await settings.getByRole("button", { name: "Close settings" }).click();
   await settings.waitFor({ state: "detached" });
   return Object.assign(page, { store: state });
