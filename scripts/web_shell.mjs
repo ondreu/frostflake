@@ -88,6 +88,7 @@ async function checkDesktop() {
   const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
   assert.equal(await navigation.locator('[aria-label="Dark theme"], [aria-label="Light theme"]').count(), 0);
   await page.getByRole("tabpanel", { name: "Quick access" }).getByText("Recent", { exact: true }).waitFor();
+  await page.getByRole("tabpanel", { name: "Quick access" }).getByRole("heading", { name: "Quick access", exact: true }).waitFor();
   const quick = page.getByRole("combobox", { name: "Find a note or command" });
   const results = page.locator(".quick-access .switcher-results");
   const original = await results.boundingBox();

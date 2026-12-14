@@ -132,7 +132,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   const content = (
       <div className={anchored ? "switcher-box switcher-anchored" : "switcher-box"}
         onBlur={(event) => { if (anchored && !event.currentTarget.contains(event.relatedTarget)) setExpanded(false); }}>
-        {!onClose && !anchored && <><img className="quick-mark" src={mark} alt="" /><h1 title={t("workspace.quickPrecise", "Quick access (Control + K)")}>{t("workspace.findNote", "Find a note")}</h1></>}
+        {!onClose && !anchored && <><img className="quick-mark" src={mark} alt="" /><h1>{t("workspace.quick", "Quick access")}</h1></>}
         <label className="switcher-field">
           <Icon name="search" />
           <input autoFocus={!!onClose} role="combobox" aria-label={onClose ? "File name" : t("quick.field", "Find a note or command")} aria-expanded={showResults}
