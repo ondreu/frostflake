@@ -2771,8 +2771,8 @@ async function daily(kind, url) {
     // Browsing to a missing day offers creation; the missing template is
     // reported when the person chooses to create it, with a way to the setting.
     await page.getByRole("button", { name: /Create .*'s note/ }).click();
-    const missing = page.locator(".daily-problem");
-    await missing.waitFor();
+    const missing = page.locator(".daily-problem[role='alert']");
+    await page.waitForFunction(() => document.querySelector(".daily-problem[role='alert']")?.textContent.includes("Templates"));
     assert.match(await missing.textContent(), /Templates/);
     assert.match(await missing.textContent(), /Change the template in Settings → Daily notes/);
     await missing.getByRole("button", { name: "Daily notes settings" }).click();
