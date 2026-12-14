@@ -55,7 +55,15 @@ export type Piece =
   | { kind: "atom"; node: Inline };
 
 /** The char span `[from, to)` and byte span `[start, end)` of one mark node. */
-export type Container = { from: number; to: number; start: number; end: number };
+export type Container = {
+  from: number;
+  to: number;
+  start: number;
+  end: number;
+  /** Syntax delimiters outside `start..end` (code spans): put back on a break. */
+  syntaxStart?: number;
+  syntaxEnd?: number;
+};
 
 /**
  * The positions of one unit's text. `text` has one UTF-16 unit per character
@@ -259,9 +267,23 @@ function addAtom(b: Builder, node: Inline): void {
   b.leftAfter.push(node.end);
 }
 
+/**
+ * The bytes of a code span's content, without its backtick delimiters. A
+ * Markdown node's range includes the delimiters, but neither the editor's text
+ * nor a patch that edits that text may include them: replacing the whole node
+ * range would eat the code span (and any marks around it).
+ */
+function codeContent(bytes: Uint8Array, node: { start: number; end: number }): { start: number; end: number } {
+  let ticks = 0;
+  while (node.start + ticks < node.end && bytes[node.start + ticks] === 0x60) ticks += 1;
+  if (ticks === 0 || node.end - ticks < node.start + ticks) return { start: node.start, end: node.end };
+  return { start: node.start + ticks, end: node.end - ticks };
+}
+
 /** Adds a text or code node: its aligned characters, or one atom when it cannot be aligned. */
 function addText(b: Builder, node: Extract<Inline, { t: "text" | "code" }>, marks: MarkSpec[]): void {
-  const segs = align(b.bytes, node.start, node.end, node.text);
+  const range = node.t === "code" ? codeContent(b.bytes, node) : node;
+  const segs = align(b.bytes, range.start, range.end, node.text);
   if (!segs) {
     addAtom(b, node);
     return;
@@ -302,7 +324,13 @@ function walk(b: Builder, nodes: Inline[], marks: MarkSpec[]): void {
       case "comment":
         break;
       case "code": {
-        const index = open(b, node);
+        // Track the content, not the delimiters: an edit inside the span
+        // must leave the backticks (and any surrounding marks) in the bytes.
+        const content = codeContent(b.bytes, node);
+        const index = b.containers.push({
+          from: b.text.length, to: b.text.length, start: content.start, end: content.end,
+          syntaxStart: node.start, syntaxEnd: node.end,
+        }) - 1;
         addText(b, node, [...marks, { type: "code" }]);
         close(b, index);
         break;
@@ -643,8 +671,8 @@ function splitDelimiters(bytes: Uint8Array, map: CharMap, containers: Container[
     return out.map((s) => decode(bytes, s.start, s.end)).join("");
   };
   return {
-    open: merge(containers.map((c) => ({ start: c.start, end: map.right[c.from] }))),
-    close: merge(containers.map((c) => ({ start: map.left[c.to], end: c.end }))),
+    open: merge(containers.map((c) => ({ start: c.syntaxStart ?? c.start, end: map.right[c.from] }))),
+    close: merge(containers.map((c) => ({ start: map.left[c.to], end: c.syntaxEnd ?? c.end }))),
   };
 }
 

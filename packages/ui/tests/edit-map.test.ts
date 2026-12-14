@@ -203,7 +203,11 @@ test("buildUnit maps a code span with its backticks as gaps and records a code c
   const { pieces, map } = buildUnit(bytesOf(source), unit({ kind: "paragraph", start: 0, end: 9, inline }));
   assert.equal(map.text, "x and y");
   assert.equal(map.marks[0], "code");
-  assert.deepEqual(map.containers, [{ from: 0, to: 1, start: 0, end: 3 }]);
+  // The container covers only the editable content; the backticks are kept as
+  // syntax and put back by markSplit when a break lands inside the span.
+  assert.deepEqual(map.containers, [{
+    from: 0, to: 1, start: 1, end: 2, syntaxStart: 0, syntaxEnd: 3,
+  }]);
   assert.deepEqual(pieces[0], { kind: "text", text: "x", marks: [{ type: "code" }] });
   assert.deepEqual(map.right.slice(0, 2), [1, 3]);
 });
