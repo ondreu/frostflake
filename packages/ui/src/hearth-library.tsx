@@ -1,3 +1,4 @@
+import { newId } from "./id.ts";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import type { ArtifactRecord } from "./artifact-types";
 import type { HearthLibraryTemplate } from "./hearth-templates";
@@ -136,7 +137,7 @@ function importedArtifact(source: string, filename: string): ImportedFile {
   const snapshot = artifactStateSnapshot(source);
   const bridgeCalls = [...source.matchAll(/frostflake\.(query|action)\.([a-z][a-z0-9]*)/gi)]
     .map((match) => `${match[1]}: ${match[2]}`).filter((call, index, list) => list.indexOf(call) === index);
-  return { item: { id: `import:${crypto.randomUUID()}`, title, description, source: cleanArtifactSource(source), ...(profile ? { profile } : {}) }, stateSnapshot: snapshot, hosts, bridgeCalls };
+  return { item: { id: `import:${newId()}`, title, description, source: cleanArtifactSource(source), ...(profile ? { profile } : {}) }, stateSnapshot: snapshot, hosts, bridgeCalls };
 }
 
 function downloadHtml(title: string, source: string) {

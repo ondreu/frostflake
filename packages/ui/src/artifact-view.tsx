@@ -1,3 +1,4 @@
+import { newId } from "./id.ts";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ArtifactRecord, ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import { ArtifactRunner } from "./artifact-runner";
@@ -52,7 +53,7 @@ function fault(code: string) {
 }
 
 function valueRecord(device: string, value: unknown): ArtifactRecord {
-  const id = crypto.randomUUID();
+  const id = newId();
   let record: ArtifactRecord;
   if (value && typeof value === "object" && Object.keys(value).length === 1
     && "del" in value && typeof value.del === "string" && value.del) {
@@ -73,11 +74,11 @@ function deviceId() {
   try {
     const saved = localStorage.getItem(key);
     if (saved) return saved;
-    const id = crypto.randomUUID();
+    const id = newId();
     localStorage.setItem(key, id);
     return id;
   } catch {
-    return crypto.randomUUID();
+    return newId();
   }
 }
 
@@ -429,7 +430,7 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       if (new TextEncoder().encode(JSON.stringify(appended)).length > 256 * 1024) throw fault("state_full");
       const deleted = new Set(appended.flatMap((item) => "del" in item ? [item.del] : []));
       const saved = appended.filter((item) => !("del" in item) && !deleted.has(item.id));
-      const next = { hash, revision: crypto.randomUUID(), records: saved };
+      const next = { hash, revision: newId(), records: saved };
       sessionState.current = next;
       saveSessionArtifact(sessionKey, next);
       return edit.kind === "append"

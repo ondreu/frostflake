@@ -1,3 +1,4 @@
+import { newId } from "./id.ts";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
@@ -47,7 +48,7 @@ function defaults(): { layout: HearthLayout; sources: Map<string, string> } {
   for (const id of STARTERS) {
     const template = hearthTemplates.find((entry) => entry.id === id);
     if (!template) continue;
-    const card = addCardGeometry(layout, { id: crypto.randomUUID(), title: template.title, template: id });
+    const card = addCardGeometry(layout, { id: newId(), title: template.title, template: id });
     layout = { ...layout, cards: [...layout.cards, card] };
     sources.set(card.id, template.source);
   }
@@ -283,7 +284,7 @@ export function Hearth(props: Props) {
   }
 
   async function add(definition: HearthAddItem, meta: HearthAddMeta) {
-    const card = addCardGeometry(layout, { id: crypto.randomUUID(), title: definition.title,
+    const card = addCardGeometry(layout, { id: newId(), title: definition.title,
       template: meta.source === "template" ? definition.id : undefined });
     if (definition.profile) card.profile = definition.profile;
     if (rowLimit !== undefined && layout.cards.length && positions.size) {

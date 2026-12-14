@@ -1,3 +1,4 @@
+import { newId } from "./id.ts";
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { errorMessage, type Capabilities, type FileKind, type NoteDraft, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
@@ -859,7 +860,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }}
         onNew={() => {
           if (settingsOpen) closeSettings();
-          selectView({ ...QUICK, id: `${QUICK.id}:${crypto.randomUUID()}` });
+          selectView({ ...QUICK, id: `${QUICK.id}:${newId()}` });
         }}
         onClose={(id) => id === SETTINGS_TAB.id ? closeSettings() : void removeTab(id)}
         onMove={(from, to) => setWorkspace((current) => {
