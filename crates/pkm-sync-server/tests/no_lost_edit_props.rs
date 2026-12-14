@@ -605,10 +605,20 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
 
     // Reconnect and settle: enough rounds for a pushed merge to be pulled by
     // every device and for its own merge to be pushed back.
-    for _ in 0..6 {
-        for device in &all {
+    for round in 0..6 {
+        for (di, device) in all.iter().enumerate() {
             device.sync();
+            if std::env::var("PKM_DEBUG_SETTLE").is_ok() {
+                eprintln!("round {round} dev {di} files={:?} pending={:?} seq={}", device.replica.snapshot(), device.pending(), world.store.sequence(world.vault).unwrap());
+            }
         }
+    }
+    if std::env::var("PKM_DEBUG_SETTLE").is_ok() {
+        for (di, device) in all.iter().enumerate() {
+            eprintln!("final dev {di} bases={:?}", device.state.bases.borrow().keys().collect::<Vec<_>>());
+        }
+        let (ht, hr) = world.history(all[0].transport.device);
+        eprintln!("history texts={ht:?} revisions={hr:?}");
     }
 
     let views: Vec<_> = all.iter().map(|device| device.replica.snapshot()).collect();
