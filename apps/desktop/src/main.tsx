@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor";
 import { errorMessage } from "../../../packages/ui/src/host";
 import { AtRestSection, checkingAtRest, type AtRestStatus } from "../../../packages/ui/src/at-rest";
+import { TagRenameTool } from "../../../packages/ui/src/tag-rename-tool";
 import { t } from "../../../packages/ui/src/i18n";
 import { SettingsProvider } from "../../../packages/ui/src/settings";
 import { Welcome } from "../../../packages/ui/src/welcome";
@@ -71,6 +72,7 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
       <h3>{vault.name}</h3>
       <p className="instruction"><code>{vault.path}</code></p>
       <VaultAtRest vaultKey={vault.id ?? vault.path} />
+      <TagRenameTool host={tauriHost} />
       <p className="instruction">{vault.writable ? t("vault.editable", "Notes in this vault can be edited here.")
         : t("vault.opensReadOnly", "This folder comes from another app, so it opens read-only.")}</p>
       <div className="vault-settings-actions">

@@ -85,17 +85,23 @@ try {
   assert.match(await similar.locator(".ctx-score").first().innerText(), /\d\.\d\d/,
     "similar notes are ranked by score");
 
-  await page.getByRole("button", { name: "Tags", exact: true }).click();
-  await tags.locator('[data-rename-tag="research"]').click();
-  await tags.getByLabel("To", { exact: true }).fill("notes");
-  await tags.getByRole("button", { name: "Preview rename" }).click();
-  await tags.locator(".tag-rename-preview li").first().waitFor();
-  assert.equal(await tags.locator(".tag-rename-preview li").count(), 4,
+  assert.equal(await tags.locator("[data-rename-tag]").count(), 0,
+    "the Tags view lists and browses tags but has no Rename button");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Vault" }).click();
+  const tool = page.getByRole("region", { name: "Vault maintenance" });
+  await tool.getByRole("button", { name: "Rename tag…" }).click();
+  await tool.getByLabel("From", { exact: true }).fill("research");
+  await tool.getByLabel("To", { exact: true }).fill("notes");
+  await tool.getByRole("button", { name: "Preview rename" }).click();
+  await tool.locator(".tag-rename-preview li").first().waitFor();
+  assert.equal(await tool.locator(".tag-rename-preview li").count(), 4,
     "the preview lists the notes and nested notes before writing");
-  await tags.getByRole("button", { name: /Rename 4 notes/ }).click();
-  await tags.locator("[data-rename-status]").waitFor();
-  assert.match(await tags.locator("[data-rename-status]").innerText(), /Saved under [a-z0-9-]+ for recovery/,
+  await tool.getByRole("button", { name: /Rename 4 notes/ }).click();
+  await tool.locator("[data-rename-status]").waitFor();
+  assert.match(await tool.locator("[data-rename-status]").innerText(), /Saved under [a-z0-9-]+ for recovery/,
     "the batch reports a recovery id");
+  await tool.getByRole("button", { name: "Close settings" }).click();
 
   for (const [path, expected] of [
     ["Knowledge.md", before["Knowledge.md"].replace("research/source", "notes/source")],
@@ -106,7 +112,6 @@ try {
     const actual = await page.evaluate(async (name) => new TextDecoder().decode((await window.pkmSpike.store.read(name)).bytes), path);
     if (path !== "Similar A.md") assert.equal(actual, expected, `${path}: only tag bytes changed`);
   }
-  await tags.locator('[data-tag="notes"]').waitFor();
 
   await navigationDeepSearch(page);
   const search = page.getByRole("region", { name: "Deep search" });
