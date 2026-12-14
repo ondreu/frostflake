@@ -1,10 +1,13 @@
 //! Object types: templated notes with frontmatter, the Capacities model.
 //!
-//! A vault declares its types in `.frostflake/types.json` (see
-//! `docs/objects.md`). This crate reads and validates that file, plans one
-//! object from a type and its template note, and renders the type's `.base`
-//! view. It does no I/O: the vault layer reads the files and writes through
-//! its batch path, so the same rules serve desktop, web, Android, and MCP.
+//! A type's definition IS its template note (see `docs/objects.md`). Plain
+//! frontmatter holds the type name and its properties: a preset carries its
+//! value, a variable carries an empty one. Only what plain frontmatter cannot
+//! say sits in a tiny `frostflake:` block: plural (the folder), icon, and
+//! link targets. Property kinds live vault-wide in `.obsidian/types.json`.
+//! The old, larger `frostflake:` block is still read. This crate does no I/O:
+//! the vault layer reads the files and writes through its batch path, so the
+//! same rules serve desktop, web, Android, and MCP.
 
 pub mod seed;
 
@@ -110,7 +113,8 @@ pub enum PropertyKind {
 }
 
 impl PropertyKind {
-    /// The kind's name in `.frostflake/types.json` and in typed errors.
+    /// The kind's name in a definition; Obsidian's registry uses a slightly
+    /// different vocabulary (see [`property_kind_from_registry`]).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Text => "text",
@@ -120,6 +124,21 @@ impl PropertyKind {
             Self::List => "list",
             Self::Link => "link",
         }
+    }
+}
+
+/// Reads one `.obsidian/types.json` word as an object property kind. Obsidian
+/// types map onto the kinds the core already checks: tags and aliases are
+/// lists, date-times are dates, an unknown word falls back to text. `link` is
+/// not an Obsidian type but is accepted for hand-written registries.
+pub fn property_kind_from_registry(word: &str) -> PropertyKind {
+    match word {
+        "number" => PropertyKind::Number,
+        "checkbox" => PropertyKind::Checkbox,
+        "list" | "tags" | "aliases" => PropertyKind::List,
+        "date" | "datetime" => PropertyKind::Date,
+        "link" => PropertyKind::Link,
+        _ => PropertyKind::Text,
     }
 }
 
@@ -1353,10 +1372,12 @@ pub fn template_from_fields(type_name: &str, properties: &[(String, PropertyKind
     out
 }
 
-/// The template text a definition generates: frontmatter with `type:`, the
-/// namespaced `frostflake:` definition block, one line per property (its
-/// preset value when declared, else the kind's empty value), and the body —
-/// the kind's stored template body, or `# {{title}}` for a plain generation.
+/// The template text a definition generates: frontmatter with a plain `type:`
+/// key, the tiny namespaced `frostflake:` block (plural, icon, link targets),
+/// one plain line per property (its preset value when declared, else the
+/// kind's empty value), and the body — the kind's stored template body, or
+/// `# {{title}}` for a plain generation. Plain frontmatter is the definition;
+/// nothing about kinds or presets goes into the namespace.
 pub fn generated_template(kind: &ObjectType) -> String {
     let body = kind
         .template_body
@@ -1381,39 +1402,28 @@ pub fn generated_template(kind: &ObjectType) -> String {
     out
 }
 
-fn definition_yaml(kind: &ObjectType) -> String {
+/// The tiny namespaced block: only what plain frontmatter cannot say. The
+/// name is the plain `type:` key, the folder is the plural, the base is
+/// derived beside it, and the file name is the fixed template title, so none
+/// of those belong here.
+pub fn definition_yaml(kind: &ObjectType) -> String {
     let mut out = String::from("frostflake:\n");
-    out.push_str(&format!("  name: {}\n", yaml_scalar(&kind.name)));
     out.push_str(&format!("  plural: {}\n", yaml_scalar(&kind.plural)));
     out.push_str(&format!("  icon: {}\n", yaml_scalar(&kind.icon)));
-    if kind.folder != kind.plural {
-        out.push_str(&format!("  folder: {}\n", yaml_scalar(&kind.folder)));
-    }
-    if kind.base != derived_base(kind) {
-        out.push_str(&format!("  base: {}\n", yaml_scalar(&kind.base)));
-    }
-    if kind.file_name != "{{title}}" {
-        out.push_str(&format!("  file_name: {}\n", yaml_scalar(&kind.file_name)));
-    }
-    if kind.properties.is_empty() {
-        out.push_str("  properties: []\n");
-    } else {
-        out.push_str("  properties:\n");
-        for property in &kind.properties {
-            out.push_str(&format!("    - key: {}\n", yaml_key(&property.key)));
-            out.push_str(&format!("      kind: {}\n", property.kind.as_str()));
-            if let Some(target) = &property.target {
-                out.push_str(&format!("      target: {}\n", yaml_scalar(target)));
-            }
-            if let Some(default) = &property.default {
-                let text = json_text(default);
-                let rendered = match default {
-                    Json::Bool(_) => text,
-                    Json::Number(_) => text,
-                    _ => yaml_scalar(&text),
-                };
-                out.push_str(&format!("      preset: {rendered}\n"));
-            }
+    let links: Vec<&Property> = kind
+        .properties
+        .iter()
+        .filter(|property| property.kind == PropertyKind::Link)
+        .collect();
+    if !links.is_empty() {
+        out.push_str("  links:\n");
+        for property in links {
+            let target = property.target.as_deref().unwrap_or(&kind.name);
+            out.push_str(&format!(
+                "    {}: {}\n",
+                yaml_key(&property.key),
+                yaml_scalar(target)
+            ));
         }
     }
     out
@@ -1462,51 +1472,159 @@ fn eol_of(frontmatter: &str) -> &'static str {
     }
 }
 
+/// Reads a template's definition. Plain frontmatter is the source of truth:
+/// `type:` names the type and every other plain key is a property (a preset
+/// carries its value, a variable an empty one). The name, folder, base and
+/// file name are derived. The old, larger block is still read verbatim,
+/// including its declared kinds, presets and paths.
 pub fn definition_of(source: &str) -> Option<Definition> {
     let (_, _, inner) = split_frontmatter(source)?;
     let documents = yaml_rust2::YamlLoader::load_from_str(&inner).ok()?;
     let root = documents.first()?.as_hash()?;
-    let block = root
-        .get(&yaml_rust2::Yaml::String("frostflake".into()))?
-        .as_hash()?;
+    let type_name = root
+        .get(&yaml_rust2::Yaml::String("type".into()))
+        .and_then(yaml_rust2::Yaml::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if type_name.is_empty() {
+        return None;
+    }
+    let Some(block) = root
+        .get(&yaml_rust2::Yaml::String("frostflake".into()))
+        .and_then(yaml_rust2::Yaml::as_hash)
+    else {
+        return Some(compact_definition(root, None, type_name));
+    };
     let get = |key: &str| block.get(&yaml_rust2::Yaml::String(key.into()));
     let text = |key: &str| get(key).and_then(|value| value.as_str()).map(str::to_owned);
-    let mut definition = Definition {
-        name: text("name").unwrap_or_default(),
-        plural: text("plural").unwrap_or_default(),
-        icon: text("icon"),
-        folder: text("folder"),
-        base: text("base"),
-        file_name: text("file_name"),
-        properties: Vec::new(),
-    };
-    if let Some(items) = get("properties").and_then(|value| value.as_vec()) {
-        for item in items {
-            let Some(map) = item.as_hash() else { continue };
-            let field = |key: &str| map.get(&yaml_rust2::Yaml::String(key.into()));
-            let Some(key) = field("key").and_then(|value| value.as_str()) else {
+    if ["name", "properties", "base", "file_name", "folder"]
+        .iter()
+        .any(|key| get(key).is_some())
+    {
+        let mut definition = Definition {
+            name: text("name")
+                .filter(|name| !name.is_empty())
+                .unwrap_or(type_name),
+            plural: text("plural").unwrap_or_default(),
+            icon: text("icon"),
+            folder: text("folder"),
+            base: text("base"),
+            file_name: text("file_name"),
+            properties: Vec::new(),
+            legacy: true,
+        };
+        if let Some(items) = get("properties").and_then(|value| value.as_vec()) {
+            for item in items {
+                let Some(map) = item.as_hash() else { continue };
+                let field = |key: &str| map.get(&yaml_rust2::Yaml::String(key.into()));
+                let Some(key) = field("key").and_then(|value| value.as_str()) else {
+                    continue;
+                };
+                let kind = match field("kind").and_then(|value| value.as_str()) {
+                    Some("number") => PropertyKind::Number,
+                    Some("date") => PropertyKind::Date,
+                    Some("checkbox") => PropertyKind::Checkbox,
+                    Some("list") => PropertyKind::List,
+                    Some("link") => PropertyKind::Link,
+                    _ => PropertyKind::Text,
+                };
+                let node = |key: &str| field(key).cloned();
+                definition.properties.push(DefinitionProperty {
+                    key: key.to_owned(),
+                    kind,
+                    target: field("target")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned),
+                    preset: node("preset").or_else(|| node("default")),
+                });
+            }
+        }
+        return Some(definition);
+    }
+    Some(compact_definition(root, Some(block), type_name))
+}
+
+/// The properties of a compact definition come from plain frontmatter. A
+/// preset is the plain value; an empty value is a variable. Only link targets
+/// need the namespace, because a plain value cannot name a target type.
+fn compact_definition(
+    root: &yaml_rust2::yaml::Hash,
+    block: Option<&yaml_rust2::yaml::Hash>,
+    name: String,
+) -> Definition {
+    let get = |key: &str| block.and_then(|block| block.get(&yaml_rust2::Yaml::String(key.into())));
+    let text = |key: &str| get(key).and_then(|value| value.as_str()).map(str::to_owned);
+    let mut properties = Vec::new();
+    for (key, value) in root {
+        let Some(key) = key.as_str() else { continue };
+        if key == "type"
+            || key == "frostflake"
+            || !valid_property_key(key)
+            || VARIABLES.contains(&key)
+            || matches!(value, yaml_rust2::Yaml::Hash(_))
+        {
+            continue;
+        }
+        let (kind, preset) = preset_of(value);
+        properties.push(DefinitionProperty {
+            key: key.to_owned(),
+            kind,
+            target: None,
+            preset,
+        });
+    }
+    if let Some(links) = get("links").and_then(|value| value.as_hash()) {
+        for (key, target) in links {
+            let (Some(key), Some(target)) = (key.as_str(), target.as_str()) else {
                 continue;
             };
-            let kind = match field("kind").and_then(|value| value.as_str()) {
-                Some("number") => PropertyKind::Number,
-                Some("date") => PropertyKind::Date,
-                Some("checkbox") => PropertyKind::Checkbox,
-                Some("list") => PropertyKind::List,
-                Some("link") => PropertyKind::Link,
-                _ => PropertyKind::Text,
-            };
-            let node = |key: &str| field(key).cloned();
-            definition.properties.push(DefinitionProperty {
-                key: key.to_owned(),
-                kind,
-                target: field("target")
-                    .and_then(|value| value.as_str())
-                    .map(str::to_owned),
-                preset: node("preset").or_else(|| node("default")),
-            });
+            if !valid_property_key(key) {
+                continue;
+            }
+            if let Some(property) = properties.iter_mut().find(|property| property.key == key) {
+                property.kind = PropertyKind::Link;
+                property.target = Some(target.to_owned());
+            } else {
+                properties.push(DefinitionProperty {
+                    key: key.to_owned(),
+                    kind: PropertyKind::Link,
+                    target: Some(target.to_owned()),
+                    preset: None,
+                });
+            }
         }
     }
-    Some(definition)
+    Definition {
+        name,
+        plural: text("plural").unwrap_or_default(),
+        icon: text("icon"),
+        folder: None,
+        base: None,
+        file_name: None,
+        properties,
+        legacy: false,
+    }
+}
+
+/// The kind a preset's own value implies, and the value to pre-fill. Empty
+/// values are variables: their kind is deliberately left open for the vault
+/// registry (or inference from other notes) to supply.
+fn preset_of(value: &yaml_rust2::Yaml) -> (PropertyKind, Option<yaml_rust2::Yaml>) {
+    match value {
+        yaml_rust2::Yaml::Null => (PropertyKind::Text, None),
+        yaml_rust2::Yaml::Boolean(_) => (PropertyKind::Checkbox, Some(value.clone())),
+        yaml_rust2::Yaml::Integer(_) | yaml_rust2::Yaml::Real(_) => {
+            (PropertyKind::Number, Some(value.clone()))
+        }
+        yaml_rust2::Yaml::Array(items) if items.is_empty() => (PropertyKind::List, None),
+        yaml_rust2::Yaml::Array(_) => (PropertyKind::List, Some(value.clone())),
+        yaml_rust2::Yaml::String(text) if text.is_empty() => (PropertyKind::Text, None),
+        yaml_rust2::Yaml::String(text) if is_iso_date(text) => {
+            (PropertyKind::Date, Some(value.clone()))
+        }
+        yaml_rust2::Yaml::String(_) => (PropertyKind::Text, Some(value.clone())),
+        _ => (PropertyKind::Text, None),
+    }
 }
 
 /// The definition inside a template's frontmatter.
@@ -1519,6 +1637,9 @@ pub struct Definition {
     pub base: Option<String>,
     pub file_name: Option<String>,
     pub properties: Vec<DefinitionProperty>,
+    /// An old-style block with declared kinds and paths. The vault keeps
+    /// those kinds instead of taking them from the property registry.
+    pub legacy: bool,
 }
 
 /// One property of a template definition.

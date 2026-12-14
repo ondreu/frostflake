@@ -1,7 +1,11 @@
 //! Objects: notes created from a vault's object types, and their bases.
 //!
-//! A type's definition lives in its template file's frontmatter (the
-//! namespaced `frostflake:` block; see `docs/design/flows/objects.md`).
+//! A type's definition lives in its template file in the vault's templates
+//! folder. Plain frontmatter names the type and holds its properties (a
+//! preset is the value, a variable an empty value); a tiny `frostflake:`
+//! block carries only what frontmatter cannot say — plural, icon, link
+//! targets. Property kinds are vault-wide in `.obsidian/types.json`. The
+//! old, larger definition block is still read (see `docs/design/flows/objects.md`).
 //! Creating an object reads the type and its template note, plans the note
 //! with `pkm-objects` (definition keys never reach the note), and writes it
 //! through the batch path. The type's base is a real `.base` file beside its
@@ -19,7 +23,8 @@ use pkm_core::conventions::templates_from_configs;
 use pkm_core::{EditError, Note, Revision};
 use pkm_objects::{
     ObjectError, ObjectTemplate, ObjectType, PropertyKind, PropertyKindMismatch, TypeSet,
-    derived_base, generated_template, plan_object, plan_type_base, plural_of, sync_template,
+    derived_base, generated_template, plan_object, plan_type_base, plural_of,
+    property_kind_from_registry, sync_template,
 };
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
@@ -158,16 +163,37 @@ impl Vault {
     /// as one set. A vault without definitions declares no types.
     pub fn object_types(&self) -> Result<TypeSet, VaultError> {
         let templates = self.definition_templates();
+        let registry = self.property_types().unwrap_or_default();
         let mut types = Vec::new();
         for (path, source) in &templates {
             let Some(definition) = pkm_objects::definition_of(source) else {
                 continue;
             };
+            let legacy = definition.legacy;
             let (_, body, _) = split_frontmatter(source).unwrap_or_default();
             let mut kind = definition
                 .into_type(path, &[])
                 .map_err(|message| object_error("invalid_type", message))?;
             kind.template_body = Some(body);
+            // Compact definitions take their kinds vault-wide: an explicit
+            // registry entry wins; otherwise a variable's kind is inferred
+            // from that key's values in other notes. Old-style definitions
+            // keep the kinds they declare in their own block. Presets already
+            // carry their own value, so only unregistered variables infer.
+            if !legacy {
+                for property in &mut kind.properties {
+                    if property.kind == PropertyKind::Link {
+                        continue;
+                    }
+                    if let Some(word) = registry.get(&property.key).and_then(Json::as_str) {
+                        property.kind = property_kind_from_registry(word);
+                    } else if property.default.is_none()
+                        && let Some(word) = self.infer_property_type(&property.key)
+                    {
+                        property.kind = property_kind_from_registry(word);
+                    }
+                }
+            }
             if kind.view.columns.is_empty() {
                 kind.view.columns = kind
                     .properties
@@ -240,6 +266,18 @@ impl Vault {
                 format!("a type called {:?} already exists", kind.name),
             ));
         }
+        // First define: work out the vault-wide types this definition would
+        // add, then apply them in memory. Nothing is written until the whole
+        // type set has been validated, and a dry run writes nothing at all.
+        let mut updates = Vec::new();
+        if !dry_run {
+            updates = self.inferred_type_updates(&kind)?;
+            for property in &mut kind.properties {
+                if let Some((_, word)) = updates.iter().find(|(key, _)| *key == property.key) {
+                    property.kind = property_kind_from_registry(word);
+                }
+            }
+        }
         types.push(kind.clone());
         let body = kind.template_body.clone();
         let parsed = validate_type_set(&types)?;
@@ -247,6 +285,7 @@ impl Vault {
         if kind.template_body.is_none() {
             kind.template_body = body;
         }
+        let mut warnings = Vec::new();
         let mut receipt = TypeReceipt {
             name: kind.name.clone(),
             template_path: kind.template.clone(),
@@ -254,11 +293,16 @@ impl Vault {
             base: kind.base.clone(),
             notes_updated: 0,
             notes_skipped: Vec::new(),
-            warnings: Vec::new(),
+            warnings,
         };
         if dry_run {
             receipt.template = "would_create".into();
             return Ok(receipt);
+        }
+        for (key, word) in &updates {
+            if let Err(error) = self.set_property_type(key, Some(word), None) {
+                warnings.push(format!("{key}: its type could not be recorded ({error})"));
+            }
         }
         self.check_write(Path::new(&kind.template))?;
         let text = generated_template(&kind);
@@ -801,6 +845,115 @@ impl Vault {
         parse_property_types(&text)
     }
 
+    /// Infers a property's type from the values of that key in existing
+    /// notes, without writing anything. Templates are skipped: their values
+    /// are definitions, not object data. A key no note carries has no type.
+    /// Priority follows Obsidian's shape check: list, number, checkbox,
+    /// date, datetime, else text.
+    pub fn infer_property_type(&self, property: &str) -> Option<&'static str> {
+        let folder = self.templates_folder();
+        let prefix = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        };
+        let mut seen = false;
+        let (mut list, mut number, mut checkbox, mut date, mut datetime) =
+            (false, false, false, false, false);
+        for path in self.all_note_paths() {
+            if !prefix.is_empty() && path.starts_with(&prefix) {
+                continue;
+            }
+            let Ok(Some(bytes)) = self.read_vault_file(&path, MAX_BYTES) else {
+                continue;
+            };
+            let Ok(source) = String::from_utf8(bytes) else {
+                continue;
+            };
+            let Some(block) = pkm_retrieval::metadata::frontmatter(&source) else {
+                continue;
+            };
+            let Some(value) = block.value.and_then(|values| values.get(property).cloned()) else {
+                continue;
+            };
+            match &value {
+                Json::Null => continue,
+                Json::Array(_) => list = true,
+                Json::Number(_) => number = true,
+                Json::Bool(_) => checkbox = true,
+                Json::String(text) => {
+                    let trimmed = text.trim();
+                    if trimmed.parse::<f64>().is_ok() {
+                        number = true;
+                    } else if matches!(trimmed.to_ascii_lowercase().as_str(), "true" | "false") {
+                        checkbox = true;
+                    } else if value_fits_kind(&value, "date") {
+                        date = true;
+                    } else if value_fits_kind(&value, "datetime") {
+                        datetime = true;
+                    }
+                }
+                _ => {}
+            }
+            seen = true;
+        }
+        if !seen {
+            return None;
+        }
+        if list {
+            Some("list")
+        } else if number {
+            Some("number")
+        } else if checkbox {
+            Some("checkbox")
+        } else if date {
+            Some("date")
+        } else if datetime {
+            Some("datetime")
+        } else {
+            Some("text")
+        }
+    }
+
+    /// Records an inferred type when the registry has no entry for `property`.
+    /// Returns the new revision, or `None` when there was already an entry or
+    /// no note to infer from. This is the property-edit half of first use;
+    /// [`Vault::create_type`] calls it for every property of a new type.
+    pub fn record_inferred_property_type(
+        &self,
+        property: &str,
+    ) -> Result<Option<String>, VaultError> {
+        if self.property_types()?.contains_key(property) {
+            return Ok(None);
+        }
+        let Some(kind) = self.infer_property_type(property) else {
+            return Ok(None);
+        };
+        self.set_property_type(property, Some(kind), None).map(Some)
+    }
+
+    /// The registry entries a new type would add, read-only. Inference uses
+    /// existing notes, with the definition's declared kind as the fallback
+    /// when no note holds the key. Link targets are not registry types.
+    fn inferred_type_updates(
+        &self,
+        kind: &ObjectType,
+    ) -> Result<Vec<(String, String)>, VaultError> {
+        let registry = self.property_types()?;
+        let mut updates = Vec::new();
+        for property in &kind.properties {
+            if property.kind == PropertyKind::Link || registry.contains_key(&property.key) {
+                continue;
+            }
+            let inferred = self
+                .infer_property_type(&property.key)
+                .map(str::to_owned)
+                .unwrap_or_else(|| property_kind_registry_word(property.kind).to_owned());
+            updates.push((property.key.clone(), inferred));
+        }
+        Ok(updates)
+    }
+
     /// Sets (or clears) one vault-wide property type, preserving every
     /// other key. Revision-checked; returns the new revision.
     pub fn set_property_type(
@@ -829,6 +982,11 @@ impl Vault {
             (None, None) => {}
             (Some(expected), Some(actual)) if expected == actual.as_str() => {}
             _ => return Err(conflict_error(PROPERTY_TYPES_PATH)),
+        }
+        // A malformed or non-object registry is reported, never silently
+        // replaced by a one-entry object.
+        if let Some(text) = &text {
+            let _ = parse_property_types(text)?;
         }
         let next = set_property_type_text(text.as_deref(), property, kind);
         self.check_write(Path::new(PROPERTY_TYPES_PATH))?;
@@ -1599,29 +1757,213 @@ pub(crate) fn parse_property_types(text: &str) -> Result<Map<String, Json>, Vaul
     }
 }
 
-/// The `.obsidian/types.json` text with one entry set or removed; every
-/// other key is carried over.
+/// The `.obsidian/types.json` text with one entry set or removed. Every
+/// other byte — whitespace, key order, unknown keys and their values — is
+/// carried over exactly: only the edited value (or the one entry) changes.
 pub(crate) fn set_property_type_text(
     current: Option<&str>,
     property: &str,
     kind: Option<&str>,
 ) -> String {
-    let mut map = match current {
-        Some(text) => serde_json::from_str::<Map<String, Json>>(text).unwrap_or_default(),
-        None => Map::new(),
+    let Some(text) = current else {
+        return match kind {
+            Some(kind) => format!(
+                "{{\n  {}: {}\n}}\n",
+                json_string(property),
+                json_string(kind)
+            ),
+            None => "{}\n".to_owned(),
+        };
+    };
+    let Ok(value) = serde_json::from_str::<Json>(text) else {
+        return text.to_owned();
+    };
+    if !value.is_object() {
+        return text.to_owned();
+    }
+    let bytes = text.as_bytes();
+    let Some(entry) = find_json_entry(bytes, property) else {
+        if kind.is_none() {
+            return text.to_owned();
+        }
+        return insert_json_entry(text, property, kind.unwrap());
     };
     match kind {
-        Some(value) => {
-            map.insert(property.to_owned(), Json::String(value.to_owned()));
+        Some(kind) => {
+            let mut out = String::with_capacity(text.len() + kind.len());
+            out.push_str(&text[..entry.value_start]);
+            out.push_str(&json_string(kind));
+            out.push_str(&text[entry.value_end..]);
+            out
         }
         None => {
-            map.remove(property);
+            let (start, end) = entry.removal_span(bytes);
+            format!("{}{}", &text[..start], &text[end..])
         }
     }
-    let mut text =
-        serde_json::to_string_pretty(&Json::Object(map)).expect("property types serialize");
-    text.push('\n');
-    text
+}
+
+fn json_string(value: &str) -> String {
+    serde_json::to_string(value).expect("a property type serializes")
+}
+
+fn skip_json_ws(bytes: &[u8], mut at: usize) -> usize {
+    while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+        at += 1;
+    }
+    at
+}
+
+fn skip_json_ws_backwards(bytes: &[u8], mut at: usize) -> usize {
+    while at > 0 && bytes[at - 1].is_ascii_whitespace() {
+        at -= 1;
+    }
+    at
+}
+
+fn json_string_end(bytes: &[u8], at: usize) -> Option<usize> {
+    if bytes.get(at) != Some(&b'"') {
+        return None;
+    }
+    let mut index = at + 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'"' => return Some(index + 1),
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn json_at(bytes: &[u8], at: usize, word: &str) -> bool {
+    bytes.get(at..at + word.len()) == Some(word.as_bytes())
+}
+
+fn json_value_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let at = skip_json_ws(bytes, at);
+    match bytes.get(at)? {
+        b'"' => json_string_end(bytes, at),
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            let mut in_string = false;
+            let mut escaped = false;
+            for (index, byte) in bytes.iter().enumerate().skip(at) {
+                if in_string {
+                    if escaped {
+                        escaped = false;
+                    } else if *byte == b'\\' {
+                        escaped = true;
+                    } else if *byte == b'"' {
+                        in_string = false;
+                    }
+                } else {
+                    match *byte {
+                        b'"' => in_string = true,
+                        b'{' | b'[' => depth += 1,
+                        b'}' | b']' => {
+                            depth = depth.checked_sub(1)?;
+                            if depth == 0 {
+                                return Some(index + 1);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            None
+        }
+        b't' if json_at(bytes, at, "true") => Some(at + 4),
+        b'f' if json_at(bytes, at, "false") => Some(at + 5),
+        b'n' if json_at(bytes, at, "null") => Some(at + 4),
+        b'-' | b'0'..=b'9' => {
+            let mut index = at;
+            while index < bytes.len()
+                && matches!(bytes[index], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
+            {
+                index += 1;
+            }
+            Some(index)
+        }
+        _ => None,
+    }
+}
+
+/// Byte spans of one top-level entry: the key's opening quote, and the
+/// value's start and end.
+struct JsonEntry {
+    key_start: usize,
+    value_start: usize,
+    value_end: usize,
+}
+
+impl JsonEntry {
+    /// The bytes to delete for `None`: the entry plus exactly one comma, so
+    /// every other key keeps its own bytes.
+    fn removal_span(&self, bytes: &[u8]) -> (usize, usize) {
+        let after = skip_json_ws(bytes, self.value_end);
+        if bytes.get(after) == Some(&b',') {
+            return (self.key_start, after + 1);
+        }
+        let mut before = self.key_start;
+        while before > 0 && bytes[before - 1].is_ascii_whitespace() {
+            before -= 1;
+        }
+        if before > 0 && bytes[before - 1] == b',' {
+            return (before - 1, self.value_end);
+        }
+        (self.key_start, self.value_end)
+    }
+}
+
+fn find_json_entry(bytes: &[u8], property: &str) -> Option<JsonEntry> {
+    let mut at = skip_json_ws(bytes, 0);
+    if bytes.get(at) != Some(&b'{') {
+        return None;
+    }
+    at = skip_json_ws(bytes, at + 1);
+    while at < bytes.len() && bytes.get(at) != Some(&b'}') {
+        let key_start = at;
+        let key_end = json_string_end(bytes, at)?;
+        let key: String = serde_json::from_slice(&bytes[key_start..key_end]).ok()?;
+        at = skip_json_ws(bytes, key_end);
+        if bytes.get(at) != Some(&b':') {
+            return None;
+        }
+        let value_start = skip_json_ws(bytes, at + 1);
+        let value_end = json_value_end(bytes, value_start)?;
+        if key == property {
+            return Some(JsonEntry {
+                key_start,
+                value_start,
+                value_end,
+            });
+        }
+        at = skip_json_ws(bytes, value_end);
+        if bytes.get(at) == Some(&b',') {
+            at = skip_json_ws(bytes, at + 1);
+        } else if bytes.get(at) != Some(&b'}') {
+            return None;
+        }
+    }
+    None
+}
+
+/// Prepends one entry without rewriting any existing byte: everything after
+/// the opening brace is copied verbatim after the insertion.
+fn insert_json_entry(text: &str, property: &str, kind: &str) -> String {
+    let bytes = text.as_bytes();
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let open = skip_json_ws(bytes, 0);
+    let close = skip_json_ws_backwards(bytes, bytes.len()).saturating_sub(1);
+    let empty = skip_json_ws(bytes, open + 1) == close;
+    let mut entry = format!("{eol}  {}: {}", json_string(property), json_string(kind));
+    if empty {
+        entry.push_str(eol);
+    } else {
+        entry.push(',');
+    }
+    format!("{}{entry}{}", &text[..open + 1], &text[open + 1..])
 }
 
 /// The created note's path and revision, or the rejected item's reason.

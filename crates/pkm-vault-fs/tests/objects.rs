@@ -65,6 +65,27 @@ fn code(error: VaultError) -> &'static str {
     error.code()
 }
 
+/// The indented lines of the tiny `frostflake:` block in a template.
+fn namespaced_block(template: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in template.lines() {
+        if line == "frostflake:" {
+            inside = true;
+            continue;
+        }
+        if inside {
+            if line.starts_with(' ') {
+                out.push_str(line);
+                out.push('\n');
+            } else {
+                break;
+            }
+        }
+    }
+    out
+}
+
 #[test]
 fn an_object_is_created_through_the_batch_and_its_base_lists_it() {
     let fixture = fixture();
@@ -387,11 +408,11 @@ fn creating_a_type_writes_the_folder_template_and_base() {
     assert_eq!(receipt.template, "created");
     let template = fs::read_to_string(fixture.root.path().join("Templates/Book.md")).unwrap();
     assert!(
-        template.contains("frostflake:\n  name: Book\n  plural: Books\n"),
+        template.starts_with("---\ntype: Book\nfrostflake:\n"),
         "{template}"
     );
+    assert!(namespaced_block(&template).contains("  plural: Books\n"));
     assert!(template.contains("status: to-read\n"), "{template}");
-    assert!(template.contains("preset: to-read"), "{template}");
     assert!(template.contains("## Summary\n"), "{template}");
     let base = fs::read_to_string(fixture.root.path().join("Books/Book.base")).unwrap();
     assert!(base.contains("type == \"Book\""), "{base}");
@@ -594,8 +615,17 @@ fn adopting_a_detected_candidate_creates_its_type() {
     let receipt = vault.adopt_candidate("Source", "Reading", false).unwrap();
     assert_eq!(receipt.template, "created");
     let template = fs::read_to_string(root.path().join("Templates/Source.md")).unwrap();
-    assert!(template.contains("key: author"), "{template}");
-    assert!(template.contains("kind: number"), "{template}");
+    assert!(template.contains("author:\n"), "{template}");
+    assert!(template.contains("pages:\n"), "{template}");
+    assert!(!template.contains("preset:"), "{template}");
+    assert!(
+        vault
+            .property_types()
+            .unwrap()
+            .get("pages")
+            .and_then(serde_json::Value::as_str)
+            == Some("number")
+    );
     let created = vault
         .create_object("source-1", "Source", "Four", NOW, &BTreeMap::new())
         .unwrap();
@@ -689,5 +719,272 @@ fn object_property_types_conflicting_with_the_registry_are_named() {
     assert!(
         conflicts.iter().any(|line| line.contains("company")),
         "{conflicts:?}"
+    );
+}
+
+#[test]
+fn a_created_type_has_a_tiny_template_a_plural_folder_and_a_real_base() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    vault.create_type(book_kind(), false).unwrap();
+    assert!(
+        fixture.root.path().join("Books").is_dir(),
+        "the plural folder is created with the type"
+    );
+    let base = fs::read_to_string(fixture.root.path().join("Books/Book.base")).unwrap();
+    assert!(base.contains(r#"type == "Book""#), "{base}");
+    assert!(base.contains("      - file.name\n"), "{base}");
+    assert!(base.contains("      - author\n"), "{base}");
+
+    let template = fs::read_to_string(fixture.root.path().join("Templates/Book.md")).unwrap();
+    assert!(
+        template.starts_with("---\ntype: Book\nfrostflake:\n"),
+        "{template}"
+    );
+    let block = namespaced_block(&template);
+    assert!(block.contains("  plural: Books\n"), "{block}");
+    assert!(block.contains("  icon: book\n"), "{block}");
+    assert!(block.lines().count() <= 3, "the block stays tiny: {block}");
+    for legacy in [
+        "name:",
+        "properties:",
+        "preset:",
+        "folder:",
+        "base:",
+        "file_name:",
+        "kind:",
+    ] {
+        assert!(!block.contains(legacy), "{legacy} leaked into {block}");
+    }
+    assert!(template.contains("\nauthor:\n"), "{template}");
+    assert!(template.contains("\nstatus: to-read\n"), "{template}");
+
+    let created = vault
+        .create_object(
+            "tiny-1",
+            "Book",
+            "Dune",
+            NOW,
+            &vars(&[("author", "Frank Herbert")]),
+        )
+        .unwrap();
+    assert_eq!(created.path, "Books/Dune.md");
+    let note = fs::read_to_string(fixture.root.path().join(&created.path)).unwrap();
+    assert!(note.starts_with("---\ntype: Book\n"), "{note}");
+    assert!(note.contains("author: Frank Herbert\n"), "{note}");
+    assert!(note.contains("status: to-read\n"), "{note}");
+    assert!(!note.contains("frostflake"), "no definition block: {note}");
+    assert_eq!(
+        created.base,
+        BaseOutcome::Unchanged {
+            path: "Books/Book.base".into()
+        }
+    );
+}
+
+#[test]
+fn compact_definitions_take_registry_kinds_and_old_blocks_still_read() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    fs::create_dir(state.path().join("batch")).unwrap();
+    fs::create_dir(root.path().join("Templates")).unwrap();
+    fs::create_dir(root.path().join(".obsidian")).unwrap();
+    fs::write(
+        root.path().join("Templates/Project.md"),
+        "---\ntype: Project\nfrostflake:\n  plural: Projects\n  icon: folder\nstatus: Todo\n---\n# {{title}}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("Templates/Person.md"),
+        "---\ntype: Person\nfrostflake:\n  plural: People\n  icon: user\n  links:\n    lead: Project\ncompany:\nactive: false\nlead:\n---\n# {{title}}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join(".obsidian/types.json"),
+        "{\"company\": \"text\", \"active\": \"checkbox\"}\n",
+    )
+    .unwrap();
+    let vault = Vault::open_with_batch_state(root.path(), state.path().join("batch")).unwrap();
+    let set = vault.object_types().unwrap();
+    let person = set.get("Person").unwrap();
+    assert_eq!(person.name, "Person");
+    assert_eq!(person.plural, "People");
+    assert_eq!(person.folder, "People");
+    assert_eq!(person.base, "People/Person.base");
+    assert_eq!(person.file_name, "{{title}}");
+    let lead = person
+        .properties
+        .iter()
+        .find(|property| property.key == "lead")
+        .unwrap();
+    assert_eq!(lead.kind, pkm_objects::PropertyKind::Link);
+    assert_eq!(lead.target.as_deref(), Some("Project"));
+    let company = person
+        .properties
+        .iter()
+        .find(|property| property.key == "company")
+        .unwrap();
+    assert_eq!(company.kind, pkm_objects::PropertyKind::Text);
+    let active = person
+        .properties
+        .iter()
+        .find(|property| property.key == "active")
+        .unwrap();
+    assert_eq!(active.kind, pkm_objects::PropertyKind::Checkbox);
+    assert_eq!(active.default, Some(serde_json::json!(false)));
+
+    // A template with the old, larger block keeps being a definition.
+    let fixture = fixture();
+    let old = open(&fixture).object_types().unwrap();
+    let person = old.get("Person").unwrap();
+    assert_eq!(person.properties.len(), 3);
+    assert_eq!(
+        person
+            .properties
+            .iter()
+            .find(|property| property.key == "project")
+            .unwrap()
+            .target
+            .as_deref(),
+        Some("Project")
+    );
+}
+
+#[test]
+fn property_types_are_inferred_from_notes_and_recorded_on_first_define() {
+    let fixture = fixture();
+    fs::create_dir(fixture.root.path().join("Reading")).unwrap();
+    fs::write(
+        fixture.root.path().join("Reading/One.md"),
+        "---\ntype: Old\npages: 12\nrating: 4\ndone: true\nlabels: [a]\n---\n# One\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.root.path().join("Reading/Two.md"),
+        "---\ntype: Old\npages: 20\n---\n# Two\n",
+    )
+    .unwrap();
+    let vault = open(&fixture);
+    assert_eq!(vault.infer_property_type("pages"), Some("number"));
+    assert_eq!(vault.infer_property_type("rating"), Some("number"));
+    assert_eq!(vault.infer_property_type("done"), Some("checkbox"));
+    assert_eq!(vault.infer_property_type("labels"), Some("list"));
+    assert_eq!(vault.infer_property_type("nobody"), None);
+    assert_eq!(
+        vault.property_types().unwrap().get("pages"),
+        None,
+        "reading a type never writes it"
+    );
+    assert!(
+        vault
+            .record_inferred_property_type("pages")
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        vault
+            .property_types()
+            .unwrap()
+            .get("pages")
+            .and_then(serde_json::Value::as_str),
+        Some("number")
+    );
+    assert_eq!(
+        vault.record_inferred_property_type("pages").unwrap(),
+        None,
+        "an existing entry is never rewritten by inference"
+    );
+
+    // Defining a type records the registry entries its properties lack.
+    let mut kind = book_kind();
+    kind.properties.push(pkm_objects::Property {
+        key: "pages".into(),
+        kind: pkm_objects::PropertyKind::Number,
+        target: None,
+        default: None,
+    });
+    vault.create_type(kind, false).unwrap();
+    let registry = vault.property_types().unwrap();
+    for (key, expected) in [
+        ("author", "text"),
+        ("status", "text"),
+        ("rating", "number"),
+        ("pages", "number"),
+    ] {
+        assert_eq!(
+            registry.get(key).and_then(serde_json::Value::as_str),
+            Some(expected),
+            "{key}"
+        );
+    }
+    assert!(
+        !fs::read_to_string(fixture.root.path().join("Templates/Book.md"))
+            .unwrap()
+            .contains("kind:"),
+        "nothing about types goes into the template"
+    );
+}
+
+#[test]
+fn types_json_edits_preserve_unknown_keys_byte_for_byte() {
+    let fixture = fixture();
+    fs::create_dir(fixture.root.path().join(".obsidian")).unwrap();
+    let original = "{\r\n  \"due\"  :  \"date\",\r\n  \"odd\": {\"nested\": [1, 2], \"flag\": true},  \r\n\r\n  \"custom-thing\" : \"number\"\r\n}\r\n";
+    let path = fixture.root.path().join(".obsidian/types.json");
+    fs::write(&path, original).unwrap();
+    let vault = open(&fixture);
+    let revision = pkm_core::Note::from_source(original.to_owned())
+        .revision()
+        .to_string();
+    vault
+        .set_property_type("due", Some("datetime"), Some(&revision))
+        .unwrap();
+    let changed = fs::read_to_string(&path).unwrap();
+    assert_eq!(changed, original.replace("\"date\"", "\"datetime\""));
+
+    let revision = pkm_core::Note::from_source(changed.clone())
+        .revision()
+        .to_string();
+    vault
+        .set_property_type("fresh", Some("text"), Some(&revision))
+        .unwrap();
+    let added = fs::read_to_string(&path).unwrap();
+    for preserved in [
+        "  \"due\"  :  \"datetime\",\r\n",
+        "  \"odd\": {\"nested\": [1, 2], \"flag\": true},  \r\n",
+        "\r\n\r\n  \"custom-thing\" : \"number\"\r\n",
+    ] {
+        assert!(
+            added.contains(preserved),
+            "{preserved:?} changed in {added:?}"
+        );
+    }
+    assert!(added.contains("  \"fresh\": \"text\",\r\n"), "{added:?}");
+
+    let revision = pkm_core::Note::from_source(added.clone())
+        .revision()
+        .to_string();
+    vault
+        .set_property_type("due", None, Some(&revision))
+        .unwrap();
+    let removed = fs::read_to_string(&path).unwrap();
+    assert!(!removed.contains("\"due\""));
+    for preserved in [
+        "  \"odd\": {\"nested\": [1, 2], \"flag\": true},  \r\n",
+        "  \"custom-thing\" : \"number\"\r\n",
+        "  \"fresh\": \"text\",\r\n",
+    ] {
+        assert!(
+            removed.contains(preserved),
+            "{preserved:?} changed in {removed:?}"
+        );
+    }
+    assert_eq!(
+        vault
+            .property_types()
+            .unwrap()
+            .get("fresh")
+            .and_then(serde_json::Value::as_str),
+        Some("text")
     );
 }

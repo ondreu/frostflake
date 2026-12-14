@@ -1,13 +1,16 @@
 # Objects flow: current journey, friction, target
 
-Status: design for `iris/refine-objects`, December 13, 2026. Principles from
-`docs/design/WORKFLOW.md`: design first, behaviour/copy/component structure may
+Status: design for `iris/refine-objects`, December 13, 2026; revised
+December 14, 2026 for the compact definition block and vault-wide property
+types. Principles from `docs/design/WORKFLOW.md`: design first, behaviour/copy/component structure may
 change, no restyling of the shared shell (no token/colour/spacing/radius changes
-in shared CSS). Core rules stay in `docs/objects.md`: types live in
-`.frostflake/types.json`, creation goes through the revision-checked batch path,
+in shared CSS). Core rules stay in `docs/objects.md`: definitions live in
+template files, property types are vault-wide in `.obsidian/types.json`,
+creation goes through the revision-checked batch path,
 frontmatter is edited as byte patches, a hand-edited `.base` is never
 overwritten, and nothing in an external vault is written before the user
-confirms editing.
+confirms editing. Sections describing the "current journey" below record the
+pre-December-14 state; the target model is authoritative where they differ.
 
 Seam with templates (`iris/refine-templates`): that branch was still at
 `origin/main` when this was written, so there is no template code to reuse yet
@@ -46,22 +49,50 @@ Settings regenerates the template and updates the `.base` (columns for the
 properties); renaming updates the folder, `type:` and the `.base` filter,
 with a preview before it writes, through batch writes.
 
-**Where the definition lives.** The template file in the templates folder
-IS the definition. Its frontmatter carries the real object properties plus
-one namespaced block, `frostflake:`, holding the definition: `name`,
-`plural`, `icon`, `folder` (derived from the plural unless set), `base`,
-`file_name`, and `properties` (key, kind, `target` for links, and `preset`
-with its value — a property with a preset is pre-filled every time, a
-property without one is a variable the create dialog prompts for). The body
-below the frontmatter is the object body template. Applying the template
-strips the `frostflake:` block and writes only the object's real properties
-into the new note; definition keys never leak into created objects.
-`.frostflake/types.json` as the object store goes away (no migration code,
-per the no-compatibility rule); Settings → Objects reads and writes the
-template files. The generated template and `.base` remain plain vault files
-derived from that one definition, and no view config lives in app state,
-settings or a sidecar: every view of objects (list, table, cards, the type's
-overview) is a real Obsidian Bases `.base` file in the vault, next to its
+**Where the definition lives (December 14).** The template file in the
+templates folder IS the definition, and its plain frontmatter is the source of
+truth: `type:` names the type and every other plain key is a property. A
+preset carries its value; a variable carries an empty value. Only what plain
+frontmatter cannot say sits in a tiny `frostflake:` block — the plural (which
+is the folder), the icon, and a `links:` map naming the target type of link
+properties:
+
+```yaml
+---
+type: Person
+frostflake:
+  plural: People
+  icon: user
+  links:
+    lead: Project
+company:
+active: false
+lead:
+---
+# {{title}}
+```
+
+The name comes from the plain `type:` key, the folder is the plural, the
+`.base` is derived beside that folder, and the file name is the fixed template
+title — none of those are repeated in the namespace. **Property kinds are
+not in the template**: they are vault-wide, one type per key in Obsidian's
+`.obsidian/types.json` (`text`, `list`, `number`, `checkbox`, `date`,
+`datetime`, `tags`, `aliases`); see `docs/design/flows/properties.md`. A
+preset's own value implies a kind when the type is first defined, and a
+variable's kind is inferred from that key's values in other notes when no
+registry entry exists; both are recorded on first define or on a property
+edit. Applying the template strips the `frostflake:` block and writes only
+the object's real properties into the new note; definition keys never leak.
+The old, larger block (`name`, `plural`, `icon`, `folder`, `base`,
+`file_name`, `properties[]` with key/kind/target/preset) MUST still be read,
+so existing templates and fixtures keep working; generated templates use the
+compact form, and updating an old template regenerates only its namespace.
+`.frostflake/types.json` as the object store goes away with no migration
+code; Settings → Objects reads and writes the template files. The generated
+template and `.base` remain plain vault files derived from that one
+definition, and no view config lives in app state, settings or a sidecar:
+every view of objects (list, table, cards, the type's overview) is a real
+Obsidian Bases `.base` file in the vault, next to its
 folder, filter on `type:`. The app reads and renders that file; edits made
 in the app (columns, sort, filters) write back to the `.base` file through
 the shared core planners, byte-preserving outside the edited keys.
@@ -77,10 +108,12 @@ dead-ends. A `.base` file edited by hand or in Obsidian keeps working: a
 hand-edited base is never overwritten wholesale. The seeded vault's types
 follow the same rule (their bases sit next to their folders).
 
-**Template kept in step.** The generated template's frontmatter declares
-`type:` plus one line per property: a preset carries its fixed value, a
-variable its kind's empty value (the create dialog prompts for it). The body
-is the user's body template. When the definition changes: added properties
+**Template kept in step.** The generated template's frontmatter has a plain
+`type:`, the tiny `frostflake:` block (plural, icon, link targets), plus one
+plain line per property: a preset carries its fixed value, a variable its
+kind's empty value. The body is the user's body template. Property kinds are
+never written into the namespace or the template; they live in
+`.obsidian/types.json`. When the definition changes: added properties
 appear, renamed properties follow (the key changes, the line's value bytes
 stay), removed properties leave existing object notes untouched. If the
 template still is exactly what was generated, regeneration is exact (a
@@ -97,8 +130,9 @@ definition change.
 of notes carrying `type: <old>`. Applying updates those notes' `type:` field
 as one revision-checked batch (byte patch; every other byte preserved; a
 note changed on disk meanwhile is skipped and reported, never forced), link
-targets in other types follow in the same `types.json` write, the template
-follows to its new conventional path when it had the derived one (the old
+targets in other templates' `frostflake.links` follow in the same revision-checked
+write, the template follows to its new conventional path when it had the
+derived one (the old
 file is left in place; the new one is the regenerated template), and the
 `.base` filter is updated to the new name — a generated base is regenerated,
 a hand-edited base gets only its filter patched, every other byte preserved;
@@ -106,8 +140,11 @@ when the base path itself was derived it moves with the type. Removing a
 type says how many notes carry it and leaves those notes, the template and
 the base untouched.
 
-**Fields.** Field kinds use human labels: Text, Number, Date, Yes/No, List,
-Link to… (storage words stay in `types.json`).
+**Fields.** Field kinds use Obsidian's labels and storage words: Text
+(`text`), List (`list`), Number (`number`), Yes/No (`checkbox`), Date
+(`date`), Date & time (`datetime`), Tags (`tags`), Aliases (`aliases`), plus
+Frostflake's Link to… which carries a target type in `frostflake.links`.
+Types are stored vault-wide in `.obsidian/types.json`, not in the template.
 
 **Adoption.** Detected object candidates in an existing vault can be turned
 into a type in one step: a preview (name, folder, inferred fields, template
