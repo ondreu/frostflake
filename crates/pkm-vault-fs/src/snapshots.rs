@@ -254,7 +254,7 @@ impl SnapshotStore {
                 protected.insert(snapshot.id.clone());
             }
         }
-        for (_, id) in seen_day.values() {
+        for id in seen_day.values() {
             protected.insert(id.clone());
         }
 

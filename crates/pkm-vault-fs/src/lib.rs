@@ -51,10 +51,10 @@ mod recovery;
 mod recovery_report;
 mod rename;
 mod sealed;
-pub mod snapshots;
 mod search;
 mod seed;
 mod sheets;
+pub mod snapshots;
 mod staging;
 mod sync_replica;
 mod tag_rename;
@@ -119,12 +119,12 @@ pub use search::{
     Citation, CitationResult, DenseState, IndexStatus, PropertyFilter, SearchCriteria, SearchHit,
     SearchMode, SearchPage, WarmedIndex,
 };
+pub use seed::{SeedFile, seed_plan};
+pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use snapshots::{
     DeletedFile, LocalHistory, Retention, Snapshot, SnapshotPruneReport, SnapshotStore,
     merge_versions,
 };
-pub use seed::{SeedFile, seed_plan};
-pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
     AddTaskFields, AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup,
     QueryTaskHit, TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult,
