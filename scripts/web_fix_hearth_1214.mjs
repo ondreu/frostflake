@@ -140,7 +140,7 @@ try {
       await setSettings(page, { desktopHome: "quick", phoneHome: "quick" });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
-      await page.locator(".side-control").click();
+      if (await page.locator(".side.rail").count() === 0) await page.locator(".side-control").click();
       const quickLabels = await page.locator(".side.rail .side-rail-actions button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
       assert.ok(quickLabels.includes("Quick access"), `Quick access rail icon after the choice: ${JSON.stringify(quickLabels)}`);
       assert.ok(!quickLabels.includes("Hearth"), "Hearth icon is replaced by the Quick access choice");
@@ -228,8 +228,9 @@ try {
       const grantsNow = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((key) => key.startsWith("frostflake-artifact-permissions:v1:")).map((key) => [key, localStorage.getItem(key)])));
       console.log("HABIT_GRANTS", JSON.stringify(grantsNow).slice(0, 1200));
       await habitCard.getByRole("button", { name: `Tick ${today}` }).click();
-      console.log("HABIT_CARD", JSON.stringify((await habitCard.innerText()).slice(0, 500)));
-      console.log("HABIT_PATHS", JSON.stringify((await page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((path) => path.startsWith("Daily/"))))));
+      await page.waitForTimeout(700);
+      console.log("HABIT_CARD", JSON.stringify((await habitCard.innerText()).slice(0, 700)));
+      console.log("HABIT_PATHS", JSON.stringify((await page.evaluate(async (day) => (await window.pkmSpike.host.listPaths()).filter((path) => path.includes(day)), today))));
       await page.waitForFunction(async (day) => {
         const source = (await window.pkmSpike.host.readNote(`Daily/${day}.md`)).source;
         return source.includes("run:read");
