@@ -1817,7 +1817,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
   await writeFile(join(habitVault, "Attachments/habits.csv"), encode("date,run:read\n"));
   const habitWrapper = join(workspace, "pkm-desktop-habit");
-  await writeFile(habitWrapper, `#!/bin/sh\nexec '${desktopBinary}' '${habitVault}' --allow-write\n`);
+  await writeFile(habitWrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${state}'\nexec '${desktopBinary}' '${habitVault}' --allow-write\n`);
   await chmod(habitWrapper, 0o755);
   session = (await webdriver("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: habitWrapper } } },
