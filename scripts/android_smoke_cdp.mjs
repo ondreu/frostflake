@@ -161,23 +161,44 @@ async function openSource(marker) {
     if (await evaluate("document.querySelector('.phone-doc') !== null || document.querySelector('.phone-panel') !== null")) {
       await evaluate("location.reload()");
       await sleep(1500);
-      await waitFor("document.querySelector('.phone-list') !== null || document.querySelector('.welcome') !== null", "the phone list after reload", 30000);
+      await waitFor("document.querySelector('.phone-list') !== null || document.querySelector('.welcome') !== null || document.querySelector('.phone-dock') !== null", "the phone shell after reload", 30000);
+      // A cold reload lands on Recent vaults; open it again before searching.
+      if (await evaluate("document.querySelector('.welcome') !== null")) {
+        await waitFor(
+          `[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Smoke")`,
+          "the recent Smoke vault after reload", 30000
+        );
+        await evaluate(clickByText("Smoke"));
+        await waitFor("document.querySelector('.phone-list') !== null || document.querySelector('.phone-dock') !== null", "the phone shell after reopening the vault", 30000);
+      }
+      // The dock can reopen on a non-Explorer tab; Search lives in Explorer.
+      if (!(await evaluate("document.querySelector('.phone-list') !== null"))) {
+        await evaluate(clickByText("Explorer"));
+        await waitFor("document.querySelector('.phone-list') !== null", "the Explorer tab after reload", 15000);
+      }
+    }
+    // The dock can open on a different tab (Tasks/Inbox); Search lives in
+    // the Explorer header, so switch to that tab first.
+    if (!(await evaluate("document.querySelector('button[aria-label=\"Search\"]') !== null"))) {
+      await evaluate(clickByText("Explorer"));
+      await waitFor("document.querySelector('.phone-list') !== null", "the Explorer tab", 15000);
     }
     if (!(await evaluate("(() => { const button = document.querySelector('button[aria-label=\"Search\"]'); if (!button) return false; button.click(); return true; })()"))) {
-      throw new Error("the phone shell has no Search button");
+      const state = await evaluate(`({ body: document.body.innerText.slice(0, 600), classes: [...document.querySelectorAll('.welcome,.phone-shell,.phone-list,.phone-doc,.phone-panel')].map((n) => n.className) })`);
+      throw new Error(`the phone shell has no Search button: ${JSON.stringify(state)}`);
     }
     await waitFor("document.querySelector('.mobile-search input') !== null", "the phone search field");
     if (!(await evaluate(setInput(".mobile-search input", "Smoke")))) {
       throw new Error("the phone search field could not be filled");
     }
     await waitFor(
-      `[...document.querySelectorAll(".mobile-search-hit, .mobile-search-fallback button")].some((button) => button.textContent.includes("Smoke note"))`,
+      `[...document.querySelectorAll(".mobile-search-hit, .mobile-search-fallback button")].some((button) => button.textContent.includes("Smoke-note"))`,
       "the seeded note in phone search results",
       60000
     );
     await evaluate(`(() => {
       const button = [...document.querySelectorAll(".mobile-search-hit, .mobile-search-fallback button")].find(
-        (candidate) => candidate.textContent.includes("Smoke note")
+        (candidate) => candidate.textContent.includes("Smoke-note")
       );
       button.click();
       return true;
@@ -199,22 +220,34 @@ async function openSource(marker) {
     );
     if (!(await evaluate(clickByText("Search")))) throw new Error("the search panel has no Search button");
     await waitFor(
-      `[...document.querySelectorAll(".search-results button")].some((button) => button.textContent.includes("Smoke note.md"))`,
+      `[...document.querySelectorAll(".search-results button")].some((button) => button.textContent.includes("Smoke-note.md"))`,
       "the seeded note in search results",
       60000
     );
     await evaluate(`(() => {
       const button = [...document.querySelectorAll(".search-results button")].find(
-        (candidate) => candidate.textContent.includes("Smoke note.md")
+        (candidate) => candidate.textContent.includes("Smoke-note.md")
       );
       button.click();
       return true;
     })()`);
   }
   await waitFor(
-    `[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Source")`,
-    "the note header"
+    `[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Source")
+      || document.querySelector('button[aria-label="More"]') !== null`,
+    "the note header",
+    30000
   );
+  // On the phone shell the view toggle lives in the More menu.
+  if (!(await evaluate(`[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Source")`))) {
+    if (!(await evaluate("(() => { const button = document.querySelector('button[aria-label=\"More\"]'); if (!button) return false; button.click(); return true; })()"))) {
+      throw new Error("the phone note has no More menu");
+    }
+    await waitFor(
+      `[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Source")`,
+      "the Source menu item", 10000
+    );
+  }
   await evaluate(clickByText("Source"));
   await waitFor("document.querySelector('.editor textarea') !== null", "the source textarea");
   const selection = await evaluate(`(() => {
@@ -269,8 +302,16 @@ async function saveChange(expectConflict) {
 
 async function reloadNote(expected) {
   await waitFor(
+    `[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Reload latest version")
+      || document.querySelector('button[aria-label="More"]') !== null`,
+    "the reload control", 30000
+  );
+  if (!(await evaluate(`[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Reload latest version")`))) {
+    await evaluate("(() => { const button = document.querySelector('button[aria-label=\"More\"]'); if (button) button.click(); return !!button; })()");
+  }
+  await waitFor(
     `[...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Reload latest version")`,
-    "the reload button"
+    "the reload button", 10000
   );
   if (!(await evaluate(clickByText("Reload latest version")))) throw new Error("the reload button did not click");
   await sleep(1000);

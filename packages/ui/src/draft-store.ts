@@ -15,7 +15,66 @@ export type NoteDraft = {
   text: string;
   /** When the draft was written, ms since the epoch. */
   time: number;
+  /**
+   * Source-view replacement, when this record holds one instead of the
+   * whole-note text the live-preview editor stores. Kept in the same host
+   * draft store desktop and web already use; see `sourceDraftKey`.
+   */
+  source?: SourceDraftPayload;
 };
+
+/** The unsaved replacement typed in Source view for one note. */
+export type SourceDraftPayload = {
+  /** Character offsets into `visibleSource` when the draft was written. */
+  start: number;
+  end: number;
+  replacement: string;
+  /** The revision the replacement was typed against. */
+  baseRevision: string;
+};
+
+/**
+ * Key of the Source-view replacement in the host draft store. One draft per
+ * note path is the host contract, so the replacement gets a distinct key;
+ * NUL cannot occur in a vault-relative path and keeps the two editors from
+ * overwriting each other's drafts for the same note.
+ */
+export function sourceDraftKey(notePath: string): string {
+  return `${notePath}\u0000source`;
+}
+
+/** Packs a Source-view replacement into the host's `NoteDraft` record. */
+export function makeSourceDraft(
+  notePath: string,
+  revision: string,
+  payload: SourceDraftPayload,
+  time: number,
+): NoteDraft {
+  return {
+    path: sourceDraftKey(notePath), baseRevision: revision,
+    baseText: "", text: payload.replacement, time, source: payload,
+  };
+}
+
+/**
+ * Restores a stored Source replacement only when it belongs to this note,
+ * was typed against the note's current revision, and its range still fits.
+ * Anything else is a conflict: the stale draft is invalidated rather than
+ * applied to bytes it was never typed against.
+ */
+export function sourceDraftForOpen(
+  stored: NoteDraft | null | undefined,
+  notePath: string,
+  revision: string,
+  sourceLength: number,
+): SourceDraftPayload | null {
+  const payload = stored?.source;
+  if (!payload || stored.path !== sourceDraftKey(notePath)) return null;
+  if (payload.baseRevision !== revision) return null;
+  if (!Number.isInteger(payload.start) || !Number.isInteger(payload.end)) return null;
+  if (payload.start < 0 || payload.end < payload.start || payload.end > sourceLength) return null;
+  return payload;
+}
 
 /** The core merge of `ours` onto `theirs` over `base` (pkm_core::merge3). */
 export type DraftMerge = { clean: true; text: string } | { clean: false };
