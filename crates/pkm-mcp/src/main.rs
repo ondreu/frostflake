@@ -178,8 +178,10 @@ fn format_resource_contents(uri: &str) -> Result<ReadResourceResponse, ErrorData
             None,
         ));
     }
-    let contents = vec![ResourceContents::text(FORMAT_RESOURCE_DOC, FORMAT_RESOURCE_URI)
-        .with_mime_type("text/markdown")];
+    let contents = vec![
+        ResourceContents::text(FORMAT_RESOURCE_DOC, FORMAT_RESOURCE_URI)
+            .with_mime_type("text/markdown"),
+    ];
     Ok(ReadResourceResult::new(contents).into())
 }
 
