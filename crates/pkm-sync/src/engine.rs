@@ -2221,6 +2221,18 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         }).map(|(id, _)| *id).collect();
         for id in stale { state.conflicts.remove(&id); changed = true; }
         let _ = shared_files;
+        // Prune local records whose file is gone or whose shown side is
+        // no longer the head (superseded by a newer edit, resolution, or
+        // delete). This also covers records created by merges in earlier
+        // rounds of this same sync.
+        let stale_now: Vec<FileId> = state.conflicts.iter().filter(|(id, record)| {
+            match state.files.get(*id) {
+                Some(file) => file.deleted || file.revision != record.shown_revision,
+                None => true,
+            }
+        }).map(|(id, _)| *id).collect();
+        for id in &stale_now { state.conflicts.remove(id); }
+        if !stale_now.is_empty() { changed = true; }
         // Answer shared records the head has moved past (a resolution push
         // landed): delete them server-side so no device re-adopts them.
         // refresh_shared cannot borrow publishes while mutating state, so
