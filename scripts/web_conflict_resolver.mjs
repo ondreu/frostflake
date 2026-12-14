@@ -30,7 +30,7 @@ const base = "# Atlas\n\nStatus: archiving the river survey.\n";
 const typed = "- typed while the banner was up\n";
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-async function until(what, check, timeoutMs = 90_000) {
+async function until(what, check, timeoutMs = 45_000) {
   const end = Date.now() + timeoutMs;
   for (;;) {
     const value = await check();
@@ -185,6 +185,7 @@ try {
     && (await browserText()) === base, 60_000);
   const exits = ["adopt_mine", "adopt_theirs", "keep_both", "discard", "later"];
   for (const exit of exits) {
+    console.log(`resolver ${exit}: reset`);
     // Reset both devices to the same base.
     await putBrowser(base);
     await writeFile(join(laptop, path), base);
@@ -207,9 +208,11 @@ try {
     await until(`pending before ${exit}`, async () => (await pending()).length === 1
       && (await status())?.state === "idle");
 
+    console.log(`resolver ${exit}: conflict pending`);
     // The banner is on the note, and typing keeps the working copy safe.
     await openFromExplorer(path);
     await tab.getByText("This note has a conflict. Your edits are kept safe.", { exact: true }).waitFor();
+    console.log(`resolver ${exit}: banner visible`);
     await tab.getByRole("button", { name: "Review", exact: true }).click();
     const threeWay = tab.getByRole("dialog", { name: "Compare base, mine and theirs" });
     for (const name of ["Base", "Mine (your working copy)", "Theirs"]) {
@@ -232,6 +235,7 @@ try {
     }, { p: path, addition: typed });
     await tab.getByText("This note has a conflict. Your edits are kept safe.", { exact: true }).waitFor();
 
+    console.log(`resolver ${exit}: applying`);
     await callExit(exit);
     if (exit === "later") {
       assert.equal((await pending()).length, 1, "Later keeps the record");
