@@ -14,9 +14,13 @@
   overflow: hidden; touch-action: none; cursor: grab;
 }
 .glacier-graph .graph-stage:active { cursor: grabbing; }
-.glacier-graph .graph-canvas,
-.glacier-graph svg.graph-hits { position: absolute; inset: 0; width: 100%; height: 100%; }
-.glacier-graph svg.graph-hits { overflow: visible; }
+.glacier-graph .graph-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* ui.css also styles svg.graph; the hit layer must never paint over canvas. */
+.glacier-graph svg.graph.graph-hits {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  min-height: 0; max-height: none; border: 0; border-radius: 0;
+  overflow: visible; background: transparent;
+}
 .glacier-graph .graph-node { fill: transparent; stroke: transparent; cursor: grab; outline: none; }
 .glacier-graph .graph-node:active { cursor: grabbing; }
 .glacier-graph .graph-node.dim { opacity: 0.3; }
@@ -49,7 +53,9 @@
 
 @media (max-width: 640px) {
   .glacier-graph .graph-tools { gap: 4px; padding: 6px; }
-  .glacier-graph .graph-tools .seg { flex: 1 1 auto; }
+  .glacier-graph .graph-tools .seg { flex: 0 0 auto; }
+  .glacier-graph .graph-tools [aria-label="Link depth"] button { font-size: 11px; padding: 4px 6px; }
+  .glacier-graph .graph-tools .base-count { flex: 1 1 100%; text-align: right; font-size: var(--type-meta, 11px); }
   .glacier-graph .graph-stage { min-height: 58vh; }
   .glacier-graph .graph-options > div,
   .glacier-graph .graph-filter-list { right: 0; min-width: min(300px, calc(100vw - 20px)); max-height: 62vh; }

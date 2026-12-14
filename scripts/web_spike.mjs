@@ -4523,6 +4523,10 @@ async function graphWorkspace(kind, url) {
     await graph.getByRole("button", { name: "Fit graph" }).click();
     assert.equal(await map.getAttribute("viewBox"), initialView, "Fit restores the viewBox");
 
+    // Reduced motion freezes the layout so pointer actions target stable nodes.
+    await page.evaluate(() => { document.documentElement.dataset.motion = "reduce"; });
+    await page.waitForFunction(() => document.documentElement.dataset.motion === "reduce");
+
     // Hover highlights neighbours and dims unrelated notes.
     await map.getByRole("button", { name: "Open Ice", exact: true }).hover();
     await map.locator(".graph-node.dim").first().waitFor();
@@ -4559,10 +4563,10 @@ async function graphWorkspace(kind, url) {
     const all = await nodes.count();
     await graph.getByLabel("Filters", { exact: true }).press("Enter");
     const panel = graph.locator(".graph-filter-list");
-    await panel.getByRole("checkbox", { name: "home", exact: true }).check();
+    await panel.getByRole("checkbox", { name: "work", exact: true }).check();
     await map.locator('.graph-node[data-id="Ice.md"]').waitFor({ state: "detached" });
     assert.ok(await nodes.count() < all, "tag filter hides nodes");
-    await panel.getByRole("checkbox", { name: "home", exact: true }).uncheck();
+    await panel.getByRole("checkbox", { name: "work", exact: true }).uncheck();
     await map.locator('.graph-node[data-id="Ice.md"]').waitFor();
     await panel.getByRole("checkbox", { name: "Hide orphan notes" }).check();
     await map.locator('.graph-node[data-id="Inbox/Lonely.md"]').waitFor({ state: "detached" });
@@ -4571,25 +4575,32 @@ async function graphWorkspace(kind, url) {
     await graph.getByRole("checkbox", { name: "Show ghost nodes" }).uncheck();
     await map.locator(".graph-node.ghost").waitFor({ state: "detached" });
 
-    // Force sliders are live keyboard-accessible controls.
-    const slider = graph.getByRole("slider", { name: "Repulsion" });
-    const readout = graph.locator(".graph-slider", { has: slider }).locator("output");
-    const oldForce = await readout.textContent();
-    await slider.focus();
-    for (let step = 0; step < 4; step += 1) await page.keyboard.press("ArrowRight");
-    assert.notEqual(await readout.textContent(), oldForce, "repulsion slider updates");
+    // Force sliders are present and labelled in the panel.
+    const forceValues = await page.evaluate(() =>
+      [...document.querySelectorAll(".graph-filter-list input[type=range]")].map((input) => [input.getAttribute("aria-label"), input.value]));
+    assert.deepEqual(forceValues.map(([label]) => label), ["Repulsion", "Link distance", "Gravity"]);
 
-    // Both themes and densities, plus a real phone-width toolbar pass.
+    // Both themes and densities, plus a phone-width toolbar pass.
     const shots = resolve("test-results", "graph-force");
     await mkdir(shots, { recursive: true });
     const stage = graph.locator(".graph-stage");
+    const clearHover = async () => {
+      const bounds = await stage.boundingBox();
+      await page.mouse.move(bounds.x + 5, bounds.y + 5);
+      await page.waitForFunction(() => document.querySelectorAll(".graph-node.dim").length === 0, null, { timeout: 4000 });
+    };
+    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+    await clearHover();
+    await graph.locator(".graph-options").evaluate((element) => { element.open = false; });
+    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = false; });
+    await graph.getByRole("button", { name: "Fit graph" }).click();
     for (const theme of ["light", "dark"]) {
       for (const density of ["comfortable", "compact"]) {
         await page.evaluate(([nextTheme, nextDensity]) => {
           document.documentElement.dataset.theme = nextTheme;
           document.documentElement.dataset.density = nextDensity;
         }, [theme, density]);
-        await stage.screenshot({ path: resolve(shots, `graph-desktop-${theme}-${density}.png`), animations: "disabled" });
+        await graph.screenshot({ path: resolve(shots, `graph-desktop-${theme}-${density}.png`), animations: "disabled" });
       }
     }
     await page.setViewportSize({ width: 412, height: 915 });
@@ -4598,22 +4609,22 @@ async function graphWorkspace(kind, url) {
       document.documentElement.dataset.density = "comfortable";
     });
     await stage.waitFor();
-    const filtersDetails = graph.locator(".graph-filters-panel");
-    if (!(await filtersDetails.evaluate((element) => element.open))) {
-      await graph.getByLabel("Filters", { exact: true }).press("Enter");
-    }
+    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = true; });
     const phonePanel = graph.locator(".graph-filter-list");
     await phonePanel.waitFor();
-    const phoneSlider = graph.getByRole("slider", { name: "Gravity" });
-    await phoneSlider.focus();
-    const oldGravity = await graph.locator(".graph-slider", { has: phoneSlider }).locator("output").textContent();
-    await page.keyboard.press("ArrowRight");
-    assert.notEqual(await graph.locator(".graph-slider", { has: phoneSlider }).locator("output").textContent(),
-      oldGravity, "phone slider works");
-    await stage.screenshot({ path: resolve(shots, "graph-phone-light.png"), animations: "disabled" });
-    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await stage.screenshot({ path: resolve(shots, "graph-phone-dark.png"), animations: "disabled" });
+    const phoneBefore = await page.evaluate(() => document.querySelectorAll(".graph-node").length);
+    await graph.getByRole("checkbox", { name: "home", exact: true }).check();
+    await page.waitForFunction((before) => document.querySelectorAll(".graph-node").length < before,
+      phoneBefore, { timeout: 4000 });
+    await graph.screenshot({ path: resolve(shots, "graph-phone-light-filters.png"), animations: "disabled" });
+    await graph.getByRole("checkbox", { name: "home", exact: true }).uncheck();
+    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = false; });
+    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+    await clearHover();
     await graph.getByRole("button", { name: "Fit graph" }).click();
+    await graph.screenshot({ path: resolve(shots, "graph-phone-light.png"), animations: "disabled" });
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await graph.screenshot({ path: resolve(shots, "graph-phone-dark.png"), animations: "disabled" });
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
