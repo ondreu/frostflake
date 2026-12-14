@@ -248,7 +248,10 @@ fn calendar_and_gallery_fields_patch_only_the_hint_block() {
     .unwrap();
     let patches = plan_view_edit(SOURCE, &edit).unwrap();
     let edited = apply(SOURCE, &patches);
-    assert!(edited.contains("  - type: table\n    name: Tasks\n"), "{edited}");
+    assert!(
+        edited.contains("  - type: table\n    name: Tasks\n"),
+        "{edited}"
+    );
     assert!(edited.contains("    frostflake:\n      render: calendar\n      dateField: note.due\n"), "{edited}");
     assert!(edited.contains("  - type: table\n    name: Projects\n"), "{edited}");
     // The evaluator reads both fields back.
@@ -310,6 +313,9 @@ fn a_plainva_render_hint_is_read_without_touching_that_block() {
     }))
     .unwrap();
     let edited = apply(&source, &plan_view_edit(&source, &edit).unwrap());
-    assert!(edited.contains("    plainva:\n      render: pinboard\n"), "{edited}");
+    assert!(
+        edited.contains("    plainva:\n      render: pinboard\n"),
+        "{edited}"
+    );
     assert!(!edited.contains("    frostflake:"), "{edited}");
 }
