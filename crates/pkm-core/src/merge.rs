@@ -959,51 +959,6 @@ fn merge_both_deleted(base: &str, ours: &str, theirs: &str) -> Option<String> {
     if bl.is_empty() || ol.is_empty() || tl.is_empty() {
         return None;
     }
-    let sides = |side: &[&str]| -> Vec<Region> {
-        // Per base line: Kept (index), or the side's replacement lines
-        // standing where the base line stood, computed from anchor gaps.
-        let matched = matches(&bl, side);
-        let mut regions: Vec<Region> = Vec::with_capacity(bl.len());
-        let mut prev_side = 0usize;
-        let mut prev_base = 0usize;
-        let mut anchors: Vec<(usize, usize)> = matched
-            .iter()
-            .enumerate()
-            .filter_map(|(bi, si)| si.map(|si| (bi, si)))
-            .collect();
-        anchors.push((bl.len(), side.len()));
-        for (bi, si) in anchors {
-            let gap_base = &bl[prev_base..bi];
-            let gap_side = &side[prev_side..si];
-            if gap_base.is_empty() {
-                // Pure insertion before the next anchor (or at the end).
-                regions.push(Region::Insert(gap_side.to_vec()));
-            } else if gap_side.len() == gap_base.len() {
-                for (bline, sline) in gap_base.iter().zip(gap_side) {
-                    if *sline == *bline {
-                        regions.push(Region::Unchanged);
-                    } else {
-                        regions.push(Region::Changed(vec![*sline]));
-                    }
-                }
-            } else if gap_side.is_empty() {
-                for _ in gap_base {
-                    regions.push(Region::Deleted);
-                }
-            } else {
-                // Counts differ without deletions (insertions inside a
-                // changed span): resolve the whole gap as one unit.
-                regions.push(Region::Span(gap_side.to_vec(), gap_base.len()));
-            }
-            if bi < bl.len() {
-                regions.push(Region::Unchanged);
-            }
-            prev_base = bi + 1;
-            prev_side = si + 1;
-        }
-        regions
-    };
-    let _ = sides;
     // Simpler equivalent walk, anchor to anchor on lines kept by BOTH
     // sides; between anchors resolve per base line (counts must match
     // the changed/deleted shape exactly, else refuse).
@@ -1029,14 +984,6 @@ fn merge_both_deleted(base: &str, ours: &str, theirs: &str) -> Option<String> {
         }
     }
     Some(out)
-}
-
-enum Region {
-    Unchanged,
-    Changed(Vec<&'static str>),
-    Deleted,
-    Insert(Vec<&'static str>),
-    Span(Vec<&'static str>, usize),
 }
 
 /// One anchor-free region: each base line resolves independently.
