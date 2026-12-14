@@ -2227,6 +2227,18 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 binary: publish.record.binary,
             });
             changed = true;
+            if self.store.load_base(&publish.record.other_revision).await.map_err(|_| ()).ok().flatten().is_none() {
+                if let Ok(bytes) = self.read_note_version(&file.path, &publish.record.other_revision).await {
+                    let _ = self.store.save_base(&publish.record.other_revision, &bytes).await;
+                }
+            }
+            if let Some(base_rev) = &publish.record.base_revision {
+                if self.store.load_base(base_rev).await.map_err(|_| ()).ok().flatten().is_none() {
+                    if let Ok(bytes) = self.read_note_version(&file.path, base_rev).await {
+                        let _ = self.store.save_base(base_rev, &bytes).await;
+                    }
+                }
+            }
         }
         if changed { let _ = self.store.save(state).await; }
     }
@@ -2273,6 +2285,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     binary: publish.record.binary,
                 });
                 adopted = true;
+                if self.store.load_base(&publish.record.other_revision).await.map_err(|_| ()).ok().flatten().is_none() {
+                    if let Ok(bytes) = self.read_note_version(&file.path, &publish.record.other_revision).await {
+                        let _ = self.store.save_base(&publish.record.other_revision, &bytes).await;
+                    }
+                }
             }
         }
         if adopted { let _ = self.store.save(&state).await; }
