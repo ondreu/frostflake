@@ -5,10 +5,13 @@ use pkm_knap::{Kind, Limits, Options, UnknownPolicy, Value, render};
 fn vars() -> Value {
     Value::object([
         ("title".to_owned(), Value::Str("  Hello World  ".to_owned())),
-        ("tags".to_owned(), Value::Array(vec![
-            Value::Str("one".to_owned()),
-            Value::Str("two".to_owned()),
-        ])),
+        (
+            "tags".to_owned(),
+            Value::Array(vec![
+                Value::Str("one".to_owned()),
+                Value::Str("two".to_owned()),
+            ]),
+        ),
         ("draft".to_owned(), Value::Bool(true)),
         ("date".to_owned(), Value::Str("2026-12-14".to_owned())),
     ])
@@ -46,12 +49,27 @@ fn conditional_sections_and_comments() {
 #[test]
 fn unknown_variables_are_errors_only_in_strict_mode() {
     let registry = pkm_knap::slice1();
-    let strict = render("{{yaer}}", &vars(), &registry, &options(UnknownPolicy::Error));
+    let strict = render(
+        "{{yaer}}",
+        &vars(),
+        &registry,
+        &options(UnknownPolicy::Error),
+    );
     assert_eq!(strict.errors[0].kind, Kind::UnknownVariable);
-    let lenient = render("{{yaer}}", &vars(), &registry, &options(UnknownPolicy::Keep));
+    let lenient = render(
+        "{{yaer}}",
+        &vars(),
+        &registry,
+        &options(UnknownPolicy::Keep),
+    );
     assert_eq!(lenient.output, "{{yaer}}");
     assert!(lenient.errors.is_empty());
-    let empty = render("{{yaer}}", &vars(), &registry, &options(UnknownPolicy::Empty));
+    let empty = render(
+        "{{yaer}}",
+        &vars(),
+        &registry,
+        &options(UnknownPolicy::Empty),
+    );
     assert_eq!(empty.output, "");
 }
 
@@ -75,13 +93,21 @@ fn limits_are_errors_with_no_partial_output() {
         },
         ..options(UnknownPolicy::Empty)
     };
-    assert_eq!(render("abcdef", &vars(), &registry, &short).errors[0].kind, Kind::LimitExceeded);
+    assert_eq!(
+        render("abcdef", &vars(), &registry, &short).errors[0].kind,
+        Kind::LimitExceeded
+    );
 }
 
 #[test]
 fn a_typo_in_a_filter_name_is_reported_not_ignored() {
     let registry = pkm_knap::slice1();
-    let rendered = render("{{title | trimm}}", &vars(), &registry, &options(UnknownPolicy::Error));
+    let rendered = render(
+        "{{title | trimm}}",
+        &vars(),
+        &registry,
+        &options(UnknownPolicy::Error),
+    );
     assert_eq!(rendered.errors[0].kind, Kind::UnknownFilter);
     assert_eq!(rendered.warnings.len(), 0);
 }

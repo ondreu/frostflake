@@ -12,7 +12,9 @@ pub(super) fn registry() -> Registry {
         Some(Value::Str(file_name_part(&input.text())))
     });
     registry.register("date", |input, args, warnings| {
-        let format = args.first().map_or_else(|| "YYYY-MM-DD".to_owned(), Value::text);
+        let format = args
+            .first()
+            .map_or_else(|| "YYYY-MM-DD".to_owned(), Value::text);
         let text = input.text();
         let rendered = if let Some(input_format) = args.get(1) {
             match (super::parse_date(&text), date_parts(&input_format.text())) {
@@ -41,7 +43,11 @@ pub(super) fn registry() -> Registry {
     });
     registry.register("yaml", |input, args, _warnings| {
         let flow = args.first().is_some_and(|arg| arg.text() == "flow");
-        Some(Value::Str(if flow { flow_value(input) } else { block_value(input, 0) }))
+        Some(Value::Str(if flow {
+            flow_value(input)
+        } else {
+            block_value(input, 0)
+        }))
     });
     registry.register("yaml_property", |input, args, _warnings| {
         let key = args.first().map_or_else(String::new, Value::text);

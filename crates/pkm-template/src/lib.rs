@@ -137,7 +137,10 @@ impl<'a> Vars<'a> {
     }
 
     pub(crate) fn extra_pairs(&self) -> Vec<(&str, &str)> {
-        self.extra.iter().map(|(name, value)| (*name, *value)).collect()
+        self.extra
+            .iter()
+            .map(|(name, value)| (*name, *value))
+            .collect()
     }
 
     /// The variable's value, or `None` when it does not exist.

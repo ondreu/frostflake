@@ -6,11 +6,20 @@ use crate::value::Value;
 #[derive(Clone, Debug, PartialEq)]
 pub enum TokenKind {
     Text(String),
-    Interpolate { inner: String, raw: String },
-    Tag { inner: String, raw: String },
+    Interpolate {
+        inner: String,
+        raw: String,
+    },
+    Tag {
+        inner: String,
+        raw: String,
+    },
     Comment,
     /// Obsidian `{{date:FORMAT}}`, handled without parsing the format text.
-    LegacyDate { format: String, raw: String },
+    LegacyDate {
+        format: String,
+        raw: String,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -26,13 +35,7 @@ pub struct Token {
 fn line_col(source: &str, offset: usize) -> (usize, usize) {
     let before = &source[..offset];
     let line = before.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    let column = before
-        .rsplit('\n')
-        .next()
-        .unwrap_or("")
-        .chars()
-        .count()
-        + 1;
+    let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
     (line, column)
 }
 
@@ -43,7 +46,11 @@ fn line_col(_source: &str, _offset: usize) -> (usize, usize) {
 
 /// Splits a template into tokens. `legacy_note` recognises `date:FORMAT` as a
 /// single name; `keep_unclosed` leaves a trailing `{{` as text for daily notes.
-pub fn tokenize(source: &str, legacy_note: bool, keep_unclosed: bool) -> Result<Vec<Token>, Diagnostic> {
+pub fn tokenize(
+    source: &str,
+    legacy_note: bool,
+    keep_unclosed: bool,
+) -> Result<Vec<Token>, Diagnostic> {
     let mut tokens = Vec::new();
     let mut cursor = 0;
     while cursor < source.len() {
@@ -53,7 +60,8 @@ pub fn tokenize(source: &str, legacy_note: bool, keep_unclosed: bool) -> Result<
             rest.find("{%").map(|offset| (1, offset)),
             rest.find("{#").map(|offset| (2, offset)),
         ];
-        let Some((kind_index, offset)) = candidates.into_iter().flatten().min_by_key(|item| item.1) else {
+        let Some((kind_index, offset)) = candidates.into_iter().flatten().min_by_key(|item| item.1)
+        else {
             tokens.push(Token {
                 kind: TokenKind::Text(rest.to_owned()),
                 line: 0,
@@ -172,7 +180,11 @@ fn remove_standalone_tag_lines(tokens: &mut [Token]) {
         }
         if let Some(previous) = index.checked_sub(1).and_then(|i| tokens.get_mut(i)) {
             if let Some(text) = text_mut(previous) {
-                if text.rsplit('\n').next().is_some_and(|line| line.trim().is_empty()) {
+                if text
+                    .rsplit('\n')
+                    .next()
+                    .is_some_and(|line| line.trim().is_empty())
+                {
                     if let Some(newline) = text.rfind('\n') {
                         text.truncate(newline);
                     }
@@ -212,16 +224,27 @@ pub enum Binary {
 pub enum Node {
     Text(String),
     Comment,
-    Interpolate { expr: Expr, raw: String },
-    LegacyDate { format: String, raw: String },
-    Set { name: String, expr: Expr },
+    Interpolate {
+        expr: Expr,
+        raw: String,
+    },
+    LegacyDate {
+        format: String,
+        raw: String,
+    },
+    Set {
+        name: String,
+        expr: Expr,
+    },
     If {
         condition: Expr,
         body: Vec<Node>,
         elseifs: Vec<(Expr, Vec<Node>)>,
         otherwise: Vec<Node>,
     },
-    Unsupported { raw: String },
+    Unsupported {
+        raw: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -274,9 +297,7 @@ fn expression_tokens(source: &str) -> Result<Vec<EToken>, Diagnostic> {
         }
         if current.is_ascii_digit() {
             let start = index;
-            while index < chars.len()
-                && (chars[index].is_ascii_digit() || chars[index] == '.')
-            {
+            while index < chars.len() && (chars[index].is_ascii_digit() || chars[index] == '.') {
                 index += 1;
             }
             let number = chars[start..index].iter().collect::<String>();
@@ -300,9 +321,7 @@ fn expression_tokens(source: &str) -> Result<Vec<EToken>, Diagnostic> {
         }
         let pair = ["??", "==", "!=", ">=", "<=", "&&", "||", "=>"]
             .into_iter()
-            .find(|operator| {
-                chars[index..].starts_with(&operator.chars().collect::<Vec<_>>()[..])
-            });
+            .find(|operator| chars[index..].starts_with(&operator.chars().collect::<Vec<_>>()[..]));
         if let Some(operator) = pair {
             tokens.push(EToken::Op(operator.to_owned()));
             index += 2;
@@ -421,7 +440,12 @@ impl ExprParser {
                     if self.eat(")") {
                         break;
                     }
-                    return Err(Diagnostic::new(Kind::Parse, "argument list not closed", 0, 0));
+                    return Err(Diagnostic::new(
+                        Kind::Parse,
+                        "argument list not closed",
+                        0,
+                        0,
+                    ));
                 }
             }
             return Ok(arguments);
@@ -449,7 +473,12 @@ impl ExprParser {
             self.position += 1;
         }
         if self.position == start {
-            return Err(Diagnostic::new(Kind::Parse, "filter argument expected", 0, 0));
+            return Err(Diagnostic::new(
+                Kind::Parse,
+                "filter argument expected",
+                0,
+                0,
+            ));
         }
         let mut arguments = Vec::new();
         for segment in segments {
@@ -481,7 +510,11 @@ impl ExprParser {
                         }
                     }
                 }
-                ExprParser { tokens, position: 0 }.parse()
+                ExprParser {
+                    tokens,
+                    position: 0,
+                }
+                .parse()
             };
             if split.len() == 2 {
                 let left = bare(split.remove(0))?;
@@ -520,9 +553,10 @@ impl ExprParser {
     }
 
     fn primary(&mut self) -> Result<Expr, Diagnostic> {
-        let token = self.peek().cloned().ok_or_else(|| {
-            Diagnostic::new(Kind::Parse, "expression expected", 0, 0)
-        })?;
+        let token = self
+            .peek()
+            .cloned()
+            .ok_or_else(|| Diagnostic::new(Kind::Parse, "expression expected", 0, 0))?;
         self.position += 1;
         Ok(match token {
             EToken::Str(text) => Expr::Lit(Value::Str(text)),
@@ -638,7 +672,12 @@ fn parse_until(
                         let mut split = rest.splitn(2, '=');
                         let name = split.next().unwrap_or("").trim();
                         let expression = split.next().ok_or_else(|| {
-                            Diagnostic::new(Kind::Parse, "set needs a value", token.line, token.column)
+                            Diagnostic::new(
+                                Kind::Parse,
+                                "set needs a value",
+                                token.line,
+                                token.column,
+                            )
                         })?;
                         if name.is_empty() {
                             return Err(Diagnostic::new(

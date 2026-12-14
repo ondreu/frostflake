@@ -19,6 +19,11 @@ pub fn slice1() -> Registry {
 }
 pub use value::Value;
 
-pub fn render(source: &str, vars: &Value, registry: &Registry, options: &Options<'_>) -> RenderResult {
+pub fn render(
+    source: &str,
+    vars: &Value,
+    registry: &Registry,
+    options: &Options<'_>,
+) -> RenderResult {
     eval::render(source, vars, registry, options)
 }

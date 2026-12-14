@@ -29,16 +29,19 @@ fn a_preset_object_renders_every_variable_byte_for_byte() {
     let kind = kind();
     let source = "---\ntype: Person\n---\n# {{title}} ({{type}})\n{{date}} {{year}}-{{month}}-{{day}} {{time}} {{datetime}}\n";
     let planned = plan_object(
-        ObjectTemplate { kind: &kind, source },
+        ObjectTemplate {
+            kind: &kind,
+            source,
+        },
         "Ada Lovelace",
         now(),
         &BTreeMap::new(),
     )
     .unwrap();
     assert!(
-        planned.source.contains(
-            "# Ada Lovelace (Person)\n2026-12-14 2026-12-14 09.05 2026-12-14T09:05"
-        ),
+        planned
+            .source
+            .contains("# Ada Lovelace (Person)\n2026-12-14 2026-12-14 09.05 2026-12-14T09:05"),
         "{}",
         planned.source
     );
@@ -52,17 +55,27 @@ fn a_conditional_section_renders_from_a_caller_value() {
     let mut caller = BTreeMap::new();
     caller.insert("affiliation".to_owned(), "Analytical Engines".to_owned());
     let planned = plan_object(
-        ObjectTemplate { kind: &kind, source },
+        ObjectTemplate {
+            kind: &kind,
+            source,
+        },
         "Ada Lovelace",
         now(),
         &caller,
     )
     .unwrap();
-    assert!(planned.source.contains("Works at Analytical Engines"), "{}", planned.source);
+    assert!(
+        planned.source.contains("Works at Analytical Engines"),
+        "{}",
+        planned.source
+    );
     let mut empty = BTreeMap::new();
     empty.insert("affiliation".to_owned(), String::new());
     let planned = plan_object(
-        ObjectTemplate { kind: &kind, source },
+        ObjectTemplate {
+            kind: &kind,
+            source,
+        },
         "Ada Lovelace",
         now(),
         &empty,
@@ -78,7 +91,10 @@ fn a_conditional_section_can_use_a_declared_preset() {
     let mut caller = BTreeMap::new();
     caller.insert("active".to_owned(), "true".to_owned());
     let planned = plan_object(
-        ObjectTemplate { kind: &kind, source },
+        ObjectTemplate {
+            kind: &kind,
+            source,
+        },
         "Ada",
         now(),
         &caller,
@@ -92,7 +108,10 @@ fn an_object_template_with_an_unknown_variable_is_refused() {
     let kind = kind();
     let source = "---\ntype: Person\n---\n# {{yaer}}\n";
     let error = plan_object(
-        ObjectTemplate { kind: &kind, source },
+        ObjectTemplate {
+            kind: &kind,
+            source,
+        },
         "Ada",
         now(),
         &BTreeMap::new(),

@@ -38,7 +38,12 @@ fn code(value: &serde_json::Value) -> String {
     value
         .as_str()
         .map(str::to_owned)
-        .or_else(|| value.get("code").and_then(serde_json::Value::as_str).map(str::to_owned))
+        .or_else(|| {
+            value
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
         .unwrap_or_default()
 }
 
@@ -56,7 +61,9 @@ fn conformance_registry() -> Registry {
         let text = input.text();
         let kept = text
             .chars()
-            .filter(|character| character.is_ascii_alphanumeric() || matches!(character, ' ' | '-' | '_'))
+            .filter(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, ' ' | '-' | '_')
+            })
             .take(245)
             .collect::<String>();
         Some(Value::Str(kept))
@@ -122,7 +129,9 @@ fn conformance_registry() -> Registry {
         Some(Value::Str(format!("{key}:{value}")))
     });
     registry.register("date", |input, args, warn| {
-        let format = args.first().map_or_else(|| "YYYY-MM-DD".to_owned(), Value::text);
+        let format = args
+            .first()
+            .map_or_else(|| "YYYY-MM-DD".to_owned(), Value::text);
         let date = input.text();
         let parts = date.split('-').collect::<Vec<_>>();
         if parts.len() != 3 {
@@ -133,14 +142,37 @@ fn conformance_registry() -> Registry {
         }
         let (year, month, day) = (parts[0], parts[1], parts[2]);
         let months = [
-            "", "January", "February", "March", "April", "May", "June",
-            "July", "August", "September", "October", "November", "December",
+            "",
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
         ];
         let month_index = month.parse::<usize>().unwrap_or(0);
         let day_number = day.parse::<u32>().unwrap_or(0);
         let tokens = [
-            ("MMMM", months.get(month_index).copied().unwrap_or("").to_owned()),
-            ("MMM", months.get(month_index).copied().unwrap_or("").get(..3).unwrap_or("").to_owned()),
+            (
+                "MMMM",
+                months.get(month_index).copied().unwrap_or("").to_owned(),
+            ),
+            (
+                "MMM",
+                months
+                    .get(month_index)
+                    .copied()
+                    .unwrap_or("")
+                    .get(..3)
+                    .unwrap_or("")
+                    .to_owned(),
+            ),
             ("YYYY", year.to_owned()),
             ("MM", month.to_owned()),
             ("DD", day.to_owned()),
@@ -208,7 +240,11 @@ fn yaml_block(value: &Value, indent: usize, _warnings: &mut Vec<Diagnostic>) -> 
         Value::Object(entries) => entries
             .iter()
             .map(|(key, value)| match value {
-                Value::Array(items) if items.iter().all(|item| !matches!(item, Value::Array(_) | Value::Object(_))) => {
+                Value::Array(items)
+                    if items
+                        .iter()
+                        .all(|item| !matches!(item, Value::Array(_) | Value::Object(_))) =>
+                {
                     format!(
                         "{padding}{key}:\n{}",
                         items
@@ -254,22 +290,39 @@ fn skip_reason(case: &Case) -> Option<String> {
             )
         })
     {
-        return Some(format!("logic tag {:?} is slice 2", tag.split_whitespace().next()));
+        return Some(format!(
+            "logic tag {:?} is slice 2",
+            tag.split_whitespace().next()
+        ));
     }
     let supported = [
-        "trim", "lower", "upper", "title", "capitalize", "camel", "pascal",
-        "kebab", "snake", "uncamel", "join", "replace", "safe_name", "yaml",
-        "yaml_property", "date", "indent", "wikilink", "first", "last", "length",
+        "trim",
+        "lower",
+        "upper",
+        "title",
+        "capitalize",
+        "camel",
+        "pascal",
+        "kebab",
+        "snake",
+        "uncamel",
+        "join",
+        "replace",
+        "safe_name",
+        "yaml",
+        "yaml_property",
+        "date",
+        "indent",
+        "wikilink",
+        "first",
+        "last",
+        "length",
     ];
-    for filter in template
-        .split('|')
-        .skip(1)
-        .filter_map(|part| {
-            part.trim_start()
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .next()
-        })
-    {
+    for filter in template.split('|').skip(1).filter_map(|part| {
+        part.trim_start()
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .next()
+    }) {
         if !supported.contains(&filter) {
             return Some(format!("filter {filter:?} is outside slice 1"));
         }
@@ -294,7 +347,12 @@ fn run_case(case: &Case) -> RenderResult {
         unknown: UnknownPolicy::Empty,
         ..Options::default()
     };
-    pkm_knap::render(&case.template, &case.variables, &conformance_registry(), &options)
+    pkm_knap::render(
+        &case.template,
+        &case.variables,
+        &conformance_registry(),
+        &options,
+    )
 }
 
 /// Slice-1 cases must keep passing; a regression is a test failure, not a skip.
@@ -365,7 +423,11 @@ fn portable_fixtures_pass_or_are_skipped_by_construct() {
             continue;
         }
         let result = run_case(case);
-        let actual_errors = result.errors.iter().map(|error| error.kind.code()).collect::<Vec<_>>();
+        let actual_errors = result
+            .errors
+            .iter()
+            .map(|error| error.kind.code())
+            .collect::<Vec<_>>();
         let actual_warnings = result
             .warnings
             .iter()
@@ -404,10 +466,17 @@ fn portable_fixtures_pass_or_are_skipped_by_construct() {
     for failure in &failures {
         println!("  FAIL {failure}");
     }
-    assert!(failures.is_empty(), "{} fixture cases regressed", failures.len());
+    assert!(
+        failures.is_empty(),
+        "{} fixture cases regressed",
+        failures.len()
+    );
     let missing = SLICE1
         .iter()
         .filter(|id| !passed.contains(**id))
         .collect::<Vec<_>>();
-    assert!(missing.is_empty(), "slice-1 cases did not pass: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "slice-1 cases did not pass: {missing:?}"
+    );
 }

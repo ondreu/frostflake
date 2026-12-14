@@ -128,7 +128,11 @@ impl Registry {
                 }
             };
             Some(Value::Str(
-                items.iter().map(Value::text).collect::<Vec<_>>().join(&separator),
+                items
+                    .iter()
+                    .map(Value::text)
+                    .collect::<Vec<_>>()
+                    .join(&separator),
             ))
         });
         registry.register("replace", |input, args, warn| {
@@ -193,7 +197,9 @@ fn split_camel(text: &str) -> Vec<String> {
         let current = chars[index];
         let next = chars.get(index + 1).copied();
         let boundary = (previous.is_lowercase() && current.is_uppercase())
-            || (current.is_uppercase() && next.is_some_and(char::is_lowercase) && previous.is_uppercase());
+            || (current.is_uppercase()
+                && next.is_some_and(char::is_lowercase)
+                && previous.is_uppercase());
         if boundary {
             parts.push(chars[start..index].iter().collect());
             start = index;
@@ -206,5 +212,6 @@ fn split_camel(text: &str) -> Vec<String> {
 }
 
 pub fn arg_text(args: &[Value], index: usize, default: &str) -> String {
-    args.get(index).map_or_else(|| default.to_owned(), Value::text)
+    args.get(index)
+        .map_or_else(|| default.to_owned(), Value::text)
 }

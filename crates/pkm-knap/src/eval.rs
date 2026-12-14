@@ -156,9 +156,10 @@ impl<'a> Engine<'a> {
                         .map(|(_, value)| value)
                         .unwrap_or(Value::Null),
                     (Value::Array(items), Value::Number(index)) => match index.parse::<f64>() {
-                        Ok(number) if number >= 0.0 => {
-                            items.into_iter().nth(number as usize).unwrap_or(Value::Null)
-                        }
+                        Ok(number) if number >= 0.0 => items
+                            .into_iter()
+                            .nth(number as usize)
+                            .unwrap_or(Value::Null),
                         _ => Value::Null,
                     },
                     _ => Value::Null,
@@ -183,19 +184,13 @@ impl<'a> Engine<'a> {
                     return Ok(value);
                 };
                 let mut warnings = Vec::new();
-                let output = filter(&value, &args, &mut warnings)
-                    .unwrap_or_else(|| {
-                        self.result.errors.push(
-                            Diagnostic::new(
-                                Kind::Filter,
-                                format!("filter {name} failed"),
-                                0,
-                                0,
-                            )
+                let output = filter(&value, &args, &mut warnings).unwrap_or_else(|| {
+                    self.result.errors.push(
+                        Diagnostic::new(Kind::Filter, format!("filter {name} failed"), 0, 0)
                             .with_filter(name.clone()),
-                        );
-                        value.clone()
-                    });
+                    );
+                    value.clone()
+                });
                 for warning in warnings {
                     self.result.push_warning(warning);
                 }
@@ -246,10 +241,7 @@ impl<'a> Engine<'a> {
                         self.push(raw);
                         continue;
                     }
-                    let date = self
-                        .vars
-                        .get("date")
-                        .map_or_else(String::new, Value::text);
+                    let date = self.vars.get("date").map_or_else(String::new, Value::text);
                     let value = match self.options.date_formatter {
                         Some(formatter) => match formatter(&date, format) {
                             Ok(value) => value,
@@ -273,7 +265,10 @@ impl<'a> Engine<'a> {
                             continue;
                         }
                     };
-                    let value = self.options.escape.map_or(value.clone(), |escape| escape(&value));
+                    let value = self
+                        .options
+                        .escape
+                        .map_or(value.clone(), |escape| escape(&value));
                     self.push(&value);
                 }
                 Node::Interpolate { expr, raw } => {
@@ -299,7 +294,10 @@ impl<'a> Engine<'a> {
                         }
                     };
                     let text = value.text();
-                    let text = self.options.escape.map_or(text.clone(), |escape| escape(&text));
+                    let text = self
+                        .options
+                        .escape
+                        .map_or(text.clone(), |escape| escape(&text));
                     self.push(&text);
                 }
                 Node::Set { name, expr } => match self.evaluate(expr) {
@@ -374,12 +372,10 @@ fn equal(left: &Value, right: &Value) -> bool {
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Str(a), Value::Str(b)) => a == b,
         (Value::Null, Value::Null) => true,
-        (Value::Number(a), Value::Str(b)) | (Value::Str(b), Value::Number(a)) => {
-            b.parse::<f64>().is_ok_and(|number| number == a.parse::<f64>().unwrap_or(f64::NAN))
-        }
-        (Value::Bool(a), Value::Str(b)) | (Value::Str(b), Value::Bool(a)) => {
-            b == &a.to_string()
-        }
+        (Value::Number(a), Value::Str(b)) | (Value::Str(b), Value::Number(a)) => b
+            .parse::<f64>()
+            .is_ok_and(|number| number == a.parse::<f64>().unwrap_or(f64::NAN)),
+        (Value::Bool(a), Value::Str(b)) | (Value::Str(b), Value::Bool(a)) => b == &a.to_string(),
         _ => left == right,
     }
 }
@@ -402,11 +398,7 @@ pub fn render(
         ));
         return result;
     }
-    let tokens = match crate::parse::tokenize(
-        source,
-        options.legacy_note,
-        options.keep_unclosed,
-    ) {
+    let tokens = match crate::parse::tokenize(source, options.legacy_note, options.keep_unclosed) {
         Ok(tokens) => tokens,
         Err(error) => {
             let mut result = RenderResult::default();
