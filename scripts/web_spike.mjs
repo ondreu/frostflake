@@ -2809,6 +2809,8 @@ async function noteActions(kind, url) {
     const linker = "Links/Linker.md";
     await putExternal(page, target, encode("# Target note\n"));
     await putExternal(page, linker, encode("See [[Target note]].\n"));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
     await openNote(page, target, "preview");
     await page.getByLabel("View options", { exact: true }).click();
     await page.getByRole("button", { name: "Rename or move…" }).click();

@@ -173,13 +173,25 @@ async function replace(window, text, replacement) {
   await window.type(await window.css(".replacement textarea"), replacement);
   await window.until("return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Save change' && !b.disabled)");
   await window.run("document.querySelector('p.status').textContent = ''");
-  await window.click(await window.button("Save change"));
-  try {
-    await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
-  } catch (error) {
-    const status = await window.run("return document.querySelector('p.status')?.textContent ?? '(no status)'").catch(() => "(status unreadable)");
-    const replacement = await window.run("return document.querySelector('[data-markdown-replacement]')?.value ?? ''").catch(() => "");
-    throw new Error(`Save change did not land for ${JSON.stringify(text)}: status=${JSON.stringify(status)} replacement=${JSON.stringify(replacement)} (${error.message})`);
+  // The click can land while a sync banner covers the button or the
+  // selection state is mid-update; the save handler then returns without a
+  // status. Click again while the button stays enabled and wired.
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await window.click(await window.button("Save change"));
+    try {
+      await window.untilWithin(10_000, "return document.querySelector('p.status').textContent === 'Change saved.'");
+      return;
+    } catch {
+      const status = await window.run("return document.querySelector('p.status')?.textContent ?? ''").catch(() => "");
+      if (status && status !== "Opening note…") {
+        const replacement = await window.run("return document.querySelector('[data-markdown-replacement]')?.value ?? ''").catch(() => "");
+        throw new Error(`Save change did not land for ${JSON.stringify(text)}: status=${JSON.stringify(status)} replacement=${JSON.stringify(replacement)}`);
+      }
+      if (attempt === 3) {
+        const replacement = await window.run("return document.querySelector('[data-markdown-replacement]')?.value ?? ''").catch(() => "");
+        throw new Error(`Save change did not land for ${JSON.stringify(text)}: status=${JSON.stringify(status)} replacement=${JSON.stringify(replacement)} after 3 clicks`);
+      }
+    }
   }
 }
 
