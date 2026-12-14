@@ -16,7 +16,7 @@ const BODY = "---\ntitle: Keep\n---\n\nBody bytes.\n";
 const EDITED = "---\ntitle: Keep\nrun:read: true\n---\n\nBody bytes.\n";
 const patch: Patch = { startByte: Buffer.byteLength("---\ntitle: Keep\n"), endByte: Buffer.byteLength("---\ntitle: Keep\n"), replacement: "run:read: true\n" };
 
-type HostState = { reads: string[]; edits: unknown[]; creates: string[]; stale?: boolean };
+type HostState = { reads: string[]; edits: unknown[]; creates: string[]; blockEdits: unknown[]; stale?: boolean };
 function fakeHost(state: HostState, sources: Record<string, string> = {}): NoteHost {
   const readNote = async (path: string): Promise<Snapshot> => {
     state.reads.push(path);
@@ -60,7 +60,7 @@ function fakeHost(state: HostState, sources: Record<string, string> = {}): NoteH
     capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
   } as unknown as NoteHost;
 }
-const fresh = () => ({ reads: [], edits: [], creates: [] } as HostState);
+const fresh = () => ({ reads: [], edits: [], creates: [], blockEdits: [] } as HostState);
 
 test("manifest declares only bounded vault capabilities", () => {
   const parsed = parseVaultManifest(manifestSource);
@@ -186,6 +186,16 @@ function csvHost(state: HostState, sources: Record<string, string> = {}): NoteHo
       });
       return { delimiter: ",", rows };
     },
+    planCsvBlockEdit: async (source: string, _index: number, edit: { op: string; row: number; values?: string[] }) => {
+      state.blockEdits.push(edit);
+      if (edit.op !== "insert_row") throw new Error("Only insert_row is expected here.");
+      const prefix = "```csv\n".length;
+      const close = source.lastIndexOf("```\n");
+      const body = source.slice(prefix, close);
+      const start = prefix + Buffer.byteLength(body);
+      const values = (edit.values ?? []).map((value) => /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
+      return { startByte: start, endByte: start, replacement: values.join(",") + "\n" };
+    },
     planCellEdit: async (source: string, row: number, column: number, value: string) => {
       const lines = source.split("\n");
       const fields = lines[row].split(",");
@@ -274,4 +284,15 @@ test("CSV upsert of several cells patches in header order and keeps exact bytes"
     key: "2026-12-14", cells: { note: "later text", "run:read": "true" },
   });
   assert.equal(sources["Attachments/habits.csv"], "date,run:read,note\n2026-12-14,true,later text\n");
+});
+
+test("new CSV rows are written by the core CSV planner, not a second writer", async () => {
+  const state = fresh();
+  const sources = { "Attachments/habits.csv": CSV };
+  await upsertCsvRow(csvHost(state, sources), csvManifest(), {
+    key: "2026-12-15", cells: { "run:read": "true", note: 'read, "today"' },
+  });
+  assert.equal(state.blockEdits.length, 1);
+  assert.equal((state.blockEdits[0] as { op: string }).op, "insert_row");
+  assert.equal(sources["Attachments/habits.csv"], CSV + '2026-12-15,true,"read, ""today"""\n');
 });
