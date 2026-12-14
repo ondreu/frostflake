@@ -299,7 +299,8 @@ impl Vault {
             return Ok(receipt);
         }
         for (key, word) in &updates {
-            if let Err(error) = self.set_property_type(key, Some(word), None) {
+            let revision = self.property_types_revision()?;
+            if let Err(error) = self.set_property_type(key, Some(word), revision.as_deref()) {
                 receipt
                     .warnings
                     .push(format!("{key}: its type could not be recorded ({error})"));
@@ -930,7 +931,8 @@ impl Vault {
         let Some(kind) = self.infer_property_type(property) else {
             return Ok(None);
         };
-        self.set_property_type(property, Some(kind), None).map(Some)
+        let revision = self.property_types_revision()?;
+        self.set_property_type(property, Some(kind), revision.as_deref()).map(Some)
     }
 
     /// The registry entries a new type would add, read-only. Inference uses

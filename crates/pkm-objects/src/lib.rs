@@ -1737,10 +1737,9 @@ pub fn definitions_from_templates(templates: &[(String, String)]) -> Vec<ObjectT
 /// the text `before` generates — removes lines of deleted properties.
 /// Every other byte of a hand-edited template is preserved.
 pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> String {
-    let generated = generated_template(before);
-    if current == generated {
-        return generated_template(next);
-    }
+    // Always take the line-preserving path. With plain frontmatter as the
+    // definition, a hand-filled value is indistinguishable from a preset by
+    // reading alone, so a whole-file regeneration would silently erase it.
     let Some((head, body, inner)) = split_frontmatter(current) else {
         return current.to_owned();
     };
