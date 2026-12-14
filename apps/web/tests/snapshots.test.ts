@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { NoteStore } from "../src/storage.ts";
 import {
   DEFAULT_RETENTION,
   MemoryBackend,
@@ -99,6 +100,7 @@ class ClassStore {
   }
   readBytes(path: string) { return this.inner.readBytes(path); }
   put(path: string, bytes: Uint8Array) { return this.inner.put(path, bytes); }
+  edit(request: Parameters<NoteStore["edit"]>[0]) { return this.inner.edit(request); }
 }
 
 test("the write hook keeps a class store's prototype methods bound", async () => {
@@ -109,4 +111,32 @@ test("the write hook keeps a class store's prototype methods bound", async () =>
   assert.deepEqual(await hooked.readBytes("Plan.md"), v2);
   const rows = await snapshots.list("Plan.md");
   assert.deepEqual(await snapshots.bytes(rows[0]), v1);
+});
+
+
+test("the write hook honours a monkey-patched store method", async () => {
+  const snapshots = new WebSnapshotStore(new MemoryBackend());
+  const hooked = withSnapshots(new ClassStore() as never, snapshots) as unknown as ClassStore & {
+    put: (path: string, bytes: Uint8Array) => Promise<void>;
+  };
+  let calls = 0;
+  hooked.put = async () => { calls += 1; };
+  await hooked.put("Plan.md", v2);
+  assert.equal(calls, 1, "an override installed on the wrapper must be used");
+});
+
+test("a patched edit runs once and can delegate to the original", async () => {
+  const snapshots = new WebSnapshotStore(new MemoryBackend());
+  const hooked = withSnapshots(new ClassStore() as never, snapshots) as unknown as ClassStore & {
+    edit: NoteStore["edit"];
+  };
+  const original = hooked.edit.bind(hooked);
+  let calls = 0;
+  hooked.edit = async (request) => {
+    calls += 1;
+    if (calls > 2) throw new Error("the hook recursed through the patched edit");
+    return original(request);
+  };
+  await hooked.edit({ path: "Plan.md", revision: "r0", patches: [] });
+  assert.equal(calls, 1, "the patched edit must not recurse through the hook");
 });
