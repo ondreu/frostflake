@@ -2571,7 +2571,13 @@ Run 49436195960: all six jobs green after one web rerun (first attempt: `web_dra
   the following commit.
 - web journey: `scripts/web_conflict_resolver.mjs` runs two devices against a
   real sync server, checks the rendered banner, types in the banner state and
-  applies every applicable exit (including Later then Adopt).
+  applies every applicable exit (including Later then Adopt). CI runs it on
+  OPFS; `--store indexeddb` is supported. IndexedDB sync is covered in the same
+  gate by `scripts/web_sync.mjs --store indexeddb` and
+  `scripts/web_drafts.mjs --store indexeddb`; a second standalone resolver
+  process repeatedly stalled before its sync server reported a port, so it was
+  not left in the gate. The merged exit is asserted disabled for a same-word
+  conflict rather than applied: the shared merge correctly refuses it.
 - desktop: `scripts/desktop_window.mjs` asserts the shared compare-view styles
   are present in the running desktop window.
 - MCP: `propose_conflict_exit` is read-only; applying an exit needs `--allow-write`
