@@ -79,6 +79,9 @@ cleanup() {
     kill "$EMU_PID" >/dev/null 2>&1 || true
     wait "$EMU_PID" 2>/dev/null || true
   fi
+  # The adb server started by this job inherits both heavy-job flock slots;
+  # leaving it alive blocks the next exclusive run. Stop it with a bound.
+  timeout 20 "$ADB" kill-server >/dev/null 2>&1 || true
   rm -rf "$WORK"
   exit "$code"
 }
