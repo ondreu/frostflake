@@ -24,6 +24,21 @@ const server = createServer(async (request, response) => {
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const url = `http://localhost:${server.address().port}/`;
 
+async function waitForOfflineReady(page) {
+  const end = Date.now() + 20000;
+  for (;;) {
+    const ready = await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.getRegistration();
+      if (!registration?.active || registration.active.state !== "activated") return false;
+      const keys = await caches.keys();
+      return keys.some((key) => key.startsWith("frostflake-app-") && key !== "frostflake-app-active");
+    });
+    if (ready) return;
+    if (Date.now() > end) throw new Error("the offline shell did not finish installing in time");
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 async function openNote(page, path) {
   const files = page.locator('nav[aria-label="Files"]');
   const parts = path.split("/");
@@ -82,6 +97,7 @@ try {
       });
       assert.ok(scope && scope.startsWith(url), `offline service worker not registered (scope=${scope})`);
       assert.ok(originalManifest !== null, "sw-manifest.json missing from the build");
+      await waitForOfflineReady(page);
 
       const path = "Offline note.md";
       await page.evaluate(async ([p, bytes]) => {
