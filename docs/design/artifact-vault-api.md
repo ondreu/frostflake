@@ -156,11 +156,12 @@ A second manifest variant declares the CSV target instead of daily notes:
   delete, no whole-file replace, no arbitrary row index from the guest.
 - CSV text is RFC 4180: commas, quotes and newlines inside a cell are quoted by
   doubling quotes; the header is kept; only the byte range of the edited row
-  (or the new appended row) changes. The existing shared core CSV parser and
-  `planCellEdit` provide the parse and quoting semantics; a minimal row-upsert
-  planner lives in the **lazy shared capability module** so `pkm_web` does not
-  grow. The `iris/csv-tables` row/upsert work is an overlap to reuse later —
-  this slice does not wait for it and records that overlap here.
+  (or the new appended row) changes. Parsing uses the core `sheet` reader;
+  cell edits use core `planCellEdit`; a new keyed row uses the core CSV block
+  planner's `insert_row` operation (landed with `iris/csv-tables`, merge
+  `2e530af0`) through a temporary in-memory fence, with its byte offsets
+  shifted back into attachment coordinates. The lazy capability module only
+  enforces scopes and maps offsets; it owns no second CSV writer.
 - Writes are revision-checked through `readNote` + `editNote` like every other
   vault write, audited by the host, synced with the file, and undoable via the
   inverse patch. A note changed since the read is refused with zero writes.

@@ -1868,6 +1868,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   })).sessionId;
   habits = new Window(session);
   await habits.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
+  // Belt and braces: even if a grant were stale, a non-blocking in-page
+  // confirm cannot stall the card watchdog. The prompt text is still recorded.
+  await habits.run(`window.__vaultPrompts = [];
+    window.confirm = (message) => { window.__vaultPrompts.push(message); return true; };`);
   await habits.click(await habits.button("Hearth"));
   async function inHabitFrame(title, action) {
     await habits.run(`document.querySelector("article.hearth-card[aria-label='${title}']")
@@ -1896,6 +1900,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     `---\n"run:read": true\n---\nHabit day ${days.yesterday}\n`);
   assert.equal(await readFile(join(habitVault, "Attachments/habits.csv"), "utf8"),
     `date,run:read\n${days.today},true\n${days.yesterday},true\n`);
+  const desktopPrompts = await habits.run("return window.__vaultPrompts || []");
+  for (const text of desktopPrompts) assert.match(String(text), /run:read/);
   console.log("vault API habits: daily notes and CSV grants, bytes and streaks verified");
 
   console.log(JSON.stringify({

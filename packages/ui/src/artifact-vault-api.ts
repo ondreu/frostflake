@@ -172,9 +172,6 @@ function concatBytes(...parts: Uint8Array[]): Uint8Array {
   for (const part of parts) { out.set(part, offset); offset += part.length; }
   return out;
 }
-function csvField(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
-}
 async function declaredKind(host: NoteHost, key: string): Promise<string | undefined> {
   const types = await host.objectTypes?.();
   return types?.types.flatMap((type) => type.properties).find((property) => property.key === key)?.kind;
@@ -373,12 +370,20 @@ export async function upsertCsvRow(
       source = applyPatch(source, computed);
     }
   } else {
+    if (!host.planCsvBlockEdit) throw new Error("CSV row writes are unavailable.");
+    // The core CSV writer already quotes RFC 4180 values and plans the row
+    // insert. Wrap the attachment in a temporary csv fence so that planner
+    // is used unchanged; shift its byte offsets back into file coordinates.
+    const prefix = "```csv\n";
+    const addedNewline = original && !original.endsWith("\n") ? 1 : 0;
+    const wrapped = `${prefix}${original}${addedNewline ? "\n" : ""}` + "```\n";
     const fields = header.map(() => "");
     fields[keyIndex] = key;
     for (const [column, value] of Object.entries(cells)) fields[header.indexOf(column)] = value;
-    const line = fields.map(csvField).join(",") + "\n";
-    const leading = original && !original.endsWith("\n") ? "\n" : "";
-    patches.push({ startByte: bytes(original), endByte: bytes(original), replacement: leading + line });
+    const computed = await host.planCsvBlockEdit(wrapped, 0, { op: "insert_row", row: grid.rows.length, values: fields });
+    if (!computed) throw new Error("The CSV row could not be planned.");
+    const map = (offset: number) => Math.max(0, offset - bytes(prefix) - (offset >= bytes(prefix) + bytes(original) ? addedNewline : 0));
+    patches.push({ startByte: map(computed.startByte), endByte: map(computed.endByte), replacement: computed.replacement });
   }
   if (!patches.length) return { key, created: false, changed: false, undoAvailable: false };
   const saved = await host.editNote({ path: scope.path, revision: snapshot.revision,
