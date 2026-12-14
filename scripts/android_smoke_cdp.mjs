@@ -171,13 +171,13 @@ async function openSource(marker) {
       throw new Error("the phone search field could not be filled");
     }
     await waitFor(
-      `[...document.querySelectorAll(".mobile-search-hit, .mobile-search-fallback button")].some((button) => button.textContent.includes("Smoke note"))`,
+      `[...document.querySelectorAll(".mobile-search-hit, .mobile-search-fallback button")].some((button) => button.textContent.includes("Smoke-note"))`,
       "the seeded note in phone search results",
       60000
     );
     await evaluate(`(() => {
       const button = [...document.querySelectorAll(".mobile-search-hit, .mobile-search-fallback button")].find(
-        (candidate) => candidate.textContent.includes("Smoke note")
+        (candidate) => candidate.textContent.includes("Smoke-note")
       );
       button.click();
       return true;
@@ -199,13 +199,13 @@ async function openSource(marker) {
     );
     if (!(await evaluate(clickByText("Search")))) throw new Error("the search panel has no Search button");
     await waitFor(
-      `[...document.querySelectorAll(".search-results button")].some((button) => button.textContent.includes("Smoke note.md"))`,
+      `[...document.querySelectorAll(".search-results button")].some((button) => button.textContent.includes("Smoke-note.md"))`,
       "the seeded note in search results",
       60000
     );
     await evaluate(`(() => {
       const button = [...document.querySelectorAll(".search-results button")].find(
-        (candidate) => candidate.textContent.includes("Smoke note.md")
+        (candidate) => candidate.textContent.includes("Smoke-note.md")
       );
       button.click();
       return true;
