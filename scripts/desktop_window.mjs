@@ -1025,8 +1025,13 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await emptyWindow.until("return document.querySelector('button.quick-open') !== null");
   // After a reload the keyboard shortcut can land before the app's listener
   // is mounted; use the visible quick-open control for this restart step.
-  await emptyWindow.click(await emptyWindow.css("button.quick-open"));
-  await emptyWindow.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
+  let switcherOpen = false;
+  for (let attempt = 0; attempt < 5 && !switcherOpen; attempt++) {
+    await emptyWindow.run("document.querySelector('button.quick-open')?.click()");
+    await new Promise((done) => setTimeout(done, 200));
+    switcherOpen = await emptyWindow.run("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
+  }
+  assert.ok(switcherOpen, `quick switcher did not open after reload: ${await emptyWindow.run("return document.body.innerText.slice(0, 300)")}`);
   await emptyWindow.type(await emptyWindow.css("dialog.switcher input[aria-label='File name']"), `${BURST_DESKTOP}\uE007`);
   await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
   const restarted = await assertAllLines("after restart");
