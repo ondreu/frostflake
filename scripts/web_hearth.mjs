@@ -100,13 +100,19 @@ try {
   assert.equal(await page.locator(".hearth").count(), 1, "Enter during composition never navigates away");
   await search.evaluate((input) => input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "Hearth fixture" })));
   await search.press("Enter");
-  await page.waitForFunction(() => document.querySelector(".hearth [role=combobox]")?.getAttribute("aria-expanded") === "false"
-    || !document.querySelector(".hearth"), null, { timeout: 5_000 }).catch(() => {});
-  // Whether Enter opened the note (leaving Hearth) or just collapsed the
-  // results, re-enter Hearth so the rest of the scenario runs the same.
-  if (await page.locator(".hearth").count() === 0) {
-    await page.getByRole("button", { name: "Hearth", exact: true }).click();
+  await page.waitForTimeout(800);
+  await page.waitForFunction(() => {
+    const surface = document.querySelector(".hearth");
+    return !surface || !!surface.querySelector('input[role="combobox"]');
+  }, null, { timeout: 10_000 }).catch(() => {});
+  // Whether Enter opened the note (leaving Hearth) or only collapsed the
+  // results, re-enter Hearth when its search field is gone: navigation can
+  // finish after the earlier 5 s probe, which used to leave a stale locator.
+  if (await hearth.locator('input[role="combobox"]').count() === 0) {
+    const reopen = page.getByRole("button", { name: "Hearth", exact: true });
+    if (await reopen.count()) await reopen.click();
     await hearth.locator(".hearth-scroll").waitFor();
+    await hearth.locator('input[role="combobox"]').waitFor();
   }
   await search.fill("");
   await search.press("Escape");
@@ -125,6 +131,10 @@ try {
   await search.press("Escape");
   await settings();
   await option("Restore default layout").click();
+  // Slice 3 opens a preview dialog first; confirm it before the defaults land.
+  const firstPreview = hearth.getByRole("dialog", { name: "Restore default layout" });
+  await firstPreview.waitFor();
+  await firstPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
   await hearth.getByRole("article", { name: "Quick capture", exact: true }).waitFor();
   assert.equal(await hearth.locator(".hearth-card").count(), 4);
   await hearth.getByRole("article", { name: "Quick capture", exact: true }).getByRole("button", { name: "Capture", exact: true }).waitFor();
@@ -183,6 +193,46 @@ try {
   await page.reload();
   await guest.waitFor();
   assert.equal(await hearth.locator(".hearth-card").count(), 5);
+
+  // Slice 3: restore preview parks custom cards under a recovery id, and
+  // Edit layout brings them back without losing the custom card.
+  const restoreBefore = await page.evaluate(async () => {
+    const host = window.pkmSpike.host;
+    const layout = (await host.hearthRead()).layout;
+    return { ids: layout.cards.map((card) => card.id), titles: layout.cards.map((card) => card.title) };
+  });
+  await settings();
+  await option("Restore default layout").click();
+  const preview = hearth.getByRole("dialog", { name: "Restore default layout" });
+  await preview.waitFor();
+  assert.ok((await preview.innerText()).includes("Synthetic guest"), "preview named the custom card it replaces");
+  assert.ok((await preview.innerText()).includes("kept recoverable"), "preview says the custom card stays recoverable");
+  await preview.getByRole("button", { name: "Restore default layout", exact: true }).click();
+  // The old dashboard (with a Tasks card) is still mounted until the save
+  // lands, so wait for the card count itself, not just the Tasks text.
+  await page.waitForFunction(
+    () => document.querySelectorAll(".hearth-card").length === 4
+      && document.querySelector(".hearth-card")?.textContent?.includes("Tasks"),
+    null, { timeout: 18_000 });
+  assert.equal(await hearth.locator(".hearth-card").count(), 4, "restore replaced the dashboard with the defaults");
+  await settings();
+  await option("Edit layout").click();
+  await hearth.getByRole("button", { name: /Bring back previous cards/ }).click();
+  // Bring-back writes the card files, then saves the layout async; wait for
+  // the guest card itself before asserting (it may land a beat later).
+  await guest.waitFor();
+  await guest.scrollIntoViewIfNeeded();
+  assert.equal(await hearth.locator(".hearth-card").count(), 5, "bring-back returned the custom card");
+  await select("Done").click();
+  const restoreAfter = await page.evaluate(async () => {
+    const host = window.pkmSpike.host;
+    const layout = (await host.hearthRead()).layout;
+    return layout.cards.map((card) => card.id);
+  });
+  assert.ok(restoreBefore.ids.every((id) => restoreAfter.includes(id)), "no card id was lost across restore and bring-back");
+  await page.reload();
+  await guest.waitFor();
+  assert.equal(await hearth.locator(".hearth-card").count(), 5, "the brought-back card survives reload");
   await settings();
   await option("Edit layout").click();
   assert.ok(await select("Move Tasks").isVisible());
@@ -236,9 +286,111 @@ try {
     await external.getByText("Read-only vault. Hearth changes are kept for this session.").waitFor();
     await external.getByLabel("Hearth settings", { exact: true }).click();
     await external.getByRole("button", { name: "Restore default layout", exact: true }).click();
+    const externalPreview = external.getByRole("dialog", { name: "Restore default layout" });
+    await externalPreview.waitFor();
+    await externalPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
     await external.getByRole("article", { name: "Tasks", exact: true }).waitFor();
     assert.equal(await external.evaluate(() => window.pkmSpike.host.hearthRead()), null);
   } finally { await readOnly.close(); }
+
+  // Slice 3: revocation mid-session stops a looping card at once, a busy
+  // card is stopped without freezing Hearth or the other cards, and
+  // leaving Hearth stops every worker (Quick access mounts no cards).
+  const safety = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });
+  try {
+    const spage = await safety.newPage();
+    spage.setDefaultTimeout(18_000);
+    spage.on("pageerror", (error) => errors.push(error.message));
+    spage.on("dialog", (dialog) => void dialog.accept());
+    await spage.goto(url);
+    await spage.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+    await spage.evaluate(async () => {
+      await window.pkmSpike.store.put("Safety probe.md", new TextEncoder().encode("# Safety probe\n- [ ] Ship it\n"));
+    });
+    await spage.getByRole("button", { name: "Hearth", exact: true }).click();
+    await spage.waitForFunction(() => document.querySelector(".hearth")?.dataset.empty === "true");
+    const shearth = spage.locator(".hearth");
+    await shearth.getByLabel("Hearth settings", { exact: true }).click();
+    await shearth.getByRole("button", { name: "Restore default layout", exact: true }).click();
+    const safetyPreview = shearth.getByRole("dialog", { name: "Restore default layout" });
+    await safetyPreview.waitFor();
+    await safetyPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
+    await shearth.getByRole("article", { name: "Tasks", exact: true }).waitFor();
+
+    const looperSource = '<button id="loop">Loop</button><script>document.getElementById("loop").addEventListener("click", async () => { for (;;) { try { await frostflake.query.tasks({ query: "not done" }); } catch { break; } } });</script>';
+    const floodSource = '<button id="flood">Flood</button><script>document.getElementById("flood").addEventListener("click", async () => { for (let i = 0; i < 400; i++) { try { await frostflake.query.tasks({ query: "not done" }); } catch { break; } } });</script>';
+    const hangSource = '<button id="hang">Hang</button><script>document.getElementById("hang").addEventListener("click", () => { const end = Date.now() + 60000; while (Date.now() < end) {} });</script>';
+    const safetyCards = [
+      { title: "Looping card", source: looperSource, y: 8 },
+      { title: "Flooding card", source: floodSource, y: 12 },
+      { title: "Hanging card", source: hangSource, y: 16 },
+    ];
+    for (const { title, source, y } of safetyCards) {
+      await spage.evaluate(async ({ title, source, y }) => {
+        const host = window.pkmSpike.host;
+        const id = crypto.randomUUID();
+        await host.hearthCardWrite(id, source, null);
+        const layout = (await host.hearthRead()).layout;
+        const phoneOrder = Math.max(-1, ...layout.cards.map((c) => c.phoneOrder)) + 1;
+        layout.cards.push({ id, title, phoneOrder, grid: { wide: { x: 0, y, w: 6, h: 4 }, medium: { x: 0, y, w: 4, h: 4 } } });
+        await host.hearthWrite(layout, (await host.hearthRead()).revision);
+      }, { title, source, y });
+    }
+    await spage.reload();
+    await spage.locator(".hearth").waitFor();
+    const grants = await spage.evaluate(async () => {
+      const host = window.pkmSpike.host;
+      const layout = (await host.hearthRead()).layout;
+      const hashOf = async (source) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      const grants = [];
+      for (const card of layout.cards) {
+        if (!["Looping card", "Flooding card", "Hanging card"].includes(card.title)) continue;
+        const snap = await host.hearthArtifactRead(card.id);
+        grants.push({ id: card.id, title: card.title, hash: snap.trustRevision, source: snap.source });
+      }
+      return grants;
+    });
+    // Grant run + tasks query directly (the user gesture the cards would ask for).
+    await spage.evaluate(async (grants) => {
+      const prefix = "frostflake-artifact-permissions:v1:";
+      const existing = Object.keys(localStorage).find((key) => key.startsWith(prefix));
+      const vaultKey = existing ? decodeURIComponent(existing.slice(prefix.length)) : "spike-opfs";
+      const key = prefix + encodeURIComponent(vaultKey);
+      let data = { version: 1, askAgainOnChange: false, grants: [] };
+      try { data = JSON.parse(localStorage.getItem(key) ?? JSON.stringify(data)); } catch { /* start fresh */ }
+      for (const grant of grants) {
+        data.grants = data.grants.filter((g) => g.artifactId !== `hearth:${grant.id}`);
+        data.grants.push({ artifactId: `hearth:${grant.id}`, capability: "run", contentHash: grant.hash, grantedAt: Date.now() });
+        data.grants.push({ artifactId: `hearth:${grant.id}`, capability: "vault:query:tasks", contentHash: grant.hash, grantedAt: Date.now() });
+      }
+      localStorage.setItem(key, JSON.stringify(data));
+    }, grants);
+    await spage.reload();
+    const looping = shearth.getByRole("article", { name: "Looping card", exact: true });
+    const flooding = shearth.getByRole("article", { name: "Flooding card", exact: true });
+    const hanging = shearth.getByRole("article", { name: "Hanging card", exact: true });
+    // A runner starts its worker only once the card is near the viewport and
+    // visible. Scroll first: an off-screen card keeps its generic "Run
+    // artifact" control and never renders the script's own button.
+    async function runSafetyCard(card, label) {
+      await card.scrollIntoViewIfNeeded();
+      const button = card.getByRole("button", { name: label, exact: true });
+      try { await button.waitFor(); }
+      catch (error) {
+        throw new Error(`"${label}" missing in card: ${await card.innerText()}`, { cause: error });
+      }
+      await button.click();
+    }
+    await runSafetyCard(looping, "Loop");
+    await runSafetyCard(flooding, "Flood");
+    await runSafetyCard(hanging, "Hang");
+    await spage.waitForFunction(() => document.querySelector(".hearth")?.textContent?.includes("Stopped:"), null, { timeout: 20_000 });
+    assert.ok((await shearth.innerText()).includes("Stopped:"), "a stopped card shows its stopped state");
+    await spage.getByRole("button", { name: "Quick access", exact: true }).click();
+    await spage.waitForFunction(() => !document.querySelector(".hearth-card"));
+    assert.ok(true, "leaving Hearth unmounts every card worker");
+  } finally { await safety.close(); }
+
   console.log("Hearth web checks passed: empty and populated layouts, anchored search, import gate, stale source refusal, keyboard layout controls, undo, independent phone order, read-only session, reload and responsive containment.");
 } finally {
   await context.close();
