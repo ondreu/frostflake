@@ -1878,24 +1878,25 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
         } else {
-            // First record for this file: its pending head must be the
-            // file's current head, so a stale record cannot be planted.
-            let head: Option<String> = transaction.query_row(
-                "SELECT version_id FROM heads WHERE vault_id = ?1 AND file_id = ?2",
-                params![vault.to_string(), record.file.to_string()],
+            // First record for this file: it must name a version the
+            // server holds (the shown head, normally), so a record cannot
+            // be planted before either side exists.
+            let known: Option<i64> = transaction.query_row(
+                "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
+                params![vault.to_string(), record.pending_revision.to_string()],
                 |row| row.get(0),
             ).optional()?;
-            if let Some(head) = head {
-                if head != record.pending_revision.to_string() {
-                    // The shown side may already have been superseded by a
-                    // resolution push; only accept when pending names head.
+            if known.is_none() {
+                let known_other: Option<i64> = transaction.query_row(
+                    "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
+                    params![vault.to_string(), record.other_revision.to_string()],
+                    |row| row.get(0),
+                ).optional()?;
+                if known_other.is_none() {
                     transaction.commit()?;
                     return Err(StoreError::Conflict);
                 }
             }
-            // No head yet (new file not pushed): accept, the engine
-            // publishes only after the shown version is the head, so this
-            // path is for direct store tests.
         }
         let body = serde_json::to_string(publish).map_err(|e| StoreError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
         transaction.execute(
