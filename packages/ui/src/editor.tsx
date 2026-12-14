@@ -532,34 +532,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   const [trashUndo, setTrashUndo] = useState<{ trashPath: string; path: string } | null>(null);
 
-  /** Moves the open note to the trash and offers Undo (the trash entry
-   * is the restore path on every host). Closes the note's tab. */
-  async function deleteOpenNote() {
-    if (!note || !host.deleteNote || busy) return;
-    const closing = note.path;
-    const revision = note.revision;
-    setBusy(true);
-    try {
-      const result = await host.deleteNote({ path: closing, expectedRevision: revision });
-      const trashPath = result.trashPath;
-      setTrashUndo(trashPath ? { trashPath, path: closing } : null);
-      setStatus(trashPath
-        ? t("trash.moved", "Moved to trash.")
-        : t("trash.deleted", "Deleted."));
-      if (result.brokenLinks.length > 0) {
-        setStatus(t("trash.movedBroken", "Moved to trash. {count} link(s) broke.", { count: result.brokenLinks.length }));
-      }
-      setFilesVersion((version) => version + 1);
-      setNote(undefined);
-      setAttachment(null);
-      setBusy(false);
-      void removeTab(`file:${closing}`);
-    } catch (error) {
-      setStatus(errorMessage(error));
-      setBusy(false);
-    }
-  }
-
   async function undoTrashDelete() {
     if (!trashUndo || !host.restoreFromTrash || busy) return;
     setBusy(true);
@@ -1004,12 +976,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                     }}>{t("editor.source", "Source")}</button>
                   </div>
                   <LineWidthControl />
-                  {canWrite && host.deleteNote && <button type="button" className="secondary editor-delete"
-                    onClick={(event) => {
-                      const options = event.currentTarget.closest("details");
-                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
-                      void deleteOpenNote();
-                    }}><Icon name="trash" />{t("trash.delete", "Delete note")}</button>}
                   {host.listNoteVersions && host.readNoteVersion && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
@@ -1149,6 +1115,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <DeleteNoteDialog host={host} note={note} onClose={() => setOrganising(null)}
               onDeleted={(path, broken, trashPath) => {
                 setOrganising(null);
+                setTrashUndo(trashPath ? { trashPath, path } : null);
                 const next = closeTab(workspace, `file:${path}`);
                 setWorkspace(next);
                 setNote(undefined);
