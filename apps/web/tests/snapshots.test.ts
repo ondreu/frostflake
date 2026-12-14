@@ -86,3 +86,27 @@ test("the note-store hook snapshots the old bytes before each write", async () =
   assert.deepEqual(await snapshots.bytes(rows[0]), v2);
   assert.equal((await snapshots.recentlyDeleted()).length, 1);
 });
+
+
+// A browser note store is a class. Spreading one loses its prototype
+// methods, so the hook must preserve them and their `this` binding.
+class ClassStore {
+  readonly kind = "memory" as const;
+  readonly name = "class-store";
+  private inner = fakeStore(v1);
+  files() {
+    return Promise.resolve([{ path: "Plan.md", size: v1.length, modified: null }]);
+  }
+  readBytes(path: string) { return this.inner.readBytes(path); }
+  put(path: string, bytes: Uint8Array) { return this.inner.put(path, bytes); }
+}
+
+test("the write hook keeps a class store's prototype methods bound", async () => {
+  const snapshots = new WebSnapshotStore(new MemoryBackend());
+  const hooked = withSnapshots(new ClassStore() as never, snapshots) as unknown as ClassStore;
+  assert.deepEqual(await hooked.files(), [{ path: "Plan.md", size: v1.length, modified: null }]);
+  await hooked.put("Plan.md", v2);
+  assert.deepEqual(await hooked.readBytes("Plan.md"), v2);
+  const rows = await snapshots.list("Plan.md");
+  assert.deepEqual(await snapshots.bytes(rows[0]), v1);
+});
