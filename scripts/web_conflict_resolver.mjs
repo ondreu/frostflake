@@ -143,6 +143,15 @@ try {
     if (!result.ok) throw new Error(JSON.stringify(result));
     sync.notifyWrite();
   }, { p: path, text });
+  const openFromExplorer = async (p) => {
+    const files = tab.locator('nav[aria-label="Files"]');
+    const parts = p.split("/");
+    for (let depth = 1; depth < parts.length; depth += 1) {
+      const folder = files.locator(`button[title="${parts.slice(0, depth).join("/")}"]`);
+      if ((await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
+    }
+    await files.locator(`button[title="${p}"]`).click();
+  };
   const callExit = (exit) => tab.evaluate(async ({ p, exit }) => {
     const { host } = window.pkmSpike;
     const [record] = await host.listPendingConflicts();
@@ -190,7 +199,7 @@ try {
       && (await status())?.state === "idle");
 
     // The banner is on the note, and typing keeps the working copy safe.
-    await tab.locator(`button[title="${path}"]`).click();
+    await openFromExplorer(path);
     await tab.getByText("This note has a conflict. Your edits are kept safe.", { exact: true }).waitFor();
     await tab.getByRole("button", { name: "Review", exact: true }).click();
     const threeWay = tab.getByRole("dialog", { name: "Compare base, mine and theirs" });
