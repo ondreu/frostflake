@@ -13,9 +13,9 @@ use pkm_vault_fs::{BaseOutcome, FolderScope, Vault, VaultError};
 const NOW: &str = "2026-03-07T09:05:00+01:00";
 const NOW_MS: i64 = 20_794 * 86_400_000;
 
-const PERSON_TEMPLATE: &str = "---\ntype: Person\nfrostflake:\n  name: Person\n  plural: People\n  icon: user\n  properties:\n    - key: company\n      kind: text\n    - key: active\n      kind: checkbox\n      preset: true\n    - key: project\n      kind: link\n      target: Project\ncompany: {{company}}\n---\n# {{title}}\n\nNotes about {{title}}.\n";
+const PERSON_TEMPLATE: &str = "---\ntype: Person\nfrostflake:\n  plural: People\n  icon: user\n  links:\n    project: Project\ncompany:\nactive: true\n---\n# {{title}}\n\nNotes about {{title}}.\n";
 
-const PROJECT_TEMPLATE: &str = "---\ntype: Project\nfrostflake:\n  name: Project\n  plural: Projects\n  icon: folder\n  properties:\n    - key: status\n      kind: text\n      preset: Todo\nstatus: Todo\n---\n# {{title}}\n";
+const PROJECT_TEMPLATE: &str = "---\ntype: Project\nfrostflake:\n  plural: Projects\n  icon: folder\nstatus: Todo\n---\n# {{title}}\n";
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -252,7 +252,7 @@ fn a_vault_without_type_definitions_has_no_objects() {
 #[test]
 fn broken_type_definitions_are_a_typed_error() {
     let fixture = fixture();
-    fs::write(fixture.root.path().join("Templates/Person.md"), "---\ntype: Person\nfrostflake:\n  name: Person\n  properties:\n    - key: \"bad key\"\n      kind: text\n---\n# {{title}}\n").unwrap();
+    fs::write(fixture.root.path().join("Templates/Person.md"), "---\ntype: Person\nfrostflake:\n  plural: People\n  icon: \"bad icon\"\n---\n# {{title}}\n").unwrap();
     let vault = open(&fixture);
     let error = vault
         .create_object("objects-8", "Person", "Ada", NOW, &BTreeMap::new())
@@ -783,7 +783,7 @@ fn a_created_type_has_a_tiny_template_a_plural_folder_and_a_real_base() {
 }
 
 #[test]
-fn compact_definitions_take_registry_kinds_and_old_blocks_still_read() {
+fn compact_definitions_take_registry_kinds() {
     let root = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     fs::create_dir(state.path().join("batch")).unwrap();
@@ -833,21 +833,6 @@ fn compact_definitions_take_registry_kinds_and_old_blocks_still_read() {
     assert_eq!(active.kind, pkm_objects::PropertyKind::Checkbox);
     assert_eq!(active.default, Some(serde_json::json!(false)));
 
-    // A template with the old, larger block keeps being a definition.
-    let fixture = fixture();
-    let old = open(&fixture).object_types().unwrap();
-    let person = old.get("Person").unwrap();
-    assert_eq!(person.properties.len(), 3);
-    assert_eq!(
-        person
-            .properties
-            .iter()
-            .find(|property| property.key == "project")
-            .unwrap()
-            .target
-            .as_deref(),
-        Some("Project")
-    );
 }
 
 #[test]

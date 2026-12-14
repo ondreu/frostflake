@@ -83,10 +83,11 @@ variable's kind is inferred from that key's values in other notes when no
 registry entry exists; both are recorded on first define or on a property
 edit. Applying the template strips the `frostflake:` block and writes only
 the object's real properties into the new note; definition keys never leak.
-The old, larger block (`name`, `plural`, `icon`, `folder`, `base`,
-`file_name`, `properties[]` with key/kind/target/preset) MUST still be read,
-so existing templates and fixtures keep working; generated templates use the
-compact form, and updating an old template regenerates only its namespace.
+Only the tiny block is read: `plural`, `icon` and a `links:` map of link
+targets. There is no backward-compatible reader for the old, larger block
+(`name`, `folder`, `base`, `file_name`, `properties[]`); before real use there
+is nothing to stay compatible with. Generated templates use the same compact
+form, and updating a template regenerates only its namespace.
 `.frostflake/types.json` as the object store goes away with no migration
 code; Settings → Objects reads and writes the template files. The generated
 template and `.base` remain plain vault files derived from that one

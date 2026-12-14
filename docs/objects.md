@@ -52,11 +52,11 @@ or is inferred from that key's values in other notes. Link targets are the one
 exception, because a plain value cannot name a target type, so they stay in
 `frostflake.links`.
 
-The old, larger block (`name`, `folder`, `base`, `file_name`, `properties[]`
-with `key`/`kind`/`target`/`preset`) is still read unchanged, so existing
-templates and external vaults keep working. Newly generated templates use the
-tiny block; updating an old template regenerates its namespace in the compact
-form while preserving hand-edited lines outside it.
+There is no reader for the old, larger block (`name`, `folder`, `base`,
+`file_name`, `properties[]` with `key`/`kind`/`target`/`preset`): before real
+use there is no compatibility to preserve. Generated templates use the tiny
+block, and updating a template regenerates only its namespace while preserving
+hand-edited lines outside it.
 
 The vault's types are every definition in the templates folder, validated as
 one set (unique names, link targets exist, presets match kinds). The list view

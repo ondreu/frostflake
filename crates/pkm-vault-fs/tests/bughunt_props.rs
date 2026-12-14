@@ -37,7 +37,7 @@ fn frontmatter_date_kind_rejects_impossible_dates() {
         fs::create_dir(root.path().join("Templates")).unwrap();
         fs::write(
             root.path().join("Templates/Task.md"),
-            "---\ntype: Task\nfrostflake:\n  name: Task\n  properties:\n    - key: due\n      kind: date\n---\n",
+            "---\ntype: Task\nfrostflake:\n  plural: Tasks\ndue:\n---\n",
         )
         .unwrap();
         fs::write(

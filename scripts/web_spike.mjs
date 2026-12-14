@@ -3509,7 +3509,7 @@ async function objects(kind, url) {
     await importFixture(page);
     const storeText = async (path) => (await exportStore(page))[path]?.toString("utf8");
     // The fixture's Person definition lives in its template frontmatter.
-    assert.match(await storeText("Templates/Person.md"), /frostflake:\n  name: Person\n/);
+    assert.match(await storeText("Templates/Person.md"), /frostflake:\n  plural: People\n/);
     assert.equal(await storeText(".frostflake/types.json"), undefined);
 
     // Settings -> Objects lists the fixture's type.

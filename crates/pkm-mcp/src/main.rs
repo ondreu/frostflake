@@ -9829,7 +9829,7 @@ mod tests {
         std::fs::create_dir_all(root.join("Templates")).unwrap();
         fs_write(
             &root.join("Templates/Person.md"),
-            "---\ntype: Person\nfrostflake:\n  name: Person\n  plural: People\n  icon: user\n  properties:\n    - key: company\n      kind: text\n    - key: active\n      kind: checkbox\n      preset: true\ncompany: {{company}}\n---\n# {{title}}\n\nMet at the trade fair.\n",
+            "---\ntype: Person\nfrostflake:\n  plural: People\n  icon: user\ncompany:\nactive: true\n---\n# {{title}}\n\nMet at the trade fair.\n",
         );
     }
 
@@ -9842,7 +9842,7 @@ mod tests {
         std::fs::create_dir_all(root.join("Templates")).unwrap();
         fs_write(
             &root.join("Templates/Person.md"),
-            "---\ntype: Person\nfrostflake:\n  name: Person\n  plural: People\n  properties:\n    - key: company\n      kind: text\n    - key: age\n      kind: number\n    - key: met\n      kind: date\n    - key: active\n      kind: checkbox\n    - key: roles\n      kind: list\n---\n# {{title}}\n",
+            "---\ntype: Person\nfrostflake:\n  plural: People\ncompany:\nage: 0\nmet: 2026-01-01\nactive: false\nroles: []\n---\n# {{title}}\n",
         );
     }
 
@@ -10945,7 +10945,7 @@ mod tests {
 
         fs_write(
             &root.path().join("Templates/Person.md"),
-            "---\ntype: Person\nfrostflake:\n  name: Person\n  properties:\n    - key: \"bad key\"\n      kind: text\n---\n# {{title}}\n",
+            "---\ntype: Person\nfrostflake:\n  plural: People\n  icon: \"bad icon\"\n---\n# {{title}}\n",
         );
         let broken = server.list_object_types().await.unwrap();
         assert_eq!(broken.is_error, Some(true));

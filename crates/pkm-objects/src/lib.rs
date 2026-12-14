@@ -5,7 +5,7 @@
 //! value, a variable carries an empty one. Only what plain frontmatter cannot
 //! say sits in a tiny `frostflake:` block: plural (the folder), icon, and
 //! link targets. Property kinds live vault-wide in `.obsidian/types.json`.
-//! The old, larger `frostflake:` block is still read. This crate does no I/O:
+//! Only this tiny block is read. This crate does no I/O:
 //! the vault layer reads the files and writes through its batch path, so the
 //! same rules serve desktop, web, Android, and MCP.
 
@@ -1474,9 +1474,9 @@ fn eol_of(frontmatter: &str) -> &'static str {
 
 /// Reads a template's definition. Plain frontmatter is the source of truth:
 /// `type:` names the type and every other plain key is a property (a preset
-/// carries its value, a variable an empty one). The name, folder, base and
-/// file name are derived. The old, larger block is still read verbatim,
-/// including its declared kinds, presets and paths.
+/// carries its value, a variable an empty one). The `frostflake:` block only
+/// supplies plural, icon and link targets; name, folder, base, file name and
+/// property kinds are derived from the name and the vault-wide registry.
 pub fn definition_of(source: &str) -> Option<Definition> {
     let (_, _, inner) = split_frontmatter(source)?;
     let documents = yaml_rust2::YamlLoader::load_from_str(&inner).ok()?;
@@ -1489,59 +1489,10 @@ pub fn definition_of(source: &str) -> Option<Definition> {
     if type_name.is_empty() {
         return None;
     }
-    let Some(block) = root
+    let block = root
         .get(&yaml_rust2::Yaml::String("frostflake".into()))
-        .and_then(yaml_rust2::Yaml::as_hash)
-    else {
-        return Some(compact_definition(root, None, type_name));
-    };
-    let get = |key: &str| block.get(&yaml_rust2::Yaml::String(key.into()));
-    let text = |key: &str| get(key).and_then(|value| value.as_str()).map(str::to_owned);
-    if ["name", "properties", "base", "file_name", "folder"]
-        .iter()
-        .any(|key| get(key).is_some())
-    {
-        let mut definition = Definition {
-            name: text("name")
-                .filter(|name| !name.is_empty())
-                .unwrap_or(type_name),
-            plural: text("plural").unwrap_or_default(),
-            icon: text("icon"),
-            folder: text("folder"),
-            base: text("base"),
-            file_name: text("file_name"),
-            properties: Vec::new(),
-            legacy: true,
-        };
-        if let Some(items) = get("properties").and_then(|value| value.as_vec()) {
-            for item in items {
-                let Some(map) = item.as_hash() else { continue };
-                let field = |key: &str| map.get(&yaml_rust2::Yaml::String(key.into()));
-                let Some(key) = field("key").and_then(|value| value.as_str()) else {
-                    continue;
-                };
-                let kind = match field("kind").and_then(|value| value.as_str()) {
-                    Some("number") => PropertyKind::Number,
-                    Some("date") => PropertyKind::Date,
-                    Some("checkbox") => PropertyKind::Checkbox,
-                    Some("list") => PropertyKind::List,
-                    Some("link") => PropertyKind::Link,
-                    _ => PropertyKind::Text,
-                };
-                let node = |key: &str| field(key).cloned();
-                definition.properties.push(DefinitionProperty {
-                    key: key.to_owned(),
-                    kind,
-                    target: field("target")
-                        .and_then(|value| value.as_str())
-                        .map(str::to_owned),
-                    preset: node("preset").or_else(|| node("default")),
-                });
-            }
-        }
-        return Some(definition);
-    }
-    Some(compact_definition(root, Some(block), type_name))
+        .and_then(yaml_rust2::Yaml::as_hash);
+    Some(compact_definition(root, block, type_name))
 }
 
 /// The properties of a compact definition come from plain frontmatter. A
@@ -1602,7 +1553,6 @@ fn compact_definition(
         base: None,
         file_name: None,
         properties,
-        legacy: false,
     }
 }
 
@@ -1637,9 +1587,6 @@ pub struct Definition {
     pub base: Option<String>,
     pub file_name: Option<String>,
     pub properties: Vec<DefinitionProperty>,
-    /// An old-style block with declared kinds and paths. The vault keeps
-    /// those kinds instead of taking them from the property registry.
-    pub legacy: bool,
 }
 
 /// One property of a template definition.
@@ -1844,15 +1791,8 @@ const NOTE_TEMPLATE: &str = "\
 ---
 type: Note
 frostflake:
-  name: Note
   plural: Notes
   icon: file
-  properties:
-    - key: status
-      kind: text
-      preset: active
-    - key: tags
-      kind: list
 status: active
 tags: []
 ---
@@ -1866,19 +1806,8 @@ const PERSON_TEMPLATE: &str = "\
 ---
 type: Person
 frostflake:
-  name: Person
   plural: People
   icon: user
-  properties:
-    - key: organization
-      kind: text
-    - key: roles
-      kind: list
-    - key: met
-      kind: date
-    - key: active
-      kind: checkbox
-      preset: true
 organization:
 roles: []
 met:
@@ -1894,21 +1823,10 @@ const PROJECT_TEMPLATE: &str = "\
 ---
 type: Project
 frostflake:
-  name: Project
   plural: Projects
   icon: folder
-  properties:
-    - key: status
-      kind: text
-      preset: Todo
-    - key: due
-      kind: date
-    - key: completed
-      kind: checkbox
-      preset: false
-    - key: lead
-      kind: link
-      target: Person
+  links:
+    lead: Person
 status: Todo
 due:
 completed: false
@@ -1927,17 +1845,8 @@ const MEETING_TEMPLATE: &str = "\
 ---
 type: Meeting
 frostflake:
-  name: Meeting
   plural: Meetings
   icon: calendar
-  file_name: \"{{date}} {{title}}\"
-  properties:
-    - key: held_on
-      kind: date
-    - key: attendees
-      kind: list
-    - key: location
-      kind: text
 held_on: {{date}}
 attendees: []
 location:
@@ -1957,19 +1866,8 @@ const BOOK_TEMPLATE: &str = "\
 ---
 type: Book
 frostflake:
-  name: Book
   plural: Books
   icon: book
-  properties:
-    - key: author
-      kind: text
-    - key: status
-      kind: text
-      preset: to-read
-    - key: rating
-      kind: number
-    - key: finished
-      kind: date
 author:
 status: to-read
 rating:
@@ -1987,15 +1885,8 @@ const IDEA_TEMPLATE: &str = "\
 ---
 type: Idea
 frostflake:
-  name: Idea
   plural: Ideas
   icon: lightbulb
-  properties:
-    - key: status
-      kind: text
-      preset: new
-    - key: tags
-      kind: list
 status: new
 tags: []
 ---
@@ -2011,24 +1902,10 @@ const TASK_TEMPLATE: &str = "\
 ---
 type: Task
 frostflake:
-  name: Task
   plural: Tasks
   icon: check
-  properties:
-    - key: status
-      kind: text
-      preset: Todo
-    - key: due
-      kind: date
-    - key: priority
-      kind: text
-      preset: medium
-    - key: done
-      kind: checkbox
-      preset: false
-    - key: project
-      kind: link
-      target: Project
+  links:
+    project: Project
 status: Todo
 due:
 priority: medium

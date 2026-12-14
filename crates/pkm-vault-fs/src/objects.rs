@@ -4,8 +4,7 @@
 //! folder. Plain frontmatter names the type and holds its properties (a
 //! preset is the value, a variable an empty value); a tiny `frostflake:`
 //! block carries only what frontmatter cannot say — plural, icon, link
-//! targets. Property kinds are vault-wide in `.obsidian/types.json`. The
-//! old, larger definition block is still read (see `docs/design/flows/objects.md`).
+//! targets. Property kinds are vault-wide in `.obsidian/types.json`.
 //! Creating an object reads the type and its template note, plans the note
 //! with `pkm-objects` (definition keys never reach the note), and writes it
 //! through the batch path. The type's base is a real `.base` file beside its
@@ -169,29 +168,25 @@ impl Vault {
             let Some(definition) = pkm_objects::definition_of(source) else {
                 continue;
             };
-            let legacy = definition.legacy;
             let (_, body, _) = split_frontmatter(source).unwrap_or_default();
             let mut kind = definition
                 .into_type(path, &[])
                 .map_err(|message| object_error("invalid_type", message))?;
             kind.template_body = Some(body);
-            // Compact definitions take their kinds vault-wide: an explicit
-            // registry entry wins; otherwise a variable's kind is inferred
-            // from that key's values in other notes. Old-style definitions
-            // keep the kinds they declare in their own block. Presets already
-            // carry their own value, so only unregistered variables infer.
-            if !legacy {
-                for property in &mut kind.properties {
-                    if property.kind == PropertyKind::Link {
-                        continue;
-                    }
-                    if let Some(word) = registry.get(&property.key).and_then(Json::as_str) {
-                        property.kind = property_kind_from_registry(word);
-                    } else if property.default.is_none()
-                        && let Some(word) = self.infer_property_type(&property.key)
-                    {
-                        property.kind = property_kind_from_registry(word);
-                    }
+            // Kinds come vault-wide: an explicit registry entry wins;
+            // otherwise a variable's kind is inferred from that key's values
+            // in other notes. Presets already carry their own value, so only
+            // unregistered variables infer.
+            for property in &mut kind.properties {
+                if property.kind == PropertyKind::Link {
+                    continue;
+                }
+                if let Some(word) = registry.get(&property.key).and_then(Json::as_str) {
+                    property.kind = property_kind_from_registry(word);
+                } else if property.default.is_none()
+                    && let Some(word) = self.infer_property_type(&property.key)
+                {
+                    property.kind = property_kind_from_registry(word);
                 }
             }
             if kind.view.columns.is_empty() {

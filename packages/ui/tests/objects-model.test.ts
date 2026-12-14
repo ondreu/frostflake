@@ -187,7 +187,7 @@ test("the type form no longer asks for a template path", async () => {
 });
 
 test("property type choices cover the registry kinds with human labels", async () => {
-  const { PROPERTY_TYPE_CHOICES, valueFitsKind, conflictLines } = await import("../src/properties.tsx");
+  const { PROPERTY_TYPE_CHOICES, valueFitsKind, conflictLines } = await import("../src/property-types.ts");
   assert.deepEqual(PROPERTY_TYPE_CHOICES.map((c: { value: string }) => c.value),
     ["text", "list", "number", "checkbox", "date", "datetime", "tags", "aliases"]);
   assert.equal(valueFitsKind("soon", "number"), false);

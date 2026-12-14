@@ -73,7 +73,7 @@ fn an_app_opened_vault_creates_an_object_through_the_batch_path() -> Result<()> 
     fs::create_dir_all(root.join("Templates"))?;
     fs::write(
         root.join("Templates/Person.md"),
-        "---\ntype: Person\nfrostflake:\n  name: Person\n  plural: People\n  properties: []\n---\n# {{title}}\n",
+        "---\ntype: Person\nfrostflake:\n  plural: People\n---\n# {{title}}\n",
     )?;
 
     let created = vault.create_object(
