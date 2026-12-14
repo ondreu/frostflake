@@ -13,7 +13,7 @@ import type { MermaidParts } from "./mermaid-editor";
 import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
 import { PropertiesCard, conflictLines } from "./properties";
 import { createDrawing } from "./drawing-model";
-import { decideDraftAsync, DraftQueue, draftForOpen } from "./draft-store";
+import { decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { foldCompletion, localDate } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
@@ -3393,9 +3393,14 @@ export default function RichEditor(props: PreviewProps) {
   const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh } = props;
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
-  const [lost, setLost] = useState<string | null>(null);
+  /** Lost text belongs to one note; a different note must not inherit the banner. */
+  const [lost, setLost] = useState<{ path: string; text: string } | null>(null);
   /** Both versions of a persistent conflict (WEX-01): mine held here, theirs on disk. */
   const [conflict, setConflict] = useState<{ mine: string; theirs: string } | null>(null);
+  useEffect(() => {
+    setLost(null);
+    setConflict(null);
+  }, [note.path]);
   const [properties, setProperties] = useState<Properties | null>(null);
   const [objectTypes, setObjectTypes] = useState<import("./host").ObjectType[]>([]);
   const [propertyTypes, setPropertyTypes] = useState<Record<string, string>>({});
@@ -3453,16 +3458,21 @@ export default function RichEditor(props: PreviewProps) {
       onFilesImported?.();
       return made.path;
     },
-    lost: (text) => setLost((previous) => {
-      // Never re-report text the banner already holds, and never report a
-      // repeat of a save that already reported it (the pending rebase used
-      // to re-report the same text on every save cycle).
-      if (!previous) return text;
-      if (previous.split("\n\n").includes(text)) return previous;
-      const kept = previous.split("\n\n").filter((part) => !text.split("\n\n").includes(part));
-      const joined = [...kept, text].join("\n\n");
-      return joined === previous ? previous : joined;
-    }),
+    lost: (text) => {
+      // A bare Markdown marker is not the user's words: the old banner showed
+      // "Your text was not saved: -" for a split multi-block edit.
+      if (isMarkerOnlyLostText(text)) return;
+      setLost((previous) => {
+        // Never re-report text the banner already holds, and never let a
+        // different note's banner survive a switch.
+        const held = previous?.path === note.path ? previous.text : null;
+        if (held === null) return { path: note.path, text };
+        if (held.split("\n\n").includes(text)) return { path: note.path, text: held };
+        const kept = held.split("\n\n").filter((part) => !text.split("\n\n").includes(part));
+        const joined = [...kept, text].join("\n\n");
+        return { path: note.path, text: joined === held ? held : joined };
+      });
+    },
     conflict: (mine, theirs) => setConflict({ mine, theirs }),
     clearConflict: () => setConflict(null),
     changed: () => setVersion((value) => value + 1),
@@ -3759,6 +3769,7 @@ export default function RichEditor(props: PreviewProps) {
       }}>{t("common.cancel", "Cancel")}</button>
     </div>
   </form>;
+  const visibleLost = lost?.path === note.path ? lost.text : null;
   const formatting = canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
     insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
     attach={host.importAttachment ? (files) => controller.attach(files) : undefined}
@@ -3811,16 +3822,16 @@ export default function RichEditor(props: PreviewProps) {
           </div>
         </div>
       )}
-      {lost !== null && (
+      {visibleLost !== null && (
         <div className="banner" role="alert">
-          <p>Your text was not saved:</p>
-          <pre>{lost}</pre>
+          <p>{t("editor.lostText", "Your text was not saved:")}</p>
+          <pre>{visibleLost}</pre>
           <div className="actions">
             <button type="button" className="secondary"
-              onClick={() => void navigator.clipboard?.writeText(lost).then(() => onStatus("Copied."))}>
-              Copy my text
+              onClick={() => void navigator.clipboard?.writeText(visibleLost).then(() => onStatus("Copied."))}>
+              {t("common.copyMyText", "Copy my text")}
             </button>
-            <button type="button" className="secondary" onClick={() => setLost(null)}>Dismiss</button>
+            <button type="button" className="secondary" onClick={() => setLost(null)}>{t("common.dismiss", "Dismiss")}</button>
           </div>
         </div>
       )}

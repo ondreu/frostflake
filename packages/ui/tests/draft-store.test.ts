@@ -64,6 +64,15 @@ test("mergeDecision carries base, mine, and theirs to the merge", () => {
   assert.deepEqual(calls, [["base", "mine", "theirs"]]);
 });
 
+test("a Markdown marker fragment is not unsaved user text", () => {
+  for (const text of ["-", "- [ ] ", "> ", "#", "**", "1. "]) {
+    assert.equal(draftStore.isMarkerOnlyLostText(text), true, text);
+  }
+  for (const text of ["", "- [ ] Bread", "Milk", "42", "a-b", "  hello  "]) {
+    assert.equal(draftStore.isMarkerOnlyLostText(text), false, text);
+  }
+});
+
 test("conflictDraftText prefers the draft's full text over fragments", () => {
   // The banner shows both versions: the draft is the whole note the editor
   // held, never a joined fragment of lost pieces.
