@@ -22,6 +22,7 @@ pub struct Token {
     pub right_trim: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn line_col(source: &str, offset: usize) -> (usize, usize) {
     let before = &source[..offset];
     let line = before.bytes().filter(|byte| *byte == b'\n').count() + 1;
@@ -33,6 +34,11 @@ fn line_col(source: &str, offset: usize) -> (usize, usize) {
         .count()
         + 1;
     (line, column)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn line_col(_source: &str, _offset: usize) -> (usize, usize) {
+    (0, 0)
 }
 
 /// Splits a template into tokens. `legacy_note` recognises `date:FORMAT` as a
