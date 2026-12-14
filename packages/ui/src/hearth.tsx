@@ -415,14 +415,20 @@ export function Hearth(props: Props) {
     const parked = loadHearthRecovery(vaultKey);
     if (!parked) return;
     const kept = new Map(layout.cards.map((card) => [card.id, card]));
-    // The restored defaults carry new ids, so a parked starter card counts
-    // as present when a card from the same template is already shown.
-    const templates = new Set(layout.cards.flatMap((card) => card.template ? [card.template] : []));
-    const cards = [...layout.cards];
+    // The restored defaults carry new ids. A parked starter card takes back
+    // the place of the default made from the same template (its own id,
+    // geometry and file return; the default's file stays in the vault), so
+    // bring-back returns exactly the previous dashboard plus any new cards.
+    let cards = [...layout.cards];
     const sources = new Map<string, string>();
     for (const entry of parked.cards) {
       if (kept.has(entry.card.id)) continue;
-      if (entry.card.template && templates.has(entry.card.template)) continue;
+      const twin = entry.card.template
+        ? cards.findIndex((card) => card.template === entry.card.template && !parked.cards.some((other) => other.card.id === card.id))
+        : -1;
+      if (twin >= 0) {
+        cards = cards.filter((_, index) => index !== twin);
+      }
       cards.push(entry.card);
       sources.set(entry.card.id, entry.source);
     }
