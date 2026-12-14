@@ -1,7 +1,7 @@
 // Registers the offline shell for the local-first app only. Server mode
 // installs its storage guard before this module loads and forbids service
 // workers, so it never reaches here.
-import { t } from "../../packages/ui/src/i18n.ts";
+import { t } from "../../../packages/ui/src/i18n.ts";
 
 /** Injected by the worker when a complete new build is cached. */
 const UPDATE_MESSAGE = "FF_UPDATE_AVAILABLE";
