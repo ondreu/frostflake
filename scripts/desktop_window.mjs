@@ -1268,7 +1268,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /type == "Person"/);
   // A conditional section in the type template renders through the same
   // Knap engine as the web and MCP hosts.
-  const knapTemplate = templateText + "{% if active %}Active: yes{% endif %}\n";
+  const knapTemplate = templateText + "\n{% if active %}Active: yes{% endif %}\n";
   await writeFile(templatePath, knapTemplate);
   // The core refuses a key with a space, in words, and writes nothing.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));

@@ -3530,7 +3530,7 @@ async function objects(kind, url) {
     await form.getByLabel("Name", { exact: true }).fill("Book");
     assert.match(await form.getByLabel("Plural (folder)", { exact: true }).inputValue().then((v) => v) ?? "", /\w*/);
     await form.getByLabel("Plural (folder)", { exact: true }).fill("Books");
-    await form.getByLabel("Body template").fill("# {{title}}\n\n## Summary\n{% if status %}Status: {{status}}{% endif %}\n");
+    await form.getByLabel("Body template").fill("# {{title}}\n\n## Summary\n\n{% if status %}Status: {{status}}{% endif %}\n");
     await form.getByRole("button", { name: "Add a property" }).click();
     await form.getByLabel("Property 1 key").fill("author");
     await form.getByRole("button", { name: "Add a property" }).click();
