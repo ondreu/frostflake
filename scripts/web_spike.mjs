@@ -1335,7 +1335,7 @@ async function scenario(kind, url, workspace) {
       "Research/Café sources.md", "Inbox/Decomposed accents.md", "Drawings/Drawing embeds.md", "Inbox/Mobile capture.md",
       "Archive/Old survey.md", "Templates/Person.md", "Drawings/Pump.excalidraw.md", TASKS]);
   assert.deepEqual(await grid.locator("thead th").allTextContents(),
-    ["Name", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "processed", "updated"]);
+    ["Name", "type", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "processed", "updated"]);
   const OLD = "Archive/Old survey.md";
   const oldBytes = (await exportStore(page))[OLD];
   await grid.getByLabel(`Edit status of ${OLD}`).focus();
