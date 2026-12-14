@@ -8,7 +8,11 @@ self-hosted server that only ever sees encrypted data.
 
 The plan, decisions, and dated history are in [plan.md](plan.md); the latest
 result of every check is in [docs/verification.md](docs/verification.md);
-working rules are in [AGENTS.md](AGENTS.md).
+working rules are in [AGENTS.md](AGENTS.md). The [documentation index](docs/README.md)
+groups the guides by task. Agents and tools should read the
+[vault file-format contract](docs/format/README.md), served read-only as the
+MCP resource `frostflake://format`; every release also carries a
+[Known limitations](docs/releases/known-limitations.md) list.
 
 ## Try it
 

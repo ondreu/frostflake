@@ -884,7 +884,7 @@ impl Store {
     ) -> Result<PairingSlot> {
         let mut database = self.database();
         let transaction = database.transaction()?;
-        let at = now() as i64;
+        let at = self.now() as i64;
         transaction.execute(
             "UPDATE pairings SET state = 'expired'
              WHERE state IN ('open', 'approved') AND expires_at <= ?1",
@@ -924,7 +924,7 @@ impl Store {
     /// address. No slot, or more than one, is not enough to choose.
     pub fn single_pairing(&self) -> Result<Option<PairingSlot>> {
         let database = self.database();
-        let at = now() as i64;
+        let at = self.now() as i64;
         database.execute(
             "UPDATE pairings SET state = 'expired'
              WHERE state IN ('open', 'approved') AND expires_at <= ?1",
@@ -971,7 +971,7 @@ impl Store {
         if state != "open" && state != "approved" {
             return Err(StoreError::Gone);
         }
-        if expires_at <= now() as i64 {
+        if expires_at <= self.now() as i64 {
             database.execute(
                 "UPDATE pairings SET state = 'expired' WHERE slot = ?1",
                 [slot],
