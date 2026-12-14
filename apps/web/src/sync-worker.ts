@@ -156,9 +156,6 @@ const noCore: Core = {
   planTableEdit() {
     throw new Error("the sync worker does not edit notes");
   },
-  async recalculateTable() {
-    throw new Error("the sync worker does not edit notes");
-  },
   resolveLink() {
     throw new Error("the sync worker does not follow links");
   },

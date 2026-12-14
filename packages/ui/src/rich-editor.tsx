@@ -25,6 +25,7 @@ import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
 import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
+import { CsvFenceView } from "./sheet";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
@@ -445,7 +446,6 @@ type ViewState = {
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
-  recalculate: (unit: Unit) => void;
   mermaid?: MermaidParts;
   undo: () => void;
   redo: () => void;
@@ -476,11 +476,14 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
           onStructure={view.canWrite ? view.structure : undefined}
-          onPlanEdit={view.canWrite ? view.planTable : undefined} onRecalculate={view.canWrite ? view.recalculate : undefined}
+          onPlanEdit={view.canWrite ? view.planTable : undefined}
           onUndo={view.undo} onRedo={view.redo} />
       );
     } else if (kind === "callout") {
       body = <CalloutBlock raw={text(unit.start, unit.end)} ctx={view.parts} />;
+    } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
+      body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start}
+        onStatus={() => {}} />;
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
     } else {
@@ -1393,7 +1396,9 @@ class NoteController {
     }
     if (unit.kind === "fence") {
       const body = fenceBody(bytes, unit);
-      if (fenceKind(body.info) === "code") {
+      const sheetInfo = body.info.trim().toLowerCase();
+      // CSV/TSV fences are live grids (atom units), not editable code blocks.
+      if (fenceKind(body.info) === "code" && sheetInfo !== "csv" && sheetInfo !== "tsv") {
         const built = buildPlain(bytes, body.start, body.end);
         const content = built.map.text ? [schema.text(built.map.text)] : [];
         const node = schema.nodes.codeUnit.create({ hash: unit.hash, info: body.info }, content);
@@ -2526,8 +2531,9 @@ class NoteController {
       }
       const { host } = this.env;
       const range = { start: current.start, end: current.end };
-      const patch = edit ? await host.planTableEdit(base.source, range, edit) : null;
-      const patches = edit ? (patch ? [patch] : []) : await host.recalculateTable(base.source, range);
+      if (!edit) return;
+      const patch = await host.planTableEdit(base.source, range, edit);
+      const patches = patch ? [patch] : [];
       if (!patches.length) {
         this.env.onStatus(t("grid.unchanged", "The table is up to date."));
         return;
@@ -3605,7 +3611,6 @@ export default function RichEditor(props: PreviewProps) {
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
-    recalculate: (unit) => controller.planTable(unit),
     mermaid: undefined,
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },

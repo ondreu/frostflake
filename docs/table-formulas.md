@@ -1,70 +1,21 @@
 # Table formulas
 
-Formulas in Markdown (GFM) tables: the storage, the language, and how a
-recalculation becomes byte patches. Design draft section 9 decided the
-storage; this note fixes the rest for v1. The syntax is our own. Other
-plugins (Markdown Spreadsheets, Simple Table Formulas) were inspiration
-only; no code, grammar, or tests are taken from them.
+Formulas live only in CSV: in `.csv`/`.tsv` sheet files and in `csv`/`tsv`
+fenced code blocks inside notes. Markdown tables hold no formulas; a
+`%% … %%` in a Markdown cell is plain text. The user decision of December 14
+removed the old `value %% =FORMULA %%` Markdown cell storage, its
+recalculation path and the `recalculateTable` bindings, with no backwards
+compatibility. `pkm-formula` stays as the one engine ([design](docs/design/flows/tables.md)).
 
-The engine is the crate `pkm-formula` (no `pkm-*` dependencies, so native,
-WASM, and MCP share it). `pkm-core::table_recalc` reads a table, runs the
-engine, and returns patches; desktop, web, and MCP call that.
+## Storage and display
 
-## Storage
-
-The GFM table is the source of truth. A calculated cell holds its last
-value, then the formula in a comment, in the same cell:
-
-```markdown
-| Item  | Qty | Price  | Total                    |
-|:------|----:|-------:|-------------------------:|
-| Valve |   2 | 1 250,5 | 2 501 %% =B2*C2 %%      |
-| Pump  |   1 | 19 638  | 19 638 %% =B3*C3 %%     |
-| Sum   |     |         | 22 139 %% =SUM(D2:D3) %% |
-```
-
-- A cell is a **formula cell** when its content (without the cell's outer
-  spaces) ends with a comment `%% … %%` whose text, after leading spaces,
-  starts with `=`. The formula is the comment text after `=`, with `\|`
-  read as `|` and outer spaces dropped.
-- The **value part** is the content before that comment, without the spaces
-  between it and `%%`. It may be empty (`| %% =A2 %% |`).
-- Any other cell is a **plain cell**. A plain cell may carry a comment that
-  is not a formula (`| 12 %% checked %% |`); its value is the text before the
-  comment.
-- Header cells are never formula cells. A header cell may hold the number
-  format override (below).
-- No block ID, no sidecar: the formula travels with the cell through sorts,
-  copies, and line-based diffs.
-
-## Recalculation as patches
-
-`recalculate_table(source, table_range) -> Result<Vec<Patch>, TableError>`
-evaluates every formula cell and returns one patch per formula cell whose
-rendered value differs from its value part, sorted by position, non
-overlapping. Nothing changed: no patches.
-
-- Old and new value both non-empty: the patch replaces exactly the value
-  part's bytes.
-- Old value empty, new value non-empty: the patch inserts `value ` (value
-  and one space) right before the comment's `%%`.
-- Old value non-empty, new value empty: the patch deletes the value part and
-  the spaces after it up to `%%`.
-
-The comment, the cell's padding, the delimiter (alignment) row, line endings
-(LF or CRLF), a BOM, and every byte outside the table stay as they are. A
-cell is not re-padded when its value gets longer or shorter. Applying the
-patches and recalculating again gives no patches (idempotence), because the
-number format never depends on formula cells' values (below).
-
-Rendered values are escaped like any table cell: `|` as `\|`, line breaks as
-spaces. A text result containing `%%` would end the comment early; it
-renders as `#VALUE!`.
-
-Hosts that write one edit per call (the vault's revision-checked
-`edit_note`) apply the list as one covering patch: from the first patch's
-start to the last patch's end, with the unchanged bytes between patches
-copied into the replacement. The bytes written are the same.
+A body cell whose text starts with `=` holds a formula; row 0 is the
+header. The formula text is stored as written. On read, the shared core
+runs the engine and returns one display value per formula cell; the app
+shows that value and never writes it back to the CSV or the note. Editing
+the cell writes the formula text, not the computed value. CSV/TSV fences
+are edited as byte patches inside the fence, so the note stays ordinary
+Markdown that any editor can open.
 
 ## Values
 
@@ -300,6 +251,23 @@ order). Evaluation is pure:
 the result depends only on the cell texts, not on the cells' order in the
 file or the evaluation order (a test permutes cells and compares).
 
+## Dependencies, cycles, and order
+
+Every formula's references are collected statically from its syntax tree,
+including both `IF` branches, ranges expanded to their cells. Formula cells
+and their references form a graph; plain cells are leaves. Strongly
+connected components (iterative Tarjan, no recursion) find cycles: every
+formula cell in a component of two or more cells, or referring to itself,
+is `#CYCLE!`. A cell that reads a `#CYCLE!` cell gets `#CYCLE!` by normal
+error propagation. Because the graph is static, a cycle through an `IF`
+branch that is never taken is still a cycle.
+
+Formula cells are evaluated once each, in a fixed topological order of
+that graph (dependencies first; Tarjan's order from the cells in row-major
+order). Evaluation is pure:
+the result depends only on the cell texts, not on the cells' order in the
+file or the evaluation order (a test permutes cells and compares).
+
 ## Rows inserted, deleted, moved, or sorted
 
 A structural edit (`InsertRow`, `DeleteRow`, `MoveRow`, `InsertColumn`,
@@ -407,13 +375,3 @@ table or asks for it, so devices do not race to write derived values.
 - Formatting rules, conditional formatting, column types (OPEN-2).
 - Automatic recalculation on sync.
 
-## CSV sheets
-
-A CSV/TSV sheet uses the same engine. Row 1 is the header; a body cell whose
-text starts with `=` holds the formula text after `=`. `pkm_core::sheet`
-evaluates those cells and returns the shown values to the UI; it never writes
-them to the CSV. Editing any cell still plans one byte patch, so the formula
-text and every other byte of the file survive. Number formats are inferred
-from plain cells exactly as for tables. XLSX export (`pkm-xlsx`, MIT, export
-only) writes the shown values together with the formula text and its cached
-value; it never modifies the vault.

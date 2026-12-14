@@ -471,8 +471,7 @@ fn table_eol(source: &str, range: &Range<usize>) -> &'static str {
 }
 
 /// A parsed table: its lines (without endings), the header width, and
-/// how many body rows it has (lines stop at the first blank line, as
-/// [`crate::table_recalc::recalculate_table`] reads them).
+/// how many body rows it has (lines stop at the first blank line).
 struct Parsed {
     lines: Vec<Range<usize>>,
     width: usize,
@@ -506,59 +505,20 @@ fn parse_table(source: &str, range: Range<usize>) -> Result<Parsed, TableError> 
     })
 }
 
-/// The shown value of one cell content: a trailing `%% … %%` comment
-/// (formula or not) is removed, as [`crate::table_recalc`] reads a plain
-/// cell's value.
+/// The shown value of one cell content. `%% … %%` is ordinary cell text:
+/// Markdown tables hold no formulas (CSV does).
 fn cell_value(source: &str, content: &Range<usize>) -> String {
-    let text = &source[content.clone()];
-    if let Some(body) = text.strip_suffix("%%")
-        && let Some(open) =
-            crate::table_recalc::trailing_formula_open(body).or_else(|| body.rfind("%%"))
-    {
-        return shown(body[..open].trim_end_matches([' ', '\t', '\u{a0}']));
-    }
-    shown(text)
+    shown(&source[content.clone()])
 }
 
-/// Whether a cell content holds a formula comment (`%% =… %%`).
-fn is_formula_cell(source: &str, content: &Range<usize>) -> bool {
-    let text = &source[content.clone()];
-    let Some(body) = text.strip_suffix("%%") else {
-        return false;
-    };
-    let Some(open) = crate::table_recalc::trailing_formula_open(body) else {
-        return false;
-    };
-    body[open + 2..]
-        .trim_start_matches([' ', '\t', '\u{a0}'])
-        .starts_with('=')
-}
-
-/// The table's number format, read exactly as recalculation reads it:
-/// the first valid header `%% numbers: SAMPLE %%` override, else the
-/// format inferred from the plain body cells.
+/// Numeric sort format, inferred from the body cells. A `%% … %%` cell is
+/// text, not a number-format directive.
 fn number_format(source: &str, parsed: &Parsed) -> pkm_formula::NumberFormat {
-    let header = parse_row(source, parsed.lines[0].clone());
-    let mut format = None;
-    for content in &header.contents {
-        let text = &source[content.clone()];
-        if let Some(body) = text.strip_suffix("%%")
-            && let Some(open) = body.rfind("%%")
-            && format.is_none()
-        {
-            format = pkm_formula::number::parse_override(&body[open + 2..]);
-        }
-    }
-    if let Some(format) = format {
-        return format;
-    }
     let mut plain: Vec<String> = Vec::new();
     for line in parsed.lines[2..2 + parsed.body].iter() {
         let row = parse_row(source, line.clone());
         for content in &row.contents {
-            if !is_formula_cell(source, content) {
-                plain.push(cell_value(source, content));
-            }
+            plain.push(cell_value(source, content));
         }
     }
     pkm_formula::number::infer(plain.iter().map(String::as_str))
@@ -722,35 +682,12 @@ fn new_row_text(source: &str, parsed: &Parsed, values: &[String]) -> String {
     out
 }
 
-/// The formula text (after `=`) and its byte range inside `content`,
-/// when the cell is a formula cell exactly as recalculation reads it.
-/// The returned range covers the formula text only (after the `=`,
-/// before the closing `%%`), so a rewrite replaces those bytes and
-/// leaves the `=` and both markers untouched.
+/// Markdown tables have no formula cells, so no span is ever found. The
+/// rewrite helpers stay as identity over plain text: a `%% … %%` cell moves
+/// and sorts as the text it is.
 fn formula_span(source: &str, content: &Range<usize>) -> Option<(String, Range<usize>)> {
-    let text = &source[content.clone()];
-    let body = text.strip_suffix("%%")?;
-    let open = crate::table_recalc::trailing_formula_open(body)?;
-    let inner = &body[open + 2..];
-    let trimmed = inner.trim_start_matches([' ', '\t', '\u{a0}']);
-    let after_eq = trimmed.strip_prefix('=')?;
-    let start_of_eq = content.start + open + 2 + (inner.len() - trimmed.len());
-    let formula_at = start_of_eq + 1;
-    // The engine reads the formula through `shown` (\\| becomes |)
-    // and trims it. References never contain a pipe, and a rewrite
-    // only ever replaces reference characters, so rewriting the shown
-    // text and splicing it back over the stored span is byte-exact
-    // everywhere except inside the replaced references -- with one
-    // exception: a shown pipe re-escapes to \\| on write-back, which
-    // `rewrite_segment` handles by only splicing when the text
-    // changed and then re-escaping pipes in the spliced result.
-    let shown_text = shown(after_eq).trim().to_owned();
-    let lead = after_eq.len() - after_eq.trim_start().len();
-    let trail = after_eq.len() - after_eq.trim_end().len();
-    Some((
-        shown_text,
-        formula_at + lead..content.start + body.len() - trail,
-    ))
+    let _ = (source, content);
+    None
 }
 
 /// Rewrites one cell segment's formula comment for `edit` on `axis`
@@ -1555,6 +1492,122 @@ pub fn plan_table_edit(
     }
 }
 
+/// The byte ranges of every Markdown table of `source`, for hosts that
+/// choose a table by index.
+pub fn table_ranges(source: &str) -> Vec<Range<usize>> {
+    let all = lines(source, 0..source.len());
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index + 1 < all.len() {
+        let first = &source[all[index].clone()];
+        let second = &source[all[index + 1].clone()];
+        if first.contains('|') && second.contains('|') && second.contains('-') {
+            let mut end = all[index + 1].end;
+            let mut next = index + 2;
+            while next < all.len()
+                && !source[all[next].clone()].trim().is_empty()
+                && source[all[next].clone()].contains('|')
+            {
+                end = all[next].end;
+                next += 1;
+            }
+            out.push(all[index].start..end);
+            index = next;
+        } else {
+            index += 1;
+        }
+    }
+    out
+}
+
+/// A Markdown table as CSV text: the same shown cell texts, quoted where
+/// CSV needs it, with the note's line ending. Formulas are not part of a
+/// Markdown table, so nothing is dropped here.
+pub fn table_to_csv(source: &str, range: Range<usize>) -> Result<String, TableError> {
+    let parsed = parse_table(source, range)?;
+    let eol = if source[parsed.lines[0].end..].starts_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut out = String::new();
+    for (index, line) in parsed.lines.iter().enumerate() {
+        if index == 1 {
+            continue; // the alignment row is Markdown syntax, not data
+        }
+        let row = parse_row(source, line.clone());
+        let cells = row
+            .contents
+            .iter()
+            .map(|content| crate::sheet::quote(&shown(&source[content.clone()]), ','))
+            .collect::<Vec<_>>();
+        out.push_str(&cells.join(","));
+        out.push_str(eol);
+    }
+    Ok(out)
+}
+
+/// CSV text as a Markdown table: every cell is escaped for pipes and the
+/// shown values of formula cells are written, never the formulas. The
+/// caller replaces a table with this text through one revision-checked edit.
+pub fn csv_to_markdown_table(csv: &str, delimiter: Option<char>) -> String {
+    let values = crate::sheet::recalculate_sheet_ex(csv, delimiter).ok();
+    let sheet = crate::sheet::parse_ex(csv, delimiter).ok();
+    let width = sheet
+        .as_ref()
+        .map(|sheet| {
+            sheet
+                .rows
+                .iter()
+                .map(|row| row.cells.len())
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    if width == 0 {
+        return String::new();
+    }
+    let text = |row: usize, column: usize| -> String {
+        let raw = sheet
+            .as_ref()
+            .and_then(|sheet| sheet.rows.get(row))
+            .and_then(|record| record.cells.get(column))
+            .map(|cell| cell.value.clone())
+            .unwrap_or_default();
+        let computed = values
+            .as_ref()
+            .and_then(|values| values.get(row))
+            .and_then(|values| values.get(column))
+            .and_then(|value| value.clone());
+        escaped(&computed.unwrap_or(raw))
+    };
+    let mut out = String::new();
+    out.push('|');
+    for column in 0..width {
+        out.push(' ');
+        out.push_str(&text(0, column));
+        out.push_str(" |");
+    }
+    out.push('\n');
+    out.push('|');
+    for _ in 0..width {
+        out.push_str(" --- |");
+    }
+    out.push('\n');
+    if let Some(sheet) = sheet.as_ref() {
+        for row in 1..sheet.rows.len() {
+            out.push('|');
+            for column in 0..width {
+                out.push(' ');
+                out.push_str(&text(row, column));
+                out.push_str(" |");
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// [`plan_table_edit`] as JSON for the apps: `{"start_byte", "end_byte",
 /// "replacement"}`, `null` when nothing changes, or `{"error"}` in words.
 pub fn table_edit_json(source: &str, start: usize, end: usize, edit: &TableEdit) -> String {
@@ -1815,16 +1868,16 @@ mod tests {
     }
 
     #[test]
-    fn column_edits_keep_formula_comments_with_their_cells() {
+    fn column_edits_keep_cell_text_verbatim() {
         let table = "| Item | Qty | Total |\n|---|--:|--:|\n| Valve | 2 | 0 %% =B2*10 %% |\n| Pump | 1 | 0 %% =B3*10 %% |\n";
         let moved = apply_edit(table, &TableEdit::MoveColumn { from: 2, to: 0 }).unwrap();
-        // The comment travels with its cell, and its reference follows
-        // the Qty column to C (spreadsheet semantics).
+        // Markdown cells are plain text: a `%% … %%` cell moves verbatim and
+        // no references are rewritten (formulas live only in CSV).
         assert_eq!(
             moved,
-            "| Total | Item | Qty |\n|--:|---|--:|\n| 0 %% =C2*10 %% | Valve | 2 |\n| 0 %% =C3*10 %% | Pump | 1 |\n"
+            "| Total | Item | Qty |\n|--:|---|--:|\n| 0 %% =B2*10 %% | Valve | 2 |\n| 0 %% =B3*10 %% | Pump | 1 |\n"
         );
-        assert!(moved.contains("%% =C2*10 %% | Valve"));
+        assert!(moved.contains("%% =B2*10 %% | Valve"));
     }
 
     #[test]

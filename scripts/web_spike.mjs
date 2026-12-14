@@ -2079,7 +2079,8 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row header, column 1").press("Escape");
   await page.locator('.preview [data-cell="0:0"]').waitFor();
   await waitForBytes(page, TABLE, encode(oneCell.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
-  // Full screen has the same cells and exposes editing through its formula bar.
+  // Full screen has the same cells and edits through the cell contents bar;
+  // Markdown tables no longer have a formula bar (formulas live in CSV).
   // The preview has drawn the saved table first (the bytes can land before the redraw).
   await page.locator('.preview [data-cell="1:1"]', { hasText: "3" }).waitFor();
   await page.getByRole("button", { name: "Full screen" }).click();
@@ -2090,8 +2091,8 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual(await fullGrid.locator("thead th.sheet-letter").allTextContents(), ["A", "B"]);
   assert.deepEqual(await fullGrid.locator("tbody td").allTextContents(), ["Part", "Qty", "Valve | big", "3", "Pump", "1"]);
   assert.equal(await fullGrid.locator("thead th").first().evaluate((cell) => getComputedStyle(cell).position), "sticky");
-  assert.equal(await fullGrid.locator("input").count(), 0, "the formula bar is the single cell editor");
-  assert.equal(await tableView.getByRole("textbox", { name: "Formula bar" }).isEditable(), true);
+  assert.equal(await fullGrid.locator("input").count(), 0, "the cell bar is the single cell editor");
+  assert.equal(await tableView.getByRole("textbox", { name: "Cell contents" }).isEditable(), true);
   await tableView.getByRole("button", { name: "Close" }).click();
   await tableView.waitFor({ state: "detached" });
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
@@ -4412,22 +4413,20 @@ async function markdownGrid(kind, url) {
     await page.keyboard.press("ArrowRight");
     assert.equal(await dialog.getByLabel("Cell reference").textContent(), "B2");
     await page.keyboard.press("F2");
-    const formula = dialog.getByRole("textbox", { name: "Formula bar" });
-    await formula.fill("=A2*3");
-    await formula.press("Enter");
-    const withFormula = original.replace("| 2 | 1 |", "| 2 | 1 %% =A2*3 %% |");
-    await waitForBytes(page, path, encode(withFormula));
+    const contents = dialog.getByRole("textbox", { name: "Cell contents" });
+    await contents.fill("6");
+    await contents.press("Enter");
+    const edited = original.replace("| 2 | 1 |", "| 2 | 6 |");
+    await waitForBytes(page, path, encode(edited));
     await dialog.waitFor();
-    await dialog.getByRole("button", { name: "Recalculate", exact: true }).click();
-    const calculated = withFormula.replace("1 %%", "6 %%");
-    await waitForBytes(page, path, encode(calculated));
-    await dialog.waitFor();
+    // Markdown tables have no formula bar and no recalculation button.
+    assert.equal(await dialog.getByRole("button", { name: "Recalculate", exact: true }).count(), 0);
     const downloadPending = page.waitForEvent("download");
     await dialog.getByText("Export", { exact: true }).click();
     await dialog.getByRole("button", { name: "Export Markdown" }).click();
     const download = await downloadPending;
     assert.equal(download.suggestedFilename(), "table.md");
-    assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 %% =A2*3 %% |\r\n");
+    assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 |\r\n");
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
     await page.locator('.preview [data-cell="1:0"]').click({ button: "right" });
@@ -4493,6 +4492,82 @@ async function sheetAndBases(kind, url) {
     await waitForBytes(page, basePath, encode(base
       .replace("type: table", "type: cards")
       .replace("      - status\n", "      - priority\n      - status\n")));
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function csvTables(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+
+    // 1. A CSV fence is a live grid; a formula cell shows its value and the
+    // note keeps the formula text as one byte patch.
+    const blockPath = "Data/CSV block.md";
+    const blockSource = "# Parts\n\n```csv\nname,qty\nPump,2\n```\n\nEnd.\n";
+    await putExternal(page, blockPath, encode(blockSource));
+    await page.reload();
+    await openNote(page, blockPath, "preview");
+    await page.waitForFunction(() => document.querySelector("[data-csv-block]")
+      || document.querySelector(".preview .notice"));
+    const blockNotice = await page.locator(".preview .notice").textContent().catch(() => null);
+    assert.equal(blockNotice, null, `CSV block did not render: ${blockNotice}; errors: ${JSON.stringify(page.errors)}`);
+    const grid = page.locator('[data-csv-block="0"]');
+    await grid.waitFor();
+    const cell = grid.locator('[data-row="1"][data-column="1"]');
+    await cell.click();
+    await cell.press("Enter");
+    await grid.locator("input.cell-input").fill("=2*3");
+    await grid.locator("input.cell-input").press("Enter");
+    await waitForBytes(page, blockPath, encode(blockSource.replace("Pump,2", "Pump,=2*3")));
+    const computed = grid.locator('[data-row="1"][data-column="1"]');
+    for (let attempt = 0; attempt < 50 && (await computed.textContent())?.trim() !== "6"; attempt += 1) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.equal((await computed.textContent())?.trim(), "6");
+    assert.equal((await exportStore(page))[blockPath].toString("utf8"), blockSource.replace("Pump,2", "Pump,=2*3"));
+
+    // 2. A Markdown table offers conversion into a CSV block in the note.
+    const inNote = "Data/CSV convert block.md";
+    const table = "| Name | Qty |\n| --- | --- |\n| Pump | 6 |\n";
+    await putExternal(page, inNote, encode(table));
+    await page.reload();
+    await openNote(page, inNote, "preview");
+    await page.getByRole("button", { name: "Add formula", exact: true }).click();
+    await page.getByText("Formulas need a CSV table. Convert this table?").waitFor();
+    await page.getByRole("button", { name: "Convert to a CSV block in this note" }).click();
+    await waitForBytes(page, inNote, encode("```csv\nName,Qty\nPump,6\n```\n"));
+
+    // 3. The other choice saves a CSV file in the attachments folder and
+    // embeds it in place of the table.
+    const asFile = "Data/CSV convert file.md";
+    await putExternal(page, asFile, encode(table));
+    await page.reload();
+    await openNote(page, asFile, "preview");
+    await page.getByRole("button", { name: "Add formula", exact: true }).click();
+    await page.getByRole("button", { name: "Save as a CSV file in attachments" }).click();
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if (/!\[\[CSV convert file\.csv\]\]/.test((await exportStore(page))[asFile]?.toString("utf8") ?? "")) break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const stored = await exportStore(page);
+    assert.match(stored[asFile].toString("utf8"), /!\[\[CSV convert file\.csv\]\]/);
+    assert.equal(stored["Attachments/CSV convert file.csv"]?.toString("utf8"), "Name,Qty\nPump,6");
+
+    // 4. A CSV file embed is the same live grid.
+    const embedded = "Data/CSV embedded.md";
+    await putExternal(page, embedded, encode("See:\n\n![[Parts data.csv]]\n"));
+    await putExternal(page, "Attachments/Parts data.csv", encode("Qty,Total\n2,=A2*3\n"));
+    await page.reload();
+    await openNote(page, embedded, "preview");
+    const embeddedGrid = page.locator(".sheet-grid");
+    await embeddedGrid.waitFor();
+    const formulaCell = embeddedGrid.locator('[title="=A2*3"]');
+    await formulaCell.waitFor();
+    assert.equal((await formulaCell.textContent())?.trim(), "6");
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
@@ -4767,6 +4842,7 @@ try {
     if (only === "markdown-grid") { await markdownGrid(kind, url); continue; }
     if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
     if (only === "sheet-bases") { await sheetAndBases(kind, url); continue; }
+    if (only === "csv-tables") { await csvTables(kind, url); continue; }
     if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
     if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
     if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
@@ -4790,6 +4866,7 @@ try {
     await markdownGrid(kind, url);
     await embeddedBases(kind, url);
     await sheetAndBases(kind, url);
+    await csvTables(kind, url);
     await graphWorkspace(kind, url);
     await tasksWorkspace(kind, url);
     await commentWorkspace(kind, url);

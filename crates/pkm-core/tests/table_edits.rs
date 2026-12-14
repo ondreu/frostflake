@@ -122,10 +122,6 @@ proptest! {
             // The framing bytes outside the table are untouched.
             prop_assert!(next.starts_with("Before"), "{next:?}");
             prop_assert!(next.ends_with("After{eol}"), "{next:?}");
-            // Still a table the recalculator can read.
-            let next_range = table_range(&next);
-            let _ = pkm_core::table_recalc::recalculate_table(&next, next_range)
-                .expect("the edited table must still parse");
             source = next;
         }
     }

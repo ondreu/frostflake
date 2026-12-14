@@ -127,7 +127,7 @@ fn hearth_vault_helpers_are_id_scoped_revision_checked_and_keep_removed_cards() 
 }
 
 #[test]
-fn every_seeded_note_parses_its_links_resolve_and_its_table_is_current() {
+fn every_seeded_note_parses_and_its_links_resolve() {
     let plan = seed_plan(TODAY);
     let paths: Vec<&str> = plan.iter().map(|file| file.path.as_str()).collect();
     for file in &plan {
@@ -141,20 +141,6 @@ fn every_seeded_note_parses_its_links_resolve_and_its_table_is_current() {
             }
         }
     }
-    let table = plan
-        .iter()
-        .find(|file| file.path == "Projects/Atlas.md")
-        .unwrap();
-    let text = std::str::from_utf8(&table.bytes).unwrap();
-    let range = pkm_core::table_recalc::table_ranges(text)
-        .into_iter()
-        .next()
-        .expect("the sample project holds a table");
-    let patches = pkm_core::table_recalc::recalculate_table(text, range).unwrap();
-    assert!(
-        patches.is_empty(),
-        "stored table values are current: {patches:?}"
-    );
 }
 
 fn markdown_links(text: &str) -> Vec<String> {
