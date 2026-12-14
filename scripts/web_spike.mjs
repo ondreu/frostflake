@@ -4179,6 +4179,8 @@ async function sourceReadOnlyHint(kind, url) {
     await openNote(page, path, "source");
     assert.equal(await markdown(page).evaluate((field) => field.readOnly), true,
       "the Markdown field must stay read-only");
+    assert.equal(await page.getByLabel("Replacement").count(), 1,
+      "the hint must not also label the Markdown field as Replacement");
     const pane = await page.locator("form.replacement").locator("xpath=..").innerText();
     assert.match(pane, /read-only/i, "the read-only Source field must say it is read-only at the caret");
     assert.match(pane, /use Replacement below/i, "the hint must name the edit path");
