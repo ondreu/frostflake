@@ -306,7 +306,6 @@ try {
     await openReadOnlySettings();
     // A read-only vault must give the habit card a clear state, never a
     // stopped worker or a permission prompt for a write it cannot make.
-    await external.getByLabel("Hearth settings", { exact: true }).click();
     await external.getByRole("button", { name: "Add artifact", exact: true }).click();
     const externalLibrary = external.getByRole("dialog", { name: "Add artifact" });
     await externalLibrary.locator('input[type="search"]').fill("Habit tracker · Daily notes");
