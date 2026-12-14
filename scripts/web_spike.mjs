@@ -3505,20 +3505,17 @@ async function objects(kind, url) {
       const value = (await exportStore(page))[path];
       if (value === undefined) return undefined;
       // A base written by the host can arrive as a typed array whose
-      // toString("utf8") comma-joins bytes; decode the bytes explicitly.
-      if (typeof value === "string") {
-        // Some stores hand back a typed array rendered with Array#toString.
-        // Accept whitespace and a trailing newline around each byte.
-        const parts = value.split(",").map((part) => Number(part.trim()));
-        if (parts.length > 1 && parts.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
-          return Buffer.from(parts).toString("utf8");
-        }
-        return value;
+      // toString() comma-joins its bytes; read its bytes, or decode the
+      // comma-joined rendering when that is what the store handed back.
+      if (Buffer.isBuffer(value) || ArrayBuffer.isView(value)) {
+        return Buffer.from(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)).toString("utf8");
       }
-      const bytes = Array.from(value);
-      return bytes.length > 0 && bytes.every((byte) => typeof byte === "number")
-        ? Buffer.from(bytes).toString("utf8")
-        : String(value);
+      const text = String(value);
+      const parts = text.split(",").map((part) => Number(part.trim()));
+      if (parts.length > 1 && parts.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+        return Buffer.from(parts).toString("utf8");
+      }
+      return text;
     };
     // The fixture's Person definition lives in its template frontmatter.
     assert.match(await storeText("Templates/Person.md"), /frostflake:\n  name: Person\n/);
