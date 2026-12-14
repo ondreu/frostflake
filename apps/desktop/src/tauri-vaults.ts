@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-history";
+import type { AtRestStatus } from "../../../packages/ui/src/at-rest";
 import type { KnownVault, PresetChoice, VaultHost } from "../../../packages/ui/src/welcome";
 
 /** The open vault, as the desktop reports it; null on the welcome screen. */
@@ -11,6 +12,9 @@ export type PlatformInfo = { mobile: boolean; folder_picker: boolean };
 export const setVaultWritable = (writable: boolean) => invoke<VaultInfo>("set_vault_writable", { writable });
 
 export const currentVault = () => invoke<VaultInfo | null>("current_vault");
+
+/** Read-only encryption-at-rest answer for the open vault. */
+export const vaultAtRest = () => invoke<AtRestStatus>("vault_at_rest");
 
 export const appPlatform = () => invoke<PlatformInfo>("platform_info");
 

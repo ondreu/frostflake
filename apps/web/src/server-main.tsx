@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
+import { AtRestSection, webAtRest } from "../../../packages/ui/src/at-rest.tsx";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SettingsProvider } from "../../../packages/ui/src/settings.tsx";
 import "../../../packages/ui/src/tokens.css";
@@ -158,6 +159,7 @@ function Ready({ state, host }: { state: Extract<ServerState, { kind: "ready" }>
             <section className="vault-settings-view" aria-label="Vault">
               <h3>Web session</h3>
               <p className="instruction">Nothing is kept on this computer.</p>
+              <AtRestSection status={webAtRest()} vaultKey="server-session" />
             </section>
           ),
         }]} />
