@@ -134,6 +134,14 @@ function filterExpression(row: FilterRow): string | null {
   }
 }
 
+function moveItem<T>(items: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return items;
+  const next = [...items];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}
+
 export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCancel }: {
   host: NoteHost;
   path: string | null;
@@ -160,6 +168,8 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
   const [problem, setProblem] = useState("");
   const [saving, setSaving] = useState(false);
   const [groupDraft, setGroupDraft] = useState("");
+  const [dragChip, setDragChip] = useState<{ list: "order" | "groups"; index: number } | null>(null);
+  const [dragOver, setDragOver] = useState<{ list: "order" | "groups"; index: number } | null>(null);
   const filtersTouched = useRef(false);
   const groupTouched = useRef(false);
   const orderTouched = useRef(false);
@@ -206,6 +216,41 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
     if (!value) return;
     orderTouched.current = true;
     setOrder((currentOrder) => currentOrder.includes(value) ? currentOrder : [...currentOrder, value]);
+  }
+
+  function reorder(list: "order" | "groups", from: number, to: number) {
+    if (from === to) return;
+    if (list === "order") {
+      orderTouched.current = true;
+      setOrder((currentOrder) => moveItem(currentOrder, from, to));
+    } else {
+      groupTouched.current = true;
+      setGroupOrder((currentGroups) => moveItem(currentGroups, from, to));
+    }
+  }
+
+  function chipDragProps(list: "order" | "groups", index: number) {
+    return {
+      draggable: true,
+      onDragStart: (event: React.DragEvent) => {
+        setDragChip({ list, index });
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", String(index));
+      },
+      onDragOver: (event: React.DragEvent) => {
+        if (!dragChip || dragChip.list !== list) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        setDragOver({ list, index });
+      },
+      onDrop: (event: React.DragEvent) => {
+        event.preventDefault();
+        if (dragChip && dragChip.list === list) reorder(list, dragChip.index, index);
+        setDragChip(null);
+        setDragOver(null);
+      },
+      onDragEnd: () => { setDragChip(null); setDragOver(null); },
+    };
   }
 
   function addGroupValue(value: string) {
@@ -322,7 +367,9 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
         <legend>{t("bases.viewColumns", "Columns")}</legend>
         <div className="base-chip-list">
           {order.map((id, index) => (
-            <span className="base-chip" key={`${id}-${index}`}>
+            <span className={`base-chip${dragOver?.list === "order" && dragOver.index === index ? " drag-over" : ""}${dragChip?.list === "order" && dragChip.index === index ? " dragging" : ""}`}
+              key={`${id}-${index}`} data-chip={id} {...chipDragProps("order", index)}>
+              <span className="base-chip-grip" aria-hidden="true"><Icon name="grip" /></span>
               {columnName(id)}
               <button type="button" className="icobtn" aria-label={t("bases.removeColumn", "Remove column")}
                 onClick={() => { orderTouched.current = true; setOrder((currentOrder) => currentOrder.filter((_, columnIndex) => columnIndex !== index)); }}>
@@ -373,7 +420,9 @@ export function BaseDefinitionEditor({ host, path, result, view, onSaved, onCanc
         <legend>{t("bases.viewGroupOrder", "Group order")}</legend>
         <div className="base-chip-list">
           {groupOrder.map((value, index) => (
-            <span className="base-chip" key={`${value}-${index}`}>
+            <span className={`base-chip${dragOver?.list === "groups" && dragOver.index === index ? " drag-over" : ""}${dragChip?.list === "groups" && dragChip.index === index ? " dragging" : ""}`}
+              key={`${value}-${index}`} data-chip={value} {...chipDragProps("groups", index)}>
+              <span className="base-chip-grip" aria-hidden="true"><Icon name="grip" /></span>
               {value}
               <button type="button" className="icobtn" aria-label={t("bases.removeGroupValue", "Remove group value")}
                 onClick={() => { groupTouched.current = true; setGroupOrder((currentGroups) => currentGroups.filter((_, groupIndex) => groupIndex !== index)); }}>

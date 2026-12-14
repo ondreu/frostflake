@@ -1232,5 +1232,11 @@ th:hover > .table-col-handle .table-handle-trigger,
 .base-chip { display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px var(--space-2) 2px var(--space-3);
   border-radius: var(--radius-pill); background: var(--color-accent-soft); color: var(--color-accent-ink); font-size: var(--type-meta); }
 .base-chip .icobtn { width: 20px; min-width: 20px; height: 20px; min-height: 20px; padding: 0; }
+.base-chip { cursor: grab; }
+.base-chip:active { cursor: grabbing; }
+.base-chip-grip { display: inline-flex; color: var(--color-text-muted); }
+.base-chip-grip .icon { width: 12px; height: 12px; }
+.base-chip.dragging { opacity: .45; }
+.base-chip.drag-over { box-shadow: inset 2px 0 0 var(--color-accent-ink); }
 .base-chip-add { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 @media (max-width: 560px) { .base-filter-row { grid-template-columns: 1fr; } }
