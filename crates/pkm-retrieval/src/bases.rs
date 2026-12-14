@@ -2429,12 +2429,12 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
             scalar("endField", &edit.end_field);
             scalar("coverImage", &edit.cover_image);
             let mut list = |key: &str, value: &Option<Vec<String>>| {
-                if let Some(items) = value {
-                    if !items.is_empty() {
-                        hints.push(format!("      {key}:"));
-                        for item in items {
-                            hints.push(format!("        - {}", yaml_scalar(item)));
-                        }
+                if let Some(items) = value
+                    && !items.is_empty()
+                {
+                    hints.push(format!("      {key}:"));
+                    for item in items {
+                        hints.push(format!("        - {}", yaml_scalar(item)));
                     }
                 }
             };
@@ -2444,8 +2444,9 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
             let affinity =
                 disk_type.is_some() || !hints.is_empty() || matches!(edit.render, Some(None));
             if affinity && !plainva_present {
-                if let Some(disk) = disk_type {
-                    if is_view(start) {
+                if let Some(disk) = disk_type
+                    && is_view(start)
+                {
                         let line = lines[start].trim_end_matches(['\n', '\r']);
                         if line
                             .strip_prefix("  - ")
@@ -2463,7 +2464,6 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
                                 });
                             }
                         }
-                    }
                 }
                 let block = if hints.is_empty() {
                     String::new()

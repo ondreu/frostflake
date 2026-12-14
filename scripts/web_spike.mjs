@@ -1413,7 +1413,7 @@ async function scenario(kind, url, workspace) {
   await item.waitFor();
   assert.equal(await page.locator("table.base-grid:not(.base-list)").count(), 0);
   assert.deepEqual(await page.locator("table.base-list thead th").allTextContents(), ["Name", "status", "aliases"]);
-  assert.deepEqual(await item.locator("td .base-list-prop").allTextContents(), ["done"]);
+  assert.deepEqual(await item.locator("td .base-list-prop").allTextContents(), ["status: done"]);
   await page.getByRole("tab", { name: "Done cards" }).click();
   const baseCard = page.locator(`article.base-card[data-path="${OLD}"]`);
   await baseCard.waitFor();
