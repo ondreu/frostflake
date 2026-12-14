@@ -3507,10 +3507,13 @@ async function objects(kind, url) {
       // A base written by the host can arrive as a typed array whose
       // toString("utf8") comma-joins bytes; decode the bytes explicitly.
       if (typeof value === "string") {
-        const digits = value.trim();
-        return /^\d+(,\d+)*$/.test(digits)
-          ? Buffer.from(digits.split(",").map(Number)).toString("utf8")
-          : value;
+        // Some stores hand back a typed array rendered with Array#toString.
+        // Accept whitespace and a trailing newline around each byte.
+        const parts = value.split(",").map((part) => Number(part.trim()));
+        if (parts.length > 1 && parts.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
+          return Buffer.from(parts).toString("utf8");
+        }
+        return value;
       }
       const bytes = Array.from(value);
       return bytes.length > 0 && bytes.every((byte) => typeof byte === "number")
@@ -3551,7 +3554,6 @@ async function objects(kind, url) {
     assert.match(bookTemplate, /status: to-read/);
     assert.match(bookTemplate, /## Summary/);
     const bookBase = await storeText("Books/Book.base");
-    console.log("DEBUG bookBase", typeof bookBase, bookBase?.constructor?.name, String(bookBase).slice(0, 60));
     assert.match(bookBase, /type == "Book"/);
     assert.match(bookBase, /- author\n/);
     await list.locator('li[data-type="Book"]').waitFor();
