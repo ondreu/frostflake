@@ -24,9 +24,15 @@ fn restore_uses_a_numbered_name_when_a_directory_holds_the_original_path() {
 
     let receipt = vault.restore_from_trash(".trash/Plan.md").unwrap();
     assert_eq!(receipt.original_path, "Plan.md");
-    assert!(receipt.taken, "a directory at the original path must count as taken");
+    assert!(
+        receipt.taken,
+        "a directory at the original path must count as taken"
+    );
     assert_eq!(receipt.path, "Plan.md (2).md");
-    assert_eq!(fs::read(root.path().join("Plan.md (2).md")).unwrap(), b"# Plan\n");
+    assert_eq!(
+        fs::read(root.path().join("Plan.md (2).md")).unwrap(),
+        b"# Plan\n"
+    );
     assert_eq!(
         fs::read(root.path().join("Plan.md/keep.txt")).unwrap(),
         b"keep\n",

@@ -925,10 +925,7 @@ fn dropped_reply_pushed_edit_survives_the_later_tombstone() {
             token: 1,
         },
         Op::DropReply { device: 1 },
-        Op::Delete {
-            device: 1,
-            slot: 1,
-        },
+        Op::Delete { device: 1, slot: 1 },
     ];
     let kept = run(&ops, 3);
     assert!(
