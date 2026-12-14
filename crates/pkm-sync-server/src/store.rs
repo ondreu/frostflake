@@ -2674,10 +2674,33 @@ impl Store {
             created.push(head.map(|(_, created)| from_sql(created)));
         }
         if !conflicts.is_empty() {
+            // Preserve each losing version as retained history (no head
+            // move, no sequence bump): its bytes are the other side of a
+            // pending conflict every device must be able to fetch. The
+            // version is stored under its own id; file_versions lists it.
+            for version in &push.versions {
+                if conflicts.contains(&version.file_id) {
+                    let stored: Option<i64> = transaction.query_row(
+                        "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
+                        params![vault.to_string(), version.version_id.to_string()],
+                        |row| row.get(0),
+                    ).optional()?;
+                    if stored.is_none() {
+                        // Retained rows carry seq 0; heads/changes queries
+                        // order by seq and join heads, so seq-0 rows are
+                        // invisible there and visible to file_versions.
+                        transaction.execute(
+                            "INSERT INTO versions (vault_id, seq, version_id, file_id, body, device_id) VALUES (?1, 0, ?2, ?3, ?4, ?5)",
+                            params![vault.to_string(), version.version_id.to_string(), version.file_id.to_string(), body_of(version), device.to_string()],
+                        )?;
+                    }
+                }
+            }
             let heads = conflicts
                 .iter()
                 .map(|file| head_of(&transaction, vault, *file))
                 .collect::<Result<Vec<_>>>()?;
+            transaction.commit()?;
             return Ok(PushResult::Conflict { heads });
         }
 

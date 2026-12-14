@@ -1969,7 +1969,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     let mut loser = Version { version_id: loser_id, file_id, key_epoch: self.keys.current_epoch(), parent: Some(file.version), group: None, content: Content::Chunks { blobs: blobs.into_iter().map(|(b, _)| b).collect() }, metadata: String::new() };
                     let metadata = Metadata { path: path.to_owned(), revision: revision_of(&ours), size: ours.len() as u64, device: self.device.clone(), display_time_ms: self.now_ms };
                     loser.metadata = seal_metadata(self.keys, self.vault, &loser, &metadata)?;
-                    let push_result = self.transport.push(&Push::new(vec![loser])).await; eprintln!("DEBUG loser push: {push_result:?}");
+                    let _ = self.transport.push(&Push::new(vec![loser])).await;
                 }
                 self.replica.write(path, theirs, Some(current)).await?;
                 local.wrote(path, theirs);
