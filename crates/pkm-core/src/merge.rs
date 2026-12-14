@@ -898,7 +898,7 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
                 // Both sides deleted (some of) the same base lines and
                 // edited different remaining lines: the deletions agree,
                 // so resolve base line by base line (December 2026).
-                if let Some(text) = merge_both_deleted(&base, &ours, &theirs) { eprintln!("DEBUG both_deleted base={base:?} ours={ours:?} theirs={theirs:?} -> {text:?}");
+                if let Some(text) = merge_both_deleted(&base, &ours, &theirs) {
                     merged.push_str(&text);
                     continue;
                 }
@@ -953,9 +953,10 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
 /// insertions attached to the following base line (or trailing).
 /// Returns `(per_base_line, trailing_insertions)` where each entry is
 /// `(insertions_before, version_lines)`.
-fn side_versions<'a>(base: &[&'a str], side: &[&'a str]) -> Vec<(Vec<&'a str>, Vec<&'a str>)> {
+fn side_versions<'a>(base: &[&'a str], side: &[&'a str]) -> (Vec<(Vec<&'a str>, Vec<&'a str>)>, Vec<&'a str>) {
     let matched = matches(base, side);
     let mut out: Vec<(Vec<&'a str>, Vec<&'a str>)> = vec![(Vec::new(), Vec::new()); base.len()];
+    let mut trailing: Vec<&'a str> = Vec::new();
     let mut anchors: Vec<(usize, usize)> = matched
         .iter()
         .enumerate()
@@ -980,8 +981,8 @@ fn side_versions<'a>(base: &[&'a str], side: &[&'a str]) -> Vec<(Vec<&'a str>, V
                 }
             } else if bi < base.len() {
                 out[bi].0 = gap_side.to_vec();
-            } else if let Some(last) = out.last_mut() {
-                last.0 = gap_side.to_vec();
+            } else {
+                trailing = gap_side.to_vec();
             }
         } else {
             // Fewer side lines than base lines: deletions (and changes
@@ -1008,7 +1009,7 @@ fn side_versions<'a>(base: &[&'a str], side: &[&'a str]) -> Vec<(Vec<&'a str>, V
             ps = si + 1;
         }
     }
-    out
+    (out, trailing)
 }
 
 /// Resolves a conflicted region where both sides deleted some of the
@@ -1028,7 +1029,7 @@ fn merge_both_deleted(base: &str, ours: &str, theirs: &str) -> Option<String> {
     if bl.is_empty() || ol.is_empty() || tl.is_empty() {
         return None;
     }
-    let (ov, tv) = (side_versions(&bl, &ol), side_versions(&bl, &tl));
+    let ((ov, o_trail), (tv, t_trail)) = (side_versions(&bl, &ol), side_versions(&bl, &tl));
     let deleted_marker = "\u{1}deleted";
     let mut out = String::new();
     for index in 0..bl.len() {
@@ -1097,6 +1098,18 @@ fn merge_both_deleted(base: &str, ours: &str, theirs: &str) -> Option<String> {
             out.push_str(o_line);
         } else {
             return None;
+        }
+    }
+    if o_trail == t_trail {
+        for line in &t_trail {
+            out.push_str(line);
+        }
+    } else {
+        for line in &t_trail {
+            out.push_str(line);
+        }
+        for line in &o_trail {
+            out.push_str(line);
         }
     }
     Some(out)
