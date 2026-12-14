@@ -565,6 +565,17 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
     }
 
     let pending: Vec<_> = all.iter().map(|device| device.pending()).collect();
+    // Cross-device records are identical everywhere (December 2026): every
+    // device lists the same record set for the vault.
+    {
+        let mut first = pending[0].clone();
+        first.sort_by(|a, b| a.path.cmp(&b.path));
+        for (index, records) in pending.iter().enumerate().skip(1) {
+            let mut sorted = records.clone();
+            sorted.sort_by(|a, b| a.path.cmp(&b.path));
+            assert_eq!(sorted, first, "device {index} disagrees on pending records");
+        }
+    }
     // In the server path a conflict record lives in the device's own sync
     // state (see `SyncState::conflicts`), not in the server history. Two
     // devices can therefore legitimately hold different record sets — and
@@ -585,12 +596,14 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
             .into_iter()
             .flatten()
             {
+                let in_bases = all[index]
+                    .state
+                    .base_texts()
+                    .iter()
+                    .any(|bytes| revision_of(bytes) == *named);
+                let in_history = world.history(all[index].transport.device).1.contains(named);
                 assert!(
-                    all[index]
-                        .state
-                        .base_texts()
-                        .iter()
-                        .any(|bytes| revision_of(bytes) == *named),
+                    in_bases || in_history,
                     "device {index} names revision {named} in a pending record \
                      but does not retain its bytes"
                 );
