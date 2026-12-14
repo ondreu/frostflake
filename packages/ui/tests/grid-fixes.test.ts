@@ -27,7 +27,7 @@ test("empty table cells keep a one-line row height in both densities and on phon
   const css = src("ui.css") + src("workspace.css");
   expectMatch(tokens, /--row-height:\s*38px/, "comfortable row height");
   expectMatch(tokens, /\[data-density="compact"\][^}]*--row-height:\s*28px/, "compact row height");
-  expectMatch(css, /:root[^}]*--row-height:\s*44px/, "phone row height");
+  expectMatch(tokens, /:root[^}]*--row-height:\s*44px/, "phone row height");
   const rule = capture(css, /\.u-table\s+:is\(th,\s*td\)[^{]*\{([^}]*)\}/, "cell height rule");
   expectMatch(rule[1], /height:\s*var\(--row-height\)/, "row height on cells");
   // The whole cell, not a text run inside it, is the click target.
@@ -46,7 +46,8 @@ test("Markdown tables use hairline token borders and the 8px outer radius", () =
 
 test("editing a table cell edits in place and never swaps in a sized input", () => {
   const cell = tableCellSource();
-  expectMatch(cell, /contentEditable/, "in-place editable cell");
+  expectMatch(cell, /inPlaceCellEditable\(true, canWrite\)/, "in-place editable cell helper");
+  expectMatch(src("grid-tools.ts"), /contentEditable:\s*editing && canWrite/, "helper edits the cell itself");
   expectNoMatch(cell, /cell-input/, "no replacement input");
   expectMatch(cell, /textContent\s*=/, "editable cell seeded from cell text");
 });
@@ -54,7 +55,7 @@ test("editing a table cell edits in place and never swaps in a sized input", () 
 test("the full-grid toolbar spans the pane and offers the designed tools", async () => {
   const sheet = src("sheet.tsx");
   const css = src("workspace.css");
-  expectMatch(sheet, /className="grid-view/, "grid view class");
+  expectMatch(sheet, /className=\{`grid-view/, "grid view class");
   expectMatch(sheet, /className="grid-tools/, "grid tools class");
   expectMatch(sheet, /className="grid-pill/, "grid tool pill");
   expectMatch(sheet, /className="sheet-wrap/, "sheet scroll wrapper");
@@ -71,7 +72,7 @@ test("the full-grid toolbar spans the pane and offers the designed tools", async
   expectMatch(sheet, /GRID_TOOLS/, "sheet uses the shared tools");
   expectMatch(src("markdown-grid.tsx"), /GRID_TOOLS/, "markdown grid uses the shared tools");
   for (const tool of GRID_TOOLS) {
-    assert.ok(tool.key.startsWith("grid.") && /".+"/.test(tool.english),
+    assert.ok(tool.key.startsWith("grid.") && tool.english.length > 0,
       `${tool.id} needs a stable i18n key with an English default`);
   }
 });

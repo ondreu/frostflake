@@ -446,6 +446,8 @@ type ViewState = {
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
+  /** Table→CSV writes go through the controller so the open note follows the file. */
+  onConverted: (saved: Snapshot) => void;
   mermaid?: MermaidParts;
   undo: () => void;
   redo: () => void;
@@ -2643,6 +2645,11 @@ class NoteController {
     });
   }
 
+  /** Adopt a note written by a shared part outside a Tiptap transaction. */
+  adoptExternal(snapshot: Snapshot): void {
+    void this.enqueue(async () => { await this.adopt(snapshot); });
+  }
+
   /**
    * A property edit: the core plans the byte patch from the latest source,
    * after any open text edit; a stale revision is planned again on the latest
@@ -3590,6 +3597,7 @@ export default function RichEditor(props: PreviewProps) {
       follow: (target) => void follow(target),
       openPath,
       taskRefresh,
+      onConverted: (saved) => { controller.adoptExternal(saved); },
       editBaseProperty: canWrite ? async (path, edit) => {
         if (path === note.path) {
           if (!(await controller.editProperties(edit))) throw new Error(t("bases.cellRefused", "The cell could not be saved."));

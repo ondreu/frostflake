@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { columnName } from "./grid";
+import { GRID_TOOLS, filteredRowIndices, inferColumnType, sortedViewIndices } from "./grid-tools";
 import { errorMessage, type CsvBlockData, type NoteHost, type Patch, type SheetFormulas, type SheetGrid, type Snapshot } from "./host";
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress } from "./grid-controls";
 import { Icon } from "./icons";
@@ -45,6 +46,9 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
   const [block, setBlock] = useState<CsvBlockData | null>(null);
   const [active, setActive] = useState<Position>({ row: 0, column: 0 });
   const [editing, setEditingState] = useState<{ at: Position; draft: string } | null>(null);
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<boolean | null>(null);
+  const [freeze, setFreeze] = useState(false);
   /** The open edit, read by blur handlers that run after it closed. */
   const open = useRef(false);
   const setEditing = (next: { at: Position; draft: string } | null) => {
@@ -211,38 +215,80 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
       "sheet.xlsx", bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
   }
 
+  const filtered = filteredRowIndices(rows, query);
+  const ordered = sort === null ? filtered : sortedViewIndices(rows, filtered, active.column, sort);
+  const viewRows = [...ordered, ...(canWrite && !query ? [rows.length] : [])];
+  const typeHint = inferColumnType(rows, active.column);
+  const tool = (id: string, label?: string, onClick?: () => void, pressed?: boolean, disabled?: boolean) => {
+    const def = GRID_TOOLS.find((item) => item.id === id)!;
+    const name = label ?? t(def.key, def.english);
+    return <button key={id} type="button" className="icobtn" aria-label={name} title={name}
+      aria-pressed={pressed} disabled={disabled} onClick={onClick}><Icon name={def.icon as "undo"} /></button>;
+  };
+  async function deleteRow() {
+    if (blockIndex === undefined || active.row >= rows.length) return;
+    onStatus("Saving…");
+    try {
+      const patch = await host.planCsvBlockEdit(note.source, blockIndex, { op: "delete_row", row: active.row });
+      if (patch) onNote(await host.editNote({ path: note.path, revision: note.revision, patches: [patch] }));
+      onStatus("Saved.");
+    } catch (error) {
+      onStatus(errorMessage(error));
+    }
+  }
+
   return (
-    <div className="sheet-layout sheet-formulas" data-csv-block={blockIndex ?? undefined}
+    <div className={`grid-view${freeze ? " sheet-freeze" : ""}`} data-csv-block={blockIndex ?? undefined}
       data-csv-info={block?.info}>
-      <div className="grid-toolbar">
-        <button type="button" className="secondary" onClick={() => downloadGrid("sheet.csv", "text/csv", csvText(rows))}>
-          {t("grid.exportCsv", "Export CSV")}
-        </button>
-        <button type="button" className="icobtn" aria-label={t("grid.recalculate", "Recalculate")}
-          title={t("grid.recalculate", "Recalculate")} onClick={() => {
-            setFormulas(null);
-            if (blockIndex !== undefined) {
-              void host.csvBlock(note.source, blockIndex).then(
-                (next) => setFormulas({ values: next.values }),
-                (error) => setFormulas({ error: errorMessage(error) }));
-            } else {
-              void host.sheetFormulas(note.source).then(setFormulas,
-                (error) => setFormulas({ error: errorMessage(error) }));
-            }
-          }}><Icon name="refresh" /></button>
-        {onConvertBack && canWrite && <button type="button" className="secondary" data-convert-back
-          onClick={onConvertBack}>Convert back to Markdown table</button>}
-        {host.exportXlsx && <button type="button" className="secondary" onClick={exportXlsx}>
-          {t("grid.exportXlsx", "Export XLSX")}
-        </button>}
-        <small className="formula-status">{formulaStatus}</small>
+      <div className="grid-tools" role="toolbar" aria-label={t("grid.toolbar", "Grid formatting")}>
+        <div className="grid-pill">
+          {tool("undo", t("grid.undoNote", "Undo in the note"), undefined, undefined, true)}
+          {tool("redo", t("grid.redoNote", "Redo in the note"), undefined, undefined, true)}
+          {tool("sort", t("grid.sortView", "Sort view"), () => setSort(sort === false ? null : false), sort === false)}
+          {tool("addRow", undefined, () => setActive({ row: rows.length, column: active.column }), undefined, !canWrite)}
+          {tool("addColumn", undefined, () => setActive({ row: active.row, column: columns - 1 }), undefined, !canWrite)}
+          {tool("columnType", t("grid.columnType", "Column type"))}
+          {tool("formula", undefined, () => table.current?.closest(".grid-view")?.querySelector<HTMLInputElement>(".cell-bar input")?.focus())}
+          {tool("freeze", undefined, () => setFreeze(!freeze), freeze)}
+          {tool("delete", undefined, () => void deleteRow(), undefined, !canWrite || blockIndex === undefined)}
+        </div>
+        <div className="row">
+          <label className="grid-filter">
+            <span className="sr-only">{t("grid.filter", "Filter rows")}</span>
+            <input type="search" value={query} placeholder={t("grid.filter", "Filter rows")}
+              aria-label={t("grid.filter", "Filter rows")} onChange={(event) => setQuery(event.currentTarget.value)} />
+          </label>
+          <output className="grid-column-type" title={t("grid.columnTypeHint", "Display hint; plain text is stored")}
+            aria-label={t("grid.columnType", "Column type")}>{t(`grid.type.${typeHint}`, typeHint)}</output>
+          <button type="button" className="secondary" onClick={() => downloadGrid("sheet.csv", "text/csv", csvText(rows))}>
+            {t("grid.exportCsv", "Export CSV")}
+          </button>
+          <button type="button" className="icobtn" aria-label={t("grid.recalculate", "Recalculate")}
+            title={t("grid.recalculate", "Recalculate")} onClick={() => {
+              setFormulas(null);
+              if (blockIndex !== undefined) {
+                void host.csvBlock(note.source, blockIndex).then(
+                  (next) => setFormulas({ values: next.values }),
+                  (error) => setFormulas({ error: errorMessage(error) }));
+              } else {
+                void host.sheetFormulas(note.source).then(setFormulas,
+                  (error) => setFormulas({ error: errorMessage(error) }));
+              }
+            }}><Icon name="refresh" /></button>
+          {onConvertBack && canWrite && <button type="button" className="secondary" data-convert-back
+            onClick={onConvertBack}>Convert back to Markdown table</button>}
+          {host.exportXlsx && <button type="button" className="secondary" onClick={exportXlsx}>
+            {t("grid.exportXlsx", "Export XLSX")}
+          </button>}
+        </div>
       </div>
-      <div className="formula-bar" aria-label={t("grid.formulaBar", "Formula bar")}>
+      <div className="formula" aria-label={t("grid.formulaBar", "Formula bar")}>
         <b>{gridAddress(active)}</b><span className="muted">fx</span>
         <span data-sheet-formula>{value(active)}</span>
+        <small className="formula-status">{formulaStatus}</small>
       </div>
       <CellBar key={gridAddress(active)} at={active} value={value(active)} canWrite={canWrite} onCommit={(draft) => void commit(active, draft)} />
-      <div className="base-scroll sheet-scroll">
+      <div className="sheet-wrap">
         <table className="base-grid sheet-grid" role="grid" aria-label="Sheet" ref={table}
         aria-rowcount={height} aria-colcount={columns} aria-readonly={!canWrite}>
         <thead>
@@ -254,7 +300,7 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
           </tr>
         </thead>
         <tbody>
-          {Array.from({ length: height }, (_, row) => (
+          {viewRows.map((row) => (
             <tr key={row} className={row === 0 ? "sheet-head" : undefined}>
               <th className="sheet-number" scope="row" aria-hidden="true">{row + 1}</th>
               {Array.from({ length: columns }, (_, column) => cell({ row, column }, row === 0))}
