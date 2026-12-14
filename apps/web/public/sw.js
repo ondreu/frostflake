@@ -5,7 +5,9 @@
 const PREFIX = "frostflake-app-";
 const ACTIVE = `${PREFIX}active`;
 const MANIFEST = new URL("sw-manifest.json", self.registration.scope).href;
-let checking = false;
+// Checks are queued, never dropped. The app posts one on load and another on
+// `online`, so a build deployed between those posts must still be announced.
+let checks = Promise.resolve();
 
 async function activeVersion() {
   const marker = await caches.open(ACTIVE);
@@ -45,9 +47,7 @@ async function commit(data) {
   }
 }
 
-async function checkUpdate() {
-  if (checking) return;
-  checking = true;
+async function runCheck() {
   try {
     const data = await readManifest();
     if (!data || (await activeVersion()) === data.version) return;
@@ -56,9 +56,14 @@ async function checkUpdate() {
     for (const client of clients) client.postMessage({ type: "FF_UPDATE_AVAILABLE", version: data.version });
   } catch {
     // A background failure must never disturb the page that is already open.
-  } finally {
-    checking = false;
   }
+}
+
+function checkUpdate() {
+  // Serialize instead of returning early: an early return would discard a
+  // check whose manifest became current only after the in-flight read began.
+  checks = checks.then(runCheck, runCheck);
+  return checks;
 }
 
 self.addEventListener("install", (event) => {

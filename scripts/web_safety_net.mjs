@@ -60,12 +60,44 @@ try {
         await store.record("Gone.md", bytes(gone), "external", at++, "t", true);
         const deleted = await store.recentlyDeleted();
         const goneRows = await store.list("Gone.md");
+
+        // The host wrapper makes a restore an ordinary revision-checked
+        // write, so it is snapshotted and can be undone byte for byte.
+        let note = { bytes: bytes(first), revision: "r0" };
+        const fake = {
+          kind: backend.kind,
+          name: `journey-${kind}`,
+          current: () => ({ bytes: note.bytes.slice(), revision: note.revision }),
+          readBytes: async () => note.bytes.slice(),
+          put: async () => undefined,
+          writeIf: async (_path, value, expected) => {
+            if (expected !== note.revision) throw new Error("stale revision");
+            note = { bytes: value.slice(), revision: `r${note.revision.slice(1)}x` };
+            return { path: "Plan.md", revision: note.revision };
+          },
+          // The wrapper binds the whole NoteStore surface, even when this
+          // journey only exercises writes.
+          remove: async () => undefined,
+          removeIf: async () => undefined,
+          renameIf: async () => undefined,
+          edit: async () => ({ path: "Plan.md", revision: note.revision }),
+        };
+        const hooked = module.withSnapshots(fake, store, () => ({ at: at++, time: "t" }));
+        await hooked.writeIf("Plan.md", bytes(second), fake.current().revision);
+        await hooked.writeIf("Plan.md", bytes(third), fake.current().revision);
+        const beforeRestore = fake.current();
+        await hooked.writeIf("Plan.md", bytes(first), fake.current().revision);
+        const restoredByWrite = fake.current().bytes;
+        await hooked.writeIf("Plan.md", beforeRestore.bytes, fake.current().revision);
+        const afterUndo = fake.current().bytes;
         return {
           backend: backend.kind,
           count: rows.length,
           restored,
           deleted: deleted.map((row) => ({ path: row.path, hash: row.hash })),
           deletedBytes: Array.from(await store.bytes(goneRows[0])),
+          restoredByWrite: Array.from(restoredByWrite),
+          afterUndo: Array.from(afterUndo),
         };
       },
       { kind, first, second, third, gone },
@@ -80,7 +112,9 @@ try {
     ).join("");
     assert.deepEqual(result.deleted, [{ path: "Gone.md", hash: expectedHash }]);
     assert.deepEqual(result.deletedBytes, gone, `${kind}: deleted file bytes`);
-    console.log(`${kind}: 3 edits, byte-exact restore, external delete recovered`);
+    assert.deepEqual(result.restoredByWrite, first, `${kind}: restore writes the first bytes`);
+    assert.deepEqual(result.afterUndo, third, `${kind}: the restore is undone byte for byte`);
+    console.log(`${kind}: 3 edits, byte-exact restore and undo, external delete recovered`);
     await context.close();
   }
 } finally {

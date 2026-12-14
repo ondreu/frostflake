@@ -17,6 +17,7 @@ import "../../../packages/ui/src/workspace.css";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 import { browserHost } from "./browser-host.ts";
+import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
 import { loadCore } from "./core.ts";
 import { openStore, type NoteStore } from "./storage.ts";
 import { webVaultHost } from "./vault-host.ts";
@@ -350,10 +351,16 @@ async function start() {
     return;
   }
   const openedDirectory = directory ? await directoryStore(directory, core) : null;
-  const { store, fallbackReason } = directory
+  const { store: rawStore, fallbackReason } = directory
     ? { store: canWriteDirectory ? openedDirectory! : readOnlyStore(openedDirectory!), fallbackReason: null }
     : vault ? await openStore(core, vault.store, vault.location)
       : await openStore(core, legacy);
+  // Private history beside the vault, never inside it. Wrapping the store
+  // means every host write, including a restore, snapshots what it replaced.
+  const snapshots = !directory
+    ? await openWebSnapshots(rawStore.name, rawStore.kind)
+    : null;
+  const store = snapshots ? withSnapshots(rawStore, snapshots) : rawStore;
   if (vault) document.title = `${vault.name} – Frostflake`;
   const persisted = (await navigator.storage?.persisted?.()) ?? false;
   const name = store.kind === "opfs" ? "OPFS" : "IndexedDB";
@@ -365,7 +372,7 @@ async function start() {
   const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
     { core, store, fallbackReason, persisted };
   const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite(), {}, () => syncStore.sync(),
-    directory?.id ?? vault?.id ?? store.name, !!directory && !canWriteDirectory);
+    directory?.id ?? vault?.id ?? store.name, !!directory && !canWriteDirectory, snapshots);
   const conflicts = conflictStore(() => host.listConflicts());
   void conflicts.refresh();
   Object.defineProperty(spike, "sync", { get: () => syncStore.sync() ?? undefined, enumerable: true });
