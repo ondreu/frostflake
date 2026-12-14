@@ -229,6 +229,10 @@ pub struct CompleteTaskReceipt {
     /// The due date the line now carries, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub due: Option<String>,
+    /// The next occurrence's line, when completing a recurring task
+    /// spawned one after this line (same text as written).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_line: Option<String>,
 }
 
 /// The inspected form of one journaled batch (see `inspected_batch_bytes`).
@@ -1252,6 +1256,130 @@ impl Vault {
     ) -> Result<CompleteTaskReceipt, VaultError> {
         self.complete_task_inner(path, line, task_id, action, reason, false)
     }
+}
+
+/// What [`Vault::edit_task`] takes: the note, the task's line or block id,
+/// the field, its new value (or `None` to remove), the audit reason, and
+/// whether to only plan.
+#[derive(Clone, Copy, Debug)]
+pub struct EditTaskRequest<'a> {
+    pub path: &'a str,
+    pub line: Option<usize>,
+    pub task_id: Option<&'a str>,
+    pub field: TaskField,
+    pub value: Option<&'a str>,
+    pub reason: Option<&'a str>,
+    pub dry_run: bool,
+}
+
+impl Vault {
+    /// Sets or removes one inline field of a task line (due, scheduled,
+    /// start, priority, or repeat) through the shared planner, in the
+    /// line's own form. Date values may be natural words resolved
+    /// against today. With `dry_run` the planned line is reported
+    /// without writing. Returns the same receipt shape as
+    /// [`Vault::complete_task`] (with `next_line` always absent: a field
+    /// edit never spawns).
+    pub fn edit_task(
+        &self,
+        request: EditTaskRequest<'_>,
+    ) -> Result<CompleteTaskReceipt, VaultError> {
+        let EditTaskRequest {
+            path,
+            line,
+            task_id,
+            field,
+            value,
+            reason,
+            dry_run,
+        } = request;
+        crate::audit::valid_reason(reason)?;
+        let filter = self.task_filter()?;
+        let today = today_of(None)?;
+        let value = match (field, value) {
+            (TaskField::Due | TaskField::Scheduled | TaskField::Start, Some(text)) => {
+                let resolved = pkm_core::task_dates::parse_natural_date(text, &today)
+                    .ok_or_else(|| {
+                        VaultError::InvalidTaskText(format!(
+                            "the {field:?} date {text:?} is not a date (try 2026-12-20, tomorrow, or next friday)"
+                        ))
+                    })?;
+                Some(resolved)
+            }
+            (_, other) => other.map(str::to_owned),
+        };
+        let note = self.read_note(path)?;
+        let expected = note.revision();
+        let source = note.source().to_owned();
+        let tasks = metadata::tasks_filtered(&source, Some(&filter));
+        let task = find_task(&tasks, line, task_id).ok_or_else(|| {
+            VaultError::InvalidTaskText("no such task line or id in this note".to_owned())
+        })?;
+        let patch = metadata::plan_task_edit(
+            &source,
+            task.start_byte,
+            task.end_byte,
+            &TaskEdit::Field { field, value },
+        )
+        .map_err(|code| {
+            VaultError::InvalidTaskText(format!("the task edit was refused: {code}"))
+        })?;
+        let Some(patch) = patch else {
+            return Ok(CompleteTaskReceipt {
+                path: path.to_owned(),
+                revision: note.revision().to_string(),
+                line: task.line,
+                start_byte: task.start_byte,
+                end_byte: task.end_byte,
+                replacement: source[task.start_byte..task.end_byte].to_owned(),
+                status: task.state.clone(),
+                due: task.due.clone(),
+                next_line: None,
+            });
+        };
+        if dry_run {
+            let planned_source = format!(
+                "{}{}{}",
+                &source[..patch.start_byte],
+                patch.replacement,
+                &source[patch.end_byte..]
+            );
+            let (status, due) = metadata::tasks_filtered(&planned_source, Some(&filter))
+                .iter()
+                .find(|candidate| candidate.line == task.line)
+                .map(|candidate| (candidate.state.clone(), candidate.due.clone()))
+                .unwrap_or_else(|| (task.state.clone(), task.due.clone()));
+            return Ok(CompleteTaskReceipt {
+                path: path.to_owned(),
+                revision: note.revision().to_string(),
+                line: task.line,
+                start_byte: patch.start_byte,
+                end_byte: patch.start_byte + patch.replacement.len(),
+                replacement: patch.replacement,
+                status,
+                due,
+                next_line: None,
+            });
+        }
+        let receipt = self.edit_note_with_reason(
+            path,
+            expected,
+            patch.start_byte..patch.end_byte,
+            &patch.replacement,
+            reason,
+        )?;
+        Ok(CompleteTaskReceipt {
+            path: path.to_owned(),
+            revision: receipt.note.revision().to_string(),
+            line: task.line,
+            start_byte: patch.start_byte,
+            end_byte: patch.start_byte + patch.replacement.len(),
+            replacement: patch.replacement,
+            status: task.state.clone(),
+            due: task.due.clone(),
+            next_line: None,
+        })
+    }
 
     /// Like [`Vault::complete_task`] but plans only: the receipt names the
     /// line as it would become, with the note's current revision, and
@@ -1277,27 +1405,7 @@ impl Vault {
     ) -> Result<CompleteTaskReceipt, VaultError> {
         crate::audit::valid_reason(reason)?;
         let filter = self.task_filter()?;
-        let edit = match &action {
-            TaskAction::Done => TaskEdit::Status {
-                status: "done".to_owned(),
-                today: today_of(None)?,
-            },
-            TaskAction::Open => TaskEdit::Status {
-                status: "open".to_owned(),
-                today: today_of(None)?,
-            },
-            TaskAction::Reschedule { date } => {
-                let date = valid_date(date).ok_or_else(|| {
-                    VaultError::InvalidTaskText(
-                        "the reschedule date must be a real YYYY-MM-DD date".to_owned(),
-                    )
-                })?;
-                TaskEdit::Field {
-                    field: TaskField::Due,
-                    value: Some(date),
-                }
-            }
-        };
+        let today = today_of(None)?;
         let note = self.read_note(path)?;
         let expected = note.revision();
         let source = note.source().to_owned();
@@ -1305,10 +1413,38 @@ impl Vault {
         let task = find_task(&tasks, line, task_id).ok_or_else(|| {
             VaultError::InvalidTaskText("no such task line or id in this note".to_owned())
         })?;
-        let patch = metadata::plan_task_edit(&source, task.start_byte, task.end_byte, &edit)
-            .map_err(|code| {
-                VaultError::InvalidTaskText(format!("the task edit was refused: {code}"))
-            })?;
+        // Done/Open go through the one completion planner (completion
+        // stamp, and the next occurrence for a recurring task);
+        // Reschedule stays a due-field edit in the line's own form, and
+        // its date may be natural words resolved against today.
+        let patch = match &action {
+            TaskAction::Done | TaskAction::Open => metadata::plan_task_completion(
+                &source,
+                task.start_byte,
+                task.end_byte,
+                matches!(action, TaskAction::Done),
+                &today,
+            ),
+            TaskAction::Reschedule { date } => {
+                let date = pkm_core::task_dates::parse_natural_date(date, &today)
+                    .ok_or_else(|| {
+                        VaultError::InvalidTaskText(
+                            "the reschedule date must be a real date (for example 2026-12-20, tomorrow, or next friday)"
+                                .to_owned(),
+                        )
+                    })?;
+                metadata::plan_task_edit(
+                    &source,
+                    task.start_byte,
+                    task.end_byte,
+                    &TaskEdit::Field {
+                        field: TaskField::Due,
+                        value: Some(date),
+                    },
+                )
+            }
+        }
+        .map_err(|code| VaultError::InvalidTaskText(format!("the task edit was refused: {code}")))?;
         let Some(patch) = patch else {
             // Nothing would change: report the current line.
             return Ok(CompleteTaskReceipt {
@@ -1320,6 +1456,7 @@ impl Vault {
                 replacement: source[task.start_byte..task.end_byte].to_owned(),
                 status: task.state.clone(),
                 due: task.due.clone(),
+                next_line: None,
             });
         };
         if dry_run {
@@ -1344,13 +1481,26 @@ impl Vault {
                 replacement: patch.replacement,
                 status,
                 due,
+                next_line: patch.next_line.clone(),
             });
         }
+        // One revision-checked write: the completed line, plus the
+        // next occurrence's line directly after it when the task
+        // recurs (its own line ending matches the note's).
+        let eol = if source.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let full_replacement = match &patch.next_line {
+            Some(next) => format!("{}{eol}{next}", patch.replacement),
+            None => patch.replacement.clone(),
+        };
         let receipt = self.edit_note_with_reason(
             path,
             expected,
             patch.start_byte..patch.end_byte,
-            &patch.replacement,
+            &full_replacement,
             reason,
         )?;
         let after = metadata::tasks_filtered(receipt.note.source(), Some(&filter));
@@ -1376,6 +1526,7 @@ impl Vault {
             replacement: patch.replacement,
             status,
             due,
+            next_line: patch.next_line.clone(),
         })
     }
 }

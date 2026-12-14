@@ -574,8 +574,8 @@ async function bytesOf(page, path) {
 }
 
 async function slashMenu(page) {
-  const task = await slashInsert(page, "/task", "- [ ] \n");
-  assert.equal(task, "- [ ] \n", "task replaces the whole /query, leaving the note's line ending");
+  const task = await slashInsert(page, "/task", "- [ ] #task \n");
+  assert.equal(task, "- [ ] #task \n", "a slash Task carries the vault filter tag so the Tasks view lists it");
   const code = await slashInsert(page, "/code", "```rust\n\n```\n", "rust");
   assert.equal(code, "```rust\n\n```\n", "the chosen language is written after the backticks");
   await slashStart(page);
@@ -1281,7 +1281,11 @@ async function scenario(kind, url, workspace) {
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
   await waitForBytes(page, DAILY, encode(current));
   await page.locator('.preview [data-unit="list_item"]', { hasText: "Agent task" }).getByRole("checkbox").click();
-  current = current.replace("- [ ] Agent task", "- [x] Agent task");
+  const agentToday = await page.evaluate(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  current = current.replace("- [ ] Agent task [due:: 2026-12-07]", `- [x] Agent task [due:: 2026-12-07] [completion:: ${agentToday}]`);
   await waitForBytes(page, DAILY, encode(current));
   current += "External line.\r\n";
   await putExternal(otherTab, DAILY, encode(current));
@@ -1955,7 +1959,11 @@ async function scenario(kind, url, workspace) {
   slice = slice.replace("First para here.", "First para here. Typed.");
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-unit="list_item"]', { hasText: "Task one" }).getByRole("checkbox").click();
-  slice = slice.replace("- [ ] Task one", "- [x] Task one");
+  const sliceToday = await page.evaluate(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  slice = slice.replace("- [ ] Task one", `- [x] Task one [completion:: ${sliceToday}]`);
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-cell="1:1"]').click();
   await page.getByLabel("Row 1, column 2").fill("5");
@@ -3002,17 +3010,23 @@ async function tasksQuery(kind, url) {
     assert.match(await queries.nth(2).getByRole("alert").textContent(), /frobnicate everything/);
     await live.getByRole("button", { name: "Refresh task query" }).click();
 
-    // Ticking a rendered result edits only that checkbox byte of the source
-    // note, at the revision the query read; the query block itself is intact.
+    // Ticking a rendered result completes through the one planner: the
+    // mark flips and the completion stamp is appended (the line's own
+    // emoji due form is kept), at the revision the query read; the
+    // query block itself is intact.
     await live.getByRole("checkbox", { name: "Soon: Open", exact: true }).click();
-    await waitForBytes(page, "Query.md", encode(source.replace("- [ ] Soon", "- [x] Soon")));
+    const completedSoon = source.replace("- [ ] Soon 📅 2026-12-11 #task", "- [x] Soon 📅 2026-12-11 #task [completion:: " + (await page.evaluate(() => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    })) + "]");
+    await waitForBytes(page, "Query.md", encode(completedSoon));
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
     assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump #ops"]);
     await openNote(page, queryPath, "source");
     assert.match(await markdown(page).inputValue(), /```tasks\nnot done/);
 
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
-    assert.deepEqual((await exportStore(page))["Query.md"], encode(source.replace("- [ ] Soon", "- [x] Soon")));
+    assert.deepEqual((await exportStore(page))["Query.md"], encode(completedSoon));
     report.tasksQuery = report.tasksQuery ?? [];
     report.tasksQuery.push({ requested: kind, store: page.store.kind });
     await context.close();
