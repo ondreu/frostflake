@@ -4466,7 +4466,13 @@ async function csvConvertRoundTrip(kind, url) {
     const block = "Data/Convert block.md";
     const fence = "```csv\nName,Qty\nPump,6\n```\n";
     await convert(block, blockChoice);
-    await waitForBytes(page, block, encode(fence));
+    try {
+      await waitForBytes(page, block, encode(fence));
+    } catch (error) {
+      const status = await page.locator("p.status").textContent().catch(() => null);
+      const dialog = await page.getByRole("dialog", { name: "Convert table" }).count();
+      throw new Error(`${error}; status=${JSON.stringify(status)}; dialog=${dialog}; page errors=${JSON.stringify(page.errors)}`);
+    }
     assert.equal((await exportStore(page))[block].toString("utf8"), fence, "only the table bytes changed");
     // The note's own undo restores the exact original bytes.
     await page.locator(".preview .ProseMirror").click();
