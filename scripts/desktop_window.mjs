@@ -1774,7 +1774,17 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     await habits.type(await habits.css("dialog[aria-label='Add artifact'] input[type=search]"), title);
     await habits.click(await habits.find("xpath",
       `//dialog[@aria-label='Add artifact']//article[.//h3[normalize-space()='${title}']]//button[normalize-space()='Add']`));
-    await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] iframe")`);
+    // Hearth starts a card's worker only when the card is near the viewport.
+    await habits.run(`const card = document.querySelector("article.hearth-card[aria-label='${title}']");
+      if (card) { card.scrollIntoView({ block: 'center' }); }
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));`);
+    try {
+      await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] iframe")`);
+    } catch (error) {
+      const state = await habits.run(`return document.querySelector("article.hearth-card[aria-label='${title}']")?.textContent || 'card missing'`);
+      throw new Error(`Habit card ${title} never started: ${state}`, { cause: error });
+    }
   }
   await addHabitTemplate("Habit tracker · Daily notes");
   await addHabitTemplate("Habit tracker · CSV file");
