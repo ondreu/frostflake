@@ -2435,3 +2435,35 @@ Gate 49053066723 on `e13a326`: all five other jobs green; desktop reached the tw
   324/324 pass on the audit tree (SHA recorded in the task report).
 
 Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop apps paired over loopback and synced a note byte for byte") but the Node process stayed alive because the second tauri-driver's WebKit child kept a stdio pipe open; CI cancelled the job at its timeout. The harness now kills the driver's process group and exits cleanly. Final gate is dispatched on the exact fix SHA; no further commit follows a green run.
+
+## Android secret store and recovery-kit restore (iris/android-secret-store)
+
+- Root cause: R8 stripped every member of the JNI-only Kotlin helper from the
+  nightly release APK (`FrostflakeSecretStore` dexdumped as an empty class),
+  so the first `secret_get` raised a Java error that the Rust JNI glue mapped
+  to the typed unavailable error. Bounded logcat on the failing claim printed
+  `secret store: get failed` and `secret store: pending exception failed` only.
+- RED: `scripts/android_secret_store_test.sh` exit 1 with 3 ok / 2 FAIL before
+  the fix (no keep rule, not idempotent). GREEN: exit 0 with 5 ok after
+  `scripts/android_secret_store.sh` began writing the keep rule; added to
+  `scripts/check.sh`. Sibling asserts stayed exit 0.
+- Rebuild through `scripts/run_heavy.sh --exclusive --wait`: debug x86_64 APK
+  SHA-256 `88fc802a3b9689804094e54ed898f5d99b9c4efdc84e4900d6e6758a3ff7efb9`;
+  release x86_64 APK SHA-256
+  `1b4ccec3168e0565bb008763dd810927160c82f5fc7c66ecf664bbe31f00377d`, whose
+  dexdump now shows the helper's fields (R8 keep rule effective).
+- `scripts/android_kit_restore.sh` on the rebuilt debug APK exit 0: claim,
+  synthetic note pushed (new head over baseline), fresh install, wrong
+  passphrase refused with an identical vault-tree hash, right passphrase
+  restored, note byte for byte, and no passphrase/setup code in touched logs.
+  Full verdict list in `docs/bugs/2026-12-13-android-hunt.md`.
+- Gate 49237805669 on `f9cf9b3a7`: `check` failed only because the new test
+  script lacked the executable bit; windows, docker, desktop, web and
+  supply-chain passed. The mode is recorded as 100755 in the following commit.
+- Gate 49242575351 on `d9b223a3c`: `check`, docker, windows, desktop and
+  supply-chain passed; `web` failed in `web_hearth.mjs` at `search.fill("")`
+  after the IME Enter: navigation unmounted Hearth after the old 5 s probe,
+  leaving a stale combobox locator. The scenario now waits for the surface to
+  settle and re-enters Hearth whenever the search field is gone.
+- Final six-job gate: see the task report for the final SHA and run number; no
+  success is claimed here without its result.

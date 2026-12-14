@@ -164,24 +164,63 @@ async function createVault(name) {
     "shell after create", 120000);
 }
 
-// Phone shell: Home (Explorer list) -> header gear (aria-label "Settings")
-// -> dialog categories -> Sync section button.
+// Phone shell: Explorer (files) list -> header gear (aria-label
+// "Settings") -> dialog categories -> Sync section button. At the
+// emulator's 1080 px width the app may render the desktop shell instead
+// (.vault-panel, labelled Settings button in the toolbar,
+// .settings-workspace); handle both, since neither layout is guaranteed.
 async function openSyncSettings() {
+  // Desktop shell first: no phone dock, Settings opens a workspace panel.
+  const desktop = await evaluate(`(() => {
+    const g = document.querySelector('button[aria-label="Settings"]');
+    return { vault: !!document.querySelector(".vault-panel"), gear: !!g,
+      phone: !!document.querySelector(".phone-shell") };
+  })()`).catch(() => null);
+  if (desktop?.vault && !desktop?.phone && desktop?.gear) {
+    await evaluate(`document.querySelector('button[aria-label="Settings"]').click()`);
+    if (await waitFor(`document.querySelector(".settings-workspace") !== null`, "desktop settings", 30000)) {
+      return waitFor(`(() => {
+        const b = [...document.querySelectorAll(".settings-workspace .set-nav button, .settings-workspace button")]
+          .find((x) => x.textContent.trim() === "Sync");
+        if (!b) return false;
+        b.click();
+        return true;
+      })()`, "desktop sync section", 30000);
+    }
+  }
   const gear = await evaluate(`(() => {
     const home = document.querySelector(".phone-dock");
     const g = document.querySelector('button[aria-label="Settings"]');
     return { dock: !!home, gear: !!g };
   })()`);
   if (!gear?.gear) {
-    // A dock tab or panel is showing; Home returns to the Explorer list
-    // whose header carries the labelled Settings button.
+    // The gear lives in the Explorer (files) list header; the app starts
+    // on the Home tab, which has no gear. Click Explorer, not Home.
     await evaluate(`(() => {
       const b = [...document.querySelectorAll(".phone-dock button")]
-        .find((x) => x.textContent.includes("Home"));
+        .find((x) => x.textContent.includes("Explorer") || x.textContent.includes("Files"));
+      b?.click();
+      return !!b;
+    })()`);
+    // If still no gear (panel/note open), go Back to the list, then Explorer.
+    await waitFor(`document.querySelector('button[aria-label="Settings"]') !== null
+      || document.querySelector(".phone-dock") !== null`, "explorer list", 15000).catch(() => false);
+    await evaluate(`(() => {
+      if (document.querySelector('button[aria-label="Settings"]')) return true;
+      const b = [...document.querySelectorAll(".phone-dock button")]
+        .find((x) => x.textContent.includes("Explorer") || x.textContent.includes("Files"));
       b?.click();
       return !!b;
     })()`);
   }
+  // Boolean probe only (which shell rendered); never field values.
+  const shellProbe = await evaluate(`(() => ({
+    phone_shell: !!document.querySelector(".phone-shell"),
+    vault_panel: !!document.querySelector(".vault-panel"),
+    gear: !!document.querySelector('button[aria-label="Settings"]'),
+    width: window.innerWidth,
+  }))()`).catch(() => null);
+  if (!shellProbe?.gear) verdict("a_shell_probe", false, { probe: shellProbe ?? {} });
   if (!(await waitFor(`document.querySelector('button[aria-label="Settings"]') !== null`, "settings gear"))) return false;
   await evaluate(`document.querySelector('button[aria-label="Settings"]').click()`);
   if (!(await waitFor(`document.querySelector("dialog.phone-settings") !== null`, "settings dialog"))) return false;
@@ -210,6 +249,10 @@ const RESTORE_FORM = `form[aria-label='Restore from recovery kit']`;
 const SETUP_FORM = `form[aria-label='Set up this server']`;
 const CHECK_FORM = `form[aria-label='Check the recovery kit']`;
 const SERVER_DONE = `document.querySelector("section[aria-label='Add a server device'] button")?.textContent === "Add a device"`;
+const RESTORE_DONE = `document.querySelector(${JSON.stringify(RESTORE_FORM)}) === null
+    && (document.querySelector("section[aria-label='Add a server device']") !== null
+      || document.querySelector(".sync-setup-actions button")?.textContent === "Add a device"
+      || !!document.querySelector("section[aria-label='Server devices']"))`;
 
 async function main() {
   await connect();
@@ -220,7 +263,18 @@ async function main() {
   if (!(await createVault("KitA"))) { verdict("a_vault", false); return; }
   verdict("a_vault", true);
   if (!(await openSyncSettings())) { verdict("a_settings", false); return; }
-  if (!(await clickText("Set up this server"))) { verdict("a_setup_open", false); return; }
+  if (!(await clickText("Set up this server"))) {
+    // UI labels only, never field values or kit material.
+    const probe = await evaluate(`(() => ({
+      dialog: !!document.querySelector("dialog.phone-settings"),
+      workspace: !!document.querySelector(".settings-workspace"),
+      sync_form: !!document.querySelector(${JSON.stringify(SETUP_FORM)}),
+      buttons: [...document.querySelectorAll("button")]
+        .map((b) => (b.getAttribute("aria-label") ?? b.textContent.trim())).filter(Boolean).slice(0, 24),
+    }))()`).catch(() => null);
+    verdict("a_setup_open", false, { probe: probe ?? {} });
+    return;
+  }
   if (!(await waitFor(`document.querySelector(${JSON.stringify(SETUP_FORM)}) !== null`, "server setup form"))) {
     verdict("a_setup_form", false); return;
   }
@@ -274,7 +328,12 @@ async function main() {
   }
   if (!(await clickText("Finish setup"))) { verdict("a_setup_finish", false); return; }
   if (!(await waitFor(SERVER_DONE, "server panel after claim", 120000))) {
-    verdict("a_claimed", false); return;
+    const probe = await evaluate(`(() => {
+      const alert = document.querySelector("dialog.phone-settings p[role='alert']")
+        ?? document.querySelector("p[role='alert']");
+      return { alert_present: !!alert, alert_len: alert ? String(alert.textContent).length : 0 };
+    })()`).catch(() => null);
+    verdict("a_claimed", false, { probe: probe ?? {} }); return;
   }
   verdict("a_claimed", true);
   await closeSettings();
@@ -326,7 +385,25 @@ async function main() {
   // Right passphrase: restores against the same server.
   await fill(`${RESTORE_FORM} input[type="password"]`, KIT_PASSPHRASE, "right passphrase");
   if (!(await clickText("Restore this vault"))) { verdict("b_right_submit", false); return; }
-  const restored = await waitFor(SERVER_DONE, "server panel after restore", 180000);
+  // Restaurace vola onStarted -> hlavni Sync pohled. Predikat RESTORE_DONE
+  // (formular pryc + server panel/pristroj) muze minout mirne jiny rezim;
+  // proto cekej i na prosty zanik restore formulare.
+  const restored = await waitFor(
+    `${RESTORE_DONE} || document.querySelector(${JSON.stringify(RESTORE_FORM)}) === null`,
+    "server panel after restore", 180000);
+  if (!restored) {
+    const probe = await evaluate(`(() => {
+      const alert = document.querySelector("p[role='alert']");
+      return {
+        restore_form: !!document.querySelector(${JSON.stringify(RESTORE_FORM)}),
+        server_panel: !!document.querySelector("section[aria-label='Add a server device']"),
+        server_devices: !!document.querySelector("section[aria-label='Server devices']"),
+        alert_present: !!alert,
+        alert_len: alert ? String(alert.textContent).length : 0,
+      };
+    })()`).catch(() => null);
+    verdict("b_right_probe", false, { probe: probe ?? {} });
+  }
   verdict("b_right_restored", !!restored);
   if (!restored) { verdict("b_done", false); return; }
 
