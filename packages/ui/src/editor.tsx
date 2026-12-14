@@ -44,6 +44,7 @@ import { SheetView } from "./sheet";
 import { QuickSwitcher, QUICK_SWITCHER_SHORTCUT, isQuickSwitcherShortcut, quickSwitcherShortcutLabel, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
 import { TaskDetails, TaskSettingsSection, TasksView, useTasks } from "./tasks-view";
+import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
 import { TrashView } from "./trash-view";
 import { movedToTrashUndo } from "./display-copy";
 import { openCount } from "./tasks-model";
@@ -263,6 +264,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [anchor, setAnchor] = useState<(Anchor & { nonce: number }) | undefined>();
   /** The vault's tasks, shared by the sidebar count, the Tasks view, and its details; a saved task edit reloads the open note. */
   const tasks = useTasks(host, filesVersion, (saved) => { if (note?.path === saved) void loadNote(saved); });
+  useEffect(() => {
+    const changed = () => { refreshFiles(); void tasks.reload(); };
+    window.addEventListener(TASKS_CHANGED_EVENT, changed);
+    return () => window.removeEventListener(TASKS_CHANGED_EVENT, changed);
+    // The event is the contract; the handler is intentionally re-bound only when its dependencies change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshFiles, host]);
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
   const objects = useObjectTypes(host, filesVersion);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
@@ -357,6 +365,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   });
   if (canCapture) switcherCommands.push({
     id: "capture-note", label: t("inbox.captureCommand", "Capture to Inbox…"), icon: "inbox", run: () => setCapturing(true),
+  });
+  if (canWrite && host.addTask) switcherCommands.push({
+    id: "new-task", label: t("tasks.newCommand", "New task…"), icon: "tasks", run: () => openTaskDialog(),
   });
   switcherCommands.push(
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
@@ -1126,6 +1137,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <>
           {switching && <QuickSwitcher host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
+          <TaskDialog host={host} canWrite={canWrite} />
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
