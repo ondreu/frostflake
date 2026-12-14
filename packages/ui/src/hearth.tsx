@@ -529,7 +529,7 @@ export function Hearth(props: Props) {
     <div className="hearth-notices">
       {!persistent && loaded && <p role="status">{t("hearth.readOnly", "Read-only vault. Hearth changes are kept for this session.")}</p>}
       {fixedOverflow && editing && <p role="status">{t("hearth.scrollNotice", "Scroll to reach the other cards, or rearrange the dashboard.")}</p>}
-      {editing && recovery && <p role="status">{t("hearth.recoveryKept", "Previous cards are kept under {id} ({count} cards). Open Edit layout to bring them back.", { id: recovery.id, count: recovery.cards.length })}</p>}
+      {editing && recovery && <p role="status">{t("hearth.recoveryKept", "Previous cards are kept under {id} ({count} cards). Open Edit layout to bring them back.", { id: recovery.id, count: recovery.cards.length })} <button type="button" disabled={busy || !snapshot} onClick={() => void bringBackRecovery()}>{t("hearth.bringBack", "Bring back previous cards ({id})", { id: recovery.id })}</button></p>}
       {status && <p role="status">{status}</p>}
       {!loaded && <p role="status">{t("hearth.loading", "Loading Hearth…")}</p>}
       {error && <p role="alert">{error} <button type="button" onClick={() => { setError(""); setUndo(null); setRetry(retry + 1); }}>
