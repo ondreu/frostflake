@@ -896,7 +896,7 @@ any card (a template is just an artifact the host copies into
 | Daily note | Preview and open today’s configured note, with explicit creation when absent | bounded daily query, navigation and create |
 | Selected note | Preview an explicitly selected note | bounded selected-note preview and navigation |
 | Pinned notes | The pinned list (`.frostflake/pinned.json`), open on click | query: pinned |
-| Habit tracker | Streaks and a tick grid; data in its own section | none (in-artifact state) |
+| Habit tracker | Streaks and a tick grid; ticks in daily-note frontmatter or a declared CSV attachment, chosen at setup | manifest-declared `vault:query`/`vault:action` scopes ([vault API](artifact-vault-api.md)) |
 | Upcoming dates | Birthdays, deadlines and reviews from frontmatter dates | query: frontmatter/Base |
 | Resurface a note | A random older note, "show another" | query: search/recent |
 

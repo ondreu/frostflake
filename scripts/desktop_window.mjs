@@ -111,7 +111,9 @@ class Window {
   }
   /** Opens a file through the quick switcher (the exact path ranks first). */
   async goTo(path) {
-    await this.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
+    // React listens at the document root: the event must bubble, and newer
+    // shells no longer attach the shortcut directly to window.
+    await this.run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true }));");
     await this.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
     await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   }
@@ -1815,6 +1817,111 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     assert.match(targetAfter, /^---\ntags: \[work\]\ncompany: Acme\n---\n\n# Target\n\n\n# Target \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\nTail\.\n$/);
     assert.equal(targetAfter.slice(inserted.ok.cursor_byte, inserted.ok.cursor_byte + 4), "Body");
   }
+
+  // Vault API habit journey through the Tauri host: both storage targets,
+  // grants, exact daily-note/CSV bytes and streaks. Prompts are pre-granted
+  // here because a native WebKit dialog blocks the card watchdog; the web
+  // journeys exercise the real grouped prompt.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  const iso = (date) => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+  const days = { today: iso(new Date()), yesterday: iso(new Date(Date.now() - 86_400_000)) };
+  const habitVault = join(workspace, "habit-vault");
+  await mkdir(join(habitVault, "Daily"), { recursive: true });
+  await mkdir(join(habitVault, "Attachments"), { recursive: true });
+  // Known bytes let this step assert byte preservation exactly. Template
+  // creation of a missing daily note is covered by the web journeys.
+  for (const day of [days.today, days.yesterday]) {
+    await writeFile(join(habitVault, "Daily", `${day}.md`), encode(`Habit day ${day}\n`));
+  }
+  await writeFile(join(habitVault, "Attachments/habits.csv"), encode("date,run:read\n"));
+  const habitWrapper = join(workspace, "pkm-desktop-habit");
+  await writeFile(habitWrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${state}'\nexec '${desktopBinary}' '${habitVault}' --allow-write\n`);
+  await chmod(habitWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: habitWrapper } } },
+  })).sessionId;
+  const habits = new Window(session);
+  await habits.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
+  // Never let a native confirm stall the card watchdog. Prompt text is
+  // recorded if a grant is ever missing.
+  await habits.run(`window.__vaultPrompts = [];
+    window.confirm = (message) => { window.__vaultPrompts.push(message); return true; };`);
+  await habits.click(await habits.button("Hearth"));
+  await habits.until("return document.querySelector('.hearth')?.dataset.empty === 'true'");
+  async function addHabitTemplate(title) {
+    await habits.click(await habits.css("summary[aria-label='Hearth settings']"));
+    await habits.click(await habits.button("Add artifact"));
+    await habits.until(`return !!document.querySelector("dialog[aria-label='Add artifact'] input[type=search]")`);
+    await habits.type(await habits.css("dialog[aria-label='Add artifact'] input[type=search]"), title);
+    await habits.click(await habits.find("xpath",
+      `//dialog[@aria-label='Add artifact']//article[.//h3[normalize-space()='${title}']]//button[normalize-space()='Add']`));
+    await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}']")`);
+  }
+  await addHabitTemplate("Habit tracker · Daily notes");
+  await addHabitTemplate("Habit tracker · CSV file");
+  // Store the same grants the grouped prompt would store: code hash plus a
+  // canonical digest of the declared scopes, checked before every call.
+  const permissionsKey = await habits.run(
+    "return Object.keys(localStorage).find((key) => key.startsWith('frostflake-artifact-permissions:v1:'))");
+  const permissionStore = permissionsKey || `frostflake-artifact-permissions:v1:${encodeURIComponent(habitVault)}`;
+  const layout = (await habits.invoke("hearth_read")).ok.layout;
+  for (const card of layout.cards.filter((entry) => entry.title.startsWith("Habit tracker"))) {
+    const source = (await habits.invoke("hearth_card_read", { id: card.id })).ok.source;
+    const match = /<script type="application\/frostflake-manifest\+json">([\s\S]*?)<\/script>/.exec(source);
+    assert.ok(match, `the habit card ${card.title} declares a manifest`);
+    const capabilities = JSON.parse(match[1]).capabilities;
+    const canonical = JSON.stringify(capabilities.map(({ name, scope }) => ({ name, scope }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+    const grants = capabilities.map((capability) => ({
+      artifactId: `hearth:${card.id}`, capability: capability.name,
+      contentHash: createHash("sha256").update(encode(source)).digest("hex"),
+      scopeDigest: createHash("sha256").update(encode(canonical)).digest("hex"), grantedAt: Date.now(),
+    }));
+    await habits.run(`const data = JSON.parse(localStorage.getItem(arguments[0]) || '{}');
+      data.grants = data.grants.filter((grant) => !arguments[1].some((added) =>
+        added.artifactId === grant.artifactId && added.capability === grant.capability));
+      data.grants.push(...arguments[1]);
+      localStorage.setItem(arguments[0], JSON.stringify(data));`, permissionStore, grants);
+  }
+  // Remount the cards in this same session so the new grants take effect
+  // without losing the just-saved layout or restarting the app.
+  await habits.click(await habits.button("Quick access"));
+  await habits.until("return document.querySelectorAll('article.hearth-card').length === 0");
+  await habits.click(await habits.button("Hearth"));
+  await habits.until("return document.querySelectorAll('article.hearth-card').length === 2");
+  async function inHabitCard(title, action) {
+    await habits.run(`document.querySelector("article.hearth-card[aria-label='${title}']")
+      ?.scrollIntoView({ block: 'center' });`);
+    try {
+      await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] .hearth-card-body button")`);
+    } catch (error) {
+      const state = await habits.run(`return document.querySelector("article.hearth-card[aria-label='${title}']")?.textContent || 'card missing'`);
+      throw new Error(`Habit card ${title} did not start: ${state}`, { cause: error });
+    }
+    return action();
+  }
+  for (const title of ["Habit tracker · Daily notes", "Habit tracker · CSV file"]) {
+    for (const day of [days.today, days.yesterday]) {
+      await inHabitCard(title, async () => {
+        await habits.click(await habits.find("xpath",
+          `//article[@aria-label='${title}']//button[@aria-label='Tick ${day}']`));
+        await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] button[aria-label='Untick ${day}']")`);
+      });
+    }
+  }
+  for (const title of ["Habit tracker · Daily notes", "Habit tracker · CSV file"]) {
+    await habits.until(`return [...document.querySelectorAll("article.hearth-card[aria-label='${title}'] p")]
+      .some((node) => node.textContent.includes('Streak: 2 days'))`);
+  }
+  assert.equal(await readFile(join(habitVault, "Daily", `${days.today}.md`), "utf8"),
+    `---\n"run:read": true\n---\nHabit day ${days.today}\n`);
+  assert.equal(await readFile(join(habitVault, "Daily", `${days.yesterday}.md`), "utf8"),
+    `---\n"run:read": true\n---\nHabit day ${days.yesterday}\n`);
+  assert.equal(await readFile(join(habitVault, "Attachments/habits.csv"), "utf8"),
+    `date,run:read\n${days.today},true\n${days.yesterday},true\n`);
+  const desktopPrompts = await habits.run("return window.__vaultPrompts || []");
+  for (const text of desktopPrompts) assert.match(String(text), /run:read/);
+  console.log("vault API habits: daily notes and CSV grants, bytes and streaks verified");
 
   console.log(JSON.stringify({
     sheets_followup: {

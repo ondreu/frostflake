@@ -35,7 +35,7 @@ export function ArtifactPermissionsSettingsSection({ vaultKey }: { vaultKey: str
       [...grouped].map(([artifactId, items]) => <section key={artifactId} className="artifact-permission-group">
         <h3>{artifactId}</h3>
         <ul>{items.map((grant) => <li key={grant.capability}>
-          <span>{capabilityName(grant.capability)}</span>
+          <span>{capabilityName(grant.capability)}{grant.scopeLabel ? ` — ${grant.scopeLabel}` : ""}</span>
           <button type="button" onClick={() => revokeArtifactPermission(vaultKey, artifactId, grant.capability)}>
             {t("artifactPermissions.revoke", "Revoke")}
           </button>
