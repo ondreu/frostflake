@@ -51,6 +51,7 @@ mod recovery;
 mod recovery_report;
 mod rename;
 mod sealed;
+pub mod snapshots;
 mod search;
 mod seed;
 mod sheets;
