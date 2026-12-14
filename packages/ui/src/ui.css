@@ -288,7 +288,11 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .switcher-list li[aria-selected="true"] { background: var(--accent-softer); }
 .switcher-name { font-weight: 500; }
 .switcher-folder { margin-left: auto; color: var(--muted); font-size: .86em; }
+.switcher-shortcut { font: inherit; font-size: .8em; color: var(--faint); }
 .switcher-box > p { padding: 10px 16px; margin: 0; }
+.switcher-state { padding: 10px 16px; margin: 0; }
+.switcher-deep { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.switcher-deep:hover { background: var(--accent-softer); }
 .open-note .actions button { flex: 1; }
 
 /* Sections in the context panel (search, batch, recovery, sync, ...). */

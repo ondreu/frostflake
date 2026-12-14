@@ -94,9 +94,9 @@ one behaviour from the contract; Missing means not implemented.
 | Phone header rows and 44-48 px targets | Done | Title+settings row, full-width search row, 44 px minimum targets. |
 | Empty state: centered mark/title/search, settings anchor | Done | Centered 88 px mark and 28 px heading; focus preserved on add/remove via React. |
 | Quick access search/recents/commands in header | Done | Anchored switcher reuses recents, commands and body search without reflowing the grid. |
-| Actual configured shortcut shown | Partial | Placeholder shows the switcher hint; the configured shortcut text is not read in Hearth. |
-| Deep search destination from Hearth search | Partial | Body hits open notes; no explicit Deep search entry from the anchored results. |
-| Search empty/loading/no-match/failure, keyboard/touch/IME | Partial | Keyboard (arrows/Enter/Escape) and failure line covered; touch/IME and loading state unverified. |
+| Actual configured shortcut shown | Done | One definition (`switcher-search.ts`) read by the editor listener and the label; Hearth header shows the same text. |
+| Deep search destination from Hearth search | Done | Anchored results footer offers Deep search with the typed query; editor opens the existing view prefilled. |
+| Search empty/loading/no-match/failure, keyboard/touch/IME | Done | One clear line per state (`switcherSearchState`); IME composition blocks submit/navigation, Enter after compositionend runs; touch rows are click targets. |
 | 12-column wide / 8-column medium projection, phone column | Done | Projection derives medium from wide and repacks collisions without mutating saved rects. |
 | 8 px gaps, 12 px radius, ~16 px padding, 2x2 default | Done | CSS grid tokens; default layout is two-by-two on desktop. |
 | Fixed default with temporary overflow scroll | Done | Fixed mode scrolls the view without persisting projected geometry. |
@@ -118,7 +118,7 @@ one behaviour from the contract; Missing means not implemented.
 | Notes starter Recent (actual opens) | Done | Recent opens recorded on the device and filtered to visible notes. |
 | Notes Frequent 30-day ranking, ties by recency | Done | Local 30-day window, count then recency; raw history stays on device. |
 | Quick capture into Inbox, draft kept on failure | Done | Create-only note plus Inbox metadata; text clears only after success. |
-| Daily note preview/open/create, date rollover refresh | Partial | Preview/open/create work; refresh on date rollover relies on reload/resume re-read. |
+| Daily note preview/open/create, date rollover refresh | Done | Preview/open/create work; card re-reads on visibilitychange/focus and a minute tick, never auto-creating. |
 | Selected-note card as separate template | Done | Configure dialog sets the note path; bounded preview via token. |
 | Pinned notes template | Done | Pinned list query with tokens; opens on click. |
 | Habit tracker template | Done | In-card state streaks; no vault query needed. |
@@ -152,9 +152,7 @@ one behaviour from the contract; Missing means not implemented.
 
 ### Follow-up slices suggested by the gaps
 
-1. Search reach: configured-shortcut label, Deep search entry, loading state.
-2. Daily-note rollover refresh and trustworthy resume re-read.
-3. Full acceptance matrix: 20 reference states, densities, 200% zoom, touch/IME, screen reader.
-4. Create-with-AI insertion path (chat + card-making skill under AI write mode).
-5. Cross-vault library policy (history, retention, import of definitions).
-6. Composited contrast pass and 16 px mark check.
+1. Full acceptance matrix: 20 reference states, densities, 200% zoom, touch/IME, screen reader.
+2. Create-with-AI insertion path (chat + card-making skill under AI write mode).
+3. Cross-vault library policy (history, retention, import of definitions).
+4. Composited contrast pass and 16 px mark check.

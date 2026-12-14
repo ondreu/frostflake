@@ -18,10 +18,12 @@ const fail = (node, error) => { node.textContent = error && error.message ? erro
 
 
 const status = $("status"), preview = $("preview"), actions = $("actions");
+let shownDay = null;
 async function load() {
   clear(preview); clear(actions); status.textContent = "Loading today’s note…";
   try {
     const note = await frostflake.query.dailyNote({});
+    shownDay = note.day || shownDay;
     status.textContent = note.exists ? "" : "Today’s note has not been created.";
     if (note.preview) line(preview, note.preview);
     if (note.exists) button(actions, "Open today’s note", () => frostflake.action.openDaily({}));
@@ -32,6 +34,15 @@ async function load() {
   } catch (error) { fail(status, error); }
 }
 $("refresh").addEventListener("click", load);
+// Keep the card on today without a reload: re-ask on resume. Asking only
+// reads (frostflake.query.dailyNote) — today's note is created solely by
+// the button above. A per-minute tick covers the rollover for cards
+// that stay open; the guest runtime may not offer timers (QuickJS dies
+// on setInterval), so register it only when present.
+function refreshIfRollover() { void load(); }
+if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", refreshIfRollover);
+if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("focus", refreshIfRollover);
+try { if (typeof setInterval === "function") setInterval(refreshIfRollover, 60000); } catch (error) { /* timers are best-effort here */ }
 </script>
 <script type="application/json" data-frostflake-state="ndjson">
 </script>
