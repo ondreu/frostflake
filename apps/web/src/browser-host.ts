@@ -1817,11 +1817,20 @@ export function browserHost(
       const resolved = { ...next, view: { ...next.view, columns: next.view.columns.length ? next.view.columns : next.properties.map((p: any) => p.key) } };
       const synced = await core.syncTemplate(file.source, before as any, resolved);
       await store.put(next.template, new TextEncoder().encode(synced));
-      // Base columns follow in step (generated bases regenerate).
-      const planned = await core.plannedBase(coreType(resolved));
+      // Base columns follow the properties in step: a generated base gains
+      // new keys and drops removed ones, while a hand-edited base is left.
+      const plannedKind = {
+        ...resolved,
+        view: { ...resolved.view, columns: next.properties.map((p: any) => p.key) },
+      };
+      const beforeKind = {
+        ...before,
+        view: { ...(before as any).view, columns: before.properties.map((p: any) => p.key) },
+      };
+      const planned = await core.plannedBase(coreType(plannedKind));
       const currentBase = await store.readBytes(before.base);
       if (currentBase !== null) {
-        const beforeText = await core.plannedBase(coreType(before));
+        const beforeText = await core.plannedBase(coreType(beforeKind));
         if (new TextDecoder().decode(currentBase) === beforeText) {
           await store.put(next.base, new TextEncoder().encode(planned));
         }
