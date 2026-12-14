@@ -706,7 +706,7 @@ fn a_mismatched_property_value_is_left_untouched_and_named() {
 }
 
 #[test]
-fn object_property_types_conflicting_with_the_registry_are_named() {
+fn property_types_from_the_registry_win_without_a_conflict() {
     let fixture = fixture();
     fs::create_dir(fixture.root.path().join(".obsidian")).unwrap();
     fs::write(
@@ -716,9 +716,17 @@ fn object_property_types_conflicting_with_the_registry_are_named() {
     .unwrap();
     let vault = open(&fixture);
     let conflicts = vault.property_type_conflicts();
-    assert!(
-        conflicts.iter().any(|line| line.contains("company")),
-        "{conflicts:?}"
+    assert!(conflicts.is_empty(), "{conflicts:?}");
+    let types = vault.object_types().unwrap();
+    let person = types.get("Person").unwrap();
+    assert_eq!(
+        person
+            .properties
+            .iter()
+            .find(|property| property.key == "company")
+            .unwrap()
+            .kind,
+        pkm_objects::PropertyKind::Number
     );
 }
 
@@ -832,7 +840,6 @@ fn compact_definitions_take_registry_kinds() {
         .unwrap();
     assert_eq!(active.kind, pkm_objects::PropertyKind::Checkbox);
     assert_eq!(active.default, Some(serde_json::json!(false)));
-
 }
 
 #[test]
