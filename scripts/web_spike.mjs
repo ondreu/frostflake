@@ -4293,7 +4293,7 @@ async function markdownGrid(kind, url) {
     // Markdown tables have no formula bar and no recalculation button.
     assert.equal(await dialog.getByRole("button", { name: "Recalculate", exact: true }).count(), 0);
     const downloadPending = page.waitForEvent("download");
-    await dialog.getByText("Export", { exact: true }).click();
+    await dialog.getByLabel("Export", { exact: true }).click();
     await dialog.getByRole("button", { name: "Export Markdown" }).click();
     const download = await downloadPending;
     assert.equal(download.suggestedFilename(), "table.md");
