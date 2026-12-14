@@ -4,7 +4,7 @@ import { errorMessage, type NoteHost, type VaultTask } from "./host.ts";
 import { t } from "./i18n.ts";
 import { useSettings } from "./settings.tsx";
 import {
-  EMPTY_TASK_DIALOG, TASK_DIALOG_STATUSES, composeDialogTask, type TaskDialogValue,
+  EMPTY_TASK_DIALOG, TASK_DIALOG_STATUSES, composeDialogTask, taskLineRange, type TaskDialogValue,
 } from "./task-dialog-model.ts";
 import { localDate, setTaskStatus } from "./tasks-model.ts";
 
@@ -53,10 +53,16 @@ export function TaskDialog({ host, canWrite }: { host: NoteHost; canWrite: boole
       const receipt = await host.addTask(composed.text, value.target.trim() || undefined,
         dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings }));
       if (composed.status !== "open") {
+        // The append receipt points at the insertion, not at the checkbox
+        // line: find the written line's byte range in the note we just saved.
+        const latest = await host.readNote(receipt.path);
+        const written = composed.text.split(/\s+/).filter(Boolean).join(" ");
+        const range = taskLineRange(latest.source, written);
+        if (!range) { setError(t("tasks.dialogNotFound", "The task was added, but its status could not be set. Set it in the task view.")); return; }
         const created: VaultTask = {
-          path: receipt.path, revision: receipt.revision, line: 0,
-          start_byte: receipt.start_byte, end_byte: receipt.end_byte,
-          status: "open", text: composed.text, tags: [],
+          path: receipt.path, revision: latest.revision, line: 0,
+          start_byte: range.start, end_byte: range.end,
+          status: "open", text: written, tags: [],
         };
         const outcome = await setTaskStatus(host, created, composed.status, today);
         if (outcome === "conflict") { setError(t("tasks.dialogConflict", "The note changed while saving; nothing was changed. Try again.")); return; }

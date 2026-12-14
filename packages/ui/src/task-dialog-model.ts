@@ -49,4 +49,27 @@ export function composeDialogTask(value: TaskDialogValue, today?: string): { tex
   return { text, status: value.status };
 }
 
+/** Byte range of the checkbox line containing `text`, for a status edit after append. */
+export function taskLineRange(source: string, text: string): { start: number; end: number } | null {
+  const bytes = new TextEncoder().encode(source);
+  const needle = new TextEncoder().encode(text);
+  if (!needle.length) return null;
+  // TypedArray.indexOf takes a scalar, not a byte slice: search explicitly.
+  let at = -1;
+  for (let i = 0; i + needle.length <= bytes.length; i++) {
+    let matches = true;
+    for (let j = 0; j < needle.length; j++) {
+      if (bytes[i + j] !== needle[j]) { matches = false; break; }
+    }
+    if (matches) { at = i; break; }
+  }
+  if (at < 0) return null;
+  let start = at;
+  while (start > 0 && bytes[start - 1] !== 0x0a) start--;
+  let end = at + needle.length;
+  while (end < bytes.length && bytes[end] !== 0x0a) end++;
+  if (end > start && bytes[end - 1] === 0x0d) end--;
+  return { start, end };
+}
+
 export type { Patch };

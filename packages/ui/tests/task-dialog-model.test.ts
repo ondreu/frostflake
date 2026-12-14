@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY_TASK_DIALOG, TASK_DIALOG_STATUSES, composeDialogTask, taskStatusMarker } from "../src/task-dialog-model.ts";
+import { EMPTY_TASK_DIALOG, TASK_DIALOG_STATUSES, composeDialogTask, taskLineRange, taskStatusMarker } from "../src/task-dialog-model.ts";
 
 const TODAY = "2026-12-14";
 
@@ -36,4 +36,11 @@ test("a field already in the description is not written twice", () => {
 test("the dialog reports an unparseable date instead of writing it", () => {
   const composed = composeDialogTask({ ...EMPTY_TASK_DIALOG, text: "Call Ada", due: "someday" }, TODAY);
   assert.ok("error" in composed);
+});
+
+test("the appended task's checkbox range is found at its UTF-8 bytes, not the append receipt", () => {
+  const source = "\uFEFF# Day\r\n- [ ] First 📅 2026-12-15 #task\r\n- [ ] Åtask ⏫ #task\r\n";
+  const range = taskLineRange(source, "Åtask ⏫");
+  assert.deepEqual(range, { start: 45, end: 67 });
+  assert.equal(taskLineRange(source, "not there"), null);
 });
