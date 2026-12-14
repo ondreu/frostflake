@@ -14,7 +14,7 @@ import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
 import { PropertiesCard, conflictLines } from "./properties";
 import { createDrawing } from "./drawing-model";
 import { decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText } from "./draft-store";
-import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
+import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, stripDuplicateTaskMarker, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { foldCompletion, localDate } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
@@ -1458,7 +1458,18 @@ class NoteController {
         return;
       }
       if (entry.kind !== "text" && entry.kind !== "code") return;
-      const { text, marks } = textAndMarks(node);
+      let { text, marks } = textAndMarks(node);
+      // Enter in a task already made the next checkbox. If the user typed the
+      // marker again, it is not prose: strip it from the captured edit so the
+      // saved bytes never read "- [ ] - [ ] Bread".
+      if (entry.unit?.task && this.base) {
+        const prefix = visibleRaw(this.base.bytes, entry.unit.start, entry.unit.content_start);
+        const stripped = stripDuplicateTaskMarker(prefix, text);
+        if (stripped !== text) {
+          marks = marks.slice(text.length - stripped.length);
+          text = stripped;
+        }
+      }
       if (text !== entry.baseText || !sameList(marks, entry.baseMarks)) {
         out.push({ entry, text, marks, planned: [] });
       }
