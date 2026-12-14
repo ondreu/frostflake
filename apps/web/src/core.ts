@@ -24,8 +24,6 @@ type Exports = {
   pkm_artifact_state_patch(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_daily_append_line(sourcePtr: number, sourceLen: number, linePtr: number, lineLen: number): number;
   pkm_plan_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_new_note(ptr: number, len: number): number;
-  pkm_plan_note(ptr: number, len: number): number;
   pkm_note_types(ptr: number, len: number): number;
   pkm_profile_presets(): number;
   pkm_blocks(ptr: number, len: number): number;
@@ -170,9 +168,10 @@ export type Core = {
   planTransaction(source: string, steps: Step[]): Patch[];
   /** Block-handle steps for `planTransaction`; throws `{code}`. */
   planBlock(source: string, plan: BlockPlan): Step[];
-  newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
-  /** Renders one vault template into a plain note; throws `{code, message}`. */
-  planNote(request: TemplateNoteRequest): TemplateNote;
+  /** Typed create from the lazily loaded template module. */
+  newNote(request: NewNoteRequest): Promise<{ ok: true; note: NewNote } | { ok: false; error: NoteTypeError }>;
+  /** Renders one vault template into a plain note (lazy module); throws `{code, message}`. */
+  planNote(request: TemplateNoteRequest): Promise<TemplateNote>;
   /** Plans inserting a template into a note (lazy module); throws `{code, message}`. */
   planTemplateInsert(request: TemplateInsertRequest): Promise<TemplateInsertPlan>;
   noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
@@ -574,7 +573,7 @@ export function loadTasks(url = `${import.meta.env.BASE_URL}pkm_tasks.wasm`): Pr
   }));
 }
 
-/** The lazily loaded template-insert module: the planner kept out of the size-capped main module. */
+/** The lazily loaded template module: typed creates and both template planners. */
 type TemplateExports = {
   memory: WebAssembly.Memory;
   pkm_alloc(len: number): number;
@@ -582,44 +581,86 @@ type TemplateExports = {
   pkm_result_ptr(): number;
   pkm_result_len(): number;
   pkm_plan_template_insert(ptr: number, len: number): number;
+  pkm_new_note(ptr: number, len: number): number;
+  pkm_plan_note(ptr: number, len: number): number;
 };
+
+export type TemplateLoadError = { code: "template_unavailable"; message: string };
 
 let templateModule: Promise<TemplateExports> | null = null;
 
 /**
- * Loads `pkm_template.wasm` on first insert (see `loadSheets`). The result
- * is text JSON, like the main module.
+ * Loads `pkm_template.wasm` on first create or template use (see `loadSheets`).
+ * A failed load clears the cache and rejects typed so the next call retries.
  */
-export function loadTemplateInsert(url = `${import.meta.env.BASE_URL}pkm_template.wasm`): Promise<{
+export function loadTemplate(url = `${import.meta.env.BASE_URL}pkm_template.wasm`): Promise<{
   plan(request: TemplateInsertRequest): TemplateInsertPlan;
+  planNote(request: TemplateNoteRequest): TemplateNote;
+  newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
 }> {
-  templateModule ??= (async () => {
-    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
-    return instance.exports as unknown as TemplateExports;
-  })();
-  return templateModule.then((twasm) => ({
-    plan(request) {
-      const input = new TextEncoder().encode(JSON.stringify({
-        target: request.target, template: request.template, title: request.title,
-        kind: request.kind ?? "", date: request.date, time: request.time,
-        at_byte: request.at_byte, replace_len: request.replace_len ?? 0,
-      }));
+  if (!templateModule) {
+    templateModule = (async () => {
+      try {
+        const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+        return instance.exports as unknown as TemplateExports;
+      } catch (error) {
+        templateModule = null;
+        throw {
+          code: "template_unavailable",
+          message: `Could not load the template module: ${String(error)}`,
+        } as TemplateLoadError;
+      }
+    })();
+  }
+  return templateModule.then((twasm) => {
+    const call = (
+      name: "pkm_plan_template_insert" | "pkm_plan_note" | "pkm_new_note",
+      request: unknown,
+    ): [number, unknown] => {
+      const input = new TextEncoder().encode(JSON.stringify(request));
       const ptr = twasm.pkm_alloc(input.length);
       new Uint8Array(twasm.memory.buffer, ptr, input.length).set(input);
       let status: number;
       try {
-        status = twasm.pkm_plan_template_insert(ptr, input.length);
+        status = twasm[name](ptr, input.length);
       } finally {
         twasm.pkm_free(ptr, input.length);
       }
-      const output = JSON.parse(new TextDecoder().decode(
+      const output = new TextDecoder().decode(
         new Uint8Array(twasm.memory.buffer, twasm.pkm_result_ptr(), twasm.pkm_result_len()).slice(),
-      )) as TemplateInsertPlan | NoteTypeError;
-      if (status !== 0) throw output as NoteTypeError;
-      return output as TemplateInsertPlan;
-    },
-  }));
+      );
+      return [status, JSON.parse(output)];
+    };
+    return {
+      plan(request) {
+        const [status, output] = call("pkm_plan_template_insert", {
+          target: request.target, template: request.template, title: request.title,
+          kind: request.kind ?? "", date: request.date, time: request.time,
+          at_byte: request.at_byte, replace_len: request.replace_len ?? 0,
+        });
+        if (status !== 0) throw output as NoteTypeError;
+        return output as TemplateInsertPlan;
+      },
+      planNote(request) {
+        const [status, output] = call("pkm_plan_note", {
+          title: request.title, folder: request.folder ?? null, body: request.body ?? "",
+          template: request.template, now: request.now, kind: request.kind ?? "",
+        });
+        if (status !== 0) throw output as NoteTypeError;
+        return output as TemplateNote;
+      },
+      newNote(request) {
+        const [status, output] = call("pkm_new_note", request);
+        return status === 0
+          ? { ok: true, note: output as NewNote }
+          : { ok: false, error: output as NoteTypeError };
+      },
+    };
+  });
 }
+
+/** The insert path keeps its original name. */
+export const loadTemplateInsert = loadTemplate;
 
 /** The lazily loaded workflows module: Bases, daily notes, object types,
  * conventions, the seed plan, tags, the graph, similar pairs, conflicts,
@@ -959,24 +1000,14 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (output.error !== undefined) throw { code: output.error };
       return output.steps ?? [];
     },
-    planNote(request) {
-      const input = new TextEncoder().encode(JSON.stringify({
-        title: request.title, folder: request.folder ?? null, body: request.body ?? "",
-        template: request.template, now: request.now, kind: request.kind ?? "",
-      }));
-      const status = withInputs([input], ([ptr, len]) => wasm.pkm_plan_note(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result())) as TemplateNote | NoteTypeError;
-      if (status !== 0) throw output as NoteTypeError;
-      return output as TemplateNote;
+    async planNote(request) {
+      return (await loadTemplate()).planNote(request);
     },
     async planTemplateInsert(request) {
-      return (await loadTemplateInsert()).plan(request);
+      return (await loadTemplate()).plan(request);
     },
-    newNote(request) {
-      const input = new TextEncoder().encode(JSON.stringify(request));
-      const status = withInputs([input], ([ptr, len]) => wasm.pkm_new_note(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
-      return status === 0 ? { ok: true, note: output as NewNote } : { ok: false, error: output as NoteTypeError };
+    async newNote(request) {
+      return (await loadTemplate()).newNote(request);
     },
     noteTypes(profile) {
       const input = new TextEncoder().encode(JSON.stringify(profile));

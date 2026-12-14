@@ -15,6 +15,8 @@ node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_web.wasm
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_mermaid.wasm
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_workflows.wasm
 node scripts/web_workflows_abi.mjs apps/web/public/pkm_workflows.wasm
+node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_template.wasm
+node scripts/web_template_abi.mjs apps/web/public/pkm_template.wasm
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_hearth.wasm
 node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_attachments.wasm
 node scripts/web_mermaid_abi.mjs apps/web/public/pkm_mermaid.wasm
