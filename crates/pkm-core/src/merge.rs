@@ -698,10 +698,7 @@ fn merge_block_lists(texts: &BlockTexts) -> Option<String> {
                     // (merge_lines with words=false never merges words);
                     // a same-line overlap refuses in the line merge.
                     // December 2026 sync gaps.
-                    match merge_lines(&block.0, &o.0, &t.0, false) {
-                        Some(merged) => emit(&merged, o, t, &mut out),
-                        None => return None,
-                    }
+                    emit(&merge_lines(&block.0, &o.0, &t.0, false)?, o, t, &mut out);
                 } else {
                     let merged = merge_block_inside(&block.0, &o.0, &t.0)?;
                     emit(&merged, o, t, &mut out);
@@ -1053,8 +1050,8 @@ fn merge_both_deleted(base: &str, ours: &str, theirs: &str) -> Option<String> {
             }
         }
         let (o_ver, t_ver) = (&ov[index].1, &tv[index].1);
-        let o_deleted = o_ver.iter().any(|line| *line == deleted_marker);
-        let t_deleted = t_ver.iter().any(|line| *line == deleted_marker);
+        let o_deleted = o_ver.contains(&deleted_marker);
+        let t_deleted = t_ver.contains(&deleted_marker);
         if o_deleted || t_deleted {
             // A multi-line shrink gap: resolve only in the exact shapes
             // the test cases need (both sides deleted the same span, or
