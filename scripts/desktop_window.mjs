@@ -1259,7 +1259,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.match(movedText, /type: Contact\n/);
   assert.match(movedText, /company: Analytical Engines\n/);
   assert.match(await readFile(join(objectsVault, "Contacts/Contact.base"), "utf8"), /type == "Contact"/);
-  assert.match(await readFile(join(objectsVault, "Templates/Contact.md"), "utf8"), /name: Contact\n/);
+  assert.match(await readFile(join(objectsVault, "Templates/Contact.md"), "utf8"), /frostflake:\n  plural: Contacts\n/);
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
 
