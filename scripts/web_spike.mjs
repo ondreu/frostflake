@@ -3627,7 +3627,7 @@ async function objects(kind, url) {
     await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
     await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "New object" });
-    assert.equal(await dialog.getByLabel("Type").inputValue(), "Person");
+    assert.equal(await dialog.getByLabel("Type", { exact: true }).inputValue(), "Person");
     assert.equal(await dialog.getByLabel("active", { exact: true }).isChecked(), true, "the type's default");
     await dialog.getByRole("button", { name: "Create" }).click();
     assert.equal(await dialog.getByRole("alert").textContent(), "Give the object a title.");
@@ -3684,7 +3684,7 @@ async function objects(kind, url) {
       ["New object…", "New Person"]);
     await switcher.getByRole("option", { name: /New Person/ }).click();
     await dialog.waitFor();
-    assert.equal(await dialog.getByLabel("Type").inputValue(), "Person");
+    assert.equal(await dialog.getByLabel("Type", { exact: true }).inputValue(), "Person");
     await dialog.getByRole("button", { name: "Cancel" }).click();
 
     // A hand-edited base is never overwritten: the object is created and the status says so.
