@@ -1734,7 +1734,7 @@ impl<'a> BenchDevice<'a> {
             vault: self.transport.inner.vault,
             keys: self.key,
             device: self.name.clone(),
-            device_id: Some(self.transport.device),
+            device_id: Some(self.transport.inner.device),
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
             replica: &self.replica,
