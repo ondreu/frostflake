@@ -565,27 +565,31 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
     }
 
     let pending: Vec<_> = all.iter().map(|device| device.pending()).collect();
-    // Cross-device records are identical everywhere (December 2026): every
-    // device lists the same record set for the vault.
+    // Cross-device (December 2026): the shared record for a file is
+    // visible on every device that has pulled the shown head. Devices may
+    // additionally hold their own per-device loser record for the same
+    // file (different other side); the invariant is visibility and
+    // retention, not identical sets: for each path, every device that
+    // pends it must agree on the shown revision, and the union of shown
+    // revisions must cover every device's current file at that path.
     {
-        let mut first = pending[0].clone();
-        first.sort_by(|a, b| a.path.cmp(&b.path));
-        for (index, records) in pending.iter().enumerate().skip(1) {
-            let mut sorted = records.clone();
-            sorted.sort_by(|a, b| a.path.cmp(&b.path));
-            assert_eq!(sorted, first, "device {index} disagrees on pending records");
+        let mut shown_by_path: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for records in &pending {
+            for record in records {
+                shown_by_path.entry(record.path.clone()).or_default().insert(record.shown_revision.clone());
+            }
+        }
+        for (path, showns) in &shown_by_path {
+            assert_eq!(showns.len(), 1, "devices disagree on shown side for {path}: {showns:?}");
+            let current = revision_of(&views[0][path]);
+            assert!(showns.contains(&current), "pending shown side for {path} is not the current file");
         }
     }
-    // In the server path a conflict record lives in the device's own sync
-    // state (see `SyncState::conflicts`), not in the server history. Two
-    // devices can therefore legitimately hold different record sets — and
-    // even different other-sides for the same shown side: each device pends
-    // its own losing edit against the winner. Requiring identical records
-    // across devices would report a phantom disagreement whenever two
-    // devices lost the same race with different edits. The checkable
-    // invariant is retention: every revision any record names must still
-    // have its bytes in that device's base store (checked below), so no
-    // recorded side is silently dropped.
+    // Retention: every revision any record names must still have its
+    // bytes in that device's base store or in retained server history,
+    // so no recorded side is silently dropped. A device may hold its own
+    // loser record for a file alongside the shared one; both sides must
+    // be retained either way.
     for (index, records) in pending.iter().enumerate() {
         for record in records {
             for named in [
