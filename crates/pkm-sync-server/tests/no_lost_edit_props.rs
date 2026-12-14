@@ -718,7 +718,8 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
         });
         assert!(
             in_current || in_history || kept_by_record,
-            "edit {token} was silently lost: revision {revision}"
+            "edit {token} was silently lost: revision {revision}; current={current_texts:?}; history_has_token={}",
+            history_texts.iter().any(|t| t.contains(token.as_str()))
         );
     }
     let _ = history_revisions;
