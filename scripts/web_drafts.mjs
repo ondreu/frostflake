@@ -26,6 +26,7 @@ const { values: options } = parseArgs({
     store: { type: "string", default: "opfs" },
     throttle: { type: "boolean", default: false },
     "burst-only": { type: "boolean", default: false },
+    "enter-lines-only": { type: "boolean", default: false },
   },
 });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
@@ -394,6 +395,37 @@ async function typingBurst(page) {
   report.checks.push({ case: "typing-burst", lines: lines.length, throttle: options.throttle });
 }
 
+// (6) The exact user sequence: a few letters, Enter, a few letters, Enter.
+// Every line must stay a separate block in the editor AND in the file after a
+// reload. A one-newline join used to parse as one paragraph with soft breaks.
+async function shortEnterLines(page) {
+  const path = "Data/Enter lines.md";
+  const lines = ["first", "second", "third"];
+  await putExternal(page, path, encode(""));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  for (const line of lines) {
+    await page.keyboard.type(line, { delay: 12 });
+    await page.keyboard.press("Enter");
+  }
+  await page.waitForTimeout(1500);
+  const shown = await page.locator(".preview").textContent();
+  for (const line of lines) assert.ok(shown?.includes(line), `editor lost ${line} after settling`);
+  const expected = `${lines.join("\n\n")}\n`;
+  const storedAtSettle = (await bytesOf(page, path)).toString("utf8").replace(/\r\n/g, "\n");
+  assert.equal(storedAtSettle, expected, "the file joined the typed lines into one block");
+  await settleDrafts(page, path);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  const after = await page.locator(".preview").textContent();
+  for (const line of lines) assert.ok(after?.includes(line), `editor lost ${line} after reload`);
+  const stored = (await bytesOf(page, path)).toString("utf8").replace(/\r\n/g, "\n");
+  assert.equal(stored, expected, "the saved bytes changed after reload");
+  report.checks.push({ case: "short-enter-lines", stored: expected });
+}
+
 const { server, url } = await serve();
 let browser;
 try {
@@ -401,7 +433,9 @@ try {
   const context = await browser.newContext();
   const page = await openPage(context, url);
   const other = await openPage(context, url);
-  if (options["burst-only"]) {
+  if (options["enter-lines-only"]) {
+    await shortEnterLines(page);
+  } else if (options["burst-only"]) {
     await typingBurst(page);
   } else {
     await reloadWithoutEscape(page);
@@ -409,6 +443,7 @@ try {
     await twoTabsConflict(page, other);
     await bytePreservation(page);
     await typingBurst(page);
+    await shortEnterLines(page);
   }
   const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);

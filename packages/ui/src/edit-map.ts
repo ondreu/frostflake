@@ -391,7 +391,7 @@ export function matchPending<T extends UnitLike>(
   text: string,
   minByte: number,
 ): ({ unit: T; map: CharMap } | { units: T[]; map: CharMap }) | null {
-  const typedLines = text.split("\n");
+  const typedLines = text.split(/\n+/).filter((line) => line.length > 0);
   // A pending paragraph that grew a second line by Enter ("- one" then
   // "two") was saved as two units; the first one starts the text and is not
   // the whole of it. Match it by its first line as raw bytes, so the node
@@ -451,13 +451,23 @@ export function matchPending<T extends UnitLike>(
       // that merely shares the first line cannot claim the match.
       if (typedLines.length > 1 && firstLineOf(unit) === typedLines[0]) {
         const at = units.indexOf(unit);
-        let nextText: string | null = null;
-        for (let i = at + 1; i < units.length; i += 1) {
+        const following: T[] = [];
+        for (let i = at + 1; i < units.length && following.length < typedLines.length - 1; i += 1) {
           if (HIDDEN_KINDS.has(units[i].kind)) continue;
-          if (SHOWN_TEXT_KINDS.has(units[i].kind)) nextText = buildUnit(bytes, units[i]).map.text;
-          break;
+          if (!SHOWN_TEXT_KINDS.has(units[i].kind)) break;
+          following.push(units[i]);
         }
-        if (nextText === null || nextText === typedLines.slice(1).join("\n")) return { unit, map: built.map };
+        const rest = typedLines.slice(1);
+        const nextText = following.length > 0 ? buildUnit(bytes, following[0]).map.text : null;
+        // One list item plus its continuation keeps the extra lines in a
+        // single unit's text; plain paragraphs after Enter became their own
+        // units, so every remaining line must match one, in order.
+        const matched = following.length > 0 && (
+          nextText === rest.join("\n")
+          || rest.every((line, index) => following[index]
+            && buildUnit(bytes, following[index]).map.text === line)
+        );
+        if (matched) return { units: [unit, ...following], map: built.map };
       }
       continue;
     }
@@ -980,6 +990,16 @@ export function shiftMap(map: CharMap, delta: number): CharMap {
     right: map.right.map((v) => v + delta),
     containers: map.containers.map((c) => ({ from: c.from, to: c.to, start: c.start + delta, end: c.end + delta })),
   };
+}
+
+/**
+ * The separator written between consecutive Enter-separated pending lines.
+ * Plain paragraphs must become separate blocks (a single newline would parse
+ * as one paragraph with soft breaks and render the lines as one run of words);
+ * list items and quote lines continue their own block.
+ */
+export function pendingSeparator(afterKind: string | null | undefined): string {
+  return afterKind === "list_item" || afterKind === "list_paragraph" || afterKind === "quote" ? "\n" : "\n\n";
 }
 
 /**

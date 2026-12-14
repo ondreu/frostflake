@@ -5,6 +5,7 @@ import {
   crossUnitSteps, deleteBytes, enterStep, fenceBody, insertByte, joinNextSteps, joinSteps, markKey, matchPending, matchSavedPending, planUnit, rebaseMap,
   shiftMap, tableStep, utf16At, type CharMap, type Step,
 } from "../src/edit-map.ts";
+import * as editMap from "../src/edit-map.ts";
 
 type UnitLike = Parameters<typeof buildUnit>[1];
 type TableUnit = Parameters<typeof tableStep>[1];
@@ -807,6 +808,26 @@ test("editing inside a code span next to bold keeps its backtick delimiters", ()
   const { steps } = planUnit(bytes, "h", map, after, map.marks);
   const saved = applySteps(source, steps, "\n");
   assert.equal(saved, "awd``awdawdaw``**da**``XX``");
+});
+
+test("Enter between plain paragraphs keeps each typed line as its own block", () => {
+  assert.equal(editMap.pendingSeparator(null), "\n\n", "plain paragraphs are separate blocks");
+  assert.equal(editMap.pendingSeparator("list_item"), "\n", "task continuations stay in the list");
+  assert.equal(editMap.pendingSeparator("quote"), "\n", "quote lines stay in the quote");
+
+  const source = "alpha\n\nbeta\n\ngamma\n";
+  const paras = ["alpha", "beta", "gamma"].map((text, i) => {
+    const start = source.indexOf(text);
+    return unit({
+      kind: "paragraph", start, end: start + text.length,
+      content_start: start, content_end: start + text.length,
+      inline: [{ t: "text", text, start, end: start + text.length }],
+    });
+  });
+  const match = matchPending(bytesOf(source), paras, "alpha\n\nbeta\n\ngamma", 0);
+  assert.ok(match, "the saved paragraphs must be found, not reported as lost");
+  assert.ok("units" in match, "three pending lines became three units");
+  assert.deepEqual(match.units.map((item) => item.hash), paras.map((item) => item.hash));
 });
 
 test("matchSavedPending prefers the text typed during a save, but keeps the part that was written", () => {

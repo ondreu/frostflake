@@ -29,7 +29,7 @@ import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext }
 import { CsvFenceView } from "./sheet";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
-  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
+  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pendingSeparator, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
 import { UndoStack } from "./history";
@@ -1449,7 +1449,7 @@ class NoteController {
           && (prev.entry.after?.hash ?? "") === (entry.after?.hash ?? "")
           && (prev.entry.after?.start ?? -1) === (entry.after?.start ?? -1);
         if (sameAnchor) {
-          prev.text += "\n" + text;
+          prev.text += pendingSeparator(entry.after?.kind ?? null) + text;
           prev.marks = [...prev.marks, ...(prev.marks.length ? [prev.marks[prev.marks.length - 1]] : []), ...marks];
           (prev.extraEntries ??= []).push(entry);
         } else {
