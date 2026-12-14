@@ -55,7 +55,7 @@ async function defaults(page) {
   await preview.getByRole("button", { name: "Restore default layout", exact: true }).click();
   await page.locator(".hearth-card").first().waitFor();
 }
-async function card(page, title) {
+function card(page, title) {
   return page.locator(".hearth").getByRole("article", { name: title, exact: true });
 }
 async function setSettings(page, change) {
@@ -74,10 +74,10 @@ try {
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
       await page.locator(".quick-access").waitFor();
-      const snow = page.locator(".quick-access .snow-layer");
+      const snow = page.locator(".quick-access .graph-snow");
       await snow.waitFor();
       const geometry = await page.evaluate(() => {
-        const box = document.querySelector(".quick-access .snow-layer").getBoundingClientRect();
+        const box = document.querySelector(".quick-access .graph-snow").getBoundingClientRect();
         const scroll = document.querySelector(".doc-scroll").getBoundingClientRect();
         return { snow: { x: box.x, width: box.width, height: box.height }, scroll: { x: scroll.x, width: scroll.width, height: scroll.height } };
       });
@@ -128,14 +128,18 @@ try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     try {
       const page = await openApp(context);
-      await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+      const collapse = page.getByRole("button", { name: "Collapse sidebar", exact: true });
+      if (await collapse.count()) await collapse.click();
+      else {
+        throw new Error(`no collapse control: side-control=${await page.locator(".side-control").getAttribute("aria-label")}; body=${(await page.locator("body").innerText()).slice(0, 240)}`);
+      }
       const rail = page.locator(".side.rail .side-rail-actions");
       assert.equal(await rail.getByRole("button", { name: "Hearth", exact: true }).count(), 1, "the default rail icon is Hearth");
       assert.equal(await rail.getByRole("button", { name: "Quick access", exact: true }).count(), 0, "the two homes are mutually exclusive");
       await setSettings(page, { desktopHome: "quick", phoneHome: "quick" });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
-      await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+      await page.locator(".side-control").click();
       assert.equal(await page.locator(".side.rail .side-rail-actions").getByRole("button", { name: "Quick access", exact: true }).count(), 1);
       assert.equal(await page.locator(".side.rail .side-rail-actions").getByRole("button", { name: "Hearth", exact: true }).count(), 0);
       await capture(page, "rail-quick-access-choice");
@@ -143,14 +147,14 @@ try {
     const phone = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
     try {
       const page = await openApp(phone);
-      assert.equal(await page.locator(".phone-actions").getByRole("button", { name: "Hearth" }).count(), 1, "phone home defaults to Hearth");
-      assert.equal(await page.locator(".phone-actions").getByRole("button", { name: "Quick access" }).count(), 0);
+      await page.locator(".hearth").waitFor();
+      assert.equal(await page.locator(".quick-access").count(), 0, "phone home defaults to Hearth");
       await capture(page, "phone-home-default-icon");
       await setSettings(page, { phoneHome: "quick" });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
-      assert.equal(await page.locator(".phone-actions").getByRole("button", { name: "Quick access" }).count(), 1);
-      assert.equal(await page.locator(".phone-actions").getByRole("button", { name: "Hearth" }).count(), 0);
+      await page.locator(".quick-access").waitFor();
+      assert.equal(await page.locator(".hearth").count(), 0, "the Quick access choice replaces Hearth on the phone");
     } finally { await phone.close(); }
   });
 
