@@ -2223,10 +2223,6 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         }
     }
 
-    /// Answers a shared record after a local resolution.
-    async fn answer_shared(&self, file: FileId, pending: VersionId) {
-        let _ = self.transport.resolve_conflict(file, pending).await;
-    }
 
     /// The pending-conflict records this device holds, sorted by path.
     /// Each entry names both revisions; the bytes are in server history.
