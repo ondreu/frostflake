@@ -260,11 +260,15 @@ else
   : > "$WORK/b-snapshot"
 fi
 
-if wait_step b_done 900; then
-  step_ok b_right_restored && verdict right_passphrase_restores 1 || { verdict right_passphrase_restores 0; overall=1; }
-  step_ok b_secrets_absent_ui && verdict secrets_absent_ui 1 || { verdict secrets_absent_ui 0; overall=1; }
-else
-  verdict right_passphrase_restores 0; overall=1
+# The driver waits for shell flag files that only exist on the happy path;
+# do not wait for b_done after an earlier failure (bounded failure runs).
+if [ $overall -eq 0 ]; then
+  if wait_step b_done 900; then
+    step_ok b_right_restored && verdict right_passphrase_restores 1 || { verdict right_passphrase_restores 0; overall=1; }
+    step_ok b_secrets_absent_ui && verdict secrets_absent_ui 1 || { verdict secrets_absent_ui 0; overall=1; }
+  else
+    verdict right_passphrase_restores 0; overall=1
+  fi
 fi
 
 # Driver should exit by itself; give it a moment, then stop it.
@@ -292,9 +296,9 @@ if [ $overall -eq 0 ]; then
     verdict note_byte_for_byte 1
   else
     verdict note_byte_for_byte 0; overall=1
-    # Diagnostika selhani: jen cesty, velikosti a hashe (synteticka data).
+    # Failure diagnostics: paths and hashes only (synthetic data).
     "$ADB" shell "ls -la '$DATA/vaults/KitB' '$DATA/vaults/KitB/Inbox' 2>/dev/null; find '$DATA/vaults' -name 'KitNote.md' -exec ls -l {} + -exec sha256sum {} + 2>/dev/null" 2>/dev/null | tr -d '\r' | head -20 || true
-    printf 'expected sha256 %s len %s\n' "$EXPECTED_SHA" "$(sha256sum < "$WORK/note.md" | awk '{print $1}')"
+    printf 'expected sha256 %s written sha256 %s\n' "$EXPECTED_SHA" "$(sha256sum < "$WORK/note.md" | awk '{print $1}')"
   fi
 fi
 
