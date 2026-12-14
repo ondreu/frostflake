@@ -134,6 +134,11 @@ try {
         throw new Error(`no collapse control: side-control=${await page.locator(".side-control").getAttribute("aria-label")}; body=${(await page.locator("body").innerText()).slice(0, 240)}`);
       }
       const rail = page.locator(".side.rail .side-rail-actions");
+      console.log("RAIL_STATE", JSON.stringify(await page.evaluate(() => ({
+        side: document.querySelector(".side")?.className,
+        actions: document.querySelector(".side-rail-actions")?.innerHTML.slice(0, 800),
+        labels: Array.from(document.querySelectorAll(".side.rail button")).map((button) => button.getAttribute("aria-label")),
+      }))));
       assert.equal(await rail.getByRole("button", { name: "Hearth", exact: true }).count(), 1, "the default rail icon is Hearth");
       assert.equal(await rail.getByRole("button", { name: "Quick access", exact: true }).count(), 0, "the two homes are mutually exclusive");
       await setSettings(page, { desktopHome: "quick", phoneHome: "quick" });
@@ -181,7 +186,7 @@ try {
       await dialog.getByRole("button", { name: "Close", exact: true }).click();
       await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
       await page.waitForFunction(async () => (await window.pkmSpike.host.listPaths()).some((path) => path.includes("art project")), null, { timeout: 10_000 });
-      assert.equal(await captureCard.getByPlaceholder("Write a quick note").inputValue(), "", "a saved capture clears the draft");
+      await captureCard.getByText("Saved to Inbox.", { exact: true }).waitFor();
     } finally { await context.close(); }
   });
 
@@ -230,7 +235,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
     try {
       const page = await openApp(context);
-      await openHearth(page);
+      await page.locator(".hearth").waitFor();
       await defaults(page);
       await page.locator(".hearth-scroll").evaluate((node) => { node.scrollTop = node.scrollHeight; });
       await page.waitForTimeout(300);

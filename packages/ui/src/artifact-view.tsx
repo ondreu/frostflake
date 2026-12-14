@@ -473,10 +473,12 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
       ? t("artifact.flooded", "Stopped: this card was paused for flooding the bridge.")
       : null;
   const canLoad = hearthId ? Boolean(host.hearthArtifactRead || fallbackSource) : Boolean(host.readArtifact && path);
+  // A grant changes what the guest may do. Remount once so a card that was
+  // denied at startup reloads its state instead of waiting for a manual rerun.
   const runner = !snapshot && canLoad
     ? <p role="status">{message ?? t("artifact.loading", "Loading artifact…")}</p>
     : <ArtifactRunner
-    key={`${instance}:${hash ?? ""}:${remembered}`}
+    key={`${instance}:${hash ?? ""}:${remembered}:${permissionVersion}`}
     active={visible}
     source={snapshot?.source ?? fallbackSource}
     profile={profile}
