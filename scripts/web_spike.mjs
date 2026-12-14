@@ -3480,25 +3480,19 @@ async function createImport(kind, url) {
 // own words when saving a type fails. A bare waitFor times out without saying
 // why the form refused the type.
 async function waitForSavedType(page, scope, name) {
-  try {
-    await page.waitForFunction((label) => {
-      const region = [...document.querySelectorAll('[role="region"]')]
-        .find((node) => node.getAttribute("aria-label") === "Settings");
-      if (!region) return false;
-      return region.textContent.includes(`Saved ${label}.`) || !!region.querySelector('[role="alert"]');
-    }, name, { timeout: 30000 });
-  } catch (error) {
-    const text = await scope.textContent().catch(() => "<no Settings region>");
-    throw new Error(
-      `Saving ${name} produced no message: ${String(error)}; page errors: ${JSON.stringify(page.errors)};`
-      + ` settings: ${String(text).slice(0, 2000)}`,
-    );
-  }
+  const saved = scope.getByText(`Saved ${name}.`);
   const alert = scope.getByRole("alert");
-  if (await alert.count()) {
-    throw new Error(`Saving ${name} failed: ${await alert.textContent()}`);
+  for (let attempt = 0; attempt < 300; attempt++) {
+    if (await saved.count()) return;
+    if (await alert.count()) {
+      throw new Error(`Saving ${name} failed: ${await alert.textContent()}`);
+    }
+    await new Promise((done) => setTimeout(done, 100));
   }
-  await scope.getByText(`Saved ${name}.`).waitFor();
+  throw new Error(
+    `Saving ${name} produced no message; page errors: ${JSON.stringify(page.errors)};`
+    + ` settings: ${String(await scope.textContent().catch(() => "<none>")).slice(0, 2000)}`,
+  );
 }
 
 async function objects(kind, url) {

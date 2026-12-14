@@ -1214,11 +1214,15 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.match(adaText, /active: true\n/);
   assert.ok(!adaText.includes("frostflake:"), "definition keys never leak into objects");
   const afterObject = await files(objectsVault);
-  for (const path of [TEMPLATE, ada, "People/Person.base"]) {
+  // First define records the vault-wide property types in Obsidian's file.
+  const registry = await readFile(join(objectsVault, ".obsidian/types.json"), "utf8");
+  assert.match(registry, /"met": "date"/);
+  assert.match(registry, /"active": "checkbox"/);
+  for (const path of [TEMPLATE, ada, "People/Person.base", ".obsidian/types.json"]) {
     assert.ok(afterObject[path], `${path} was written`);
     delete afterObject[path];
   }
-  assert.deepEqual(afterObject, objectsOriginal, "the definition, the object, and its base are the only changes");
+  assert.deepEqual(afterObject, objectsOriginal, "the definition, the object, its base, and the property registry are the only changes");
   // A second one with the same title is refused in words; the explorer's Objects list opens the base.
   await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
