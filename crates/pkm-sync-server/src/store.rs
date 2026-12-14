@@ -2715,6 +2715,15 @@ impl Store {
             return Ok(PushResult::Conflict { heads });
         }
 
+        // A retained CAS loser with the same version id (seq 0) is
+        // superseded by this accepted push: remove it so the INSERT
+        // below does not collide on the version id.
+        for version in &push.versions {
+            transaction.execute(
+                "DELETE FROM versions WHERE vault_id = ?1 AND version_id = ?2 AND seq = 0",
+                params![vault.to_string(), version.version_id.to_string()],
+            )?;
+        }
         let mut seqs = Vec::with_capacity(push.versions.len());
         for (version, created) in push.versions.iter().zip(created) {
             sequence = sequence
