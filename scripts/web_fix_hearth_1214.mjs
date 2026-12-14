@@ -134,19 +134,14 @@ try {
         throw new Error(`no collapse control: side-control=${await page.locator(".side-control").getAttribute("aria-label")}; body=${(await page.locator("body").innerText()).slice(0, 240)}`);
       }
       const rail = page.locator(".side.rail .side-rail-actions");
-      console.log("RAIL_STATE", JSON.stringify(await page.evaluate(() => ({
-        side: document.querySelector(".side")?.className,
-        actions: document.querySelector(".side-rail-actions")?.innerHTML.slice(0, 800),
-        labels: Array.from(document.querySelectorAll(".side.rail button")).map((button) => button.getAttribute("aria-label")),
-      }))));
-      assert.equal(await rail.getByRole("button", { name: "Hearth", exact: true }).count(), 1, "the default rail icon is Hearth");
-      assert.equal(await rail.getByRole("button", { name: "Quick access", exact: true }).count(), 0, "the two homes are mutually exclusive");
+      assert.equal(await rail.locator('button[aria-label="Hearth"]').count(), 1, "the default rail icon is Hearth");
+      assert.equal(await rail.locator('button[aria-label="Quick access"]').count(), 0, "the two homes are mutually exclusive");
       await setSettings(page, { desktopHome: "quick", phoneHome: "quick" });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
       await page.locator(".side-control").click();
-      assert.equal(await page.locator(".side.rail .side-rail-actions").getByRole("button", { name: "Quick access", exact: true }).count(), 1);
-      assert.equal(await page.locator(".side.rail .side-rail-actions").getByRole("button", { name: "Hearth", exact: true }).count(), 0);
+      assert.equal(await page.locator(".side.rail .side-rail-actions").locator('button[aria-label="Quick access"]').count(), 1);
+      assert.equal(await page.locator(".side.rail .side-rail-actions").locator('button[aria-label="Hearth"]').count(), 0);
       await capture(page, "rail-quick-access-choice");
     } finally { await context.close(); }
     const phone = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
@@ -186,6 +181,8 @@ try {
       await dialog.getByRole("button", { name: "Close", exact: true }).click();
       await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
       await page.waitForFunction(async () => (await window.pkmSpike.host.listPaths()).some((path) => path.includes("art project")), null, { timeout: 10_000 });
+      console.log("CAPTURE_CARD", JSON.stringify((await captureCard.innerText()).slice(0, 500)));
+      console.log("CAPTURE_PATHS", JSON.stringify((await page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((path) => path.includes("art project"))))));
       await captureCard.getByText("Saved to Inbox.", { exact: true }).waitFor();
     } finally { await context.close(); }
   });
@@ -223,7 +220,11 @@ try {
         const now = new Date();
         return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       });
+      const grantsNow = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((key) => key.startsWith("frostflake-artifact-permissions:v1:")).map((key) => [key, localStorage.getItem(key)])));
+      console.log("HABIT_GRANTS", JSON.stringify(grantsNow).slice(0, 1200));
       await habitCard.getByRole("button", { name: `Tick ${today}` }).click();
+      console.log("HABIT_CARD", JSON.stringify((await habitCard.innerText()).slice(0, 500)));
+      console.log("HABIT_PATHS", JSON.stringify((await page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((path) => path.startsWith("Daily/"))))));
       await page.waitForFunction(async (day) => {
         const source = (await window.pkmSpike.host.readNote(`Daily/${day}.md`)).source;
         return source.includes("run:read");
