@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    BlobId, Changes, Checkpoint, Content, EnvelopeError, FileId, GroupId, Heads, HistoryListing,
+    BlobId, Changes, Checkpoint, Content, DeviceId, EnvelopeError, FileId, GroupId, Heads, HistoryListing,
     KeyEpoch, KeyRing, Metadata, Push, PushResult, Sequenced, Source, VaultId, Version, VersionId,
     chain,
     excludes::{SETTINGS_PATH, SyncRules, SyncSettings, syncable},
