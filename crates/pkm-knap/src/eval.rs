@@ -219,7 +219,6 @@ impl<'a> Engine<'a> {
             Expr::Unary(Unary::Not, inner) => {
                 Ok(Value::Bool(!self.evaluate(inner)?.truthy()))
             }
-            Expr::Group(inner) => self.evaluate(inner),
             Expr::Nullish(left, right) => {
                 let value = self.evaluate(left)?;
                 if value.truthy() {

@@ -202,7 +202,6 @@ pub enum Expr {
     Binary(Binary, Box<Expr>, Box<Expr>),
     Unary(Unary, Box<Expr>),
     Nullish(Box<Expr>, Box<Expr>),
-    Group(Box<Expr>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -554,13 +553,6 @@ impl ExprParser {
                 "null" => Expr::Lit(Value::Null),
                 _ => Expr::Ident(name),
             },
-            EToken::Op(op) if op == "(" => {
-                let expression = self.nullish()?;
-                if !self.eat(")") {
-                    return Err(Diagnostic::new(Kind::Parse, "group not closed", 0, 0));
-                }
-                Expr::Group(Box::new(expression))
-            }
             _ => return Err(Diagnostic::new(Kind::Parse, "unexpected token", 0, 0)),
         })
     }
