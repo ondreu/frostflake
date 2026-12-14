@@ -6,6 +6,7 @@ import { mergeBodyHits, rankPaths, type BodyHit } from "./switch";
 import {
   isComposingEvent, switcherDeepSearchItem, switcherSearchState,
 } from "./switcher-search";
+import { Snowfall } from "./snow";
 
 export {
   QUICK_SWITCHER_SHORTCUT, isComposingEvent, isQuickSwitcherShortcut,
@@ -207,5 +208,5 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   if (anchored) return content;
   return onClose ? <dialog ref={dialog} className="switcher" aria-label="Go to file" onClose={onClose}
     onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>{content}</dialog>
-    : <section className="quick-access" aria-label={t("workspace.quick", "Quick access")}>{content}</section>;
+    : <section className="quick-access" aria-label={t("workspace.quick", "Quick access")}><Snowfall />{content}</section>;
 }

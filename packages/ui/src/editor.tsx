@@ -858,7 +858,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       tabPanelId={panelId}
       tabLabel={activeTab.label}
       contextRequest={contextRequest}
-      contextHidden={quickOn || searchOn || aiOn}
+      contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
       tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
         workspace={settingsOpen ? activateTab(workspace, SETTINGS_TAB) : workspace} panelId={panelId} settingsOpen={settingsOpen}
