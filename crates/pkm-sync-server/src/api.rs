@@ -302,6 +302,10 @@ pub fn router(server: Arc<Server>) -> Router {
             "/v1/setup",
             post(setup).layer(DefaultBodyLimit::max(SMALL_JSON_LIMIT)),
         )
+        .route(
+            "/v1/recover",
+            post(recover).layer(DefaultBodyLimit::max(SMALL_JSON_LIMIT)),
+        )
         .route("/v1/pairing", get(find_pairing))
         .route(
             "/v1/pairing/{slot}/messages",
@@ -339,6 +343,17 @@ struct SetupRequest {
     recovery_public: Option<String>,
     /// The signed key-chain genesis op claiming this vault (docs 4.9).
     /// Required: every vault has a chain from setup on.
+    chain: ChainOp,
+}
+
+/// Kit restore: the vault is named by its recovery public key and the
+/// chain carries the owner-signed `Add` for the fresh device. No setup
+/// code is involved; a kit that derives a different recovery public (or
+/// signs with a different owner key) simply finds no vault here.
+#[derive(Deserialize)]
+struct RecoverRequest {
+    device_name: String,
+    recovery_public: String,
     chain: ChainOp,
 }
 
@@ -466,6 +481,44 @@ async fn setup(
     let chain = request.chain;
     let result = blocking(&server, move |store| {
         store.setup_vault(&code, &name, recovery.as_deref(), &chain)
+    })
+    .await;
+    match result {
+        Ok((vault_id, device_id, token)) => Json(SetupResponse {
+            vault_id,
+            device_id,
+            token,
+        })
+        .into_response(),
+        Err(response) => response,
+    }
+}
+
+/// Kit restore (docs 4.9): re-admit a fresh device to the vault its
+/// recovery kit names. The owner-signed `Add` op is the only credential;
+/// every refusal is the same plain not-found, so the endpoint does not
+/// say whether the words or the passphrase were wrong.
+async fn recover(
+    State(server): State<Arc<Server>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(request): Json<RecoverRequest>,
+) -> Response {
+    if !server.rate.allow(
+        &format!("setup:{}", server.client_ip(addr, &headers)),
+        server.pairing.setup_per_minute,
+        Duration::from_secs(60),
+    ) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "too_many");
+    }
+    if !valid_name(&request.device_name) {
+        return error(StatusCode::BAD_REQUEST, "invalid_device_name");
+    }
+    let name = request.device_name;
+    let recovery = request.recovery_public;
+    let chain = request.chain;
+    let result = blocking(&server, move |store| {
+        store.recover_vault(&name, &recovery, &chain)
     })
     .await;
     match result {
