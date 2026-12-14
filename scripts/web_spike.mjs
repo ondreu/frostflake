@@ -4531,6 +4531,10 @@ async function graphWorkspace(kind, url) {
     // Dragging a node pins it under the pointer and the force engine follows.
     const dragged = map.locator('.graph-node[data-id="Ice.md"]');
     await dragged.waitFor();
+    await page.waitForFunction(() => {
+      const element = document.querySelector('.graph-node[data-id="Ice.md"]');
+      return element && element.getAttribute("data-x") !== null;
+    });
     const before = await dragged.evaluate((element) => ({ x: Number(element.dataset.x), y: Number(element.dataset.y) }));
     const box = await dragged.boundingBox();
     assert.ok(box, "dragged node has a hit box");
