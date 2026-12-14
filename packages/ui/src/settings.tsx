@@ -357,7 +357,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
                   <Swatches label="Accent" value={settings.accent} options={ACCENTS} dark={dark}
                     onChange={(accent) => update({ accent })} />
                 </Row>
-                <Row title={t("settings.background", "Background")} hint={t("settings.backgroundHint", "The colour behind the panels (canvas); the panels are tinted from it.")}>
+                <Row title={t("settings.background", "Background")} hint={t("settings.backgroundHint", "The color behind the panels (canvas); the panels are tinted from it.")}>
                   <Swatches label={t("settings.background", "Background")} value={settings.canvas} options={CANVASES} dark={dark}
                     onChange={(canvas) => update({ canvas })} />
                 </Row>
