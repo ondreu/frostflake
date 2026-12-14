@@ -497,11 +497,13 @@ fn push_text(out: &mut Vec<Inline>, text: &str, start: usize, end: usize) {
         // whitespace: trailing spaces before a newline are the author's own
         // spacing (and a hard break), not another space to add.
         let after_space = cleaned.ends_with(char::is_whitespace);
-        let before_space = cleaned.is_empty() && out.last().is_some_and(|node| match node {
-            Inline::Text { text, .. } => text.ends_with(char::is_whitespace),
-            _ => false,
-        });
-        if index > 0 && !after_space && !before_space {
+        let before_space = cleaned.is_empty()
+            && out.last().is_some_and(|node| match node {
+                Inline::Text { text, .. } => text.ends_with(char::is_whitespace),
+                _ => false,
+            });
+        let next_indented = line.starts_with([' ', '\t']);
+        if index > 0 && !after_space && !before_space && !next_indented {
             cleaned.push(' ');
         }
         let spaces = line.len() - line.trim_start_matches(' ').len();
