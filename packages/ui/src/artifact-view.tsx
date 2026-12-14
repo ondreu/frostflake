@@ -363,6 +363,8 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     // loaded; wait for the host-side parse instead of answering "no scope".
     if (!vaultApiRef.current && source?.includes("application/frostflake-manifest+json")) await vaultReady.current;
     if (!permitted("run") || !hash) throw fault("permission_denied");
+    // No vault scope is needed: this is the host's own write consent state.
+    if (request.method === "host.can-write" && request.args.length === 0) return (await host.capabilities()).write;
     if (request.method === "network.get" && request.args.length === 1) {
       const url = artifactNetworkUrl(request.args[0], window.location.href);
       if (!url || (!permitted(`network:${url.host}`) && (!request.gesture || !await allowNetwork([url.host])))) {

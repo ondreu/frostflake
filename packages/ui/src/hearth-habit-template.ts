@@ -41,6 +41,7 @@ function habitArtifact(target: "daily" | "csv"): string {
   const app = String.raw`
 const status = $("status"), strip = $("strip"), streak = $("streak");
 const target = "__TARGET__", key = "run:read";
+let writable = true;
 const iso = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 function daysAgo(n) { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return iso(d); }
 function isDone(row) { if (!row) return false; const value = row[key]; return value === true || value === "true"; }
@@ -51,18 +52,23 @@ async function load() {
     const data = target === "daily"
       ? await frostflake.query.dailyProperties({ from, to, keys: [key] })
       : await frostflake.query.csvRows({ from, to, columns: ["date", key] });
+    writable = await frostflake.host.canWrite();
     for (let i = 6; i >= 0; i--) {
       const day = daysAgo(i), done = isDone(data[day]);
+      const label = (writable ? (done ? "Untick " : "Tick ") : "Read-only ") + day;
       button(strip, day.slice(5) + (done ? " ✓" : " ·"), () => tick(day, !done),
-        { "aria-label": (done ? "Untick " : "Tick ") + day });
+        writable ? { "aria-label": label } : { "aria-label": label, disabled: "disabled" });
     }
     let count = 0;
     for (let i = 0; i < 400 && isDone(data[daysAgo(i)]); i++) count++;
     streak.textContent = "Streak: " + count + " day" + (count === 1 ? "" : "s");
-    status.textContent = target === "daily" ? "Ticks live in your daily notes." : "Ticks live in Attachments/habits.csv.";
+    status.textContent = writable
+      ? (target === "daily" ? "Ticks live in your daily notes." : "Ticks live in Attachments/habits.csv.")
+      : "This vault is read-only";
   } catch (error) { fail(status, error); }
 }
 async function tick(day, done) {
+  if (!writable) { status.textContent = "This vault is read-only"; return; }
   try {
     if (target === "daily") await frostflake.action.setDailyProperty({ day, key, value: done });
     else await frostflake.action.upsertCsvRow({ key: day, cells: { [key]: done ? "true" : "false" } });

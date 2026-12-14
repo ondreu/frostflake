@@ -264,6 +264,7 @@ const DOM_SHIM = String.raw`
   globalThis.frostflake = {
     request,
     state,
+    host: { canWrite: () => request("host.can-write", []) },
     network: { get: url => request("network.get", [url]) },
     query: {
       tasks: args => request("query.tasks", [args || {}]),

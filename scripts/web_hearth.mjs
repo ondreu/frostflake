@@ -294,6 +294,19 @@ try {
     await externalPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
     await external.getByRole("article", { name: "Tasks", exact: true }).waitFor();
     assert.equal(await external.evaluate(() => window.pkmSpike.host.hearthRead()), null);
+    // A read-only vault must give the habit card a clear state, never a
+    // stopped worker or a permission prompt for a write it cannot make.
+    await external.getByLabel("Hearth settings", { exact: true }).click();
+    await external.getByRole("button", { name: "Add artifact", exact: true }).click();
+    const externalLibrary = external.getByRole("dialog", { name: "Add artifact" });
+    await externalLibrary.locator('input[type="search"]').fill("Habit tracker · Daily notes");
+    await externalLibrary.locator("article").filter({ hasText: "Habit tracker · Daily notes" }).first()
+      .getByRole("button", { name: "Add", exact: true }).click();
+    const readOnlyHabit = external.getByRole("article", { name: "Habit tracker · Daily notes", exact: true });
+    await readOnlyHabit.scrollIntoViewIfNeeded();
+    await readOnlyHabit.getByText("This vault is read-only", { exact: true }).waitFor();
+    assert.equal(await readOnlyHabit.getByText("Stopped:", { exact: false }).count(), 0,
+      "a read-only card reports its state instead of stopping");
   } finally { await readOnly.close(); }
 
   // Slice 3: revocation mid-session stops a looping card at once, a busy
