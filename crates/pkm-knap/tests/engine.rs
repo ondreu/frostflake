@@ -1,6 +1,6 @@
 //! Slice-1 engine behaviour: constructs, modes, limits and diagnostics.
 
-use pkm_knap::{Kind, Limits, Options, Registry, UnknownPolicy, Value, render};
+use pkm_knap::{Kind, Limits, Options, UnknownPolicy, Value, render};
 
 fn vars() -> Value {
     Value::object([

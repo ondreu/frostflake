@@ -16,7 +16,7 @@ pub(super) fn registry() -> Registry {
         let text = input.text();
         let rendered = if let Some(input_format) = args.get(1) {
             match (super::parse_date(&text), date_parts(&input_format.text())) {
-                (Ok(date), Ok(parts)) => format_parts(date, &parts),
+                (Some(date), Ok(parts)) => format_parts(date, &parts),
                 _ => {
                     warnings.push(
                         Diagnostic::new(Kind::InvalidArguments, "not a date", 0, 0)
@@ -148,7 +148,7 @@ pub(super) fn options<'a>(
         legacy_note,
         keep_unclosed: legacy_note,
         escape,
-        date_formatter: if legacy_note { Some(&format as fn(&str, &str) -> Result<String, String>) } else { None },
+        date_formatter: if legacy_note { Some(&format) } else { None },
         limits: knap::Limits::default(),
     }
 }

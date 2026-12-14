@@ -223,7 +223,7 @@ pub fn render_note_template(
     let rendered = pkm_knap::render(pattern, &engine::vars_value(vars), &registry, &options);
     let cursor_byte = rendered.cursor_byte;
     Ok(RenderedTemplate {
-        text: rendered,
+        text: engine::result(rendered, pattern)?,
         cursor_byte,
     })
 }
