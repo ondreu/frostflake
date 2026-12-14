@@ -358,7 +358,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_pinned", "pin_note", "unpin_note", "query_tasks", "changes_since",
                     "list_trash", "restore_from_trash",
                     "suggest_links", "weekly_review", "complete_task", "restore_kit",
-                    "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template"}
+                    "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template",
+                    "create_object_type", "update_object_type", "remove_object_type", "adopt_object_candidate",
+                    "set_property_type"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object", "create_object_type", "update_object_type", "rename_object_type", "remove_object_type", "adopt_object_candidate", "set_property_type",
                              "create_drawing", "edit_drawing", "add_task", "edit_task", "explain_change",

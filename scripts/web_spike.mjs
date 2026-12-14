@@ -3476,6 +3476,23 @@ async function createImport(kind, url) {
   }
 }
 
+// Wait for either the saved message or the error alert, and report the alert's
+// own words when saving a type fails. A bare waitFor times out without saying
+// why the form refused the type.
+async function waitForSavedType(page, scope, name) {
+  await page.waitForFunction((label) => {
+    const region = [...document.querySelectorAll('[role="region"]')]
+      .find((node) => node.getAttribute("aria-label") === "Settings");
+    if (!region) return false;
+    return region.textContent.includes(`Saved ${label}.`) || !!region.querySelector('[role="alert"]');
+  }, name, { timeout: 30000 });
+  const alert = scope.getByRole("alert");
+  if (await alert.count()) {
+    throw new Error(`Saving ${name} failed: ${await alert.textContent()}`);
+  }
+  await scope.getByText(`Saved ${name}.`).waitFor();
+}
+
 async function objects(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -3511,10 +3528,10 @@ async function objects(kind, url) {
     await form.getByLabel("Property 2 key").fill("status");
     await form.getByLabel("Property 2 default").fill("to-read");
     await form.getByRole("button", { name: "Add type" }).click();
-    await settings.getByText("Saved Book.").waitFor();
+    await waitForSavedType(page, settings, "Book");
     const bookTemplate = await storeText("Templates/Book.md");
-    assert.match(bookTemplate, /frostflake:\n  name: Book\n  plural: Books\n/);
-    assert.match(bookTemplate, /preset: to-read/);
+    assert.match(bookTemplate, /frostflake:\n  plural: Books\n/);
+    assert.match(bookTemplate, /status: to-read/);
     assert.match(bookTemplate, /## Summary/);
     const bookBase = await storeText("Books/Book.base");
     assert.match(bookBase, /type == "Book"/);
@@ -3559,7 +3576,7 @@ async function objects(kind, url) {
     await bookForm.getByLabel("Property 3 key").fill("rating");
     await bookForm.getByLabel("Property 3 kind").selectOption("number");
     await bookForm.getByRole("button", { name: "Save type" }).click();
-    await settings2.getByText("Saved Book.").waitFor();
+    await waitForSavedType(page, settings2, "Book");
     assert.match(await storeText("Templates/Book.md"), /\nrating:\n/);
     assert.match(await storeText("Books/Book.base"), /- rating\n/);
 
@@ -3575,7 +3592,7 @@ async function objects(kind, url) {
     assert.match(await storeText("Volumes/Dune.md"), /author: Frank Herbert\n/);
     assert.equal(await storeText("Books/Dune.md"), undefined);
     assert.match(await storeText("Volumes/Volume.base"), /type == "Volume"/);
-    assert.match(await storeText("Templates/Volume.md"), /name: Volume\n/);
+    assert.match(await storeText("Templates/Volume.md"), /frostflake:\n  plural: Volumes\n/);
     await settings2.getByRole("button", { name: "Close settings" }).click();
 
     // Property-type picker: pick Number for rating on Dune; the registry file
@@ -3611,9 +3628,9 @@ async function objects(kind, url) {
     const bareForm = bareSettings.getByRole("form", { name: "New type" });
     await bareForm.getByLabel("Name", { exact: true }).fill("Book");
     await bareForm.getByRole("button", { name: "Add type" }).click();
-    await bareSettings.getByText("Saved Book.").waitFor();
+    await waitForSavedType(bare, bareSettings, "Book");
     const created = await exportStore(bare);
-    assert.match(created["Templates/Book.md"].toString("utf8"), /name: Book\n  plural: Books\n/);
+    assert.match(created["Templates/Book.md"].toString("utf8"), /frostflake:\n  plural: Books\n/);
     assert.match(created["Books/Book.base"].toString("utf8"), /type == "Book"/);
     assert.equal(created[".frostflake/types.json"], undefined);
     await bareSettings.getByRole("button", { name: "Close settings" }).click();

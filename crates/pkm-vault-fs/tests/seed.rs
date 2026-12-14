@@ -229,7 +229,7 @@ fn create_object_uses_the_shipped_template_when_the_file_is_missing() {
         .find(|file| file.path == "Templates/Person.md")
         .expect("the seed ships the Person definition");
     let text = std::str::from_utf8(&person.bytes).unwrap();
-    assert!(text.contains("frostflake:\n  name: Person\n"), "{text}");
+    assert!(text.contains("frostflake:\n  plural: People\n"), "{text}");
     assert!(
         !plan
             .iter()

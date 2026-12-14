@@ -1182,8 +1182,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
   const templatePath = join(objectsVault, TEMPLATE);
   const templateText = await readFile(templatePath, "utf8");
-  assert.match(templateText, /frostflake:\n  name: Person\n  plural: People\n/);
-  assert.match(templateText, /preset: true/);
+  assert.match(templateText, /frostflake:\n  plural: People\n/);
+  assert.match(templateText, /\nactive: true\n/);
   assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /type == "Person"/);
   const templateBytes = await readFile(templatePath);
   // The core refuses a key with a space, in words, and writes nothing.
