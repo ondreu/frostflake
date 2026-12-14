@@ -20,9 +20,8 @@ export function DateStrip({ day, today, notedDays, onDay }: {
     const index = stripTargetIndex(day, days);
     const item = area.querySelectorAll<HTMLElement>("button")[index];
     if (item) {
-      const delta = item.getBoundingClientRect().left - area.getBoundingClientRect().left
-        + area.scrollLeft - (area.clientWidth - item.clientWidth) / 2;
-      area.scrollLeft += delta;
+      const relative = item.getBoundingClientRect().left - area.getBoundingClientRect().left;
+      area.scrollLeft += relative - (area.clientWidth - item.clientWidth) / 2;
     }
     // The day and the set of noted days are the only reasons to recentre.
     // eslint-disable-next-line react-hooks/exhaustive-deps
