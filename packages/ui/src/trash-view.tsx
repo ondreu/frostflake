@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { errorMessage, type NoteHost, type TrashEntry } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
+import { formatTimestamp } from "./display-copy";
 
 // The trash: files a delete moved to `.trash/` instead of removing.
 // Restore puts a file back where it came from (numbered when that path
@@ -10,8 +11,8 @@ import { Icon } from "./icons";
 
 function when(ms: number): string {
   if (!ms) return "";
-  const date = new Date(ms);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+  // The app's language is English; the machine's locale must not leak in.
+  return formatTimestamp(ms);
 }
 
 export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
