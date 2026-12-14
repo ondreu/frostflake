@@ -25,6 +25,7 @@ import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
 import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
+import { CsvFenceView } from "./sheet";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
@@ -480,6 +481,9 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
       );
     } else if (kind === "callout") {
       body = <CalloutBlock raw={text(unit.start, unit.end)} ctx={view.parts} />;
+    } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
+      body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start}
+        onStatus={() => {}} />;
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
     } else {
