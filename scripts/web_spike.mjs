@@ -1392,7 +1392,7 @@ async function scenario(kind, url, workspace) {
     "  - type: list\n    name: Done list\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n" +
     "  - type: cards\n    name: Done cards\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n" +
     "  - type: table\n    name: Done board\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n    groupBy:\n      property: status\n    frostflake:\n      render: board\n" +
-    "  - type: table\n    name: Done calendar\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases, created]\n    frostflake:\n      render: calendar\n      dateField: created\n" +
+    "  - type: table\n    name: Done calendar\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases, updated]\n    frostflake:\n      render: calendar\n      dateField: updated\n" +
     "  - type: table\n    name: Done pinboard\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n    frostflake:\n      render: pinboard\n")));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
