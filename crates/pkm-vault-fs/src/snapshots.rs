@@ -130,10 +130,11 @@ impl SnapshotStore {
         validate_path(path)?;
         let hash = hash_hex(bytes);
         let previous = self.list(path)?;
-        if let Some(last) = previous.first() {
-            if last.hash == hash && last.deleted == deleted {
-                return Ok(None);
-            }
+        if previous
+            .first()
+            .is_some_and(|last| last.hash == hash && last.deleted == deleted)
+        {
+            return Ok(None);
         }
         let blob = self.root.join("blobs").join(&hash);
         if !blob.exists() {
@@ -172,7 +173,7 @@ impl SnapshotStore {
     /// This path's retained snapshots, newest first. A torn final line from
     /// a power cut is ignored; earlier records stay readable.
     pub fn list(&self, path: &str) -> io::Result<Vec<Snapshot>> {
-        Ok(read_index(&self.index_path(path))?)
+        read_index(&self.index_path(path))
     }
 
     /// Exact bytes of a retained snapshot, verified against its content
