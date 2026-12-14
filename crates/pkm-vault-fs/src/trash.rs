@@ -268,6 +268,10 @@ impl Vault {
                     continue;
                 };
                 if kind.is_dir() {
+                    // A directory is just as taken as a file: restore and
+                    // trash-path planning must number around it instead of
+                    // trying to rename a file onto it and failing.
+                    out.push(path.clone());
                     walk(&entry.path(), &path, out);
                 } else if kind.is_file() {
                     out.push(path);
