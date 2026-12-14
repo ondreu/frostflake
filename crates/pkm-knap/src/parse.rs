@@ -209,8 +209,6 @@ pub enum Expr {
 pub enum Binary {
     Eq,
     NotEq,
-    And,
-    Or,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -372,25 +370,7 @@ impl ExprParser {
     }
 
     fn or(&mut self) -> Result<Expr, Diagnostic> {
-        let mut left = self.and()?;
-        loop {
-            if self.eat("||") || self.keyword("or") {
-                left = Expr::Binary(Binary::Or, Box::new(left), Box::new(self.and()?));
-            } else {
-                return Ok(left);
-            }
-        }
-    }
-
-    fn and(&mut self) -> Result<Expr, Diagnostic> {
-        let mut left = self.unary()?;
-        loop {
-            if self.eat("&&") || self.keyword("and") {
-                left = Expr::Binary(Binary::And, Box::new(left), Box::new(self.unary()?));
-            } else {
-                return Ok(left);
-            }
-        }
+        self.unary()
     }
 
     fn unary(&mut self) -> Result<Expr, Diagnostic> {

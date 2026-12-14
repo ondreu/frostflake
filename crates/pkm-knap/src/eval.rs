@@ -214,8 +214,6 @@ impl<'a> Engine<'a> {
                 Ok(match operator {
                     Binary::Eq => Value::Bool(equal(&left, &right)),
                     Binary::NotEq => Value::Bool(!equal(&left, &right)),
-                    Binary::And => Value::Bool(left.truthy() && right.truthy()),
-                    Binary::Or => Value::Bool(left.truthy() || right.truthy()),
                 })
             }
             Expr::Unary(Unary::Not, inner) => {
