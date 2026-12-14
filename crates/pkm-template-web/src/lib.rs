@@ -267,6 +267,58 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
     (status::OK, result.to_string())
 }
 
+/// The presets a new vault can start from, with where each puts the
+/// sliders, and the sliders' highest value, as JSON
+/// `{"presets": [{"preset", "label", "nesting", "structure"}], "max"}`:
+/// the same choices the desktop offers.
+pub fn profile_presets() -> String {
+    let presets: Vec<serde_json::Value> = pkm_profile::Preset::ALL
+        .iter()
+        .map(|preset| {
+            let profile = preset.profile();
+            serde_json::json!({
+                "preset": preset,
+                "label": preset.label(),
+                "nesting": profile.nesting,
+                "structure": profile.structure,
+            })
+        })
+        .collect();
+    serde_json::json!({ "presets": presets, "max": pkm_profile::MAX_LEVEL }).to_string()
+}
+
+/// The profile's object types and navigation as JSON, for the "new note"
+/// menu (`null` profile: the plain default).
+pub fn note_types(profile: &[u8]) -> (i32, String) {
+    let profile: Option<pkm_profile::Profile> = match serde_json::from_slice(profile) {
+        Ok(profile) => profile,
+        Err(error) => {
+            return (
+                status::INVALID_REQUEST,
+                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
+                    .to_string(),
+            );
+        }
+    };
+    let profile = profile.unwrap_or_else(pkm_profile::Profile::plain);
+    if let Err(error) = profile.check() {
+        return (
+            status::PROFILE_ERROR,
+            serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
+        );
+    }
+    (
+        status::OK,
+        serde_json::json!({
+            "preset": profile.preset.label(),
+            "navigation": profile.navigation(),
+            "variables": pkm_profile::VARIABLES,
+            "types": profile.object_types(),
+        })
+        .to_string(),
+    )
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pkm_alloc(len: usize) -> *mut u8 {
     let mut buffer = Vec::<u8>::with_capacity(len);
@@ -329,6 +381,25 @@ pub unsafe extern "C" fn pkm_new_note(ptr: *const u8, len: usize) -> i32 {
     let (code, json) = new_note(unsafe { input(ptr, len) });
     set_result(json.into_bytes());
     code
+}
+
+/// The profile's object types as JSON; the input is the profile as JSON or `null`.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_note_types(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = note_types(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The presets a new vault can start from (see [`profile_presets`]).
+#[unsafe(no_mangle)]
+pub extern "C" fn pkm_profile_presets() -> i32 {
+    set_result(profile_presets().into_bytes());
+    status::OK
 }
 
 #[cfg(test)]

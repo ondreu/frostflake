@@ -24,8 +24,6 @@ type Exports = {
   pkm_artifact_state_patch(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_daily_append_line(sourcePtr: number, sourceLen: number, linePtr: number, lineLen: number): number;
   pkm_plan_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_note_types(ptr: number, len: number): number;
-  pkm_profile_presets(): number;
   pkm_blocks(ptr: number, len: number): number;
   pkm_syntax_range(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_properties(ptr: number, len: number): number;
@@ -174,9 +172,10 @@ export type Core = {
   planNote(request: TemplateNoteRequest): Promise<TemplateNote>;
   /** Plans inserting a template into a note (lazy module); throws `{code, message}`. */
   planTemplateInsert(request: TemplateInsertRequest): Promise<TemplateInsertPlan>;
-  noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
+  /** The note-type list from the lazily loaded template module. */
+  noteTypes(profile: unknown | null): Promise<{ ok: true; types: unknown } | { ok: false; error: NoteTypeError }>;
   /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
-  presets(): { presets: PresetChoice[]; max: number };
+  presets(): Promise<{ presets: PresetChoice[]; max: number }>;
   /** The note's edit units, with UTF-8 byte offsets. */
   blocks(source: string): Unit[];
   /**
@@ -583,6 +582,8 @@ type TemplateExports = {
   pkm_plan_template_insert(ptr: number, len: number): number;
   pkm_new_note(ptr: number, len: number): number;
   pkm_plan_note(ptr: number, len: number): number;
+  pkm_note_types(ptr: number, len: number): number;
+  pkm_profile_presets(): number;
 };
 
 export type TemplateLoadError = { code: "template_unavailable"; message: string };
@@ -597,6 +598,8 @@ export function loadTemplate(url = `${import.meta.env.BASE_URL}pkm_template.wasm
   plan(request: TemplateInsertRequest): TemplateInsertPlan;
   planNote(request: TemplateNoteRequest): TemplateNote;
   newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
+  noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
+  presets(): { presets: PresetChoice[]; max: number };
 }> {
   if (!templateModule) {
     templateModule = (async () => {
@@ -614,7 +617,7 @@ export function loadTemplate(url = `${import.meta.env.BASE_URL}pkm_template.wasm
   }
   return templateModule.then((twasm) => {
     const call = (
-      name: "pkm_plan_template_insert" | "pkm_plan_note" | "pkm_new_note",
+      name: "pkm_plan_template_insert" | "pkm_plan_note" | "pkm_new_note" | "pkm_note_types",
       request: unknown,
     ): [number, unknown] => {
       const input = new TextEncoder().encode(JSON.stringify(request));
@@ -654,6 +657,19 @@ export function loadTemplate(url = `${import.meta.env.BASE_URL}pkm_template.wasm
         return status === 0
           ? { ok: true, note: output as NewNote }
           : { ok: false, error: output as NoteTypeError };
+      },
+      noteTypes(profile) {
+        const [status, output] = call("pkm_note_types", profile);
+        return status === 0
+          ? { ok: true, types: output }
+          : { ok: false, error: output as NoteTypeError };
+      },
+      presets() {
+        twasm.pkm_profile_presets();
+        const out = new TextDecoder().decode(
+          new Uint8Array(twasm.memory.buffer, twasm.pkm_result_ptr(), twasm.pkm_result_len()).slice(),
+        );
+        return JSON.parse(out) as { presets: PresetChoice[]; max: number };
       },
     };
   });
@@ -1009,15 +1025,11 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
     async newNote(request) {
       return (await loadTemplate()).newNote(request);
     },
-    noteTypes(profile) {
-      const input = new TextEncoder().encode(JSON.stringify(profile));
-      const status = withInputs([input], ([ptr, len]) => wasm.pkm_note_types(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
-      return status === 0 ? { ok: true, types: output } : { ok: false, error: output as NoteTypeError };
+    async noteTypes(profile) {
+      return (await loadTemplate()).noteTypes(profile);
     },
-    presets() {
-      wasm.pkm_profile_presets();
-      return JSON.parse(new TextDecoder().decode(result())) as { presets: PresetChoice[]; max: number };
+    async presets() {
+      return (await loadTemplate()).presets();
     },
     blocks(source) {
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_blocks(ptr, len));

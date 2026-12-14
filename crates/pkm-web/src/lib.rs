@@ -123,57 +123,9 @@ pub fn apply_patches(source: &[u8], expected_revision: &str, patches_json: &[u8]
 // the shared cores, kept out of this size-capped module. The host loads it
 // on first use (see `loadWorkflows` in `apps/web/src/core.ts`).
 
-/// The presets a new vault can start from, with where each puts the
-/// sliders, and the sliders' highest value, as JSON
-/// `{"presets": [{"preset", "label", "nesting", "structure"}], "max"}`:
-/// the same choices the desktop offers.
-pub fn profile_presets() -> String {
-    let presets: Vec<serde_json::Value> = pkm_profile::Preset::ALL
-        .iter()
-        .map(|preset| {
-            let profile = preset.profile();
-            serde_json::json!({
-                "preset": preset,
-                "label": preset.label(),
-                "nesting": profile.nesting,
-                "structure": profile.structure,
-            })
-        })
-        .collect();
-    serde_json::json!({ "presets": presets, "max": pkm_profile::MAX_LEVEL }).to_string()
-}
-
-/// The profile's object types and navigation as JSON, for the "new note"
-/// menu (`null` profile: the plain default).
-pub fn note_types(profile: &[u8]) -> (i32, String) {
-    let profile: Option<pkm_profile::Profile> = match serde_json::from_slice(profile) {
-        Ok(profile) => profile,
-        Err(error) => {
-            return (
-                status::INVALID_REQUEST,
-                serde_json::json!({"code": "invalid_request", "message": error.to_string()})
-                    .to_string(),
-            );
-        }
-    };
-    let profile = profile.unwrap_or_else(pkm_profile::Profile::plain);
-    if let Err(error) = profile.check() {
-        return (
-            status::PROFILE_ERROR,
-            serde_json::json!({"code": error.code(), "message": error.to_string()}).to_string(),
-        );
-    }
-    (
-        status::OK,
-        serde_json::json!({
-            "preset": profile.preset.label(),
-            "navigation": profile.navigation(),
-            "variables": pkm_profile::VARIABLES,
-            "types": profile.object_types(),
-        })
-        .to_string(),
-    )
-}
+// Profile presets and the note-type list live in the lazy `pkm_template`
+// module with the typed-create planners; they keep `pkm_profile` and its
+// renderer out of this size-capped module.
 
 /// Maps a UTF-16 editor offset to a byte offset or back; the request is
 /// `{"utf16": n}` or `{"byte": n}`, the answer `{"offset": n}` or
@@ -1185,26 +1137,6 @@ pub unsafe extern "C" fn pkm_reparse_bench(
     };
     set_result(json.into_bytes());
     code
-}
-
-/// The profile's object types as JSON; the input is the profile as JSON
-/// or `null`.
-///
-/// # Safety
-/// `ptr` must point to `len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_note_types(ptr: *const u8, len: usize) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let (code, json) = note_types(unsafe { input(ptr, len) });
-    set_result(json.into_bytes());
-    code
-}
-
-/// The presets a new vault can start from (see [`profile_presets`]).
-#[unsafe(no_mangle)]
-pub extern "C" fn pkm_profile_presets() -> i32 {
-    set_result(profile_presets().into_bytes());
-    status::OK
 }
 
 /// UTF-16 editor offsets and byte offsets as JSON.

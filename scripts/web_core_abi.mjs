@@ -1,7 +1,7 @@
 // Calls the built pkm-web module the way apps/web/src/core.ts does, with
-// no imports: the type list and the edit units (identical to native). Typed
-// creates and template planning live in scripts/web_template_abi.mjs (lazy
-// module); Bases/daily/objects/conventions/tags/graph/conflicts/table-recalc
+// no imports: the edit units (identical to native). Typed creates, template
+// planning and the profile surface live in scripts/web_template_abi.mjs
+// (lazy module); Bases/daily/objects/conventions/tags/graph/conflicts/table-recalc
 // checks live in scripts/web_workflows_abi.mjs. Usage: node scripts/web_core_abi.mjs WASM_FILE
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -24,12 +24,6 @@ function call(name, json) {
   const out = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
   return [status, JSON.parse(new TextDecoder().decode(out))];
 }
-
-const profile = { preset: "para", nesting: 2, structure: 2 };
-
-let [ok, types] = call("pkm_note_types", profile);
-assert.equal(ok, 0);
-assert.ok(types.types.some((kind) => kind.name === "Meeting"));
 
 // Edit units: the same JSON as the native build for the golden corpus.
 const corpus = readFileSync(new URL("../crates/pkm-core/tests/golden/blocks.md", import.meta.url));
