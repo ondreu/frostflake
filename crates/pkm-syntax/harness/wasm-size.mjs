@@ -93,10 +93,13 @@ const TASKS_BROTLI_CAP = 190_000;
 // desktop and 1,615,663 raw / 409,062 Brotli bytes in CI, zero imports.
 // The cap is that measurement plus about 10%.
 const WORKFLOWS_BROTLI_CAP = 450_000;
-// The template-insert module is lazily loaded like Mermaid (fetched only
-// when a template is inserted into a note). Measured on the Bazzite
-// desktop: see the CI size step; the cap is that plus ~5%.
-const TEMPLATE_BROTLI_CAP = 80_000;
+// The lazy template module is fetched on first create or template use. It
+// now carries the typed-create planners, the note-template renderer (Knap),
+// the insert planner and the profile/menu surface. Measured on the Bazzite
+// desktop (December 14, 2026, release wasm profile, CI-style regenerated
+// lockfile): 366,117 raw / 111,263 Brotli bytes with zero imports. The cap
+// is that measurement plus ~8% for CI lock/compiler variance.
+const TEMPLATE_BROTLI_CAP = 120_000;
 // The Hearth module is lazily loaded like Mermaid and Sheets (fetched by
 // apps/web only when a Hearth layout is read or written). Measured on the
 // Bazzite desktop (December 13, 2026, release wasm profile): 177,788 raw

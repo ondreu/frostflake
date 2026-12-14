@@ -4195,9 +4195,13 @@ dependencies = [
 name = "pkm-template-web"
 version = "0.1.0"
 dependencies = [
+ "pkm-core",
  "pkm-daily",
+ "pkm-profile",
+ "pkm-vault-fs",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -4236,13 +4240,9 @@ name = "pkm-web"
 version = "0.1.0"
 dependencies = [
  "pkm-core",
- "pkm-daily",
  "pkm-excalidraw",
- "pkm-objects",
- "pkm-profile",
  "pkm-retrieval",
  "pkm-syntax",
- "pkm-template",
  "pkm-vault-fs",
  "serde",
  "serde_json",

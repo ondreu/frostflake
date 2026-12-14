@@ -2299,7 +2299,7 @@ export function browserHost(
           throw failed("template_missing", `The template note ${request.templatePath} is not text.`);
         }
         try {
-          plan = core.planNote({
+          plan = await core.planNote({
             title: request.title, folder: request.folder ?? null, body: request.body ?? "",
             template, now: localNow(),
           });
@@ -2310,7 +2310,7 @@ export function browserHost(
       } else {
         let made: { ok: true; note: { path: string; source: string; missing_required: string[] } } | { ok: false; error: { code: string; message: string } };
         try {
-          made = core.newNote({
+          made = await core.newNote({
             profile: null, type: "Note", title: request.title, now: localNow(),
             body: request.body ?? "",
           }) as typeof made;

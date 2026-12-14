@@ -1,8 +1,8 @@
 // Calls the built pkm-web module the way apps/web/src/core.ts does, with
-// no imports: a typed note from a profile, the plain default, an error
-// code, the type list, and the edit units (identical to native). The
-// Bases/daily/objects/conventions/tags/graph/conflicts/table-recalc
-// checks live in scripts/web_workflows_abi.mjs (lazy module). Usage: node scripts/web_core_abi.mjs WASM_FILE
+// no imports: the edit units (identical to native). Typed creates, template
+// planning and the profile surface live in scripts/web_template_abi.mjs
+// (lazy module); Bases/daily/objects/conventions/tags/graph/conflicts/table-recalc
+// checks live in scripts/web_workflows_abi.mjs. Usage: node scripts/web_core_abi.mjs WASM_FILE
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
@@ -24,26 +24,6 @@ function call(name, json) {
   const out = new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice();
   return [status, JSON.parse(new TextDecoder().decode(out))];
 }
-
-const now = { year: 2026, month: 3, day: 7, hour: 9, minute: 5 };
-const profile = { preset: "para", nesting: 2, structure: 2 };
-
-let [status, note] = call("pkm_new_note", { profile, type: "Meeting", title: "Kickoff", now, metadata: { attendees: ["Ana"] } });
-assert.equal(status, 0, JSON.stringify(note));
-assert.ok(note.path.endsWith(".md") && note.source.includes("Kickoff"), JSON.stringify(note));
-assert.deepEqual(note.metadata.find(([key]) => key === "attendees")?.[1], ["Ana"]);
-
-[status, note] = call("pkm_new_note", { profile: null, type: "Note", title: "Inbox", now });
-assert.equal(status, 0);
-assert.equal(note.path, "Inbox.md");
-
-let [code, error] = call("pkm_new_note", { profile, type: "Recipe", title: "Soup", now });
-assert.equal(code, 6);
-assert.equal(error.code, "unknown_type");
-
-let [ok, types] = call("pkm_note_types", profile);
-assert.equal(ok, 0);
-assert.ok(types.types.some((kind) => kind.name === "Meeting"));
 
 // Edit units: the same JSON as the native build for the golden corpus.
 const corpus = readFileSync(new URL("../crates/pkm-core/tests/golden/blocks.md", import.meta.url));
@@ -180,14 +160,6 @@ assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["A/Spills.
 assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: ["Data/Parts.csv"], source: "x.md", target: "Data/Parts.csv#^b1" })),
   [0, { path: "Data/Parts.csv", block: "b1" }]);
 assert.deepEqual(callRaw("pkm_resolve_link", JSON.stringify({ paths: [], source: "x.md", target: "Nope" })), [0, null]);
-// The presets a new vault starts from, as the desktop offers them.
-wasm.pkm_profile_presets();
-const presets = JSON.parse(new TextDecoder().decode(
-  new Uint8Array(wasm.memory.buffer, wasm.pkm_result_ptr(), wasm.pkm_result_len()).slice()));
-assert.deepEqual(presets.presets.map((choice) => choice.preset), ["kepano", "folders", "para", "johnny_decimal"]);
-assert.equal(presets.max, 3);
-assert.ok(presets.presets.every((choice) => choice.label && choice.nesting <= 3 && choice.structure <= 3));
-
 // Editor transactions: the shared fixture's steps plan its patches, and the
 // patches apply to exactly its expected bytes (revision as SHA-256 of the bytes).
 const transaction = JSON.parse(readFileSync(new URL("../crates/pkm-core/tests/fixtures/transaction/two-unit.json", import.meta.url), "utf8"));
