@@ -2221,6 +2221,21 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         }).map(|(id, _)| *id).collect();
         for id in stale { state.conflicts.remove(&id); changed = true; }
         let _ = shared_files;
+        // Answer shared records the head has moved past (a resolution push
+        // landed): delete them server-side so no device re-adopts them.
+        // refresh_shared cannot borrow publishes while mutating state, so
+        // recompute the stale list from state first.
+        let stale_shared: Vec<(crate::FileId, VersionId)> = state.conflicts.iter().filter_map(|(id, record)| {
+            let file = state.files.get(id)?;
+            if !file.deleted && file.revision != record.shown_revision { Some((*id, file.version)) } else { None }
+        }).collect();
+        for (file, pending_head) in stale_shared {
+            let _ = self.transport.resolve_conflict(file, pending_head).await;
+        }
+        // Re-fetch after answering: the list above still holds answered
+        // records whose pending head no longer matches; the adopt loop's
+        // head check skips them.
+        let publishes = match self.transport.conflicts().await { Ok(list) => list, Err(_) => publishes };
         for publish in publishes {
             let Some(file) = state.files.get(&publish.record.file).cloned() else { continue };
             if file.deleted || file.version != publish.record.pending_revision { continue; }
@@ -2363,7 +2378,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             ConflictChoice::KeepShown => {
                 if current_revision == record.shown_revision {
                     state.conflicts.remove(&file_id);
-                    if let Some(p) = shared_pending { let r = self.transport.resolve_conflict(file_id, p).await; eprintln!("DEBUG answer_shared {r:?}"); }
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                     return self.store.save(&state).await.map(|_| true);
                 }
                 if !oversized && current_revision == record.other_revision {
@@ -2371,7 +2386,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // bytes: the sides agree again and the record dissolves
                     // without touching the file.
                     state.conflicts.remove(&file_id);
-                    if let Some(p) = shared_pending { let r = self.transport.resolve_conflict(file_id, p).await; eprintln!("DEBUG answer_shared {r:?}"); }
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                     return self.store.save(&state).await.map(|_| true);
                 }
                 if !oversized {
@@ -2383,7 +2398,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         .save_base(&current_revision, &current_bytes)
                         .await?;
                     state.conflicts.remove(&file_id);
-                    if let Some(p) = shared_pending { let r = self.transport.resolve_conflict(file_id, p).await; eprintln!("DEBUG answer_shared {r:?}"); }
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                     state.resolved.insert(file_id, current_revision);
                     return self.store.save(&state).await.map(|_| true);
                 }
@@ -2398,7 +2413,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .write(path, &bytes, Some(&current_revision))
                     .await?;
                 state.conflicts.remove(&file_id);
-                    if let Some(p) = shared_pending { let r = self.transport.resolve_conflict(file_id, p).await; eprintln!("DEBUG answer_shared {r:?}"); }
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                 self.store.save(&state).await?;
                 Ok(true)
             }
@@ -2408,7 +2423,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // kept as-is): remember it until the next round so a
                     // pull does not re-pend the answer.
                     state.conflicts.remove(&file_id);
-                    if let Some(p) = shared_pending { let r = self.transport.resolve_conflict(file_id, p).await; eprintln!("DEBUG answer_shared {r:?}"); }
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                     state
                         .resolved
                         .insert(file_id, record.other_revision.clone());
@@ -2428,7 +2443,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .write(path, &bytes, Some(&current_revision))
                     .await?;
                 state.conflicts.remove(&file_id);
-                    if let Some(p) = shared_pending { let r = self.transport.resolve_conflict(file_id, p).await; eprintln!("DEBUG answer_shared {r:?}"); }
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                 // Remember the chosen revision until the push lands, so a pull
                 // that re-offers the shown side does not re-pend the answer.
                 state
@@ -2457,7 +2472,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         .write(path, &bytes, Some(&current_revision))
                         .await?;
                     state.conflicts.remove(&file_id);
-                    if let Some(p) = shared_pending { let r = self.transport.resolve_conflict(file_id, p).await; eprintln!("DEBUG answer_shared {r:?}"); }
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                     state
                         .resolved
                         .insert(file_id, record.other_revision.clone());
@@ -2506,7 +2521,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 let sibling = free_numbered(path, &taken);
                 self.replica.write(&sibling, &sibling_bytes, None).await?;
                 state.conflicts.remove(&file_id);
-                    if let Some(p) = shared_pending { let r = self.transport.resolve_conflict(file_id, p).await; eprintln!("DEBUG answer_shared {r:?}"); }
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                 if marker {
                     state
                         .resolved
