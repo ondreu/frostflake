@@ -167,6 +167,10 @@
   background: var(--hearth-surface);
 }
 .hearth .switcher-results[hidden] { display: none; }
+.hearth .switcher-anchored .switcher-shortcut { color: var(--hearth-muted); }
+.hearth .switcher-anchored .switcher-deep { color: var(--hearth-ink); }
+.hearth .switcher-anchored .switcher-deep:hover { background: color-mix(in srgb, var(--hearth-ember) 16%, transparent); }
+.hearth .switcher-anchored .switcher-state { color: var(--hearth-muted); }
 .hearth .switcher-anchored .switcher-folder { color: var(--hearth-muted); }
 .hearth .switcher-anchored [aria-selected="true"] { background: color-mix(in srgb, var(--hearth-ember) 16%, transparent); }
 .hearth[data-empty="true"] .hearth-header {
