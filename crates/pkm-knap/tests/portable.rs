@@ -186,7 +186,7 @@ fn yaml_block(value: &Value, indent: usize, _warnings: &mut Vec<Diagnostic>) -> 
             .iter()
             .map(|item| match item {
                 Value::Array(_) | Value::Object(_) => {
-                    let nested = yaml_block(item, indent + 2, warnings);
+                    let nested = yaml_block(item, indent + 2, _warnings);
                     format!("{padding}-\n{nested}")
                 }
                 other => format!("{padding}- {}", scalar(other)),
@@ -210,7 +210,7 @@ fn yaml_block(value: &Value, indent: usize, _warnings: &mut Vec<Diagnostic>) -> 
                 Value::Object(entries) if entries.is_empty() => format!("{padding}{key}: {{}}"),
                 Value::Array(_) | Value::Object(_) => format!(
                     "{padding}{key}:\n{}",
-                    yaml_block(value, indent + 2, warnings)
+                    yaml_block(value, indent + 2, _warnings)
                 ),
                 other => format!("{padding}{key}: {}", scalar(other)),
             })
