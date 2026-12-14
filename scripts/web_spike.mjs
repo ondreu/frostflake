@@ -3551,6 +3551,7 @@ async function objects(kind, url) {
     assert.match(bookTemplate, /status: to-read/);
     assert.match(bookTemplate, /## Summary/);
     const bookBase = await storeText("Books/Book.base");
+    console.log("DEBUG bookBase", typeof bookBase, bookBase?.constructor?.name, String(bookBase).slice(0, 60));
     assert.match(bookBase, /type == "Book"/);
     assert.match(bookBase, /- author\n/);
     await list.locator('li[data-type="Book"]').waitFor();
