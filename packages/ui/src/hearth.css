@@ -57,17 +57,24 @@
 .hearth[data-ambient="false"] .hearth-light { display: none; }
 .hearth-light i {
   position: absolute;
-  width: 2px;
-  height: 2px;
+  width: 3px;
+  height: 3px;
   border-radius: 50%;
   background: var(--hearth-ember);
+  /* A visible warm mote, not a 2px dot lost against the canvas. The light
+     theme keeps a much quieter glow than Glacier dark. */
+  box-shadow: 0 0 8px 2px color-mix(in srgb, var(--hearth-ember) 45%, transparent);
+  opacity: .55;
   animation: hearth-ember var(--ember-duration) var(--ember-delay) infinite both linear;
 }
+.hearth[data-glacier="true"]:not([data-dark="true"]) .hearth-light i {
+  box-shadow: 0 0 5px 1px color-mix(in srgb, var(--hearth-ember) 28%, transparent);
+  opacity: .38;
+}
 @keyframes hearth-ember {
-  0%, 100% { opacity: 0; transform: translateY(0); }
-  20% { opacity: .20; }
-  80% { opacity: .13; }
-  99% { transform: translate(10px, -38px); }
+  0% { transform: translateY(0) scale(.8); }
+  50% { transform: translate(6px, -22px) scale(1); }
+  100% { transform: translate(12px, -48px) scale(.8); }
 }
 @media (prefers-reduced-motion: reduce) { .hearth-light i { display: none; } }
 .hearth-header {
