@@ -236,7 +236,7 @@ pub enum Node {
 #[derive(Clone, Debug, PartialEq)]
 enum EToken {
     Str(String),
-    Num(f64),
+    Num(String),
     Ident(String),
     Op(String),
 }
@@ -288,11 +288,10 @@ fn expression_tokens(source: &str) -> Result<Vec<EToken>, Diagnostic> {
             {
                 index += 1;
             }
-            let number = chars[start..index]
-                .iter()
-                .collect::<String>()
-                .parse::<f64>()
-                .map_err(|_| Diagnostic::new(Kind::Parse, "invalid number", 0, 0))?;
+            let number = chars[start..index].iter().collect::<String>();
+            if number.parse::<f64>().is_err() {
+                return Err(Diagnostic::new(Kind::Parse, "invalid number", 0, 0));
+            }
             tokens.push(EToken::Num(number));
             continue;
         }

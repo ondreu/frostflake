@@ -155,13 +155,12 @@ impl<'a> Engine<'a> {
                         .find(|(name, _)| *name == key)
                         .map(|(_, value)| value)
                         .unwrap_or(Value::Null),
-                    (Value::Array(items), Value::Number(index)) => {
-                        if index < 0.0 {
-                            Value::Null
-                        } else {
-                            items.into_iter().nth(index as usize).unwrap_or(Value::Null)
+                    (Value::Array(items), Value::Number(index)) => match index.parse::<f64>() {
+                        Ok(number) if number >= 0.0 => {
+                            items.into_iter().nth(number as usize).unwrap_or(Value::Null)
                         }
-                    }
+                        _ => Value::Null,
+                    },
                     _ => Value::Null,
                 })
             }
@@ -388,7 +387,7 @@ fn equal(left: &Value, right: &Value) -> bool {
         (Value::Str(a), Value::Str(b)) => a == b,
         (Value::Null, Value::Null) => true,
         (Value::Number(a), Value::Str(b)) | (Value::Str(b), Value::Number(a)) => {
-            b.parse::<f64>().is_ok_and(|number| number == *a)
+            b.parse::<f64>().is_ok_and(|number| number == a.parse::<f64>().unwrap_or(f64::NAN))
         }
         (Value::Bool(a), Value::Str(b)) | (Value::Str(b), Value::Bool(a)) => {
             b == &a.to_string()

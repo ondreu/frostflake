@@ -12,7 +12,7 @@ use std::fmt;
 pub enum Value {
     Null,
     Bool(bool),
-    Number(f64),
+    Number(String),
     Str(String),
     Array(Vec<Value>),
     Object(Vec<(String, Value)>),
@@ -39,7 +39,7 @@ impl Value {
 
     pub fn as_f64(&self) -> Option<f64> {
         match self {
-            Self::Number(number) => Some(*number),
+            Self::Number(number) => number.parse::<f64>().ok(),
             Self::Str(text) => text.parse::<f64>().ok(),
             _ => None,
         }
@@ -70,7 +70,7 @@ impl Value {
         match self {
             Self::Null => String::new(),
             Self::Bool(value) => value.to_string(),
-            Self::Number(number) => number_text(*number),
+            Self::Number(number) => number.clone(),
             Self::Str(text) => text.clone(),
             Self::Array(items) => match items.as_slice() {
                 [] => String::new(),
@@ -83,14 +83,6 @@ impl Value {
                 .collect::<Vec<_>>()
                 .join(", "),
         }
-    }
-}
-
-pub fn number_text(number: f64) -> String {
-    if number.fract() == 0.0 && number.abs() < 1e15 {
-        format!("{}", number as i64)
-    } else {
-        format!("{number}")
     }
 }
 
@@ -130,15 +122,15 @@ impl<'de> Visitor<'de> for ValueVisitor {
     }
 
     fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
-        Ok(Value::Number(value as f64))
+        Ok(Value::Number(value.to_string()))
     }
 
     fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
-        Ok(Value::Number(value as f64))
+        Ok(Value::Number(value.to_string()))
     }
 
     fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
-        Ok(Value::Number(value))
+        Ok(Value::Number(value.to_string()))
     }
 
     fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>

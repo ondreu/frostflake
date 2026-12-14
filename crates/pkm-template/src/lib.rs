@@ -191,7 +191,7 @@ pub fn render_keeping_unknown(
     escape: impl Fn(&str) -> String,
 ) -> Result<String, TemplateError> {
     let recognized_value = engine::recognized_vars(vars, recognized);
-    let registry = engine::registry();
+    let registry = engine::minimal_registry();
     let options = engine::options(pkm_knap::UnknownPolicy::Keep, Some(&escape), true);
     engine::result(
         pkm_knap::render(pattern, &recognized_value, &registry, &options),
@@ -218,7 +218,7 @@ pub fn render_note_template(
     pattern: &str,
     vars: &Vars<'_>,
 ) -> Result<RenderedTemplate, TemplateError> {
-    let registry = engine::registry();
+    let registry = engine::minimal_registry();
     let options = engine::options(pkm_knap::UnknownPolicy::Keep, None, true);
     let rendered = pkm_knap::render(pattern, &engine::vars_value(vars), &registry, &options);
     let cursor_byte = rendered.cursor_byte;

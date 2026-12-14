@@ -62,7 +62,7 @@ fn scalar(value: &Value) -> String {
         Value::Str(text) => yaml_scalar(text),
         Value::Null => String::new(),
         Value::Bool(boolean) => boolean.to_string(),
-        Value::Number(number) => pkm_knap::value::number_text(*number),
+        Value::Number(number) => number.clone(),
         Value::Array(_) | Value::Object(_) => String::new(),
     }
 }
@@ -107,6 +107,10 @@ fn block_value(value: &Value, indent: usize) -> String {
             .join("\n"),
         other => scalar(other),
     }
+}
+
+pub(super) fn minimal_registry() -> Registry {
+    Registry::new()
 }
 
 pub(super) fn vars_value(vars: &Vars<'_>) -> Value {

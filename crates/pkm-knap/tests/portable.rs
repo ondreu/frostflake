@@ -91,9 +91,9 @@ fn conformance_registry() -> Registry {
         _ => None,
     });
     registry.register("length", |input, _args, _warn| match input {
-        Value::Array(items) => Some(Value::Number(items.len() as f64)),
-        Value::Str(text) => Some(Value::Number(text.chars().count() as f64)),
-        Value::Object(entries) => Some(Value::Number(entries.len() as f64)),
+        Value::Array(items) => Some(Value::Number(items.len().to_string())),
+        Value::Str(text) => Some(Value::Number(text.chars().count().to_string())),
+        Value::Object(entries) => Some(Value::Number(entries.len().to_string())),
         _ => None,
     });
     registry.register("yaml", |input, args, warn| {
@@ -167,7 +167,7 @@ fn scalar(value: &Value) -> String {
     match value {
         Value::Null => "null".to_owned(),
         Value::Bool(boolean) => boolean.to_string(),
-        Value::Number(number) => pkm_knap::value::number_text(*number),
+        Value::Number(number) => number.clone(),
         Value::Str(text) => format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\"")),
         Value::Array(_) | Value::Object(_) => String::new(),
     }
