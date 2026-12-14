@@ -3504,6 +3504,7 @@ async function objects(kind, url) {
     const storeText = async (path) => {
       const value = (await exportStore(page))[path];
       if (value === undefined) return undefined;
+      if (path.endsWith(".base")) console.log("DEBUG storeText", path, typeof value, Buffer.isBuffer(value), ArrayBuffer.isView(value), String(value).slice(0, 40));
       // A base written by the host can arrive as a typed array whose
       // toString() comma-joins its bytes; read its bytes, or decode the
       // comma-joined rendering when that is what the store handed back.
