@@ -157,7 +157,7 @@ try {
 
   // 1. The note's raw iframe is a sandboxed web embed that loads from the synthetic server.
   await window.open("Embeds.md");
-  await window.until(`return document.querySelector('p.status')?.textContent === 'Note loaded.'`);
+  await window.until(`return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null`);
   const frameInfo = await window.until(`
     const frame = document.querySelector('iframe.web-embed-frame');
     return frame ? { src: frame.getAttribute('src'), sandbox: frame.getAttribute('sandbox'),
