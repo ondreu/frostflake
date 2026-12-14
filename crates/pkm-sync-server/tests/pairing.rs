@@ -7,7 +7,10 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::Path,
     process::Command,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -29,6 +32,7 @@ struct Harness {
     setup_code: String,
     server: Arc<Server>,
     task: tokio::task::JoinHandle<()>,
+    clock: Arc<AtomicU64>,
 }
 
 impl Harness {
@@ -37,8 +41,26 @@ impl Harness {
     }
 
     async fn with_proxies(pairing: PairingConfig, proxies: Vec<IpAddr>) -> Self {
+        Self::with_clock_and_proxies(pairing, proxies, false).await
+    }
+
+    /// A harness whose store clock can be advanced instead of sleeping.
+    async fn with_clock(pairing: PairingConfig) -> Self {
+        Self::with_clock_and_proxies(pairing, Vec::new(), true).await
+    }
+
+    async fn with_clock_and_proxies(
+        pairing: PairingConfig,
+        proxies: Vec<IpAddr>,
+        fake_clock: bool,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
+        let clock = Arc::new(AtomicU64::new(1_800_000_000));
+        if fake_clock {
+            let read = clock.clone();
+            store.set_clock(Arc::new(move || read.load(Ordering::SeqCst)));
+        }
         let setup_code = store.ensure_setup_code().unwrap().unwrap();
         let server = Server::with_proxies(store, Vec::new(), Vec::new(), proxies, pairing);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -53,7 +75,12 @@ impl Harness {
             setup_code,
             server,
             task,
+            clock,
         }
+    }
+
+    fn advance(&self, seconds: u64) {
+        self.clock.fetch_add(seconds, Ordering::SeqCst);
     }
 }
 
@@ -569,8 +596,39 @@ async fn a_replayed_joiner_pake_frame_ends_the_slot() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pairing_expiry_uses_the_store_clock() {
+    let h = Harness::with_clock(PairingConfig {
+        ttl: Duration::from_secs(60),
+        ..PairingConfig::default()
+    })
+    .await;
+    let (vault, _, token) = setup(&h);
+    let (status, body) = call(
+        &agent(),
+        "POST",
+        &format!("{}/v1/vaults/{vault}/pairing", h.base),
+        Some(&token),
+        Some(json!({})),
+    );
+    assert_eq!(status, 200);
+    let slot = json(&body)["slot"].as_str().unwrap().to_owned();
+    let messages = format!("{}/v1/pairing/{slot}/messages", h.base);
+    assert_eq!(
+        call(&agent(), "GET", &messages, Some(&token), None).0,
+        200,
+        "a fresh slot is readable by its member"
+    );
+    h.advance(60);
+    assert_eq!(
+        call(&agent(), "GET", &messages, Some(&token), None).0,
+        404,
+        "a slot must expire when the store clock reaches expires_at"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slot_expires_and_can_be_cancelled() {
-    let h = Harness::new(PairingConfig {
+    let h = Harness::with_clock(PairingConfig {
         ttl: Duration::from_secs(1),
         ..PairingConfig::default()
     })
@@ -585,7 +643,9 @@ async fn a_slot_expires_and_can_be_cancelled() {
     );
     assert_eq!(status, 200);
     let slot = json(&body)["slot"].as_str().unwrap().to_owned();
-    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    // Advance the store clock by exactly the TTL: no wall-clock sleep, no
+    // dependence on where the request landed inside a wall-clock second.
+    h.advance(1);
     let (status, _) = call(
         &agent(),
         "GET",
