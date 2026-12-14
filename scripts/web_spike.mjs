@@ -2692,21 +2692,21 @@ async function daily(kind, url) {
     await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
     await page.waitForFunction(() => /5 words/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
 
-    // Browsing must not mint notes: Previous to a day with no note shows an
+    // Browsing must not mint notes: picking a day with no note shows an
     // offer, not a new file; creating is the person's explicit choice.
     const nav = page.getByRole("group", { name: "Dates" });
-    await nav.getByRole("button", { name: new RegExp(yesterday.label) }).click();
+    await page.locator(`.date-strip button[data-date="${yesterday.iso}"]`).click();
     await page.getByText(/no note for/, { exact: false }).waitFor();
     assert.equal(await page.locator(".daily-top .dsub").textContent(), yesterday.label);
     assert.equal(await page.getByRole("button", { name: "Today", exact: true }).getAttribute("aria-pressed"), "false");
     assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${today.iso}.md`].sort(),
       "browsing yesterday created nothing");
-    await nav.getByRole("button", { name: new RegExp(today.label) }).click();
+    await page.locator(`.date-strip button[data-date="${today.iso}"]`).click();
     await editor.waitFor();
     await editor.locator(".preview .unit", { hasText: "Plan the day with Zoë" }).waitFor();
     await page.waitForFunction(() => /Existing note/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
     // The explicit choice creates exactly yesterday's note, once.
-    await nav.getByRole("button", { name: new RegExp(yesterday.label) }).click();
+    await page.locator(`.date-strip button[data-date="${yesterday.iso}"]`).click();
     await page.getByRole("button", { name: /Create .*'s note/ }).click();
     await page.locator(`.daily-editor[data-date="${yesterday.iso}"]`).waitFor();
     assert.equal(await page.locator(".daily-editor .daily-kicker").textContent(), "Yesterday");
@@ -2786,7 +2786,7 @@ async function daily(kind, url) {
     await settings.getByRole("button", { name: "Close settings" }).click();
     await settings.waitFor({ state: "detached" });
     assert.equal(await page.getByRole("group", { name: "Daily view" }).getByRole("button", { name: "Editor" }).getAttribute("aria-pressed"), "true");
-    await page.getByRole("group", { name: "Dates" }).locator("button").nth(8).click();
+    await page.locator(".date-strip button").nth(8).click();
     // Browsing to a missing day offers creation; the missing template is
     // reported when the person chooses to create it, with a way to the setting.
     await page.getByRole("button", { name: /Create .*'s note/ }).click();

@@ -1121,14 +1121,16 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   delete afterToday[`Daily/${today}.md`];
   assert.deepEqual(afterToday, dailyOriginal, "opening Daily changes no other file");
   // Browsing to a day with no note offers to create it; nothing is minted.
-  await calendar.click(await calendar.css(".date-strip button:nth-child(7)"));
+  await calendar.clear(await calendar.css(".daily-jump input"));
+  await calendar.type(await calendar.css(".daily-jump input"), `${yesterday}\uE007`);
   await calendar.until("return document.body.innerText.includes('no note for')");
   assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${today}.md`].sort(), "browsing yesterday created nothing");
   await calendar.click(await calendar.button("Today"));
   await calendar.until(dailyDay(today));
   assert.equal((await dailyFiles()).length, 2, "going back to today does not make another note");
   // The explicit choice creates yesterday's note, once (the outliner below lists it).
-  await calendar.click(await calendar.css(".date-strip button:nth-child(7)"));
+  await calendar.clear(await calendar.css(".daily-jump input"));
+  await calendar.type(await calendar.css(".daily-jump input"), `${yesterday}\uE007`);
   await calendar.until("return document.body.innerText.includes('no note for')");
   await calendar.click(await calendar.find("xpath", "//button[contains(normalize-space(), \"Create\") and contains(normalize-space(), \"'s note\")]"));
   await calendar.until(dailyDay(yesterday));
