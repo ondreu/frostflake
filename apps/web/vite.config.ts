@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { excalidrawFonts } from "../../packages/ui/build/excalidraw-fonts";
@@ -47,9 +50,46 @@ function contentSecurityPolicy(): Plugin {
   };
 }
 
+/** Lists the built app files the offline worker may cache, with a content version. */
+function offlineShell(): Plugin {
+  let outDir = "";
+  const staticFile = /(\.html|\.js|\.css|\.wasm|\.woff2?|\.ttf|\.svg|\.png|\.webmanifest)$/;
+  return {
+    name: "offline-shell",
+    apply: "build",
+    configResolved(config) {
+      outDir = join(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      const files: string[] = [];
+      const walk = (dir: string) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const full = join(dir, entry.name);
+          if (entry.isDirectory()) walk(full);
+          else if (entry.isFile() && staticFile.test(entry.name)) files.push(full);
+        }
+      };
+      walk(outDir);
+      const hash = createHash("sha256");
+      const urls: string[] = [];
+      for (const file of files.sort()) {
+        const path = relative(outDir, file).split(sep).join("/");
+        if (path === "sw.js" || path === "sw-manifest.json" || path.endsWith(".map")) continue;
+        const bytes = readFileSync(file);
+        hash.update(path).update(bytes);
+        urls.push(path);
+      }
+      writeFileSync(join(outDir, "sw-manifest.json"), JSON.stringify({
+        version: hash.digest("hex").slice(0, 16),
+        urls,
+      }));
+    },
+  };
+}
+
 export default defineConfig({
   build: { target: "es2022", assetsInlineLimit: 0 },
-  plugins: [contentSecurityPolicy(), excalidrawFonts(fileURLToPath(new URL(".", import.meta.url)))],
+  plugins: [contentSecurityPolicy(), excalidrawFonts(fileURLToPath(new URL(".", import.meta.url))), offlineShell()],
   // The shared UI lives in packages/ui; resolve React and Pele from this app only.
   resolve: { dedupe: ["react", "react-dom", "pele", "@tiptap/core", "@tiptap/pm", "@tiptap/react", "@excalidraw/excalidraw", "katex", "lowlight"] },
   server: {
