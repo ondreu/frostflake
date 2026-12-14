@@ -1279,6 +1279,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               <textarea key={note.path + ":" + note.revision} value={source}
                 readOnly spellCheck={false} onSelect={select} onClick={select} onKeyUp={select} />
             </label>
+            <span className="instruction" data-source-readonly-hint>
+              {t("editor.sourceReadOnlyHint", "Read-only — use Replacement below.")}
+            </span>
             {canWriteSource && (
               <form className="replacement" onSubmit={save}>
                 <p className="instruction">

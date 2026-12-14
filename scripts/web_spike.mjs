@@ -4165,6 +4165,31 @@ async function sourceStaleSelection(kind, url) {
   }
 }
 
+// WEB-09: the Source view's Markdown field is intentionally read-only; the
+// caret must say so and name the Replacement form as the edit path. Without
+// that hint a user who types into the field gets no feedback at all.
+async function sourceReadOnlyHint(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const page = await openPage(await browser.newContext({ viewport: { width: 1280, height: 800 } }), url, kind);
+    const path = "Source read-only hint.md";
+    await putExternal(page, path, encode("# Hint\n\nBody.\n"));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, path, "source");
+    assert.equal(await markdown(page).evaluate((field) => field.readOnly), true,
+      "the Markdown field must stay read-only");
+    assert.equal(await page.getByLabel("Replacement").count(), 1,
+      "the hint must not also label the Markdown field as Replacement");
+    const pane = await page.locator("form.replacement").locator("xpath=..").innerText();
+    assert.match(pane, /read-only/i, "the read-only Source field must say it is read-only at the caret");
+    assert.match(pane, /use Replacement below/i, "the hint must name the edit path");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 // Visual Mermaid editor: every operation goes through pkm-mermaid and the
 // revision-checked note write; undo, outside edits and unsupported diagram
 // types are covered here (the desktop counterpart is desktop_mermaid.mjs).
@@ -4746,6 +4771,7 @@ try {
     if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
     if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
     if (only === "source-stale") { await sourceStaleSelection(kind, url); continue; }
+    if (only === "source-readonly") { await sourceReadOnlyHint(kind, url); continue; }
     if (only === "note-actions") { await noteActions(kind, url); continue; }
     if (only === "daily") { await daily(kind, url); continue; }
     await scenario(kind, url, workspace);
@@ -4768,6 +4794,7 @@ try {
     await tasksWorkspace(kind, url);
     await commentWorkspace(kind, url);
     await sourceStaleSelection(kind, url);
+    await sourceReadOnlyHint(kind, url);
     await renameDelete(kind, url);
     await noteActions(kind, url);
   }
