@@ -213,6 +213,8 @@ async function replace(window, text, replacement) {
       seen: window.__pkmStatusSeen ?? null,
       calls: window.__pkmCalls ?? null,
       notePath: document.querySelector('.note-header')?.dataset.path ?? null,
+      statuses: [...document.querySelectorAll('p.status')].map((el) => el.textContent),
+      statusCount: document.querySelectorAll('p.status').length,
       sourceHead: document.querySelector('.editor textarea[readonly]')?.value?.slice(0, 120) ?? null,
       status: document.querySelector('p.status')?.textContent ?? null,
       busy: document.querySelector('form.replacement textarea')?.disabled ?? null,
