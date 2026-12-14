@@ -2481,3 +2481,5 @@ Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop 
   settle and re-enters Hearth whenever the search field is gone.
 - Final six-job gate: see the task report for the final SHA and run number; no
   success is claimed here without its result.
+
+- Size gate: `pkm_web.wasm` unchanged at 466,275 Brotli bytes (cap 570,000). The lazy `pkm_sheets_web.wasm` measured 115,658 Brotli bytes after the CSV block ABI, up from 98,920 on `origin/main`; its module cap moved 104,000 -> 120,000 with the measurement recorded in `crates/pkm-syntax/harness/wasm-size.mjs` (the same precedent as Mermaid). No WASM imports.

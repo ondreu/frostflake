@@ -56,7 +56,10 @@ form (no migration, no tests of old files).
   bytes outside the edited range; synthetic vaults only.
 - Heavy code stays in the lazy `pkm-sheets-web` module. New ABI functions are
   checked in `scripts/web_sheets_abi.mjs` with zero imports and their own
-  `#[unsafe(no_mangle)]` attributes; `pkm_web.wasm` is not enlarged.
+  `#[unsafe(no_mangle)]` attributes; `pkm_web.wasm` is not enlarged and
+  `WEB_BROTLI_CAP` stays 570,000. The lazy sheets module grew from 98,920 to
+  115,658 Brotli bytes of real code, so its own cap moved 104,000 -> 120,000,
+  mirroring the documented Mermaid precedent.
 - Repository changes go through pushed commits, one per step. Gate is GitHub
   CI `check.yml` (6 jobs: check, windows, docker, desktop, web, supply-chain)
   dispatched on the branch and green 6/6 on the final SHA.
