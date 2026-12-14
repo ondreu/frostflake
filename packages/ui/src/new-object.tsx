@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { errorMessage, type NoteHost, type ObjectProperty, type ObjectReceipt, type ObjectType } from "./host";
+import { TemplatePicker, templateFolder, useTemplates } from "./templates";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { createdSentence, linkSuggestions, objectErrorMessage, precheckObject, propertyValues, startingInputs, startingTypeName } from "./objects-model";
@@ -79,14 +80,17 @@ export function NewObjectButton({ types, plain, disabled, floating = false, onPi
   );
 }
 
-export function NewNoteDialog({ host, onClose, onCreated }: {
+export function NewNoteDialog({ host, onClose, onCreated, onCreatedReceipt }: {
   host: NoteHost; onClose: () => void; onCreated: (path: string) => void;
+  /** Receives the full receipt (cursor offset) when given; onCreated still fires. */
+  onCreatedReceipt?: (receipt: { path: string; cursor_byte?: number }) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState("");
   const [folder, setFolder] = useState("");
   const [template, setTemplate] = useState("");
   const [paths, setPaths] = useState<string[]>([]);
+  const templates = useTemplates(host);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   useEffect(() => {
@@ -111,8 +115,9 @@ export function NewNoteDialog({ host, onClose, onCreated }: {
         setSaving(true);
         setError("");
         try {
-          const { path } = await host.createNote({ title: title.trim(), folder, templatePath: template || undefined });
-          onCreated(path);
+          const receipt = await host.createNote({ title: title.trim(), folder, templatePath: template || undefined });
+          onCreatedReceipt?.(receipt);
+          onCreated(receipt.path);
         } catch (problem) {
           setError(errorMessage(problem));
           setSaving(false);
@@ -122,18 +127,25 @@ export function NewNoteDialog({ host, onClose, onCreated }: {
         <label>{t("note.title", "Title")}
           <input value={title} autoFocus required disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} />
         </label>
+        <TemplatePicker list={templates} value={template} disabled={saving} onChange={setTemplate}
+          onNewTemplate={async (folderName) => {
+            // Create the first template in the templates folder and open it
+            // so the beginner writes the shape, then it is picked from here.
+            try {
+              setSaving(true);
+              const receipt = await host.createNote!({ title: t("templates.untitled", "Untitled template"), folder: folderName, body: "" });
+              setTemplate(receipt.path);
+              onCreated(receipt.path);
+            } catch (problem) {
+              setError(errorMessage(problem));
+            } finally { setSaving(false); }
+          }} />
         <details>
-          <summary>{t("note.creationOptions", "Folder and template")}</summary>
+          <summary>{t("note.creationOptions", "Folder")}</summary>
           <label>{t("note.folder", "Folder")}
             <select aria-label={t("note.folder", "Folder")} value={folder} disabled={saving} onChange={(event) => setFolder(event.currentTarget.value)}>
               <option value="">{t("note.vaultRoot", "Vault root")}</option>
               {folders.map((path) => <option key={path}>{path}</option>)}
-            </select>
-          </label>
-          <label>{t("note.template", "Template")}
-            <select aria-label={t("note.template", "Template")} value={template} disabled={saving} onChange={(event) => setTemplate(event.currentTarget.value)}>
-              <option value="">{t("note.noTemplate", "None")}</option>
-              {paths.filter((path) => path.toLowerCase().endsWith(".md")).map((path) => <option key={path}>{path}</option>)}
             </select>
           </label>
         </details>

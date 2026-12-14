@@ -1,7 +1,8 @@
+//! (Moved from pkm-web with the lazy workflows split.)
 //! Table formula recalculation through the WASM boundary: the golden
 //! fixture (shared with scripts/web_core_abi.mjs) and the request errors.
 
-use pkm_web::{status, table_recalculate};
+use pkm_workflows_web::{status, table_recalculate};
 
 fn fixture(name: &str) -> String {
     let path = format!(

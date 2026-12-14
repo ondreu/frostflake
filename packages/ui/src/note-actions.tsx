@@ -96,8 +96,8 @@ export function DeleteNoteDialog({ host, note, onClose, onDeleted }: {
   host: NoteHost;
   note: Snapshot;
   onClose: () => void;
-  /** The note is gone; the caller closes its tab and says so. */
-  onDeleted: (path: string, brokenLinks: BrokenLink[]) => void;
+  /** The note is gone (or in the trash); the caller closes its tab and says so. */
+  onDeleted: (path: string, brokenLinks: BrokenLink[], trashPath?: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [links, setLinks] = useState<BrokenLink[] | null>(null);
@@ -117,8 +117,10 @@ export function DeleteNoteDialog({ host, note, onClose, onDeleted }: {
     }
     return () => { live = false; if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus(); };
   }, [host, note.path]);
+  const toTrash = typeof (host as { listTrash?: unknown }).listTrash === "function";
+  const title = toTrash ? t("note.trashTitle", "Move to trash") : t("note.deleteTitle", "Delete this note");
   return (
-    <dialog ref={dialog} className="new-object" aria-label={t("note.deleteTitle", "Delete this note")}
+    <dialog ref={dialog} className="new-object" aria-label={title}
       onClose={onClose} onCancel={(event) => { if (saving) event.preventDefault(); }}>
       <form className="new-object-box" onSubmit={async (event: FormEvent) => {
         event.preventDefault();
@@ -127,15 +129,15 @@ export function DeleteNoteDialog({ host, note, onClose, onDeleted }: {
         setError("");
         try {
           const result = await host.deleteNote({ path: note.path, expectedRevision: note.revision });
-          onDeleted(note.path, result.brokenLinks);
+          onDeleted(note.path, result.brokenLinks, result.trashPath);
         } catch (problem) {
           setError(errorMessage(problem));
           setSaving(false);
         }
       }}>
-        <h2>{t("note.deleteTitle", "Delete this note")}</h2>
+        <h2>{title}</h2>
         <p className="instruction">
-          {t("note.deleteConsequence", "Delete {name} ({path})? This cannot be undone.", { name: titleOf(note.path), path: note.path })}
+          {toTrash ? t("note.trashConsequence", "Move {name} ({path}) to the trash? You can restore it from there.", { name: titleOf(note.path), path: note.path }) : t("note.deleteConsequence", "Delete {name} ({path})? This cannot be undone.", { name: titleOf(note.path), path: note.path })}
         </p>
         {links === null && !error && <p className="instruction" role="status">{t("note.checkingLinks", "Checking links to this note…")}</p>}
         {links !== null && links.length === 0 && (
@@ -152,7 +154,7 @@ export function DeleteNoteDialog({ host, note, onClose, onDeleted }: {
         {error && <p role="alert" className="notice">{error}</p>}
         <div className="actions">
           <button type="submit" className="danger" disabled={saving || links === null || !host.deleteNote}>
-            {saving ? t("note.deleting", "Deleting…") : t("note.delete", "Delete note")}
+            {saving ? (toTrash ? t("note.trashing", "Moving to trash…") : t("note.deleting", "Deleting…")) : (toTrash ? t("note.trash", "Move to trash") : t("note.delete", "Delete note"))}
           </button>
           <button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>
             {t("common.cancel", "Cancel")}

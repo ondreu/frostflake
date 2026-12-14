@@ -59,8 +59,8 @@ export type DeleteNoteRequest = { path: string; expectedRevision: string };
 /** One inbound link a delete broke (or would break): its note, the link as written, its target's file part, and its byte range. */
 export type BrokenLink = { path: string; link: string; target: string; start_byte: number; end_byte: number };
 
-/** What a delete reports: the inbound links it broke. */
-export type DeleteNoteResult = { brokenLinks: BrokenLink[] };
+/** What a delete reports: the inbound links it broke, and where the file waits in the trash when the host moves it there instead of deleting it (older hosts omit it). */
+export type DeleteNoteResult = { brokenLinks: BrokenLink[]; trashPath?: string };
 
 /** Applies every patch or none, against the revision the editor read. */
 export type EditRequest = {
@@ -178,8 +178,28 @@ export type CreateObjectRequest = { type: string; title: string; properties?: Re
 /** What `createNote` asks for: the title, an optional vault folder ("" or absent: the type's folder), an optional body, and an optional template note to render. */
 export type CreateNoteRequest = { title: string; folder?: string; body?: string; templatePath?: string };
 
-/** A created plain note: its vault path. */
-export type NoteReceipt = { path: string; revision?: string };
+/** A created plain note: its vault path, revision, and the `{{cursor}}` byte offset when its template wrote one. */
+export type NoteReceipt = { path: string; revision?: string; cursor_byte?: number };
+
+/** One template note of the vault's templates folder. */
+export type TemplateEntry = { path: string; name: string };
+
+/** The vault's templates: the detected folder (null when none is configured) and its notes. */
+export type TemplateList = { templates_folder: string | null; templates: TemplateEntry[] };
+
+/** What inserting a template into the open note writes, at the caret/selection. */
+export type InsertTemplateRequest = {
+  path: string;
+  revision: string;
+  /** UTF-8 byte offset in the note where the template body lands. */
+  atByte: number;
+  /** Bytes to replace from `atByte` (the current selection, usually 0). */
+  replaceLen?: number;
+  templatePath: string;
+};
+
+/** What an insert reports: the new revision and the final caret byte. */
+export type InsertTemplateReceipt = { path: string; revision: string; cursor_byte: number };
 
 /** What `captureNote` asks for: the capture's folder, title, body, source, and tags. */
 export type CaptureNoteRequest = { folder?: string; title: string; body: string; source: string; tags?: string[] };
@@ -527,8 +547,15 @@ export interface NoteHost {
   queryTasks?(source: string, today?: string): Promise<TasksQueryResult>;
   /** The vault's global task filter, from `.frostflake/tasks.json` (`#task` by default). */
   taskFilter?(): Promise<string>;
-  /** Appends one checkbox task to the target note, or today's daily note. */
-  addTask?(text: string, target?: string): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
+  /**
+   * Appends one checkbox task to the target note, or today's daily note.
+   * `dailySettings` is the caller's effective settings (the settings the
+   * Daily view uses); with a target it is unused. It must always be
+   * passed by UI callers — a UI write never falls back to the vault's
+   * detected convention silently. The detected-convention fallback
+   * belongs to MCP only.
+   */
+  addTask?(text: string, target?: string, dailySettings?: DailySettings): Promise<{ path: string; revision: string; start_byte: number; end_byte: number }>;
   /**
    * The byte patch for a task edit, planned by the shared core against
    * `source` (the note at the task's revision); null when nothing changes.
@@ -607,9 +634,10 @@ export interface NoteHost {
    * Turns one capture into a task (its first body line appended to
    * `target`, or today's daily note), then flags it processed. A
    * capture with no usable line refuses with `empty_capture_body`.
+   * `dailySettings` is the caller's effective settings (see `addTask`).
    * Optional like `captureNote`.
    */
-  turnCaptureIntoTask?(path: string, revision: string, target?: string): Promise<ProcessedReceipt>;
+  turnCaptureIntoTask?(path: string, revision: string, target?: string, dailySettings?: DailySettings): Promise<ProcessedReceipt>;
   /**
    * Moves one capture's body into an existing note (one append patch),
    * then flags it processed. Optional like `captureNote`.
@@ -638,6 +666,24 @@ export interface NoteHost {
    */
   createNote?(request: CreateNoteRequest): Promise<NoteReceipt>;
   /**
+   * The vault's templates: the detected templates folder (Obsidian core
+   * Templates, then Templater, else a root `Templates/`) and the notes
+   * directly in it. Optional: a host without templates leaves it out, and
+   * the template pickers stay hidden.
+   */
+  listTemplates?(): Promise<TemplateList>;
+  /**
+   * Inserts one vault template into the open note at a byte range: the
+   * template renders with the note's title/type and the host's local time,
+   * its frontmatter keys merge into the note's (existing keys win, nothing
+   * is duplicated), and its body replaces `atByte..atByte+replaceLen` — one
+   * revision-checked write. Throws `{kind: "failed", code}`:
+   * template_missing, template_folder_missing, invalid_template,
+   * invalid_frontmatter, invalid_range, read_only; a stale revision
+   * throws `{kind: "conflict"}`. Optional like `listTemplates`.
+   */
+  insertTemplate?(request: InsertTemplateRequest): Promise<InsertTemplateReceipt>;
+  /**
    * Imports one external file's exact bytes into the vault (any file type):
    * the core picks the folder (an explicit `folder`, else the vault's
    * Obsidian `attachmentFolderPath`, else `Attachments/`) and a unique name
@@ -656,6 +702,16 @@ export interface NoteHost {
    * read_only.
    */
   importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
+  /**
+   * Imports a whole folder's files, keeping the shape: each `[path, bytes]`
+   * is a path relative to the chosen folder, planned by the shared core, so
+   * nothing is ever overwritten and hidden entries are skipped. Returns the
+   * final vault paths that landed and the `[source, reason]` skips
+   * (`hidden`, `invalid_path`, `too_large`). Optional: a host without a
+   * folder picker leaves it out and the import-folder flow hides.
+   * Throws `{kind: "failed", code}`: read_only, too_large is per-file.
+   */
+  importFolder?(files: [string, Uint8Array][]): Promise<{ copied: string[]; skipped: [string, string][] }>;
   /**
    * The raw `.frostflake/types.json` and its revision; both null when the
    * vault has none. Optional, with `saveObjectTypes`: a host without them

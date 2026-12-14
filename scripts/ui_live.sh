@@ -21,6 +21,7 @@ artifacts=(
   apps/web/public/pkm_mermaid.wasm
   apps/web/public/pkm_hearth.wasm
   apps/web/public/pkm_sheets.wasm
+  apps/web/public/pkm_attachments.wasm
   apps/web/src/generated
 )
 rust_sources=(crates Cargo.toml Cargo.lock)

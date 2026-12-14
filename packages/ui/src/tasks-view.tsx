@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type NoteHost, type TaskEdit, type TasksQueryResult, type VaultTask } from "./host";
 import { Icon } from "./icons";
+import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model";
 import { useIsMobile } from "./mobile";
 import { t } from "./i18n";
 import { useSettings } from "./settings";
@@ -522,7 +523,7 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
     if (!canWrite || !host.addTask || !title.trim() || saving) return;
     setSaving(true);
     setCreationStatus("");
-    void host.addTask(composeTaskText(title, due, priority), target.trim() || undefined).then((receipt) => {
+    void host.addTask(composeTaskText(title, due, priority), target.trim() || undefined, dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings })).then((receipt) => {
       closeCreate();
       setCreationStatus(target.trim()
         ? t("tasks.addedTo", "Task added to {path}.", { path: receipt.path })

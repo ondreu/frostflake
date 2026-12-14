@@ -10,6 +10,7 @@ import { ExplorerPanel } from "./explorer";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog } from "./new-object";
 import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
 import { retargetTabs } from "./note-actions-model";
+import { InsertTemplateDialog } from "./templates";
 import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
@@ -242,6 +243,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const objects = useObjectTypes(host, filesVersion);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
   const [creatingNote, setCreatingNote] = useState(false);
+  /** The Insert template dialog (quick-switcher command), or closed. */
+  const [insertingTemplate, setInsertingTemplate] = useState(false);
+  /** A `{{cursor}}` byte to jump to once the just-created note is drawn. */
+  const pendingCursor = useRef<number | undefined>(undefined);
   const [creating, setCreating] = useState<{ type: string | null } | null>(null);
   /** The rename/move or delete dialog for the open note, or closed. */
   const [organising, setOrganising] = useState<"rename" | "delete" | null>(null);
@@ -311,8 +316,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => setCreating({ type: type.name }),
     })),
   ] : [];
-  if (canCreateNote && canWrite) switcherCommands.push({
-    id: "new-note", label: t("note.newCommand", "New note…"), icon: "plus", run: () => setCreatingNote(true),
+  if (canCreateNote && canWrite) switcherCommands.push(
+    { id: "new-note", label: t("note.newCommand", "New note…"), icon: "plus", run: () => setCreatingNote(true) },
+    { id: "new-from-template", label: t("templates.newFrom", "New note from template…"), icon: "file", run: () => setCreatingNote(true) },
+  );
+  if (canWrite && note && typeof host.insertTemplate === "function") switcherCommands.push({
+    id: "insert-template", label: t("templates.insertCommand", "Insert template…"), icon: "file",
+    run: () => setInsertingTemplate(true),
   });
   if (canCapture) switcherCommands.push({
     id: "capture-note", label: t("inbox.captureCommand", "Capture to Inbox…"), icon: "inbox", run: () => setCapturing(true),
@@ -327,7 +337,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setCreating(null);
     setCreatingNote(false);
     setFilesVersion((version) => version + 1);
-    await openPath(path);
+    const cursor = pendingCursor.current;
+    pendingCursor.current = undefined;
+    await openPath(path, cursor !== undefined ? { byte: cursor } : undefined);
     setStatus(message);
   }
 
@@ -846,7 +858,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onTarget={setBase} />
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
-            onImported={(path) => { refreshFiles(); setStatus(t("files.imported", "Imported {path}.", { path })); }}
+            onImported={(message) => { refreshFiles(); setStatus(message); }}
             tools={mobile && <button type="button" className="secondary phone-graph" onClick={() => selectView(GRAPH)}>
               <Icon name="graph" />{GRAPH.label}
             </button>}
@@ -1012,10 +1024,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
+            onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
             onCreated={(path) => void objectCreated(path, t("note.created", "Note created."))} />}
           {capturing && canCapture && <CaptureDialog host={host} source={captureSource}
             onClose={() => setCapturing(false)}
             onCaptured={(path) => { setCapturing(false); setFilesVersion((version) => version + 1); setStatus(t("inbox.capturedTo", "Saved to your Inbox. Open Inbox to process it.")); void path; }} />}
+          {insertingTemplate && note && typeof host.insertTemplate === "function" && (
+            <InsertTemplateDialog host={host} onClose={() => setInsertingTemplate(false)}
+              onPick={(templatePath) => {
+                setInsertingTemplate(false);
+                window.dispatchEvent(new CustomEvent("pkm-insert-template", { detail: { path: note.path, templatePath } }));
+              }} />
+          )}
           {creating && canCreateObject && (
             <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
               onClose={() => setCreating(null)}
@@ -1034,16 +1054,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
           {organising === "delete" && note && canWrite && host.deleteNote && (
             <DeleteNoteDialog host={host} note={note} onClose={() => setOrganising(null)}
-              onDeleted={(path, broken) => {
+              onDeleted={(path, broken, trashPath) => {
                 setOrganising(null);
                 const next = closeTab(workspace, `file:${path}`);
                 setWorkspace(next);
                 setNote(undefined);
                 setRecent((paths) => paths.filter((item) => item !== path));
                 refreshFiles();
-                setStatus(broken.length
-                  ? t("note.deletedBroken", "Deleted. {count} link(s) to it no longer work.", { count: broken.length })
-                  : t("note.deleted", "Deleted {path}.", { path }));
+                setStatus(trashPath
+                  ? (broken.length ? t("note.trashedBroken", "Moved to trash. {count} link(s) to it no longer work.", { count: broken.length }) : t("note.trashed", "Moved {path} to the trash.", { path }))
+                  : broken.length
+                    ? t("note.deletedBroken", "Deleted. {count} link(s) to it no longer work.", { count: broken.length })
+                    : t("note.deleted", "Deleted {path}.", { path }));
                 const target = next.tabs.find((tab) => tab.id === next.active);
                 if (target?.path && target.baseView === undefined) void loadNote(target.path, { request: ++request.current });
               }} />

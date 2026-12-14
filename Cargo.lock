@@ -3784,6 +3784,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "pkm-attachments-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-core"
 version = "0.1.0"
 dependencies = [
@@ -3821,16 +3829,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pkm-inbox"
-version = "0.1.0"
-dependencies = [
- "pkm-profile",
- "pkm-template",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "pkm-excalidraw"
 version = "0.1.0"
 dependencies = [
@@ -3861,6 +3859,16 @@ name = "pkm-image"
 version = "0.1.0"
 dependencies = [
  "image",
+]
+
+[[package]]
+name = "pkm-inbox"
+version = "0.1.0"
+dependencies = [
+ "pkm-profile",
+ "pkm-template",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4161,6 +4169,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-template-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-daily",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-vault-fs"
 version = "0.1.0"
 dependencies = [
@@ -4184,6 +4201,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "unicode-normalization",
  "uuid",
@@ -4206,6 +4224,19 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "pkm-workflows-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "pkm-daily",
+ "pkm-objects",
+ "pkm-retrieval",
+ "pkm-template",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

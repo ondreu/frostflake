@@ -141,6 +141,26 @@ export function dailySettingsKey(settings: DailySettings): string {
   return JSON.stringify([settings.folder, settings.format, settings.template, settings.carryOver]);
 }
 
+/** A detected vault daily convention, as the Daily view offers it. */
+export type DetectedDailyConvention = { folder: string; format: string; template: string | null };
+
+/**
+ * Whether the day may be opened (and created) under `settings` now. When the
+ * vault detects a daily convention that differs from the device settings,
+ * the answer is no until the user chooses: nothing is created under either
+ * convention before that choice. The core's omitted-settings fallback is
+ * the same defaults, so no path can create the note under the detected
+ * convention behind the offer's back either.
+ */
+export function shouldOpenDailyNote(settings: { folder: string; format: string }, detected: DetectedDailyConvention | null): boolean {
+  return detected === null || (detected.folder === settings.folder && detected.format === settings.format);
+}
+
+/** The app settings after "Use them": the detected convention adopted wholesale. */
+export function adoptedDailySettings(current: DailyAppSettings, detected: DetectedDailyConvention): DailyAppSettings {
+  return { ...current, dailyFolder: detected.folder, dailyFormat: detected.format, dailyTemplate: detected.template ?? "" };
+}
+
 /**
  * The outliner's list after a page arrives: newest day first, no day twice
  * (a page may repeat the note the list already has), and a note created

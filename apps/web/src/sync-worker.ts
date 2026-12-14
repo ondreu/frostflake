@@ -6,10 +6,10 @@ import { IndexedDbSyncState, OpfsSyncState, localRunner, syncHost, type SyncLoca
 
 // Sync reads and writes exact bytes; it never edits through the core.
 const noCore: Core = {
-  tagNotes() {
+  async tagNotes() {
     throw new Error("the sync worker does not list tagged notes");
   },
-  tagRenamePlan() {
+  async tagRenamePlan() {
     throw new Error("the sync worker does not rename tags");
   },
   mergeNotes() {
@@ -36,19 +36,19 @@ const noCore: Core = {
   defaultHearthLayout() {
     throw new Error("the sync worker does not create Hearth layouts");
   },
-  dailyPath() {
+  async dailyPath() {
     throw new Error("the sync worker does not create notes");
   },
-  dailyPlan() {
+  async dailyPlan() {
     throw new Error("the sync worker does not create notes");
   },
-  dailyDates() {
+  async dailyDates() {
     throw new Error("the sync worker does not list daily notes");
   },
-  objectTypes() {
+  async objectTypes() {
     throw new Error("the sync worker does not create objects");
   },
-  createObject() {
+  async createObject() {
     throw new Error("the sync worker does not create objects");
   },
   configPath() {
@@ -57,10 +57,10 @@ const noCore: Core = {
   pinnedPlan() {
     throw new Error("the sync worker does not pin notes");
   },
-  detectConventions() {
+  async detectConventions() {
     throw new Error("the sync worker does not detect conventions");
   },
-  seedPlan() {
+  async seedPlan() {
     throw new Error("the sync worker does not create notes");
   },
   comments() {
@@ -93,6 +93,9 @@ const noCore: Core = {
   planNote() {
     throw new Error("the sync worker does not create notes");
   },
+  planTemplateInsert() {
+    throw new Error("the sync worker does not edit notes");
+  },
   noteTypes() {
     throw new Error("the sync worker does not create notes");
   },
@@ -111,7 +114,7 @@ const noCore: Core = {
   search() {
     throw new Error("the sync worker does not search notes");
   },
-  queryBase() {
+  async queryBase() {
     throw new Error("the sync worker does not evaluate bases");
   },
   fileKind() {
@@ -135,13 +138,13 @@ const noCore: Core = {
   planTaskEdit() {
     throw new Error("the sync worker does not edit notes");
   },
-  graph() {
+  async graph() {
     throw new Error("the sync worker does not build graphs");
   },
-  similarPairs() {
+  async similarPairs() {
     throw new Error("the sync worker does not build similar pairs");
   },
-  tagTree() {
+  async tagTree() {
     throw new Error("the sync worker does not list tags");
   },
   planTableCellEdit() {
@@ -150,7 +153,7 @@ const noCore: Core = {
   planTableEdit() {
     throw new Error("the sync worker does not edit notes");
   },
-  recalculateTable() {
+  async recalculateTable() {
     throw new Error("the sync worker does not edit notes");
   },
   resolveLink() {
@@ -183,16 +186,16 @@ const noCore: Core = {
   drawingNew() {
     throw new Error("the sync worker does not create notes");
   },
-  conflicts() {
+  async conflicts() {
     throw new Error("the sync worker does not list conflicts");
   },
-  compare() {
+  async compare() {
     throw new Error("the sync worker does not compare notes");
   },
-  kinship() {
+  async kinship() {
     throw new Error("the sync worker does not compare notes");
   },
-  movedNote() {
+  async movedNote() {
     throw new Error("the sync worker does not list conflicts");
   },
   indexClear() {
@@ -206,6 +209,12 @@ const noCore: Core = {
   },
   indexSearch() {
     throw new Error("the sync worker does not search notes");
+  },
+  planAttachment() {
+    throw new Error("the sync worker does not import attachments");
+  },
+  planFolderImport() {
+    throw new Error("the sync worker does not import folders");
   },
 };
 

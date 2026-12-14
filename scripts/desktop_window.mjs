@@ -320,7 +320,7 @@ try {
   await window.type(target, "\uE007");
   const field = await window.css("input[aria-label='Cell C3']");
   await window.type(field, "Spare; check\uE007");
-  await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+  await window.until("return document.querySelector('p.status').textContent === 'Saved.' && document.querySelector('.preview .unit[data-unit=\'paragraph\'] p')?.textContent.endsWith(' Then lunch.')");
   assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
   // Read-only tasks: the vault is external and must not be writable; the Tasks
   // view still lists the fixture's #task lines (whole-vault scan, not just the
@@ -503,7 +503,7 @@ try {
 
   // Open the BOM and CRLF note and replace a selected range with typed English text.
   await window.goTo(DAILY);
-  await window.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
+  await window.until("return document.querySelector('.preview .ProseMirror') !== null");
   // The live preview opens first; rendering it writes nothing.
   // The pending caret may add a paragraph beside the four persisted body units.
   await window.until("return document.querySelectorAll('.doc .preview [data-unit]').length >= 4 && document.querySelectorAll('.properties-target [data-unit=frontmatter]').length === 1");
@@ -576,7 +576,7 @@ try {
   }
   await window.type(unitField, ESCAPE);
   let daily = fixture[DAILY].replace("plan the review.\r\n", "plan the review. Then lunch.\r\n");
-  await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+  await window.until("return document.querySelector('p.status').textContent === 'Saved.' && [...document.querySelectorAll('.preview .unit p')].some((el) => el.textContent.endsWith(' Then lunch.'))");
   assert.deepEqual(await readFile(join(vault, DAILY)), encode(daily));
 
   await sourceView(window);
@@ -1027,6 +1027,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await calendar.until(dailyDay(today));
   assert.equal(await readFile(join(dailyVault, `Daily/${today}.md`), "utf8"), "", "today's note is created empty");
   assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${today}.md`].sort(), "today's note is one new file");
+  // Data safety: opening Daily creates exactly that one note — nothing else,
+  // and in particular nothing under a convention this vault detects.
+  assert.deepEqual(Object.keys(await files(dailyVault)).filter((path) => path.startsWith("Diary/")), [],
+    "no note is created under a detected convention the user did not choose");
   const afterToday = await files(dailyVault);
   delete afterToday[`Daily/${today}.md`];
   assert.deepEqual(afterToday, dailyOriginal, "opening Daily changes no other file");
@@ -1644,6 +1648,43 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     await new Promise((done) => setTimeout(done, 100));
   }
   assert.equal(await readFile(templatePath, "utf8"), generated.ok, "the template is generated from the Base fields");
+
+  // Templates journey on the native window: list_templates, create_note
+  // from a template (full variables + cursor receipt), and insert_template
+  // merging frontmatter in one write — all byte-exact against the vault.
+  {
+    const vaultForTemplates = sheetsVault;
+    await mkdir(join(vaultForTemplates, "Templates"), { recursive: true });
+    await writeFile(join(vaultForTemplates, "Templates", "Full.md"),
+      "---\ncompany: Acme\n---\n\n# {{title}} [{{type}}] {{year}}\n\n{{cursor}}Body {{date}}.\n");
+    await writeFile(join(vaultForTemplates, "Target.md"), "---\ntags: [work]\n---\n\n# Target\n\nTail.\n");
+    const listed = await sheets.invoke("list_templates", {});
+    assert.equal(listed.error, undefined, JSON.stringify(listed));
+    // The folder also holds Templates/Project.md from the generate step
+    // above, so Full just has to be listed (sorted by path).
+    assert.ok(listed.ok.templates.some((entry) => entry.path === "Templates/Full.md"), JSON.stringify(listed.ok));
+    const created = await sheets.invoke("create_note", {
+      request: { title: "Desktop full", folder: null, body: "", template_path: "Templates/Full.md" },
+    });
+    assert.equal(created.error, undefined, JSON.stringify(created));
+    assert.equal(created.ok.path, "Desktop full.md");
+    const createdText = await readFile(join(vaultForTemplates, "Desktop full.md"), "utf8");
+    assert.match(createdText, /^---\ncompany: Acme\n---\n\n# Desktop full \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\n$/);
+    assert.equal(createdText.slice(created.ok.cursor_byte, created.ok.cursor_byte + 4), "Body");
+    const targetBefore = await readFile(join(vaultForTemplates, "Target.md"), "utf8");
+    const rev = createHash("sha256").update(encode(targetBefore)).digest("hex");
+    const atByte = encode(targetBefore.slice(0, targetBefore.indexOf("Tail."))).length;
+    const inserted = await sheets.invoke("insert_template", {
+      request: {
+        path: "Target.md", revision: rev, at_byte: atByte, replaceLen: 0,
+        template_path: "Templates/Full.md",
+      },
+    });
+    assert.equal(inserted.error, undefined, JSON.stringify(inserted));
+    const targetAfter = await readFile(join(vaultForTemplates, "Target.md"), "utf8");
+    assert.match(targetAfter, /^---\ntags: \[work\]\ncompany: Acme\n---\n\n# Target\n\n\n# Target \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\nTail\.\n$/);
+    assert.equal(targetAfter.slice(inserted.ok.cursor_byte, inserted.ok.cursor_byte + 4), "Body");
+  }
 
   console.log(JSON.stringify({
     sheets_followup: {

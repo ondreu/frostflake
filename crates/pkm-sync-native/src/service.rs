@@ -438,24 +438,29 @@ impl SyncService {
 
     fn pending_parts(&self) -> (HttpTransport, KeyRing, VaultReplica<'_>) {
         let transport = self.shared.config.transport();
+        let mut canonical: Vec<pkm_sync::EpochInfo> = Vec::new();
         let keys = match self.shared.store.wrapping_key() {
             Ok(wrapping) => match load_trust(&transport, &self.shared.store) {
                 Some(trust) => match block_on(transport.epochs()) {
-                    Ok(epochs) => crate::wrapping::keyring_from_epochs(
-                        &wrapping,
-                        self.shared.config.key.clone(),
-                        &epochs,
-                        &trust,
-                        self.shared.config.vault_id,
-                        self.shared.config.device_id,
-                    )
-                    .unwrap_or_else(|_| KeyRing::single(self.shared.config.key.clone())),
+                    Ok(epochs) => {
+                        canonical = epochs.epochs.clone();
+                        crate::wrapping::keyring_from_epochs(
+                            &wrapping,
+                            self.shared.config.key.clone(),
+                            &epochs,
+                            &trust,
+                            self.shared.config.vault_id,
+                            self.shared.config.device_id,
+                        )
+                        .unwrap_or_else(|_| KeyRing::single(self.shared.config.key.clone()))
+                    }
                     Err(_) => KeyRing::single(self.shared.config.key.clone()),
                 },
                 None => KeyRing::single(self.shared.config.key.clone()),
             },
             Err(_) => KeyRing::single(self.shared.config.key.clone()),
         };
+        let keys = with_persisted_epoch_keys(&self.shared.store, keys, &canonical);
         let replica = VaultReplica::new(&self.shared.vault, self.shared.config.max_file_bytes);
         (transport, keys, replica)
     }
@@ -660,6 +665,49 @@ fn rate_limit_retry_after(message: &str, retry_after: Option<u64>) -> Option<u64
         .flatten()
 }
 
+/// Merges the epoch keys a kit restore persisted (see
+/// [`FileStateStore::load_epoch_keys`]) into a ring built from device
+/// wraps: epochs published before this device was restored have no wrap
+/// for it. `canonical` is the server's epoch list in chain order; the
+/// deepest canonical epoch present in the merged ring becomes current,
+/// so new writes seal at the live epoch.
+fn with_persisted_epoch_keys(
+    store: &FileStateStore,
+    mut ring: KeyRing,
+    canonical: &[pkm_sync::EpochInfo],
+) -> KeyRing {
+    let Ok(persisted) = store.load_epoch_keys() else {
+        return ring;
+    };
+    if persisted.is_empty() {
+        return ring;
+    }
+    for (epoch, key) in persisted {
+        ring.insert(epoch, key);
+    }
+    // Walk the canonical parent chain to its head, as keyring_from_epochs
+    // does, and seal at the deepest epoch the ring can read.
+    let mut parent: Option<KeyEpoch> = None;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut deepest: Option<KeyEpoch> = None;
+    loop {
+        let next = canonical
+            .iter()
+            .filter(|info| info.parent == parent && !seen.contains(&info.epoch))
+            .min_by_key(|info| info.epoch);
+        let Some(info) = next else { break };
+        seen.insert(info.epoch);
+        parent = Some(info.epoch);
+        if ring.get(info.epoch).is_some() {
+            deepest = Some(info.epoch);
+        }
+    }
+    if let Some(epoch) = deepest {
+        let _ = ring.set_current(epoch);
+    }
+    ring
+}
+
 /// Loads the pinned trust (if any) and advances it with the served
 /// chain, persisting the result. Returns the trust to verify with.
 fn load_trust(
@@ -749,7 +797,7 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
                 )),
             };
             match ring_result {
-                Ok(next) => keys = next,
+                Ok(next) => keys = with_persisted_epoch_keys(store, next, &epochs.epochs),
                 Err(error) => {
                     let mut inner = shared.lock();
                     inner.phase = Phase::Stopped;

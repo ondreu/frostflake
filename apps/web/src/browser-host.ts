@@ -2,13 +2,16 @@ import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Com
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
-import { importEmbed, uniqueImportName } from "../../../packages/ui/src/import-names.ts";
+import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types.ts";
 
 const RENAME_KEY = (plan: string) => `pkm-tag-rename-${plan}`;
+
+const HEARTH_LAYOUT_PATH = ".frostflake/home/layout.json";
+const MAX_HEARTH_LAYOUT_BYTES = 1024 * 1024;
 
 const messages = {
   invalid_range: "The selection must start and end at character boundaries.",
@@ -63,8 +66,6 @@ const TYPES_PATH = ".frostflake/types.json";
 const PINNED_PATH = ".frostflake/pinned.json";
 /** Where a Frostflake vault keeps its task-filter setting. */
 const TASKS_PATH = ".frostflake/tasks.json";
-const HEARTH_LAYOUT_PATH = ".frostflake/home/layout.json";
-const MAX_HEARTH_LAYOUT_BYTES = 1024 * 1024;
 
 /** The nearest heading above byte `at` in `source` (ATX or setext), or undefined. */
 function headingAbove(source: string, at: number): string | undefined {
@@ -93,42 +94,6 @@ function headingAbove(source: string, at: number): string | undefined {
 const APP_JSON_PATH = ".obsidian/app.json";
 /** The largest attachment a host imports, as the desktop caps it (64 MiB). */
 const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
-
-/** The Obsidian `attachmentFolderPath` of `appJson` text, or null: `"/"`, `"./"`, `"./sub"`, or a named folder. Invalid JSON and unusable values name none. */
-function obsidianFolder(appJson: string | null): string | null {
-  if (appJson === null) return null;
-  let parsed: unknown;
-  try { parsed = JSON.parse(appJson); } catch { return null; }
-  const raw = (parsed as { attachmentFolderPath?: unknown })?.attachmentFolderPath;
-  if (typeof raw !== "string") return null;
-  const value = raw.trim();
-  if (value === "" || value === "/") return value === "/" ? "/" : null;
-  if (value === "./") return "./";
-  if (value.startsWith("./")) {
-    const sub = value.slice(2).replace(/\/$/, "");
-    const segments = sub.split("/");
-    if (segments.every((seg) => seg !== "" && seg !== "." && seg !== ".." && !seg.startsWith("."))) return `./${sub}`;
-    return null;
-  }
-  const named = value.replace(/^\/+|\/+$/g, "");
-  if (named === "") return null;
-  if (named.split("/").some((seg) => seg.startsWith("."))) return null;
-  return named;
-}
-
-/** The vault folder an import goes to: an explicit folder wins; otherwise the Obsidian setting against the note; otherwise our default. */
-function importFolder(explicit: string | undefined, obsidian: string | null, notePath: string | undefined): string {
-  if (explicit !== undefined) return explicit.replace(/^\/+|\/+$/g, "");
-  const noteFolder = notePath && notePath.includes("/") ? notePath.slice(0, notePath.lastIndexOf("/")) : "";
-  if (obsidian === null) return "Attachments";
-  if (obsidian === "/") return "";
-  if (obsidian === "./") return noteFolder;
-  if (obsidian.startsWith("./")) {
-    const sub = obsidian.slice(2);
-    return noteFolder === "" ? sub : `${noteFolder}/${sub}`;
-  }
-  return obsidian;
-}
 
 /** Refuses a file name that is not one plain name (no separators, no traversal, not hidden), as the core does. */
 function checkImportName(name: string): void {
@@ -292,6 +257,21 @@ export function browserHost(
       : openDraftStore(`${store.kind}:${draftVaultId}`).catch(() => null);
     return draftsPromise;
   };
+  /**
+   * The device's attachment-folder setting (Settings → Editor), read fresh
+   * for each import so a change applies at once. An external vault's own
+   * `attachmentFolderPath` still wins (the planner reads it first); this
+   * names the folder only for our own vaults. Empty means the default.
+   * Returned as app.json-shaped text so the one core planner reads both.
+   */
+  const deviceAttachmentFolderSetting = (): string | null => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("pkm-settings") ?? "null") as
+        { attachmentFolder?: unknown } | null;
+      const folder = typeof saved?.attachmentFolder === "string" ? saved.attachmentFolder.trim() : "";
+      return folder === "" ? null : JSON.stringify({ attachmentFolderPath: folder });
+    } catch { return null; }
+  };
   /** Download URLs not yet released; all are revoked when the page goes away. */
   const downloads = new Set<string>();
   let listening = false;
@@ -320,7 +300,7 @@ export function browserHost(
   const movedNote = async (copy: string, bytes: Uint8Array, paths: string[]) => {
     const extension = (path: string) => /\.[^./]*$/.exec(path.split("/").pop()!)?.[0].toLowerCase() ?? "";
     const wanted = extension(copy);
-    const conflicted = new Set(core.conflicts(paths).map((item) => item.copy));
+    const conflicted = new Set((await core.conflicts(paths)).map((item) => item.copy));
     const candidates: [string, Uint8Array][] = [];
     for (const path of paths) {
       if (candidates.length >= 5000) break;
@@ -332,7 +312,7 @@ export function browserHost(
         // Gone since it was listed.
       }
     }
-    return candidates.length ? core.movedNote(copy, bytes, candidates) : null;
+    return candidates.length ? await core.movedNote(copy, bytes, candidates) : null;
   };
   /**
    * Every note and movable file a move or delete may rewrite links in,
@@ -540,7 +520,7 @@ export function browserHost(
     },
     async detectConventions(): Promise<Conventions> {
       try {
-        return core.detectConventions(await detectionRequest(store));
+        return await core.detectConventions(await detectionRequest(store));
       } catch (error) {
         const shaped = error as { code?: string; message?: string };
         throw failed(shaped.code ?? "invalid_request", shaped.message ?? "The conventions could not be detected.");
@@ -771,7 +751,7 @@ export function browserHost(
         }
       }
       try {
-        return core.tagNotes(notes, tag);
+        return await core.tagNotes(notes, tag);
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
@@ -791,7 +771,7 @@ export function browserHost(
       }
       let planned: TagRenamePreview;
       try {
-        const result = core.tagRenamePlan(notes, from, to);
+        const result = await core.tagRenamePlan(notes, from, to);
         planned = { from, to, batch_id: `web-${result.plan}`,
           plan: result.plan, updates: result.updates, skipped: result.skipped };
       } catch (error) {
@@ -848,7 +828,7 @@ export function browserHost(
         }
       }
       try {
-        return core.tagTree(notes);
+        return await core.tagTree(notes);
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
@@ -1021,7 +1001,7 @@ export function browserHost(
     },
     async listConflicts() {
       const paths = await store.list();
-      const copies = core.conflicts(paths);
+      const copies = await core.conflicts(paths);
       for (const copy of copies.filter((item) => !item.note_exists)) {
         const moved = await movedNote(copy.copy, (await store.read(copy.copy)).bytes, paths);
         if (moved) copy.moved_to = moved;
@@ -1029,7 +1009,7 @@ export function browserHost(
       return copies;
     },
     async compareConflict(copy) {
-      const path = core.conflicts([copy])[0]?.note;
+      const path = (await core.conflicts([copy]))[0]?.note;
       if (!path) throw failed("not_a_conflict_copy", "This file is not a conflict copy.");
       const copied = await store.read(copy);
       const note = (await store.list()).includes(path) ? await store.read(path) : null;
@@ -1042,19 +1022,19 @@ export function browserHost(
       };
       const [noteText, copyText] = [note ? text(note.bytes) : "", text(copied.bytes)];
       const comparable = noteText !== null && copyText !== null;
-      const compared = comparable ? core.compare(noteText, copyText) : null;
+      const compared = comparable ? await core.compare(noteText, copyText) : null;
       return {
         copy_revision: copied.revision,
         note_revision: note?.revision ?? null,
         text: comparable,
         lines: compared?.lines ?? null,
-        unrelated: note ? core.kinship(note.bytes, copied.bytes) === "unrelated" : false,
+        unrelated: note ? (await core.kinship(note.bytes, copied.bytes)) === "unrelated" : false,
       };
     },
     async resolveConflict(copy, copyRevision, keep, noteRevision) {
       // Each step is revision checked; the version not kept is written to
       // Conflicts/Resolved/ (visible, synced) before anything is removed.
-      const path = core.conflicts([copy])[0]?.note;
+      const path = (await core.conflicts([copy]))[0]?.note;
       if (!path) throw failed("not_a_conflict_copy", "This file is not a conflict copy.");
       const stale = (current: string) => ({ kind: "conflict", current_revision: current });
       const copied = await store.read(copy);
@@ -1084,7 +1064,7 @@ export function browserHost(
       if (note && (keep === "copy" || noteRevision !== undefined) && note.revision !== noteRevision) {
         throw stale(note.revision);
       }
-      if (keep === "copy" && core.kinship(note!.bytes, copied.bytes) === "unrelated") {
+      if (keep === "copy" && (await core.kinship(note!.bytes, copied.bytes)) === "unrelated") {
         throw failed("conflict_note_replaced", "The note at this path shares almost no text with the copy, so it may be a different note; nothing was written.");
       }
       const name = copy.split("/").pop()!;
@@ -1141,7 +1121,7 @@ export function browserHost(
       return core.planTableEdit(source, unit.start, unit.end, edit);
     },
     async recalculateTable(source, unit) {
-      return core.recalculateTable(source, unit.start, unit.end);
+      return await core.recalculateTable(source, unit.start, unit.end);
     },
     async planPropertyEdit(source, edit) {
       // The core checks declared kinds against this vault's types text before
@@ -1219,10 +1199,10 @@ export function browserHost(
         throw failed(shaped?.code ?? "invalid_task_query", shaped?.message ?? describe(error));
       }
     },
-    async addTask(text, target) {
+    async addTask(text, target, dailySettings) {
       const now = localNow();
       const date = `${now.year}-${String(now.month).padStart(2, "0")}-${String(now.day).padStart(2, "0")}`;
-      const path = target ?? (await this.dailyNote!(date)).path;
+      const path = target ?? (await this.dailyNote!(date, dailySettings)).path;
       const stored = await store.read(path);
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
       const filter = await this.taskFilter!();
@@ -1274,7 +1254,7 @@ export function browserHost(
         }
       }
       try {
-        return core.graph(notes, center, Math.min(3, Math.max(1, depth)));
+        return await core.graph(notes, center, Math.min(3, Math.max(1, depth)));
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
@@ -1299,7 +1279,7 @@ export function browserHost(
         }
       }
       try {
-        return core.similarPairs(notes, perNote, maxPairs);
+        return await core.similarPairs(notes, perNote, maxPairs);
       } catch (error) {
         throw failed("invalid_request", (error as { message?: string }).message ?? describe(error));
       }
@@ -1312,7 +1292,7 @@ export function browserHost(
       };
       let path: string;
       try {
-        path = core.dailyPath(date, settings);
+        path = await core.dailyPath(date, settings);
       } catch (error) {
         throw shape(error);
       }
@@ -1343,7 +1323,7 @@ export function browserHost(
       if (settings.carryOver) {
         const paths = (await store.list()).filter((stored) =>
           /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
-        const before = core.dailyDates(settings, paths)
+        const before = (await core.dailyDates(settings, paths))
           .filter((note) => note.date < date)
           .sort((a, b) => (a.date === b.date
             ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
@@ -1358,7 +1338,7 @@ export function browserHost(
       const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
       let plan: { path: string; source: string; carried: number };
       try {
-        plan = core.dailyPlan({ date, time, settings, template, earlier });
+        plan = await core.dailyPlan({ date, time, settings, template, earlier });
       } catch (error) {
         throw shape(error);
       }
@@ -1450,14 +1430,14 @@ export function browserHost(
       }
       throw failed("invalid_mode", `The processing mode ${mode} is not flag, replace, move, or archive.`);
     },
-    async turnCaptureIntoTask(path, revision, target) {
+    async turnCaptureIntoTask(path, revision, target, dailySettings) {
       const note = await this.readNote(path);
       if (note.revision !== revision) throw { kind: "conflict", current_revision: note.revision };
       const firstLine = captureBody(note.source).split(/\r\n|\n/).map((line) => line.trim())
         .find((line) => line && !line.startsWith("#") && line !== "---");
       if (!firstLine) throw failed("empty_capture_body", "This capture has no line to turn into a task.");
       const text = firstLine.split(/\s+/).filter(Boolean).join(" ");
-      await this.addTask!(text, target);
+      await this.addTask!(text, target, dailySettings);
       const fresh = await this.readNote(path);
       const patch = await this.planPropertyEdit(fresh.source, { set: { processed: true } });
       if (patch) await this.editNote({ path, revision: fresh.revision, patches: [patch] });
@@ -1485,7 +1465,7 @@ export function browserHost(
       const settings = chosen ?? DEFAULT_DAILY;
       const paths = (await store.list()).filter((stored) =>
         /\.md$/i.test(stored) && !stored.split("/").some((part) => part.startsWith(".")));
-      const notes = core.dailyDates(settings, paths).sort((a, b) => (a.date === b.date
+      const notes = (await core.dailyDates(settings, paths)).sort((a, b) => (a.date === b.date
         ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0)
         : (a.date < b.date ? 1 : -1)));
       let start = 0;
@@ -1504,7 +1484,7 @@ export function browserHost(
     },
     async objectTypes() {
       try {
-        return core.objectTypes(await typesText(store));
+        return await core.objectTypes(await typesText(store));
       } catch (error) {
         throw shapedObject(error);
       }
@@ -1523,7 +1503,7 @@ export function browserHost(
     async saveObjectTypes(source, revision) {
       // Validate with the core first: invalid text writes nothing.
       try {
-        core.objectTypes(source);
+        await core.objectTypes(source);
       } catch (error) {
         throw shapedObject(error);
       }
@@ -1657,7 +1637,7 @@ export function browserHost(
       }
       let set: ObjectTypes;
       try {
-        set = core.objectTypes(types);
+        set = await core.objectTypes(types);
       } catch (error) {
         throw shapedObject(error);
       }
@@ -1675,7 +1655,7 @@ export function browserHost(
         // The base text depends only on the type, never on the template's
         // words; a missing template still plans the list.
         const template = templateBytes === null ? "# {{title}}\n" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(templateBytes);
-        plan = core.createObject({
+        plan = await core.createObject({
           types, type: type.name, title: "Base plan", properties: {}, template, now: localNow(),
         });
       } catch (error) {
@@ -1692,7 +1672,7 @@ export function browserHost(
       }
       let set: ObjectTypes;
       try {
-        set = core.objectTypes(types);
+        set = await core.objectTypes(types);
       } catch (error) {
         throw shapedObject(error);
       }
@@ -1707,7 +1687,7 @@ export function browserHost(
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(template);
       let plan: { path: string; source: string; base: { path: string; source: string } };
       try {
-        plan = core.createObject({
+        plan = await core.createObject({
           types,
           type: type.name,
           title: request.title,
@@ -1739,7 +1719,7 @@ export function browserHost(
       return { path: plan.path, revision: core.revision(bytes), base };
     },
     async createNote(request: CreateNoteRequest) {
-      let plan: { path: string; source: string };
+      let plan: { path: string; source: string; cursor_byte?: number };
       if (request.templatePath !== undefined) {
         const bytes = await store.readBytes(request.templatePath);
         if (bytes === null) {
@@ -1807,7 +1787,77 @@ export function browserHost(
         throw failed("storage_failed", `The browser could not save the note. ${describe(error)}`);
       }
       onWrite();
-      return { path: plan.path, revision: core.revision(bytes) };
+      return { path: plan.path, revision: core.revision(bytes), cursor_byte: plan.cursor_byte };
+    },
+    async listTemplates() {
+      // The same convention as the native vault: the detected folder, else
+      // a root Templates/ when one exists. Detection reads the folder
+      // scope-free (its core configs are global); the notes listed here
+      // come from the store, which the scope already filtered.
+      let folder: string | null = null;
+      try {
+        folder = (await this.detectConventions()).templates_folder;
+      } catch { /* fall through to the root fallback below */ }
+      const listed = folder ?? "Templates";
+      const paths = (await store.list()).filter((path) =>
+        path.startsWith(`${listed}/`) && /\.md$/i.test(path)
+        && !path.slice(listed.length + 1).includes("/"));
+      const templates = paths
+        .map((path) => ({ path, name: path.slice(listed.length + 1).replace(/\.md$/i, "") }))
+        .sort((a, b) => a.path.localeCompare(b.path));
+      return { templates_folder: folder, templates };
+    },
+    async insertTemplate(request) {
+      if (!(await this.capabilities()).write) throw failed("read_only", "This vault is read-only.");
+      let targetBytes: Uint8Array | null;
+      try {
+        targetBytes = await store.readBytes(request.path);
+      } catch { targetBytes = null; }
+      if (targetBytes === null) throw failed("not_found", `The note ${request.path} is not in this vault.`);
+      let target: string;
+      try {
+        target = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(targetBytes);
+      } catch { throw failed("not_found", `The note ${request.path} is not text.`); }
+      if (core.revision(targetBytes) !== request.revision) {
+        throw { kind: "conflict", current_revision: core.revision(targetBytes) };
+      }
+      const templateBytes = await store.readBytes(request.templatePath);
+      if (templateBytes === null) {
+        const tfolder = request.templatePath.split("/").slice(0, -1).join("/");
+        const folderExists = tfolder === ""
+          || (await store.list()).some((stored) => stored.startsWith(`${tfolder}/`));
+        throw failed(
+          folderExists ? "template_missing" : "template_folder_missing",
+          folderExists
+            ? `The template note ${request.templatePath} is not in this vault.`
+            : `The template folder ${tfolder} is not in this vault.`,
+        );
+      }
+      let template: string;
+      try {
+        template = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(templateBytes);
+      } catch { throw failed("template_missing", `The template note ${request.templatePath} is not text.`); }
+      const now = localNow();
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const title = target.match(/^#\s+(.+)$/m)?.[1]?.trim()
+        || request.path.split("/").pop()?.replace(/\.md$/i, "") || "";
+      const kind = target.match(/^type:\s*(.+)$/m)?.[1]?.trim().replace(/^["']|["']$/g, "") || "";
+      let plan: { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
+      try {
+        plan = await core.planTemplateInsert({
+          target, template, title, kind,
+          date: `${now.year}-${pad(now.month)}-${pad(now.day)}`,
+          time: `${pad(now.hour)}:${pad(now.minute)}`,
+          at_byte: request.atByte, replace_len: request.replaceLen ?? 0,
+        });
+      } catch (error) { throw shapedObject(error); }
+      const saved = await this.editNote({
+        path: request.path, revision: request.revision,
+        patches: plan.patches.map((patch) => ({
+          startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
+        })),
+      });
+      return { path: saved.path, revision: saved.revision, cursor_byte: plan.cursor_byte };
     },
     async importAttachment(request) {
       checkImportName(request.name);
@@ -1815,35 +1865,111 @@ export function browserHost(
         throw failed("too_large", `The file is ${request.bytes.length} bytes, more than the ${MAX_IMPORT_BYTES}-byte limit.`);
       }
       const appBytes = await store.readBytes(APP_JSON_PATH);
-      const appJson = appBytes === null ? null
+      const appText = appBytes === null ? null
         : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(appBytes);
-      const folder = importFolder(request.folder, obsidianFolder(appJson), request.notePath);
-      const prefix = folder === "" ? "" : `${folder}/`;
-      const taken = (await store.list())
-        .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
-        .map((path) => path.slice(prefix.length));
-      // Taken between the listing and a write (two drops of one name at
-      // once): retry under the next free name, re-listing each time. The
-      // embed is built from the path that actually landed -- never by
-      // string-replacing the first choice inside the embed text, which
-      // mislinked the note to a file that was never written.
+      // The vault's own setting (an external Obsidian vault's
+      // attachmentFolderPath) wins; ours stands in only when the vault
+      // names none. The core planner refuses a setting that would escape
+      // the vault the same way on every host. A malformed app.json names
+      // no folder on any host, so the device setting applies.
+      let vaultSetting: string | null = null;
+      if (appText !== null) {
+        try {
+          if ((JSON.parse(appText) as { attachmentFolderPath?: unknown })?.attachmentFolderPath !== undefined) {
+            vaultSetting = appText;
+          }
+        } catch { /* not JSON: no vault setting */ }
+      }
+      const appJson = vaultSetting ?? deviceAttachmentFolderSetting();
+      // The folder and name come from the shared core planner, so the web,
+      // desktop and MCP agree on where a file goes (including refusing an
+      // external vault setting that would escape the vault).
+      const folderOf = (path: string) => {
+        const index = path.lastIndexOf("/");
+        return index < 0 ? "" : path.slice(0, index);
+      };
+      const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
       let lastError: unknown = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        const current = attempt === 0 ? taken : (await store.list())
-          .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes("/"))
-          .map((path) => path.slice(prefix.length));
-        const path = `${prefix}${uniqueImportName(request.name, current)}`;
-        const kind = core.fileKind(path, request.bytes.subarray(0, 512)).kind;
+        const paths = await store.list();
+        let plan: { path: string; embed: string };
         try {
-          await store.writeIf(path, request.bytes, null);
+          // A first plan names the folder; the taken names follow from it,
+          // exactly as the vault layer lists the target folder.
+          const probe = await core.planAttachment({
+            name: request.name, size: request.bytes.length, limit: MAX_IMPORT_BYTES,
+            appJson, folder: request.folder, notePath: request.notePath, taken: [],
+          });
+          const folder = folderOf(probe.path);
+          const taken = paths
+            .filter((path) => folderOf(path) === folder)
+            .map(nameOf);
+          plan = await core.planAttachment({
+            name: request.name, size: request.bytes.length, limit: MAX_IMPORT_BYTES,
+            appJson, folder: request.folder, notePath: request.notePath, taken,
+          });
+        } catch (error) {
+          const code = (error as { code?: string })?.code;
+          if (code === "invalid_attachment_name" || code === "too_large") {
+            throw failed(code, (error as { message?: string }).message
+              ?? "The file name must be one plain name: no path, no separators, not hidden.");
+          }
+          lastError = error;
+          continue;
+        }
+        try {
+          await store.writeIf(plan.path, request.bytes, null);
         } catch (error) {
           lastError = error;
           continue;
         }
         onWrite();
-        return { path, embed: importEmbed(path, kind) };
+        return { path: plan.path, embed: plan.embed };
       }
       throw failed("storage_failed", `The browser could not save the file. ${describe(lastError)}`);
+    },
+    async importFolder(files) {
+      const taken = await store.list();
+      const plan = await core.planFolderImport(taken, files.map(([path]) => path));
+      const skipped = [...plan.skipped];
+      const copied: string[] = [];
+      let next = 0;
+      for (const [source, bytes] of files) {
+        const skippedEntry = skipped.find(([path]) => path === source);
+        if (skippedEntry) {
+          skipped.splice(skipped.indexOf(skippedEntry), 1);
+          continue;
+        }
+        const target = plan.copied[next];
+        next += 1;
+        if (target === undefined) continue;
+        if (bytes.length > MAX_IMPORT_BYTES) {
+          skipped.push([source, "too_large"]);
+          continue;
+        }
+        try {
+          await store.writeIf(target, bytes, null);
+        } catch {
+          // Taken between the listing and the write: retry once under the
+          // next free name, as importAttachment does.
+          const folder = target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : "";
+          const face = folder === "" ? "" : `${folder}/`;
+          const nowTaken = (await store.list())
+            .filter((path) => path.startsWith(face) && !path.slice(face.length).includes("/"))
+            .map((path) => path.slice(face.length));
+          const retry = `${face}${uniqueImportName(target.slice(face.length), nowTaken)}`;
+          try {
+            await store.writeIf(retry, bytes, null);
+            copied.push(retry);
+          } catch {
+            skipped.push([source, "storage_failed"]);
+          }
+          continue;
+        }
+        copied.push(target);
+      }
+      onWrite();
+      return { copied, skipped };
     },
     async queryBase(base, view) {
       // Every file the browser stores outside hidden folders: notes read as
@@ -1876,7 +2002,7 @@ export function browserHost(
       }
       try {
         // A saved base passes its path so `this` refers to it.
-        return core.queryBase(source, view, Date.now() + offset, notes, base ?? undefined);
+        return await core.queryBase(source, view, Date.now() + offset, notes, base ?? undefined);
       } catch (error) {
         throw failed("invalid_base", (error as { message?: string }).message ?? describe(error));
       }

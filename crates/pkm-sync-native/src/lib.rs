@@ -418,6 +418,65 @@ impl FileStateStore {
         Ok(())
     }
 
+    /// Epoch keys unwrapped from the recovery-kit wraps at restore time
+    /// (`epoch-keys.json`, epoch hex to key hex, 0600). A device admitted
+    /// by pairing receives wraps for the epochs that exist then, and
+    /// future rotations wrap for it directly; a device restored from
+    /// the kit instead unwraps every existing epoch from its recovery
+    /// wrap once and keeps the keys here. Empty for ordinary devices.
+    pub fn load_epoch_keys(
+        &self,
+    ) -> Result<std::collections::BTreeMap<pkm_sync::KeyEpoch, pkm_sync::VaultKey>, SyncError> {
+        let mut out = std::collections::BTreeMap::new();
+        let Some(bytes) = read_optional(&self.root.join("epoch-keys.json")).map_err(state_error)?
+        else {
+            return Ok(out);
+        };
+        let map: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&bytes).map_err(state_error)?;
+        for (epoch, key) in map {
+            if key.len() != 64 {
+                return Err(SyncError::State("epoch-keys.json is invalid".into()));
+            }
+            let epoch: pkm_sync::KeyEpoch = epoch
+                .parse()
+                .map_err(|_| SyncError::State("epoch-keys.json is invalid".into()))?;
+            let raw = [0u8; 32];
+            let raw_bytes = (0..32).try_fold(raw, |mut acc, i| {
+                let pair = key.get(i * 2..i * 2 + 2)?;
+                acc[i] = u8::from_str_radix(pair, 16).ok()?;
+                Some(acc)
+            });
+            let Some(raw) = raw_bytes else {
+                return Err(SyncError::State("epoch-keys.json is invalid".into()));
+            };
+            out.insert(epoch, pkm_sync::VaultKey::from_bytes(raw));
+        }
+        Ok(out)
+    }
+
+    pub fn save_epoch_keys(
+        &self,
+        keys: &std::collections::BTreeMap<pkm_sync::KeyEpoch, pkm_sync::VaultKey>,
+    ) -> Result<(), SyncError> {
+        let mut map = std::collections::BTreeMap::new();
+        for (epoch, key) in keys {
+            let hex: String = key.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+            map.insert(epoch.to_string(), hex);
+        }
+        let bytes = serde_json::to_vec(&map).map_err(state_error)?;
+        write_durably(&self.root, "epoch-keys.json", &bytes).map_err(state_error)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(
+                self.root.join("epoch-keys.json"),
+                fs::Permissions::from_mode(0o600),
+            );
+        }
+        Ok(())
+    }
+
     /// Saves the private half from pairing. The state folder is private; the
     /// file is made 0600 as well.
     pub fn save_wrapping_key(&self, key: &WrappingKey) -> Result<(), SyncError> {
