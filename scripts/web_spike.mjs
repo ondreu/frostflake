@@ -3504,17 +3504,16 @@ async function objects(kind, url) {
     const storeText = async (path) => {
       const value = (await exportStore(page))[path];
       if (value === undefined) return undefined;
-      if (path.endsWith(".base")) console.log("DEBUG storeText", path, typeof value, Buffer.isBuffer(value), ArrayBuffer.isView(value), String(value).slice(0, 40));
-      // A base written by the host can arrive as a typed array whose
-      // toString() comma-joins its bytes; read its bytes, or decode the
-      // comma-joined rendering when that is what the store handed back.
+      // A host-written base arrives as bytes whose toString() joins them with
+      // commas; decode the underlying bytes with TextDecoder, never toString.
+      const decode = (bytes) => new TextDecoder().decode(new Uint8Array(bytes));
       if (Buffer.isBuffer(value) || ArrayBuffer.isView(value)) {
-        return Buffer.from(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)).toString("utf8");
+        return decode(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
       }
       const text = String(value);
       const parts = text.split(",").map((part) => Number(part.trim()));
       if (parts.length > 1 && parts.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
-        return Buffer.from(parts).toString("utf8");
+        return decode(parts);
       }
       return text;
     };
