@@ -65,8 +65,10 @@ let [planStatus, plan] = call("pkm_plan_note", {
 });
 assert.equal(planStatus, 0, JSON.stringify(plan));
 assert.equal(plan.path, "Standup.md");
+// A standalone logic tag trims the surrounding blank lines (Knap whitespace
+// control), so the conditional and Tail sit directly under the heading.
 assert.equal(plan.source,
-  "---\ntype: Person\n---\n\n# Standup\n\nKind: Person\n\nTail 2026-03-07.\n", JSON.stringify(plan));
+  "---\ntype: Person\n---\n\n# Standup\nKind: Person\nTail 2026-03-07.\n", JSON.stringify(plan));
 assert.equal(typeof plan.cursor_byte, "number");
 assert.equal(plan.source.slice(plan.cursor_byte, plan.cursor_byte + 4), "Tail");
 
