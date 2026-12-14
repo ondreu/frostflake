@@ -222,7 +222,11 @@ try {
 
   // 6. Deleting asks first; Keep changes nothing, Delete removes the entry
   // and the vault's notes, and leaves the other vault alone.
-  assert.deepEqual(await storeNames(), [`notes-${first}`, `notes-${second}`].sort());
+  // Each vault has a private snapshot directory beside it. Deleting a vault
+  // keeps its snapshots: the safety net never discards held user bytes.
+  assert.deepEqual(await storeNames(), [
+    `notes-${first}`, `notes-${first}-snapshots`, `notes-${second}`, `notes-${second}-snapshots`,
+  ].sort());
   await recent.getByRole("button", { name: "Delete Field notes" }).click();
   const confirm = page.getByRole("group", { name: "Delete Field notes" });
   await confirm.getByRole("button", { name: "Keep" }).click();
@@ -231,7 +235,7 @@ try {
   await confirm.getByRole("button", { name: "Delete" }).click();
   await confirm.waitFor({ state: "detached" });
   assert.deepEqual((await vaultList()).map((vault) => vault.name), ["Garden"]);
-  assert.deepEqual(await storeNames(), [`notes-${second}`]);
+  assert.deepEqual(await storeNames(), [`notes-${second}`, `notes-${second}-snapshots`].sort());
 
   // 7. The spike's store is still reachable by `?store=` for the other checks.
   await page.goto(`${url}?store=opfs`);
