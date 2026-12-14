@@ -1357,8 +1357,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // files), and a create-push would seal new bytes
                     // without them; the bases entry is what makes the
                     // recreate visible to history even then.
-                    if let Some((path, current)) = occupant {
-                        if let Ok(bytes) = self.replica.read(&path).await {
+                    if let Some((ref path, ref current)) = occupant {
+                        if let Ok(bytes) = self.replica.read(path).await {
                             if revision_of(&bytes) == current {
                                 let _ = self.store.save_base(&current, &bytes).await;
                             }
