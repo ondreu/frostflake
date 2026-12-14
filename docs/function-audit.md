@@ -61,8 +61,8 @@ a session store and overridden `search`/`writeConfig`), **M** = MCP
 | Convention detection offered in one setup step (Daily/Tasks/objects) | READY | Core: `pkm_core::conventions::detect_from_files` (`crates/pkm-core/src/conventions.rs:734`), `Vault::detect_conventions` (`crates/pkm-vault-fs/src/conventions.rs:31`); hosts: `detectConventions` in `host.ts`, D command `detect_conventions`, W `pkm_detect_conventions`/`core.detectConventions`, MCP `detect_conventions` (read-only) | None. The one-step offer UI is Codex. |
 | Join a synced vault (welcome choice 3) | PARTIAL | Sync setup host exists: `SyncSetupHost` (`packages/ui/src/sync-setup.tsx`) — server claim/join (`serverAddDevice`/`serverPairing`), mesh add-device; desktop impl in `apps/desktop/src-tauri/src/sync_setup.rs`, web worker impl in `apps/web/src/setup-host.ts` (mesh pairing returns null/unsupported on web) | Welcome screen has create/open but no "join synced vault" entry wired to the setup host. Core/host pairing is READY; the welcome entry is Codex UI. Web mesh-join unsupported is a known platform limit, not a core gap. |
 | Visible "New object" button with type arrow (sidebar) | READY | Core/hosts: `createObject` (D/W/M, see Objects); UI component exists: `NewObjectButton` (`packages/ui/src/new-object.tsx`), `useObjectTypes` (`objects-view.tsx`) | None core-side. If missing in the current build, it is a shell-wiring fix (Codex), not core. Vaults without types fall back to plain note creation (next row). |
-| Create a plain note (no object types) | READY | Core: `Vault::create_note` (`typed.rs`, plans via `Vault::plan_note`, writes through the batch create path, second create `exists`); hosts: `createNote` (`host.ts`), D `create_note` command, W `browserHost.createNote` via WASM `pkm_new_note` + null-expected store write; MCP `create_note` bytes identical | The UI "New note" control comes in the user's UI pass (WEB-01 fixed in core). |
-| New note from a template the user picks (non-object vaults) | READY | Core: `Vault::plan_note_from_template` (shared `pkm_daily::render_template`, planned in the core) + `Vault::create_note(template_path)`; hosts: `createNote({templatePath})`, D `create_note`, W `pkm_plan_note`/`core.planNote` + store write | None core-side; the picker UI is the user's UI pass. |
+| Create a plain note (no object types) | READY | Core: `Vault::create_note` (`typed.rs`, plans via `Vault::plan_note`, writes through the batch create path, second create `exists`); hosts: `createNote` (`host.ts`), D `create_note` command, W `browserHost.createNote` via lazy WASM `pkm_new_note` (`pkm_template.wasm`, loaded on first create) + null-expected store write; MCP `create_note` bytes identical | The UI "New note" control comes in the user's UI pass (WEB-01 fixed in core). |
+| New note from a template the user picks (non-object vaults) | READY | Core: `Vault::plan_note_from_template` (shared `pkm_daily::render_template`, planned in the core) + `Vault::create_note(template_path)`; hosts: `createNote({templatePath})`, D `create_note`, W `pkm_plan_note` via lazy `pkm_template.wasm` (`core.planNote`) + store write | None core-side; the picker UI is the user's UI pass. |
 
 ## C. Editor
 
@@ -313,7 +313,7 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
 
 - Goal: `createNote` (+ template variant) in `NoteHost` on D and W:
   plan via `Vault::plan_note` (`crates/pkm-vault-fs/src/typed.rs`) /
-  `pkm_new_note` (WASM exists), write via batch (D) / store write (W)
+  `pkm_new_note` (WASM in the lazy `pkm_template.wasm`, loaded on first create), write via batch (D) / store write (W)
   with collision errors matching MCP `create_note`.
 - Files: `packages/ui/src/host.ts`, `apps/desktop/src/tauri-host.ts` +
   new `create_note` command in `apps/desktop/src-tauri/src/lib.rs`,

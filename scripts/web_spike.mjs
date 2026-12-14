@@ -3152,7 +3152,17 @@ async function createImport(kind, url) {
     const host = (fn) => page.evaluate(fn);
     const storedText = async (path) => Buffer.from((await exportStore(page))[path] ?? []).toString("utf8");
     // createNote: plain note bytes match the desktop/MCP planner.
-    const created = await host(async () => window.pkmSpike.host.createNote({ title: "Web plain note", body: "Hello.\n" }));
+    // First create loads pkm_template.wasm; record the one-time cost.
+    const firstCreate = await page.evaluate(async () => {
+      const started = performance.now();
+      const note = await window.pkmSpike.host.createNote({ title: "Web plain note", body: "Hello.\n" });
+      const wasm = performance.getEntriesByType("resource")
+        .filter((entry) => entry.name.includes("pkm_template.wasm"))
+        .at(-1);
+      return { note, ms: performance.now() - started, wasmMs: wasm ? wasm.duration : null };
+    });
+    console.log(`first-create: ${firstCreate.ms.toFixed(1)} ms (template wasm fetch ${firstCreate.wasmMs === null ? "n/a" : firstCreate.wasmMs.toFixed(1)} ms)`);
+    const created = firstCreate.note;
     assert.equal(created.path, "Web plain note.md");
     assert.equal(await storedText("Web plain note.md"), "# Web plain note\n\nHello.\n");
     // A second create is `exists`.
