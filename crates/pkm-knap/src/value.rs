@@ -57,7 +57,7 @@ impl Value {
         match self {
             Self::Null => false,
             Self::Bool(value) => *value,
-            Self::Number(value) => *value != 0.0,
+            Self::Number(value) => value.parse::<f64>().is_ok_and(|number| number != 0.0),
             Self::Str(text) => !text.is_empty(),
             Self::Array(items) => !items.is_empty(),
             Self::Object(entries) => !entries.is_empty(),
