@@ -167,21 +167,44 @@ pub unsafe extern "C" fn pkm_object_definitions(ptr: *const u8, len: usize) -> i
     code
 }
 
+/// Host types carry a `template_body` that the strict core type skips. Take
+/// it out before parsing and put it back on the parsed type: the planner needs
+/// the body, but it is not part of a vault's type definition.
+fn host_object_type(value: &mut serde_json::Value) -> Option<pkm_objects::ObjectType> {
+    let body = value
+        .as_object_mut()?
+        .remove("template_body")
+        .and_then(|raw| serde_json::from_value::<Option<String>>(raw).ok())
+        .flatten();
+    let mut kind = serde_json::from_value::<pkm_objects::ObjectType>(value.clone()).ok()?;
+    kind.template_body = body;
+    Some(kind)
+}
+
 /// Syncs a template in step: `{current, before, next}` -> `{text}` or `{error}`.
 pub fn sync_template(request: &[u8]) -> (i32, String) {
     #[derive(serde::Deserialize)]
     struct Request {
         current: String,
-        before: pkm_objects::ObjectType,
-        next: pkm_objects::ObjectType,
+        before: serde_json::Value,
+        next: serde_json::Value,
     }
-    let Ok(request) = serde_json::from_slice::<Request>(request) else {
+    let Ok(mut request) = serde_json::from_slice::<Request>(request) else {
         return (
             5,
             serde_json::json!({"error": "invalid request"}).to_string(),
         );
     };
-    let text = pkm_objects::sync_template(&request.current, &request.before, &request.next);
+    let (Some(before), Some(next)) = (
+        host_object_type(&mut request.before),
+        host_object_type(&mut request.next),
+    ) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let text = pkm_objects::sync_template(&request.current, &before, &next);
     (0, serde_json::json!({"text": text}).to_string())
 }
 
@@ -197,7 +220,13 @@ pub unsafe extern "C" fn pkm_sync_template(ptr: *const u8, len: usize) -> i32 {
 
 /// The generated template for a type: `{type}` -> `{text}`.
 pub fn generated_template(request: &[u8]) -> (i32, String) {
-    let Ok(kind) = serde_json::from_slice::<pkm_objects::ObjectType>(request) else {
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let Some(kind) = host_object_type(&mut value) else {
         return (
             5,
             serde_json::json!({"error": "invalid request"}).to_string(),

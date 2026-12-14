@@ -1752,7 +1752,7 @@ export function browserHost(
         base: kind.base, notes_updated: 0, notes_skipped: [], warnings: [],
       };
       if (dryRun) return receipt;
-      const text = await core.generatedTemplate(coreType(kind));
+      const text = await core.generatedTemplate(kind);
       const bytes = new TextEncoder().encode(text);
       const existing = await store.readBytes(kind.template);
       if (existing === null) {
@@ -1813,7 +1813,7 @@ export function browserHost(
       };
       if (dryRun) return receipt;
       const resolved = { ...next, view: { ...next.view, columns: next.view.columns.length ? next.view.columns : next.properties.map((p: any) => p.key) } };
-      const synced = await core.syncTemplate(file.source, coreType(before), coreType(resolved));
+      const synced = await core.syncTemplate(file.source, before as any, resolved);
       await store.put(next.template, new TextEncoder().encode(synced));
       // Base columns follow in step (generated bases regenerate).
       const planned = await core.plannedBase(coreType(resolved));
@@ -1885,7 +1885,7 @@ export function browserHost(
           }
         }
       }
-      const synced = await core.syncTemplate(file.source, coreType(before), coreType({ ...next, view: (before as any).view }));
+      const synced = await core.syncTemplate(file.source, before as any, { ...next, view: (before as any).view });
       if (next.template !== before.template) {
         if ((await store.readBytes(next.template)) === null) {
           await store.writeIf(next.template, new TextEncoder().encode(synced), null).catch(() => undefined);
@@ -1900,7 +1900,7 @@ export function browserHost(
         const linked: any = { ...other, properties: other.properties.map((p: any) => (p.kind === "link" && p.target === from ? { ...p, target: to } : p)) };
         try {
           const otherFile = await this.objectTemplateFile!(other.template);
-          const linkedSynced = await core.syncTemplate(otherFile.source, coreType(other), coreType(linked));
+          const linkedSynced = await core.syncTemplate(otherFile.source, other as any, linked);
           await store.put(other.template, new TextEncoder().encode(linkedSynced));
         } catch { /* reported by the receipt through notes_skipped below */ }
       }
@@ -1947,7 +1947,7 @@ export function browserHost(
         notes_updated: notes.length, notes_skipped: [], warnings: [],
       };
       if (dryRun) return receipt;
-      const generated = await core.generatedTemplate(coreType(before));
+      const generated = await core.generatedTemplate(before as any);
       if (file.source === generated) {
         try { await store.removeIf(before.template, file.revision); } catch { /* kept */ }
       } else {
