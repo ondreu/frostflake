@@ -432,7 +432,17 @@ export function Hearth(props: Props) {
     // layout would never be saved. Session copies keep the cards usable
     // until the save lands.
     for (const [id, source] of sources) session.cards.set(id, source);
-    void save({ ...layout, cards, scrollable: Boolean(layout.scrollable ?? parked.scrollable) }, sources).catch((failure: unknown) => {
+    // Restore default layout never deletes card files, so a parked card's
+    // file is usually still in the vault: write only the ones that are gone
+    // (save() writes must-not-exist and would refuse an existing file).
+    const missing = new Map<string, string>();
+    for (const [id, source] of sources) {
+      if (persistent && host.hearthCardRead) {
+        try { await host.hearthCardRead(id); continue; } catch { /* gone: write it back */ }
+      }
+      missing.set(id, source);
+    }
+    void save({ ...layout, cards, scrollable: Boolean(layout.scrollable ?? parked.scrollable) }, missing).catch((failure: unknown) => {
       setError(errorMessage(failure) || uiError());
     });
     clearHearthRecovery(vaultKey, parked.id);
