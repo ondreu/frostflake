@@ -285,7 +285,6 @@ impl Vault {
         if kind.template_body.is_none() {
             kind.template_body = body;
         }
-        let mut warnings = Vec::new();
         let mut receipt = TypeReceipt {
             name: kind.name.clone(),
             template_path: kind.template.clone(),
@@ -293,7 +292,7 @@ impl Vault {
             base: kind.base.clone(),
             notes_updated: 0,
             notes_skipped: Vec::new(),
-            warnings,
+            warnings: Vec::new(),
         };
         if dry_run {
             receipt.template = "would_create".into();
@@ -301,7 +300,9 @@ impl Vault {
         }
         for (key, word) in &updates {
             if let Err(error) = self.set_property_type(key, Some(word), None) {
-                warnings.push(format!("{key}: its type could not be recorded ({error})"));
+                receipt
+                    .warnings
+                    .push(format!("{key}: its type could not be recorded ({error})"));
             }
         }
         self.check_write(Path::new(&kind.template))?;
