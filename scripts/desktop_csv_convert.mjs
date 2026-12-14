@@ -113,7 +113,7 @@ try {
   };
   for (const [name, bytes] of Object.entries(notes)) await writeFile(join(vault, name), bytes);
   const wrapper = join(workspace, "pkm-desktop-csv-convert");
-  await writeFile(wrapper, `#!/bin/sh\nexec '${desktopBinary}' '${vault}'\n`);
+  await writeFile(wrapper, `#!/bin/sh\nexec '${desktopBinary}' '${vault}' --allow-write\n`);
   await chmod(wrapper, 0o755);
   session = (await webdriver("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },

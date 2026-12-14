@@ -72,6 +72,9 @@ Harness: `scripts/web_spike.mjs` gained the `csv-convert` step (both choices,
 exact note and attachment bytes, undo, CRLF, formula computed in the CSV
 block), run on OPFS and IndexedDB. `scripts/desktop_csv_convert.mjs` drives the
 same shared UI in the desktop window and is a step of `desktop_checks.sh`.
+The desktop harness must launch its synthetic vault with `--allow-write`:
+otherwise the app opens it read-only and correctly hides the writing tools
+(the CI diagnostic showed the table mounted with no `Add formula` button).
 
 Loop counts are reported in the delivery report, not here: only results that
 have already been measured belong in the repository.
