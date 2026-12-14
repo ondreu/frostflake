@@ -34,16 +34,10 @@ fn frontmatter_date_kind_rejects_impossible_dates() {
         let root = tempfile::tempdir().unwrap();
         let state = tempfile::tempdir().unwrap();
         fs::create_dir(state.path().join("batch")).unwrap();
-        fs::create_dir(root.path().join(".frostflake")).unwrap();
-        fs::write(
-            root.path().join(".frostflake/types.json"),
-            r#"{"version":1,"types":[{"name":"Task","template":"Templates/Task.md","properties":[{"key":"due","kind":"date"}]}]}"#,
-        )
-        .unwrap();
         fs::create_dir(root.path().join("Templates")).unwrap();
         fs::write(
             root.path().join("Templates/Task.md"),
-            "---\ntype: Task\n---\n",
+            "---\ntype: Task\nfrostflake:\n  plural: Tasks\ndue:\n---\n",
         )
         .unwrap();
         fs::write(

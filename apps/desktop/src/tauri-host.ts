@@ -220,8 +220,14 @@ export const tauriHost: NoteHost = {
   moveCaptureIntoNote: (path, revision, targetPath) =>
     invoke<ProcessedReceipt>("move_capture_into_note", { request: { path, revision, targetPath } }),
   objectTypes: () => invoke<ObjectTypes>("object_types"),
-  objectTypesFile: () => invoke<ObjectTypesFile>("object_types_file"),
-  saveObjectTypes: (source, revision) => invoke<{ revision: string }>("save_object_types", { source, revision }),
+  objectTemplateFile: (path) => invoke("object_template_file", { path }),
+  createObjectType: (request) => invoke("create_object_type", { request }),
+  updateObjectType: (request) => invoke("update_object_type", { request }),
+  renameObjectType: (request) => invoke("rename_object_type", { request }),
+  removeObjectType: (request) => invoke("remove_object_type", { request }),
+  adoptObjectCandidate: (request) => invoke("adopt_object_candidate", { request }),
+  listPropertyTypes: () => invoke("list_property_types"),
+  setPropertyType: (request) => invoke("set_property_type", { request }),
   async listPinned() {
     const page = await invoke<{ pinned: PinnedEntry[]; revision: string }>("list_pinned");
     return page.pinned;
@@ -244,6 +250,7 @@ export const tauriHost: NoteHost = {
     return page.pinned;
   },
   createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
+  ensureObjectBase: (typeName) => invoke("ensure_object_base", { typeName }),
   createNote: ({ templatePath, ...request }: CreateNoteRequest) => invoke<NoteReceipt>("create_note", {
     request: { ...request, template_path: templatePath },
   }),

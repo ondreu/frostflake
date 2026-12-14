@@ -3885,6 +3885,7 @@ dependencies = [
  "pkm-mermaid",
  "pkm-mesh",
  "pkm-mesh-native",
+ "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
  "pkm-sync-native",

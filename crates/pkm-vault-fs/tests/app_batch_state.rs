@@ -70,13 +70,11 @@ fn an_app_opened_vault_creates_a_daily_note_without_an_environment_state() -> Re
 #[test]
 fn an_app_opened_vault_creates_an_object_through_the_batch_path() -> Result<()> {
     let (_app, root, vault) = app_open()?;
-    fs::create_dir_all(root.join(".frostflake"))?;
-    fs::write(
-        root.join(".frostflake/types.json"),
-        r#"{"version":1,"types":[{"name":"Person","folder":"People","template":"Templates/Person.md"}]}"#,
-    )?;
     fs::create_dir_all(root.join("Templates"))?;
-    fs::write(root.join("Templates/Person.md"), "# {{title}}\n")?;
+    fs::write(
+        root.join("Templates/Person.md"),
+        "---\ntype: Person\nfrostflake:\n  plural: People\n---\n# {{title}}\n",
+    )?;
 
     let created = vault.create_object(
         "app-object-1",

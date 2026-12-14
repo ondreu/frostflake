@@ -795,6 +795,92 @@ struct CreateObject {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct CreateType {
+    /// The type's name (singular), e.g. "Book".
+    name: String,
+    /// The plural folder name; derived from the name when omitted.
+    plural: Option<String>,
+    /// Icon token; default "file".
+    icon: Option<String>,
+    /// Declared properties: key, kind (text, number, date, checkbox, list,
+    /// link), optional target type for links, optional preset value.
+    properties: Option<Vec<TypeProperty>>,
+    /// The body template text under the generated frontmatter.
+    body: Option<String>,
+    /// Preview only: write nothing.
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TypeProperty {
+    key: String,
+    kind: String,
+    target: Option<String>,
+    preset: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct UpdateType {
+    /// The type to change, by its current name.
+    #[serde(rename = "type")]
+    type_name: String,
+    /// The full new definition (name kept unless renaming through
+    /// rename_object_type). Fields left out keep their current values
+    /// where the core can tell; properties replaces the whole list.
+    properties: Option<Vec<TypeProperty>>,
+    plural: Option<String>,
+    icon: Option<String>,
+    /// The template revision the caller read (from list_object_types'
+    /// template_revision); a stale one conflicts.
+    expected_revision: String,
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RenameType {
+    /// The current type name.
+    #[serde(rename = "type")]
+    type_name: String,
+    /// The new name.
+    new_name: String,
+    /// The template revision the caller read.
+    expected_revision: String,
+    /// Your batch ID for the note updates (letters, digits, `-`, `_`).
+    batch_id: Option<String>,
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RemoveType {
+    #[serde(rename = "type")]
+    type_name: String,
+    expected_revision: String,
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SetPropertyType {
+    /// The property key.
+    property: String,
+    /// text, list, number, checkbox, date, datetime, tags or aliases;
+    /// omit (null) to clear the registry entry.
+    kind: Option<String>,
+    /// The registry file revision (from list_property_types); omit only
+    /// when the file does not exist yet.
+    expected_revision: Option<String>,
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AdoptCandidate {
+    /// The detected candidate's name.
+    name: String,
+    /// The candidate's folder.
+    folder: String,
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct EditPatch {
     /// Inclusive UTF-8 byte offset in the returned source.
     start_byte: usize,
@@ -2785,7 +2871,20 @@ impl Server {
                 tool_router.remove_route(name);
             }
         }
+        if !allow_write {
+            for name in [
+                "create_object_type",
+                "update_object_type",
+                "rename_object_type",
+                "remove_object_type",
+                "adopt_object_candidate",
+                "set_property_type",
+            ] {
+                tool_router.remove_route(name);
+            }
+        }
         if !allow_write || !vault.can_batch() {
+            tool_router.remove_route("rename_object_type");
             tool_router.remove_route("apply_batch");
             tool_router.remove_route("create_note");
             tool_router.remove_route("capture");
@@ -4179,18 +4278,34 @@ impl Server {
     }
 
     #[tool(
-        description = "List the vault's object types, the definitions create_object uses, from `.frostflake/types.json`: for each its name, icon, folder, file name pattern, template note, base path, declared properties (key, kind, link target, default) and the base view. Paths are vault-relative. A vault without that file declares no types and lists none; a file that does not validate returns the stable error code (invalid_json, unsupported_version, invalid_type) with the message. Types cannot be changed through MCP.",
+        description = "List the vault's object types, the definitions create_object uses: each definition lives in its template file's frontmatter (the frostflake block). For each type: name, plural, icon, folder, file name pattern, template note path and its revision, base path, declared properties (key, kind, link target, preset) and the base view. Paths are vault-relative. A vault without definitions declares no types and lists none; a definition that does not validate returns the stable error code with the message.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_object_types(&self) -> Result<CallToolResult, ErrorData> {
         let vault = Arc::clone(&self.vault);
+        let vault_clone = Arc::clone(&vault);
         let result = tokio::task::spawn_blocking(move || vault.object_types())
             .await
             .map_err(|_| ErrorData::internal_error("Object type task failed", None))?;
         match result {
             Ok(set) => {
-                let value = serde_json::to_value(set)
+                let mut value = serde_json::to_value(&set)
                     .map_err(|_| ErrorData::internal_error("Result serialization failed", None))?;
+                if let Some(types) = value
+                    .get_mut("types")
+                    .and_then(|types| types.as_array_mut())
+                {
+                    for (index, entry) in types.iter_mut().enumerate() {
+                        if let Ok((_, revision)) =
+                            vault_clone.type_template_file(&set.types()[index].template)
+                            && let Some(object) = entry.as_object_mut()
+                        {
+                            object
+                                .insert("template_path".into(), json!(set.types()[index].template));
+                            object.insert("template_revision".into(), json!(revision));
+                        }
+                    }
+                }
                 Ok(CallToolResult::structured(value))
             }
             // Only a vault without `.frostflake/types.json` fails this way;
@@ -4248,6 +4363,256 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Object create task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Create an object type: writes its generated template (frontmatter with type:, the frostflake definition block, preset values and the body) into the vault's templates folder and its .base beside the plural folder. The folder defaults to the plural of the name. dry_run writes nothing and previews the paths. Properties: key, kind (text, number, date, checkbox, list, link), optional target for links, optional preset (a fixed default pre-filled per object).",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn create_object_type(
+        &self,
+        Parameters(input): Parameters<CreateType>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        let kind = type_kind_from(
+            input.name,
+            input.plural,
+            input.icon,
+            input.properties,
+            input.body,
+        );
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .create_type(kind, dry_run)
+                .map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Type create task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Update an object type's definition: regenerates its template in step (added properties appear, renamed properties follow, hand edits preserved) and updates the base columns. expected_revision is the template revision from list_object_types. dry_run writes nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn update_object_type(
+        &self,
+        Parameters(input): Parameters<UpdateType>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        let name = input.type_name.clone();
+        let expected = input.expected_revision.clone();
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let set = vault.object_types()?;
+            let before =
+                set.get(&name)
+                    .cloned()
+                    .ok_or_else(|| pkm_vault_fs::VaultError::Object {
+                        code: "unknown_type",
+                        message: format!("no object type is called {name:?}"),
+                        related_path: None,
+                        detail: None,
+                    })?;
+            let mut next = before.clone();
+            if let Some(properties) = input.properties {
+                next.properties = properties
+                    .into_iter()
+                    .map(|property| pkm_objects::Property {
+                        key: property.key,
+                        kind: match property.kind.as_str() {
+                            "number" => pkm_objects::PropertyKind::Number,
+                            "date" => pkm_objects::PropertyKind::Date,
+                            "checkbox" => pkm_objects::PropertyKind::Checkbox,
+                            "list" => pkm_objects::PropertyKind::List,
+                            "link" => pkm_objects::PropertyKind::Link,
+                            _ => pkm_objects::PropertyKind::Text,
+                        },
+                        target: property.target,
+                        default: property.preset.clone(),
+                    })
+                    .collect();
+            }
+            if let Some(plural) = input.plural {
+                next.plural = plural;
+            }
+            if let Some(icon) = input.icon {
+                next.icon = icon;
+            }
+            vault
+                .update_type(&name, next, &expected, dry_run)
+                .map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Type update task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Rename an object type: updates every carrying note's type: field as one revision-checked batch, moves the plural folder with link updates when the folder was the plural, writes the new template at its conventional path (the old file stays), follows link targets, and updates the .base filter (regenerated when generated, filter-patched when hand-edited). expected_revision is the template revision. dry_run previews notes and paths, writing nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn rename_object_type(
+        &self,
+        Parameters(input): Parameters<RenameType>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write || !self.vault.can_batch() {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Renames need --allow-write with batch state."}),
+            ));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        let batch_id = input.batch_id.unwrap_or_else(object_batch_id);
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .rename_type(
+                    &input.type_name,
+                    &input.new_name,
+                    &input.expected_revision,
+                    &batch_id,
+                    dry_run,
+                )
+                .map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Type rename task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Remove an object type: deletes its template when it is still exactly the generated one; notes carrying the type and its .base stay untouched, and the result reports how many notes carry it. dry_run writes nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn remove_object_type(
+        &self,
+        Parameters(input): Parameters<RemoveType>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .remove_type(&input.type_name, &input.expected_revision, dry_run)
+                .map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Type remove task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "Turn a detected object candidate (from detect_conventions) into a type in one step: fields inferred from the notes' frontmatter, generated template and base created, existing notes untouched. dry_run writes nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn adopt_object_candidate(
+        &self,
+        Parameters(input): Parameters<AdoptCandidate>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            vault
+                .adopt_candidate(&input.name, &input.folder, dry_run)
+                .map(|receipt| serde_json::to_value(receipt).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Adopt task failed", None))?;
+        self.written(vault_result(result))
+    }
+
+    #[tool(
+        description = "List the vault-wide property types from .obsidian/types.json (Obsidian's own registry): each property mapped to text, list, number, checkbox, date, datetime, tags or aliases, plus the file revision.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_property_types(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let types = vault.property_types()?;
+            let revision = vault.property_types_revision()?;
+            Ok::<_, pkm_vault_fs::VaultError>(json!({"types": types, "revision": revision}))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Property types task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Set (or clear, with kind omitted) one vault-wide property type in .obsidian/types.json, preserving every other key. Changing a type never rewrites existing values; mismatches(notes) in the result name notes whose values do not fit. expected_revision comes from list_property_types (omit only when the file does not exist).",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn set_property_type(
+        &self,
+        Parameters(input): Parameters<SetPropertyType>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "read_only", "message": "Start the server with --allow-write to write."}),
+            ));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        let vault = Arc::clone(&self.vault);
+        let property = input.property.clone();
+        let kind = input.kind.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let mismatches = kind.as_deref().map(|value| vault.property_type_mismatches(&property, value)).unwrap_or_default();
+            if dry_run {
+                return Ok(json!({"property": property, "kind": kind, "mismatches": mismatches, "dry_run": true}));
+            }
+            let revision = vault.set_property_type(&property, kind.as_deref(), input.expected_revision.as_deref())?;
+            Ok(json!({"property": property, "kind": kind, "revision": revision, "mismatches": mismatches}))
+        }).await.map_err(|_| ErrorData::internal_error("Property type task failed", None))?;
         self.written(vault_result(result))
     }
 
@@ -6031,6 +6396,42 @@ fn object_batch_id() -> String {
 /// The create result, with the base status the docs name: `created`,
 /// `unchanged`, `base_modified` (the core's tag for a hand-edited base is
 /// `modified`), or `failed` with the message.
+fn type_kind_from(
+    name: String,
+    plural: Option<String>,
+    icon: Option<String>,
+    properties: Option<Vec<TypeProperty>>,
+    body: Option<String>,
+) -> pkm_objects::ObjectType {
+    pkm_objects::ObjectType {
+        name: name.clone(),
+        icon: icon.unwrap_or_else(|| "file".into()),
+        plural: plural.unwrap_or_else(|| pkm_objects::plural_of(&name)),
+        folder: String::new(),
+        file_name: "{{title}}".into(),
+        template: String::new(),
+        base: String::new(),
+        properties: (properties.unwrap_or_default())
+            .into_iter()
+            .map(|property| pkm_objects::Property {
+                key: property.key,
+                kind: match property.kind.as_str() {
+                    "number" => pkm_objects::PropertyKind::Number,
+                    "date" => pkm_objects::PropertyKind::Date,
+                    "checkbox" => pkm_objects::PropertyKind::Checkbox,
+                    "list" => pkm_objects::PropertyKind::List,
+                    "link" => pkm_objects::PropertyKind::Link,
+                    _ => pkm_objects::PropertyKind::Text,
+                },
+                target: property.target,
+                default: property.preset,
+            })
+            .collect(),
+        view: Default::default(),
+        template_body: body,
+    }
+}
+
 fn object_value(created: ObjectCreate) -> serde_json::Value {
     let base = match &created.base {
         BaseOutcome::Created { path, revision } => {
@@ -9408,27 +9809,10 @@ mod tests {
 
     /// A vault that declares one `Person` type, its template, and nothing else.
     fn person_types(root: &std::path::Path) {
-        std::fs::create_dir_all(root.join(".frostflake")).unwrap();
-        fs_write(
-            &root.join(".frostflake/types.json"),
-            r#"{"version": 1, "types": [{
-                "name": "Person",
-                "icon": "user",
-                "folder": "People",
-                "template": "Templates/Person.md",
-                "base": "People/Person.base",
-                "properties": [
-                    {"key": "company", "kind": "text"},
-                    {"key": "active", "kind": "checkbox", "default": true}
-                ]
-            }]}"#,
-        );
         std::fs::create_dir_all(root.join("Templates")).unwrap();
-        // The template sets no property, so the caller's values and the
-        // type's defaults fill the frontmatter.
         fs_write(
             &root.join("Templates/Person.md"),
-            "Met at the trade fair.\n",
+            "---\ntype: Person\nfrostflake:\n  plural: People\n  icon: user\ncompany:\nactive: true\n---\n# {{title}}\n\nMet at the trade fair.\n",
         );
     }
 
@@ -9438,23 +9822,11 @@ mod tests {
 
     /// A Person with one declared property of each kind.
     fn typed_person_types(root: &std::path::Path) {
-        std::fs::create_dir_all(root.join(".frostflake")).unwrap();
-        fs_write(
-            &root.join(".frostflake/types.json"),
-            r#"{"version": 1, "types": [{
-                "name": "Person",
-                "template": "Templates/Person.md",
-                "properties": [
-                    {"key": "company", "kind": "text"},
-                    {"key": "age", "kind": "number"},
-                    {"key": "met", "kind": "date"},
-                    {"key": "active", "kind": "checkbox"},
-                    {"key": "roles", "kind": "list"}
-                ]
-            }]}"#,
-        );
         std::fs::create_dir_all(root.join("Templates")).unwrap();
-        fs_write(&root.join("Templates/Person.md"), "# {{title}}\n");
+        fs_write(
+            &root.join("Templates/Person.md"),
+            "---\ntype: Person\nfrostflake:\n  plural: People\ncompany:\nage: 0\nmet: 2026-01-01\nactive: false\nroles: []\n---\n# {{title}}\n",
+        );
     }
 
     fn vault_bytes(root: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
@@ -10554,12 +10926,15 @@ mod tests {
         assert_eq!(person["properties"][0]["kind"], "text");
         assert_eq!(person["properties"][1]["default"], json!(true));
 
-        fs_write(&root.path().join(".frostflake/types.json"), "{oops");
+        fs_write(
+            &root.path().join("Templates/Person.md"),
+            "---\ntype: Person\nfrostflake:\n  plural: People\n  icon: \"bad icon\"\n---\n# {{title}}\n",
+        );
         let broken = server.list_object_types().await.unwrap();
         assert_eq!(broken.is_error, Some(true));
-        assert_eq!(broken.structured_content.unwrap()["error"], "invalid_json");
+        assert_eq!(broken.structured_content.unwrap()["error"], "invalid_type");
 
-        std::fs::remove_file(root.path().join(".frostflake/types.json")).unwrap();
+        std::fs::remove_file(root.path().join("Templates/Person.md")).unwrap();
         let none = server.list_object_types().await.unwrap();
         assert_ne!(none.is_error, Some(true), "{none:?}");
         assert_eq!(

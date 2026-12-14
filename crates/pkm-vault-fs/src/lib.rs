@@ -101,7 +101,7 @@ pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
-pub use objects::{BaseOutcome, ObjectCreate, TYPES_PATH};
+pub use objects::{BaseOutcome, ObjectCreate, PROPERTY_TYPES_PATH, RenamePreview, TypeReceipt};
 pub use pinned::{PinnedEntry, PinnedReceipt};
 pub use pkm_core::conventions::{
     Confidence, Conventions, DailyConventions, ObjectCandidate, PropertyHint, PropertyKind,

@@ -21,17 +21,31 @@ export type PropertyForm = {
 export type TypeForm = {
   name: string;
   icon: string;
+  /** The plural/folder word ("Books"); derived from the name when blank. */
+  plural: string;
   folder: string;
   /** Empty means the core's default, `{{title}}`. */
   fileName: string;
+  /** The derived template path; the form never asks for it. */
   template: string;
+  /** The body template text under the generated frontmatter. */
+  body: string;
   properties: PropertyForm[];
 };
+
+/** The plural a type name gets when a person does not say one. */
+export function pluralOf(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.toLowerCase() === "person") return "People";
+  if (/[^aeiou]y$/i.test(trimmed)) return `${trimmed.slice(0, -1)}ies`;
+  if (/(s|x|z|ch|sh)$/i.test(trimmed)) return `${trimmed}es`;
+  return `${trimmed}s`;
+}
 
 export const DEFAULT_FILE_NAME = "{{title}}";
 
 export function emptyTypeForm(): TypeForm {
-  return { name: "", icon: "file", folder: "", fileName: "", template: "", properties: [] };
+  return { name: "", icon: "file", plural: "", folder: "", fileName: "", template: "", body: "", properties: [] };
 }
 
 export function emptyPropertyForm(): PropertyForm {
@@ -69,9 +83,11 @@ export function formFromType(type: ObjectType): TypeForm {
   return {
     name: type.name,
     icon: type.icon,
+    plural: type.plural ?? pluralOf(type.name),
     folder: type.folder,
     fileName: type.file_name === DEFAULT_FILE_NAME ? "" : type.file_name,
     template: type.template,
+    body: "",
     properties: type.properties.map((property) => ({
       key: property.key,
       kind: property.kind,
@@ -81,7 +97,7 @@ export function formFromType(type: ObjectType): TypeForm {
   };
 }
 
-/** The type as the file stores it: a new type leaves out what the core defaults. */
+/** The type as a definition carries it: a new type leaves out what the core defaults. */
 export type TypeSource = Omit<ObjectType, "base" | "view" | "file_name" | "folder"> & {
   folder?: string;
   file_name?: string;
@@ -107,10 +123,11 @@ export function typeFromForm(form: TypeForm, original?: ObjectType): TypeSource 
   const type: TypeSource = {
     name: form.name.trim(),
     icon: form.icon.trim() || "file",
+    plural: form.plural.trim() || pluralOf(form.name),
     folder: form.folder.trim(),
-    template: form.template.trim(),
+    template: form.template.trim() || original?.template || `Templates/${form.name.trim()}.md`,
     properties,
-  };
+  } as TypeSource;
   // An empty folder means the vault root: the core's default, so the file leaves it out.
   if (!type.folder) Reflect.deleteProperty(type, "folder");
   if (form.fileName.trim()) type.file_name = form.fileName.trim();
@@ -158,7 +175,7 @@ export function linkedFrom(types: ObjectType[], name: string): string[] {
 /** Quick feedback before the core checks; null when nothing is obviously wrong. */
 export function precheckType(form: TypeForm): string | null {
   if (!form.name.trim()) return "Give the type a name.";
-  if (!form.template.trim()) return "Give the type a template note path, for example Templates/Person.md.";
+  if (form.plural.trim() && !/^[A-Za-z0-9 _-]+$/.test(form.plural.trim())) return "The plural must be a plain folder name, such as Books.";
   if (form.properties.some((property) => !property.key.trim())) return "Every property needs a key.";
   return null;
 }
@@ -516,9 +533,11 @@ export function candidateTypeForm(candidate: DetectedObjectCandidate): TypeForm 
   return {
     name: candidate.name,
     icon: "file",
+    plural: pluralOf(candidate.name),
     folder: candidate.folder,
     fileName: "",
     template: candidate.template ?? `Templates/${candidate.name}.md`,
+    body: "",
     properties: candidate.common_properties
       .filter((hint) => hint.name !== "type" && hint.name !== "category")
       .map((hint) => ({

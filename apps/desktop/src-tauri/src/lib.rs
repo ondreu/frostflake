@@ -829,8 +829,8 @@ async fn list_inbox(
     vault_task(move || vault.list_inbox()).await
 }
 
-/// The vault's object types from `.frostflake/types.json`, the definitions
-/// `create_object` uses; a vault without the file declares no types.
+/// The vault's object types from their template definitions; a vault
+/// without definitions declares no types.
 #[tauri::command]
 async fn object_types(
     session: tauri::State<'_, Session>,
@@ -848,37 +848,346 @@ async fn object_types(
     .await
 }
 
-/// The raw `.frostflake/types.json` and its revision; both null when the
-/// vault has none.
+/// One definition template's raw text and revision.
 #[tauri::command]
-async fn object_types_file(
+async fn object_template_file(
     session: tauri::State<'_, Session>,
+    path: String,
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || {
         vault
-            .object_types_file()
+            .type_template_file(&path)
             .map(|(source, revision)| serde_json::json!({"source": source, "revision": revision}))
     })
     .await
 }
 
-/// Validates and writes `.frostflake/types.json` through the shared core,
-/// only while the file is at `revision` (null: it must not exist).
+fn type_kind_from_request(
+    request: &serde_json::Value,
+) -> Result<pkm_objects::ObjectType, CommandError> {
+    let text = |key: &str| {
+        request
+            .get(key)
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+    };
+    let properties = request
+        .get("properties")
+        .and_then(|value| value.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| {
+                    let key = item
+                        .get("key")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("")
+                        .to_owned();
+                    let kind = match item.get("kind").and_then(|value| value.as_str()) {
+                        Some("number") => pkm_objects::PropertyKind::Number,
+                        Some("date") => pkm_objects::PropertyKind::Date,
+                        Some("checkbox") => pkm_objects::PropertyKind::Checkbox,
+                        Some("list") => pkm_objects::PropertyKind::List,
+                        Some("link") => pkm_objects::PropertyKind::Link,
+                        _ => pkm_objects::PropertyKind::Text,
+                    };
+                    pkm_objects::Property {
+                        key,
+                        kind,
+                        target: item
+                            .get("target")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_owned),
+                        default: item
+                            .get("preset")
+                            .cloned()
+                            .or_else(|| item.get("default").cloned()),
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(pkm_objects::ObjectType {
+        name: text("name").unwrap_or_default(),
+        icon: text("icon").unwrap_or_else(|| "file".into()),
+        plural: text("plural").unwrap_or_default(),
+        folder: text("folder").unwrap_or_default(),
+        file_name: text("file_name").unwrap_or_else(|| "{{title}}".into()),
+        template: text("template").unwrap_or_default(),
+        base: text("base").unwrap_or_default(),
+        properties,
+        view: serde_json::from_value(
+            request
+                .get("view")
+                .cloned()
+                .unwrap_or(serde_json::json!({})),
+        )
+        .unwrap_or_default(),
+        template_body: text("body"),
+    })
+}
+
+fn type_receipt_value(receipt: &pkm_vault_fs::TypeReceipt) -> serde_json::Value {
+    serde_json::json!({
+        "name": receipt.name,
+        "template_path": receipt.template_path,
+        "template": receipt.template,
+        "base": receipt.base,
+        "notes_updated": receipt.notes_updated,
+        "notes_skipped": receipt.notes_skipped,
+        "warnings": receipt.warnings,
+    })
+}
+
+/// Creates an object type through the shared core (generated template +
+/// base beside the plural folder) and reports the receipt.
 #[tauri::command]
-async fn save_object_types(
+async fn create_object_type(
     session: tauri::State<'_, Session>,
-    source: String,
-    revision: Option<String>,
+    request: serde_json::Value,
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let kind = type_kind_from_request(&request)?;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
-            .save_object_types(&source, revision.as_deref(), true)
-            .map(|revision| serde_json::json!({"revision": revision}))
+            .create_type(kind, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Updates an object type's definition in step through the shared core.
+#[tauri::command]
+async fn update_object_type(
+    session: tauri::State<'_, Session>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let original = request
+        .get("type")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let mut next = type_kind_from_request(&request)?;
+    if next.name.is_empty() {
+        next.name = original.clone();
+    }
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .update_type(&original, next, &expected, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Renames an object type through the shared core (batch note updates,
+/// folder move, new template, base filter).
+#[tauri::command]
+async fn rename_object_type(
+    session: tauri::State<'_, Session>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let from = request
+        .get("type")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let to = request
+        .get("new_name")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| time.as_nanos())
+        .unwrap_or(0);
+    let batch_id = request
+        .get("batch_id")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("rename-{stamp}"));
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        if dry_run {
+            vault
+                .preview_rename_type(&from, &to)
+                .map(|preview| serde_json::to_value(preview).unwrap_or_default())
+        } else {
+            vault
+                .rename_type(&from, &to, &expected, &batch_id, false)
+                .map(|receipt| type_receipt_value(&receipt))
+        }
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Removes an object type through the shared core.
+#[tauri::command]
+async fn remove_object_type(
+    session: tauri::State<'_, Session>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let name = request
+        .get("type")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .remove_type(&name, &expected, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Turns a detected candidate into a type through the shared core.
+#[tauri::command]
+async fn adopt_object_candidate(
+    session: tauri::State<'_, Session>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let name = request
+        .get("name")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let folder = request
+        .get("folder")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .adopt_candidate(&name, &folder, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// The vault-wide property types from `.obsidian/types.json`, with revision.
+#[tauri::command]
+async fn list_property_types(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let types = vault.property_types()?;
+        let revision = vault.property_types_revision()?;
+        Ok(serde_json::json!({"types": types, "revision": revision}))
+    })
+    .await
+}
+
+/// Sets or clears one vault-wide property type through the shared core.
+#[tauri::command]
+async fn set_property_type(
+    session: tauri::State<'_, Session>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let property = request
+        .get("property")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let kind = request
+        .get("kind")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        let mismatches = kind
+            .as_deref()
+            .map(|value| vault.property_type_mismatches(&property, value))
+            .unwrap_or_default();
+        if dry_run {
+            return Ok(serde_json::json!({
+                "property": property, "kind": kind, "mismatches": mismatches, "dry_run": true,
+            }));
+        }
+        let revision = vault.set_property_type(&property, kind.as_deref(), expected.as_deref())?;
+        Ok(serde_json::json!({
+            "property": property, "kind": kind, "revision": revision, "mismatches": mismatches,
+        }))
     })
     .await;
     if result.is_ok() {
@@ -2493,7 +2802,12 @@ async fn plan_property_edit(
         Some(open) => {
             let vault = Arc::clone(&open.vault);
             vault_task(move || {
-                Ok::<_, VaultError>(vault.object_types_file().ok().and_then(|(text, _)| text))
+                Ok::<_, VaultError>(
+                    vault
+                        .object_types()
+                        .ok()
+                        .and_then(|set| serde_json::to_string(&set).ok()),
+                )
             })
             .await?
         }
@@ -4062,8 +4376,14 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_inbox,
         note_types,
         object_types,
-        object_types_file,
-        save_object_types,
+        object_template_file,
+        create_object_type,
+        update_object_type,
+        rename_object_type,
+        remove_object_type,
+        adopt_object_candidate,
+        list_property_types,
+        set_property_type,
         list_pinned,
         pin_note,
         unpin_note,

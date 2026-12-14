@@ -9,6 +9,7 @@ publish = false
 pkm-core = { path = "../pkm-core", features = ["schemars"] }
 pkm-inbox = { path = "../pkm-inbox" }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
+pkm-objects = { path = "../pkm-objects" }
 pkm-daily = { path = "../pkm-daily" }
 pkm-excalidraw = { path = "../pkm-excalidraw", features = ["schemars"] }
 pkm-mermaid = { path = "../pkm-mermaid", features = ["schemars"] }

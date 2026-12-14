@@ -82,8 +82,8 @@ fn a_type_parses_with_its_paths_kinds_and_resolved_defaults() {
     assert_eq!(kind.file_name, "{{title}}");
     assert_eq!(kind.template, "Templates/Person.md");
     assert_eq!(
-        kind.base, "Person.base",
-        "the base defaults to <Name>.base at the root"
+        kind.base, "People/Person.base",
+        "the base defaults beside the folder it lists"
     );
     let kinds: Vec<PropertyKind> = kind
         .properties
@@ -116,7 +116,7 @@ fn a_type_parses_with_its_paths_kinds_and_resolved_defaults() {
 
     let project = set.get("Project").unwrap();
     assert_eq!(project.icon, "file", "an icon defaults to file");
-    assert_eq!(project.base, "Project.base");
+    assert_eq!(project.base, "Projects/Project.base");
     assert_eq!(
         project.view.columns,
         Vec::<String>::new(),
@@ -574,4 +574,48 @@ fn the_serialized_form_parses_again_to_the_same_set() {
     assert_eq!(TypeSet::parse(&text).unwrap(), set);
     let compact = serde_json::to_string(&set).unwrap();
     assert_eq!(TypeSet::parse(&compact).unwrap(), set);
+}
+
+// ------------------------------------------------------- December 13 model
+
+#[test]
+fn a_type_derives_its_plural_folder_base_and_template() {
+    let set = TypeSet::parse(
+        r#"{"version": 1, "types": [
+            {"name": "Book", "template": "Templates/Book.md", "properties": [{"key": "author", "kind": "text"}]},
+            {"name": "Person", "template": "Templates/Person.md"},
+            {"name": "Meeting", "template": "Templates/Meeting.md"},
+            {"name": "Project", "plural": "Projects", "template": "Templates/Project.md"},
+            {"name": "Folder", "template": "Templates/Folder.md"},
+            {"name": "Idea", "folder": "Notes/Ideas", "template": "Templates/Idea.md"}
+        ]}"#,
+    )
+    .unwrap();
+    let book = set.get("Book").unwrap();
+    assert_eq!(book.plural, "Books");
+    assert_eq!(book.folder, "Books");
+    assert_eq!(book.base, "Books/Book.base");
+    assert_eq!(set.get("Person").unwrap().plural, "People");
+    assert_eq!(set.get("Person").unwrap().folder, "People");
+    assert_eq!(set.get("Meeting").unwrap().folder, "Meetings");
+    assert_eq!(set.get("Folder").unwrap().folder, "Folders");
+    let project = set.get("Project").unwrap();
+    assert_eq!(project.folder, "Projects");
+    assert_eq!(project.base, "Projects/Project.base");
+    let idea = set.get("Idea").unwrap();
+    assert_eq!(idea.folder, "Notes/Ideas");
+    assert_eq!(idea.base, "Notes/Ideas/Idea.base");
+}
+
+#[test]
+fn an_explicit_base_still_wins_over_the_derived_one() {
+    let set = person();
+    assert_eq!(set.get("Person").unwrap().base, "People/Person.base");
+    let set = TypeSet::parse(
+        r#"{"version": 1, "types": [{
+            "name": "Book", "folder": "Books", "template": "Templates/Book.md", "base": "Lists/Reading.base"
+        }]}"#,
+    )
+    .unwrap();
+    assert_eq!(set.get("Book").unwrap().base, "Lists/Reading.base");
 }

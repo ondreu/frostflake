@@ -51,6 +51,21 @@ const noCore: Core = {
   async createObject() {
     throw new Error("the sync worker does not create objects");
   },
+  objectDefinitions() {
+    throw new Error("the sync worker does not read object types");
+  },
+  syncTemplate() {
+    throw new Error("the sync worker does not edit templates");
+  },
+  generatedTemplate() {
+    throw new Error("the sync worker does not create objects");
+  },
+  plannedBase() {
+    throw new Error("the sync worker does not create objects");
+  },
+  hasDefinition() {
+    throw new Error("the sync worker does not read object types");
+  },
   configPath() {
     throw new Error("the sync worker does not write config files");
   },

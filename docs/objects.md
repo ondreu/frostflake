@@ -1,8 +1,9 @@
 # Object types (core)
 
-Status: core design, December 9, 2026. Scope: the shared core and the vault
-layer (`pkm-objects`, `pkm-vault-fs`). Settings UI, MCP, desktop, web, and
-Android bindings follow in the next task.
+Status: core design, December 9, 2026; revised December 14, 2026 (compact
+template definitions and vault-wide property types). Scope: the shared core
+and the vault layer (`pkm-objects`, `pkm-vault-fs`). Settings UI, MCP,
+desktop, web, and Android bindings follow in the next task.
 
 An object is a note created from a template, with frontmatter, like a
 Capacities object (see `ui-spec.md`, **Objects**). Its type names a folder, a
@@ -12,80 +13,95 @@ the app.
 
 ## Where definitions live
 
-One vault settings file: **`.frostflake/types.json`**.
+The definition IS the template file in the vault's templates folder
+(decisions, December 13–14, 2026; see `docs/design/flows/objects.md`). Its
+**plain frontmatter is the definition**: `type:` names the type and every
+other plain key is a property. A preset carries its value; a variable carries
+an empty value. Only what plain frontmatter cannot say goes in a tiny
+namespaced `frostflake:` block — the plural (which becomes the folder), the
+icon, and a `links:` map naming the target type of link properties:
 
-```json
-{
-  "version": 1,
-  "types": [
-    {
-      "name": "Person",
-      "icon": "user",
-      "folder": "People",
-      "file_name": "{{title}}",
-      "template": "Templates/Person.md",
-      "base": "People/Person.base",
-      "properties": [
-        { "key": "company", "kind": "text" },
-        { "key": "met", "kind": "date" },
-        { "key": "active", "kind": "checkbox", "default": true },
-        { "key": "rating", "kind": "number" },
-        { "key": "roles", "kind": "list" },
-        { "key": "project", "kind": "link", "target": "Project" }
-      ],
-      "view": { "kind": "table", "name": "People", "columns": ["company", "met", "active"] }
-    }
-  ]
-}
+```yaml
+---
+type: Person
+frostflake:
+  plural: People
+  icon: user
+  links:
+    lead: Project
+company:
+met: 2026-03-07
+active: false
+lead:
+---
+# {{title}}
 ```
 
-Why a settings file and not one note per type:
+The name is the plain `type:` key, the folder is the plural, the base is
+derived beside that folder (`<plural>/<Name>.base`), and the file name is the
+fixed template title `{{title}}`; none of these are repeated in the namespace.
+The body below the frontmatter is the object body template. Applying the
+template strips the whole `frostflake:` block: definition keys never leak
+into created objects, and a caller-supplied value wins over the template's
+line at that line's own position.
 
-- **Obsidian compatibility.** Obsidian ignores dot-folders, so neither the
-  file nor its folder shows up in its explorer, search, graph, or backlinks.
-  A type note would be a note like any other: it would appear in searches and
-  bases and collect links, and its schema would sit in frontmatter where
-  nested property lists are awkward to hand-edit and easy to break.
-- **Sync.** It is an ordinary file, so it syncs, backs up, and gets the same
-  revision checks as everything else, like other hidden paths the shared
-  exclude rule allows. No private app state; the vault's sync settings live in
-  `.frostflake/sync.json` beside it (see [docs/sync.md](sync.md)).
-- **Hand editing.** The whole set validates as one document, with typed errors
-  that name the type and field. One file updates atomically (staged write and
-  one rename); one note per type would need several writes for a rename or a
-  link-target fix.
+Property **kinds are not in the template**: they are vault-wide, one type per
+key in `.obsidian/types.json` (see below). A preset's own value implies its
+kind when the type is first defined; a variable's kind comes from the registry
+or is inferred from that key's values in other notes. Link targets are the one
+exception, because a plain value cannot name a target type, so they stay in
+`frostflake.links`.
 
-`.frostflake/` is already the vault settings location in the UI spec (pinned
-notes). A vault without `.frostflake/types.json` has no object types; the app
-offers plain notes. Nothing here ever creates that file in a vault Frostflake
-did not create, so other people's vaults stay untouched. Settings writes it
-later through `Vault::save_object_types` (validated, revision-checked, staged and synced, audited as `save_object_types`; `object_types_file` reads the raw text and revision).
+There is no reader for the old, larger block (`name`, `folder`, `base`,
+`file_name`, `properties[]` with `key`/`kind`/`target`/`preset`): before real
+use there is no compatibility to preserve. Generated templates use the tiny
+block, and updating a template regenerates only its namespace while preserving
+hand-edited lines outside it.
 
-**Schema rules.** `name` is unique, non-empty, without `/`, control
-characters, or a leading/trailing space. `icon` is a short token such as
-`user` (default `file`). `folder` and `file_name` are vault-relative and may
-use variables; `file_name` defaults to `{{title}}`. `template` is a
-vault-relative `.md` path and is required. `base` is a vault-relative `.base`
-path and defaults to `<name>.base` at the vault root. No path may be absolute or
-contain `.`, `..`, a hidden segment, or a backslash. `properties` are ordered,
-each key unique, each kind one of `text`, `number`, `date`, `checkbox`,
-`list`, or `link`; a `link` names a declared type in `target`; a `default`
-must match its kind. `title` and `type` are reserved property keys. `view`
-has a kind (`table`, `list`, or `cards`), an optional name (default: the type
-name), optional columns (default: every declared property), and an optional
-sort (default: `file.name` ascending).
+The vault's types are every definition in the templates folder, validated as
+one set (unique names, link targets exist, presets match kinds). The list view
+is a real Obsidian `.base` file beside the folder, filter on `type:`, created
+with the type; a hand-edited base is never overwritten wholesale. Edits update
+the template and the base in step: added properties appear, renamed ones
+follow, hand edits preserved.
+
+## Vault-wide property types
+
+A key has one type for the whole vault, stored in Obsidian's own
+`.obsidian/types.json` as a JSON object of key → one of `text`, `list`,
+`number`, `checkbox`, `date`, `datetime`, `tags`, `aliases`. Frostflake reads
+that file natively and writes only the edited entry: every other key,
+including unknown ones, keeps its exact bytes (whitespace, order and nested
+values), and a malformed file is reported, never replaced. Nothing about
+property types is written under `.frostflake/`.
+
+`Vault::infer_property_type(key)` derives a type from the key's values in
+other notes (templates are skipped): list, number, checkbox, date, datetime,
+else text; a key no note carries has no type.
+`Vault::record_inferred_property_type` records it only when the registry has
+no entry. Defining a type records an entry for each of its properties on
+first define (the "first define" path in `Vault::create_type`); editing a
+property records it the same way, without ever rewriting an existing entry.
+A type change is vault-wide but writes no note:
+`Vault::property_type_mismatches` names the notes whose values do not fit and
+leaves them untouched. An object property's declared kind and the registry
+entry are compared by `Vault::property_type_conflicts`; the object's kind wins
+for its own notes until the person fixes one side.
 
 ## Creating an object
 
-1. Read and validate `.frostflake/types.json`; find the type by name.
+1. Read the definitions in the templates folder; find the type by name.
 2. Read the template note without following symlinks (UTF-8, at most 1 MiB).
 3. Render the template with variables. Built-ins are `title`, `type`, `date`,
    `year`, `month`, `day`, `time`, and `datetime`; the caller may pass extra
    variables. An unknown variable or an unclosed `{{` is an error.
-4. Frontmatter. The template's own frontmatter is kept byte for byte except:
-   `type: <name>` is set (replacing an existing value), and every declared
-   property the template does not set is added with its caller-supplied value,
-   its default, or the empty value of its kind (`""`, `0`, `false`, `[]`).
+4. Frontmatter. The template's plain frontmatter is kept byte for byte except:
+   `type: <name>` is set (replacing an existing value), the `frostflake:`
+   block is stripped, and every declared property the template does not set
+   is added with its caller-supplied value, its default, or the empty value
+   of its kind (`""`, `0`, `false`, `[]`). The kind used to check a value comes
+   from `.obsidian/types.json`, not from the template (a link target comes
+   from `frostflake.links`).
    Every caller value for a declared property is checked against its kind
    before the first write: a number (decimal allowed), an ISO date or
    date-time with an offset, `true`/`false`, or a comma-separated or array
@@ -141,7 +157,7 @@ The codes are stable for MCP, desktop, and web:
 
 | Code | When |
 | --- | --- |
-| `invalid_json` | `types.json` is not JSON, or fails the schema |
+| `invalid_json` | a definition or registry file is not valid, or fails the schema |
 | `unsupported_version` | `version` is not 1 |
 | `invalid_type` | a type, property, path, default, or view is invalid |
 | `unknown_type` | no declared type has this name |

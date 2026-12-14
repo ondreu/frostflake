@@ -1603,7 +1603,7 @@ impl Base {
             let mut order = vec!["file.name".to_owned()];
             order.extend(
                 keys.into_iter()
-                    .filter(|(key, _)| *key != "type")
+                    .filter(|(key, _)| *key != "type" && *key != "frostflake")
                     .take(8)
                     .map(|(key, _)| format!("note.{key}")),
             );

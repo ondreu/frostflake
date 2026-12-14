@@ -117,6 +117,185 @@ pub fn template_from_fields(request: &[u8]) -> (i32, String) {
     (0, serde_json::json!(text).to_string())
 }
 
+/// Parses template sources into object types: `{templates: [[path, source], ...]}`
+/// -> `{types}` or `{error}`.
+pub fn object_definitions(request: &[u8]) -> (i32, String) {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        templates: Vec<(String, String)>,
+    }
+    let Ok(request) = serde_json::from_slice::<Request>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let mut types = Vec::new();
+    for (path, source) in &request.templates {
+        let Some(definition) = pkm_objects::definition_of(source) else {
+            continue;
+        };
+        match definition.into_type(path, &[]) {
+            Ok(kind) => types.push(kind),
+            Err(message) => return (5, serde_json::json!({"error": message}).to_string()),
+        }
+    }
+    let mut json = String::from("{\"version\":1,\"types\":[");
+    for (index, kind) in types.iter().enumerate() {
+        if index > 0 {
+            json.push(',');
+        }
+        json.push_str(&serde_json::to_string(kind).unwrap_or_default());
+    }
+    json.push_str("]}");
+    match pkm_objects::TypeSet::parse(&json) {
+        Ok(set) => (0, serde_json::to_string(&set).unwrap_or_default()),
+        Err(error) => (
+            5,
+            serde_json::json!({"error": error.to_string()}).to_string(),
+        ),
+    }
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_object_definitions(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = object_definitions(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Host types carry a `template_body` that the strict core type skips. Take
+/// it out before parsing and put it back on the parsed type: the planner needs
+/// the body, but it is not part of a vault's type definition.
+fn host_object_type(value: &mut serde_json::Value) -> Option<pkm_objects::ObjectType> {
+    let body = value
+        .as_object_mut()?
+        .remove("template_body")
+        .and_then(|raw| serde_json::from_value::<Option<String>>(raw).ok())
+        .flatten();
+    let mut kind = serde_json::from_value::<pkm_objects::ObjectType>(value.clone()).ok()?;
+    kind.template_body = body;
+    Some(kind)
+}
+
+/// Syncs a template in step: `{current, before, next}` -> `{text}` or `{error}`.
+pub fn sync_template(request: &[u8]) -> (i32, String) {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        current: String,
+        before: serde_json::Value,
+        next: serde_json::Value,
+    }
+    let Ok(mut request) = serde_json::from_slice::<Request>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let (Some(before), Some(next)) = (
+        host_object_type(&mut request.before),
+        host_object_type(&mut request.next),
+    ) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let text = pkm_objects::sync_template(&request.current, &before, &next);
+    (0, serde_json::json!({"text": text}).to_string())
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_sync_template(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = sync_template(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The generated template for a type: `{type}` -> `{text}`.
+pub fn generated_template(request: &[u8]) -> (i32, String) {
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let Some(kind) = host_object_type(&mut value) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let text = pkm_objects::generated_template(&kind);
+    (0, serde_json::json!({"text": text}).to_string())
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_generated_template(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = generated_template(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The planned base for a type: `{type}` -> `{text}`.
+pub fn planned_base(request: &[u8]) -> (i32, String) {
+    let Ok(kind) = serde_json::from_slice::<pkm_objects::ObjectType>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let text = pkm_objects::plan_type_base(&kind);
+    (0, serde_json::json!({"text": text}).to_string())
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_planned_base(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = planned_base(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Whether a template source carries a definition: `{source}` -> `{has}`.
+pub fn has_definition(request: &[u8]) -> (i32, String) {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let source = value
+        .get("source")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    (
+        0,
+        serde_json::json!({"has": pkm_objects::has_definition(source)}).to_string(),
+    )
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_has_definition(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = has_definition(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 /// # Safety
 /// The pointer must point to `len` readable bytes.
 #[unsafe(no_mangle)]

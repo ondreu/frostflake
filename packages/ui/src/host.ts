@@ -156,13 +156,19 @@ export type ObjectBaseView = {
 /** One object type from `.frostflake/types.json`. */
 export type ObjectType = {
   name: string;
+  /** The plural/folder word ("Books"); derived by the core when absent. */
+  plural?: string;
   icon: string;
   /** The vault folder the type's notes go in (a pattern with variables). */
   folder: string;
   /** The file name pattern, rendered and made safe on every platform. */
   file_name: string;
-  /** The vault-relative template note. */
+  /** The vault-relative template note (its path is derived, not asked). */
   template: string;
+  /** The definition template's vault path, as the host reports it. */
+  template_path?: string;
+  /** The definition template's revision, for revision-checked updates. */
+  template_revision?: string;
   /** The vault-relative `.base` view the type writes. */
   base: string;
   properties: ObjectProperty[];
@@ -188,6 +194,89 @@ export type ObjectReceipt = { path: string; revision: string; base: ObjectBase }
 
 /** What `createObject` asks for: the type, the title, and declared property values as text. */
 export type CreateObjectRequest = { type: string; title: string; properties?: Record<string, string> };
+
+/** A type creation through the shared core. */
+export type CreateObjectTypeRequest = {
+  name: string;
+  plural?: string;
+  icon?: string;
+  folder?: string;
+  template?: string;
+  base?: string;
+  properties?: ObjectProperty[];
+  body?: string;
+  dry_run?: boolean;
+};
+
+/** A type update through the shared core. */
+export type UpdateObjectTypeRequest = {
+  type: string;
+  name?: string;
+  plural?: string;
+  icon?: string;
+  properties?: ObjectProperty[];
+  expected_revision: string;
+  dry_run?: boolean;
+};
+
+/** A type rename through the shared core. */
+export type RenameObjectTypeRequest = {
+  type: string;
+  new_name: string;
+  expected_revision: string;
+  batch_id?: string;
+  dry_run?: boolean;
+};
+
+/** A type removal through the shared core. */
+export type RemoveObjectTypeRequest = {
+  type: string;
+  expected_revision: string;
+  dry_run?: boolean;
+};
+
+/** Turning a detected candidate into a type. */
+export type AdoptCandidateRequest = { name: string; folder: string; dry_run?: boolean };
+
+/** What a type operation reports. */
+export type TypeReceipt = {
+  name: string;
+  template_path: string;
+  template: string;
+  base: string;
+  notes_updated: number;
+  notes_skipped: string[];
+  warnings: string[];
+};
+
+/** What a rename preview reports. */
+export type RenamePreview = {
+  from: string;
+  to: string;
+  note_count: number;
+  notes: string[];
+  base_path: string;
+};
+
+/** The vault-wide property types and the registry revision. */
+export type PropertyTypesResult = { types: Record<string, string>; revision: string | null };
+
+/** Setting one vault-wide property type. */
+export type SetPropertyTypeRequest = {
+  property: string;
+  kind?: string | null;
+  expected_revision?: string | null;
+  dry_run?: boolean;
+};
+
+/** What setting a property type reports (mismatched notes are named, untouched). */
+export type SetPropertyTypeResult = {
+  property: string;
+  kind: string | null;
+  revision?: string;
+  mismatches: string[];
+  dry_run?: boolean;
+};
 
 /** What `createNote` asks for: the title, an optional vault folder ("" or absent: the type's folder), an optional body, and an optional template note to render. */
 export type CreateNoteRequest = { title: string; folder?: string; body?: string; templatePath?: string };
@@ -762,6 +851,10 @@ export interface NoteHost {
    */
   importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
   /**
+   * One definition template's raw text and revision.
+   */
+  objectTemplateFile?(path: string): Promise<{ source: string; revision: string }>;
+  /**
    * Imports a whole folder's files, keeping the shape: each `[path, bytes]`
    * is a path relative to the chosen folder, planned by the shared core, so
    * nothing is ever overwritten and hidden entries are skipped. Returns the
@@ -776,16 +869,22 @@ export interface NoteHost {
    * vault has none. Optional, with `saveObjectTypes`: a host without them
    * shows the types read-only.
    */
+  /** Creates a type (generated template + base beside its plural folder). */
+  createObjectType?(request: CreateObjectTypeRequest): Promise<TypeReceipt>;
+  /** Updates a type's definition in step (revision-checked). */
+  updateObjectType?(request: UpdateObjectTypeRequest): Promise<TypeReceipt>;
+  /** Renames a type with note updates (dry_run previews). */
+  renameObjectType?(request: RenameObjectTypeRequest): Promise<TypeReceipt | RenamePreview>;
+  /** Removes a type (its generated template goes; notes stay). */
+  removeObjectType?(request: RemoveObjectTypeRequest): Promise<TypeReceipt>;
+  /** Turns a detected candidate into a type in one step. */
+  adoptObjectCandidate?(request: AdoptCandidateRequest): Promise<TypeReceipt>;
+  /** The vault-wide property types from `.obsidian/types.json`. */
+  listPropertyTypes?(): Promise<PropertyTypesResult>;
+  /** Sets or clears one vault-wide property type. */
+  setPropertyType?(request: SetPropertyTypeRequest): Promise<SetPropertyTypeResult>;
+  /** @deprecated kept for host compatibility; types live in templates now. */
   objectTypesFile?(): Promise<ObjectTypesFile>;
-  /**
-   * Validates `source` with the shared core (the same rules `objectTypes`
-   * reads with) and writes it as `.frostflake/types.json` through the shared
-   * write path, only if the file is still at `revision` (null: the file must
-   * not exist). Invalid source writes nothing and throws `{kind: "failed",
-   * code}` with `invalid_json`, `unsupported_version`, or `invalid_type`; a
-   * changed file throws `{kind: "conflict"}`; a read-only vault throws
-   * `read_only`.
-   */
   saveObjectTypes?(source: string, revision: string | null): Promise<{ revision: string }>;
   /**
    * Writes the named type's `.base` when it is missing, reporting the same

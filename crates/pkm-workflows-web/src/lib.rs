@@ -811,7 +811,7 @@ mod object_tests {
         assert_eq!(value["types"][0]["name"], "Person");
         assert_eq!(value["types"][0]["icon"], "file");
         assert_eq!(value["types"][0]["file_name"], "{{title}}");
-        assert_eq!(value["types"][0]["base"], "Person.base");
+        assert_eq!(value["types"][0]["base"], "People/Person.base");
         assert_eq!(value["types"][0]["view"]["kind"], "table");
 
         let (code, _) = object_types(br#"{"json": null}"#);
@@ -865,7 +865,7 @@ mod object_tests {
         let source = value["source"].as_str().unwrap();
         assert!(source.contains("type: Person"), "{source}");
         assert!(source.contains("# Ada Lovelace"), "{source}");
-        assert_eq!(value["base"]["path"], "Person.base");
+        assert_eq!(value["base"]["path"], "People/Person.base");
         assert!(
             value["base"]["source"]
                 .as_str()

@@ -236,7 +236,7 @@ const TYPES = JSON.stringify({ version: 1, types: [{ name: "Person", folder: "Pe
   assert.equal(value.types[0].name, "Person");
   assert.equal(value.types[0].icon, "file");
   assert.equal(value.types[0].file_name, "{{title}}");
-  assert.equal(value.types[0].base, "Person.base");
+  assert.equal(value.types[0].base, "People/Person.base");
   assert.equal(value.types[0].view.kind, "table");
   assert.equal(call("pkm_object_types", { json: null })[0], 0);
   const [badCode, bad] = call("pkm_object_types", { json: "{oops" });
@@ -255,7 +255,7 @@ const TYPES = JSON.stringify({ version: 1, types: [{ name: "Person", folder: "Pe
   assert.equal(value.path, "People/Ada Lovelace.md");
   assert.ok(value.source.includes("type: Person"), value.source);
   assert.ok(value.source.includes("# Ada Lovelace"), value.source);
-  assert.equal(value.base.path, "Person.base");
+  assert.equal(value.base.path, "People/Person.base");
   assert.ok(value.base.source.startsWith("filters: 'type == \"Person\""), value.base.source);
   const [missCode, miss] = call("pkm_create_object", {
     types: TYPES, type: "Project", title: "Apollo", template: "x",
@@ -269,7 +269,8 @@ const TYPES = JSON.stringify({ version: 1, types: [{ name: "Person", folder: "Pe
   const [code, plan] = call("pkm_seed_plan", { today: "2026-12-11" });
   assert.equal(code, 0, JSON.stringify(plan));
   assert.ok(Array.isArray(plan.files) && plan.files.length > 0, JSON.stringify(plan).slice(0, 200));
-  assert.ok(plan.files.some((f) => f.path === ".frostflake/types.json"), JSON.stringify(plan.files.map((f) => f.path)));
+  assert.ok(!plan.files.some((f) => f.path === ".frostflake/types.json"), JSON.stringify(plan.files.map((f) => f.path)));
+  assert.ok(plan.files.some((f) => f.path === "Templates/Person.md"), JSON.stringify(plan.files.map((f) => f.path)));
   assert.ok(plan.files.some((f) => f.path === "Daily/2026-12-11.md"), JSON.stringify(plan.files.map((f) => f.path)));
   assert.equal(call("pkm_seed_plan", {})[0], 5);
 }
