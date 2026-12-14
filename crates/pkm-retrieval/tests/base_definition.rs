@@ -227,9 +227,18 @@ fn board_render_stores_table_type_plus_a_frostflake_hint() {
     // The on-disk type stays a table Obsidian understands; the hint block
     // is appended at the end of the view, every other byte untouched.
     assert!(edited.contains("  - type: table\n"), "{edited}");
-    assert!(edited.contains("    frostflake:\n      render: board\n"), "{edited}");
-    assert!(edited.contains("    groupBy:\n      property: note.status\n"), "{edited}");
-    assert!(edited.contains("  - type: list\n    name: Tasks\n    limit: 10\n"), "{edited}");
+    assert!(
+        edited.contains("    frostflake:\n      render: board\n"),
+        "{edited}"
+    );
+    assert!(
+        edited.contains("    groupBy:\n      property: note.status\n"),
+        "{edited}"
+    );
+    assert!(
+        edited.contains("  - type: list\n    name: Tasks\n    limit: 10\n"),
+        "{edited}"
+    );
     let base = Base::parse(&edited).unwrap();
     let result = base.query(0, &[], 0);
     assert_eq!(result.render.as_deref(), Some("board"));
@@ -252,8 +261,14 @@ fn calendar_and_gallery_fields_patch_only_the_hint_block() {
         edited.contains("  - type: table\n    name: Tasks\n"),
         "{edited}"
     );
-    assert!(edited.contains("    frostflake:\n      render: calendar\n      dateField: note.due\n"), "{edited}");
-    assert!(edited.contains("  - type: table\n    name: Projects\n"), "{edited}");
+    assert!(
+        edited.contains("    frostflake:\n      render: calendar\n      dateField: note.due\n"),
+        "{edited}"
+    );
+    assert!(
+        edited.contains("  - type: table\n    name: Projects\n"),
+        "{edited}"
+    );
     // The evaluator reads both fields back.
     let result = Base::parse(&edited).unwrap().query(1, &[], 0);
     assert_eq!(result.render.as_deref(), Some("calendar"));
@@ -270,7 +285,10 @@ fn calendar_and_gallery_fields_patch_only_the_hint_block() {
     let patches = plan_view_edit(SOURCE, &edit).unwrap();
     let edited = apply(SOURCE, &patches);
     assert!(edited.contains("  - type: cards\n"), "{edited}");
-    assert!(edited.contains("      coverImage: note.cover\n"), "{edited}");
+    assert!(
+        edited.contains("      coverImage: note.cover\n"),
+        "{edited}"
+    );
     let result = Base::parse(&edited).unwrap().query(0, &[], 0);
     assert_eq!(result.views[0].kind, "cards");
     assert_eq!(result.cover_image.as_deref(), Some("note.cover"));
@@ -278,10 +296,12 @@ fn calendar_and_gallery_fields_patch_only_the_hint_block() {
 
 #[test]
 fn switching_back_to_table_removes_the_hint_block_only() {
-    let source = SOURCE.replace("  - type: list\n", "  - type: table\n").replace(
-        "    limit: 10\n",
-        "    limit: 10\n    frostflake:\n      render: board\n",
-    );
+    let source = SOURCE
+        .replace("  - type: list\n", "  - type: table\n")
+        .replace(
+            "    limit: 10\n",
+            "    limit: 10\n    frostflake:\n      render: board\n",
+        );
     let edit: ViewEdit = serde_json::from_value(serde_json::json!({
         "view": 1,
         "kind": "table",
@@ -291,7 +311,10 @@ fn switching_back_to_table_removes_the_hint_block_only() {
     let patches = plan_view_edit(&source, &edit).unwrap();
     let edited = apply(&source, &patches);
     assert!(!edited.contains("frostflake:"), "{edited}");
-    assert!(edited.contains("  - type: table\n    name: Tasks\n"), "{edited}");
+    assert!(
+        edited.contains("  - type: table\n    name: Tasks\n"),
+        "{edited}"
+    );
     assert!(edited.contains("    limit: 10\n"), "{edited}");
 }
 

@@ -1567,10 +1567,15 @@ impl Base {
         let kind = yaml["type"].as_str().unwrap_or("table").to_owned();
         let plainva = &yaml["plainva"];
         let frostflake = &yaml["frostflake"];
-        let render_hint = yaml_text(&frostflake["render"])
-            .or_else(|| yaml_text(&plainva["render"]));
-        let known = matches!(kind.as_str(), "table" | "list" | "cards" | "board" | "calendar" | "timeline" | "pinboard" | "gallery")
-            || matches!(render_hint.as_deref(), Some("board" | "calendar" | "timeline" | "pinboard"));
+        let render_hint =
+            yaml_text(&frostflake["render"]).or_else(|| yaml_text(&plainva["render"]));
+        let known = matches!(
+            kind.as_str(),
+            "table" | "list" | "cards" | "board" | "calendar" | "timeline" | "pinboard" | "gallery"
+        ) || matches!(
+            render_hint.as_deref(),
+            Some("board" | "calendar" | "timeline" | "pinboard")
+        );
         if !known {
             self.unsupported.push(format!("the {kind} view type"));
         }
@@ -1593,16 +1598,16 @@ impl Base {
         }
         if let Some(property) = yaml_text(&yaml["groupBy"]["property"]) {
             view.group_by = Some((property, direction(&yaml["groupBy"])));
-        } else if let Some(property) = yaml_text(&frostflake["groupBy"])
-            .or_else(|| yaml_text(&plainva["groupBy"])) {
+        } else if let Some(property) =
+            yaml_text(&frostflake["groupBy"]).or_else(|| yaml_text(&plainva["groupBy"]))
+        {
             view.group_by = Some((property, true));
         }
         // Render hints and per-view options (Frostflake's own namespace,
         // with Plainva's shared spelling read as well).
         view.render = render_hint;
-        let hint_field = |key: &str| {
-            yaml_text(&frostflake[key]).or_else(|| yaml_text(&plainva[key]))
-        };
+        let hint_field =
+            |key: &str| yaml_text(&frostflake[key]).or_else(|| yaml_text(&plainva[key]));
         view.date_field = hint_field("dateField");
         view.end_field = hint_field("endField");
         view.cover_image = hint_field("coverImage");
@@ -1776,7 +1781,9 @@ impl Base {
             ("pinboardPinned", &view.pinboard_pinned),
         ] {
             if !list.1.is_empty() {
-                let block = list.1.iter()
+                let block = list
+                    .1
+                    .iter()
                     .map(|item| format!("\n        - {}", yaml_scalar(item)))
                     .collect::<String>();
                 hints.push(format!("{}:{}", list.0, block));
@@ -2434,18 +2441,26 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
             list("boardColumnOrder", &edit.board_column_order);
             list("pinboardOrder", &edit.pinboard_order);
             list("pinboardPinned", &edit.pinboard_pinned);
-            let affinity = disk_type.is_some() || !hints.is_empty()
-                || matches!(edit.render, Some(None));
+            let affinity =
+                disk_type.is_some() || !hints.is_empty() || matches!(edit.render, Some(None));
             if affinity && !plainva_present {
                 if let Some(disk) = disk_type {
                     if is_view(start) {
                         let line = lines[start].trim_end_matches(['\n', '\r']);
-                        if line.strip_prefix("  - ").and_then(|rest| rest.strip_prefix("type:")).is_some() {
+                        if line
+                            .strip_prefix("  - ")
+                            .and_then(|rest| rest.strip_prefix("type:"))
+                            .is_some()
+                        {
                             let from = offset(&lines, start) + 4;
                             let to = offset(&lines, start + 1);
                             let replacement = format!("type: {}\n", yaml_scalar(disk));
                             if source[from..to] != replacement {
-                                patches.push(BasePatch { start: from, end: to, replacement });
+                                patches.push(BasePatch {
+                                    start: from,
+                                    end: to,
+                                    replacement,
+                                });
                             }
                         }
                     }
@@ -2461,7 +2476,11 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
                         let from = offset(&lines, index);
                         let to = offset(&lines, stop);
                         if source[from..to] != block {
-                            patches.push(BasePatch { start: from, end: to, replacement: block });
+                            patches.push(BasePatch {
+                                start: from,
+                                end: to,
+                                replacement: block,
+                            });
                         }
                     }
                     None if !hints.is_empty() => {

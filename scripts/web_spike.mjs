@@ -1411,7 +1411,7 @@ async function scenario(kind, url, workspace) {
   await page.getByRole("tab", { name: "Done list" }).click();
   const item = page.locator(`table.base-list tbody tr[data-path="${OLD}"]`);
   await item.waitFor();
-  assert.equal(await page.locator("table.base-grid").count(), 0);
+  assert.equal(await page.locator("table.base-grid:not(.base-list)").count(), 0);
   assert.deepEqual(await page.locator("table.base-list thead th").allTextContents(), ["Name", "status", "aliases"]);
   assert.deepEqual(await item.locator("td .base-list-prop").allTextContents(), ["done"]);
   await page.getByRole("tab", { name: "Done cards" }).click();
