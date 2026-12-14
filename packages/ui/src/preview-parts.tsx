@@ -663,10 +663,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
       return (
         <Tag key={column} style={{ textAlign: align }} {...inPlaceCellEditable(true, canWrite)}
           ref={(node: HTMLTableCellElement | null) => {
-            if (!node) return;
-            const draft = cell?.draft ?? "";
-            if (node.textContent !== draft) node.textContent = draft;
-            if (document.activeElement !== node) node.focus();
+            if (node && document.activeElement !== node) node.focus();
           }}
           aria-label={name}
           onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current) next(event.currentTarget.textContent ?? "", 0); }}
@@ -678,7 +675,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
               event.preventDefault();
               next(event.currentTarget.textContent ?? "", event.shiftKey ? -1 : 1);
             }
-          }} />
+          }}>{cell?.draft ?? ""}</Tag>
       );
     }
     return (

@@ -49,7 +49,7 @@ test("editing a table cell edits in place and never swaps in a sized input", () 
   expectMatch(cell, /inPlaceCellEditable\(true, canWrite\)/, "in-place editable cell helper");
   expectMatch(src("grid-tools.ts"), /contentEditable:\s*editing && canWrite/, "helper edits the cell itself");
   expectNoMatch(cell, /cell-input/, "no replacement input");
-  expectMatch(cell, /textContent\s*=/, "editable cell seeded from cell text");
+  expectMatch(cell, /\{cell\?\.draft \?\? ""\}/, "React owns the draft text node");
 });
 
 test("the full-grid toolbar spans the pane and offers the designed tools", async () => {
