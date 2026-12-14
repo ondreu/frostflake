@@ -228,7 +228,7 @@ try {
       const page = await openApp(context);
       await openHearth(page);
       await defaults(page);
-      await page.locator(".phone-tab").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+      await page.locator(".hearth-scroll").evaluate((node) => { node.scrollTop = node.scrollHeight; });
       await page.waitForTimeout(300);
       const boxes = await page.locator(".hearth-card input[type=checkbox]").evaluateAll((items) =>
         items.map((item) => ({ width: item.getBoundingClientRect().width, height: item.getBoundingClientRect().height })));

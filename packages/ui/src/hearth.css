@@ -251,5 +251,5 @@
 .hearth[data-phone="true"][data-empty="true"] .hearth-toolbar { top: 15px; right: 16px; }
 .hearth[data-phone="true"] .hearth-grid { grid-auto-rows: auto; }
 .hearth[data-phone="true"] .hearth-card { min-height: 154px; grid-template-rows: auto 1fr; }
-.hearth[data-phone="true"] .hearth-scroll { padding: 0 16px 16px; }
+.hearth[data-phone="true"] .hearth-scroll { padding: 0 16px calc(96px + env(safe-area-inset-bottom)); }
 .hearth[data-phone="true"] .hearth-notices { padding-inline: 16px; margin-inline: 0; }
