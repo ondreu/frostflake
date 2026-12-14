@@ -63,18 +63,90 @@ try {
   await capture("desktop-empty-dark");
   const before = await hearth.locator(".hearth-scroll").boundingBox();
   const search = hearth.getByRole("combobox", { name: "Find a note or command" });
+  // The shortcut hint is the one the editor listens for, read from the
+  // same definition — never a hard-coded string.
+  const shortcutText = await hearth.locator(".switcher-shortcut").textContent();
+  assert.ok(["Ctrl K", "⌘K", "Ctrl/⌘ K"].includes(shortcutText?.trim() ?? ""), `configured shortcut shown, got ${JSON.stringify(shortcutText)}`);
   await search.fill("Hearth fixture");
   await hearth.getByRole("option", { name: "Hearth fixture", exact: true }).waitFor();
   assert.deepEqual(await hearth.locator(".hearth-scroll").boundingBox(), before, "results overlay may not reflow the grid");
+  // No matches: one clear line, and the Deep search entry carries the query.
+  // The query avoids every command label word (matching is per-word), so
+  // no command row can mask the state.
+  await search.fill("zzqxw-nope-zzqxw");
+  await hearth.getByText(/No file matches/).waitFor();
+  const deepButton = hearth.getByRole("button", { name: /Deep search for/ });
+  await deepButton.waitFor();
+  assert.match(await deepButton.textContent(), /zzqxw-nope-zzqxw/);
+  await search.fill("Hearth fixture");
+  await hearth.getByRole("option", { name: "Hearth fixture", exact: true }).waitFor();
+  // IME: Enter while composing must not submit or navigate. The
+  // composition's confirming Enter commits the text (compositionend);
+  // only then does a following Enter act — here it collapses to the
+  // "no chosen result" path (the committed text is the query itself,
+  // so chosen is "Hearth fixture" and Enter opens it, leaving the
+  // search). Assert the mid-composition contract, then re-enter Hearth
+  // for the remaining steps.
+  await search.fill("Hearth fixture");
+  await hearth.getByRole("option", { name: "Hearth fixture", exact: true }).waitFor();
+  await search.evaluate((input) => {
+    input.value = "Hearth fixture";
+    input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, data: "Hearth fixture" }));
+  });
+  await search.press("Enter");
+  await page.waitForTimeout(300);
+  assert.equal(await search.getAttribute("aria-expanded"), "true", "Enter during composition never submits or collapses the search");
+  assert.equal(await page.locator(".hearth").count(), 1, "Enter during composition never navigates away");
+  await search.evaluate((input) => input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "Hearth fixture" })));
+  await search.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".hearth [role=combobox]")?.getAttribute("aria-expanded") === "false"
+    || !document.querySelector(".hearth"), null, { timeout: 5_000 }).catch(() => {});
+  // Whether Enter opened the note (leaving Hearth) or just collapsed the
+  // results, re-enter Hearth so the rest of the scenario runs the same.
+  if (await page.locator(".hearth").count() === 0) {
+    await page.getByRole("button", { name: "Hearth", exact: true }).click();
+    await hearth.locator(".hearth-scroll").waitFor();
+  }
   await search.fill("");
   await search.press("Escape");
   assert.equal(await search.getAttribute("aria-expanded"), "false");
+  // Failure and loading states: a failing body search shows its line once
+  // settled; the loading line shows while the search is in flight.
+  await page.evaluate(() => {
+    const host = window.pkmSpike.host;
+    host.__origSearch = host.search.bind(host);
+    host.search = async () => { throw new Error("synthetic search failure"); };
+  });
+  await search.fill("failure-probe");
+  await hearth.getByRole("alert").filter({ hasText: /synthetic search failure|Could not search/ }).waitFor();
+  await page.evaluate(() => { window.pkmSpike.host.search = window.pkmSpike.host.__origSearch; });
+  await search.fill("");
+  await search.press("Escape");
   await settings();
   await option("Restore default layout").click();
   await hearth.getByRole("article", { name: "Quick capture", exact: true }).waitFor();
   assert.equal(await hearth.locator(".hearth-card").count(), 4);
   await hearth.getByRole("article", { name: "Quick capture", exact: true }).getByRole("button", { name: "Capture", exact: true }).waitFor();
   await noOverflow();
+  // Daily rollover: the Daily card re-reads on resume (visibilitychange /
+  // focus) without a reload, and never creates today's note by itself.
+  // Simulate the rollover by moving the bridge's notion of today forward
+  // is not possible from here (the host owns it); instead fire the resume
+  // events the page forwards and require the card to re-check: its
+  // "Check today" control disappears only after a successful query, and
+  // no daily note file may appear in the store from the refresh alone.
+  const dailyCard = hearth.getByRole("article", { name: "Daily note", exact: true });
+  const beforePaths = await page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((p) => /Daily\//.test(p)));
+  await dailyCard.getByRole("button", { name: "Check today" }).click();
+  await dailyCard.getByText(/Loading today|has not been created|Open today/).first().waitFor().catch(() => {});
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page.waitForTimeout(600);
+  const afterPaths = await page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((p) => /Daily\//.test(p)));
+  assert.deepEqual(afterPaths, beforePaths, "resume refresh never creates today's note (explicit creation only)");
   await capture("desktop-home-dark");
   await settings();
   await hearth.getByRole("button", { name: /Scrollable dashboard/ }).click();

@@ -108,7 +108,7 @@ try {
       await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
       await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${draftPath}\uE007`);
       await window.until(`return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]`, draftPath);
-      await window.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+      await window.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
       await previewView(window);
       await window.until("return document.querySelectorAll('.preview [data-unit]').length >= 2");
       await window.click(await window.find("xpath", "//div[@data-unit='paragraph']"));
@@ -140,7 +140,7 @@ try {
       await restarted.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
       await restarted.type(await restarted.css("dialog.switcher input[aria-label='File name']"), `${draftPath}\uE007`);
       await restarted.until(`return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]`, draftPath);
-      await restarted.until("return document.querySelector('p.status').textContent === 'Note loaded.'");
+      await restarted.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
       await previewView(restarted);
       await restarted.until("return document.querySelectorAll('.preview [data-unit]').length >= 2");
       assert.equal(await readFile(join(vault, draftPath), "utf8"), wanted,

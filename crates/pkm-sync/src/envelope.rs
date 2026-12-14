@@ -136,6 +136,12 @@ impl KeyRing {
     pub fn key(&self, epoch: KeyEpoch) -> Result<&VaultKey, EnvelopeError> {
         self.get(epoch).ok_or(EnvelopeError::Invalid)
     }
+
+    /// Every key in the ring (a restore persisting the epoch keys it
+    /// unwrapped from the recovery wraps uses this).
+    pub fn keys(&self) -> &BTreeMap<KeyEpoch, VaultKey> {
+        &self.keys
+    }
 }
 
 /// What an object is and where it belongs. Decryption fails unless the

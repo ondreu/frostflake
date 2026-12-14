@@ -167,11 +167,12 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!options.host.listDailyNotes) throw new Error("Daily notes are unavailable.");
       if (!await allowed(capability, "Allow this artifact to preview today's daily note?")) throw new Error("Permission denied.");
       const entry = await todayEntry();
-      if (!entry) return { exists: false, title: "Today's daily note" };
+      const day = options.today?.() ?? localDate();
+      if (!entry) return { exists: false, day, title: "Today's daily note" };
       const note = await options.host.readNote(entry.path);
       const body = note.source.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
       const preview = body.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
-      return { exists: true, token: rememberNote(entry.path, capability), title: safeNoteTitle(entry.path), preview: clip(preview, ARTIFACT_BRIDGE_LIMITS.excerpt) };
+      return { exists: true, day, token: rememberNote(entry.path, capability), title: safeNoteTitle(entry.path), preview: clip(preview, ARTIFACT_BRIDGE_LIMITS.excerpt) };
     }
     if (name === "frontmatter") {
       const token = boundedString(args.token, 64);

@@ -14,7 +14,7 @@ const dates = [
 
 type Query = { text: string; criteria: SearchCriteria };
 
-export function DeepSearch({ host, open }: { host: NoteHost; open: (path: string) => void }) {
+export function DeepSearch({ host, open, initialQuery }: { host: NoteHost; open: (path: string) => void; initialQuery?: string }) {
   const [mode, setMode] = useState<"bm25" | "hybrid">("bm25");
   const [query, setQuery] = useState<Query | null>(null);
   const [hits, setHits] = useState<SearchHit[] | null>(null);
@@ -71,7 +71,7 @@ export function DeepSearch({ host, open }: { host: NoteHost; open: (path: string
       <h1>{title}</h1>
       <form onSubmit={submit}>
         <div className="deep-search-field">
-          <input name="text" type="search" aria-label={t("search.notes", "Search notes")}
+          <input name="text" type="search" aria-label={t("search.notes", "Search notes")} defaultValue={initialQuery}
             placeholder={t("search.placeholder", "Search notes…")} />
           <button type="submit"><Icon name="search" />{t("search.submit", "Search")}</button>
         </div>
@@ -100,7 +100,7 @@ export function DeepSearch({ host, open }: { host: NoteHost; open: (path: string
       </form>
       {busy && <p role="status">{t("search.pending", "Searching notes…")}</p>}
       {error && <p role="alert" className="notice">{error}</p>}
-      {!busy && hits?.length === 0 && <p role="status">{t("search.empty", "No notes match.")}</p>}
+      {!busy && hits?.length === 0 && <p role="status">{t("search.empty", "No notes match. Check the spelling, or try Quick access (Ctrl+K) to find it by name.")}</p>}
       {!!hits?.length && <ul className="deep-search-results">
         {hits.map((hit, index) => <li key={`${hit.path}:${index}`}>
           <button type="button" className="row" onClick={() => open(hit.path)}>

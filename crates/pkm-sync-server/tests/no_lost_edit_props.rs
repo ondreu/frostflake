@@ -112,6 +112,25 @@ impl Transport for Direct<'_> {
             .publish_checkpoint(self.vault, checkpoint)
             .map_err(server_error)
     }
+    async fn conflicts(&self) -> Result<Vec<pkm_sync::ConflictPublish>, SyncError> {
+        self.store.get().conflicts(self.vault).map_err(server_error)
+    }
+    async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
+        self.store
+            .get()
+            .publish_conflict(self.vault, self.device, publish)
+            .map_err(server_error)
+    }
+    async fn resolve_conflict(
+        &self,
+        file: pkm_sync::FileId,
+        pending: pkm_sync::VersionId,
+    ) -> Result<(), SyncError> {
+        self.store
+            .get()
+            .resolve_conflict(self.vault, file, pending)
+            .map_err(server_error)
+    }
 }
 
 /// A replica that keeps bytes without a merge layer, so the generated edits
@@ -257,6 +276,7 @@ impl Device<'_> {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.device),
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
             replica: &self.replica,
@@ -281,6 +301,7 @@ impl Device<'_> {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.device),
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
             replica: &self.replica,
@@ -349,6 +370,34 @@ impl World {
             state: MemoryState::default(),
         }
     }
+    /// Revisions of every retained version (heads and CAS losers), via
+    /// each file's full version list.
+    fn retained_revisions(&self, device: DeviceId) -> BTreeSet<String> {
+        let mut revisions = BTreeSet::new();
+        let changes = self
+            .store
+            .changes(self.vault, 0, None, 10_000)
+            .expect("history listing");
+        let mut files = BTreeSet::new();
+        for sequenced in &changes.versions {
+            files.insert(sequenced.version.file_id);
+        }
+        for publish in self.store.conflicts(self.vault).unwrap_or_default() {
+            files.insert(publish.record.file);
+        }
+        for file in files {
+            if let Ok(versions) = self.store.file_versions(self.vault, file) {
+                for sequenced in versions {
+                    if let Ok(metadata) = open_metadata(&self.key, self.vault, &sequenced.version) {
+                        revisions.insert(metadata.revision);
+                    }
+                    let _ = device;
+                }
+            }
+        }
+        revisions
+    }
+
     /// Every plaintext version the server still holds, and its metadata
     /// revision, so an edit in retained history counts as kept.
     fn history(&self, device: DeviceId) -> (Vec<String>, BTreeSet<String>) {
@@ -379,6 +428,52 @@ impl World {
                 if let Ok(bytes) = open_content(&self.key, self.vault, &sequenced.version, &bodies)
                 {
                     texts.push(String::from_utf8_lossy(&bytes).into_owned());
+                }
+            }
+        }
+        // Retained CAS losers (seq 0) are not in the changes feed; their
+        // texts count as kept history too.
+        {
+            let mut files = BTreeSet::new();
+            for sequenced in self
+                .store
+                .changes(self.vault, 0, None, 10_000)
+                .expect("history listing")
+                .versions
+            {
+                files.insert(sequenced.version.file_id);
+            }
+            for publish in self.store.conflicts(self.vault).unwrap_or_default() {
+                files.insert(publish.record.file);
+            }
+            for file_id in files {
+                if let Ok(versions) = self.store.file_versions(self.vault, file_id) {
+                    for sequenced in versions {
+                        if let Ok(metadata) =
+                            open_metadata(&self.key, self.vault, &sequenced.version)
+                        {
+                            revisions.insert(metadata.revision);
+                        }
+                        if let Content::Chunks { blobs } = &sequenced.version.content {
+                            let mut bodies = Vec::new();
+                            for blob in blobs {
+                                if let Ok(body) = self.store.get_blob_for(
+                                    self.vault,
+                                    Some(device),
+                                    *blob,
+                                    sequenced.version.key_epoch,
+                                ) {
+                                    bodies.push(body);
+                                }
+                            }
+                            if bodies.len() == blobs.len()
+                                && let Ok(bytes) =
+                                    open_content(&self.key, self.vault, &sequenced.version, &bodies)
+                            {
+                                texts.push(String::from_utf8_lossy(&bytes).into_owned());
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -554,16 +649,44 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
     }
 
     let pending: Vec<_> = all.iter().map(|device| device.pending()).collect();
-    // In the server path a conflict record lives in the device's own sync
-    // state (see `SyncState::conflicts`), not in the server history. Two
-    // devices can therefore legitimately hold different record sets — and
-    // even different other-sides for the same shown side: each device pends
-    // its own losing edit against the winner. Requiring identical records
-    // across devices would report a phantom disagreement whenever two
-    // devices lost the same race with different edits. The checkable
-    // invariant is retention: every revision any record names must still
-    // have its bytes in that device's base store (checked below), so no
-    // recorded side is silently dropped.
+    // Cross-device (December 2026): the shared record for a file is
+    // visible on every device that has pulled the shown head. Devices may
+    // additionally hold their own per-device loser record for the same
+    // file (different other side); the invariant is visibility and
+    // retention, not identical sets: for each path, every device that
+    // pends it must agree on the shown revision, and the union of shown
+    // revisions must cover every device's current file at that path.
+    {
+        let mut shown_by_path: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for records in &pending {
+            for record in records {
+                shown_by_path
+                    .entry(record.path.clone())
+                    .or_default()
+                    .insert(record.shown_revision.clone());
+            }
+        }
+        for (path, showns) in &shown_by_path {
+            assert_eq!(
+                showns.len(),
+                1,
+                "devices disagree on shown side for {path}: {showns:?}"
+            );
+            let Some(current_bytes) = views[0].get(path) else {
+                continue;
+            };
+            let current = revision_of(current_bytes);
+            assert!(
+                showns.contains(&current),
+                "pending shown side for {path} is not the current file"
+            );
+        }
+    }
+    // Retention: every revision any record names must still have its
+    // bytes in that device's base store or in retained server history,
+    // so no recorded side is silently dropped. A device may hold its own
+    // loser record for a file alongside the shared one; both sides must
+    // be retained either way.
     for (index, records) in pending.iter().enumerate() {
         for record in records {
             for named in [
@@ -574,14 +697,17 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
             .into_iter()
             .flatten()
             {
+                let in_bases = all[index]
+                    .state
+                    .base_texts()
+                    .iter()
+                    .any(|bytes| revision_of(bytes) == *named);
+                let in_history = world
+                    .retained_revisions(all[index].transport.device)
+                    .contains(named);
                 assert!(
-                    all[index]
-                        .state
-                        .base_texts()
-                        .iter()
-                        .any(|bytes| revision_of(bytes) == *named),
-                    "device {index} names revision {named} in a pending record \
-                     but does not retain its bytes"
+                    in_bases || in_history,
+                    "device {index} names revision {named} in a pending record but does not retain its bytes"
                 );
             }
         }
@@ -773,6 +899,54 @@ fn merged_edit_is_kept_by_its_pending_record() {
     assert!(
         kept.contains(&"[1]\n".to_owned()),
         "merged edit [1] must still be kept: {kept:?}"
+    );
+}
+
+/// Shrunk from a four-device red case (December 2026, cross-device
+/// conflicts): device 3 deletes Note-0 after syncing, device 1 edits the
+/// same slot and syncs, device 3 re-creates Note-0 unsynced. The
+/// re-created bytes must survive device 3's pull of device 1's version.
+#[test]
+fn shrunk_recreate_after_delete_keeps_bytes() {
+    let ops = [
+        Op::Sync { device: 3 },
+        Op::Sync { device: 3 },
+        Op::Edit {
+            device: 3,
+            slot: 0,
+            token: 41466,
+        },
+        Op::Sync { device: 3 },
+        Op::KillPull { device: 2 },
+        Op::Edit {
+            device: 1,
+            slot: 1,
+            token: 27543,
+        },
+        Op::Sync { device: 2 },
+        Op::Delete { device: 2, slot: 0 },
+        Op::Sync { device: 2 },
+        Op::Edit {
+            device: 1,
+            slot: 0,
+            token: 62872,
+        },
+        Op::Delete { device: 3, slot: 0 },
+        Op::Edit {
+            device: 3,
+            slot: 0,
+            token: 16908,
+        },
+        Op::Edit {
+            device: 1,
+            slot: 1,
+            token: 35695,
+        },
+    ];
+    let kept = run(&ops, 4);
+    assert!(
+        kept.contains(&"[16908]\n".to_owned()),
+        "recreated edit must be kept: {kept:?}"
     );
 }
 

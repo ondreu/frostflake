@@ -13,9 +13,10 @@ use std::{
 
 use base64::Engine as _;
 use pkm_sync::{
-    BlobId, ChainChange, ChainOp, Changes, Checkpoint, Content, DeviceId, DeviceWrapping,
-    EpochInfo, EpochPublish, EpochPublishResult, Epochs, FileId, GcReport, Heads, KeyEpoch, Push,
-    PushResult, Sequenced, Source, VaultId, Version, VersionId, WrappedKey, WrappingKeys,
+    BlobId, ChainChange, ChainOp, Changes, Checkpoint, ConflictPublish, Content, DeviceId,
+    DeviceWrapping, EpochInfo, EpochPublish, EpochPublishResult, Epochs, FileId, GcReport, Heads,
+    KeyEpoch, Push, PushResult, Sequenced, Source, VaultId, Version, VersionId, WrappedKey,
+    WrappingKeys,
     chain::{self, MemberKeys},
     envelope::MAX_BLOB,
 };
@@ -318,6 +319,16 @@ CREATE TABLE IF NOT EXISTS pairings (
     device_public TEXT,
     device_name TEXT
 ) STRICT;
+CREATE TABLE IF NOT EXISTS conflict_records (
+    vault_id TEXT NOT NULL REFERENCES vaults,
+    file_id TEXT NOT NULL,
+    pending_revision TEXT NOT NULL,
+    shown_revision TEXT NOT NULL,
+    other_revision TEXT NOT NULL,
+    publisher TEXT NOT NULL,
+    body TEXT NOT NULL,
+    PRIMARY KEY (vault_id, file_id)
+) STRICT;
 CREATE TABLE IF NOT EXISTS pairing_messages (
     slot TEXT NOT NULL REFERENCES pairings,
     seq INTEGER NOT NULL,
@@ -582,6 +593,112 @@ impl Store {
         transaction.execute("DELETE FROM setup_codes WHERE code_sha256 = ?1", [&hash])?;
         transaction.commit()?;
         let _ = fs::remove_file(self.root.join(SETUP_FILE));
+        Ok((vault, device, token))
+    }
+
+    /// Re-admits a fresh device to the vault whose recovery kit it proves
+    /// it holds: `recovery_public` names the vault, and the owner-signed
+    /// `Add` op is the proof — only the kit derives the owner key that
+    /// signed it. A wrong passphrase derives a different recovery public
+    /// and owner key, so no vault matches and nothing is admitted. The
+    /// `Add` carries no parents (the recovering device has not fetched
+    /// the chain yet); root-signed ops count in replay regardless, and a
+    /// device with a `Remove` anywhere in the chain stays removed.
+    pub fn recover_vault(
+        &self,
+        name: &str,
+        recovery_public: &str,
+        chain: &ChainOp,
+    ) -> Result<(VaultId, DeviceId, String)> {
+        if !valid_hex_pub(recovery_public) {
+            return Err(StoreError::InvalidEpoch);
+        }
+        if !chain.verifies() {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let ChainChange::Add {
+            device,
+            signing,
+            wrapping,
+        } = &chain.change
+        else {
+            return Err(StoreError::InvalidEpoch);
+        };
+        if !valid_hex_pub(signing) || !valid_hex_pub(wrapping) {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let mut statement = transaction.prepare(
+            "SELECT vault_id, owner_signing_public FROM vaults WHERE recovery_public = ?1",
+        )?;
+        let rows = statement.query_map(params![recovery_public.to_ascii_lowercase()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?;
+        let mut found: Vec<(String, Option<String>)> = Vec::new();
+        for row in rows {
+            found.push(row?);
+        }
+        drop(statement);
+        if found.len() != 1 {
+            // No vault knows this kit (wrong words or passphrase), or the
+            // kit claims more than one vault here: refuse either way.
+            return Err(StoreError::NotFound);
+        }
+        let (vault_text, owner) = found.pop().expect("one vault matched");
+        let Some(owner) = owner else {
+            return Err(StoreError::InvalidEpoch);
+        };
+        if chain.signer != owner {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let vault: VaultId = vault_text.parse().map_err(|_| StoreError::InvalidEpoch)?;
+        for parent in &chain.parents {
+            let known: Option<i64> = transaction
+                .query_row(
+                    "SELECT 1 FROM chain_ops WHERE vault_id = ?1 AND op_id = ?2",
+                    params![vault.to_string(), parent],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if known.is_none() {
+                return Err(StoreError::InvalidEpoch);
+            }
+        }
+        let duplicate: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM devices WHERE vault_id = ?1 AND device_id = ?2",
+                params![vault.to_string(), device.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if duplicate.is_some() {
+            return Err(StoreError::InvalidEpoch);
+        }
+        let (device, token) = insert_device_with_id(
+            &transaction,
+            vault,
+            *device,
+            name,
+            &NewDevice::durable(self.now()),
+            Some(&signing.to_ascii_lowercase()),
+            Some(&wrapping.to_ascii_lowercase()),
+        )?;
+        let count: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM chain_ops WHERE vault_id = ?1",
+            params![vault.to_string()],
+            |row| row.get(0),
+        )?;
+        transaction.execute(
+            "INSERT INTO chain_ops (vault_id, op_id, body, inserted) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                vault.to_string(),
+                chain.id(),
+                serde_json::to_string(chain).map_err(|_| StoreError::InvalidEpoch)?,
+                count + 1
+            ],
+        )?;
+        transaction.commit()?;
         Ok((vault, device, token))
     }
 
@@ -1724,6 +1841,134 @@ impl Store {
     /// Appends one chain op after verifying it against the stored
     /// replay: signatures, genesis, parents, and that the op counts
     /// (its signer is the root or a member in its causal past).
+    /// Publishes one shared pending-conflict record (sealed). Idempotent
+    /// for the same pending head and both revisions; a newer pending head
+    /// replaces an older record. The server stores it opaquely.
+    pub fn publish_conflict(
+        &self,
+        vault: VaultId,
+        device: DeviceId,
+        publish: &ConflictPublish,
+    ) -> Result<()> {
+        let record = &publish.record;
+        if record.file.to_string().is_empty()
+            || record.shown_revision.is_empty()
+            || record.other_revision.is_empty()
+            || record.kind.is_empty()
+            || publish.sealed.is_empty()
+            || record.publisher != device
+        {
+            return Err(StoreError::InvalidKind);
+        }
+        // Bound sizes: a record is ids and ranges, never note bytes.
+        if publish.sealed.len() > 1 << 20
+            || record.path.len() > 1024
+            || record.kind.len() > 64
+            || record.ranges.len() > 1024
+        {
+            return Err(StoreError::InvalidKind);
+        }
+        let expected_digest = record.digest(vault);
+        if publish.digest != expected_digest {
+            return Err(StoreError::InvalidKind);
+        }
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let existing: Option<(String, String, String, String)> = transaction.query_row(
+            "SELECT pending_revision, shown_revision, other_revision, body FROM conflict_records WHERE vault_id = ?1 AND file_id = ?2",
+            params![vault.to_string(), record.file.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        ).optional()?;
+        if let Some((pending, shown, other, _body)) = existing {
+            let same = pending == record.pending_revision.to_string()
+                && shown == record.shown_revision
+                && other == record.other_revision;
+            if same {
+                transaction.commit()?;
+                return Ok(());
+            }
+            // A different pending head replaces the record only when the
+            // file's current head is that pending head.
+            let head: Option<String> = transaction
+                .query_row(
+                    "SELECT version_id FROM heads WHERE vault_id = ?1 AND file_id = ?2",
+                    params![vault.to_string(), record.file.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if head.as_deref() != Some(&record.pending_revision.to_string()) {
+                transaction.commit()?;
+                return Err(StoreError::Conflict);
+            }
+        } else {
+            // First record for this file: it must name a version the
+            // server holds (the shown head, normally), so a record cannot
+            // be planted before either side exists.
+            let known: Option<i64> = transaction
+                .query_row(
+                    "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
+                    params![vault.to_string(), record.pending_revision.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if known.is_none() {
+                let known_other: Option<i64> = transaction
+                    .query_row(
+                        "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
+                        params![vault.to_string(), record.other_revision.to_string()],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if known_other.is_none() {
+                    transaction.commit()?;
+                    return Err(StoreError::Conflict);
+                }
+            }
+        }
+        let body = serde_json::to_string(publish)
+            .map_err(|e| StoreError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
+        transaction.execute(
+            "INSERT INTO conflict_records (vault_id, file_id, pending_revision, shown_revision, other_revision, publisher, body) VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(vault_id, file_id) DO UPDATE SET pending_revision=excluded.pending_revision, shown_revision=excluded.shown_revision, other_revision=excluded.other_revision, publisher=excluded.publisher, body=excluded.body",
+            params![vault.to_string(), record.file.to_string(), record.pending_revision.to_string(), record.shown_revision, record.other_revision, device.to_string(), body],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Every shared pending-conflict record for the vault, with its seal.
+    pub fn conflicts(&self, vault: VaultId) -> Result<Vec<ConflictPublish>> {
+        let database = self.database();
+        let mut statement = database
+            .prepare("SELECT body FROM conflict_records WHERE vault_id = ?1 ORDER BY file_id")?;
+        let rows = statement.query_map([vault.to_string()], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let body: String = row?;
+            if let Ok(publish) = serde_json::from_str::<ConflictPublish>(&body) {
+                out.push(publish);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Answers a shared record: deletes it only when its pending head
+    /// still matches. A stale answer is a silent no-op.
+    pub fn resolve_conflict(
+        &self,
+        vault: VaultId,
+        file: FileId,
+        pending_revision: VersionId,
+    ) -> Result<()> {
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        transaction.execute(
+            "DELETE FROM conflict_records WHERE vault_id = ?1 AND file_id = ?2 AND pending_revision = ?3",
+            params![vault.to_string(), file.to_string(), pending_revision.to_string()],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn append_chain_op(&self, vault: VaultId, op: &ChainOp) -> Result<()> {
         if !op.verifies() {
             return Err(StoreError::InvalidEpoch);
@@ -1829,7 +2074,32 @@ impl Store {
                 |row| row.get(0),
             )
             .optional()?;
-        Ok(found.is_some())
+        if found.is_some() {
+            return Ok(true);
+        }
+        // A device the recovery-kit owner admitted directly (a
+        // root-signed Create/Add in the chain, still a member) proves
+        // the kit, which unwraps every epoch's recovery wrap — the
+        // exact keys this check exists to gate. Let it read and write
+        // blobs at any epoch; a removed device is not a member and
+        // stays refused.
+        let (ops, owner) = self.chain_ops(vault)?;
+        let Some(owner) = owner else {
+            return Ok(false);
+        };
+        let root_admitted = ops.iter().any(|op| {
+            op.signer == owner
+                && match &op.change {
+                    ChainChange::Create { device: d, .. } | ChainChange::Add { device: d, .. } => {
+                        *d == device
+                    }
+                    ChainChange::Remove { .. } => false,
+                }
+        });
+        if !root_admitted {
+            return Ok(false);
+        }
+        Ok(chain::replay_members(&owner, &ops).is_ok_and(|members| members.contains_key(&device)))
     }
 
     /// The device a token belongs to, if it may use `vault`.
@@ -2374,9 +2644,20 @@ impl Store {
                 .optional()?;
             if let Some((seq, body)) = stored {
                 if body != body_of(version) {
-                    return Ok(invalid("a version id was reused with different contents"));
+                    // Retained CAS losers (seq 0) never count as replays:
+                    // a corrected re-push of the same version carries the
+                    // same id with the parent fixed. Only a sequenced
+                    // version id reused differently is refused.
+                    if from_sql(seq) > 0 {
+                        return Ok(invalid("a version id was reused with different contents"));
+                    }
                 }
-                earlier.push(from_sql(seq));
+                // Retained CAS losers (seq 0) are not replay answers: a
+                // group replay must still apply whole. Only real
+                // sequenced pushes count as earlier results.
+                if from_sql(seq) > 0 {
+                    earlier.push(from_sql(seq));
+                }
             }
         }
         if !earlier.is_empty() {
@@ -2440,13 +2721,47 @@ impl Store {
             created.push(head.map(|(_, created)| from_sql(created)));
         }
         if !conflicts.is_empty() {
+            // Preserve each losing version as retained history (no head
+            // move, no sequence bump): its bytes are the other side of a
+            // pending conflict every device must be able to fetch. The
+            // version is stored under its own id; file_versions lists it.
+            for version in &push.versions {
+                if conflicts.contains(&version.file_id) {
+                    let stored: Option<i64> = transaction
+                        .query_row(
+                            "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
+                            params![vault.to_string(), version.version_id.to_string()],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
+                    if stored.is_none() {
+                        // Retained rows carry seq 0; heads/changes queries
+                        // order by seq and join heads, so seq-0 rows are
+                        // invisible there and visible to file_versions.
+                        transaction.execute(
+                            "INSERT INTO versions (vault_id, seq, version_id, file_id, body, device_id) VALUES (?1, 0, ?2, ?3, ?4, ?5)",
+                            params![vault.to_string(), version.version_id.to_string(), version.file_id.to_string(), body_of(version), device.to_string()],
+                        )?;
+                    }
+                }
+            }
             let heads = conflicts
                 .iter()
                 .map(|file| head_of(&transaction, vault, *file))
                 .collect::<Result<Vec<_>>>()?;
+            transaction.commit()?;
             return Ok(PushResult::Conflict { heads });
         }
 
+        // A retained CAS loser with the same version id (seq 0) is
+        // superseded by this accepted push: remove it so the INSERT
+        // below does not collide on the version id.
+        for version in &push.versions {
+            transaction.execute(
+                "DELETE FROM versions WHERE vault_id = ?1 AND version_id = ?2 AND seq = 0",
+                params![vault.to_string(), version.version_id.to_string()],
+            )?;
+        }
         let mut seqs = Vec::with_capacity(push.versions.len());
         for (version, created) in push.versions.iter().zip(created) {
             sequence = sequence

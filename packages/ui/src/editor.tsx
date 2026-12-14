@@ -8,6 +8,8 @@ import { DailyCard, DailySettingsSection, DailyView, hasDaily, useToday, type Da
 import { dayLabel, shortDayLabel, todayString } from "./daily-model";
 import { ExplorerPanel } from "./explorer";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog } from "./new-object";
+import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
+import { retargetTabs } from "./note-actions-model";
 import { InsertTemplateDialog } from "./templates";
 import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
@@ -39,9 +41,10 @@ import { hearthUsage, recordNoteOpen, startsInHearth } from "./hearth-history";
 import type { VaultHost } from "./welcome";
 import { useSyncFileRefresh } from "./sync-refresh-hook";
 import { SheetView } from "./sheet";
-import { QuickSwitcher, type SwitcherCommand } from "./switcher";
+import { QuickSwitcher, QUICK_SWITCHER_SHORTCUT, isQuickSwitcherShortcut, quickSwitcherShortcutLabel, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
 import { TaskDetails, TaskSettingsSection, TasksView, useTasks } from "./tasks-view";
+import { TrashView } from "./trash-view";
 import { openCount } from "./tasks-model";
 import type { SettingsSection } from "./settings";
 
@@ -108,6 +111,7 @@ const INBOX: Tab = { id: "inbox", label: t("workspace.inbox", "Inbox"), icon: "i
 const SETTINGS_TAB: Tab = { id: "settings", label: t("settings.title", "Settings"), icon: "gear" };
 const HEARTH: Tab = { id: "hearth", label: hearthLabel, icon: "home" };
 const DAILY: Tab = { id: "daily", label: t("workspace.daily", "Daily"), icon: "calendar" };
+const TRASH: Tab = { id: "trash", label: t("trash.title", "Trash"), icon: "trash" };
 const workspaceKey = (vaultKey: string) => `frostflake.workspace.${vaultKey}`;
 
 function fileTab(path: string, icon: IconName, baseView?: number): Tab {
@@ -134,7 +138,7 @@ function DocHeader({ path, name, hideName = false }: { path: string; name: strin
   );
 }
 
-/** The context panel's card for the open note: kind, title, path, size, and revision. */
+/** The context panel's card for the open note: kind, title, path, and size. */
 function NoteCard({ note }: { note: Snapshot }) {
   const folder = note.path.includes("/") ? note.path.split("/").slice(0, -1).join(" / ") : "Vault";
   const words = note.source.split(/\s+/).filter(Boolean).length;
@@ -143,7 +147,7 @@ function NoteCard({ note }: { note: Snapshot }) {
       <p className="ctx-kicker">{folder} · {isCanvas(note.path) ? "Canvas" : isSheet(note.path) ? "Table" : isDrawingPath(note.path) ? "Drawing" : "Note"}</p>
       <h3>{noteName(note.path)}</h3>
       <p className="ctx-path">{note.path}</p>
-      <p className="ctx-meta"><span>{words} words</span><span>rev {note.revision.slice(0, 7)}</span></p>
+      <p className="ctx-meta"><span>{words} words</span></p>
     </section>
   );
 }
@@ -174,6 +178,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const tasksOn = activeTab.id === TASKS.id;
   const inboxOn = activeTab.id === INBOX.id;
   const dailyOn = activeTab.id === DAILY.id;
+  const trashOn = activeTab.id === TRASH.id;
   const hearthOn = activeTab.id === HEARTH.id && hearthAvailable;
   const quickOn = activeTab.id.startsWith(QUICK.id);
   const searchOn = activeTab.id === SEARCH.id;
@@ -210,6 +215,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const dailyEnabled = hasDaily(host);
   /** Whether the quick switcher is open (Ctrl+K or Cmd+K). */
   const [switching, setSwitching] = useState(false);
+  /** A query carried into Deep search from Hearth's anchored results. */
+  const [deepSearchQuery, setDeepSearchQuery] = useState<string | undefined>(undefined);
   const [note, setNote] = useState<Snapshot>();
   const [historyPath, setHistoryPath] = useState<string | null>(null);
   const [noteActivation, setNoteActivation] = useState(0);
@@ -246,10 +253,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** A `{{cursor}}` byte to jump to once the just-created note is drawn. */
   const pendingCursor = useRef<number | undefined>(undefined);
   const [creating, setCreating] = useState<{ type: string | null } | null>(null);
+  /** The rename/move or delete dialog for the open note, or closed. */
+  const [organising, setOrganising] = useState<"rename" | "delete" | null>(null);
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+      if (isQuickSwitcherShortcut(event)) {
         event.preventDefault();
         setSwitching(true);
       }
@@ -257,6 +266,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // The configured shortcut's label, read from the same definition the
+  // listener above uses; shown wherever the switcher is hinted.
+  const shortcutLabel = (() => {
+    const platform = typeof navigator !== "undefined" ? navigator.platform : "";
+    const meta = /mac/i.test(platform);
+    return quickSwitcherShortcutLabel(QUICK_SWITCHER_SHORTCUT.control, meta);
+  })();
 
   useEffect(() => {
     let live = true;
@@ -382,7 +398,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   async function loadNote(notePath: string, options?: { request: number; anchor?: Anchor }) {
     const id = options?.request ?? ++request.current;
     setBusy(true);
-    if (options) setStatus(t("editor.openingNote", "Opening note…"));
     try {
       const current = await host.readNote(notePath);
       if (id !== request.current) return;
@@ -394,7 +409,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setSelection(undefined);
       setConflict(false);
       setDraftConflict(null);
-      setStatus("Note loaded.");
+      // A plain open stays quiet: the status line is for saves and trouble,
+      // not for announcing that a note opened. It is cleared, though: a
+      // stale "Change saved." from the previous note would mislead, and an
+      // unchanged status value would not re-render the next save's message.
+      setStatus("");
       // WEX-02: a draft held for this note (crash, reload, stale tab) is
       // restored, merged, or conflict-bannered here too, so Source view
       // never silently shows the saved text over an unsaved draft. The
@@ -509,6 +528,26 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         else await openPath(target.path);
       }
     } else setWorkspace(next);
+  }
+
+  const [trashUndo, setTrashUndo] = useState<{ trashPath: string; path: string } | null>(null);
+
+  async function undoTrashDelete() {
+    if (!trashUndo || !host.restoreFromTrash || busy) return;
+    setBusy(true);
+    try {
+      const restored = await host.restoreFromTrash(trashUndo.trashPath);
+      setTrashUndo(null);
+      setStatus(restored.taken
+        ? t("trash.restoredTaken", "Restored as {path} (the original name was taken).", { path: restored.path })
+        : t("trash.restored", "Restored {path}.", { path: restored.path }));
+      setFilesVersion((version) => version + 1);
+      await openPath(restored.path);
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function openBeside(path: string, fromGraph = false) {
@@ -649,7 +688,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const usage = hearthUsage(vaultKey ?? "");
     return <Hearth key={vaultKey} host={host} vaultKey={vaultKey ?? ""} vaultSwitcher={vaultSwitcher} canWrite={canWrite} phone={mobile}
       refresh={filesVersion} recent={[...new Set([...recent, ...usage.recent])]} frequent={usage.frequent} selectedNotePath={note?.path}
-      commands={switcherCommands} session={hearthSession.current.state}
+      commands={switcherCommands} session={hearthSession.current.state} shortcutLabel={shortcutLabel}
+      onDeepSearch={(text) => { setDeepSearchQuery(text); selectView(SEARCH); }}
       defaultSession={Boolean(externalVault && !canWrite)}
       openNote={(path) => { void openPath(path); if (path === activeTab.path) showNote?.(); }}
       openTasks={() => selectView(TASKS)}
@@ -663,6 +703,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ...(hearthAvailable ? [{ id: HEARTH.id, label: HEARTH.label, render: renderHearth }] : []),
     { id: "search", label: t("search.submit", "Search"), render: (showNote) => <MobileSearch host={host}
       open={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
+    ...(host.listTrash ? [{ id: TRASH.id, label: TRASH.label, render: (showNote: () => void) => (
+        <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
+          onRestored={(path) => { void openPath(path); showNote(); }}
+          onStatus={setStatus} />) }] : []),
     { id: "quick", label: QUICK.label, render: (showNote) => <QuickSwitcher host={host} recent={recent}
       refresh={filesVersion} onOpen={(path) => { void openPath(path); if (path === activeTab.path) showNote(); }} /> },
     ...(statusSlot ? [{
@@ -684,6 +728,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "reload", label: "Reload latest version", icon: "refresh", disabled: busy, onSelect: () => void loadNote(note.path) },
     ...(canPin && pins && /\.md$/i.test(note.path) ? [{
       id: "pin", label: pinLabel, icon: "pin" as const, disabled: pinBusy, onSelect: () => togglePin(note.path),
+    }] : []),
+    ...(canWrite && host.moveNote ? [{
+      id: "rename-move", label: t("note.renameMove", "Rename or move…"), icon: "file" as const,
+      onSelect: () => setOrganising("rename"),
+    }] : []),
+    ...(canWrite && host.deleteNote && /\.md$/i.test(note.path) ? [{
+      id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "x" as const,
+      onSelect: () => setOrganising("delete"),
     }] : []),
   ] : [];
   const phoneDock: MobileDockItem[] = [
@@ -740,10 +792,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileHome={phoneHome ? ({ showNote }) => phoneHome === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote) : undefined}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
-      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily"
+      mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
         : base ? (base.base ? noteName(base.base).replace(/\.base$/i, "") : "Views")
         : shownAttachment ? baseName(shownAttachment.path) : note ? noteName(note.path) : "Frostflake"}
-      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : null)}
+      mobileDocPath={shownAttachment?.path ?? (noteShown ? note?.path : undefined) ?? base?.base ?? (graphOn ? "graph" : tasksOn ? "tasks" : inboxOn ? "inbox" : dailyOn ? "daily" : trashOn ? "trash" : null)}
       mobilePanels={phonePanels}
       titleBar={titleBar}
       initialSettings={initialSettings}
@@ -812,6 +864,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               <em className="count" title={dayLabel(today)}>{shortDayLabel(today)}</em>
             </button>
           )}
+          {host.listTrash && (
+            <button type="button" className="row trash-open" aria-current={trashOn}
+              onClick={() => selectView(TRASH)}>
+              <Icon name="trash" /><span>{t("trash.title", "Trash")}</span>
+            </button>
+          )}
         </div>
       </>}
       sidebar={(
@@ -847,6 +905,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
             onImported={(message) => { refreshFiles(); setStatus(message); }}
+            onDeleted={(path, trashPath) => {
+              setTrashUndo(trashPath ? { trashPath, path } : null);
+              setStatus(trashPath ? t("trash.moved", "Moved to trash.") : t("trash.deleted", "Deleted."));
+              refreshFiles();
+              if (note?.path === path) { setNote(undefined); setAttachment(null); void removeTab(`file:${path}`); }
+            }}
             tools={mobile && <button type="button" className="secondary phone-graph" onClick={() => selectView(GRAPH)}>
               <Icon name="graph" />{GRAPH.label}
             </button>}
@@ -872,7 +936,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       </button>}
       docHead={(
         <div className="document-actions">
+          {/* The status line keeps a single text child: a live region with a
+              button inside reads poorly, and replacing its text must not
+              strand a separate text node (the desktop sync check clears it). */}
           {!base && <p className="status" role="status">{status}</p>}
+          {!base && trashUndo && host.restoreFromTrash && (
+            <button type="button" className="secondary trash-undo" disabled={busy}
+              onClick={() => void undoTrashDelete()}>{t("common.undo", "Undo")}</button>
+          )}
           {note && noteShown && (
             <>
               {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
@@ -911,6 +982,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setHistoryPath(note.path);
                     }}><Icon name="history" />{t("history.title", "Version history")}</button>}
+                  {canWrite && host.moveNote && <button type="button" className="secondary"
+                    onClick={(event) => {
+                      const options = event.currentTarget.closest("details");
+                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                      setOrganising("rename");
+                    }}>{t("note.renameMove", "Rename or move…")}</button>}
+                  {canWrite && host.deleteNote && /\.md$/i.test(note.path) && <button type="button" className="secondary"
+                    onClick={(event) => {
+                      const options = event.currentTarget.closest("details");
+                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                      setOrganising("delete");
+                    }}>{t("note.deleteTitle", "Delete this note…")}</button>}
                 </div>
               </details>
             </>
@@ -996,7 +1079,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       mobileFab={newButton(true)}
       probe={(
         <>
-          {switching && <QuickSwitcher host={host} recent={recent} commands={switcherCommands}
+          {switching && <QuickSwitcher host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
@@ -1004,7 +1087,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onCreated={(path) => void objectCreated(path, t("note.created", "Note created."))} />}
           {capturing && canCapture && <CaptureDialog host={host} source={captureSource}
             onClose={() => setCapturing(false)}
-            onCaptured={(path) => { setCapturing(false); setFilesVersion((version) => version + 1); setStatus(t("inbox.capturedTo", "Captured to {path}.", { path })); void path; }} />}
+            onCaptured={(path) => { setCapturing(false); setFilesVersion((version) => version + 1); setStatus(t("inbox.capturedTo", "Saved to your Inbox. Open Inbox to process it.")); void path; }} />}
           {insertingTemplate && note && typeof host.insertTemplate === "function" && (
             <InsertTemplateDialog host={host} onClose={() => setInsertingTemplate(false)}
               onPick={(templatePath) => {
@@ -1016,6 +1099,36 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <NewObjectDialog host={host} types={objects.types} initialType={creating.type} canWrite={canWrite}
               onClose={() => setCreating(null)}
               onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
+          )}
+          {organising === "rename" && note && canWrite && host.moveNote && (
+            <RenameMoveDialog host={host} note={note} onClose={() => setOrganising(null)}
+              onMoved={(moved, from) => {
+                setOrganising(null);
+                setWorkspace((current) => ({ ...current, tabs: retargetTabs(current.tabs, from, moved.path, noteName(moved.path)), active: current.active === `file:${from}` ? `file:${moved.path}` : current.active }));
+                setNote(moved);
+                setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
+                refreshFiles();
+                setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+              }} />
+          )}
+          {organising === "delete" && note && canWrite && host.deleteNote && (
+            <DeleteNoteDialog host={host} note={note} onClose={() => setOrganising(null)}
+              onDeleted={(path, broken, trashPath) => {
+                setOrganising(null);
+                setTrashUndo(trashPath ? { trashPath, path } : null);
+                const next = closeTab(workspace, `file:${path}`);
+                setWorkspace(next);
+                setNote(undefined);
+                setRecent((paths) => paths.filter((item) => item !== path));
+                refreshFiles();
+                setStatus(trashPath
+                  ? (broken.length ? t("note.trashedBroken", "Moved to trash. {count} link(s) to it no longer work.", { count: broken.length }) : t("note.trashed", "Moved {path} to the trash.", { path }))
+                  : broken.length
+                    ? t("note.deletedBroken", "Deleted. {count} link(s) to it no longer work.", { count: broken.length })
+                    : t("note.deleted", "Deleted {path}.", { path }));
+                const target = next.tabs.find((tab) => tab.id === next.active);
+                if (target?.path && target.baseView === undefined) void loadNote(target.path, { request: ++request.current });
+              }} />
           )}
         </>
       )}
@@ -1039,19 +1152,24 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           openPath={(next, at) => void openPath(next, at)}
           onCreated={() => setFilesVersion((version) => version + 1)} />
       )}
+      {trashOn && !graphOn && (
+        <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
+          onRestored={(path) => { void openPath(path); }}
+          onStatus={setStatus} />
+      )}
       {workspace.tabs.some((tab) => tab.id === GRAPH.id) && <div hidden={!graphOn}>
         <GraphView host={host} current={note?.path ?? null} refresh={filesVersion}
           onOpen={(next) => void openBeside(next, true)} onSummary={setGraphSummary} />
       </div>}
       {workspace.tabs.some((tab) => tab.id === SEARCH.id) && <div hidden={!searchOn}>
-        <DeepSearch host={host} open={(next) => void openPath(next)} />
+        <DeepSearch key={deepSearchQuery ?? ""} host={host} initialQuery={deepSearchQuery} open={(next) => void openPath(next)} />
         {searchExtras && capabilities.search && <details className="search-extra">
           <summary>{t("search.citations", "Search with citations")}</summary>{searchExtras(context)}
         </details>}
       </div>}
       {aiOn && <AgentWorkspace />}
       {hearthOn && !mobile && renderHearth()}
-      {quickOn && !mobile && <QuickSwitcher key={activeTab.id} host={host} recent={recent} commands={switcherCommands}
+      {quickOn && !mobile && <QuickSwitcher key={activeTab.id} host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
         refresh={filesVersion} onOpen={(next) => void openPath(next)} actions={<div className="quick-actions">
           {newButton()}
           <button type="button" className="secondary" onClick={() => selectView(SEARCH)}><Icon name="search" />{SEARCH.label}</button>

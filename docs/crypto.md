@@ -427,6 +427,33 @@ that a forgotten passphrase makes the kit useless; the MCP and CLI restore
 paths accept the same kit through the shared core. No key, passphrase or
 recovery word is logged.
 
+**Kit restore rejoins the same vault (`POST /v1/recover`).** Restore never
+claims a fresh vault. The kit derives `recovery_public` and the owner
+signing key; the recovering device generates its own signing/wrapping
+keys and sends an owner-signed `Add` op for itself with
+`{device_name, recovery_public, chain}` and no setup code
+(`store.recover_vault`). The server admits it only when exactly one
+vault row matches `recovery_public`, the op verifies, its signer is
+that vault's `owner_signing_public`, every parent is known, and the
+device id is new; it then inserts the device and the op in one
+transaction and returns `{vault_id, device_id, token}` like
+`/v1/setup`. A wrong passphrase derives a different recovery public
+and owner key, matches no vault, and is refused with the same plain
+answer as wrong words (`SetupError::RecoverRefused`); the desktop host
+writes nothing (no server key saved) until the server admits the
+device. The `Add` carries no parents (the device has not fetched the
+chain); root-signed ops count in `replay_members` regardless of
+parents, and a device with a `Remove` in the chain stays removed.
+Epoch keys published before the restore have no wrap for the fresh
+device: at restore time the kit unwraps every existing epoch key from
+its recovery wrap (`recover_epoch_keys`, after `verify_chain` against
+the kit-rooted pin) and the host persists them in the sync state
+(`epoch-keys.json`, 0600); the server also admits a still-member,
+root-admitted device for every epoch blob (`device_has_epoch`).
+Restoring before any rotation therefore does not prove the second
+gate. This endpoint is additive; it does not change version, blob or
+conflict handling.
+
 **Confirmed restore after a legitimate server backup.** A signed checkpoint
 lower than a device's pin is no longer a dead end and no longer a silent
 rewind. `check_history` returns the typed `SyncError::RestoreRequired`
@@ -594,7 +621,7 @@ All entries are observation, unverified unless stated.
 15. **Server unwrap error text.** `unwrap` returns "the wrap is not for this device or epoch" for any AEAD failure and "invalid wrap" for other shapes (`wrapping.rs:104-125`). Low risk.
 16. **Mesh content sent to the server key holders:** the mesh v2 pairing reply hands the server key to a joining mesh device even if the user wanted a mesh-only device (`pairing.rs:177-182`; the host passes `Some(key)` only when configured). Unclear when `server_key` is `Some` in the UI flow.
 17. **Test runs.** The December 11 break-it review ran the targeted suites (see §6 results); the small fixes merged to `main` as `c79b518` plus rustfmt (`b94de65`) and a Clippy fix (`044d076`). Claims above marked Fixed come from those runs; everything else remains observation from reading.
-18. **Server rollback and replay of old valid versions. [FIXED end to end on `iris/checkpoint-wiring` (see 4.10); primitive fix on `iris/crypto-18`; originally break-it (e), confirmed by reading, medium.]** The server path has no signed, monotonic history: `engine.rs` starts a fresh device from the server's `heads`, replays an existing device from its `checkpoint`, and on the server-set `rewound` flag rebuilds from heads and re-pushes local bytes as edits of the older heads. Every object the server serves is individually valid (AEAD-bound, revision-checked), so a consistent older snapshot is indistinguishable from a legitimately restored server. A malicious server can therefore roll every client back to an earlier vault state without an error, and can withhold or reorder versions within the bounds the head/checkpoint logic tolerates. Implemented: a device-signed checkpoint binds vault, sequence, canonical head digest and epoch; the server stores the latest per signer and serves them, and clients refuse any listing below the pinned high-water or below the newest member-signed checkpoint available to a fresh device. Typed refusals: `checkpoint_replay`, `checkpoint_conflict`, `checkpoint_signer_not_member`, `history_rollback`, `history_trimmed`, `history_mismatch`, `unsigned_checkpoint`, `bad_checkpoint_signature`, `checkpoint_vault_mismatch`. Tests: `history_checkpoint_attacks.rs` (rollback, trimmed history, superseded checkpoint, removed-device checkpoint, unsigned/forged/vault mismatch, plus honest push/pull/add/restore), plus wire-level `history_checkpoints.rs` against a real server over HTTP (rollback, trim for a fresh device, replay, honest two-device round trip), and the `DeviceHistory` guard unit tests. `iris/checkpoint-wiring` wired the same guard into native service/CLI and the web worker (ordinary and server mode): every pull checks before applying, every accepted push signs and POSTs. Withholding service remains detectable only. Backup-restore is possible only through the explicit, user-visible confirmation in 4.11.
+18. **Server rollback and replay of old valid versions. [FIXED end to end on `iris/checkpoint-wiring` (`c2bfdaca`; primitive `544963cb`, December 12) (see 4.10); originally break-it (e), confirmed by reading, medium.]** The server path has no signed, monotonic history: `engine.rs` starts a fresh device from the server's `heads`, replays an existing device from its `checkpoint`, and on the server-set `rewound` flag rebuilds from heads and re-pushes local bytes as edits of the older heads. Every object the server serves is individually valid (AEAD-bound, revision-checked), so a consistent older snapshot is indistinguishable from a legitimately restored server. A malicious server can therefore roll every client back to an earlier vault state without an error, and can withhold or reorder versions within the bounds the head/checkpoint logic tolerates. Implemented: a device-signed checkpoint binds vault, sequence, canonical head digest and epoch; the server stores the latest per signer and serves them, and clients refuse any listing below the pinned high-water or below the newest member-signed checkpoint available to a fresh device. Typed refusals: `checkpoint_replay`, `checkpoint_conflict`, `checkpoint_signer_not_member`, `history_rollback`, `history_trimmed`, `history_mismatch`, `unsigned_checkpoint`, `bad_checkpoint_signature`, `checkpoint_vault_mismatch`. Tests: `history_checkpoint_attacks.rs` (rollback, trimmed history, superseded checkpoint, removed-device checkpoint, unsigned/forged/vault mismatch, plus honest push/pull/add/restore), plus wire-level `history_checkpoints.rs` against a real server over HTTP (rollback, trim for a fresh device, replay, honest two-device round trip), and the `DeviceHistory` guard unit tests. `iris/checkpoint-wiring` wired the same guard into native service/CLI and the web worker (ordinary and server mode): every pull checks before applying, every accepted push signs and POSTs. Withholding service remains detectable only. Backup-restore is possible only through the explicit, user-visible confirmation in 4.11.
 
 19. **Discovery hour overflow. [Broken by fuzzing: FIXED.]** The
    `noise_framing` fuzz target fed `u64::MAX` as the hour to

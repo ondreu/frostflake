@@ -75,7 +75,7 @@ try {
   await page.locator("dialog.switcher input[aria-label='File name']").fill("Notes/Small.md");
   await page.keyboard.press("Enter");
   await page.locator('.note-header[data-path="Notes/Small.md"]').waitFor({ state: "attached" });
-  await page.waitForFunction(() => document.querySelector("p.status")?.textContent === "Note loaded.");
+  await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null);
   await page.locator(".preview .unit.k-paragraph").first().click();
   // The Tiptap editor takes the keys: wait until it has focus.
   await page.waitForFunction(() => document.activeElement?.closest?.("[aria-label='Note text']") != null);

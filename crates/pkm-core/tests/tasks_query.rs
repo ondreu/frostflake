@@ -307,3 +307,35 @@ fn invalid_today_is_a_typed_error_not_a_panic() {
     assert_eq!(err.error, "invalid_today");
     assert_eq!(err.tasks.len(), 0);
 }
+
+#[test]
+fn happens_uses_due_else_scheduled_else_start() {
+    // Effective dates (today = 2026-12-11): Repair due 12-12,
+    // Write report start 12-08, Call Ada due 12-11, Buy stamps (done,
+    // no dates), Someday (none), Check valve due 12-18.
+    assert_eq!(run("happens on today"), ["Call Ada"]);
+    assert_eq!(run("happens before tomorrow"), ["Write report", "Call Ada"]);
+    assert_eq!(
+        run("happens on or before today"),
+        ["Write report", "Call Ada"]
+    );
+    assert_eq!(run("happens after today"), ["Repair pump", "Check valve"]);
+    assert_eq!(
+        run("not done\nhappens before tomorrow"),
+        ["Write report", "Call Ada"]
+    );
+    // A task with no effective date never happens.
+    assert!(!run("happens on or after 2026-01-01").contains(&"Someday maybe".to_string()));
+}
+
+#[test]
+fn has_and_no_tags_and_is_not_recurring() {
+    // Every fixture task carries at least one tag.
+    assert!(run("has tags").len() == 6);
+    assert_eq!(run("no tags"), Vec::<String>::new());
+    // None of the fixture tasks recurs (`is recurring` stays empty).
+    assert_eq!(run("is recurring"), Vec::<String>::new());
+    assert_eq!(run("is not recurring").len(), 6);
+    // `not (is recurring)` agrees with `is not recurring`.
+    assert_eq!(run("NOT (is recurring)"), run("is not recurring"));
+}

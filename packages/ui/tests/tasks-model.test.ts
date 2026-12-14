@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  addDays, applyChip, boardColumns, compareTasks, dateLabel, daysFrom, findTask, groupOf, isUrgent,
-  listGroups, localDate, matrixQuadrants, openCount, queryGroups, setTaskStatus, sortTasks, toggledStatus,
-  composeTaskText,
+  addDays, applyChip, boardColumns, completeTask, compareTasks, composeTaskText, dateLabel, daysFrom, findTask, foldCompletion,
+  groupOf, isUrgent, listGroups, localDate, matrixQuadrants, openCount, parseNaturalDate, queryGroups, setTaskStatus,
+  sortTasks, toggledStatus,
 } from "../src/tasks-model.ts";
 
 // Synthetic tasks; today is Wednesday 2026-12-09.
@@ -97,7 +97,7 @@ test("filter chips", () => {
   const names = (chip: Parameters<typeof applyChip>[1]) => applyChip(tasks, chip, TODAY).map((item) => item.text);
   assert.deepEqual(names("open"), ["overdue", "today", "in 7", "in 8", "undated"]);
   assert.deepEqual(names("today"), ["overdue", "today"]);
-  assert.deepEqual(names("week"), ["today", "in 7"]);
+  assert.deepEqual(names("week"), ["overdue", "today", "in 7"]); // Upcoming includes overdue
   assert.deepEqual(names("done"), ["done today", "done old"]);
   // The Done chip is one group, newest completion first.
   const done = listGroups(tasks, "done", TODAY);
@@ -211,10 +211,62 @@ test("queryGroups shows an ungrouped list when the core returns no groups", () =
     [{ key: "Ops", tasks: [second] }]);
 });
 
+test("parseNaturalDate mirrors the core parser", () => {
+  assert.equal(parseNaturalDate("2026-12-20", TODAY), "2026-12-20");
+  assert.equal(parseNaturalDate("2026-12-20 14:00", TODAY), "2026-12-20");
+  assert.equal(parseNaturalDate("today", TODAY), TODAY);
+  assert.equal(parseNaturalDate("tomorrow", TODAY), "2026-12-10");
+  assert.equal(parseNaturalDate("yesterday", TODAY), "2026-12-08");
+  assert.equal(parseNaturalDate("wed", TODAY), TODAY); // Wed 2026-12-09
+  assert.equal(parseNaturalDate("fri", TODAY), "2026-12-11");
+  assert.equal(parseNaturalDate("next friday", TODAY), "2026-12-11"); // Wed 9th -> Fri 11th
+  assert.equal(parseNaturalDate("last friday", TODAY), "2026-12-04");
+  assert.equal(parseNaturalDate("next week", TODAY), "2026-12-16");
+  assert.equal(parseNaturalDate("last week", TODAY), "2026-12-02");
+  assert.equal(parseNaturalDate("in 3 days", TODAY), "2026-12-12");
+  assert.equal(parseNaturalDate("in 2 weeks", TODAY), "2026-12-23");
+  assert.equal(parseNaturalDate("next month", TODAY), "2027-01-09");
+  assert.equal(parseNaturalDate("soon", TODAY), null);
+  assert.equal(parseNaturalDate("2026-02-30", TODAY), null);
+  assert.equal(parseNaturalDate("", TODAY), null);
+});
+
 test("composeTaskText writes due and priority in Obsidian Tasks syntax", () => {
-  assert.equal(composeTaskText("Wire the review", "2026-12-20", "high"), "Wire the review 📅 2026-12-20 ⏫");
-  assert.equal(composeTaskText("  Wire   the review ", "", ""), "Wire the review");
-  assert.equal(composeTaskText("Wire the review", "not-a-date", "lowest"), "Wire the review 🔽");
-  assert.equal(composeTaskText("Pay 📅 2026-12-01", "2026-12-20", ""), "Pay 📅 2026-12-01");
+  assert.equal(composeTaskText("Wire the review", "2026-12-20", "high", undefined, TODAY), "Wire the review 📅 2026-12-20 ⏫");
+  assert.equal(composeTaskText("  Wire   the review ", "", "", undefined, TODAY), "Wire the review");
+  assert.deepEqual(composeTaskText("Wire the review", "not-a-date", "lowest", undefined, TODAY), { error: "Not a date: not-a-date" });
+  assert.equal(composeTaskText("Pay 📅 2026-12-01", "2026-12-20", "", undefined, TODAY), "Pay 📅 2026-12-01");
+  // Natural words and the extra fields compose in plugin syntax.
+  assert.equal(
+    composeTaskText("Call Ada", "tomorrow", "high", { scheduled: "fri", repeat: "every week" }, "2026-12-09"),
+    "Call Ada 📅 2026-12-10 ⏳ 2026-12-11 ⏫ 🔁 every week");
+});
+
+test("completeTask folds a recurrence spawn into one write", async () => {
+  const item = task("Sweep floors", { repeat: "every week", due: "2026-12-09" });
+  const calls: { edit?: unknown } = {};
+  const host = {
+    readNote: async (path: string) => ({ path, source: "- [ ] Sweep floors 🔁 every week 📅 2026-12-09 #task\n", revision: "r1" }),
+    planTaskCompletion: async () => ({
+      startByte: 0, endByte: 40, replacement: "- [x] Sweep floors 🔁 every week 📅 2026-12-09 #task [completion:: 2026-12-09]",
+      nextLine: "- [ ] Sweep floors 🔁 every week 📅 2026-12-16 #task",
+    }),
+    editNote: async (request: unknown) => { calls.edit = request; return { path: "Notes/Alpha.md", source: "", revision: "r2" }; },
+  } as unknown as Parameters<typeof completeTask>[0];
+  const result = await completeTask(host, item, true, TODAY);
+  assert.equal(result.outcome, "saved");
+  assert.equal(result.nextLine, "- [ ] Sweep floors 🔁 every week 📅 2026-12-16 #task");
+  assert.deepEqual(calls.edit, {
+    path: item.path, revision: "r1",
+    patches: [{
+      startByte: 0, endByte: 40,
+      replacement: "- [x] Sweep floors 🔁 every week 📅 2026-12-09 #task [completion:: 2026-12-09]\n- [ ] Sweep floors 🔁 every week 📅 2026-12-16 #task",
+    }],
+  });
+  // No spawn: one patch, unchanged.
+  assert.deepEqual(foldCompletion({ startByte: 1, endByte: 2, replacement: "x" }, null, "a\r\nb"),
+    [{ startByte: 1, endByte: 2, replacement: "x" }]);
+  assert.deepEqual(foldCompletion({ startByte: 1, endByte: 2, replacement: "x" }, "next", "a\r\nb"),
+    [{ startByte: 1, endByte: 2, replacement: "x\r\nnext" }]);
 });
 

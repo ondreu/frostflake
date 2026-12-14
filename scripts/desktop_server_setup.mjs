@@ -336,49 +336,55 @@ try {
   firstSession = undefined;
 
   // 6. First-run restore: a new vault restores the synthetic kit from its
-  // words and passphrase through Settings → Sync → Restore from recovery kit.
-  // A server issues only one setup code, so the restore claims a second,
-  // separate server with its own code.
-  const restoreServerState = join(workspace, "restore-server-state");
-  await mkdir(restoreServerState, { mode: 0o700 });
-  const restoreCode = spawnSync(serverBinary, [restoreServerState, "setup-code"], { encoding: "utf8" });
-  assert.equal(restoreCode.status, 0, restoreCode.stderr);
-  const restoreProcess = spawn(serverBinary, [restoreServerState, "serve", "127.0.0.1:0"], {
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-  children.push(restoreProcess);
-  const restoreAddress = await new Promise((resolveLine, reject) => {
-    let buffered = "";
-    restoreProcess.stderr.on("data", (chunk) => {
-      buffered += chunk;
-      const line = buffered.split("\n").slice(0, -1).find((part) => part.includes("listening on "));
-      if (line) resolveLine(line.match(/listening on (\S+)/)[1]);
-    });
-    restoreProcess.once("exit", (code) => reject(new Error(`restore server exited with ${code}`)));
-  });
+  // words and passphrase through Settings → Sync → Restore from recovery
+  // kit, against the SAME server the first window claimed. A wrong
+  // passphrase is refused in words and admits nothing; the right one
+  // re-admits this device to that vault, and the note the first window
+  // synced arrives byte for byte. (Before the recover flow existed this
+  // step claimed a second, separate server and no note ever arrived.)
   const restoreConfig = join(workspace, "restore-config");
   const restorePlaces = join(workspace, "Restore");
   await mkdir(restorePlaces);
   const restored = await launch(restoreConfig, restorePlaces);
   restoreSession = restored.sessionId;
   await createVault(restored.window, "Restore");
+  const restoredVault = join(restorePlaces, "Restore");
   await openSync(restored.window);
   await restored.window.click(await restored.window.button("Restore from recovery kit"));
   const kitForm = "form[aria-label='Restore from recovery kit']";
   await restored.window.until(`return document.querySelector("${kitForm}") !== null`);
   await setInput(restored.window, `${kitForm} label:nth-of-type(1) input`, "Restored desktop");
-  await setInput(restored.window, `${kitForm} label:nth-of-type(2) input`, `http://${restoreAddress}`);
-  await setInput(restored.window, `${kitForm} label:nth-of-type(3) input`, restoreCode.stdout.trim());
+  await setInput(restored.window, `${kitForm} label:nth-of-type(2) input`, proxy.address);
+  // No fresh setup code exists for this server any more; restoring must
+  // not need one. The field stays in the shared form, so send the spent
+  // code the first window used.
+  await setInput(restored.window, `${kitForm} label:nth-of-type(3) input`, setupCode.stdout.trim());
   await setInput(restored.window, `${kitForm} textarea`, words.join(" "));
+  await setInput(restored.window, `${kitForm} input[type=password]`, "a wrong synthetic passphrase");
+  await restored.window.click(await restored.window.button("Restore this vault"));
+  await restored.window.until(`return document.querySelector("${kitForm} p[role='alert']")?.textContent
+    === "The words or passphrase do not match. Check both and try again."`);
+  await restored.window.until(`return document.querySelector("${kitForm}") !== null`);
+  console.log("restore: a wrong passphrase was refused in words");
   await setInput(restored.window, `${kitForm} input[type=password]`, KIT_PASSPHRASE);
   await snap(restored.window, "desktop-restore-from-kit");
   await restored.window.click(await restored.window.button("Restore this vault"));
   await restored.window.until("return document.querySelector(\"section[aria-label='Add a server device'] button\")?.textContent === 'Add a device'");
   await snap(restored.window, "desktop-restore-from-kit-done");
+  // The device list refreshes asynchronously after the restore lands;
+  // wait for it instead of reading it once (flake, run 49185713458).
+  await restored.window.until("return [...document.querySelectorAll('.server-devices .device-name')].some((name) => name.textContent === 'Restored desktop')");
+  const restoredDevices = await restored.window.run(
+    "return [...document.querySelectorAll('.server-devices .device-name')].map((n) => n.textContent)");
+  assert.ok(restoredDevices.includes("Restored desktop"), `restored device not listed: ${restoredDevices}`);
+  await waitFor(async () => {
+    const [a, b] = [await files(restoredVault), await files(firstVault)];
+    return a["From the desktop.md"] !== undefined && a["From the desktop.md"] === b["From the desktop.md"];
+  }, "the first window's exact note bytes on the restored device", 500);
   const restoreLog = await readFile(`${restoreConfig}.log`, "utf8").catch(() => "");
   assert.ok(!restoreLog.includes(KIT_PASSPHRASE) && !restoreLog.includes(words.join(" ")),
     "the restore wrote a kit secret to the app log");
-  console.log("restore: a new vault restored the passphrase kit through the window without leaking its secrets");
+  console.log("restore: the passphrase kit restored the same vault through the window, notes byte for byte, without leaking its secrets");
 
   console.log("Desktop server setup checks passed: the first window claimed the server through the recovery-kit "
     + "screen, the second joined by link and code, notes crossed both ways byte for byte, and the second showed "

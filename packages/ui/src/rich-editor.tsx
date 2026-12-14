@@ -14,6 +14,7 @@ import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
 import { PropertiesCard } from "./properties";
 import { decideDraftAsync, DraftQueue, draftForOpen } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
+import { foldCompletion, localDate } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
 import { BlockControls } from "./block-controls";
@@ -2355,11 +2356,11 @@ class NoteController {
   }
 
   /** Writes one step list atomically and applies the note that results; false when it did not write. */
-  private async commit(steps: Step[], conflict: string, restoreByte?: number): Promise<boolean> {
+  /** Writes planned patches (already core-planned) through the shared tail. */
+  private async commitPatches(patches: Patch[], conflict: string, restoreByte?: number): Promise<boolean> {
     const base = this.base;
     if (!base) return false;
     try {
-      const patches = await this.env.host.planTransaction(base.source, steps);
       const saved = await this.env.host.editNote({ path: base.path, revision: base.revision, patches });
       await this.adopt(saved, { restoreByte });
       if (saved.source !== base.source) {
@@ -2382,6 +2383,34 @@ class NoteController {
     }
   }
 
+  /** Plans steps through the transaction and writes them. */
+  private async commit(steps: Step[], conflict: string, restoreByte?: number): Promise<boolean> {
+    const base = this.base;
+    if (!base) return false;
+    try {
+      const patches = await this.env.host.planTransaction(base.source, steps);
+      return this.commitPatches(patches, conflict, restoreByte);
+    } catch (error) {
+      const result = error as { kind?: string; recovery_id?: string; code?: string } | null;
+      if (result?.kind === "conflict" || result?.code === "stale_unit") {
+        const latest = await this.env.host.readNote(base.path);
+        await this.adopt(latest);
+        this.env.onStatus(conflict);
+      } else if (result?.kind === "recovery_required" && result.recovery_id) {
+        this.env.onRecovery(result.recovery_id);
+        this.env.onStatus(RECOVERY);
+      } else {
+        this.env.onStatus(errorMessage(error));
+      }
+      return false;
+    }
+  }
+
+  /** Writes steps already planned against this base (task completions). */
+  private async commitSteps(steps: Step[], conflict: string): Promise<boolean> {
+    return this.commit(steps, conflict);
+  }
+
   /** Ticks or unticks the task of the list item at a node position. */
   toggleTaskAt(pos: number | undefined): void {
     if (pos === undefined || !this.env.canWrite) return;
@@ -2394,15 +2423,58 @@ class NoteController {
       if (!base) return;
       const current = findUnit(base.units, hash, start);
       if (!current?.task) return;
-      const { offset, checked } = current.task;
-      const step: Step = {
-        unitHash: current.hash,
-        startUtf16: utf16At(base.bytes, offset),
-        endUtf16: utf16At(base.bytes, offset + 1),
-        text: checked ? " " : "x",
-      };
-      if (await this.commit([step], CONFLICT_TASK)) {
-        this.env.onStatus(checked ? "Task reopened." : "Task done.");
+      const { checked } = current.task;
+      const done = !checked;
+      const today = localDate(new Date());
+      // The planner works on whole lines; a list item's unit may span
+      // continuation lines, so plan against its first line only. Ranges
+      // here are UTF-8 bytes (units, patches, the core), never string
+      // indices - find the line end in the raw bytes.
+      const itemStart = current.start;
+      let lineEnd = base.bytes.length;
+      for (let i = itemStart; i < base.bytes.length; i++) {
+        if (base.bytes[i] === 10) { lineEnd = i; break; }
+      }
+      if (lineEnd > itemStart && base.bytes[lineEnd - 1] === 13) lineEnd -= 1;
+      const itemRange = { start_byte: itemStart, end_byte: lineEnd };
+      try {
+        // The one completion semantics: mark + completion stamp, and the
+        // next occurrence after a recurring line - planned by the core
+        // against the whole line, folded into this unit's steps.
+        const host = this.env.host;
+        let patches: Patch[] | null = null;
+        let spawned = false;
+        if (host.planTaskCompletion) {
+          const wire = await host.planTaskCompletion(base.source, itemRange, done, today);
+          if (!wire) return;
+          patches = foldCompletion(
+            { startByte: wire.startByte, endByte: wire.endByte, replacement: wire.replacement },
+            wire.nextLine ?? null, base.source);
+          spawned = !!wire.nextLine;
+        } else if (host.planTaskEdit) {
+          const patch = await host.planTaskEdit(base.source, itemRange,
+            { kind: "status", status: done ? "done" : "open", today });
+          if (!patch) return;
+          patches = [patch];
+        } else {
+          return;
+        }
+        // The completion patch covers the whole line (and, on a
+        // recurrence spawn, the next line after it): outside this
+        // unit's content range, so it cannot go through transaction
+        // steps. Write it directly at the base revision instead -
+        // same revision check, same adopt tail.
+        if (await this.commitPatches(patches, CONFLICT_TASK)) {
+          if (done && !checked && spawned) {
+            this.env.onStatus(t("tasks.doneSpawned", "Task done. Next occurrence added."));
+          } else if (done && !checked) {
+            this.env.onStatus(t("tasks.donePlain", "Task done."));
+          } else {
+            this.env.onStatus(t("tasks.reopened", "Task reopened."));
+          }
+        }
+      } catch (error) {
+        this.env.onStatus(errorMessage(error));
       }
     });
   }
@@ -3162,6 +3234,15 @@ class NoteController {
     if (item.id === "code") {
       this.menu = { ...menu, kind: "languages", query: "", selected: 0 };
       this.env.changed();
+      return true;
+    }
+    // A slash Task carries the vault's filter tag, so editor capture
+    // lands in the Tasks view like an Add-task line does.
+    if (item.id === "task" && this.env.host.taskFilter) {
+      void this.env.host.taskFilter().then(
+        (filter) => this.insertMarkdown(insertFor(item, undefined, filter || undefined)),
+        () => this.insertMarkdown(insertFor(item)),
+      );
       return true;
     }
     if (item.id === "template") {

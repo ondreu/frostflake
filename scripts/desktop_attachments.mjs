@@ -239,7 +239,7 @@ try {
 
   // 1. Gallery.md: every local image reaches a decoded state; the TIFF through conversion.
   await window.open("Gallery.md");
-  await window.until(`return document.querySelector('p.status')?.textContent === 'Note loaded.'`);
+  await window.until(`return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null`);
   await window.until(`
     const images = [...document.querySelectorAll('img.att-embed, img.att-markdown')];
     return images.length === 4 && images.every((image) => image.complete && image.naturalWidth > 0);

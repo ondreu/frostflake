@@ -275,7 +275,16 @@ wait "$DRIVER_PID" 2>/dev/null || true
 
 # Secret-store step failures are logged by the app to stderr (step names
 # only, never values); surface them for diagnosis.
-"$ADB" logcat -d 2>/dev/null | grep 'secret store:' | tail -5 || true
+timeout 20 "$ADB" logcat -d 2>/dev/null | grep 'secret store:' | tail -5 || true
+
+# After a successful restore the note still has to sync down; wait for it
+# to appear under KitB before the byte check (bounded, synthetic data).
+if [ $overall -eq 0 ]; then
+  for _ in $(seq 1 60); do
+    [ -n "$(note_bytes KitB 2>/dev/null)" ] && break
+    sleep 2
+  done
+fi
 
 if [ $overall -eq 0 ]; then
   ACTUAL_SHA=$(note_bytes KitB | sha256sum | awk '{print $1}')
@@ -283,6 +292,9 @@ if [ $overall -eq 0 ]; then
     verdict note_byte_for_byte 1
   else
     verdict note_byte_for_byte 0; overall=1
+    # Diagnostika selhani: jen cesty, velikosti a hashe (synteticka data).
+    "$ADB" shell "ls -la '$DATA/vaults/KitB' '$DATA/vaults/KitB/Inbox' 2>/dev/null; find '$DATA/vaults' -name 'KitNote.md' -exec ls -l {} + -exec sha256sum {} + 2>/dev/null" 2>/dev/null | tr -d '\r' | head -20 || true
+    printf 'expected sha256 %s len %s\n' "$EXPECTED_SHA" "$(sha256sum < "$WORK/note.md" | awk '{print $1}')"
   fi
 fi
 

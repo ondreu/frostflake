@@ -1,5 +1,67 @@
 # Verification
 
+## Recovery-kit restore rejoins its vault (December 13, 2026, iris/android-kit-restore)
+
+Bug: Restore from recovery kit claimed a brand-new vault on a fresh
+server instead of rejoining the kit's vault, so a wrong passphrase was
+silently accepted into an empty vault whose notes never synced to the
+real one. Fix: `POST /v1/recover` (`store.recover_vault`,
+`recover_device`), rotated epoch keys unwrapped from recovery wraps at
+restore time and persisted by the host, and a root-admitted device
+admitted by the server for every epoch blob. Protocol note:
+`docs/crypto.md` 4.11.
+
+Tests that pin it:
+
+- `crates/pkm-sync-native/tests/setup.rs`:
+  `a_passphrase_kit_restores_the_same_vault_and_its_notes` (wrong
+  passphrase and a foreign kit refused, nothing admitted; right
+  passphrase rejoins the same vault and its note arrives byte for
+  byte) and `a_rotated_vault_restores_its_notes_from_the_kit` (fails
+  without either epoch gate: no persisted recovery-unwrapped keys, or
+  the server refusing pre-join epoch blobs).
+- `scripts/desktop_server_setup.mjs` step 6: same-server restore after
+  the removal rotation, wrong passphrase refused in words first, right
+  passphrase re-admits, earlier note byte for byte.
+- `scripts/android_kit_restore.sh`: the emulator end-to-end check
+  (claim, sync a synthetic note, fresh install, wrong passphrase
+  writes nothing, right passphrase restores byte for byte).
+
+Gate on the exact final SHA (check, web, desktop, docker, windows,
+supply-chain): see the task report for that SHA; no commit follows a
+green run except this documentation.
+## Vault trash: delete moves to .trash with restore (December 13, 2026)
+
+Branch `iris/trash` from `origin/main` (`7855503`). Deleting a note (batch
+`delete`, MCP `delete_note`, the UI delete) moves the file to
+`.trash/<its relative path>` instead of removing it, numbered on repeats
+(`Note (2).md`), with a `.trash-meta/<path>.json` sidecar (original path +
+deletion time) written beside it. Restore moves the file back to its
+original path (numbered when taken, receipt says so); delete forever
+removes file + sidecar behind explicit write mode. Broken links are
+reported on delete exactly as before and resolve again on restore (the
+file returns to the same path). Undo of a delete moves the trashed file
+back, never a second copy. `.trash`/`.trash-meta` sync like any folder
+(`SyncRules` default `sync_trash: true`; the mesh rides the same sync
+adapter), so restores agree across devices with no resurrection; an
+external vault's `trashOption: "system"` still uses `.trash` (recorded
+in `docs/design/PARITY.md`).
+
+- Rust (failing-first, then green): `pkm_core::trash` planners (first/
+  repeat/taken names, counter strip, meta paths, `trashOption` local/
+  system/undeclared); vault delete → trash → restore byte-identical
+  (BOM + CRLF), repeated deletes numbered, restore onto a taken path
+  numbered with `taken: true`, external-vault `system` still `.trash`,
+  undo move-back with no second copy (`crates/pkm-vault-fs/src/batch.rs`).
+- UI: `packages/ui/tests/trash.test.ts` (same planners); scenario steps
+  in `scripts/web_spike.mjs` (delete → trash → list → restore →
+  re-delete through the host) and `scripts/desktop_window.mjs`
+  (`trash_path`, `list_trash`/`restore_from_trash`/`delete_forever`
+  commands).
+- Gates on the final commit: `scripts/check.sh`, `scripts/web_checks.sh`,
+  `scripts/desktop_checks.sh` (details in the task report).
+
+
 ## CMR-04 follow-up: passphrase on every kit restore (December 13, 2026)
 
 The restore screen in Settings → Sync and in first-run "Join a synced vault"
@@ -286,7 +348,30 @@ Latest: December 12, `a76b99c`, CI gate green on all six jobs. Tests in `pkm-mes
 
 ## No-lost-edit properties
 
-Latest: December 13, gate `3af2550` green on all six jobs (oracle fix: a killed pull no longer counts as synced; shrunk case Edit → KillPull → own Delete pinned as a deliberate discard; it had failed CI at random). First run: gate `a7a90af`. `tests/no_lost_edit_props.rs` in `pkm-sync`, `pkm-sync-server` and `pkm-mesh`: random interleavings of edits, offline periods and syncs end with every edit either in the merged text or in a visible conflict record. No production bug. Known gap: the server's pending-conflict record exists only on the device that lost the compare-and-swap.
+Latest: December 13, gate `3af2550` green on all six jobs (oracle fix: a killed pull no longer counts as synced; shrunk case Edit → KillPull → own Delete pinned as a deliberate discard; it had failed CI at random). First run: gate `a7a90af`. `tests/no_lost_edit_props.rs` in `pkm-sync`, `pkm-sync-server` and `pkm-mesh`: random interleavings of edits, offline periods and syncs end with every edit either in the merged text or in a visible conflict record. No production bug. The server pending-conflict gap it named (record only on the CAS loser) is closed December 2026; see below.
+
+## Shared pending conflicts and merge closures (sync gaps)
+
+December 2026, branch `iris/sync-gaps`. Protocol change: the CAS loser
+seals a `ConflictRecord` (file, path, kind, ranges, both revisions,
+base revision, pending head, publisher, key epoch) and publishes it to
+`POST /v1/vaults/{vault}/conflicts`; `GET /conflicts` serves every
+record and `DELETE /conflicts/{file}` answers one bound to its pending
+head, consistent with `POST /v1/recover` (vault-scoped, device-token
+auth, plain refusals). Every device adopts shared records on pull
+(head must still match, seal and digest verified, other side fetched
+from retained history or skipped), and a resolution on any device
+deletes the server record and prunes it everywhere (head moved past
+the shown revision). The losing side is preserved as a retained
+(seq-0) server version so every device can fetch it. Tests:
+`a_pending_conflict_is_visible_and_resolvable_on_every_device`
+(red first: laptop listed 0 records) plus the `no_lost_edit_props`
+oracle now asserting shown-side agreement and retention via bases or
+retained history (3/3 runs green). Merge closures (algorithm 14):
+line-disjoint edits inside opaque blocks and both-deleted base lines
+merge (`a_fence_insertion_merges_with_another_lines_edit`,
+`lines_deleted_by_both_sides_do_not_block_disjoint_edits`, corpus
+12 of 36 -> 10 of 36).
 
 ## Automated crypto checks (cargo-deny, KATs, fuzzing, properties)
 

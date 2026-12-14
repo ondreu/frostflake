@@ -164,11 +164,11 @@ async function createVault(name) {
     "shell after create", 120000);
 }
 
-// Phone shell: Home (Explorer list) -> header gear (aria-label "Settings")
-// -> dialog categories -> Sync section button. At the emulator's 1080 px
-// width the app may render the desktop shell instead (`.vault-panel`,
-// labelled Settings button in the toolbar, `.settings-workspace`);
-// handle both, since neither layout is guaranteed.
+// Phone shell: Explorer (files) list -> header gear (aria-label
+// "Settings") -> dialog categories -> Sync section button. At the
+// emulator's 1080 px width the app may render the desktop shell instead
+// (.vault-panel, labelled Settings button in the toolbar,
+// .settings-workspace); handle both, since neither layout is guaranteed.
 async function openSyncSettings() {
   // Desktop shell first: no phone dock, Settings opens a workspace panel.
   const desktop = await evaluate(`(() => {
@@ -249,6 +249,10 @@ const RESTORE_FORM = `form[aria-label='Restore from recovery kit']`;
 const SETUP_FORM = `form[aria-label='Set up this server']`;
 const CHECK_FORM = `form[aria-label='Check the recovery kit']`;
 const SERVER_DONE = `document.querySelector("section[aria-label='Add a server device'] button")?.textContent === "Add a device"`;
+const RESTORE_DONE = `document.querySelector(${JSON.stringify(RESTORE_FORM)}) === null
+    && (document.querySelector("section[aria-label='Add a server device']") !== null
+      || document.querySelector(".sync-setup-actions button")?.textContent === "Add a device"
+      || !!document.querySelector("section[aria-label='Server devices']"))`;
 
 async function main() {
   await connect();
@@ -313,7 +317,12 @@ async function main() {
   }
   if (!(await clickText("Finish setup"))) { verdict("a_setup_finish", false); return; }
   if (!(await waitFor(SERVER_DONE, "server panel after claim", 120000))) {
-    verdict("a_claimed", false); return;
+    const probe = await evaluate(`(() => {
+      const alert = document.querySelector("dialog.phone-settings p[role='alert']")
+        ?? document.querySelector("p[role='alert']");
+      return { alert_present: !!alert, alert_len: alert ? String(alert.textContent).length : 0 };
+    })()`).catch(() => null);
+    verdict("a_claimed", false, { probe: probe ?? {} }); return;
   }
   verdict("a_claimed", true);
   await closeSettings();
@@ -365,7 +374,25 @@ async function main() {
   // Right passphrase: restores against the same server.
   await fill(`${RESTORE_FORM} input[type="password"]`, KIT_PASSPHRASE, "right passphrase");
   if (!(await clickText("Restore this vault"))) { verdict("b_right_submit", false); return; }
-  const restored = await waitFor(SERVER_DONE, "server panel after restore", 180000);
+  // Restaurace vola onStarted -> hlavni Sync pohled. Predikat RESTORE_DONE
+  // (formular pryc + server panel/pristroj) muze minout mirne jiny rezim;
+  // proto cekej i na prosty zanik restore formulare.
+  const restored = await waitFor(
+    `${RESTORE_DONE} || document.querySelector(${JSON.stringify(RESTORE_FORM)}) === null`,
+    "server panel after restore", 180000);
+  if (!restored) {
+    const probe = await evaluate(`(() => {
+      const alert = document.querySelector("p[role='alert']");
+      return {
+        restore_form: !!document.querySelector(${JSON.stringify(RESTORE_FORM)}),
+        server_panel: !!document.querySelector("section[aria-label='Add a server device']"),
+        server_devices: !!document.querySelector("section[aria-label='Server devices']"),
+        alert_present: !!alert,
+        alert_len: alert ? String(alert.textContent).length : 0,
+      };
+    })()`).catch(() => null);
+    verdict("b_right_probe", false, { probe: probe ?? {} });
+  }
   verdict("b_right_restored", !!restored);
   if (!restored) { verdict("b_done", false); return; }
 
