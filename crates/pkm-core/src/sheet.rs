@@ -392,7 +392,7 @@ pub fn sheet_json_ex(source: &str, delimiter: Option<char>) -> String {
 ///
 /// Row 1 is the header. A body cell whose text starts with `=` holds a
 /// formula; every other cell is plain. The same engine, number format and
-/// error values as Markdown table formulas are used (docs/table-formulas.md).
+/// error values as the CSV formula engine uses (docs/table-formulas.md).
 /// `None` marks a plain cell. Values are display-only: the CSV is never
 /// changed and a cell edit still writes the formula text, not the number.
 pub fn recalculate_sheet(source: &str) -> Result<Vec<Vec<Option<String>>>, SheetError> {

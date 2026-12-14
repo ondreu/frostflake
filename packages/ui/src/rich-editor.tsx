@@ -445,7 +445,6 @@ type ViewState = {
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
-  recalculate: (unit: Unit) => void;
   mermaid?: MermaidParts;
   undo: () => void;
   redo: () => void;
@@ -476,7 +475,7 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
           onStructure={view.canWrite ? view.structure : undefined}
-          onPlanEdit={view.canWrite ? view.planTable : undefined} onRecalculate={view.canWrite ? view.recalculate : undefined}
+          onPlanEdit={view.canWrite ? view.planTable : undefined}
           onUndo={view.undo} onRedo={view.redo} />
       );
     } else if (kind === "callout") {
@@ -2526,8 +2525,9 @@ class NoteController {
       }
       const { host } = this.env;
       const range = { start: current.start, end: current.end };
-      const patch = edit ? await host.planTableEdit(base.source, range, edit) : null;
-      const patches = edit ? (patch ? [patch] : []) : await host.recalculateTable(base.source, range);
+      if (!edit) return;
+      const patch = await host.planTableEdit(base.source, range, edit);
+      const patches = patch ? [patch] : [];
       if (!patches.length) {
         this.env.onStatus(t("grid.unchanged", "The table is up to date."));
         return;
@@ -3605,7 +3605,6 @@ export default function RichEditor(props: PreviewProps) {
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
-    recalculate: (unit) => controller.planTable(unit),
     mermaid: undefined,
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },

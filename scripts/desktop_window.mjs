@@ -322,6 +322,54 @@ try {
   await window.type(field, "Spare; check\uE007");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
+  // CSV tables: a fenced block is a live grid, a Markdown table offers both
+  // conversion choices, and a CSV attachment embeds as the same grid.
+  {
+    const blockPath = "Data/CSV block.md";
+    const blockSource = "# Parts\n\n```csv\nname,qty\nPump,2\n```\n\nEnd.\n";
+    await writeFile(join(vault, blockPath), encode(blockSource));
+    await window.goTo(blockPath);
+    await window.until("return document.querySelector('[data-csv-block=\"0\"]') !== null");
+    const cell = await window.css('[data-csv-block="0"] [data-row="1"][data-column="1"]');
+    await window.click(cell);
+    await window.type(cell, "\uE007");
+    const field = await window.css('[data-csv-block="0"] input[aria-label="Cell B2"]');
+    await window.type(field, "=2*3\uE007");
+    await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
+    assert.equal(await readFile(join(vault, blockPath), "utf8"), blockSource.replace("Pump,2", "Pump,=2*3"));
+    await window.until("return document.querySelector('[data-csv-block=\"0\"] [data-row=\"1\"][data-column=\"1\"]')?.textContent.trim() === '6'");
+
+    const tableSource = "| Name | Qty |\n| --- | --- |\n| Pump | 6 |\n";
+    for (const [name, choice, expected] of [
+      ["Data/CSV convert block.md", "Convert to a CSV block in this note", "```csv\nName,Qty\nPump,6\n```\n"],
+      ["Data/CSV convert file.md", "Save as a CSV file in attachments", null],
+    ]) {
+      await writeFile(join(vault, name), encode(tableSource));
+      await window.goTo(name);
+      await window.until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Add formula')`);
+      await window.click(await window.find("xpath", "//button[normalize-space()='Add formula']"));
+      await window.until(`return document.body.innerText.includes('Formulas need a CSV table. Convert this table?')`);
+      await window.click(await window.find("xpath", `//button[normalize-space()='${choice}']`));
+      if (expected) {
+        await window.until(`return document.querySelector('.preview .ProseMirror')?.textContent.includes('Name,Qty') === true`);
+        assert.equal(await readFile(join(vault, name), "utf8"), expected);
+      } else {
+        await window.until(`return document.querySelector('.preview .ProseMirror')?.textContent.includes('CSV convert file.csv') === true`);
+        assert.equal(await readFile(join(vault, "Attachments/CSV convert file.csv"), "utf8"), "Name,Qty\nPump,6\n");
+      }
+    }
+
+    const embedPath = "Data/CSV embedded.md";
+    await writeFile(join(vault, embedPath), encode("See:\n\n![[Parts data.csv]]\n"));
+    await writeFile(join(vault, "Attachments/Parts data.csv"), encode("Qty,Total\n2,=A2*3\n"));
+    await window.goTo(embedPath);
+    await window.until("return document.querySelector('[title=\"=A2*3\"]')?.textContent.trim() === '6'");
+    for (const path of [blockPath, "Data/CSV convert block.md", "Data/CSV convert file.md",
+      "Data/CSV embedded.md", "Attachments/CSV convert file.csv", "Attachments/Parts data.csv"]) {
+      await rm(join(vault, path), { force: true });
+    }
+  }
+
   // Read-only tasks: the vault is external and must not be writable; the Tasks
   // view still lists the fixture's #task lines (whole-vault scan, not just the
   // daily folder or the open note).
@@ -478,7 +526,7 @@ try {
     ["Part", "Qty", "Valve", "2", "Pump", "1"]);
   assert.deepEqual(await window.run("return [...document.querySelectorAll('dialog[open] .sheet-letter')].map((cell) => cell.textContent)"),
     ["A", "B"]);
-  await window.until("return document.querySelector('dialog[open] .cell-bar input[aria-label=\"Formula bar\"]')?.readOnly === false");
+  await window.until("return document.querySelector('dialog[open] .cell-bar input[aria-label=\"Cell contents\"]')?.readOnly === false");
   await window.click(await window.find("xpath", "//dialog[@aria-label='Table']//button[normalize-space()='Close']"));
   await window.until("return document.querySelector('dialog[open][aria-label=Table]') === null");
   await rm(join(vault, "Embeds"), { recursive: true });

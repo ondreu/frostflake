@@ -2435,3 +2435,11 @@ Gate 49053066723 on `e13a326`: all five other jobs green; desktop reached the tw
   324/324 pass on the audit tree (SHA recorded in the task report).
 
 Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop apps paired over loopback and synced a note byte for byte") but the Node process stayed alive because the second tauri-driver's WebKit child kept a stdio pipe open; CI cancelled the job at its timeout. The harness now kills the driver's process group and exits cleanly. Final gate is dispatched on the exact fix SHA; no further commit follows a green run.
+
+## CSV tables (branch `iris/csv-tables`)
+
+- Formulas live only in CSV. Markdown `value %% =FORMULA %%` cell storage, `pkm_core::table_recalc`, the `recalculateTable` host methods and MCP tool, the Markdown grid formula bar and their tests/fixtures were removed. A `%% … %%` Markdown cell is plain text; Markdown tables keep cell/row/column edits, sort, alignment and export.
+- New `pkm_core::csv_block` locates `csv`/`tsv` fences and plans cell and row byte patches inside them; `table_to_block`/`block_to_table` convert both ways. `pkm_core::sheet` gained row insert/delete patches. Display values come from `pkm-formula` and are never written.
+- Hosts: lazy `pkm_sheets.wasm` exports (`pkm_csv_block`, `pkm_csv_block_edit`, `pkm_table_to_csv_block`, `pkm_csv_block_to_table`, `pkm_csv_to_markdown_table`), desktop Tauri commands, and MCP `read_csv_block`, `edit_csv_block`, `convert_table_to_csv` (block/file with `dry_run`) and `convert_csv_block_to_table`.
+- UI: a fence renders as the CSV grid; `![[name.csv]]` embeds as the same grid; a Markdown table's Add formula / leading `=` offers conversion to a CSV block (default) or a CSV attachment. Web (OPFS and IndexedDB), Linux desktop and the phone layout share the components; `web_spike` and `desktop_window` exercise the four journeys.
+

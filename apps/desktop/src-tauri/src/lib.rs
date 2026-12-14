@@ -2978,6 +2978,56 @@ fn plan_cell_edit(source: String, row: usize, column: usize, value: String) -> S
     pkm_core::sheet::cell_edit_json(&source, row, column, &value)
 }
 
+/// A CSV/TSV fence in a note: its grid, display values and byte range.
+#[tauri::command]
+fn csv_block(source: String, index: usize) -> String {
+    pkm_core::csv_block::csv_block_json(&source, index)
+        .unwrap_or_else(|error| serde_json::json!({ "error": error.to_string() }).to_string())
+}
+
+#[derive(serde::Deserialize)]
+struct CsvBlockEditRequest {
+    index: usize,
+    edit: pkm_core::csv_block::CsvBlockEdit,
+}
+
+/// One cell or row edit inside a fence, as a note-level byte patch.
+#[tauri::command]
+fn plan_csv_block_edit(source: String, request: String) -> String {
+    match serde_json::from_str::<CsvBlockEditRequest>(&request) {
+        Ok(request) => pkm_core::csv_block::edit_json(&source, request.index, &serde_json::to_string(&request.edit).unwrap_or_default()),
+        Err(_) => "{\"error\":\"invalid_request\"}".to_owned(),
+    }
+}
+
+/// Wraps a Markdown table range in a CSV/TSV fence as one byte patch.
+#[tauri::command]
+fn table_to_csv_block(source: String, start: usize, end: usize, info: String) -> String {
+    match pkm_core::csv_block::table_to_block(&source, start, end, &info) {
+        Ok(patch) => serde_json::json!({
+            "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
+        }).to_string(),
+        Err(error) => serde_json::json!({ "error": error }).to_string(),
+    }
+}
+
+/// Converts a fence back to a Markdown table of shown values.
+#[tauri::command]
+fn csv_block_to_table(source: String, index: usize) -> String {
+    match pkm_core::csv_block::block_to_table(&source, index) {
+        Ok(patch) => serde_json::json!({
+            "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
+        }).to_string(),
+        Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
+    }
+}
+
+/// CSV text as a Markdown table of shown values (formulas dropped).
+#[tauri::command]
+fn csv_to_markdown_table(csv: String, delimiter: Option<char>) -> String {
+    serde_json::json!({ "markdown": pkm_core::table::csv_to_markdown_table(&csv, delimiter) }).to_string()
+}
+
 /// Plans one Markdown table cell edit in the table unit at `start..end`
 /// (JSON patch, `null`, or `{"error"}`); the preview writes it with
 /// `edit_note`.
@@ -4024,6 +4074,11 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         plan_base_view_edit,
         template_from_fields,
         plan_cell_edit,
+        csv_block,
+        plan_csv_block_edit,
+        table_to_csv_block,
+        csv_block_to_table,
+        csv_to_markdown_table,
         plan_table_cell_edit,
         plan_table_edit,
         plan_canvas_edit,

@@ -207,7 +207,7 @@ pub fn csv_block_json(source: &str, index: usize) -> Result<String, CsvBlockErro
 }
 
 /// One edit of a CSV block. Row indices include the header at row 0.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CsvBlockEdit {
     SetCell {

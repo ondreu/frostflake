@@ -116,7 +116,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
             "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
             "list_home_cards",
-            "vault_access", "list_note_types", "query_base", "read_sheet",
+            "vault_access", "list_note_types", "query_base", "read_sheet", "read_csv_block",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
@@ -233,6 +233,20 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert exact_list == tagged_list, exact_list
         escape = await client.tool("list_notes", {"folder": "../"})
         assert escape["isError"] is True, escape
+        # CSV blocks in notes: read the grid and display values, and plan a
+        # formula edit with dry_run while no writes are allowed.
+        block_note = root / "Block.md"
+        block_source = "# Parts\n\n```csv\nname,qty\nPump,2\n```\n\nEnd.\n"
+        block_note.write_bytes(block_source.encode())
+        block_read = (await client.tool("read_csv_block", {"path": block_note.name, "index": 0}))["structuredContent"]
+        assert block_read["grid"]["rows"] == [["name", "qty"], ["Pump", "2"]], block_read
+        block_dry = (await client.tool("edit_csv_block", {
+            "path": block_note.name, "expected_revision": hashlib.sha256(block_source.encode()).hexdigest(),
+            "index": 0, "edit": {"op": "set_cell", "row": 1, "column": 1, "value": "=2*3"}, "dry_run": True,
+        }))["structuredContent"]
+        assert block_dry["dry_run"] is True and block_dry["changed"] is True, block_dry
+        assert block_note.read_bytes() == block_source.encode(), "dry run wrote the note"
+        block_note.unlink()
         # Nested tags: the tree counts inline and frontmatter tags; a rename dry run
         # lists its updates and writes nothing; a write without --allow-write is refused.
         tags_note = root / "Tags.md"
@@ -330,8 +344,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
                     "list_home_cards", "add_home_card", "update_home_card", "move_home_card",
                     "remove_home_card", "apply_home_change",
-                    "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
-                    "set_cell", "edit_canvas_card", "change_canvas", "edit_table",
+                    "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet", "read_csv_block", "read_csv_block",
+                    "set_cell", "edit_canvas_card", "change_canvas", "edit_table", "edit_csv_block", "convert_table_to_csv", "convert_csv_block_to_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs", "graph",

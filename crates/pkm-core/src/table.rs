@@ -1868,16 +1868,16 @@ mod tests {
     }
 
     #[test]
-    fn column_edits_keep_formula_comments_with_their_cells() {
+    fn column_edits_keep_cell_text_verbatim() {
         let table = "| Item | Qty | Total |\n|---|--:|--:|\n| Valve | 2 | 0 %% =B2*10 %% |\n| Pump | 1 | 0 %% =B3*10 %% |\n";
         let moved = apply_edit(table, &TableEdit::MoveColumn { from: 2, to: 0 }).unwrap();
-        // The comment travels with its cell, and its reference follows
-        // the Qty column to C (spreadsheet semantics).
+        // Markdown cells are plain text: a `%% … %%` cell moves verbatim and
+        // no references are rewritten (formulas live only in CSV).
         assert_eq!(
             moved,
-            "| Total | Item | Qty |\n|--:|---|--:|\n| 0 %% =C2*10 %% | Valve | 2 |\n| 0 %% =C3*10 %% | Pump | 1 |\n"
+            "| Total | Item | Qty |\n|--:|---|--:|\n| 0 %% =B2*10 %% | Valve | 2 |\n| 0 %% =B3*10 %% | Pump | 1 |\n"
         );
-        assert!(moved.contains("%% =C2*10 %% | Valve"));
+        assert!(moved.contains("%% =B2*10 %% | Valve"));
     }
 
     #[test]
