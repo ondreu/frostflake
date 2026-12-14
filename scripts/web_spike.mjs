@@ -2119,7 +2119,7 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row 1, column 2").fill("3");
   await page.evaluate(() => window.releaseEdit());
   await page.locator('.preview [data-cell="1:0"]', { hasText: "Valve | big" }).waitFor();
-  assert.equal(await page.getByLabel("Row 1, column 2").inputValue(), "3", "the typed text survives the redraw");
+  assert.equal(await page.getByLabel("Row 1, column 2").evaluate((cell) => cell.value ?? cell.textContent), "3", "the typed text survives the redraw");
   await page.getByLabel("Row 1, column 2").press("Enter");
   await waitForBytes(page, GATED, encode(gatedText.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
   // Both cells land when the second one is saved before the first save
