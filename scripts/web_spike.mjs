@@ -2497,12 +2497,13 @@ async function scenario(kind, url, workspace) {
   // The graph around the open note: the daily note links here; a node opens its note.
   await page.getByRole("button", { name: "Graph", exact: true }).click();
   const graphView = page.getByRole("region", { name: "Graph" });
-  await graphView.locator('svg.graph g[data-id="Research/Café sources.md"].current').waitFor();
-  assert.deepEqual(await graphView.locator("svg.graph g[data-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.id).sort()),
+  await graphView.locator('svg.graph circle.graph-node.current[data-id="Research/Café sources.md"]').waitFor();
+  assert.deepEqual(await graphView.locator("svg.graph circle.graph-node[data-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.id).sort()),
     [DAILY, "Research/Café sources.md"]);
-  assert.equal(await graphView.locator("svg.graph line").count(), 1);
+  assert.equal(await graphView.locator(".graph-node").count(), 2);
   await graphView.getByRole("button", { name: "Whole vault" }).click();
   await graphView.getByText("13 notes").waitFor();
+  await page.evaluate(() => { document.documentElement.dataset.motion = "reduce"; });
   await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
   const beside = page.getByRole("region", { name: "Open beside" });
   await beside.getByRole("heading", { name: "2026-12-05", level: 3 }).waitFor();
@@ -2510,6 +2511,7 @@ async function scenario(kind, url, workspace) {
   await beside.getByRole("button", { name: "Open in workspace" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
   assert.equal(await graphView.count(), 0);
+  await page.evaluate(() => { delete document.documentElement.dataset.motion; });
   // A note whose first H1 repeats its file name (properties first, as in this
   // fixture note) shows that heading once, in Preview only; in Source the
   // page heading is back above the raw Markdown. (Checked here, where no
