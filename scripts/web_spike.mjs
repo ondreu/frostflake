@@ -2842,12 +2842,16 @@ async function noteActions(kind, url) {
     // Delete: the preview lists the link that would break, then confirms.
     await page.getByLabel("View options", { exact: true }).click();
     await page.getByRole("button", { name: "Delete this note…" }).click();
-    const confirm = page.getByRole("dialog", { name: "Delete this note" });
+    // With the trash, the dialog moves the note there instead of deleting it.
+    const confirm = page.getByRole("dialog", { name: "Move to trash" });
     await confirm.getByText(/links to it will stop working/i).waitFor();
     assert.ok((await exportStore(page))["Archive/Moved note.md"], "the preview deleted nothing");
-    await confirm.getByRole("button", { name: "Delete note" }).click();
+    await confirm.getByRole("button", { name: "Move to trash" }).click();
     await confirm.waitFor({ state: "detached" });
-    assert.ok(!("Archive/Moved note.md" in await exportStore(page)), "the note is gone");
+    const afterDelete = await exportStore(page);
+    assert.ok(!("Archive/Moved note.md" in afterDelete), "the note left its folder");
+    assert.equal(Buffer.from(afterDelete[".trash/Archive/Moved note.md"] || "").toString("utf8"), "# Target note\n",
+      "the note waits in the trash byte for byte");
     assert.equal(await page.locator('.workspace-tab[data-active="true"]').count(), 1, "a tab is still active");
     assert.deepEqual(page.errors, []);
     report.noteActions.push({ store: kind, moved: true, deleted: true, broken: 1 });
