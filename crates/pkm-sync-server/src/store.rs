@@ -2610,7 +2610,12 @@ impl Store {
                 if body != body_of(version) {
                     return Ok(invalid("a version id was reused with different contents"));
                 }
-                earlier.push(from_sql(seq));
+                // Retained CAS losers (seq 0) are not replay answers: a
+                // group replay must still apply whole. Only real
+                // sequenced pushes count as earlier results.
+                if from_sql(seq) > 0 {
+                    earlier.push(from_sql(seq));
+                }
             }
         }
         if !earlier.is_empty() {
