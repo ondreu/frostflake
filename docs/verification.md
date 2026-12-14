@@ -2460,5 +2460,10 @@ Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop 
 - Gate 49237805669 on `f9cf9b3a7`: `check` failed only because the new test
   script lacked the executable bit; windows, docker, desktop, web and
   supply-chain passed. The mode is recorded as 100755 in the following commit.
+- Gate 49242575351 on `d9b223a3c`: `check`, docker, windows, desktop and
+  supply-chain passed; `web` failed in `web_hearth.mjs` at `search.fill("")`
+  after the IME Enter: navigation unmounted Hearth after the old 5 s probe,
+  leaving a stale combobox locator. The scenario now waits for the surface to
+  settle and re-enters Hearth whenever the search field is gone.
 - Final six-job gate: see the task report for the final SHA and run number; no
   success is claimed here without its result.

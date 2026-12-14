@@ -100,13 +100,19 @@ try {
   assert.equal(await page.locator(".hearth").count(), 1, "Enter during composition never navigates away");
   await search.evaluate((input) => input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "Hearth fixture" })));
   await search.press("Enter");
-  await page.waitForFunction(() => document.querySelector(".hearth [role=combobox]")?.getAttribute("aria-expanded") === "false"
-    || !document.querySelector(".hearth"), null, { timeout: 5_000 }).catch(() => {});
-  // Whether Enter opened the note (leaving Hearth) or just collapsed the
-  // results, re-enter Hearth so the rest of the scenario runs the same.
-  if (await page.locator(".hearth").count() === 0) {
-    await page.getByRole("button", { name: "Hearth", exact: true }).click();
+  await page.waitForTimeout(800);
+  await page.waitForFunction(() => {
+    const surface = document.querySelector(".hearth");
+    return !surface || !!surface.querySelector('input[role="combobox"]');
+  }, null, { timeout: 10_000 }).catch(() => {});
+  // Whether Enter opened the note (leaving Hearth) or only collapsed the
+  // results, re-enter Hearth when its search field is gone: navigation can
+  // finish after the earlier 5 s probe, which used to leave a stale locator.
+  if (await hearth.locator('input[role="combobox"]').count() === 0) {
+    const reopen = page.getByRole("button", { name: "Hearth", exact: true });
+    if (await reopen.count()) await reopen.click();
     await hearth.locator(".hearth-scroll").waitFor();
+    await hearth.locator('input[role="combobox"]').waitFor();
   }
   await search.fill("");
   await search.press("Escape");
