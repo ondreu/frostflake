@@ -902,6 +902,41 @@ fn merged_edit_is_kept_by_its_pending_record() {
     );
 }
 
+/// Regression from CI run 49247469895 (seed cc 19e86b8..., 2026-12-14):
+/// a push whose reply is dropped still commits [1] on the server, but the
+/// device keeps its older known head. Its later delete is therefore a
+/// tombstone against that older head. When the pull shows both the pushed
+/// version and the tombstone, the tombstone must not delete [1]: it was
+/// never locally discarded, and it must stay in a current file, in server
+/// history or in a pending record.
+#[test]
+fn dropped_reply_pushed_edit_survives_the_later_tombstone() {
+    let ops = [
+        Op::DropReply { device: 1 },
+        Op::Edit {
+            device: 1,
+            slot: 0,
+            token: 0,
+        },
+        Op::Sync { device: 1 },
+        Op::Edit {
+            device: 1,
+            slot: 1,
+            token: 1,
+        },
+        Op::DropReply { device: 1 },
+        Op::Delete {
+            device: 1,
+            slot: 1,
+        },
+    ];
+    let kept = run(&ops, 3);
+    assert!(
+        kept.contains(&"[1]\n".to_owned()),
+        "the committed edit [1] must survive the tombstone: {kept:?}"
+    );
+}
+
 /// Shrunk from a four-device red case (December 2026, cross-device
 /// conflicts): device 3 deletes Note-0 after syncing, device 1 edits the
 /// same slot and syncs, device 3 re-creates Note-0 unsynced. The
