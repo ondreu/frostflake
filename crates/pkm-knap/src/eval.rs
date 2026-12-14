@@ -213,7 +213,6 @@ impl<'a> Engine<'a> {
                 let right = self.evaluate(right)?;
                 Ok(match operator {
                     Binary::Eq => Value::Bool(equal(&left, &right)),
-                    Binary::NotEq => Value::Bool(!equal(&left, &right)),
                 })
             }
             Expr::Nullish(left, right) => {

@@ -206,7 +206,6 @@ pub enum Expr {
 #[derive(Clone, Copy, Debug)]
 pub enum Binary {
     Eq,
-    NotEq,
 }
 
 #[derive(Clone, Debug)]
@@ -376,7 +375,6 @@ impl ExprParser {
             let operator = match self.peek() {
                 Some(EToken::Op(op)) => match op.as_str() {
                     "==" => Some(Binary::Eq),
-                    "!=" => Some(Binary::NotEq),
                     _ => None,
                 },
                 _ => None,
