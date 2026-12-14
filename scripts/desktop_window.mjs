@@ -1729,6 +1729,71 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     assert.equal(targetAfter.slice(inserted.ok.cursor_byte, inserted.ok.cursor_byte + 4), "Body");
   }
 
+  // Vault API habit journey through the Tauri host: both storage targets,
+  // the grouped permission prompt, exact daily-note/CSV bytes and streaks.
+  const habitVault = join(workspace, "habit-vault");
+  await mkdir(join(habitVault, "Templates"), { recursive: true });
+  await mkdir(join(habitVault, "Attachments"), { recursive: true });
+  await writeFile(join(habitVault, "Templates/Daily.md"), encode("Daily {{date}}\n"));
+  await writeFile(join(habitVault, "Attachments/habits.csv"), encode("date,run:read\n"));
+  const habitWrapper = join(workspace, "pkm-desktop-habit");
+  await writeFile(habitWrapper, `#!/bin/sh\nexec '${desktopBinary}' '${habitVault}' --allow-write\n`);
+  await chmod(habitWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: habitWrapper } } },
+  })).sessionId;
+  const habits = new Window(session);
+  await habits.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
+  await habits.run(`window.confirm = (message) => {
+    window.__vaultPrompts = (window.__vaultPrompts || []).concat(message);
+    return true;
+  };
+  localStorage.setItem('pkm-settings', JSON.stringify({
+    ...JSON.parse(localStorage.getItem('pkm-settings') || '{}'),
+    dailyFolder: 'Daily', dailyFormat: 'YYYY-MM-DD', dailyTemplate: 'Templates/Daily.md', dailyCarryOver: false,
+  }));`);
+  await webdriver("POST", `/session/${session}/refresh`);
+  await habits.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
+  await habits.run(`window.confirm = (message) => {
+    window.__vaultPrompts = (window.__vaultPrompts || []).concat(message);
+    return true;
+  };`);
+  await habits.click(await habits.button("Hearth"));
+  await habits.until("return document.querySelector('.hearth')?.dataset.empty === 'true'");
+  async function addHabitTemplate(title) {
+    await habits.click(await habits.css("summary[aria-label='Hearth settings']"));
+    await habits.click(await habits.button("Add artifact"));
+    await habits.until(`return !!document.querySelector("dialog[aria-label='Add artifact'] input[type=search]")`);
+    await habits.type(await habits.css("dialog[aria-label='Add artifact'] input[type=search]"), title);
+    await habits.click(await habits.find("xpath",
+      `//dialog[@aria-label='Add artifact']//article[.//h3[normalize-space()='${title}']]//button[normalize-space()='Add']`));
+    await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}']")`);
+  }
+  await addHabitTemplate("Habit tracker · Daily notes");
+  await addHabitTemplate("Habit tracker · CSV file");
+  const iso = (date) => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+  const days = { today: iso(new Date()), yesterday: iso(new Date(Date.now() - 86_400_000)) };
+  for (const title of ["Habit tracker · Daily notes", "Habit tracker · CSV file"]) {
+    for (const day of [days.today, days.yesterday]) {
+      const tick = await habits.find("xpath",
+        `//article[@aria-label='${title}']//button[@aria-label='Tick ${day}']`);
+      await habits.click(tick);
+      await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] button[aria-label='Untick ${day}']")`);
+    }
+  }
+  await habits.until(`return [...document.querySelectorAll('article.hearth-card p')]
+    .filter((node) => node.textContent.startsWith('Streak: 2 days')).length === 2`);
+  const prompts = await habits.run("return window.__vaultPrompts || []");
+  assert.ok(prompts.some((text) => text.includes("run:read") && text.includes("daily notes")), JSON.stringify(prompts));
+  assert.ok(prompts.some((text) => text.includes("habits.csv") && text.includes("run:read")), JSON.stringify(prompts));
+  assert.equal(await readFile(join(habitVault, "Daily", `${days.today}.md`), "utf8"),
+    `---\n"run:read": true\n---\nDaily ${days.today}\n`);
+  assert.equal(await readFile(join(habitVault, "Daily", `${days.yesterday}.md`), "utf8"),
+    `---\n"run:read": true\n---\nDaily ${days.yesterday}\n`);
+  assert.equal(await readFile(join(habitVault, "Attachments/habits.csv"), "utf8"),
+    `date,run:read\n${days.today},true\n${days.yesterday},true\n`);
+  console.log("vault API habits: daily notes and CSV grants, bytes and streaks verified");
+
   console.log(JSON.stringify({
     sheets_followup: {
       formula: "6", xlsx_bytes: xlsx.length, definition: "type: cards",
