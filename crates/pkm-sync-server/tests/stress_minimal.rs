@@ -76,7 +76,7 @@ impl Transport for Direct<'_> {
             .map_err(server)
     }
     async fn conflicts(&self) -> Result<Vec<pkm_sync::ConflictPublish>, SyncError> {
-        Ok(self.store().conflicts(self.vault).map_err(server)?)
+        self.store().conflicts(self.vault).map_err(server)
     }
     async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
         self.store()

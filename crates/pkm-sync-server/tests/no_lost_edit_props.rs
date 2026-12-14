@@ -113,11 +113,7 @@ impl Transport for Direct<'_> {
             .map_err(server_error)
     }
     async fn conflicts(&self) -> Result<Vec<pkm_sync::ConflictPublish>, SyncError> {
-        Ok(self
-            .store
-            .get()
-            .conflicts(self.vault)
-            .map_err(server_error)?)
+        self.store.get().conflicts(self.vault).map_err(server_error)
     }
     async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
         self.store
@@ -470,12 +466,11 @@ impl World {
                                     bodies.push(body);
                                 }
                             }
-                            if bodies.len() == blobs.len() {
-                                if let Ok(bytes) =
+                            if bodies.len() == blobs.len()
+                                && let Ok(bytes) =
                                     open_content(&self.key, self.vault, &sequenced.version, &bodies)
-                                {
-                                    texts.push(String::from_utf8_lossy(&bytes).into_owned());
-                                }
+                            {
+                                texts.push(String::from_utf8_lossy(&bytes).into_owned());
                             }
                         }
                     }

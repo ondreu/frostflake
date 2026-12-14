@@ -1368,14 +1368,14 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // without them; the bases entry is what makes the
                     // recreate visible to history even then.
                     if let Some((ref path, ref current)) = occupant {
-                        if let Ok(bytes) = self.replica.read(path).await {
-                            if revision_of(&bytes) == *current {
-                                let _ = self.store.save_base(current, &bytes).await;
-                            }
+                        if let Ok(bytes) = self.replica.read(path).await
+                            && revision_of(&bytes) == *current
+                        {
+                            let _ = self.store.save_base(current, &bytes).await;
                         }
-                        let aside = free_numbered(&path, &local.taken());
-                        self.replica.rename(&path, &aside, &current).await?;
-                        local.renamed(&path, &aside);
+                        let aside = free_numbered(path, &local.taken());
+                        self.replica.rename(path, &aside, current).await?;
+                        local.renamed(path, &aside);
                     }
                     self.write_new(
                         state,
@@ -1391,14 +1391,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // decides who keeps the path once the base is saved. Keep
                 // the occupant's bytes in the bases store regardless, so a
                 // recreate is never silently dropped (see above).
-                if let Some((path, current)) = &occupant {
-                    if *current != metadata.revision {
-                        if let Ok(bytes) = self.replica.read(path).await {
-                            if revision_of(&bytes) == *current {
-                                let _ = self.store.save_base(current, &bytes).await;
-                            }
-                        }
-                    }
+                if let Some((path, current)) = &occupant
+                    && *current != metadata.revision
+                    && let Ok(bytes) = self.replica.read(path).await
+                    && revision_of(&bytes) == *current
+                {
+                    let _ = self.store.save_base(current, &bytes).await;
                 }
             }
             Some(file) => {
@@ -2392,34 +2390,31 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 .ok()
                 .flatten()
                 .is_some();
-            if !retained {
-                if let Ok(bytes) = self
+            if !retained
+                && let Ok(bytes) = self
                     .read_note_version(&file.path, &publish.record.other_revision)
                     .await
-                {
-                    retained = self
-                        .store
-                        .save_base(&publish.record.other_revision, &bytes)
-                        .await
-                        .is_ok();
-                }
+            {
+                retained = self
+                    .store
+                    .save_base(&publish.record.other_revision, &bytes)
+                    .await
+                    .is_ok();
             }
             if !retained {
                 continue;
             }
-            if let Some(base_rev) = &publish.record.base_revision {
-                if self
+            if let Some(base_rev) = &publish.record.base_revision
+                && self
                     .store
                     .load_base(base_rev)
                     .await
                     .ok()
                     .flatten()
                     .is_none()
-                {
-                    if let Ok(bytes) = self.read_note_version(&file.path, base_rev).await {
-                        let _ = self.store.save_base(base_rev, &bytes).await;
-                    }
-                }
+                && let Ok(bytes) = self.read_note_version(&file.path, base_rev).await
+            {
+                let _ = self.store.save_base(base_rev, &bytes).await;
             }
             state.conflicts.insert(
                 publish.record.file,
@@ -2499,17 +2494,16 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .ok()
                     .flatten()
                     .is_some();
-                if !retained {
-                    if let Ok(bytes) = self
+                if !retained
+                    && let Ok(bytes) = self
                         .read_note_version(&file.path, &publish.record.other_revision)
                         .await
-                    {
-                        retained = self
-                            .store
-                            .save_base(&publish.record.other_revision, &bytes)
-                            .await
-                            .is_ok();
-                    }
+                {
+                    retained = self
+                        .store
+                        .save_base(&publish.record.other_revision, &bytes)
+                        .await
+                        .is_ok();
                 }
                 if !retained {
                     continue;
@@ -2572,10 +2566,9 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             .load_base(&record.other_revision)
             .await?
             .is_none()
+            && let Ok(bytes) = self.read_note_version(path, &record.other_revision).await
         {
-            if let Ok(bytes) = self.read_note_version(path, &record.other_revision).await {
-                let _ = self.store.save_base(&record.other_revision, &bytes).await;
-            }
+            let _ = self.store.save_base(&record.other_revision, &bytes).await;
         }
         // Read the bytes at the path rather than listing: a path held by a
         // large local file is absent from the listing but very much there.

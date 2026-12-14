@@ -2188,7 +2188,7 @@ mod tests {
         );
         let same_line = "```\nlet a = 10;\nlet b = 2;\n```\n";
         let other_line = "```\nlet a = 99;\nlet b = 2;\n```\n";
-        assert_eq!(merge3(base, &same_line, &other_line), Merge::Conflict);
+        assert_eq!(merge3(base, same_line, other_line), Merge::Conflict);
     }
 
     #[test]
