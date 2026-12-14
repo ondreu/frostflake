@@ -669,12 +669,22 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // A push carrying neither recorded side supersedes the
                     // record (a large file shrunk back under the limit and
                     // edited on top of the shown head): the sides no longer
-                    // pend against each other.
-                    if matches!(
+                    // pend against each other. A push carrying the other
+                    // side is a resolution: the record is answered and the
+                    // shown side stays as the parent version in history.
+                    let superseded = matches!(
                         state.conflicts.get(&version.file_id),
                         Some(record) if revision != &record.shown_revision
                             && revision != &record.other_revision
-                    ) {
+                    );
+                    let answered = matches!(
+                        state.conflicts.get(&version.file_id),
+                        Some(record) if revision == &record.other_revision
+                    );
+                    if superseded || answered {
+                        if let Some(record) = state.conflicts.get(&version.file_id).cloned() {
+                            let _ = record;
+                        }
                         state.conflicts.remove(&version.file_id);
                     }
                     // A lazy rename has no bytes of its own: keep its
