@@ -117,6 +117,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
             "list_home_cards",
             "vault_access", "list_note_types", "query_base", "read_sheet", "read_csv_block",
+            "edit_csv_block", "convert_table_to_csv", "convert_csv_block_to_table",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
@@ -127,7 +128,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox", "create_from_template", "insert_template", "restore_from_trash")), tools
+                   if tool["name"] not in ("edit_csv_block", "convert_table_to_csv", "convert_csv_block_to_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox", "create_from_template", "insert_template", "restore_from_trash")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
