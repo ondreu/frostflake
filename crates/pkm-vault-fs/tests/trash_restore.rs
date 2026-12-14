@@ -10,7 +10,8 @@ fn vault_with_trashed_note() -> (tempfile::TempDir, Vault) {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir_all(root.path().join(".trash")).unwrap();
     fs::write(root.path().join(".trash/Plan.md"), b"# Plan\n").unwrap();
-    (root, Vault::open(root.path()).unwrap())
+    let vault = Vault::open(root.path()).unwrap();
+    (root, vault)
 }
 
 #[test]
