@@ -85,8 +85,28 @@ pub fn batch_state_dir(app_data: &Path, vault_id: &str) -> io::Result<PathBuf> {
 /// entry point reach this through the same `switch_to`/`open_vault_at`
 /// path, so every write command works without a state variable or a setting
 /// inside the vault.
+/// The private snapshot directory of one vault, outside every vault root.
+/// Desktop, MCP and Android derive it here from the same app-state root.
+pub fn snapshot_root(app_data: &Path, vault_id: &str) -> PathBuf {
+    let safe: String = vault_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    app_data
+        .join("snapshots")
+        .join(if safe.is_empty() { "vault" } else { &safe })
+}
+
 pub fn open_app_vault(root: &Path, app_data: &Path, vault_id: &str) -> Result<Vault, VaultError> {
-    Vault::open_with_batch_state(root, batch_state_dir(app_data, vault_id)?)
+    let mut vault = Vault::open_with_batch_state(root, batch_state_dir(app_data, vault_id)?)?;
+    vault.set_snapshot_root(snapshot_root(app_data, vault_id))?;
+    Ok(vault)
 }
 
 /// A vault name as one folder name: no separators, no `.`/`..`, not empty.

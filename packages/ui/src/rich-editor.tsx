@@ -2390,6 +2390,11 @@ class NoteController {
     }
   }
 
+  /** Applies a core-planned patch made outside the editor as one undoable step. */
+  async applyExternalPatches(patches: Patch[]): Promise<boolean> {
+    return this.commitPatches(patches, "The note changed elsewhere. Review it before converting.");
+  }
+
   /** Plans steps through the transaction and writes them. */
   private async commit(steps: Step[], conflict: string, restoreByte?: number): Promise<boolean> {
     const base = this.base;
@@ -3597,6 +3602,8 @@ export default function RichEditor(props: PreviewProps) {
       follow: (target) => void follow(target),
       openPath,
       taskRefresh,
+      /** Block conversions plan their own patches; record them so Ctrl+Z works. */
+      applyPatches: canWrite ? (patches) => controller.applyExternalPatches(patches) : undefined,
       onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
       editBaseProperty: canWrite ? async (path, edit) => {
         if (path === note.path) {

@@ -112,8 +112,10 @@ for its own notes until the person fixes one side.
    The rendered frontmatter must parse as YAML; a template that breaks it is
    an error. If the body does not open with its own `# ` heading, `# <title>`
    is added above it.
-5. The path comes from `folder` and `file_name`, both rendered and made safe
-   for every platform. A collision is an error: `exists` for the same path,
+5. For a template definition the path is `<plural>/{{title}}.md`: `parse`
+   derives the folder from the type's plural and the file name from the default
+   `{{title}}` template. Both are rendered and made safe for every platform.
+   A collision is an error: `exists` for the same path,
    `equivalent_exists` for a name that differs only by case or Unicode form,
    `equivalent_folder_exists` for a folder.
 6. The note is created through `apply_batch` as a `create` item, so it gets

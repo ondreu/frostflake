@@ -4,8 +4,6 @@
 // the exact bytes a host write replaced.
 
 import type { NoteStore, StoredNote } from "./storage.ts";
-import type { EditResult } from "./core.ts";
-import type { Patch } from "../../../packages/ui/src/units.ts";
 
 export type SnapshotRow = {
   id: string;
@@ -238,6 +236,19 @@ function parse(line: string): SnapshotRow | null {
   }
 }
 
+/** Opens the private history store for one browser vault, or null when the
+ * store has no durable browser storage (the in-memory test store). */
+export async function openWebSnapshots(
+  name: string,
+  kind: "opfs" | "indexeddb" | "memory",
+): Promise<WebSnapshotStore | null> {
+  if (kind === "memory") return null;
+  const backend = kind === "opfs"
+    ? await OpfsBackend.open(name)
+    : await IndexedDbBackend.open(name);
+  return new WebSnapshotStore(backend);
+}
+
 export class WebSnapshotStore {
   readonly backend: SnapshotBackend;
 
@@ -372,33 +383,70 @@ export function withSnapshots(
     return snapshots.record(path, bytes, kind, at, time, deleted).then(() => undefined);
   };
   const before = async (path: string) => store.readBytes(path);
-  return {
-    ...store,
+  // Capture every original method once: if a caller later patches one, the
+  // hook must never call the patched function from inside its own override.
+  const original: Pick<NoteStore, "put" | "writeIf" | "remove" | "removeIf" | "renameIf" | "edit"> = {
+    put: store.put.bind(store),
+    writeIf: store.writeIf.bind(store),
+    remove: store.remove.bind(store),
+    removeIf: store.removeIf.bind(store),
+    renameIf: store.renameIf.bind(store),
+    edit: store.edit.bind(store),
+  };
+  // A browser store is a class: spreading it would lose every prototype
+  // method (`files`, `readBytes`, ...). A proxy keeps the real store's
+  // methods bound to it and replaces only the mutating entry points.
+  const overrides: Partial<NoteStore> = {
     put: async (path, bytes) => {
       await snapshot(path, await before(path), "edit", false);
-      return store.put(path, bytes);
+      return original.put(path, bytes);
     },
     writeIf: async (path, bytes, expected) => {
       await snapshot(path, await before(path), "edit", false);
-      return store.writeIf(path, bytes, expected);
+      return original.writeIf(path, bytes, expected);
     },
     remove: async (path) => {
       await snapshot(path, await before(path), "delete", true);
-      return store.remove(path);
+      return original.remove(path);
     },
     removeIf: async (path, expected) => {
       await snapshot(path, await before(path), "delete", true);
-      return store.removeIf(path, expected);
+      return original.removeIf(path, expected);
     },
     renameIf: async (from, to, expected) => {
       await snapshot(from, await before(from), "edit", false);
-      return store.renameIf(from, to, expected);
+      return original.renameIf(from, to, expected);
     },
-    edit: async (request: { path: string; expectedRevision: string; patches: Patch[] }): Promise<EditResult> => {
+    edit: async (request) => {
       await snapshot(request.path, await before(request.path), "edit", false);
-      return store.edit(request as Parameters<NoteStore["edit"]>[0]);
+      return original.edit(request);
     },
-  } satisfies NoteStore;
+  };
+  // Harnesses and callers may install their own method on the store after
+  // wrapping it (for example to gate an edit). Once that happens the installed
+  // method wins, and the hook's override delegates through it exactly once.
+  const patched = new Set<string | symbol>();
+  const bound = (target: NoteStore, property: string | symbol) => {
+    const value = Reflect.get(target, property, target);
+    return typeof value === "function" ? value.bind(target) : value;
+  };
+  return new Proxy(store, {
+    get(target, property) {
+      if (!patched.has(property) && property in overrides) {
+        return overrides[property as keyof NoteStore];
+      }
+      return bound(target, property);
+    },
+    set(target, property, value) {
+      patched.add(property);
+      return Reflect.set(target, property, value);
+    },
+    defineProperty(target, property, attributes) {
+      patched.add(property);
+      return Reflect.defineProperty(target, property, attributes);
+    },
+  });
+
 }
 
 export type { StoredNote };
