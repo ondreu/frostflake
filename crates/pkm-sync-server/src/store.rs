@@ -2608,7 +2608,13 @@ impl Store {
                 .optional()?;
             if let Some((seq, body)) = stored {
                 if body != body_of(version) {
-                    return Ok(invalid("a version id was reused with different contents"));
+                    // Retained CAS losers (seq 0) never count as replays:
+                    // a corrected re-push of the same version carries the
+                    // same id with the parent fixed. Only a sequenced
+                    // version id reused differently is refused.
+                    if from_sql(seq) > 0 {
+                        return Ok(invalid("a version id was reused with different contents"));
+                    }
                 }
                 // Retained CAS losers (seq 0) are not replay answers: a
                 // group replay must still apply whole. Only real
