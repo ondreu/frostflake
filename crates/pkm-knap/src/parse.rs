@@ -67,7 +67,6 @@ pub fn tokenize(source: &str, legacy_note: bool, keep_unclosed: bool) -> Result<
             });
         }
         let start = cursor + offset;
-        let opener = &source[start..start + 2];
         let closer = match kind_index {
             0 => "}}",
             1 => "%}",

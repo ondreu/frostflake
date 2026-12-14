@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use pkm_knap::{Diagnostic, Kind, Options, Registry, RenderResult, UnknownPolicy, Value};
 use serde::Deserialize;
 
-const FIXTURE: &str = include_str!("../../third_party/knap-fixtures/render.json");
+const FIXTURE: &str = include_str!("../../../third_party/knap-fixtures/render.json");
 
 #[derive(Deserialize)]
 struct Fixture {
