@@ -1241,6 +1241,9 @@ export function browserHost(
     async planTaskEdit(source, task, edit) {
       return core.planTaskEdit(source, task, edit);
     },
+    async planTaskCompletion(source, task, done, today) {
+      return core.planTaskCompletion(source, task, done, today);
+    },
     async graph(center, depth) {
       // Every note the browser stores outside hidden folders, read as text.
       const notes = [];
