@@ -47,10 +47,12 @@ is explicitly out of scope here.
 ## How it works
 
 1. **Core (`pkm-core::at_rest`).** A pure analyzer takes mountinfo text, the
-   vault path, and a list of `(major:minor, dm uuid)` pairs. It picks the
-   longest mount point that contains the vault path, then classifies:
+   vault path, and sysfs device-mapper records (mapper name, `major:minor`,
+   UUID). It picks the longest mount point that contains the vault path, then classifies:
    - a device-mapper UUID beginning `CRYPT-LUKS` or `CRYPT-PLAIN` whose
-     `major:minor` matches the mount → `encrypted` (LUKS/dm-crypt);
+     `major:minor` or sysfs `dm/name` matches the mount → `encrypted`
+     (LUKS/dm-crypt; btrfs subvolume mounts can carry a virtual `0:` device
+     number and match by mapper name);
    - a filesystem mounted with the `fscrypt` option → `encrypted`
      (directory-level keys are not inspected, and the reason says so);
    - `overlay`, `tmpfs`, network or fuse mounts where the backing device is
