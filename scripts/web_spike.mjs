@@ -1421,7 +1421,8 @@ async function scenario(kind, url, workspace) {
   await baseCard.waitFor();
   assert.deepEqual(await baseCard.locator("dt").allTextContents(), ["status"]);
   assert.deepEqual(await baseCard.locator("dd").allTextContents(), ["done"]);
-  await baseCard.getByRole("button", { name: "Old survey.md" }).click();
+  assert.equal(await baseCard.locator(".base-item-title").innerText(), "Old survey", "the card title drops the .md suffix");
+  await baseCard.getByRole("button", { name: "Old survey", exact: true }).click();
   await page.locator(`.note-header[data-path="${OLD}"]`).waitFor({ state: "attached" });
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
   await page.reload();
