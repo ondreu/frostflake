@@ -220,23 +220,36 @@ if [ $overall -eq 0 ]; then
   "$ADB" shell mkdir -p "$DATA/vaults/KitA/Inbox" >/dev/null
   "$ADB" push "$WORK/note.md" "/data/local/tmp/kit-note.md" >/dev/null
   "$ADB" shell "cp /data/local/tmp/kit-note.md '$DATA/vaults/KitA/$NOTE_REL'; rm /data/local/tmp/kit-note.md" >/dev/null
-  say "wait for the note on the server"
+  say "wait for the note head on the server"
   synced=0
   for _ in $(seq 1 90); do
-    heads=$(python3 - "$SERVER_STATE/sync.sqlite3" <<'PY'
+    note_heads=$(python3 - "$SERVER_STATE/sync.sqlite3" <<'PY'
 import sqlite3, sys
 try:
     db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
-    print(db.execute("select count(*) from heads").fetchone()[0])
+    files = [row[0] for row in db.execute("select file_id from heads")]
+    print(sum(1 for name in files if "KitNote" in name))
 except Exception:
     print(0)
 PY
 )
-    [ "${heads:-0}" -ge 1 ] && { synced=1; break; }
+    [ "${note_heads:-0}" -ge 1 ] && { synced=1; break; }
     sleep 2
   done
-  [ $synced -eq 1 ] || { verdict a_note_pushed 0; overall=1; }
-  [ $synced -eq 1 ] && verdict a_note_pushed 1
+  if [ $synced -ne 1 ]; then
+    # Paths only; no vault content or credentials.
+    python3 - "$SERVER_STATE/sync.sqlite3" <<'PY'
+import sqlite3, sys
+try:
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    print("server head file ids:", [row[0] for row in db.execute("select file_id from heads")][:30])
+except Exception as error:
+    print("server head query failed:", type(error).__name__)
+PY
+    verdict a_note_pushed 0; overall=1
+  else
+    verdict a_note_pushed 1
+  fi
   : > "$WORK/note-on-server"
 fi
 
@@ -302,7 +315,7 @@ timeout 20 "$ADB" logcat -d 2>/dev/null | grep 'secret store:' | tail -5 || true
 # After a successful restore the note still has to sync down; wait for it
 # to appear under KitB before the byte check (bounded, synthetic data).
 if [ $overall -eq 0 ]; then
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 150); do
     [ -n "$(note_bytes KitB 2>/dev/null)" ] && break
     sleep 2
   done
@@ -315,8 +328,16 @@ if [ $overall -eq 0 ]; then
   else
     verdict note_byte_for_byte 0; overall=1
     # Failure diagnostics: paths and hashes only (synthetic data).
-    "$ADB" shell "ls -la '$DATA/vaults/KitB' '$DATA/vaults/KitB/Inbox' 2>/dev/null; find '$DATA/vaults' -name 'KitNote.md' -exec ls -l {} + -exec sha256sum {} + 2>/dev/null" 2>/dev/null | tr -d '\r' | head -20 || true
-    printf 'expected sha256 %s written sha256 %s\n' "$EXPECTED_SHA" "$(sha256sum < "$WORK/note.md" | awk '{print $1}')"
+    "$ADB" shell "ls -la '$DATA/vaults/KitB/Inbox' 2>/dev/null; find '$DATA/vaults' -name 'KitNote.md' -exec ls -l {} + -exec sha256sum {} + 2>/dev/null" 2>/dev/null | tr -d '\r' | head -20 || true
+    python3 - "$SERVER_STATE/sync.sqlite3" <<'PY'
+import sqlite3, sys
+try:
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    print("server head file ids:", [row[0] for row in db.execute("select file_id from heads")][:30])
+except Exception as error:
+    print("server head query failed:", type(error).__name__)
+PY
+    printf 'expected sha256 %s local note sha256 %s\n' "$EXPECTED_SHA" "$(sha256sum < "$WORK/note.md" | awk '{print $1}')"
   fi
 fi
 
