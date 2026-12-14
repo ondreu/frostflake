@@ -1462,6 +1462,20 @@ struct DeleteNote {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct TrashPath {
+    /// The trashed file's vault-relative path, as list_trash reported it
+    /// (under `.trash/`).
+    trash_path: String,
+    /// List what would happen without writing (default false). Works
+    /// without --allow-write for restore_from_trash; delete_forever
+    /// still needs --allow-write even for its dry run.
+    dry_run: Option<bool>,
+    /// The trashed file's revision, as list_trash reported it. A stale
+    /// revision refuses and changes nothing.
+    expected_revision: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct PinNote {
     /// Path to an existing note relative to the vault root.
     path: String,
@@ -2729,6 +2743,9 @@ impl Server {
             tool_router.remove_route("edit_mermaid");
             tool_router.remove_route("pin_note");
             tool_router.remove_route("unpin_note");
+            // restore_from_trash still previews with dry_run when read-only;
+            // delete_forever needs explicit write mode even for its dry run.
+            tool_router.remove_route("delete_forever");
             // complete_task still previews with dry_run when read-only.
             tool_router.remove_route("undo_batch");
             for name in [
@@ -2784,6 +2801,7 @@ impl Server {
             tool_router.remove_route("edit_task");
             tool_router.remove_route("create_object");
             tool_router.remove_route("create_drawing");
+            tool_router.remove_route("delete_forever");
             tool_router.remove_route("edit_drawing");
             tool_router.remove_route("explain_change");
             tool_router.remove_route("undo_batch");
@@ -5390,7 +5408,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Delete one note (or sheet, canvas, base, or plain drawing) at its expected_revision. Inbound links are not rewritten: they break, and the result lists them as broken_links (path, link, target, start_byte, end_byte). First call with dry_run true: the result lists broken_links without writing; it works without --allow-write. Then call again with dry_run false, the same path and expected_revision, and a new batch_id. A stale expected_revision returns a conflict and deletes nothing. Resending the same batch_id after an interrupted reply finishes the delete and reports the first outcome. Writing needs --allow-write and batch state.",
+        description = "Move one note (or sheet, canvas, base, or plain drawing) to the trash at its expected_revision: the file moves to `.trash/<its path>` (numbered on repeats) instead of being removed, so it stays restorable with list_trash and restore_from_trash. Inbound links are not rewritten: they break, and the result lists them as broken_links (path, link, target, start_byte, end_byte) and trash_path. First call with dry_run true: the result lists broken_links and trash_path without writing; it works without --allow-write. Then call again with dry_run false, the same path and expected_revision, and a new batch_id. A stale expected_revision returns a conflict and moves nothing. Resending the same batch_id after an interrupted reply finishes the delete and reports the first outcome. Writing needs --allow-write and batch state.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -5458,6 +5476,175 @@ impl Server {
             .as_ref()
             .is_ok_and(|value| value["status"] == "applied");
         if applied {
+            self.written(vault_result(result))
+        } else {
+            vault_result(result)
+        }
+    }
+
+    #[tool(
+        description = "List the files waiting in the vault trash (`.trash/`): each entry names its trash_path, original_path, original_folder, name, deleted_at_ms, and revision. Newest deletion first. Read-only; needs no --allow-write.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn list_trash(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let entries = vault.list_trash()?;
+            let mut out = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let revision = vault.trash_revision(&entry.trash_path)?.to_string();
+                out.push(json!({
+                    "trash_path": entry.trash_path,
+                    "original_path": entry.original_path,
+                    "original_folder": entry.original_folder,
+                    "name": entry.name,
+                    "deleted_at_ms": entry.deleted_at_ms,
+                    "revision": revision,
+                }));
+            }
+            Ok::<_, VaultError>(json!({ "entries": out }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Trash list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Restore one trashed file to its original path: the bytes move back unchanged, so links to the path work again. When the original path is now taken, the file lands at the next free numbered name and the result says so (taken: true, path). First call with dry_run true to see the destination without writing. A stale expected_revision (as list_trash reported it) returns a conflict and restores nothing. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn restore_from_trash(
+        &self,
+        Parameters(input): Parameters<TrashPath>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })));
+        }
+        let trash_path = input.trash_path.clone();
+        let expected = input.expected_revision.clone();
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let current = vault.trash_revision(&trash_path)?.to_string();
+            if let Some(expected) = &expected
+                && *expected != current
+            {
+                return Ok(json!({
+                    "error": "conflict",
+                    "current_revision": current,
+                    "trash_path": trash_path,
+                }));
+            }
+            if dry_run {
+                let original = vault
+                    .list_trash()?
+                    .into_iter()
+                    .find(|entry| entry.trash_path == trash_path)
+                    .map(|entry| entry.original_path)
+                    .ok_or(VaultError::InvalidTrashPath)?;
+                return Ok(json!({
+                    "dry_run": true,
+                    "trash_path": trash_path,
+                    "original_path": original,
+                    "revision": current,
+                }));
+            }
+            let receipt = vault.restore_from_trash(&trash_path)?;
+            Ok(json!({
+                "dry_run": false,
+                "trash_path": trash_path,
+                "path": receipt.path,
+                "original_path": receipt.original_path,
+                "taken": receipt.taken,
+                "revision": current,
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Restore task failed", None))?;
+        let applied = result
+            .as_ref()
+            .is_ok_and(|value| value.get("taken").is_some() || value.get("path").is_some());
+        if applied && !dry_run {
+            self.written(vault_result(result))
+        } else {
+            vault_result(result)
+        }
+    }
+
+    #[tool(
+        description = "Delete one trashed file forever: the file and its trash sidecar are removed permanently (this cannot be undone; restore_from_trash before this point is the way back). Explicit write mode only (--allow-write required even for dry_run). First call with dry_run true: the result names the entry without writing. Then call again with dry_run false and the same expected_revision (as list_trash reported it); a stale revision returns a conflict and deletes nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_forever(
+        &self,
+        Parameters(input): Parameters<TrashPath>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "delete_forever needs explicit write mode (--allow-write), dry runs included.",
+            })));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        let trash_path = input.trash_path.clone();
+        let expected = input.expected_revision.clone();
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let current = vault.trash_revision(&trash_path)?.to_string();
+            if let Some(expected) = &expected
+                && *expected != current
+            {
+                return Ok(json!({
+                    "error": "conflict",
+                    "current_revision": current,
+                    "trash_path": trash_path,
+                }));
+            }
+            if dry_run {
+                let entry = vault
+                    .list_trash()?
+                    .into_iter()
+                    .find(|entry| entry.trash_path == trash_path)
+                    .ok_or(VaultError::InvalidTrashPath)?;
+                return Ok(json!({
+                    "dry_run": true,
+                    "trash_path": trash_path,
+                    "original_path": entry.original_path,
+                    "revision": current,
+                }));
+            }
+            vault.delete_forever(&trash_path)?;
+            Ok(json!({
+                "dry_run": false,
+                "trash_path": trash_path,
+                "deleted_forever": true,
+                "revision": current,
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Delete forever task failed", None))?;
+        let applied = result
+            .as_ref()
+            .is_ok_and(|value| value.get("deleted_forever").is_some());
+        if applied && !dry_run {
             self.written(vault_result(result))
         } else {
             vault_result(result)

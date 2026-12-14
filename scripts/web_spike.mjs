@@ -37,7 +37,7 @@ const TASKS = "Tasks fixture.md";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const encode = (text) => Buffer.from(text, "utf8");
 const byteOffset = (text, needle) => encode(text.slice(0, text.indexOf(needle))).length;
-const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [], pendingLoss: [], renameDelete: [] };
+const report = { browser: options.browser, stores: [], ephemeral: [], objects: [], structure: [], slash: [], render: [], rendering: [], slice5: [], pendingLoss: [], renameDelete: [], noteActions: [] };
 
 // Markdown rendering bugs, part 2: embeds, images, HTML, bases and Mermaid.
 // Each file is written as exact bytes and checked again after it was viewed.
@@ -254,7 +254,16 @@ async function openNote(page, path, view = "source") {
   }
   await files.locator(`button[title="${path}"]`).click();
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
-  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
+  // The note is only ready to type into when its load finished: the status
+  // line shows "Opening note…" while busy (the quiet successor of the old
+  // "Note loaded." status). The header and editor shell can mount earlier.
+  await page.waitForFunction((wanted) => document.querySelector(".note-header")?.dataset.path === wanted
+    && document.querySelector("p.status")?.textContent !== "Opening note…", path);
+  await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null
+    || document.querySelector(".drawing-editor .excalidraw") !== null
+    || document.querySelector(".sheet-grid") !== null
+    || document.querySelector(".canvas-node") !== null
+    || [...document.querySelectorAll("textarea")].some((field) => field.closest("label")?.textContent.trim().startsWith("Markdown")));
   // A drawing's preview is its Excalidraw editor, named "Drawing" in the toggle.
   const previewName = isDrawingFile(path) ? "Drawing" : /\.(csv|tsv)$/i.test(path) ? "Grid" : "Preview";
   const wanted = view === "source" ? "Source" : view === "grid" ? "Grid" : previewName;
@@ -265,7 +274,20 @@ async function openNote(page, path, view = "source") {
   }
   if (view !== "preview") return;
   if (isDrawingFile(path)) await page.locator(".drawing-editor .excalidraw").waitFor();
-  else await page.locator(".preview .unit, .preview .instruction").first().waitFor();
+  else if (/\.(csv|tsv)$/i.test(path)) await page.locator(".sheet-grid").waitFor();
+  else if (path.endsWith(".canvas")) await page.locator(".canvas-node").first().waitFor();
+  else {
+    await page.locator(".preview .unit, .preview .instruction").first().waitFor();
+    // The mounted editor must also HOLD the caret before callers type without
+    // clicking: the old "Note loaded." status settled after loadNote finished
+    // mounting and focusing the pending paragraph, and typing tests rely on
+    // that settle (a keystroke before focus is dropped). Wait for focus in
+    // the rich editor, or for a selection inside it.
+    // No focus wait here: most opens never move focus into the editor, and
+    // waiting for it burned seconds per open. The busy wait above is the
+    // load-finished signal; callers that type without clicking rely on the
+    // empty-document caret the editor itself asserts on load.
+  }
 }
 
 const isDrawingFile = (path) => /\.excalidraw(\.md)?$/i.test(path);
@@ -520,6 +542,10 @@ async function pendingStructureLoss(page) {
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
     await openNote(page, EMPTY, "preview");
+    // The quiet open no longer settles on a "Note loaded." status, which used
+    // to land after the empty document's caret was placed. Wait for that
+    // caret (the editor focuses the pending paragraph itself), not a click.
+    await page.waitForFunction(() => document.activeElement?.closest(".preview .ProseMirror") != null);
     await page.keyboard.type("first line");
     await page.keyboard.press("Escape");
     await waitForBytes(page, EMPTY, encode("first line\n"));
@@ -866,6 +892,10 @@ async function slice5(page) {
 // A save ends with a new status, or with a new revision, which remounts the Markdown field.
 async function save(page) {
   const before = await status(page).textContent();
+  await page.waitForFunction(() => {
+    const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim() === "Save change");
+    return b !== undefined && !b.disabled;
+  });
   await markdown(page).evaluate((field) => (field.dataset.beforeSave = "true"));
   await page.getByRole("button", { name: "Save change" }).click();
   await page.waitForFunction((before) => {
@@ -1241,7 +1271,12 @@ async function scenario(kind, url, workspace) {
   assert.ok(await page.getByRole("button", { name: "Save change" }).isDisabled());
   assert.deepEqual((await exportStore(page))[DAILY], external);
   await page.getByRole("button", { name: "Reload latest version" }).click();
-  await page.waitForFunction(() => document.querySelector("p.status").textContent === "Note loaded.");
+  // The reload remounts the source field and clears the selection; wait for
+  // the new field (its value holds the reloaded text), then reselect.
+  await page.waitForFunction(() => {
+    const field = [...document.querySelectorAll("textarea")].find((f) => f.closest("label")?.textContent.trim().startsWith("Markdown"));
+    return field !== undefined && field.value.includes("Added in another tab.");
+  });
   assert.equal(await replacementField(page).inputValue(), "Draft the outline and the summary");
   await selectText(page, "Draft the outline");
   assert.equal(await save(page), "Change saved.");
@@ -2633,7 +2668,7 @@ async function daily(kind, url) {
     const card = page.locator('.ctx-card[aria-label="Daily note"]');
     await card.waitFor();
     assert.match(await card.textContent(), new RegExp(`Daily/${today.iso}\\.md`));
-    assert.match(await card.textContent(), /Created now/);
+    assert.match(await card.textContent(), /New note/);
     let stored = await exportStore(page);
     assert.deepEqual(dailyFiles(stored), [DAILY, `Daily/${today.iso}.md`].sort());
     assert.equal(stored[`Daily/${today.iso}.md`].length, 0, "no template: the note starts empty");
@@ -2650,20 +2685,25 @@ async function daily(kind, url) {
     await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
     await page.waitForFunction(() => /5 words/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
 
-    // Previous creates and shows the day before; Next and Today come back to today's note, which is not made again.
+    // Browsing must not mint notes: Previous to a day with no note shows an
+    // offer, not a new file; creating is the person's explicit choice.
     const nav = page.getByRole("group", { name: "Day" });
     await nav.getByRole("button", { name: "Previous day" }).click();
-    await page.locator(`.daily-editor[data-date="${yesterday.iso}"]`).waitFor();
+    await page.getByText(/no note for/, { exact: false }).waitFor();
     assert.equal(await page.locator(".daily-top .dsub").textContent(), yesterday.label);
-    assert.equal(await page.locator(".daily-editor .daily-kicker").textContent(), "Yesterday");
     assert.equal(await nav.getByRole("button", { name: "Today" }).getAttribute("aria-pressed"), "false");
-    assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${yesterday.iso}.md`, `Daily/${today.iso}.md`].sort());
+    assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${today.iso}.md`].sort(),
+      "browsing yesterday created nothing");
     await nav.getByRole("button", { name: "Next day" }).click();
     await editor.waitFor();
     await editor.locator(".preview .unit", { hasText: "Plan the day with Zoë" }).waitFor();
     await page.waitForFunction(() => /Existing note/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
+    // The explicit choice creates exactly yesterday's note, once.
     await nav.getByRole("button", { name: "Previous day" }).click();
+    await page.getByRole("button", { name: /Create .*'s note/ }).click();
     await page.locator(`.daily-editor[data-date="${yesterday.iso}"]`).waitFor();
+    assert.equal(await page.locator(".daily-editor .daily-kicker").textContent(), "Yesterday");
+    assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${yesterday.iso}.md`, `Daily/${today.iso}.md`].sort());
     await nav.getByRole("button", { name: "Today" }).click();
     await editor.waitFor();
     assert.equal(await nav.getByRole("button", { name: "Today" }).getAttribute("aria-pressed"), "true");
@@ -2740,14 +2780,19 @@ async function daily(kind, url) {
     await settings.waitFor({ state: "detached" });
     assert.equal(await page.getByRole("group", { name: "Daily view" }).getByRole("button", { name: "Editor" }).getAttribute("aria-pressed"), "true");
     await page.getByRole("group", { name: "Day" }).getByRole("button", { name: "Next day" }).click();
-    const missing = page.locator(".daily-problem");
-    await missing.waitFor();
+    // Browsing to a missing day offers creation; the missing template is
+    // reported when the person chooses to create it, with a way to the setting.
+    await page.getByRole("button", { name: /Create .*'s note/ }).click();
+    const missing = page.locator(".daily-problem[role='alert']");
+    await page.waitForFunction(() => document.querySelector(".daily-problem[role='alert']")?.textContent.includes("Templates"));
     assert.match(await missing.textContent(), /Templates/);
     assert.match(await missing.textContent(), /Change the template in Settings → Daily notes/);
     await missing.getByRole("button", { name: "Daily notes settings" }).click();
     await settings.getByLabel("Daily note template").fill("");
     await settings.getByRole("button", { name: "Close settings" }).click();
     await settings.waitFor({ state: "detached" });
+    // The offer is still there; creating now (no template) opens the day.
+    await page.getByRole("button", { name: /Create .*'s note/ }).click();
     await page.locator(".daily-editor").waitFor();
 
     assert.deepEqual(page.errors, []);
@@ -2764,6 +2809,62 @@ async function daily(kind, url) {
 // base (created, unchanged, hand-edited), the explorer's Files / Tags / Objects
 // switch, and a vault without types.json. The types come from the shared fixture
 // (Person); every check reads the stored bytes.
+// Journeys: rename, move and delete through the real dialogs (no host calls).
+// The tab follows the note; inbound links are rewritten; delete previews them.
+async function noteActions(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await openPage(context, url, kind);
+    await importFixture(page);
+    const target = "Links/Target note.md";
+    const linker = "Links/Linker.md";
+    await putExternal(page, target, encode("# Target note\n"));
+    await putExternal(page, linker, encode("See [[Target note]].\n"));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, target, "preview");
+    await page.getByLabel("View options", { exact: true }).click();
+    await page.getByRole("button", { name: "Rename or move…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Rename or move" });
+    await dialog.getByLabel("Title").fill("Moved note");
+    await dialog.getByLabel("Folder").selectOption("Archive");
+    await dialog.getByRole("button", { name: "Move note" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.querySelector('.note-header[data-path="Archive/Moved note.md"]') !== null, undefined, { timeout: 10000 }).catch(async () => {
+      const header = await page.evaluate(() => document.querySelector(".note-header")?.dataset.path ?? "(no header)");
+      const stored = await exportStore(page);
+      throw new Error(`Moved note header never showed Archive/Moved note.md (header=${header}, moved keys=${JSON.stringify(Object.keys(stored).filter((path) => path.includes("Moved")))}, status=${await page.locator("p.status").textContent()})`);
+    });
+    assert.ok((await page.locator('.workspace-tab[data-active="true"]').textContent()).includes("Moved note"),
+      "the open tab followed the note to its new path");
+    const stored = await exportStore(page);
+    assert.ok(!(target in stored), "the old path is gone");
+    assert.equal(Buffer.from(stored["Archive/Moved note.md"] || "").toString("utf8"), "# Target note\n");
+    assert.equal(Buffer.from(stored[linker] || "").toString("utf8"), "See [[Moved note]].\n",
+      "inbound links were rewritten by the move");
+    // Delete: the preview lists the link that would break, then confirms.
+    await page.getByLabel("View options", { exact: true }).click();
+    await page.getByRole("button", { name: "Delete this note…" }).click();
+    // With the trash, the dialog moves the note there instead of deleting it.
+    const confirm = page.getByRole("dialog", { name: "Move to trash" });
+    await confirm.getByText(/links to it will stop working/i).waitFor();
+    assert.ok((await exportStore(page))["Archive/Moved note.md"], "the preview deleted nothing");
+    await confirm.getByRole("button", { name: "Move to trash" }).click();
+    await confirm.waitFor({ state: "detached" });
+    const afterDelete = await exportStore(page);
+    assert.ok(!("Archive/Moved note.md" in afterDelete), "the note left its folder");
+    assert.equal(Buffer.from(afterDelete[".trash/Archive/Moved note.md"] || "").toString("utf8"), "# Target note\n",
+      "the note waits in the trash byte for byte");
+    assert.equal(await page.locator('.workspace-tab[data-active="true"]').count(), 1, "a tab is still active");
+    assert.deepEqual(page.errors, []);
+    report.noteActions.push({ store: kind, moved: true, deleted: true, broken: 1 });
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+}
+
 async function renameDelete(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -2871,8 +2972,24 @@ async function renameDelete(kind, url) {
       return host.deleteNote({ path, expectedRevision: snap.revision });
     }, "Archive/Renamed note.md");
     assert.equal(deleted.brokenLinks.length, 5, JSON.stringify(deleted));
-    assert.ok(!(await storePaths()).includes("Archive/Renamed note.md"), "the note is gone");
+    assert.ok(!(await storePaths()).includes("Archive/Renamed note.md"), "the note left its path");
+    // The delete moved it to the trash with its bytes intact.
+    assert.equal(deleted.trashPath, ".trash/Archive/Renamed note.md", JSON.stringify(deleted));
+    assert.ok((await storePaths()).includes(".trash/Archive/Renamed note.md"), "the note waits in the trash");
+    const listedTrash = await page.evaluate(() => window.pkmSpike.host.listTrash());
+    assert.equal(listedTrash.length, 1, JSON.stringify(listedTrash));
+    assert.equal(listedTrash[0].originalPath, "Archive/Renamed note.md", JSON.stringify(listedTrash));
+    const restoredTrash = await page.evaluate(async (trashPath) => window.pkmSpike.host.restoreFromTrash(trashPath), ".trash/Archive/Renamed note.md");
+    assert.equal(restoredTrash.path, "Archive/Renamed note.md", JSON.stringify(restoredTrash));
+    assert.ok((await storePaths()).includes("Archive/Renamed note.md"), "the note is back: links resolve again");
     assert.ok((await exportStore(page))[linker].equals(before), "the linking note is byte-identical after the delete");
+    // Delete it again (for the pinned-note steps below): a repeat goes
+    // to a numbered trash entry, never overwriting the first restore.
+    await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(path);
+      return host.deleteNote({ path, expectedRevision: snap.revision });
+    }, "Archive/Renamed note.md");
 
     // A stale delete revision refuses and removes nothing.
     const staleDeleted = "Links/Own links.md";
@@ -4464,6 +4581,8 @@ try {
     if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
     if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
     if (only === "source-stale") { await sourceStaleSelection(kind, url); continue; }
+    if (only === "note-actions") { await noteActions(kind, url); continue; }
+    if (only === "daily") { await daily(kind, url); continue; }
     await scenario(kind, url, workspace);
     await ephemeral(kind, url);
     await daily(kind, url);
@@ -4485,6 +4604,7 @@ try {
     await commentWorkspace(kind, url);
     await sourceStaleSelection(kind, url);
     await renameDelete(kind, url);
+    await noteActions(kind, url);
   }
   const browser = await browserType.launch();
   report.browser_version = browser.version();

@@ -30,6 +30,36 @@ Tests that pin it:
 Gate on the exact final SHA (check, web, desktop, docker, windows,
 supply-chain): see the task report for that SHA; no commit follows a
 green run except this documentation.
+## Vault trash: delete moves to .trash with restore (December 13, 2026)
+
+Branch `iris/trash` from `origin/main` (`7855503`). Deleting a note (batch
+`delete`, MCP `delete_note`, the UI delete) moves the file to
+`.trash/<its relative path>` instead of removing it, numbered on repeats
+(`Note (2).md`), with a `.trash-meta/<path>.json` sidecar (original path +
+deletion time) written beside it. Restore moves the file back to its
+original path (numbered when taken, receipt says so); delete forever
+removes file + sidecar behind explicit write mode. Broken links are
+reported on delete exactly as before and resolve again on restore (the
+file returns to the same path). Undo of a delete moves the trashed file
+back, never a second copy. `.trash`/`.trash-meta` sync like any folder
+(`SyncRules` default `sync_trash: true`; the mesh rides the same sync
+adapter), so restores agree across devices with no resurrection; an
+external vault's `trashOption: "system"` still uses `.trash` (recorded
+in `docs/design/PARITY.md`).
+
+- Rust (failing-first, then green): `pkm_core::trash` planners (first/
+  repeat/taken names, counter strip, meta paths, `trashOption` local/
+  system/undeclared); vault delete → trash → restore byte-identical
+  (BOM + CRLF), repeated deletes numbered, restore onto a taken path
+  numbered with `taken: true`, external-vault `system` still `.trash`,
+  undo move-back with no second copy (`crates/pkm-vault-fs/src/batch.rs`).
+- UI: `packages/ui/tests/trash.test.ts` (same planners); scenario steps
+  in `scripts/web_spike.mjs` (delete → trash → list → restore →
+  re-delete through the host) and `scripts/desktop_window.mjs`
+  (`trash_path`, `list_trash`/`restore_from_trash`/`delete_forever`
+  commands).
+- Gates on the final commit: `scripts/check.sh`, `scripts/web_checks.sh`,
+  `scripts/desktop_checks.sh` (details in the task report).
 
 
 ## CMR-04 follow-up: passphrase on every kit restore (December 13, 2026)

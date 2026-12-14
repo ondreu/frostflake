@@ -5,6 +5,10 @@ import { SyntaxWorker } from "./syntax.ts";
 import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
+import {
+  isTrashPath, originalPathFor, parseTrashMeta, rawTrashEntries, restoreTargetFor,
+  trashMetaPath, trashMetaText, trashPathFor, type TrashMeta,
+} from "../../../packages/ui/src/trash.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types.ts";
 
@@ -454,6 +458,32 @@ export function browserHost(
     }
     return { notes, files, canvases, allPaths };
   };
+  /** Reads a trash sidecar's text (hidden paths read through the store). */
+  const trashMetaFor = async (trashPath: string): Promise<TrashMeta | null> => {
+    const metaPath = trashMetaPath(trashPath);
+    if (!metaPath) return null;
+    try {
+      const bytes = await store.readBytes(metaPath);
+      if (!bytes) return null;
+      return parseTrashMeta(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      return null;
+    }
+  };
+  /** Resolves one trash entry through its sidecar, else by derivation. */
+  const resolveTrash = async (trashPath: string, name: string, deletedAtMs: number) => {
+    const meta = await trashMetaFor(trashPath);
+    const originalPath = meta?.original_path ?? originalPathFor(trashPath) ?? "";
+    return {
+      trashPath,
+      originalPath,
+      originalFolder: originalPath.includes("/") ? originalPath.slice(0, originalPath.lastIndexOf("/")) : "",
+      name,
+      deletedAtMs: meta?.deleted_at_ms ?? deletedAtMs,
+      revision: "",
+    };
+  };
+
   /**
    * The pin file after `from` becomes `to` (a move) or is removed (a
    * delete), planned by the shared core: `{text, revision}` of the current
@@ -794,12 +824,25 @@ export function browserHost(
     async deleteNote(request: { path: string; expectedRevision: string }) {
       const brokenLinks = await this.planDelete!(request.path);
       // The pin entry goes with the note, planned first: a malformed pin
-      // file refuses the delete before the note is removed.
+      // file refuses the delete before the note is moved.
       const pinnedUpdate = await pinnedAfter(request.path, null);
+      const taken = await store.list();
+      const trashPath = trashPathFor(request.path, taken);
       try {
-        await store.removeIf(request.path, request.expectedRevision);
+        await store.renameIf(request.path, trashPath, request.expectedRevision);
       } catch (error) {
         throw failed("delete_failed", `The note could not be deleted: ${describe(error)}`);
+      }
+      // The sidecar records where the file came from and when; a lost
+      // sidecar still restores by derivation. Written best-effort so a
+      // moved note is never pulled back by a sidecar failure.
+      const metaPath = trashMetaPath(trashPath);
+      if (metaPath) {
+        try {
+          await store.put(metaPath, new TextEncoder().encode(trashMetaText({
+            original_path: request.path, deleted_at_ms: Date.now(),
+          })));
+        } catch { /* restorable by derivation */ }
       }
       if (pinnedUpdate !== null) {
         try {
@@ -809,7 +852,60 @@ export function browserHost(
         }
       }
       onWrite();
-      return { brokenLinks };
+      return { brokenLinks, trashPath };
+    },
+    async listTrash() {
+      const files = await store.files();
+      const modified = new Map(files.map((file) => [file.path, file.modified]));
+      const raw = rawTrashEntries(files.map((file) => file.path), modified);
+      const out = [];
+      for (const entry of raw) {
+        const resolved = await resolveTrash(entry.trashPath, entry.name, entry.deletedAtMs);
+        if (!resolved.originalPath) continue;
+        let revision = "";
+        try {
+          revision = (await store.read(entry.trashPath)).revision;
+        } catch { continue; }
+        out.push({ ...resolved, revision });
+      }
+      return out;
+    },
+    async restoreFromTrash(trashPath: string) {
+      if (!isTrashPath(trashPath)) throw failed("invalid_trash_path", "That file is not in the trash.");
+      const bytes = await store.readBytes(trashPath);
+      if (!bytes) throw failed("not_found", "That trashed file is gone.");
+      const meta = await trashMetaFor(trashPath);
+      const originalPath = meta?.original_path ?? originalPathFor(trashPath);
+      if (!originalPath) throw failed("invalid_trash_path", "That file is not in the trash.");
+      const taken = await store.list();
+      const target = restoreTargetFor(originalPath, taken);
+      const isTaken = target !== originalPath;
+      try {
+        await store.renameIf(trashPath, target, core.revision(bytes));
+      } catch (error) {
+        throw failed("restore_failed", `The note could not be restored: ${describe(error)}`);
+      }
+      const metaPath = trashMetaPath(trashPath);
+      if (metaPath) {
+        try { await store.remove(metaPath); } catch { /* the sidecar is residue, not data */ }
+      }
+      onWrite();
+      return { path: target, originalPath, taken: isTaken };
+    },
+    async deleteForever(trashPath: string) {
+      if (!isTrashPath(trashPath)) throw failed("invalid_trash_path", "That file is not in the trash.");
+      const bytes = await store.readBytes(trashPath);
+      if (!bytes) throw failed("not_found", "That trashed file is gone.");
+      try {
+        await store.removeIf(trashPath, core.revision(bytes));
+      } catch (error) {
+        throw failed("delete_failed", `The note could not be deleted forever: ${describe(error)}`);
+      }
+      const metaPath = trashMetaPath(trashPath);
+      if (metaPath) {
+        try { await store.remove(metaPath); } catch { /* the sidecar is residue, not data */ }
+      }
+      onWrite();
     },
     async blocks(source) {
       return core.blocks(source);

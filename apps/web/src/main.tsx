@@ -32,11 +32,11 @@ import { createStarter, type SyncStarter } from "./sync-start.ts";
 import { webSetupHost } from "./setup-host.ts";
 
 const SYNC_FIELDS: { name: "server" | "vault_id" | "device" | "token" | "key"; label: string; hint: string; secret?: boolean; placeholder?: string }[] = [
-  { name: "server", label: "Server address", hint: "The address of your sync server.", placeholder: "https://sync.example.com" },
-  { name: "vault_id", label: "Vault ID", hint: "From the server's add-device step." },
+  { name: "server", label: "Server address", hint: "The address of your sync server, for example https://sync.example.com.", placeholder: "https://sync.example.com" },
+  { name: "vault_id", label: "Vault ID", hint: "The vault's ID from your other device's add-device step." },
   { name: "device", label: "Device name", hint: "How this browser appears to your other devices.", placeholder: "Browser" },
-  { name: "token", label: "Device token", hint: "From the server's add-device step.", secret: true },
-  { name: "key", label: "Vault key", hint: "The vault's 64-character key from one of your devices.", secret: true },
+  { name: "token", label: "Device token", hint: "The token your other device gave you for this device.", secret: true },
+  { name: "key", label: "Vault key", hint: "The vault's 64-character key, copied from one of your devices. It stays on this device.", secret: true },
 ];
 
 /** Why the settings cannot start sync, in words; null when they can. */
@@ -44,7 +44,7 @@ function syncProblem(settings: SyncSettings): string | null {
   const missing = SYNC_FIELDS.filter((field) => !settings[field.name].trim()).map((field) => field.label.toLowerCase());
   if (missing.length) return `Enter the ${missing.join(", ")}.`;
   if (!/^https?:\/\/\S+$/i.test(settings.server.trim())) return "The server address starts with https:// (or http:// on this computer).";
-  if (!/^[0-9a-f]{64}$/i.test(settings.key.trim())) return "The vault key is 64 characters, digits and the letters a to f.";
+  if (!/^[0-9a-f]{64}$/i.test(settings.key.trim())) return "The vault key is 64 characters (digits and the letters a to f). Paste the whole key from your other device.";
   return null;
 }
 
@@ -142,7 +142,7 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
       {directory && (
         <>
           <p className="instruction">{canWrite ? "Frostflake can edit files in this folder."
-            : "This folder comes from another app, so it opens read-only. Files stay where they are."}</p>
+            : "This folder comes from another app, so it opens read-only and nothing is changed. Choose Allow editing to make changes in this folder."}</p>
           {!canWrite && <button type="button" className="secondary"
             onClick={() => location.assign(`?dir=${encodeURIComponent(directory.id)}&write=1`)}>
             Allow editing this folder…
@@ -263,6 +263,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
       ) : (
         <>
         <SyncSetup host={setupHost} joining={joining} peerAvailable={false} onStarted={() => { void startSaved(); }} />
+        <p className="instruction">Or enter the values your other device gave you:</p>
         <form className="sync-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
           {SYNC_FIELDS.map((field) => (
             <label key={field.name}>
@@ -379,7 +380,7 @@ async function start() {
     <SyncedEditor host={host} subtitle={vaultName} initialSettings={joining ? "sync" : undefined} vaultKey={vault?.id ?? `spike-${store.kind}`}
       externalVault={!!directory} vaultLocation={directory ? directory.name : vault?.location}
       vaultSwitcher={vault ? webVaultHost(vaults, () => core.presets(), undefined, core, vault) : undefined}
-      sidebar={(context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} />}
+      sidebar={legacy !== null ? (context) => <SampleData store={store} refresh={context.refreshFiles} busy={context.busy} /> : undefined}
       status={(context) => (
         <WebSyncPill host={host} note={context.note} open={context.openPath} conflicts={conflicts} />
       )}

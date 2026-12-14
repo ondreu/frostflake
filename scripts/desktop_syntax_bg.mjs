@@ -129,7 +129,7 @@ try {
     const field = await window.css("dialog.switcher input[aria-label='File name']");
     await window.type(field, "Notes/Small.md\uE007");
     await window.until("return document.querySelector('.note-header[data-path=\"Notes/Small.md\"]') !== null");
-    await window.until("return document.querySelector('p.status')?.textContent === 'Note loaded.'");
+    await window.until("return document.querySelector('.preview .ProseMirror') !== null");
     // The Tiptap editor: focus it with the caret at the end of the first paragraph.
     await window.run(`
       const root = document.querySelector(".preview .ProseMirror");

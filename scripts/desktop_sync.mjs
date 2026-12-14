@@ -76,7 +76,13 @@ class Window {
       if (value) return value;
       await new Promise((done) => setTimeout(done, 100));
     }
-    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)}`);
+    // Record what the status line actually says when a wait times out:
+    // the timeout alone cannot tell a refused save from a missing one.
+    let status = "";
+    try {
+      status = await this.run("return document.querySelector('p.status')?.textContent ?? ''");
+    } catch { /* the page is gone or reloading: that is the diagnostic */ }
+    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)} (status: ${JSON.stringify(status)})`);
   }
   syncState() {
     return this.run("return document.querySelector('.sync-state')?.textContent ?? ''");
@@ -146,8 +152,10 @@ async function openNote(window, path) {
   await window.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
   await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
   await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
-  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]"
-    + " && document.querySelector('p.status').textContent === 'Note loaded.'", path);
+  // A plain open is quiet (no "Note loaded."): wait for the header, then
+  // for the mounted body, since the header alone can appear while busy.
+  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0] && document.querySelector('p.status')?.textContent !== 'Opening note…'", path);
+  await window.until("return document.querySelector('.editor textarea[readonly]') !== null || document.querySelector('.preview .ProseMirror') !== null");
   // The byte-range tools live in the source view.
   if (!await window.run("return !!document.querySelector('.editor textarea[readonly]')")) {
     const options = await window.run("return !!document.querySelector('.editor-options summary')");
@@ -168,9 +176,59 @@ async function replace(window, text, replacement) {
   `, { [ELEMENT]: field }, text);
   await window.type(field, SHIFT);
   await window.type(await window.css(".replacement textarea"), replacement);
-  await window.run("document.querySelector('p.status').textContent = ''");
+  // Wait until the button can actually save: clicking a still-disabled
+  // button submits nothing, and the status line then stays empty instead
+  // of reporting the refusal. Record the button state on timeout too.
+  await window.until(`return [...document.querySelectorAll('button')]
+    .find((b) => b.textContent.trim() === 'Save change')?.disabled === false;`);
+  await window.run(`
+    window.__pkmStatusSeen = [];
+    const el = document.querySelector('p.status');
+    if (el && !el.__pkmHooked) {
+      el.__pkmHooked = true;
+      new MutationObserver(() => window.__pkmStatusSeen.push(el.textContent))
+        .observe(el, { childList: true, characterData: true, subtree: true });
+    }
+    el.textContent = '';
+  `);
+  await window.run(`
+    window.__pkmCalls = [];
+    const orig = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd, args) => {
+      const entry = { cmd, args: JSON.stringify(args)?.slice(0, 400) };
+      window.__pkmCalls.push(entry);
+      return orig(cmd, args).then(
+        (ok) => { entry.result = "ok"; return ok; },
+        (err) => { entry.result = "err: " + JSON.stringify(err)?.slice(0, 300); throw err; },
+      );
+    };
+    window.__pkmOrigInvoke = orig;
+  `);
   await window.click(await window.button("Save change"));
-  await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
+  try {
+    await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
+  } catch (error) {
+    // The save never reported: record the editor state that explains why
+    // (a still-full replacement means save() returned early or hung; the
+    // setup state names a refused write).
+    const state = await window.run(`return JSON.stringify({
+      seen: window.__pkmStatusSeen ?? null,
+      calls: window.__pkmCalls ?? null,
+      notePath: document.querySelector('.note-header')?.dataset.path ?? null,
+      statuses: [...document.querySelectorAll('p.status')].map((el) => el.textContent),
+      polls: [...document.querySelectorAll('p')].filter((el) => el.textContent.includes('loaded') || el.textContent.includes('Opening') || el.textContent.includes('changed')).map((el) => el.className + ":" + el.textContent.slice(0, 80)),
+      statusCount: document.querySelectorAll('p.status').length,
+      sourceHead: document.querySelector('.editor textarea[readonly]')?.value?.slice(0, 120) ?? null,
+      status: document.querySelector('p.status')?.textContent ?? null,
+      busy: document.querySelector('form.replacement textarea')?.disabled ?? null,
+      draft: document.querySelector('form.replacement textarea')?.value ?? null,
+      saveDisabled: [...document.querySelectorAll('button')]
+        .find((b) => b.textContent.trim() === 'Save change')?.disabled ?? null,
+      selected: document.querySelector('pre.selection')?.textContent ?? null,
+      sync: document.querySelector('.sync-state')?.textContent ?? null,
+    })`).catch(() => "(unreadable)");
+    throw new Error(`${error.message} editor state: ${state}`);
+  }
 }
 
 const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-sync-"));

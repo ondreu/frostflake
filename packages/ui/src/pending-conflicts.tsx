@@ -117,6 +117,7 @@ export function PendingConflictReview({ host, refresh, canWrite, open, onChanged
   const compareLabel = t("sync.compareVersions", "Compare versions");
   return <section className="pending-conflicts" aria-label={t("sync.pendingConflicts", "Changes to review")}>
     <h3>{t("sync.pendingConflicts", "Changes to review")}</h3>
+    <p>Choose which version to keep. The other version is kept, so nothing is lost.</p>
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}
     <ul className="sync-conflicts">

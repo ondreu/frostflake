@@ -178,8 +178,14 @@ pub struct UndoItem {
     /// The revision the note returns to.
     pub restore_revision: String,
     /// `create` (remove the note), `edit` (restore its bytes), or `delete`
-    /// (re-create it).
+    /// (re-create it). A delete whose file still waits in the trash is
+    /// restored by moving that file back, and names its trash path.
+    /// `move` (bring a trashed file back to its original path).
     pub action: String,
+    /// A delete undo that moves the trashed file back names where the
+    /// file waited; absent for every other action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trash_path: Option<String>,
 }
 
 /// The weekly review digest: tasks by bucket, notes touched in the range,
@@ -875,6 +881,7 @@ impl Vault {
                                 expected_revision: after,
                                 restore_revision: String::new(),
                                 action: "delete".to_owned(),
+                                trash_path: None,
                             });
                         }
                         Ok(_) => changed.push(item.path.clone()),
@@ -898,6 +905,7 @@ impl Vault {
                                 expected_revision: after,
                                 restore_revision: base,
                                 action: "edit".to_owned(),
+                                trash_path: None,
                             });
                         }
                         Ok(_) => changed.push(item.path.clone()),
@@ -908,14 +916,42 @@ impl Vault {
                     Some(bytes) => match self.read_note(&item.path) {
                         Ok(_) => changed.push(item.path.clone()),
                         Err(error) if error.code() == "note_not_found" => {
-                            items.push(UndoItem {
-                                item_id: item.item_id.clone(),
-                                path: item.path.clone(),
-                                kind: "delete".to_owned(),
-                                expected_revision: String::new(),
-                                restore_revision: Revision::of(bytes).to_string(),
-                                action: "create".to_owned(),
+                            // A deleted file waits in the trash with its
+                            // exact bytes: undo moves that file back
+                            // instead of writing a second copy, so the
+                            // vault never holds the note twice. Without
+                            // a matching entry (deleted forever, or a
+                            // journal from before the trash), fall back
+                            // to re-creating the bytes in the journal.
+                            let moved = self.list_trash().ok().and_then(|entries| {
+                                entries.into_iter().find(|entry| {
+                                    entry.original_path == item.path
+                                        && std::fs::read(self.root_path.join(&entry.trash_path))
+                                            .map(|held| Revision::of(&held) == Revision::of(bytes))
+                                            .unwrap_or(false)
+                                })
                             });
+                            if let Some(entry) = moved {
+                                items.push(UndoItem {
+                                    item_id: item.item_id.clone(),
+                                    path: item.path.clone(),
+                                    kind: "delete".to_owned(),
+                                    expected_revision: String::new(),
+                                    restore_revision: Revision::of(bytes).to_string(),
+                                    action: "move".to_owned(),
+                                    trash_path: Some(entry.trash_path),
+                                });
+                            } else {
+                                items.push(UndoItem {
+                                    item_id: item.item_id.clone(),
+                                    path: item.path.clone(),
+                                    kind: "delete".to_owned(),
+                                    expected_revision: String::new(),
+                                    restore_revision: Revision::of(bytes).to_string(),
+                                    action: "create".to_owned(),
+                                    trash_path: None,
+                                });
+                            }
                         }
                         Err(error) => return Err(error),
                     },
@@ -1003,6 +1039,11 @@ impl Vault {
                         },
                     });
                 }
+                "move" => {
+                    // Undo of a delete whose file still waits in the
+                    // trash: move that exact file back (applied below,
+                    // after the edits), never a second copy beside it.
+                }
                 "delete" => {
                     deletes.push(BatchItem {
                         item_id: format!("undo-{index}"),
@@ -1052,6 +1093,19 @@ impl Vault {
         }
         for (index, item) in deletes.into_iter().enumerate() {
             apply(vec![item], &format!("{undo_id}-del-{index}"))?;
+        }
+        for undo in items.iter().filter(|undo| undo.action == "move") {
+            let trash_path = undo
+                .trash_path
+                .as_ref()
+                .expect("move names its trash entry");
+            self.restore_from_trash(trash_path).map_err(|error| {
+                if error.code() == "conflict" {
+                    VaultError::UndoConflict(vec![undo.path.clone()])
+                } else {
+                    error
+                }
+            })?;
         }
         Ok(plan)
     }
