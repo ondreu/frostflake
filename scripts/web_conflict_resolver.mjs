@@ -131,12 +131,19 @@ try {
   const status = () => tab.evaluate(() => window.pkmSpike.sync?.current() ?? null);
   const pending = () => tab.evaluate(async () => window.pkmSpike.host.listPendingConflicts());
   const browserText = (p = path) => tab.evaluate(async (target) => {
-    const note = await window.pkmSpike.store.read(target);
-    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(note.bytes);
+    try {
+      const note = await window.pkmSpike.store.read(target);
+      return new TextDecoder("utf-8", { ignoreBOM: true }).decode(note.bytes);
+    } catch { return null; }
   }, p);
   const putBrowser = (text) => tab.evaluate(async ({ p, text }) => {
     const { store, sync } = window.pkmSpike;
-    const note = await store.read(p);
+    const note = await store.read(p).catch(() => null);
+    if (!note) {
+      await store.put(p, new TextEncoder().encode(text));
+      sync.notifyWrite();
+      return;
+    }
     const before = new TextDecoder("utf-8", { ignoreBOM: true }).decode(note.bytes);
     const result = await store.edit({ path: p, expectedRevision: note.revision,
       patches: [{ startByte: 0, endByte: new TextEncoder().encode(before).length, replacement: text }] });
@@ -174,6 +181,8 @@ try {
     return host.resolveConflictExit(p, exit, merged, taken);
   }, { p: path, exit });
 
+  await until("first pull", async () => (await status())?.state === "idle"
+    && (await browserText()) === base, 60_000);
   const exits = ["adopt_mine", "adopt_theirs", "keep_both", "discard", "later"];
   for (const exit of exits) {
     // Reset both devices to the same base.
