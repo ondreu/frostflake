@@ -950,12 +950,11 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
 /// insertions attached to the following base line (or trailing).
 /// Returns `(per_base_line, trailing_insertions)` where each entry is
 /// `(insertions_before, version_lines)`.
-fn side_versions<'a>(
-    base: &[&'a str],
-    side: &[&'a str],
-) -> (Vec<(Vec<&'a str>, Vec<&'a str>)>, Vec<&'a str>) {
+type LineVersions<'a> = Vec<(Vec<&'a str>, Vec<&'a str>)>;
+
+fn side_versions<'a>(base: &[&'a str], side: &[&'a str]) -> (LineVersions<'a>, Vec<&'a str>) {
     let matched = matches(base, side);
-    let mut out: Vec<(Vec<&'a str>, Vec<&'a str>)> = vec![(Vec::new(), Vec::new()); base.len()];
+    let mut out: LineVersions<'a> = vec![(Vec::new(), Vec::new()); base.len()];
     let mut trailing: Vec<&'a str> = Vec::new();
     let mut anchors: Vec<(usize, usize)> = matched
         .iter()
