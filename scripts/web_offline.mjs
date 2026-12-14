@@ -140,11 +140,14 @@ try {
         return out;
       });
       assert.ok(cached.length > 0, "no precached app files");
+      const manifestSnapshot = JSON.parse(originalManifest);
+      const allowed = new Set([
+        ...manifestSnapshot.urls.map((path) => new URL(path, url).href),
+        new URL("version", url).href, // the worker's committed-version marker
+      ]);
       for (const cachedUrl of cached) {
-        const parsed = new URL(cachedUrl);
-        assert.equal(parsed.origin, new URL(url).origin, `cross-origin request cached: ${cachedUrl}`);
-        assert.ok(!/(\/sync|\/api\/|\/vault|indexeddb|opfs|\.sqlite)/i.test(parsed.pathname + parsed.search),
-          `vault or API data cached: ${cachedUrl}`);
+        assert.equal(new URL(cachedUrl).origin, new URL(url).origin, `cross-origin request cached: ${cachedUrl}`);
+        assert.ok(allowed.has(cachedUrl), `a non-build response was cached: ${cachedUrl}`);
       }
       assert.deepEqual(page.errors, []);
       console.log(`web offline ${store}: offline reload + edit, update notice, cache audit passed`);
