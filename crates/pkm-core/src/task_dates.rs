@@ -630,6 +630,52 @@ mod tests {
     }
 
     #[test]
+    fn a_biweekly_weekday_rule_keeps_the_two_week_interval() {
+        // A user asking for `every 2 weeks on Tuesday, Friday` gets an
+        // occurrence every week when the interval is ignored. The next
+        // pinned day after Tuesday 2026-12-15 is Friday 12-18; skipping
+        // the intervening week puts the occurrence on 12-25.
+        let rule = parse_repeat("every 2 weeks on Tuesday, Friday").unwrap();
+        let dates = TaskDates {
+            due: Some("2026-12-15"),
+            scheduled: None,
+            start: None,
+        };
+        let next = next_dates_owned(&rule, dates, TODAY).unwrap();
+        assert_eq!(next.due.as_deref(), Some("2026-12-25"));
+    }
+
+    #[test]
+    fn a_monthly_repeat_keeps_the_original_day_of_month() {
+        // Eleven months after 2026-01-31 is 2026-12-31. Clamping each
+        // candidate from the previous one drifts to February's 28th and
+        // never recovers, silently altering the user's date.
+        let rule = parse_repeat("every month").unwrap();
+        let dates = TaskDates {
+            due: Some("2026-01-31"),
+            scheduled: None,
+            start: None,
+        };
+        let next = next_dates_owned(&rule, dates, TODAY).unwrap();
+        assert_eq!(next.due.as_deref(), Some("2026-12-31"));
+    }
+
+    #[test]
+    fn natural_dates_refuse_absurd_intervals() {
+        // An interval past the supported range must be a plain invalid
+        // date, not an overflow panic or a nonsense calendar year.
+        assert_eq!(
+            parse_natural_date("in 9223372036854775807 days", TODAY),
+            None
+        );
+        assert_eq!(
+            parse_natural_date("in 9223372036854775807 months", TODAY),
+            None
+        );
+        assert_eq!(parse_natural_date("in 100000 days", TODAY), None);
+    }
+
+    #[test]
     fn natural_date_json_answers_in_words() {
         let ok = natural_date_json(r#"{"text":"tomorrow","today":"2026-12-11"}"#).unwrap();
         assert!(ok.contains("2026-12-12"), "{ok}");
