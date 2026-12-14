@@ -60,6 +60,9 @@ test("a check arriving during another check is not dropped", async () => {
   // The second message lands while the first check is still reading the old
   // manifest. A boolean "already checking" guard drops it here.
   const second = sw.check();
+  for (let attempt = 0; attempt < 20 && sw.fetches.length < 1; attempt += 1) {
+    await new Promise((done) => setTimeout(done, 10));
+  }
   assert.equal(sw.fetches.length, 1, "the first check started");
   sw.fetches[0]();
   await first;
