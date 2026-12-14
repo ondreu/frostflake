@@ -698,6 +698,7 @@ fn overlapping_edits_pend_instead_of_a_conflict_copy() {
     assert_eq!(laptop.replica.snapshot().len(), 1);
     // Resolving keep_other puts the phone's side at the path everywhere.
     assert!(phone.resolve_pending(DAILY, pkm_sync::engine::ConflictChoice::KeepOther));
+    eprintln!("DEBUG shared right after resolve: {}", world.store.conflicts(world.vault).unwrap().len());
     settle(&[&laptop, &phone]);
     assert_eq!(
         phone.replica.text(DAILY).unwrap(),
