@@ -1100,6 +1100,25 @@ export type PendingConflict = {
   binary: boolean;
 };
 
+/** One private local snapshot, in the same shape the timeline needs. */
+export type LocalVersion = {
+  revision: string;
+  time: string;
+  device: string;
+  size: number;
+  kind: string;
+  deleted: boolean;
+};
+
+/** One vault-level deleted file, from a snapshot tombstone or the vault trash. */
+export type DeletedEntry = {
+  id: string;
+  path: string;
+  time: string;
+  size: number;
+  source: "snapshot" | "trash";
+};
+
 /** One retained version of a note in sync history (T17), newest first as
  * listed: the revision `readNoteVersion` takes, the writing device's
  * display clock (empty where the source keeps none), its name, and the
