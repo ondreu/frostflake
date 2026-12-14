@@ -29,7 +29,7 @@ unsafe fn input<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
 }
 
 /// Status codes matched to `pkm_web::status` (only the ones used here).
-mod status {
+pub mod status {
     pub const OK: i32 = 0;
     pub const INVALID_REQUEST: i32 = 5;
     pub const NOTE_ERROR: i32 = 13;
