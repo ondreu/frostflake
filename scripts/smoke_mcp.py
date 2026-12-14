@@ -20,12 +20,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-PARTS = ("# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n"
-         "| Valve | 2 | 10 | 0 %% =B2*C2 %% |\n| Sum | | | %% =SUM(D2:D2) %% |\n\nEnd.\n")
-RECALCULATED = ("# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n"
-                "| Valve | 2 | 10 | 20 %% =B2*C2 %% |\n| Sum | | | 20 %% =SUM(D2:D2) %% |\n\nEnd.\n")
-
-
 TRANSACTION_FIXTURE = (Path(__file__).resolve().parent.parent
                        / "crates/pkm-core/tests/fixtures/transaction/two-unit.json")
 
@@ -122,18 +116,18 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "read_note", "list_notes", "list_tasks", "search", "resolve_citation", "preview_batch",
             "list_artifact_types", "read_artifact", "create_artifact", "update_artifact", "embed_artifact",
             "list_home_cards",
-            "vault_access", "list_note_types", "query_base", "read_sheet", "recalculate_table",
+            "vault_access", "list_note_types", "query_base", "read_sheet",
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
             "suggest_links", "weekly_review", "complete_task", "restore_kit",
             "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash"}, tools
-        # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
+        # rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox", "create_from_template", "insert_template", "restore_from_trash")), tools
+                   if tool["name"] not in ("edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox", "create_from_template", "insert_template", "restore_from_trash")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -239,20 +233,6 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert exact_list == tagged_list, exact_list
         escape = await client.tool("list_notes", {"folder": "../"})
         assert escape["isError"] is True, escape
-        formulas = root / "Parts.md"
-        formulas.write_bytes(PARTS.encode())
-        try:
-            parts = (await client.tool("read_note", {"path": formulas.name}))["structuredContent"]
-            dry = (await client.tool("recalculate_table", {
-                "path": formulas.name, "expected_revision": parts["revision"],
-                "table_index": 0, "dry_run": True}))["structuredContent"]
-            assert dry["dry_run"] is True and dry["changed"] is True and len(dry["patches"]) == 2, dry
-            refused = await client.tool("recalculate_table", {
-                "path": formulas.name, "expected_revision": parts["revision"], "table_index": 0})
-            assert refused["structuredContent"]["error"] == "read_only", refused
-            assert formulas.read_bytes() == PARTS.encode()
-        finally:
-            formulas.unlink()
         # Nested tags: the tree counts inline and frontmatter tags; a rename dry run
         # lists its updates and writes nothing; a write without --allow-write is refused.
         tags_note = root / "Tags.md"
@@ -351,7 +331,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_home_cards", "add_home_card", "update_home_card", "move_home_card",
                     "remove_home_card", "apply_home_change",
                     "preview_batch", "vault_access", "list_note_types", "query_base", "read_sheet",
-                    "set_cell", "edit_canvas_card", "change_canvas", "recalculate_table", "edit_table",
+                    "set_cell", "edit_canvas_card", "change_canvas", "edit_table",
                     "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs", "graph",
@@ -524,30 +504,6 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert refused["isError"] is True and refused["structuredContent"]["error"] == "node_not_found", refused
         canvas.unlink()
 
-        # Formula tables: a dry run lists the patches and writes nothing; the real run
-        # writes them, keeps the comments, and a second run changes nothing.
-        formulas = root / "Parts.md"
-        formulas.write_bytes(PARTS.encode())
-        parts = (await client.tool("read_note", {"path": formulas.name}))["structuredContent"]
-        preview = (await client.tool("recalculate_table", {
-            "path": formulas.name, "expected_revision": parts["revision"], "table_index": 0,
-            "dry_run": True}))["structuredContent"]
-        assert preview["changed"] is True and preview["dry_run"] is True, preview
-        assert [patch["replacement"] for patch in preview["patches"]] == ["20", "20 "], preview
-        assert formulas.read_bytes() == PARTS.encode(), "dry run wrote the note"
-        recalculated = (await client.tool("recalculate_table", {
-            "path": formulas.name, "expected_revision": parts["revision"], "table_index": 0,
-            "reason": "smoke"}))["structuredContent"]
-        assert recalculated["changed"] is True and recalculated["patches"] == preview["patches"], recalculated
-        assert formulas.read_bytes() == RECALCULATED.encode(), formulas.read_bytes()
-        current = (await client.tool("read_note", {"path": formulas.name}))["structuredContent"]
-        assert current["source"] == RECALCULATED and current["revision"] == recalculated["revision"], current
-        again = (await client.tool("recalculate_table", {
-            "path": formulas.name, "expected_revision": current["revision"], "table_index": 0}))["structuredContent"]
-        assert again["changed"] is False and again["patches"] == [], again
-        assert formulas.read_bytes() == RECALCULATED.encode()
-        formulas.unlink()
-
         # Table structure: a dry run plans the patch and writes nothing; the
         # write applies it (here: sorting by quantity, which also rewrites
         # formula references so each keeps pointing at its own cell), and
@@ -579,15 +535,6 @@ async def smoke(command, root, *, batches=False, recovery=False):
             after_move = ("# Tabled\n\n| Item | Qty | Total |\n|---|--:|--:|\n"
                           "| Pump | 1 | 0 %% =B3*10 %% |\n| Valve | 2 | 0 %% =B2*10 %% |\n")
             assert tabled.read_bytes() == after_move.encode(), tabled.read_bytes()
-            # Recalculation reads the references as written: Pump's
-            # formula reads B3 (Valve qty 2, so 20) and Valve's reads
-            # B2 (Pump qty 1, so 10) -- the fixture cross-wires them,
-            # and rewriting followed the cells, not the row slots.
-            recalculated = (await client.tool("recalculate_table", {
-                "path": tabled.name, "expected_revision": moved["revision"], "table_index": 0}))["structuredContent"]
-            assert recalculated["changed"] is True, recalculated
-            assert tabled.read_bytes() == after_move.replace("0 %% =B3*10", "20 %% =B3*10").replace(
-                "0 %% =B2*10", "10 %% =B2*10").encode(), tabled.read_bytes()
             # Fill down, duplicate, and set alignment (T2/T5) over MCP:
             # fill the Total formula down (relative A1 copies verbatim),
             # duplicate the Pump row (references rewrite like an

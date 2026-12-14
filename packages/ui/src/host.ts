@@ -853,13 +853,6 @@ export interface NoteHost {
    */
   planTableEdit(source: string, unit: { start: number; end: number }, edit: TableEdit): Promise<Patch | null>;
   /**
-   * The byte patches that bring the formula cells of the Markdown table
-   * unit at `unit.start..unit.end` up to date (empty when every value is
-   * current), planned by the shared core; the caller writes them covering
-   * the range with `editNote` at the note's revision. Throws `{message}`.
-   */
-  recalculateTable(source: string, unit: { start: number; end: number }): Promise<Patch[]>;
-  /**
    * The patch that moves, resizes, or retexts one canvas card, changing
    * only those values in the file, or null when nothing changes. Throws
    * `{message}`.

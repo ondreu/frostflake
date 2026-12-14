@@ -80,7 +80,13 @@ fn detect(source: &str) -> char {
 }
 
 pub fn parse(source: &str) -> Result<Sheet, SheetError> {
-    let delimiter = detect(source);
+    parse_ex(source, None)
+}
+
+/// `parse` with an explicit delimiter: a `tsv` block keeps its tabs even
+/// when its first row has more commas than tabs.
+pub fn parse_ex(source: &str, delimiter: Option<char>) -> Result<Sheet, SheetError> {
+    let delimiter = delimiter.unwrap_or_else(|| detect(source));
     let bytes = source.as_bytes();
     let start = if source.starts_with('\u{feff}') { 3 } else { 0 };
     let eol = match source.find('\n') {
@@ -264,6 +270,72 @@ impl Sheet {
             replacement,
         })
     }
+
+    /// The patch that inserts a row before `row` (`row == rows.len()`
+    /// appends). Values are plain text, quoted where needed. Only the new
+    /// line's bytes are added; every other byte stays.
+    pub fn insert_row(&self, source: &str, row: usize, values: &[&str]) -> Option<Patch> {
+        if row > self.rows.len() || row > 1_000_000 || values.len() > 10_000 {
+            return None;
+        }
+        let text = values
+            .iter()
+            .map(|value| quote(value, self.delimiter))
+            .collect::<Vec<_>>()
+            .join(&self.delimiter.to_string());
+        if row < self.rows.len() {
+            let start = line_start(source, self.rows[row].end);
+            return Some(Patch {
+                start,
+                end: start,
+                replacement: format!("{text}{}", self.eol),
+            });
+        }
+        let start = source.len();
+        let mut replacement = String::new();
+        if !self.rows.is_empty() && !source.ends_with('\n') {
+            replacement.push_str(self.eol);
+        }
+        replacement.push_str(&text);
+        replacement.push_str(self.eol);
+        Some(Patch {
+            start,
+            end: start,
+            replacement,
+        })
+    }
+
+    /// The patch that removes row `row`, including its line ending. A last
+    /// row without an ending also takes the preceding ending with it.
+    pub fn delete_row(&self, source: &str, row: usize) -> Option<Patch> {
+        let record = self.rows.get(row)?;
+        let mut start = line_start(source, record.end);
+        let end = row_end(source, record.end);
+        if end == record.end && row > 0 {
+            start = self.rows[row - 1].end;
+        }
+        Some(Patch {
+            start,
+            end,
+            replacement: String::new(),
+        })
+    }
+}
+
+/// Where the line containing `at` starts.
+fn line_start(source: &str, at: usize) -> usize {
+    source[..at].rfind('\n').map_or(0, |offset| offset + 1)
+}
+
+/// `at` plus its line ending, when it has one.
+fn row_end(source: &str, at: usize) -> usize {
+    if source[at..].starts_with("\r\n") {
+        at + 2
+    } else if source[at..].starts_with('\n') || source[at..].starts_with('\r') {
+        at + 1
+    } else {
+        at
+    }
 }
 
 pub(crate) fn json_string(text: &str) -> String {
@@ -287,7 +359,12 @@ pub(crate) fn json_string(text: &str) -> String {
 /// The grid as JSON for the apps: `{"delimiter", "rows": [[value, ...]]}`,
 /// or `{"error"}` in words.
 pub fn sheet_json(source: &str) -> String {
-    match parse(source) {
+    sheet_json_ex(source, None)
+}
+
+/// `sheet_json` with an explicit delimiter.
+pub fn sheet_json_ex(source: &str, delimiter: Option<char>) -> String {
+    match parse_ex(source, delimiter) {
         Ok(sheet) => {
             let rows: Vec<String> = sheet
                 .rows
@@ -319,7 +396,15 @@ pub fn sheet_json(source: &str) -> String {
 /// `None` marks a plain cell. Values are display-only: the CSV is never
 /// changed and a cell edit still writes the formula text, not the number.
 pub fn recalculate_sheet(source: &str) -> Result<Vec<Vec<Option<String>>>, SheetError> {
-    let sheet = parse(source)?;
+    recalculate_sheet_ex(source, None)
+}
+
+/// `recalculate_sheet` with an explicit delimiter.
+pub fn recalculate_sheet_ex(
+    source: &str,
+    delimiter: Option<char>,
+) -> Result<Vec<Vec<Option<String>>>, SheetError> {
+    let sheet = parse_ex(source, delimiter)?;
     let header = sheet
         .rows
         .first()
@@ -362,7 +447,12 @@ pub fn recalculate_sheet(source: &str) -> Result<Vec<Vec<Option<String>>>, Sheet
 /// Sheet formula values as JSON: `{"values": [[null|"shown", ...], ...]}`
 /// (one row per body row, one entry per cell of that row), or `{"error"}`.
 pub fn sheet_formulas_json(source: &str) -> String {
-    match recalculate_sheet(source) {
+    sheet_formulas_json_ex(source, None)
+}
+
+/// `sheet_formulas_json` with an explicit delimiter.
+pub fn sheet_formulas_json_ex(source: &str, delimiter: Option<char>) -> String {
+    match recalculate_sheet_ex(source, delimiter) {
         Ok(values) => serde_json::json!({ "values": values }).to_string(),
         Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
     }
@@ -371,7 +461,18 @@ pub fn sheet_formulas_json(source: &str) -> String {
 /// The patch for one cell edit as JSON `{"start_byte", "end_byte",
 /// "replacement"}`, `null` when nothing changes, or `{"error"}`.
 pub fn cell_edit_json(source: &str, row: usize, column: usize, value: &str) -> String {
-    match parse(source) {
+    cell_edit_json_ex(source, None, row, column, value)
+}
+
+/// `cell_edit_json` with an explicit delimiter.
+pub fn cell_edit_json_ex(
+    source: &str,
+    delimiter: Option<char>,
+    row: usize,
+    column: usize,
+    value: &str,
+) -> String {
+    match parse_ex(source, delimiter) {
         Ok(sheet) => match sheet.set(source, row, column, value) {
             Some(patch) => format!(
                 "{{\"start_byte\":{},\"end_byte\":{},\"replacement\":{}}}",

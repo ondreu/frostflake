@@ -248,8 +248,6 @@ export type Core = {
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a structural Markdown table edit in the unit at `start..end`; throws `{message}`. */
   planTableEdit(source: string, start: number, end: number, edit: TableEdit): Patch | null;
-  /** The byte patches that recalculate the table unit at `start..end`; throws `{message}`. */
-  recalculateTable(source: string, start: number, end: number): Promise<Patch[]>;
   planCanvasEdit(source: string, edit: CanvasCardEdit): Patch | null;
   /** One byte patch for a list of canvas changes, or null when nothing changes; throws `{message}`. */
   planCanvasChanges(source: string, changes: CanvasChange[]): Patch | null;
@@ -595,7 +593,6 @@ type WorkflowsExports = {
   pkm_result_ptr(): number;
   pkm_result_len(): number;
   pkm_query_base(ptr: number, len: number): number;
-  pkm_table_recalculate(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_graph(ptr: number, len: number): number;
   pkm_similar_pairs(ptr: number, len: number): number;
   pkm_tag_tree(ptr: number, len: number): number;
@@ -1224,18 +1221,6 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0 || output?.error) throw { message: output?.error ?? "The table could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
-    },
-    async recalculateTable(source, start, end) {
-      const request = JSON.stringify({ start, end });
-      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
-      const { call } = await loadWorkflows();
-      const [status, text] = call("pkm_table_recalculate", inputs);
-      const output = JSON.parse(text);
-      if (status !== 0) throw { message: output?.message ?? output?.error ?? "The table could not be recalculated." };
-      if (output?.error) throw { message: output.error };
-      return (output?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
-        startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
-      }));
     },
     resolveLink(paths, source, target) {
       const request = new TextEncoder().encode(JSON.stringify({ paths, source, target }));

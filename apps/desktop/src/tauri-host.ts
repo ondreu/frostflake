@@ -393,15 +393,6 @@ export const tauriHost: NoteHost = {
     if (plan?.error) throw { message: plan.error };
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
   },
-  async recalculateTable(source, unit) {
-    const plan = JSON.parse(await invoke<string>("plan_table_recalc", {
-      source, start: unit.start, end: unit.end,
-    }));
-    if (plan?.error) throw { message: plan.error };
-    return (plan?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
-      startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
-    })) as Patch[];
-  },
   resolveLink: (source, target) => invoke<LinkTarget | null>("resolve_link", { source, target }),
   listConflicts: () => invoke<ConflictCopy[]>("sync_conflicts"),
   listPendingConflicts: () => invoke<PendingConflict[]>("pending_conflicts"),
