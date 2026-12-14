@@ -214,6 +214,7 @@ async function replace(window, text, replacement) {
       calls: window.__pkmCalls ?? null,
       notePath: document.querySelector('.note-header')?.dataset.path ?? null,
       statuses: [...document.querySelectorAll('p.status')].map((el) => el.textContent),
+      polls: [...document.querySelectorAll('p')].filter((el) => el.textContent.includes('loaded') || el.textContent.includes('Opening') || el.textContent.includes('changed')).map((el) => el.className + ":" + el.textContent.slice(0, 80)),
       statusCount: document.querySelectorAll('p.status').length,
       sourceHead: document.querySelector('.editor textarea[readonly]')?.value?.slice(0, 120) ?? null,
       status: document.querySelector('p.status')?.textContent ?? null,
