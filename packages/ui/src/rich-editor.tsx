@@ -3597,7 +3597,7 @@ export default function RichEditor(props: PreviewProps) {
       follow: (target) => void follow(target),
       openPath,
       taskRefresh,
-      onConverted: (saved) => { controller.adoptExternal(saved); },
+      onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
       editBaseProperty: canWrite ? async (path, edit) => {
         if (path === note.path) {
           if (!(await controller.editProperties(edit))) throw new Error(t("bases.cellRefused", "The cell could not be saved."));
@@ -3625,6 +3625,7 @@ export default function RichEditor(props: PreviewProps) {
       } : undefined,
     },
     unitAt: (pos) => controller.unitAt(pos),
+    onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
