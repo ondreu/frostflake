@@ -11259,7 +11259,7 @@ mod tests {
         );
         let versions = listed["versions"].as_array().unwrap();
         assert!(
-            versions.len() >= 1,
+            !versions.is_empty(),
             "the replaced bytes are retained locally"
         );
         let first = versions.last().unwrap()["revision"]
