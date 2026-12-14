@@ -100,6 +100,14 @@ class ClassStore {
   }
   readBytes(path: string) { return this.inner.readBytes(path); }
   put(path: string, bytes: Uint8Array) { return this.inner.put(path, bytes); }
+  writeIf(path: string, bytes: Uint8Array, expected: string | null) {
+    return this.inner.writeIf(path, bytes, expected);
+  }
+  remove(path: string) { return this.inner.remove(path); }
+  removeIf(path: string, expected: string) { return this.inner.removeIf(path, expected); }
+  renameIf(from: string, to: string, expected: string) {
+    return this.inner.renameIf(from, to, expected);
+  }
   edit(request: Parameters<NoteStore["edit"]>[0]) { return this.inner.edit(request); }
 }
 
