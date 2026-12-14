@@ -1396,7 +1396,9 @@ class NoteController {
     }
     if (unit.kind === "fence") {
       const body = fenceBody(bytes, unit);
-      if (fenceKind(body.info) === "code") {
+      const sheetInfo = body.info.trim().toLowerCase();
+      // CSV/TSV fences are live grids (atom units), not editable code blocks.
+      if (fenceKind(body.info) === "code" && sheetInfo !== "csv" && sheetInfo !== "tsv") {
         const built = buildPlain(bytes, body.start, body.end);
         const content = built.map.text ? [schema.text(built.map.text)] : [];
         const node = schema.nodes.codeUnit.create({ hash: unit.hash, info: body.info }, content);
