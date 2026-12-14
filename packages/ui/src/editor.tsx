@@ -398,7 +398,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setConflict(false);
       setDraftConflict(null);
       // A plain open stays quiet: the status line is for saves and trouble,
-      // not for announcing that a note opened.
+      // not for announcing that a note opened. It is cleared, though: a
+      // stale "Change saved." from the previous note would mislead, and an
+      // unchanged status value would not re-render the next save's message.
+      setStatus("");
       // WEX-02: a draft held for this note (crash, reload, stale tab) is
       // restored, merged, or conflict-bannered here too, so Source view
       // never silently shows the saved text over an unsaved draft. The
