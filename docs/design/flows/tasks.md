@@ -11,11 +11,14 @@ breakpoint; MCP is separate Rust tools. All five host methods exist on both
 app hosts (`listTasks`, `queryTasks`, `taskFilter`, `addTask`,
 `planTaskEdit`).
 
-- **Capture.** Tasks-view Add form (title + native due picker + priority
-  select + free-text note path) appends through `add_task` to today's daily
-  note or a named note; editor typing and the slash menu insert a bare
-  `- [ ] ` with no filter tag; MCP `add_task` appends verbatim text with
-  the filter tag added by the core.
+- **Capture.** One task dialog serves the Tasks view, the command palette
+  (New task…), the editor slash command (New task) and the Daily note's Add
+  task button. It has a description, status, priority, due/scheduled/start
+  dates, recurrence and an optional note; natural dates are accepted and the
+  line is written in the Obsidian Tasks emoji syntax the core parses. The
+  status is applied through the shared status planner after the one-line
+  append. `task-dialog-model.ts` is the pure contract shared by every entry
+  point; `task-dialog.tsx` is the only dialog component.
 - **Dates/priority.** Details panel edits due/scheduled/start (native date
   inputs, `YYYY-MM-DD` only), priority (select) and the repeat text.
   Created/completion are display-only. No natural input anywhere.

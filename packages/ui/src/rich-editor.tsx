@@ -35,6 +35,7 @@ import { UndoStack } from "./history";
 import type { Anchor, PreviewProps } from "./preview";
 import { fenceKind } from "./fence-info";
 import SlashMenuView, { type SlashMenuState } from "./slash-menu-view";
+import { openTaskDialog } from "./task-dialog.tsx";
 import {
   SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
 } from "./slash-menu";
@@ -2388,6 +2389,11 @@ class NoteController {
     }
   }
 
+  /** Applies a core-planned patch made outside the editor as one undoable step. */
+  async applyExternalPatches(patches: Patch[]): Promise<boolean> {
+    return this.commitPatches(patches, "The note changed elsewhere. Review it before converting.");
+  }
+
   /** Plans steps through the transaction and writes them. */
   private async commit(steps: Step[], conflict: string, restoreByte?: number): Promise<boolean> {
     const base = this.base;
@@ -3237,6 +3243,12 @@ class NoteController {
       this.closeMenu();
       return true;
     }
+    if (item.id === "new-task") {
+      this.menu = null;
+      openTaskDialog();
+      this.env.changed();
+      return true;
+    }
     if (item.id === "code") {
       this.menu = { ...menu, kind: "languages", query: "", selected: 0 };
       this.env.changed();
@@ -3590,6 +3602,8 @@ export default function RichEditor(props: PreviewProps) {
       follow: (target) => void follow(target),
       openPath,
       taskRefresh,
+      /** Block conversions plan their own patches; record them so Ctrl+Z works. */
+      applyPatches: canWrite ? (patches) => controller.applyExternalPatches(patches) : undefined,
       editBaseProperty: canWrite ? async (path, edit) => {
         if (path === note.path) {
           if (!(await controller.editProperties(edit))) throw new Error(t("bases.cellRefused", "The cell could not be saved."));

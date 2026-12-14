@@ -86,12 +86,6 @@ run id in [docs/verification.md](../verification.md).
   `stale_after`, `status`) have no convention and no badges (comparison
   section 4). No vault migration or backward-compatibility layer exists by
   decision.
-- `pkm_objects::TypeSet::parse` and the seed generator still use the old JSON
-  type-set shape in memory to generate default templates. It is not read as
-  an on-disk definition; stale doc comments in `crates/pkm-objects/src/lib.rs`
-  still name `.frostflake/types.json` as the object store. The contract in
-  `docs/format/README.md` follows the code path (`definition_of`,
-  `sync_template`, `PROPERTY_TYPES_PATH`), not those comments.
 - `docs/design/plainva-comparison.md` brief item 1 names
   `docs/vault-file-format.md` and a tool-style resource `vault_format`; this
   change follows the task's names, `docs/format/README.md` and the MCP

@@ -169,7 +169,7 @@ try {
   assert.equal(await day.getAttribute("data-path"), todayPath);
   assert.equal((await bytes(page, todayPath)).length, 0, "today's note exists, empty, in the store");
   assert.equal(await page.evaluate(async (today) => (await window.pkmSpike.store.list()).filter((path) => path.includes(today)).length, today), 1);
-  assert.equal(await page.getByRole("group", { name: "Day" }).count(), 1, "the header has previous, Today, next");
+  assert.equal(await page.getByRole("group", { name: "Dates" }).count(), 1, "the header has a scrollable date strip");
   await page.screenshot({ path: join(outDir, "phone-daily.png") });
   // Typing saves, and the phone shows the status in the view.
   await page.waitForFunction(() =>

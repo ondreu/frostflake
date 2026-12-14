@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { diffLines, foldUnchanged } from "./conflicts";
 import { FullScreen } from "./fullscreen";
-import { errorMessage, type NoteHost, type NoteVersion, type Snapshot } from "./host";
+import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
+import { mergeTimeline, type TimelineRow } from "./timeline";
 import { utf8Length } from "./units";
 
+/** One note's timeline: local snapshots and retained sync versions merged. */
 export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   host: NoteHost;
   path: string;
@@ -12,8 +14,8 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   onClose: () => void;
   onRestore: (saved: Snapshot) => void;
 }) {
-  const [versions, setVersions] = useState<NoteVersion[] | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [rows, setRows] = useState<TimelineRow[] | null>(null);
+  const [selected, setSelected] = useState<TimelineRow | null>(null);
   const [comparison, setComparison] = useState<{ current: Snapshot; previous: Snapshot } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
@@ -22,21 +24,28 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   const [loadRetry, setLoadRetry] = useState(0);
   useEffect(() => {
     let active = true;
-    void host.listNoteVersions?.(path).then((value) => {
-      if (active) setVersions(value);
+    const sync = (host.listNoteVersions?.(path) ?? Promise.resolve([])).catch((failure) => {
+      if ((failure as { code?: string } | null)?.code === "no_history") return [];
+      throw failure;
+    });
+    const local = (host.listLocalVersions?.(path) ?? Promise.resolve([])).catch(() => []);
+    void Promise.all([sync, local]).then(([syncVersions, localVersions]) => {
+      if (active) setRows(mergeTimeline(localVersions, syncVersions));
     }, (failure) => {
       if (!active) return;
-      if ((failure as { code?: string } | null)?.code === "no_history") setVersions([]);
-      else setError(errorMessage(failure));
+      setError(errorMessage(failure));
     });
     return () => { active = false; };
   }, [host, path, loadRetry]);
 
   useEffect(() => {
-    if (!selected || !host.readNoteVersion) return;
+    if (!selected || (!host.readNoteVersion && !host.readLocalVersion)) return;
     let active = true;
-    void Promise.all([host.readNote(path), host.readNoteVersion(path, selected)]).then(([current, previous]) => {
-      if (active) setComparison({ current, previous });
+    const previous = selected.source === "local" && host.readLocalVersion
+      ? host.readLocalVersion(path, selected.revision)
+      : host.readNoteVersion?.(path, selected.revision);
+    void Promise.all([host.readNote(path), previous]).then(([current, old]) => {
+      if (active && old) setComparison({ current, previous: old });
     }, (failure) => { if (active) setError(errorMessage(failure)); });
     return () => { active = false; };
   }, [host, path, selected, retry]);
@@ -53,6 +62,8 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
     setSaving(true);
     setError("");
     try {
+      // A restore is an ordinary revision-checked write, so it is snapshotted
+      // like any other write and this restore can itself be undone.
       const saved = await host.editNote({ path, revision: current.revision,
         patches: [{ startByte: 0, endByte: utf8Length(current.source), replacement: previous.source }] });
       onRestore(saved);
@@ -73,24 +84,25 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   const title = t("history.title", "Version history");
   return <FullScreen title={title} onClose={() => { if (!saving) onClose(); }}>
     <div className="note-history">
-      <p className="instruction">{t("history.intro", "Earlier versions saved by sync. Pick one to see what changed, then restore it as a new version — nothing is overwritten.")}</p>
+      <p className="instruction">{t("history.timelineIntro", "Local snapshots and versions kept by sync, newest first. Pick one to see what changed, then restore it as a new version — nothing is overwritten.")}</p>
       {error && <p role="alert">{error} <button type="button" className="secondary" disabled={saving}
         onClick={() => { setError(""); setLoadRetry((count) => count + 1); }}>{t("history.retry", "Try again")}</button></p>}
-      {!versions && !error && <p role="status">{t("history.loading", "Loading versions…")}</p>}
-      {versions?.length === 0 && <p>{t("history.empty", "This vault has no retained versions for this note yet. Versions appear here after the note syncs. Turning on sync keeps earlier versions of every note.")}</p>}
-      {!!versions?.length && <ul aria-label={t("history.retained", "Retained versions")}>
-        {versions.map((version) => <li key={version.revision}><button type="button" className="secondary"
-          data-revision={version.revision} aria-pressed={version.revision === selected} disabled={saving}
+      {!rows && !error && <p role="status">{t("history.loading", "Loading versions…")}</p>}
+      {rows?.length === 0 && <p>{t("history.empty", "This vault has no retained versions for this note yet. Versions appear here after the note syncs. Turning on sync keeps earlier versions of every note.")}</p>}
+      {!!rows?.length && <ul aria-label={t("history.retained", "Retained versions")}>
+        {rows.map((row) => <li key={row.revision}><button type="button" className="secondary"
+          data-revision={row.revision} aria-pressed={row.revision === selected?.revision} disabled={saving}
           onClick={() => {
-            if (version.revision === selected) return;
+            if (row.revision === selected?.revision) return;
             setComparison(null);
             setConfirming(false);
             setError("");
-            setSelected(version.revision);
+            setSelected(row);
           }}>
-          {version.time && <time dateTime={version.time}>{version.time}</time>}
-          <span>{version.device || t("history.unknownDevice", "Unknown device")}</span>
-          <small>{version.revision.slice(0, 8)} · {t("history.size", "{size} bytes", { size: version.size })}</small>
+          {row.time && <time dateTime={row.time}>{row.time}</time>}
+          <span>{row.device || t("history.unknownDevice", "Unknown device")}</span>
+          <small data-version-source={row.source}>{row.source === "local"
+            ? t("history.localSource", "On this device") : t("history.syncSource", "Sync")} · {row.revision.slice(0, 8)} · {t("history.size", "{size} bytes", { size: row.size })}</small>
         </button></li>)}
       </ul>}
       {selected && !comparison && !error && <p role="status">{t("history.comparing", "Loading comparison…")}</p>}

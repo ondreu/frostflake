@@ -70,12 +70,13 @@ Walked as a beginner and as a daily power user, desktop and phone.
 
 ### Moving between days
 
-- The Daily view header has Previous / Today / Next and an
-  Editor/Outliner switch. Previous/Next move one day at a time and
-  *create* that day's note when missing (the same `dailyNote` call),
-  so browsing the future manufactures empty notes. There is no date
-  jump, no calendar, and no way to say "open Tuesday" except pressing
-  Previous N times — the main friction for a power user.
+- The Daily view header has a horizontally scrollable date strip with today
+  centred and days that have a note marked; swipe on the phone, wheel or drag
+  on the desktop. Selecting a day never creates a note. The date-jump box is
+  kept as the precise way to open an exact day; Today is one click away.
+
+- The notes use the editor's normal font and line height, not the shell's
+  compact UI font.
 - Today rolls over at midnight (`useToday` re-checks every minute and
   on focus), but the day the view shows is state (`dailyDay` in the
   editor): after midnight with the tab still open, the view keeps

@@ -1,4 +1,5 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
+import type { DeletedEntry, LocalVersion, RestoreResult } from "../../../packages/ui/src/host";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
 import type { AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
@@ -439,6 +440,13 @@ export const tauriHost: NoteHost = {
   },
   restoreNoteVersion: (path, revision) =>
     invoke<Snapshot>("restore_note_version", { path, revision }),
+  listLocalVersions: (path) => invoke<LocalVersion[]>("note_local_versions", { path }),
+  async readLocalVersion(path, revision) {
+    const source = await invoke<string>("read_local_version", { path, revision });
+    return { path, source, revision };
+  },
+  listRecentlyDeleted: () => invoke<DeletedEntry[]>("recently_deleted"),
+  restoreDeleted: (path, id) => invoke<RestoreResult>("restore_deleted", { path, id }),
   async compareConflict(copy) {
     const result = await invoke<{ copy_revision: string; note_revision: string | null; comparison: string | null }>(
       "compare_conflict", { copy });
