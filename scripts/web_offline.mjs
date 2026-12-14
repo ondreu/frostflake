@@ -72,7 +72,7 @@ async function untilStored(page, path, want, ms = 10000) {
   for (;;) {
     const text = await stored(page, path);
     if (text === want) return text;
-    if (Date.now() > end) throw new Error(`${path}: got ${JSON.stringify(text)}, wanted ${JSON.stringify(want)}`);
+    if (Date.now() > end) throw new Error(`${path}: got ${Buffer.from(text).toString("hex")} ${JSON.stringify(text)}, wanted ${Buffer.from(want).toString("hex")} ${JSON.stringify(want)}`);
     await new Promise((r) => setTimeout(r, 50));
   }
 }
