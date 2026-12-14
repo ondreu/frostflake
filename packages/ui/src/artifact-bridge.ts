@@ -1,11 +1,17 @@
 import type { DailySettings, FolderEntry, NoteHost, Patch, PinnedEntry, SearchHit, VaultTask } from "./host";
 import type { ArtifactAction, ArtifactQuery, ArtifactCapability } from "./artifact-permissions";
+import type { VaultManifest } from "./artifact-vault-api.ts";
+type VaultApiModule = typeof import("./artifact-vault-api.ts");
 
 /** Limits are deliberately small: bridge replies are delivered into a live frame. */
 export const ARTIFACT_BRIDGE_LIMITS = { requestBytes: 16_384, replyBytes: 64_000, rows: 50, excerpt: 240 } as const;
 
+/** Supplied by ArtifactView only after the trusted source declares a valid manifest. */
+export type VaultBridgeBinding = { manifest: VaultManifest; module: VaultApiModule };
+
 export type ArtifactBridgeOptions = {
   host: NoteHost;
+  vaultApi?: VaultBridgeBinding;
   artifactId: string;
   contentHash: string;
   vaultKey: string;
@@ -36,10 +42,11 @@ export type ArtifactBridgeReply = { id?: string | number; ok: true; data: unknow
 
 const queryNames = new Set<ArtifactQuery>([
   "tasks", "search", "recent-notes", "frequent-notes", "pinned-notes", "selected-note", "daily-note", "frontmatter", "base",
+  "daily-properties", "csv-rows",
 ]);
 const actionNames = new Set<ArtifactAction>([
   "append-daily", "toggle-task", "create-from-template", "open-note", "open-daily", "create-daily", "capture-inbox",
-  "open-tasks",
+  "open-tasks", "set-daily-property", "upsert-csv-row",
 ]);
 const enc = new TextEncoder();
 const bytes = (value: unknown) => enc.encode(JSON.stringify(value)).length;
@@ -118,6 +125,19 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
   }
   async function query(name: ArtifactQuery, args: Record<string, unknown>) {
     const capability: ArtifactCapability = `vault:query:${name}`;
+    if (name === "daily-properties" || name === "csv-rows") {
+      const api = options.vaultApi;
+      if (!api) throw new Error("The artifact declares no vault data scope.");
+      const summary = name === "daily-properties"
+        ? "Allow this artifact to read declared properties from your daily notes?"
+        : "Allow this artifact to read declared columns from its CSV attachment?";
+      if (!await allowed(capability, summary)) throw new Error("Permission denied.");
+      const settings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false,
+        ...(options.dailySettings?.() ?? {}) };
+      return name === "daily-properties"
+        ? api.module.queryDailyProperties(options.host, api.manifest, args, settings)
+        : api.module.queryCsvRows(options.host, api.manifest, args);
+    }
     if (name === "tasks") {
       if (!options.host.queryTasks) throw new Error("Task queries are unavailable.");
       const source = boundedString(args.query, 2_000);
@@ -204,6 +224,23 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
   async function act(name: ArtifactAction, args: Record<string, unknown>, context: ArtifactBridgeContext) {
     if (!context?.trustedGesture) throw new Error("A trusted user gesture is required.");
     const capability: ArtifactCapability = `vault:action:${name}`;
+    if (name === "set-daily-property" || name === "upsert-csv-row") {
+      const api = options.vaultApi;
+      if (!api) throw new Error("The artifact declares no vault data scope.");
+      const summary = name === "set-daily-property"
+        ? "Allow this artifact to set one declared property on a daily note?"
+        : "Allow this artifact to add or update one keyed CSV row?";
+      if (!await allowed(capability, summary)) throw new Error("Permission denied.");
+      const settings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false,
+        ...(options.dailySettings?.() ?? {}) };
+      const result = name === "set-daily-property"
+        ? await api.module.setDailyProperty(options.host, api.manifest, args, settings)
+        : await api.module.upsertCsvRow(options.host, api.manifest, args);
+      const { undo, ...data } = result;
+      if (undo) offerUndo(undo);
+      vaultChanged();
+      return data;
+    }
     if (name === "open-tasks") {
       if (!options.onOpenTasks) throw new Error("Tasks are unavailable.");
       if (!await allowed(capability, "Allow this artifact to open Tasks?")) throw new Error("Permission denied.");
@@ -381,6 +418,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
           const allowedKeys: Record<ArtifactQuery, string[]> = {
             tasks: ["query"], search: ["text"], "recent-notes": [], "frequent-notes": [], "pinned-notes": [],
             "selected-note": [], "daily-note": [], frontmatter: ["token"], base: ["name", "view"],
+            "daily-properties": ["from", "to", "keys"], "csv-rows": ["from", "to", "columns"],
           };
           if (Object.keys(args).some((key) => !allowedKeys[input.name as ArtifactQuery].includes(key))) throw new Error("Invalid query arguments.");
           const data = await query(input.name as ArtifactQuery, args);
@@ -391,6 +429,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         const actionKeys: Record<ArtifactAction, string[]> = {
           "append-daily": ["line"], "toggle-task": ["token"], "create-from-template": ["title", "template"],
           "open-note": ["token"], "open-daily": [], "create-daily": [], "capture-inbox": ["text"], "open-tasks": [],
+          "set-daily-property": ["day", "key", "value"], "upsert-csv-row": ["key", "cells", "column", "value"],
         };
         if (Object.keys(args).some((key) => !actionKeys[input.name as ArtifactAction].includes(key))) throw new Error("Invalid action arguments.");
         return { id, ok: true, data: await act(input.name as ArtifactAction, args, context) };

@@ -1,7 +1,7 @@
 
 export type HearthTemplateId =
   | "tasks" | "notes" | "quick-capture" | "daily-note" | "selected-note"
-  | "pinned-notes" | "habit" | "upcoming" | "resurface";
+  | "pinned-notes" | "habit" | "habit-csv" | "upcoming" | "resurface";
 
 export type HearthLibraryTemplate = Readonly<{
   id: HearthTemplateId;
@@ -34,6 +34,8 @@ const fail = (node, error) => { node.textContent = error && error.message ? erro
 function artifact(markup: string, app: string, state = true): string {
   return `<!doctype html><meta charset="utf-8"><main>${markup}</main><script>${SCRIPT_HEAD}\n${app}</script>${state ? DATA_SECTION : ""}`;
 }
+
+import { habit, habitCsv } from "./hearth-habit-template.ts";
 
 import tasksSource from "../../../crates/pkm-core/src/hearth_templates/tasks.html?raw";
 import notesSource from "../../../crates/pkm-core/src/hearth_templates/notes.html?raw";
@@ -76,34 +78,6 @@ async function load() {
   } catch (error) { fail(status, error); }
 }
 $("refresh").addEventListener("click", load);
-`,
-);
-
-const habit = artifact(
-  `<h2>Habit tracker</h2><p id="status">Loading habits…</p><div id="rows"></div><label for="habit-name">Habit</label><input id="habit-name" type="text" placeholder="e.g. Read"><button id="add" type="button">Mark today</button>`,
-  String.raw`
-const status = $("status"), rows = $("rows"), input = $("habit-name");
-async function load() {
-  clear(rows);
-  try {
-    const state = await frostflake.state.get();
-    const latest = new Map();
-    for (const record of state.records || []) if (record.v && record.v.habit) latest.set(record.id, record.v);
-    const counts = new Map();
-    for (const value of latest.values()) counts.set(value.habit, (counts.get(value.habit) || 0) + 1);
-    if (!counts.size) status.textContent = "Add a habit and mark it today.";
-    else status.textContent = "Your recent check-ins";
-    for (const [name, count] of counts) line(rows, name + " · " + count + " check-ins");
-  } catch (error) { fail(status, error); }
-}
-$("add").addEventListener("click", async () => {
-  const name = input.value.trim();
-  if (!name) { status.textContent = "Enter a habit name."; return; }
-  try { await frostflake.state.append({ habit: name, day: new Date().toISOString().slice(0, 10), done: true }); await load(); }
-  catch (error) { fail(status, error); }
-});
-frostflake.state.onchange = () => { void load(); };
-void load();
 `,
 );
 
@@ -161,7 +135,8 @@ export const HEARTH_TEMPLATES: readonly HearthLibraryTemplate[] = [
   { id: "daily-note", title: "Daily note", description: "Preview and open today’s note.", source: daily },
   { id: "selected-note", title: "Selected note", description: "Preview the note selected in the workspace.", source: selectedNote },
   { id: "pinned-notes", title: "Pinned notes", description: "Open pinned notes.", source: pinned },
-  { id: "habit", title: "Habit tracker", description: "Track daily habits in this card’s state.", source: habit },
+  { id: "habit", title: "Habit tracker · Daily notes", description: "Setup choice: keep ticks in daily-note frontmatter, portable to Obsidian and Bases.", source: habit },
+  { id: "habit-csv", title: "Habit tracker · CSV file", description: "Setup choice: keep ticks in Attachments/habits.csv (create the file with a date,run:read header first).", source: habitCsv },
   { id: "upcoming", title: "Upcoming dates", description: "Find dates in recent note properties.", source: upcoming },
   { id: "resurface", title: "Resurface a note", description: "Pick a note from your recent activity.", source: resurface },
 ];
