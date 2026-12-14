@@ -1099,3 +1099,70 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
   background: var(--panel); color: var(--ink); box-shadow: var(--shadow);
 }
 .update-notice button { min-height: var(--control-height); }
+
+/* ---------- task dialog, daily compass and block outliner ---------- */
+/* Daily notes use the editor's own type, not the shell's compact UI font. */
+.daily-view { font: var(--type-editor)/var(--leading-editor) var(--font-editor); color: var(--ink); }
+.daily-editor .preview, .daily-day .preview {
+  font-family: var(--font-editor); font-size: var(--type-editor); line-height: var(--leading-editor);
+}
+.date-strip-wrap { flex: 1 1 340px; min-width: 160px; max-width: 560px; }
+.date-strip {
+  display: flex; gap: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain;
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius-pill);
+  background: var(--panel-2); touch-action: pan-x; scroll-snap-type: x proximity; scrollbar-width: none;
+}
+.date-strip::-webkit-scrollbar { display: none; }
+.date-strip-day {
+  flex: none; scroll-snap-align: center; display: grid; gap: var(--space-1); place-items: center;
+  min-width: var(--target-touch); height: 52px; padding: var(--space-2); border: 0;
+  border-radius: var(--radius-control); background: transparent; color: var(--muted); cursor: pointer;
+}
+.date-strip-day .ds-weekday { font-size: var(--type-label); text-transform: uppercase; letter-spacing: .06em; }
+.date-strip-day .ds-day { font-size: var(--type-ui); font-weight: 600; color: var(--ink); }
+.date-strip-day .ds-mark { min-height: 10px; font-size: 10px; line-height: 10px; color: var(--accent-ink); }
+.date-strip-day[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.date-strip-day[aria-current="date"] .ds-day { text-decoration: underline; text-underline-offset: 3px; }
+.today-pill { flex: none; padding: var(--space-2) var(--space-4); border-radius: var(--radius-pill);
+  background: var(--panel-2); color: var(--ink); font-size: var(--type-ui); }
+.today-pill[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-soft); }
+.daily-new-task { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-height);
+  padding: var(--space-2) var(--space-4); border-radius: var(--radius-control); background: var(--panel-2); color: var(--ink); }
+.daily-new-task svg { width: var(--icon-inline); height: var(--icon-inline); }
+
+dialog.task-dialog { width: 520px; max-width: calc(100vw - 24px); max-height: 86dvh; padding: 0; border: 0;
+  border-radius: var(--radius-panel); background: var(--panel); color: var(--ink); box-shadow: var(--shadow-lg); }
+dialog.task-dialog::backdrop { background: rgba(26, 25, 22, .22); }
+.task-dialog .new-object-box { display: grid; gap: var(--space-3); padding: var(--space-5); }
+.task-dialog-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.task-dialog label { display: grid; gap: var(--space-1); font-size: var(--type-ui); color: var(--muted); }
+.task-dialog input, .task-dialog select, .task-dialog textarea {
+  min-height: var(--control-height); padding: var(--control-pad); border: 1px solid var(--line);
+  border-radius: var(--r-ctrl); background: var(--panel-2); color: var(--ink); font: inherit;
+}
+.task-dialog textarea { resize: vertical; }
+.task-dialog-error { margin: 0; color: var(--clay); font-size: var(--type-ui); }
+
+.outliner { display: grid; gap: var(--space-3); min-width: 0; }
+.outline-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.outline-row {
+  display: flex; align-items: center; gap: var(--space-2); min-height: var(--row-height);
+  padding-block: var(--space-1); border-radius: var(--radius-subtle); background: var(--panel-2);
+}
+.outline-actions { display: flex; flex: none; gap: var(--space-1); }
+.outline-actions button { width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-subtle);
+  background: transparent; color: var(--muted); }
+.outline-actions button:disabled { opacity: .4; }
+.outline-text { flex: 1; min-width: 0; text-align: left; padding: var(--space-2); border: 0;
+  background: transparent; color: var(--ink); font: inherit; }
+.outline-edit { flex: 1; min-width: 0; min-height: var(--control-height); padding: var(--space-2);
+  border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); color: var(--ink); font: inherit; }
+.outline-empty, .outline-error { margin: 0; color: var(--muted); font-size: var(--type-ui); }
+.outline-error { color: var(--clay); }
+.outline-zoom-out { justify-self: start; }
+
+@media (max-width: 820px) {
+  .task-dialog-grid { grid-template-columns: 1fr; }
+  .date-strip-wrap { order: 3; max-width: none; flex-basis: 100%; }
+  .daily-top { gap: var(--space-2); }
+}

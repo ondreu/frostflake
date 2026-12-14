@@ -1,12 +1,12 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, type NoteHost, type TaskEdit, type TasksQueryResult, type VaultTask } from "./host";
+import { TASKS_CHANGED_EVENT, openTaskDialog } from "./task-dialog.tsx";
 import { Icon } from "./icons";
-import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model";
 import { useIsMobile } from "./mobile";
 import { t } from "./i18n";
 import { useSettings } from "./settings";
 import {
-  FILTER_CHIPS, GLOBAL_FILTER, boardColumns, completeTask, composeTaskText, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
+  FILTER_CHIPS, GLOBAL_FILTER, boardColumns, completeTask, dateLabel, daysFrom, findTask, isCancelled, isDone, isOpen,
   editTask, listGroups, localDate, matrixQuadrants, openCount, parseNaturalDate, queryGroups, taskKey, toggledStatus,
   type FilterChip,
 } from "./tasks-model";
@@ -612,82 +612,22 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   const { tasks, error, notice } = state;
   const { settings } = useSettings();
   const phone = useIsMobile();
-  const [creating, setCreating] = useState(false);
-  const [title, setTitle] = useState("");
-  const [due, setDue] = useState("");
-  const [scheduled, setScheduled] = useState("");
-  const [start, setStart] = useState("");
-  const [repeat, setRepeat] = useState("");
-  const [priority, setPriority] = useState("");
-  const [target, setTarget] = useState("");
-  const [creationStatus, setCreationStatus] = useState("");
-  const [saving, setSaving] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  function closeCreate() {
-    setCreating(false);
-    setTitle(""); setDue(""); setScheduled(""); setStart(""); setRepeat(""); setPriority(""); setTarget("");
-    requestAnimationFrame(() => trigger.current?.focus());
-  }
-  const createPanel = creating && host.addTask && <form className="task-create" aria-label={t("tasks.new", "Add task")} onKeyDown={(event) => {
-    if (event.key === "Escape" && !saving) { event.preventDefault(); closeCreate(); }
-  }} onSubmit={(event) => {
-    event.preventDefault();
-    if (!canWrite || !host.addTask || !title.trim() || saving) return;
-    setSaving(true);
-    setCreationStatus("");
-    const composed = composeTaskText(title, due, priority,
-      { scheduled: scheduled.trim() || undefined, start: start.trim() || undefined, repeat: repeat.trim() || undefined },
-      localDate(new Date()));
-    if (typeof composed === "object") {
-      setCreationStatus(composed.error);
-      setSaving(false);
-      return;
-    }
-    void host.addTask(composed, target.trim() || undefined, dailySettings({ ...DEFAULT_DAILY_APP_SETTINGS, ...settings })).then((receipt) => {
-      closeCreate();
-      setCreationStatus(target.trim()
-        ? t("tasks.addedTo", "Task added to {path}.", { path: receipt.path })
-        : t("tasks.added", "Task added to today’s daily note."));
-      onCreated();
-      void state.reload();
-    }, (problem) => setCreationStatus(errorMessage(problem))).finally(() => setSaving(false));
-  }}>
-    <label>{t("tasks.newText", "Task text")}<input autoFocus value={title} required disabled={saving} onChange={(event) => setTitle(event.currentTarget.value)} /></label>
-    <div className="task-create-fields">
-      <label>{t("tasks.newDue", "Due date")}<input value={due} disabled={saving} placeholder={t("tasks.dateHint", "tomorrow, fri, next week…")}
-        onChange={(event) => setDue(event.currentTarget.value)} /></label>
-      <label>{t("tasks.newScheduled", "Scheduled")}<input value={scheduled} disabled={saving} placeholder={t("tasks.dateHint", "tomorrow, fri, next week…")}
-        onChange={(event) => setScheduled(event.currentTarget.value)} /></label>
-      <label>{t("tasks.newStart", "Start")}<input value={start} disabled={saving} placeholder={t("tasks.dateHint", "tomorrow, fri, next week…")}
-        onChange={(event) => setStart(event.currentTarget.value)} /></label>
-      <label>{t("tasks.newRepeat", "Repeat")}<input value={repeat} disabled={saving} placeholder={t("tasks.repeatHint", "every week")}
-        onChange={(event) => setRepeat(event.currentTarget.value)} /></label>
-      <label>{t("tasks.newPriority", "Priority")}<select aria-label={t("tasks.newPriority", "Priority")} value={priority} disabled={saving}
-        onChange={(event) => setPriority(event.currentTarget.value)}>
-        <option value="">{t("tasks.noPriority", "No priority")}</option>
-        {Object.entries(PRIORITY_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-      </select></label>
-      <label>{t("tasks.newTarget", "Note")}<input value={target} disabled={saving}
-        placeholder={t("tasks.newTargetHint", "Today's daily note")}
-        onChange={(event) => setTarget(event.currentTarget.value)} /></label>
-    </div>
-    <p className="instruction">{t("tasks.newHint", "Leave the note empty for today's daily note. Dates understand tomorrow, fri, or next week; they are written in Obsidian Tasks syntax.")}</p>
-    <div className="actions">
-      <button type="submit" disabled={!title.trim() || saving}>{t("tasks.new", "Add task")}</button>
-      <button type="button" className="secondary" disabled={saving} onClick={closeCreate}>{t("common.cancel", "Cancel")}</button>
-    </div>
-  </form>;
+  // New tasks open the one shared dialog, from here, the command palette or
+  // the Daily view. A saved task asks this view to reload through the event.
+  useEffect(() => {
+    const changed = () => void state.reload();
+    window.addEventListener(TASKS_CHANGED_EVENT, changed);
+    return () => window.removeEventListener(TASKS_CHANGED_EVENT, changed);
+  }, [state.reload]);
   return (
     <div className="tasks-host">
       {error && <p className="banner" role="alert">{error}</p>}
       {notice && <p className="banner" role="status">{notice}</p>}
-      {creationStatus && <p className="banner" role="status">{creationStatus}</p>}
       {!tasks && !error && <p className="instruction">Loading tasks…</p>}
       {tasks && (
         <TasksBoard key={settings.tasksView} tasks={tasks} today={state.today} canWrite={canWrite} selected={state.selected} pending={state.pending} filter={state.filter}
-          toolPanel={createPanel}
-          actions={canWrite && host.addTask ? <button ref={trigger} type="button" className="secondary" aria-expanded={creating}
-            onClick={() => { setCreating(!creating); setCreationStatus(""); }}><Icon name="plus" />{t("tasks.new", "Add task")}</button> : undefined}
+          actions={canWrite && host.addTask ? <button type="button" className="secondary"
+            onClick={() => openTaskDialog()}><Icon name="plus" />{t("tasks.new", "Add task")}</button> : undefined}
           onSelect={state.select} onOpen={onOpen}
           onCardStatus={(task, status) => void state.setStatus(task, status)}
           onToggle={(task) => void state.setStatus(task, toggledStatus(task))} />
