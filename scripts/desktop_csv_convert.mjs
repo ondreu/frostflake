@@ -147,7 +147,13 @@ try {
   await convert("Block.md", blockChoice);
   assert.equal(await diskBytes(join(vault, "Block.md"), fence("\n")), fence("\n"));
   await window.click(await window.css(".preview .ProseMirror"));
-  await window.key("\uE009z");
+  // WebKitWebDriver key actions do not reliably deliver modifiers to the
+  // ProseMirror keymap; dispatch the same Ctrl+Z on the focused editor.
+  await window.run(`const editor = document.querySelector('.preview .ProseMirror');
+    editor.focus();
+    for (const type of ['keydown', 'keyup']) editor.dispatchEvent(new KeyboardEvent(type,
+      { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
+    return document.activeElement === editor;`);
   assert.equal(await diskBytes(join(vault, "Block.md"), notes["Block.md"]), notes["Block.md"]);
 
   // 2. File: an attachment plus an embed, and nothing else in the note.
