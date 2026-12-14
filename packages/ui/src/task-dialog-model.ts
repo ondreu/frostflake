@@ -1,5 +1,5 @@
 import { composeTaskText } from "./tasks-model.ts";
-import type { Patch } from "./units";
+import type { Patch } from "./units.ts";
 
 // The shared model behind the one New task dialog. The description, dates,
 // priority and recurrence are written in the Tasks emoji syntax the core

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model.ts";
 import { errorMessage, type NoteHost, type VaultTask } from "./host.ts";
 import { t } from "./i18n.ts";
-import { useSettings } from "./settings.ts";
+import { useSettings } from "./settings.tsx";
 import {
   EMPTY_TASK_DIALOG, TASK_DIALOG_STATUSES, composeDialogTask, type TaskDialogValue,
 } from "./task-dialog-model.ts";
