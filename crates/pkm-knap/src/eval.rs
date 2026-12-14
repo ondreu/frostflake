@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::error::{Diagnostic, Kind, RenderResult};
 use crate::filter::Registry;
-use crate::parse::{Binary, Expr, Node, Unary};
+use crate::parse::{Binary, Expr, Node};
 use crate::value::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,9 +215,6 @@ impl<'a> Engine<'a> {
                     Binary::Eq => Value::Bool(equal(&left, &right)),
                     Binary::NotEq => Value::Bool(!equal(&left, &right)),
                 })
-            }
-            Expr::Unary(Unary::Not, inner) => {
-                Ok(Value::Bool(!self.evaluate(inner)?.truthy()))
             }
             Expr::Nullish(left, right) => {
                 let value = self.evaluate(left)?;

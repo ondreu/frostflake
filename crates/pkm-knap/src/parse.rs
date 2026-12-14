@@ -200,7 +200,6 @@ pub enum Expr {
     Filter(Box<Expr>, String, Vec<Expr>),
     Pair(Box<Expr>, Box<Expr>),
     Binary(Binary, Box<Expr>, Box<Expr>),
-    Unary(Unary, Box<Expr>),
     Nullish(Box<Expr>, Box<Expr>),
 }
 
@@ -211,10 +210,6 @@ pub enum Binary {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum Unary {
-    Not,
-}
-
 #[derive(Clone, Debug)]
 pub enum Node {
     Text(String),
@@ -373,19 +368,7 @@ impl ExprParser {
     }
 
     fn unary(&mut self) -> Result<Expr, Diagnostic> {
-        if self.eat("!") || self.keyword("not") {
-            return Ok(Expr::Unary(Unary::Not, Box::new(self.unary()?)));
-        }
         self.compare()
-    }
-
-    fn keyword(&mut self, word: &str) -> bool {
-        if self.peek() == Some(&EToken::Ident(word.to_owned())) {
-            self.position += 1;
-            true
-        } else {
-            false
-        }
     }
 
     fn compare(&mut self) -> Result<Expr, Diagnostic> {
