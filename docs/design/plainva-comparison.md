@@ -1,7 +1,7 @@
 # Plainva comparison — ideas to adopt
 
 Study of 2026-12-14. Documentation only: no product code changed, no Plainva source
-copied into this repository. The task briefs in section 4 are for future coding
+copied into this repository. The task briefs in section 9 are for future coding
 sessions; nothing here is an implementation claim.
 
 ## Scope, sources and legal boundary
@@ -150,129 +150,177 @@ sources above.
   a lazy web module ([README, Core](../../README.md#core), [docs/design/knap.md](knap.md))
   keeps templates portable without importing another placeholder grammar.
 
-## 4. Ranked top 10 task briefs
+## 4. Settings inventory (a)
 
-Each item is self-contained and can be delegated as-is. "Gate" means the
-verification the coding session must report; no item here was implemented by
-this study.
+Plainva has no standalone "Settings" handbook page; the inventory below is reconstructed from the interface chapter of Getting Started [47] and the per-feature pages, so it covers every settings section and option the guide actually names. Its shape is two scopes — **App** (this device) and **Vault** (this vault) — plus a `Search settings` field that finds *individual* options and opens them at `page › group`, with alternative words ("dark mode" finds Mode) [47]. Our Settings model is one device-local object (`pkm-settings` in `localStorage`, commented "kept on this device, never in the vault") with four built-in sections — Appearance, Workspace, Editor, Inbox — plus host-injected `SettingsSection` entries (`packages/ui/src/settings.tsx`), and a design checklist in `docs/ui-brief.md` (historical: removed by the user in commit `de1d52f826`, cited from history, not restored). Decision key: add = new to us, adapt = reshape around our decisions, skip = do not import.
 
-### 1. Daily ZIP backup outside the vault
+| Plainva section → options [source] | Ours today (code / doc) | Decision and why |
+| --- | --- | --- |
+| App → Appearance → Design: 12 theme cards, Mode light/dark/System, My theme (mood, background, accent, radius, Adopt mood, "Sync through this vault") [47] | `mode`, `theme`, `accent`, `canvas`, `shadows`; `THEMES`, `ACCENTS`, `CANVASES` in `packages/ui/src/settings.tsx`; Glacier is our default scheme | **Adapt** — keep Glacier tokens and our palettes; borrow the live mood preview, derived text contrast and "not installed / too pale" feedback. Skip their catalogue and design-sync-through-a-vault (our settings stay device-local). |
+| Appearance → Fonts: Interface/Content/Code slots, Content font size 12–24 px, per-face font list that says if a face is installed [47] | `uiSize` (13/15/17), `bodySize` (14/16/18) | **Adapt** — named slots and honest "font missing" feedback are cheap; our three coarse sizes stay. |
+| Appearance → Language & region: Language, Week starts on (the one vault-travelling App setting) [47] | `t()` i18n keys, English default ([AGENTS.md](../../AGENTS.md)) | **Adapt later** — translation workflow, not a new string system; put week-start on the vault side. |
+| Appearance → Display: Density Comfortable/Compact, Interface zoom 80–150 % via ctrl+plus/minus [47] | `density`, `uiSize` | **Adapt** — zoom is a token-level scale; no new theme. |
+| Appearance → Links & tags: links-to-notes and links-to-web styles, Colour tags derived from the tag name, nothing stored [47] | No equivalent | **Adapt** — pure CSS-token choices; colour tags fit our calm density. |
+| Editor & notes: View (Default view read/live/source, open new notes in a tab), Writing (spell checking, ask before empty links), Journal (place stamp) [47] | `propertyPlacement`, `lineMode`, `relativeDates`, `daily*` | **Adapt** default view and tab choice; **skip** place stamp — silent coordinates conflict with security-first defaults. |
+| Startup & behavior: Start with system, auto-open last vault, Restore window layout / On start "As you left it" vs "Empty workspace", keep running in tray, reusable welcome and release highlights, global quick capture with changeable shortcut, Hints, Widgets titles/appointments [47][53] | `desktopHome`, `phoneHome`, `welcomeSnow`, `hearthAmbient` | **Adapt** "show welcome / highlights again" and the capture opt-in; defer OS autostart and tray to desktop-only work. |
+| About & diagnostics: version, update check, OS-keychain status with Stored access, performance metrics, Measure memory, Export diagnostics (no note content), Report a problem, F1 shortcuts [47][57] | No diagnostics page | **Add** — a diagnostics export that refuses note content directly matches our verification culture and our rule that exports never contain note text. |
+| App → AI: Use AI on this device; Models (Add provider, a "Now: Cloud/Hybrid/Local" state line), Privacy, Without a model (search by meaning, short summaries, hints, transcript summaries), Other programs (AI apps, external agents, Siri), History and usage [60][61] | Artifacts with grants and MCP; no AI settings surface ([README](../../README.md#core)) | **Adapt** — a per-device provider/profile page with "nothing is sent until you ask"; large but the clearest example of feature-rich settings done with explicit consent. |
+| App → Calendar → Reminders: appointments, lead times, all-day, due tasks, tasks without time, checkboxes with time, only-these-calendars [64] | Daily/task core; connectors deferred in [plan.md](../../plan.md) | **Skip now** — outside platform priority. |
+| Phone → Navigation bar: 2–4 surfaces, eye/grip rows, everything else under Areas [70] | `phoneHome`, phone views | **Adapt** through one shared Bars & areas page (below). |
+| Vault → Cloud accounts: one 5-step assistant Provider › Services › Sign in › Set up › Done; Files/Calendar/Email services, one Files account per vault, per-device sign-in, cloud folder, interval, Pause sync [57] | Sync settings injected as `SettingsSection`; E2EE mesh + ciphertext-only server ([README, Sync](../../README.md#sync)) | **Adapt** the wizard, service listing and "who refused" wording; **skip** any transport change — authenticity comes from our cryptography, not the provider. |
+| Vault → Sync: queue, diagnostics, accounts on all your devices, settings-sync passphrase, mass-deletion guard [57] | Sync engine, status, pending conflicts | **Adapt** status/progress and diagnostics only; safety-net items belong to the separate running task, not this study. |
+| Vault → Calendar: Meetings folder, meeting-note template, default calendar, event → note with `plainva.pim` [64] | No connector | **Skip now**; note the meeting-note pattern in section 7(c). |
+| Vault → Email: Add mailbox, Rules, Out-of-office, sender/signature, snooze, spam, per-account choice [66] | No mail surface | **Skip now** — experimental there, separate project for us. |
+| Vault → Notes & filing: Template folder, Inbox folder, Attachments folder, folder→template and note-type→template rules, type for new notes, Standard task database, `.base` extensions, annotations/Your name, More text files [47][55] | `inboxFolder`, `attachmentFolder`; objects give type→template and plural folder on our branch ([docs/objects.md](../../docs/objects.md)) | **Adapt** folder→template and a standard *object* for tasks; add "More text files" and "your name" only when their features arrive. This is where our objects already cover the most. |
+| Vault → Daily notes & journal: folder, Obsidian date tokens (`YYYY-MM-DD dddd`), template, type for daily notes, journal heading [47][53] | `dailyFolder`, `dailyFormat`, `dailyTemplate`, `dailyOutliner`, `dailyCarryOver` | **Keep / adapt** — we already use the same tokens; add the configurable journal heading. |
+| Vault → Backup & version history: ZIP on/off, destination, keep count, snapshot interval, versions per file, maximum age [45] | Recovery store and per-note history ([README, Core](../../README.md#core)) | **Skip briefing** — the safety-net task owns this; we note the gap (no off-vault ZIP) without a brief. |
+| Vault → Bars & areas: five bars as one list with a visible/hidden dividing line, Save as default / Reset to default [47][70] | `workspace` section, Glacier tokens | **Adapt** — one page for desktop and phone bars; visible/hidden as a single ordered list. |
+| Vault → Vault details: Rename (device-only), Export vault as ZIP, Delete vault = forget app data while the folder stays [47] | Welcome / vault profiles | **Adapt** — chiefly the copy: "the folder with your notes stays where it is". |
+| Vault → Maintenance: Vault statistics, Rebuild index, OKF bundle version / overviews / convert, import from another app [56][47] | No maintenance page; our index and repair paths exist in core | **Adapt** from our own tools; skip an OKF *conversion* (see the check below), keep a previewed rebuild. |
+| Vault → Security & Sharing: encrypted workspace, members, roles, slices, rekey [73] | E2EE sync with signed membership and recovery kit ([README, Security](../../README.md#security)) | **Keep ours / skip** their encrypted-workspace product; reuse their clear role wording if we ever add sharing. |
+| Vault → AI in this vault: Internet, What may leave this vault, External tools (server or local program, sandbox switch), Routines (skill, days/time, catch-up, model), skill approval, Memory [60][63][61] | Per-artifact grants and named vault bridges ([docs/design/artifacts.md](artifacts.md)) | **Adapt** per-vault egress and external-tool sandbox (we are already stronger); **add** routines only as a separately scoped feature (L). |
+| Search settings on both scopes, opening a page and highlighting the exact row [47][70] | Flat four-section nav | **Add** — the single highest UX value per effort in this inventory. |
 
-Goal: a complete vault ZIP written outside the vault folder, daily by default,
-with retention and a manual "Back up now". Interface: a pure planner in
-`crates/pkm-vault-fs` (candidate `src/backup.rs`) with source selection
-(exclude `.frostflake`, `.trash`, generated state), ZIP path naming, retention
-count and a completion record; host commands in desktop, web where the browser
-can hold a blob, and an MCP status line. Files: `crates/pkm-vault-fs/`,
-`crates/pkm-mcp/src/main.rs`, `packages/ui/src/settings.tsx`, `docs/self-hosting.md`.
-Tests: retention, collision suffix, excluded folders, interrupted run keeps the
-last successful timestamp, read-only vault permission failure. Gate: `scripts/check.sh`.
+**OKF check.** Our object templates already write `type:` into every created object, so the one OKF field that touches every note comes naturally [56][43]. The gaps are the optional ones: `generated` / `verified` / `sources` / `stale_after` / `status` [56], the root `index.md` version marker and folder overviews [43], and status badges. Nothing is converted or rewritten; if OKF is wanted later, it is a small optional field set on typed objects, not a vault-wide migration (contrast the earlier "adapt OKF" row in section 1).
 
-### 2. Agent-facing vault format contract
+## 5. Feature-set inventory from the user guide (b)
 
-Goal: one document that an agent can read to edit our vault files safely, plus a
-machine surface. Files: new `docs/vault-file-format.md`; pointer in
-`docs/design/README.md`; `crates/pkm-mcp/src/main.rs` for a read-only
-`vault_format` resource; `templates/` for a vault `AGENTS.md` template if that
-directory exists, otherwise `docs/agent-skills/`. Interfaces: resource returns
-the same canonical text as the doc; `detect_conventions` already supplies the
-vault profile. Contents: notes, `.base`, CSV, canvas, draw and artifact fences,
-hidden folders, byte patches, revision checks, unknown-key preservation. Tests:
-resource text equals the committed document; a fixture vault edited from the
-contract round-trips unchanged apart from the intended patch. Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+The earlier table in section 1 was a narrower pass. This inventory covers **every page** in `docs/user/en` (32 pages [59]); each row names the feature, our status and the decision. Availability of our features is cited from [README](../../README.md), [plan.md](../../plan.md) and the named code paths, as before.
 
-### 3. Graph cleanup worklist
+| User-guide page [59] | Feature it documents | Frostflake status | Decision |
+| --- | --- | --- | --- |
+| [README [42]] | Core principles: plain files, Obsidian-safe | Shared decision ([README](../../README.md)) | Skip — already ours. |
+| [Getting Started [47]] | Vault open/create, tour, three editor modes, split panes, bars | Welcome, editor, panes ([README, Apps](../../README.md#apps)) | Adapt tour and bars (sections 4, 7, 9). |
+| [Notes & Markdown [54]] | Live preview, slash menu, callouts, properties, templates, images | Rich editor, Knap templates ([docs/design/knap.md](knap.md)) | Keep ours; adapt placeholder UX only. |
+| [Databases .base [51]] | Eight views, relations, rollups, new entries, pinboard, cascade delete | Table/list/cards Bases, Tasks board/matrix ([README, Apps](../../README.md#apps)) | Adapt semantics (section 8); Bases views are listed by the user's UI session. |
+| [Database Reference [48]] | Full `.base` key reference, field types, filters, formulas, limits | Our Bases evaluator and planners ([crates/pkm-retrieval/src/bases.rs](../../crates/pkm-retrieval/src/bases.rs)) | Adapt portable render hints; do not copy their YAML extension schema. |
+| [Import [52]] | Source detection, preview, report, undo by folder | Welcome/name import only | Adapt with a report contract. |
+| [OKF [56]] | 0.2 provenance, review, status, overviews, opt-in conversion | `type:` from objects; no provenance | Adapt as optional object fields; no conversion. |
+| [File Format Reference [43]] | Exact on-disk contract for tools and agents | Design docs, no single agent contract | Add (top brief 1). |
+| [Automation & Scripts [49]] | Files-as-API, safe read/write patterns | MCP batch writes, artifacts ([README, Apps](../../README.md#apps)) | Keep ours; adopt golden rules as a document. |
+| [Backups & Versioning [45]] | Snapshots, undelete, daily external ZIP | Recovery store, per-note history | Safety-net task; no brief here. |
+| [Mobile App [70]] | Phone layout, Areas, share sheet, widgets, safety net | Android target in [plan.md](../../plan.md) | Adapt layout patterns (section 7), not the whole surface. |
+| [Sync Setup [57]] | Five providers, queue, conflicts, mass-delete guard, retries | E2EE mesh + self-hosted server | Keep architecture; adapt status and resolver exits. |
+| [Security & Sharing [73]] | Encrypted workspaces, members, roles, slices | E2EE sync, read-only at-rest detection | Keep ours; skip encrypted workspace. |
+| [Comments & Suggestions [65]] | Margin comments, suggest mode, overview, notifications | Draft/suggestion flows in our UI | Adapt the "signed suggestion" presentation. |
+| [Sync Compatibility [74]] | Directly, via WebDAV, via desktop client | Own transport by decision | Skip. |
+| [Google Drive BYO [68]] / [OneDrive & Dropbox BYO [71]] | Own client IDs / app keys | Not applicable to our transport | Skip. |
+| [Search [72]] | Full-text operators, search by meaning, quick switcher, find & replace, tags | Hybrid BM25+dense retrieval ([README, Core](../../README.md#core)) | Keep ours; adapt the operator hints. |
+| [Tasks [55]] | Vault checkboxes, standard task database, promotion, recurrence, natural dates | List/Board/Matrix, one planner, natural dates | Skip — we are ahead. |
+| [AI Assistant [60]] | Providers, profiles, privacy, context, history, voice/image, routines | No AI assistant | Adapt consent model; routines are L. |
+| [AI Skills [63]] | Fourteen bundled skills, approval of changed skills, test runs | Artifact grants, agent skills concept | Adapt approval-on-version-change. |
+| [AI Scripts [62]] | Sandboxed scripts with tool results, approval | Artifact runtime ([docs/design/artifacts.md](artifacts.md)) | Keep ours; adapt the approval wording. |
+| [AI Memory [61]] | Two memory files, rules, privacy, off switch | Hermes-style memory in our tooling | Adapt for app-level agents later. |
+| [Connect AI Apps [46]] | Local socket MCP, folder grants, propose-only writes, request list | MCP read + revision-checked write with audit | Adapt opt-in scopes and read-only mode. |
+| [External Agents [67]] | ACP agents started by the app, per-step approvals | Our agent surface is artifact-scoped | Adapt transparency of permission prompts; skip launching third-party agents for now. |
+| [Journal [53]] | One capture field, daily note, journal view, global shortcut | Daily notes, Inbox, Daily view | Adapt the single capture field. |
+| [Calendar & Tasks [64]] | CalDAV/Google/Microsoft, meeting notes, external task lists | Deferred in [plan.md](../../plan.md) | Skip now; note meeting-note pattern. |
+| [Email Capture [66]] | IMAP/Graph viewer, save as note/.eml/task, rules | None | Skip — experimental and separate. |
+| [Graph [44]] | Context graph, vault map, cleanup, time travel, graph-as-base | Graph, `suggest_links`, per-note history | Cleanup worklist is agreed; no new brief. Time travel: adapt later. |
+| [Keyboard Shortcuts [69]] | F1 searchable shortcut sheet | Stable keys, keyboard-first ([AGENTS.md](../../AGENTS.md)) | Adapt the searchable sheet. |
+| [FAQ [50]] | Honest compatibility and conflict answers | Our docs scattered | Adapt as a docs index. |
 
-Goal: turn graph analysis into a three-tab worklist — orphans, broken links,
-unlinked mentions — with preview and one-click repair. Files:
-`packages/ui/src/graph*.tsx` (or the current graph component),
-`crates/pkm-retrieval/src/{graph.rs,links.rs,similar.rs}`, `crates/pkm-mcp/src/main.rs`.
-Interfaces: a core `cleanup_scan(vault) -> {orphans, broken_links, mentions}`
-with paginated results, and planners for `create_note_at_link`, `link_mention`
-that return byte patches and revisions. Tests: scripts without spaces, short
-non-Latin titles, links to attachments, case-insensitive names, no-op second
-run. Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+## 6. Workflows step by step (c)
 
-### 4. Conflict resolver: preserved working copy
+Each workflow below is the Plainva path as documented, then our friction and the piece worth copying. Steps are paraphrases, not copied text.
 
-Goal: while a conflict is pending, keep edits in a visible working copy; show a
-banner; offer compare with the saved starting revision and explicit adopt, keep
-both, discard and later exits. Files: `packages/ui/src/{conflict-review.tsx,pending-conflicts.tsx,conflicts.ts}`,
-`crates/pkm-core/src/merge.rs`, sync host commands. Interfaces: extend the
-pending-conflict record with a preserved revision and a resolve action per exit;
-no conflict-copy files (recorded decision). Tests: edits after promotion, second
-external change during review, restart, resolution visible on every device.
-Gate: `scripts/check.sh`, `scripts/web_checks.sh`, `scripts/desktop_checks.sh`.
+**Capture and journal [53].** Press `Ctrl+Shift+J` (or the sidebar `＋`, palette, tray, or a system-wide shortcut) → one entry field → type text, tags and `[[links]]` with autocomplete → `Enter` saves into today's daily note, creating it from the template if absent → an "Entry saved" notice offers Undo. The same field can leave a checkbox in the journal or hand the text to Tasks. Friction for us: our Inbox, daily note and task capture are separate entry points. Copy the **one field with one key**, the parse-before-save preview used by Tasks, and Undo. Our daily core already has carry-over without duplicates ([README, Apps](../../README.md#apps)).
 
-### 5. Import preview and honest report
+**Daily journal view [53].** A chronological view across all days; the desktop shows Today in the right sidebar. Ours: Daily view exists. Copy only the "Today" surface that gathers capture, tasks and calendar without inventing a second journal format.
 
-Goal: source detection, preview with counts and exact destination, run inside a
-new vault or one new subfolder, and a report naming skipped items. Files: new
-`crates/pkm-import`, `packages/ui/src/welcome.tsx`, a new `import-wizard.tsx`,
-`crates/pkm-mcp/src/main.rs`. Interfaces: `probe(source) -> {kind, counts, limits}`,
-`plan_import(source, target) -> batch`, `import_report` with per-item reasons;
-reuse `apply_batch` for writes. Tests: malformed archive, occupied filename,
-partial run, report byte-identical on repeat probe, undo by deleting folder.
-Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+**Tasks [55].** Checkboxes are gathered vault-wide; a capture field parses a whole sentence ("Call the dentist tomorrow 9:30") and shows its understanding before saving; a database icon promotes a checkbox into a task note (new note in the storage folder from its default template, due date from `📅`, tags copied, `source` link back, original line replaced by a wiki link); recurrence and blockers live in the note. Ours: one completion planner, List/Board/Matrix and natural dates — ahead on semantics. Copy the **parse-then-confirm** capture and the visible "what will be written" summary.
 
-### 6. Portable extra Base views
+**Databases [51].** Right-click → New database (.base) → wizard asks for a data source (folders/tags, live match count) and adopts columns found in matching notes → Create. Cells write into note frontmatter; relations are `[[wiki links]]` with target database, cardinality and reverse columns; rollups compute and are never stored; `Entry` creates `{database name}_{n}` in a designated folder from a default or per-database template. Friction for us: our object type gives folder/template/base in one definition, but reverse columns, rollups and per-database template assignment are missing. Copy the **semantics** (section 8), not the wizard's schema. Bases view types themselves are handled by the user's UI session and are not briefed here.
 
-Goal: add board, timeline, calendar and graph render modes to saved `.base` files
-without breaking Obsidian. Files: `crates/pkm-retrieval/src/bases.rs`,
-`packages/ui/src/bases.tsx`, fixtures under `crates/pkm-retrieval/tests/`.
-Interfaces: keep Obsidian's five top-level keys; store extras under one Frostflake
-namespace; unknown view types fall back to a table; a graph view uses relation
-columns as edges. Tests: Obsidian-parity fixture round trip, drag cell writes one
-frontmatter field, rename/move retargets view paths, unknown keys survive.
-Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+**Import [52].** Three entrances (start screen, palette, folder context menu) → choose files or folder → source detected and named (changeable) → choose exactly one target: a new empty vault or one newly named subfolder → preview with counts, exact path, what cannot cross over, skipped entries and "sync will upload" → Start import → a report in the target folder lists every file and reason, and undo is deleting that folder. Ours: welcome and filename helpers only. Copy the **preview/report/undo contract** verbatim in spirit: a partial import is a completed run with a report.
 
-### 7. Relations, reverse columns and rollups
+**Sync setup [57].** Settings → vault → Cloud accounts → Connect account → Provider › Services › Sign in › Set up › Done; each service reports its own result; one Files account per vault; cloud folder asked once; local saves upload immediately, remote changes polled at an interval, offline edits queued, progress shown as "Sync 123/540", credentials in the OS keychain with per-device sign-in. Friction for us: our E2EE mesh/server pairing is a different model, but the **wizard and per-device sign-in clarity** are portable. Do not copy transport.
 
-Goal: computed columns over relations between Bases, with values still living in
-notes. Files: `crates/pkm-retrieval/src/{bases.rs,links.rs}`, `crates/pkm-core`,
-`packages/ui/src/bases.tsx`. Interfaces: `relation` column with cardinality,
-`reverseOf` and `rollup` functions (at least count, sum, average, earliest,
-latest); cycle detection and empty-on-invalid-column behaviour. Tests: reverse
-column updates both databases, rename and move keep links, malformed definition
-leaves the file open, 10,000-note repeat view within the existing Bases budget.
-Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+**Conflicts [57].** A three-way merge runs automatically; when it cannot resolve, one working copy stays open per original and edits continue into it with a banner; "Compare preserved revisions" shows the saved starting version and any version changed outside the session; exits are adopt, keep both, discard or later; a diagnostics record holds hash/line-ending/BOM facts and no note content. Ours: structured merge, vault-wide pending conflicts and conflict-review UI. Copy the **preservation guarantee and exit wording**, not the `.CONFLICT` sidecar (reserved in our plan).
 
-### 8. Onboarding tour and release highlights
+**Versioning [45].** A snapshot is stored before every save (interval-limited, always on delete and before an accepted suggestion), retention by count and age, history follows renames, deleted files are restorable, plus a daily ZIP outside the vault. This is the safety-net task's scope; no brief here.
 
-Goal: one-click disposable tour vault, a single first-note prompt, and a
-per-version highlight panel after updates. Files: `packages/ui/src/welcome.tsx`,
-`apps/desktop`, `apps/web`, `crates/pkm-core` starter fixtures. Interfaces:
-`create_tour_vault(parent) -> path` with pre-named folder and rollback of files
-it created; highlight text read from a committed release-notes file that is not
-fetched over the network. Tests: occupied folder name, partial failure rollback,
-tour removed without touching real vaults, highlight shown once per version.
-Gate: `scripts/check.sh`, `scripts/web_checks.sh`, `scripts/desktop_checks.sh`.
+**AI and agents [60][46][67].** Device: switch AI on, add a provider, choose profiles, and nothing is sent until a question is asked; each vault separately allows internet and names what may leave it. Local MCP: `plainva-mcp` speaks over a named pipe/private socket, no network port; first connection asks which app and which folders, nothing pre-ticked; propose-only tools are a separate switch. External agents: the user installs and signs in, Plainva starts exactly the confirmed command, and each permission prompt is the agent's own words. Ours: MCP has read and audited revision-checked writes, artifacts have per-artifact grants. Copy **nothing pre-ticked, a separate write decision, per-device sign-in, and the audit list of recent requests**.
 
-### 9. Sync visibility and mass-deletion guard
+**Scripts and automation [49][62].** Plain files are the API; patterns are bulk-create notes with OKF frontmatter, scheduled note generators, atomic frontmatter sweeps that preserve unknown keys, read-only export, and link-maintenance reports; keep scripts idempotent. Ours: the same on-disk-format-as-API stance with stronger sandboxing. Copy the golden-rule document, not the no-sandbox stance.
 
-Goal: show online/offline state, queue depth and progress counts, and hold an
-unusual remote delete wave for confirmation. Files: `crates/pkm-sync`,
-`crates/pkm-mesh*`, `packages/ui/src/{sync-*.tsx,explorer.tsx}`,
-`crates/pkm-mcp/src/main.rs`. Interfaces: a read-only sync-status snapshot
-(state, pending count, progress, last error) on desktop, web and MCP; a
-`confirm_deletes` gate with two-step confirmation above a configured threshold.
-Tests: offline queue drains, user-confirmed deletes proceed, an empty local
-folder does not silently delete the cloud copy, status never contains note text.
-Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+**Calendars and mail [64][66].** Connect a provider with the same wizard, tick Calendar & tasks, pick calendars/task lists, choose a Meetings folder and template; an event's note icon creates `YYYY-MM-DD Title.md` with date/location/attendees and a tie marker; mail offers Save as note, + `.eml`, and → Task, with web images left as links so reading does not notify the sender. Ours: deferred. If this platform priority changes, the **event/meeting-note and image-neutrality patterns** are the parts worth adapting; the connectors are L and out of scope now.
 
-### 10. Known limitations and handbook index
+## 7. UI patterns worth adapting to Glacier (d)
 
-Goal: publish a short, honest limitations section with each release and one
-entry point to the existing docs. Files: `CHANGELOG.md` or a new `RELEASES.md`,
-`docs/README.md` (create if absent), pointers from `README.md`; no product code.
-Interfaces: a fixed release-note template with sections Changed, Verified, Not
-verified, Known limitations; the handbook index groups existing docs by Writing,
-Structure, Safety, Apps and Agents and links to `docs/vault-file-format.md`.
-Tests: every link resolves, no claim without a verification reference, latest
-release matches the published tag. Gate: `scripts/check.sh`.
+Described in words; Glacier means our shared tokens (color, type, spacing, radius, shadow, motion), light and dark moods, contrast, focus rings, reduced motion and 44 px touch targets from `docs/ui-brief.md` (historical). Bases view layouts themselves are the user's UI session; this section is about chrome and behaviour around them.
 
-## Rejected or deferred explicitly
+- **Left rail as an action rail, not a menu tree.** New Note / Folder / Base, Daily note and Settings sit at the bottom of one rail; recent and bookmarks stay above the view switch so they survive tab changes [47]. Our Glacier translation: keep actions in one narrow rail with icon + label that degrades to icon-only as the panel narrows; hide nothing that cannot be reached from the command palette.
+- **Right sidebar as reorderable context sections.** Calendar, Journal, Outline, Graph, Databases, Backlinks and Properties are drag-reorderable, and sections with nothing to show do not appear at all [47]. We already have an outline/backlinks/properties panel; adopt "empty section hides itself" and one remembered global preference per note.
+- **Three-step responsive collapse.** At 280 px rows sit side by side; 232–280 px puts labels above values; below 232 px the calendar drops from month to week, the panel floor is 200 px, the left panel 150 px [47]. Glacier translation: token-driven container queries, not per-component breakpoints; never let a panel become unusable.
+- **Status bar as a truth surface.** Word count, sync state (Local/Online/Offline) and save state ("Saving…" / "Saved" / "Not saved — trying again"), with retry backoff and a reason on hover [47]. Our save state and sync status exist; adopt the single-line honesty and the visible retry rule.
+- **Empty states that state expectations.** File tree, databases, graph, mail and tasks each say what the list expects and offer the first step; the mobile folder screen distinguishes "Reading the folder…", "Folder could not be read" (files are safe) and "This folder is empty" [47][70]. This is cheap, high-trust copy; our empty states should follow the same three-way split.
+- **Settings as pages with group cards and search.** Named group cards, a search field that finds rows and highlights them in place, and a state line for service pages that are not available yet [47]. Adopt as a Glacier component sheet: nav, card, row, toggle, choice, info button, highlight.
+- **Native-free dialogs and toasts.** Confirmations are themed app dialogs (destructive action in red), short notices are bottom-right toasts [47]. Our tokens already carry color/radius/shadow; adopt the two-component rule and keep `Esc` and outside-click exits.
+- **Command palette and F1 shortcut sheet.** `Ctrl+P` runs actions; F1 opens a searchable shortcut overview [47][69]. Keyboard-first is in our brief; adopt the searchable sheet.
+- **Phone bottom bar with Areas.** Two to four surfaces plus a fixed Areas entry; hold the bar to open the sheet; hiding never loses access [70]. Adapt to our `phoneHome` and phone views with the same "hidden is still reachable" rule.
+- **Per-object `⋮`, not a global menu.** The `⋮` always means actions on the object open; app settings never hide behind it [70]. Adopt as a Glacier convention; it reduces the "where is the setting?" friction our flat nav has.
 
+## 8. Databases vs our Objects (e)
+
+**How Plainva defines a database.** A `.base` file *is* the schema and the view: Obsidian-Bases top-level keys hold `filters` (sources as folders/tags and conditions), `properties` (columns with display names) and `views`; Plainva-only meaning — input types, status options and colours, relations, reverse columns, rollups, storage folder, template assignment (`plainva.templateFor`), task-list binding, render mode such as board/calendar/timeline/pinboard — lives under `plainva:` sub-keys that Obsidian ignores [51][48][43]. Values are never in the `.base`: every row is a note and a cell edit writes its frontmatter; deleting the `.base` loses only the view [51]. Relations are ordinary `[[wiki links]]` in frontmatter with an optional target database, cardinality, a computed reverse column, sub-items for self-relations and board-by-relation; rollups compute count/sum/average/median/earliest/latest/percent-where and are recomputed on display, never stored [51]. New rows are `{database name}_{n}` notes in a designated storage folder, built from a default or per-database template, inheriting tag sources and simple filters so they appear immediately [51]. The app state is only `.plainva/` (search index and settings); no view config lives outside the vault [47].
+
+**How our objects define a type.** The template note in the vault's templates folder is the definition: plain frontmatter `type:` names the type and every other plain key is a property with a preset or empty (prompted) value; a tiny `frostflake:` block carries only what plain YAML cannot say — plural (the folder), icon and a `links:` map of link targets. Property kinds are vault-wide in Obsidian's `.obsidian/types.json`; the base is derived beside the plural folder and pinned in the Objects explorer; applying a template strips the namespace block, and definition edits regenerate only their own lines ([docs/objects.md](../../docs/objects.md), [docs/design/flows/objects.md](../../docs/design/flows/objects.md) on `iris/objects-model`). No old store is read and no migration code exists.
+
+**Honest judgement.** Plainva is more complete as a *database* product: reverse columns, rollups, sub-items, per-database templates and eight saved views are genuinely more capable, and the `.base` is a self-contained, inspectable schema. Ours is cleaner in two ways that matter more here: the definition is an ordinary note template that Obsidian itself can apply, and property kinds live in Obsidian's own `.obsidian/types.json` rather than an app-only key. Both keep values in notes and degrade gracefully in Obsidian, so Obsidian portability does not pick a winner. Where Plainva needs `plainva:` keys for relations and rollups, we can express the same semantics in `frostflake.links` plus a small render hint in the `.base`, with the same graceful degradation — a portable contract, not a copied schema.
+
+**Recommendation: MERGE.** Keep our template-frontmatter definition, plural folder, pinned base and `.obsidian/types.json`; adopt Plainva's *relationship semantics* — relation properties with target and cardinality, editable reverse columns, non-stored rollups, sub-items, and per-type template assignment — expressed through our own keys and planners. Do not adopt their `.base` schema wholesale, their `plainva:` namespace or their wizard. The migration-free path is the one our branch already takes: only the compact definition is read, generated bases and templates are derived from it, a hand-edited base is never overwritten, and there is no compatibility reader to maintain. Gaps to note, not to migrate: no reverse/rollup model yet, no per-type template assignment in our `.base`, and the OKF fields listed in section 4 (our objects emit `type:` naturally but not provenance or status).
+
+## 9. Ranked top 10 task briefs (revised)
+
+Re-ranked from the user's December 14 focus: settings and feature set, workflows and Glacier UI, with the objects-vs-databases verdict applied. Briefs for the safety net, the agreed cleanup worklist and Bases view types are deliberately absent — see section 10. Each item is self-contained; "Gate" is the verification the coding session must report; none was implemented by this study.
+
+### 1. Agent-facing vault format contract, docs index and known limitations
+
+Goal: one canonical document an agent can read to edit our vault files safely, exposed as an MCP resource, plus one docs entry point and a short per-release limitations section. Files: new `docs/vault-file-format.md`; pointer in `docs/README.md` (create if absent) and `README.md`; `crates/pkm-mcp/src/main.rs` for a read-only `vault_format` resource; a committed release-note template instead of fetched text. Interfaces: resource text equals the committed document; `detect_conventions` supplies the vault profile; contents cover notes, `.base`, CSV, canvas/draw/artifact fences, hidden folders, byte patches, revision checks, unknown-key preservation; the index groups existing docs by Writing, Structure, Safety, Apps and Agents and links the contract; each release names Changed, Verified, Not verified, Known limitations. Tests: resource text matches the file; a fixture vault round-trips except the intended patch; every index link resolves. Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+
+### 2. Searchable, grouped Settings with device / vault scopes
+
+Goal: replace the flat four-section nav with named pages of group cards, a `Search settings` field that finds individual rows and opens them highlighted at `page › group`, and an explicit scope badge ("this device" vs "this vault"). Files: `packages/ui/src/settings.tsx`, `packages/ui/src/i18n.ts`, `docs/ui-brief.md` only if the user restores it (it was removed in history — do not resurrect it here). Interfaces: a row registry `{ id, page, group, scope, label, keywords, render }`; search matches name, hint and alternative words; a missing service row says "Appears once an account carries this service"; device-only settings stay in `localStorage`, vault-carried ones need a separate previewed decision — no silent move. Tests: "dark mode" finds Mode; a hidden service row opens Cloud accounts; no setting changes its storage scope without confirmation; reduced-motion and 44 px targets hold. Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+
+### 3. Relations and rollups over objects in Bases
+
+Goal: computed cross-object columns with values still in notes, per the section 8 merge verdict. Files: `crates/pkm-retrieval/src/{bases.rs,links.rs}`, `crates/pkm-objects`, `packages/ui/src/bases.tsx`. Interfaces: a relation property carrying target type and cardinality in `frostflake.links`; a reverse column that is editable and writes the link into the linking note; rollups (count, sum, average, earliest, latest, count/percent-where) computed on display and never stored; empty-means-empty, not zero; cycles and invalid definitions leave the column empty and the file open; sub-items for self-relations. Tests: reverse edit updates both objects; rename/move keeps links; a hand-edited `.base` is not overwritten; unknown keys survive; 10,000-note view stays in budget. Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+
+### 4. Import preview and honest report
+
+Goal: source detection, preview with counts, exact destination and named limits, run into a new vault or one new subfolder, and a report naming every skipped item. Files: new `crates/pkm-import`, `packages/ui/src/welcome.tsx`, a new `import-wizard.tsx`, `crates/pkm-mcp/src/main.rs`. Interfaces: `probe(source) -> {kind, counts, limits}`, `plan_import(source, target) -> batch`, `import_report` with per-item reasons; reuse `apply_batch`; undo is deleting the one target folder. Tests: malformed archive, occupied filename, partial run, repeat probe byte-identical, report matches the files written. Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+
+### 5. Conflict resolver: preserved working copy
+
+Goal: while a conflict is pending, keep edits in a visible working copy, show a banner, offer "compare preserved revisions" and explicit adopt / keep both / discard / later exits. Files: `packages/ui/src/{conflict-review.tsx,pending-conflicts.tsx,conflicts.ts}`, `crates/pkm-core/src/merge.rs`, sync host commands. Interfaces: extend the pending-conflict record with a preserved revision and an action per exit; no `.CONFLICT` sidecar files (recorded decision); background writes during review land in both sides where possible. Tests: edits after promotion, a second external change during review, restart, resolution visible on every device, diagnostics export free of note text. Gate: `scripts/check.sh`, `scripts/web_checks.sh`, `scripts/desktop_checks.sh`.
+
+### 6. One capture field and a unified Today surface
+
+Goal: a single entry point for journal entry, checkbox task or note, with a parse-before-save preview and Undo, gathered with daily and task items on one day surface. Files: `packages/ui/src/{inbox.tsx,daily-model.ts,tasks-model.ts,welcome.tsx}`, `crates/pkm-profile` template engine ([pkm-template via pkm-profile]). Interfaces: `parse_capture(text) -> {kind, date, tags, target}` shown before writing; confirmation writes through the existing daily/task planners; Undo restores the prior note bytes; no second journal format. Tests: natural dates in two languages, ambiguous time, empty input, daily note absent, Undo after restart, no duplicate carry-over. Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+
+### 7. Agent access scopes and propose-only writes
+
+Goal: make the existing MCP surface visibly consent-based: opt-in per-app folder grants, a read-only mode, and a separate "may propose changes" switch whose writes become reviewable suggestions. Files: `crates/pkm-mcp/src/main.rs`, `packages/ui/src/artifact-permissions-settings.tsx`, `packages/ui/src/settings.tsx`. Interfaces: grants per app and per vault, nothing pre-ticked; a local-socket transport with no network port (keep our host binding); read tools work when write mode is off; propose writes become suggestions with the app's name and an audit list of the newest requests (asked / declined / refused). Tests: denied app refused, grant does not imply write, suggestion accepted and declined, audit never contains note text, revoke takes effect on the next request. Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+
+### 8. Disposable tour vault and release highlights
+
+Goal: one-click tour in a pre-named folder with rollback, one first-note prompt, and a per-version highlight panel recallable from Settings. Files: `packages/ui/src/welcome.tsx`, `apps/desktop`, `apps/web`, `crates/pkm-core` starter fixtures. Interfaces: `create_tour_vault(parent) -> path` with pre-named folder and rollback of files it created; highlight text read from a committed file; "show welcome / highlights again" rows in Startup & behavior. Tests: occupied folder name, partial failure rollback, tour removal never touches real vaults, highlight once per version. Gate: `scripts/check.sh`, `scripts/web_checks.sh`, `scripts/desktop_checks.sh`.
+
+### 9. Optional object-native provenance fields
+
+Goal: let typed objects carry OKF-style provenance and review state without converting or rewriting existing notes. Files: `crates/pkm-objects`, `crates/pkm-vault-fs`, `packages/ui/src/settings.tsx` (one opt-in toggle), `docs/objects.md` on the objects-model branch. Interfaces: optional `generated`, `verified`, `sources`, `stale_after`, `status` as ordinary property lines defined in the template's plain frontmatter; kinds from `.obsidian/types.json`; no root `index.md` version marker and no folder-overview generator in this brief; no automatic backfill. Tests: unknown fields survive a round trip, a hand-edited template keeps its bytes, no existing note changes when the toggle is off, stale badge follows `stale_after`. Gate: `scripts/check.sh`.
+
+### 10. Glacier UI kit: adaptive panels, empty states and dialogs
+
+Goal: one component sheet for the chrome patterns of section 7, driven by our tokens, with no new Bases view types. Files: `packages/ui/src/` component set, `packages/ui/src/theme.ts` tokens, `docs/ui-brief.md` only if restored by the user. Interfaces: container-query panel with three named widths and hard floors; empty-state component with loading / failed / genuinely-empty messages; themed confirm dialog with a red destructive action and bottom-right toast; settings nav/card/row/choice/toggle; keyboard focus, reduced motion and 44 px targets as tokens. Tests: desktop and phone widths, light and dark, no text clipping at the floor, screen-reader names present, no view-type changes. Gate: `scripts/check.sh`, `scripts/web_checks.sh`.
+
+
+## 10. Rejected or deferred explicitly
+
+- Bases view types (board, calendar, timeline, gallery, graph, pinboard): the user's own UI session handles them; listed in sections 1, 5 and 7, not briefed here.
+- Safety net (off-vault ZIP, snapshots, version history, mass-deletion guard): a separate running task, `frostflake-safety-net`; gaps noted in sections 4 and 6, not briefed here.
+- Graph cleanup worklist: agreed; no new brief.
 - Changing the sync transport to user-owned cloud storage, or adding a second
   sync model: conflicts with recorded decisions ([plan.md](../../plan.md)).
 - Importing Plainva's OKF conversion, placeholder grammar, `.CONFLICT` sidecars,
@@ -324,3 +372,18 @@ release matches the published tag. Gate: `scripts/check.sh`.
 [57] https://github.com/plainva/plainva/blob/main/docs/user/en/Sync_Setup.md
 [58] https://github.com/plainva/plainva/releases/tag/v0.9.2
 [59] https://github.com/plainva/plainva/tree/main/docs/user/en
+[60] https://github.com/plainva/plainva/blob/main/docs/user/en/AI_Assistant.md
+[61] https://github.com/plainva/plainva/blob/main/docs/user/en/AI_Memory.md
+[62] https://github.com/plainva/plainva/blob/main/docs/user/en/AI_Scripts.md
+[63] https://github.com/plainva/plainva/blob/main/docs/user/en/AI_Skills.md
+[64] https://github.com/plainva/plainva/blob/main/docs/user/en/Calendar_and_Tasks.md
+[65] https://github.com/plainva/plainva/blob/main/docs/user/en/Comments_and_Suggestions.md
+[66] https://github.com/plainva/plainva/blob/main/docs/user/en/Email_Capture.md
+[67] https://github.com/plainva/plainva/blob/main/docs/user/en/External_Agents.md
+[68] https://github.com/plainva/plainva/blob/main/docs/user/en/Google_Drive_BYO_Guide.md
+[69] https://github.com/plainva/plainva/blob/main/docs/user/en/Keyboard_Shortcuts.md
+[70] https://github.com/plainva/plainva/blob/main/docs/user/en/Mobile_App.md
+[71] https://github.com/plainva/plainva/blob/main/docs/user/en/OneDrive_and_Dropbox_BYO_Guide.md
+[72] https://github.com/plainva/plainva/blob/main/docs/user/en/Search.md
+[73] https://github.com/plainva/plainva/blob/main/docs/user/en/Security_and_Sharing.md
+[74] https://github.com/plainva/plainva/blob/main/docs/user/en/Sync_Compatibility.md
