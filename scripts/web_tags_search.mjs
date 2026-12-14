@@ -101,7 +101,7 @@ try {
   await tool.locator("[data-rename-status]").waitFor();
   assert.match(await tool.locator("[data-rename-status]").innerText(), /Saved under [a-z0-9-]+ for recovery/,
     "the batch reports a recovery id");
-  await tool.getByRole("button", { name: "Close settings" }).click();
+  await page.getByRole("button", { name: "Close settings" }).click();
 
   for (const [path, expected] of [
     ["Knowledge.md", before["Knowledge.md"].replace("research/source", "notes/source")],
