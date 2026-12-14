@@ -514,7 +514,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
     if (nextPath !== note?.path && replacement &&
       !window.confirm("Discard the draft replacement and open another note?")) return;
-    if (nextPath !== note?.path && replacement) dropSourceDraft(note.path);
+    if (note && nextPath !== note.path && replacement) dropSourceDraft(note.path);
     const id = ++request.current;
     const basePath = /\.base$/i.test(nextPath);
     if (basePath) {
@@ -559,7 +559,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const next = closeTab(workspace, id);
     if (workspace.active === id && next.active !== id) {
       const target = next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
-      if (replacement && id === `file:${note?.path}`) {
+      if (note && replacement && id === `file:${note.path}`) {
         if (!window.confirm(t("workspace.closeDraft", "Discard the draft replacement and close this tab?"))) return;
         setReplacement("");
         dropSourceDraft(note.path);
