@@ -209,10 +209,6 @@ pub enum Expr {
 pub enum Binary {
     Eq,
     NotEq,
-    Gt,
-    Lt,
-    Gte,
-    Lte,
     And,
     Or,
 }
@@ -420,10 +416,6 @@ impl ExprParser {
                 Some(EToken::Op(op)) => match op.as_str() {
                     "==" => Some(Binary::Eq),
                     "!=" => Some(Binary::NotEq),
-                    ">" => Some(Binary::Gt),
-                    "<" => Some(Binary::Lt),
-                    ">=" => Some(Binary::Gte),
-                    "<=" => Some(Binary::Lte),
                     _ => None,
                 },
                 _ => None,

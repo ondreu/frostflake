@@ -214,10 +214,6 @@ impl<'a> Engine<'a> {
                 Ok(match operator {
                     Binary::Eq => Value::Bool(equal(&left, &right)),
                     Binary::NotEq => Value::Bool(!equal(&left, &right)),
-                    Binary::Gt => Value::Bool(compare(&left, &right).is_some_and(|order| order.is_gt())),
-                    Binary::Lt => Value::Bool(compare(&left, &right).is_some_and(|order| order.is_lt())),
-                    Binary::Gte => Value::Bool(compare(&left, &right).is_some_and(|order| !order.is_lt())),
-                    Binary::Lte => Value::Bool(compare(&left, &right).is_some_and(|order| !order.is_gt())),
                     Binary::And => Value::Bool(left.truthy() && right.truthy()),
                     Binary::Or => Value::Bool(left.truthy() || right.truthy()),
                 })
@@ -392,16 +388,6 @@ fn equal(left: &Value, right: &Value) -> bool {
             b == &a.to_string()
         }
         _ => left == right,
-    }
-}
-
-fn compare(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
-    match (left.as_f64(), right.as_f64()) {
-        (Some(a), Some(b)) => a.partial_cmp(&b),
-        _ => match (left, right) {
-            (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
-            _ => None,
-        },
     }
 }
 
