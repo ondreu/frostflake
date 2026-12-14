@@ -71,6 +71,10 @@ try {
   assert.equal(await search.getAttribute("aria-expanded"), "false");
   await settings();
   await option("Restore default layout").click();
+  // Slice 3 opens a preview dialog first; confirm it before the defaults land.
+  const firstPreview = hearth.getByRole("dialog", { name: "Restore default layout" });
+  await firstPreview.waitFor();
+  await firstPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
   await hearth.getByRole("article", { name: "Quick capture", exact: true }).waitFor();
   assert.equal(await hearth.locator(".hearth-card").count(), 4);
   await hearth.getByRole("article", { name: "Quick capture", exact: true }).getByRole("button", { name: "Capture", exact: true }).waitFor();
@@ -196,6 +200,9 @@ try {
     await external.getByText("Read-only vault. Hearth changes are kept for this session.").waitFor();
     await external.getByLabel("Hearth settings", { exact: true }).click();
     await external.getByRole("button", { name: "Restore default layout", exact: true }).click();
+    const externalPreview = external.getByRole("dialog", { name: "Restore default layout" });
+    await externalPreview.waitFor();
+    await externalPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
     await external.getByRole("article", { name: "Tasks", exact: true }).waitFor();
     assert.equal(await external.evaluate(() => window.pkmSpike.host.hearthRead()), null);
   } finally { await readOnly.close(); }
@@ -219,6 +226,9 @@ try {
     const shearth = spage.locator(".hearth");
     await shearth.getByLabel("Hearth settings", { exact: true }).click();
     await shearth.getByRole("button", { name: "Restore default layout", exact: true }).click();
+    const safetyPreview = shearth.getByRole("dialog", { name: "Restore default layout" });
+    await safetyPreview.waitFor();
+    await safetyPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
     await shearth.getByRole("article", { name: "Tasks", exact: true }).waitFor();
 
     const looperSource = '<button id="loop">Loop</button><script>document.getElementById("loop").addEventListener("click", async () => { for (;;) { try { await frostflake.query.tasks({ query: "not done" }); } catch { break; } } });</script>';
