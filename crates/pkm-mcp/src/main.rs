@@ -2784,15 +2784,6 @@ impl Server {
                 tool_router.remove_route(name);
             }
         }
-        if !allow_write {
-            for name in [
-                "edit_csv_block",
-                "convert_table_to_csv",
-                "convert_csv_block_to_table",
-            ] {
-                tool_router.remove_route(name);
-            }
-        }
         if !allow_write || !vault.can_batch() {
             tool_router.remove_route("apply_batch");
             tool_router.remove_route("create_note");
@@ -11094,20 +11085,21 @@ mod tests {
         );
     }
     #[test]
-    fn csv_block_tools_are_routed_and_write_tools_removed_read_only() {
+    fn csv_block_tools_are_routed_in_both_modes_for_dry_runs() {
         let root = tempfile::tempdir().unwrap();
         for allow_write in [false, true] {
             let server = server(root.path(), allow_write);
-            assert!(server.tool_router.has_route("read_csv_block"));
-            assert_eq!(server.tool_router.has_route("edit_csv_block"), allow_write);
-            assert_eq!(
-                server.tool_router.has_route("convert_table_to_csv"),
-                allow_write
-            );
-            assert_eq!(
-                server.tool_router.has_route("convert_csv_block_to_table"),
-                allow_write
-            );
+            for name in [
+                "read_csv_block",
+                "edit_csv_block",
+                "convert_table_to_csv",
+                "convert_csv_block_to_table",
+            ] {
+                assert!(
+                    server.tool_router.has_route(name),
+                    "{name} missing with allow_write={allow_write}"
+                );
+            }
         }
     }
 
