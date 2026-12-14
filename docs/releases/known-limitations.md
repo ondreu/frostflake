@@ -72,10 +72,10 @@ run id in [docs/verification.md](../verification.md).
   is "In progress (80%)" and WebKit OPFS remains unverified (README, Apps).
 - Sync has no external cryptographic audit; several issues in
   `docs/crypto.md` remain open (README, Security and cryptography).
-- There is no off-vault ZIP backup and no automatic pre-write snapshot for
-  MCP batches. The recovery store is outside the vault, but a lost vault
-  folder has no whole-vault external copy (comparison items 45 and 46;
-  `crates/pkm-vault-fs/src/recovery.rs`).
+- The daily ZIP backup is slice 2 of the safety net and is not built. Local
+  pre-write snapshots and `Recently deleted` are slice 1, verified on
+  synthetic vaults; they do not give a lost device a whole-vault external
+  copy (README, Core; `docs/design/safety-net.md`; `docs/verification.md`).
 - MCP has audited revision-checked writes but no per-app folder grants or a
   read-only mode switch (comparison item 57; `crates/pkm-mcp/src/main.rs`).
   A read-only *vault* is respected; a read-only *server mode* is not offered.

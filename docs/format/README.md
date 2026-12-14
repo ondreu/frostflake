@@ -399,8 +399,9 @@ and `docs/verification.md` (December 14 entry).
   (`crates/pkm-vault-fs/src/conflicts.rs`, `crates/pkm-core/src/merge.rs`).
 - It never silently changes unknown frontmatter keys, unsupported base
   options, a hand-edited base, line endings, or a BOM (rules N3, B2, B3).
-- It never converts or migrates an existing vault, adds a second history
-  store, or encrypts files at app level. At-rest detection is read-only
+- It never converts or migrates an existing vault, writes a history store
+  inside the vault, or encrypts files at app level. Private snapshots live in
+  app state outside the vault (below); at-rest detection is read-only
   (`docs/security/at-rest.md`, `crates/pkm-core/src/at_rest.rs`).
 - It never writes an `AGENTS.md` into a vault on its own. The template below
   is opt-in and a read-only external vault must refuse the write through the
@@ -408,6 +409,15 @@ and `docs/verification.md` (December 14 entry).
 
 ## What lives outside the vault
 
+- **Local safety-net snapshots.** A private, content-addressed store at
+  `<app state>/snapshots/<vault-id>/` (web: OPFS or IndexedDB per vault)
+  records the exact bytes a write replaced *before every write through the
+  core*, including MCP batches and deletes. Native stores use 0700,
+  `blobs/<sha256>` and an append-only `index/<path>.jsonl`; one timeline
+  merges these records with sync versions. It is never placed inside the
+  vault and never written for an external or read-only vault
+  (`crates/pkm-vault-fs/src/snapshots.rs`, `batch.rs`,
+  `docs/design/safety-net.md`).
 - **Recovery snapshots / version history.** The recovery store is a
   caller-supplied folder *outside* the vault on the same filesystem (hard
   links are checked; a foreign filesystem is refused). It is not a vault
