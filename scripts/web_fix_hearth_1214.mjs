@@ -1,0 +1,302 @@
+#!/usr/bin/env node
+// RED/GREEN evidence for iris/fix-hearth-1214: ten reported Frostflake
+// regressions in the real web build. Each scenario reports independently so
+// one CI run names every failing behavior. Screenshots go to test-results.
+import assert from "node:assert/strict";
+import { createReadStream } from "node:fs";
+import { mkdir, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { extname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
+const root = fileURLToPath(new URL("../", import.meta.url));
+const dist = resolve(root, "apps/web/dist");
+const evidence = join(root, "test-results", "fix-hearth-1214");
+const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
+const server = createServer(async (request, response) => {
+  const path = new URL(request.url, "http://localhost").pathname;
+  const file = resolve(dist, `.${path === "/" ? "/index.html" : path}`);
+  if (!file.startsWith(`${dist}${sep}`) || !(await stat(file).catch(() => null))?.isFile()) return response.writeHead(404).end();
+  response.writeHead(200, { "content-type": mime[extname(file)] ?? "application/octet-stream" });
+  createReadStream(file).pipe(response);
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const base = `http://127.0.0.1:${server.address().port}/`;
+await mkdir(evidence, { recursive: true });
+const browser = await playwright.chromium.launch();
+const failures = [];
+
+async function check(name, run) {
+  try { await run(); console.log(`PASS ${name}`); }
+  catch (error) { failures.push({ name, message: error?.message ?? String(error) }); console.log(`FAIL ${name}: ${error?.message ?? error}`); }
+}
+async function capture(page, name) {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: join(evidence, `${name}.png`), animations: "disabled" });
+}
+async function openApp(context, search = "?store=opfs") {
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  page.on("dialog", (dialog) => void dialog.dismiss());
+  await page.goto(base + search);
+  await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+  return page;
+}
+async function openHearth(page) {
+  await page.getByRole("button", { name: "Hearth", exact: true }).click();
+  await page.locator(".hearth").waitFor();
+}
+async function defaults(page) {
+  await page.getByLabel("Hearth settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Restore default layout", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Restore default layout" });
+  await preview.getByRole("button", { name: "Restore default layout", exact: true }).click();
+  await page.locator(".hearth-card").first().waitFor();
+}
+async function card(page, title) {
+  return page.locator(".hearth").getByRole("article", { name: title, exact: true });
+}
+async function setSettings(page, change) {
+  await page.evaluate((change) => {
+    const prior = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
+    localStorage.setItem("pkm-settings", JSON.stringify({ ...prior, ...change }));
+  }, change);
+}
+
+try {
+  await check("item 1: Quick access snow reaches the workspace edges and the right panes stay visible", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference" });
+    try {
+      const page = await openApp(context);
+      await setSettings(page, { desktopHome: "quick" });
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+      await page.locator(".quick-access").waitFor();
+      const snow = page.locator(".quick-access .snow-layer");
+      await snow.waitFor();
+      const geometry = await page.evaluate(() => {
+        const box = document.querySelector(".quick-access .snow-layer").getBoundingClientRect();
+        const scroll = document.querySelector(".doc-scroll").getBoundingClientRect();
+        return { snow: { x: box.x, width: box.width, height: box.height }, scroll: { x: scroll.x, width: scroll.width, height: scroll.height } };
+      });
+      assert.ok(Math.abs(geometry.snow.x - geometry.scroll.x) <= 2, `snow starts at ${geometry.snow.x}, workspace at ${geometry.scroll.x}`);
+      assert.ok(geometry.snow.width >= geometry.scroll.width - 2, `snow ${geometry.snow.width}px vs workspace ${geometry.scroll.width}px`);
+      assert.ok(geometry.snow.height >= geometry.scroll.height - 2, `snow ${geometry.snow.height}px vs workspace ${geometry.scroll.height}px`);
+      assert.equal(await page.locator(".right-col").isVisible(), true, "Quick access must keep the right panes");
+      await capture(page, "quick-access-edge-to-edge");
+    } finally { await context.close(); }
+  });
+
+  await check("item 2: Hearth embers are visible in both themes and stop under reduced motion", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference", colorScheme: "dark" });
+    try {
+      const page = await openApp(context);
+      await openHearth(page);
+      await defaults(page);
+      const embers = page.locator(".hearth-light i");
+      assert.ok(await embers.count() >= 8, "the Hearth draft calls for sparse embers");
+      const style = await embers.first().evaluate((node) => {
+        const computed = getComputedStyle(node);
+        return { opacity: Number(computed.opacity), shadow: computed.boxShadow, display: computed.display, width: computed.width };
+      });
+      assert.ok(style.opacity >= 0.3, `embers are invisible (opacity ${style.opacity})`);
+      assert.notEqual(style.shadow, "none", "embers carry a warm glow");
+      assert.notEqual(style.display, "none");
+      await capture(page, "hearth-embers-dark");
+      await page.evaluate(() => {
+        const prior = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
+        localStorage.setItem("pkm-settings", JSON.stringify({ ...prior, mode: "light", density: "compact" }));
+      });
+      await page.reload();
+      await openHearth(page);
+      const light = await page.locator(".hearth-light i").first().evaluate((node) => Number(getComputedStyle(node).opacity));
+      assert.ok(light >= 0.3, `light-theme embers are invisible (opacity ${light})`);
+      await capture(page, "hearth-embers-light-compact");
+    } finally { await context.close(); }
+    const reduced = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    try {
+      const page = await openApp(reduced);
+      await openHearth(page);
+      assert.equal(await page.locator(".hearth-light i").first().evaluate((node) => getComputedStyle(node).display), "none",
+        "reduced motion stops ember particles");
+    } finally { await reduced.close(); }
+  });
+
+  await check("item 3: one home choice, Hearth by default, Quick access when chosen (rail and phone)", async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await openApp(context);
+      await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+      const rail = page.locator(".side.rail .side-rail-actions");
+      assert.equal(await rail.getByRole("button", { name: "Hearth", exact: true }).count(), 1, "the default rail icon is Hearth");
+      assert.equal(await rail.getByRole("button", { name: "Quick access", exact: true }).count(), 0, "the two homes are mutually exclusive");
+      await setSettings(page, { desktopHome: "quick", phoneHome: "quick" });
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+      await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
+      assert.equal(await page.locator(".side.rail .side-rail-actions").getByRole("button", { name: "Quick access", exact: true }).count(), 1);
+      assert.equal(await page.locator(".side.rail .side-rail-actions").getByRole("button", { name: "Hearth", exact: true }).count(), 0);
+      await capture(page, "rail-quick-access-choice");
+    } finally { await context.close(); }
+    const phone = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await openApp(phone);
+      assert.equal(await page.locator(".phone-actions").getByRole("button", { name: "Hearth" }).count(), 1, "phone home defaults to Hearth");
+      assert.equal(await page.locator(".phone-actions").getByRole("button", { name: "Quick access" }).count(), 0);
+      await capture(page, "phone-home-default-icon");
+      await setSettings(page, { phoneHome: "quick" });
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+      assert.equal(await page.locator(".phone-actions").getByRole("button", { name: "Quick access" }).count(), 1);
+      assert.equal(await page.locator(".phone-actions").getByRole("button", { name: "Hearth" }).count(), 0);
+    } finally { await phone.close(); }
+  });
+
+  await check("item 6/F6: Quick capture can be granted and never silently drops a note", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    try {
+      const page = await openApp(context);
+      await openHearth(page);
+      await defaults(page);
+      const captureCard = card(page, "Quick capture");
+      await captureCard.getByPlaceholder("Write a quick note").fill("My first note: art project ideas for class");
+      await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
+      await page.waitForTimeout(600);
+      const before = await page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((path) => path.includes("art project")));
+      assert.deepEqual(before, [], "a refused capture must not create a note");
+      const kept = await captureCard.getByPlaceholder("Write a quick note").inputValue();
+      assert.equal(kept, "My first note: art project ideas for class", "the draft survives a refusal");
+      await captureCard.locator(".hearth-card-actions > summary").click();
+      await captureCard.getByRole("button", { name: "Permissions", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Artifact permissions" });
+      await dialog.waitFor();
+      await capture(page, "quick-capture-permissions");
+      await dialog.getByRole("button", { name: /Allow.*Inbox/i }).click();
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
+      await page.waitForFunction(async () => (await window.pkmSpike.host.listPaths()).some((path) => path.includes("art project")), null, { timeout: 10_000 });
+      assert.equal(await captureCard.getByPlaceholder("Write a quick note").inputValue(), "", "a saved capture clears the draft");
+    } finally { await context.close(); }
+  });
+
+  await check("item 6/F10: the Habit tracker grant UI can be used instead of a bare denial", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    try {
+      const page = await openApp(context);
+      await page.evaluate(() => {
+        const prior = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
+        localStorage.setItem("pkm-settings", JSON.stringify({ ...prior,
+          dailyFolder: "Daily", dailyFormat: "YYYY-MM-DD", dailyTemplate: "Templates/Daily.md", dailyCarryOver: false }));
+      });
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+      await openHearth(page);
+      await page.getByLabel("Hearth settings", { exact: true }).click();
+      await page.locator(".hearth").getByRole("button", { name: "Add artifact", exact: true }).click();
+      const library = page.getByRole("dialog", { name: "Add artifact" });
+      await library.locator("input[type=search]").fill("Habit tracker · Daily notes");
+      await library.locator("article").filter({ hasText: "Habit tracker · Daily notes" }).first()
+        .getByRole("button", { name: "Add", exact: true }).click();
+      const habitCard = card(page, "Habit tracker · Daily notes");
+      await habitCard.scrollIntoViewIfNeeded();
+      await habitCard.locator(".hearth-card-actions > summary").click();
+      await habitCard.getByRole("button", { name: "Permissions", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Artifact permissions" });
+      await dialog.waitFor();
+      await capture(page, "habit-grant-ui");
+      const allow = dialog.getByRole("button", { name: /Allow.*daily notes/i });
+      assert.equal(await allow.count(), 1, "Settings must offer a grant for the declared daily-note scope");
+      await allow.click();
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+      const today = await page.evaluate(() => {
+        const now = new Date();
+        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      });
+      await habitCard.getByRole("button", { name: `Tick ${today}` }).click();
+      await page.waitForFunction(async (day) => {
+        const source = (await window.pkmSpike.host.readNote(`Daily/${day}.md`)).source;
+        return source.includes("run:read");
+      }, today, { timeout: 10_000 });
+    } finally { await context.close(); }
+  });
+
+  await check("item 6/F20: phone home has no stray box and no card hidden under the dock", async () => {
+    const context = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await openApp(context);
+      await openHearth(page);
+      await defaults(page);
+      await page.locator(".phone-tab").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+      await page.waitForTimeout(300);
+      const boxes = await page.locator(".hearth-card input[type=checkbox]").evaluateAll((items) =>
+        items.map((item) => ({ width: item.getBoundingClientRect().width, height: item.getBoundingClientRect().height })));
+      for (const box of boxes) assert.ok(box.width <= 24 && box.height <= 24, `stray checkbox box ${JSON.stringify(box)}`);
+      const geometry = await page.evaluate(() => {
+        const cards = Array.from(document.querySelectorAll(".hearth-card"));
+        const last = cards[cards.length - 1].getBoundingClientRect();
+        const dock = document.querySelector(".phone-dock").getBoundingClientRect();
+        return { cardBottom: last.bottom, dockTop: dock.top };
+      });
+      assert.ok(geometry.cardBottom <= geometry.dockTop + 2, `last card bottom ${geometry.cardBottom} is under dock top ${geometry.dockTop}`);
+      await capture(page, "phone-home-clear-of-dock");
+    } finally { await context.close(); }
+  });
+
+  await check("item 6/F3: the notebook name is visible in the sidebar header", async () => {
+    const id = "0123456789abcdef0123456789abcdef";
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      await context.addInitScript((vaultId) => {
+        localStorage.setItem("rust-pkm.vaults", JSON.stringify([{
+          id: vaultId, name: "Dana's Classroom", kind: "app", writable: true,
+          last_opened: Date.now(), location: `notes-${vaultId}`, store: "opfs", profile: "object",
+        }]));
+      }, id);
+      const page = await context.newPage();
+      page.setDefaultTimeout(10_000);
+      await page.goto(base + `?vault=${id}`);
+      await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+      const name = page.locator(".vault-trigger b.subtitle");
+      await name.waitFor();
+      assert.equal((await name.textContent())?.trim(), "Dana's Classroom");
+      const box = await name.boundingBox();
+      assert.ok(box && box.width > 60 && box.height > 8, `notebook name is clipped: ${JSON.stringify(box)}`);
+      await capture(page, "notebook-name-header");
+    } finally { await context.close(); }
+  });
+
+  await check("item 5: adding an artifact works without crypto.randomUUID", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+    try {
+      await context.addInitScript(() => {
+        Object.defineProperty(Crypto.prototype, "randomUUID", { configurable: true, value: undefined });
+      });
+      const page = await openApp(context);
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await openHearth(page);
+      await page.getByLabel("Hearth settings", { exact: true }).click();
+      await page.locator(".hearth").getByRole("button", { name: "Add artifact", exact: true }).click();
+      const library = page.getByRole("dialog", { name: "Add artifact" });
+      await library.locator('input[type="file"]').setInputFiles({ name: "No random UUID.html", mimeType: "text/html",
+        buffer: Buffer.from('<!doctype html><button id="probe">Probe</button><script>document.getElementById("probe").addEventListener("click", () => { document.getElementById("probe").textContent = "Changed"; });</script>') });
+      await library.getByRole("button", { name: "Add to Hearth", exact: true }).click();
+      const guest = card(page, "No random UUID");
+      await guest.waitFor();
+      assert.deepEqual(errors, [], `no randomUUID must not break artifact creation: ${JSON.stringify(errors)}`);
+      await capture(page, "artifact-without-randomuuid");
+    } finally { await context.close(); }
+  });
+} finally {
+  await browser.close();
+  server.close();
+}
+
+if (failures.length) {
+  console.log(`\n${failures.length} scenario(s) failed:\n${failures.map(({ name, message }) => `- ${name}: ${message}`).join("\n")}`);
+  process.exitCode = 1;
+} else {
+  console.log("All fix-hearth-1214 web scenarios passed.");
+}
