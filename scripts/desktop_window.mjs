@@ -503,7 +503,7 @@ try {
 
   // Open the BOM and CRLF note and replace a selected range with typed English text.
   await window.goTo(DAILY);
-  await window.until("return document.querySelector('.preview .ProseMirror') !== null && document.querySelector('p.status')?.textContent !== 'Opening note…'");
+  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0] && document.querySelector('.preview .ProseMirror') !== null && document.querySelector('p.status')?.textContent !== 'Opening note…'", DAILY);
   // The live preview opens first; rendering it writes nothing.
   // The pending caret may add a paragraph beside the four persisted body units.
   await window.until("return document.querySelectorAll('.doc .preview [data-unit]').length >= 4 && document.querySelectorAll('.properties-target [data-unit=frontmatter]').length === 1");

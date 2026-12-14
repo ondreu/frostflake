@@ -1045,7 +1045,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <RenameMoveDialog host={host} note={note} onClose={() => setOrganising(null)}
               onMoved={(moved, from) => {
                 setOrganising(null);
-                setWorkspace((current) => ({ ...current, tabs: retargetTabs(current.tabs, from, moved.path, noteName(moved.path)) }));
+                setWorkspace((current) => ({ ...current, tabs: retargetTabs(current.tabs, from, moved.path, noteName(moved.path)), active: current.active === `file:${from}` ? `file:${moved.path}` : current.active }));
                 setNote(moved);
                 setRecent((paths) => [moved.path, ...paths.filter((path) => path !== from && path !== moved.path)].slice(0, RECENT));
                 refreshFiles();
