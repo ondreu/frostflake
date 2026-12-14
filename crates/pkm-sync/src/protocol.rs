@@ -4,6 +4,7 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{
     envelope::{self, Binding, CHUNK_SIZE, EnvelopeError, KeyRing, Part},
@@ -252,6 +253,94 @@ pub struct GcReport {
     pub bytes: u64,
 }
 
+/// One pending-conflict record as stored by the server and exchanged
+/// between devices. Sealed like version metadata: the server sees only
+/// ids, revisions, and ranges. `pending_revision` binds the record to the
+/// shown version (the head when it was published); publishing the same
+/// sides again is idempotent, and a resolution names the record it answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictRecord {
+    pub file: FileId,
+    /// The path at publish time; informational, the file id is identity.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub path: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ranges: Vec<(u64, u64, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_revision: Option<String>,
+    pub shown_revision: String,
+    pub other_revision: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+    /// The head version this record was made against.
+    pub pending_revision: VersionId,
+    /// The device that published it.
+    pub publisher: DeviceId,
+    /// The epoch whose key seals this record.
+    #[serde(default)]
+    pub key_epoch: KeyEpoch,
+}
+
+impl ConflictRecord {
+    /// Canonical digest binding vault, file and both sides (like heads).
+    pub fn digest(&self, vault: VaultId) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(b"pkm-sync pending conflict 1\0");
+        hasher.update(vault.as_bytes());
+        hasher.update(self.file.as_bytes());
+        hasher.update(self.kind.as_bytes());
+        hasher.update(self.base_revision.as_deref().unwrap_or_default().as_bytes());
+        hasher.update(self.shown_revision.as_bytes());
+        hasher.update(self.other_revision.as_bytes());
+        hasher.update(self.pending_revision.as_bytes());
+        hasher.update(self.publisher.as_bytes());
+        hasher.update(self.key_epoch.as_bytes());
+        if self.binary {
+            hasher.update([1]);
+        } else {
+            hasher.update([0]);
+        }
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+}
+
+/// `GET /conflicts`: every pending record, sorted by path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conflicts {
+    pub conflicts: Vec<ConflictRecord>,
+}
+
+/// `POST /conflicts`: publish one record. Idempotent for the same sides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictPublish {
+    pub record: ConflictRecord,
+    /// Base64 sealed record (see `seal_conflict_record`).
+    pub sealed: String,
+    pub digest: String,
+}
+
+/// `DELETE /conflicts/{file}`: answer a record. Only the shown head may be
+/// answered, so a stale resolution cannot clear a newer conflict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictResolve {
+    pub pending_revision: VersionId,
+}
+
+fn conflict_binding(vault: VaultId, record: &ConflictRecord) -> crate::envelope::Binding {
+    crate::envelope::Binding {
+        vault,
+        file: record.file,
+        version: record.pending_revision,
+        epoch: record.key_epoch,
+        part: crate::envelope::Part::Metadata { mode: 7 },
+    }
+}
+
 /// The outcome of a push, for all its versions together.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -326,6 +415,38 @@ pub fn open_metadata(
     let key = keys.key(version.key_epoch)?;
     let json = envelope::open(key, &metadata_binding(vault, version), &sealed)?;
     serde_json::from_slice(&json).map_err(|_| EnvelopeError::Invalid)
+}
+
+/// Seals a shared conflict record for the server. The binding names the
+/// file and the head it was made against, so records cannot be moved.
+pub fn seal_conflict_record(
+    keys: &KeyRing,
+    vault: VaultId,
+    record: &ConflictRecord,
+) -> Result<String, EnvelopeError> {
+    let json = serde_json::to_vec(record).map_err(|_| EnvelopeError::Invalid)?;
+    let key = keys.key(record.key_epoch)?;
+    let sealed = envelope::seal(key, &conflict_binding(vault, record), &json)?;
+    Ok(STANDARD.encode(sealed))
+}
+/// Opens a shared conflict record; fails unless sealed for this record.
+pub fn open_conflict_record(
+    keys: &KeyRing,
+    vault: VaultId,
+    sealed_b64: &str,
+    expected: &ConflictRecord,
+) -> Result<ConflictRecord, EnvelopeError> {
+    let sealed = STANDARD
+        .decode(sealed_b64)
+        .map_err(|_| EnvelopeError::Invalid)?;
+    let key = keys.key(expected.key_epoch)?;
+    let json = envelope::open(key, &conflict_binding(vault, expected), &sealed)?;
+    let opened: ConflictRecord =
+        serde_json::from_slice(&json).map_err(|_| EnvelopeError::Invalid)?;
+    if opened != *expected {
+        return Err(EnvelopeError::Invalid);
+    }
+    Ok(opened)
 }
 
 fn metadata_binding(vault: VaultId, version: &Version) -> Binding {

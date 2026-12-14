@@ -815,6 +815,7 @@ fn main() -> ExitCode {
             vault: options.vault_id,
             keys: &keys,
             device: options.device.clone(),
+            device_id: Some(options.device_id),
             now_ms: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |elapsed| elapsed.as_millis() as u64),

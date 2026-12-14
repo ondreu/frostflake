@@ -18,7 +18,7 @@ pub use chain::{ChainChange, ChainOp, Checkpoint, HistoryListing};
 pub use envelope::{EnvelopeError, KeyRing, VaultKey};
 pub use ids::{BlobId, DeviceId, FileId, GroupId, InvalidId, KeyEpoch, VaultId, VersionId};
 pub use protocol::{
-    Changes, Content, DeviceWrapping, EpochInfo, EpochPublish, EpochPublishResult, Epochs,
-    FileVersions, GcReport, Heads, Metadata, Push, PushResult, Sequenced, Source, Version,
-    WrappedKey, WrappingKeys,
+    Changes, ConflictPublish, ConflictRecord, ConflictResolve, Conflicts, Content, DeviceWrapping,
+    EpochInfo, EpochPublish, EpochPublishResult, Epochs, FileVersions, GcReport, Heads, Metadata,
+    Push, PushResult, Sequenced, Source, Version, WrappedKey, WrappingKeys,
 };

@@ -31,6 +31,10 @@ export type HearthSession = { layout?: HearthLayout; cards: Map<string, string> 
 type Props = {
   host: NoteHost; vaultKey: string; vaultSwitcher?: VaultHost; canWrite: boolean; phone?: boolean; refresh: number;
   recent: string[]; frequent: string[]; selectedNotePath?: string; commands: SwitcherCommand[]; session: HearthSession; defaultSession?: boolean;
+  /** The configured quick-switcher shortcut, read where the editor reads it. */
+  shortcutLabel?: string;
+  /** Opens the existing Deep search with the typed query. */
+  onDeepSearch?: (query: string) => void;
   openNote(path: string): void; openTasks(): void; onVaultChanged(): void;
 };
 
@@ -390,7 +394,8 @@ export function Hearth(props: Props) {
     } as CSSProperties} />)}</div>
     <header className="hearth-header">
       <div className="hearth-brand"><img src={mark} alt="" /><h1>{hearthLabel}</h1></div>
-      <QuickSwitcher anchored host={host} recent={recent} commands={commands} onOpen={props.openNote} refresh={refresh} />
+      <QuickSwitcher anchored host={host} recent={recent} commands={commands} onOpen={props.openNote} refresh={refresh}
+        shortcutLabel={props.shortcutLabel} onDeepSearch={props.onDeepSearch} />
       <div className="hearth-toolbar">
         {editing && <button className="hearth-text-button" onClick={() => setEditing(false)}>{t("hearth.done", "Done")}</button>}
         <details ref={settingsMenu} className="hearth-settings" onBlur={(event) => {

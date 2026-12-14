@@ -253,3 +253,41 @@ test("daily preview uses configured notes and exposes only a token with short te
   assert.ok(value.token);
   assert.equal("path" in value, false);
 });
+
+test("daily preview reports the shown day so a guest can spot a rollover, without creating a note", async () => {
+  // The preview is a read: after the local date rolls over, the next query
+  // must say which day it is looking at. No note is ever created by asking.
+  let created = 0;
+  let listed = 0;
+  const bridge = createArtifactBridge(options({
+    listDailyNotes: async () => { listed++; return { notes: [{ date: "2026-12-14", path: "Daily/2026-12-14.md" }] }; },
+    listPaths: async () => ["Daily/2026-12-14.md"],
+    readNote: async (path) => ({ path, source: "Next day note.\n", revision: "r1" }),
+    dailyNote: async () => { created++; throw new Error("the preview must not create"); },
+  }, { today: () => "2026-12-14", dailySettings: () => ({ folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false }) }));
+  const result = await bridge.dispatch({ type: "query", name: "daily-note" }, { trustedGesture: false });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const value = result.data as { exists: boolean; day: string; title: string };
+  assert.equal(value.day, "2026-12-14");
+  assert.equal(value.exists, true);
+  assert.equal(value.title, "2026-12-14");
+  assert.equal(created, 0, "a preview query never creates today's note");
+  assert.ok(listed > 0);
+});
+
+test("daily preview on a day without a note reports the day and exists:false, still creating nothing", async () => {
+  let created = 0;
+  const bridge = createArtifactBridge(options({
+    listDailyNotes: async () => ({ notes: [] }),
+    listPaths: async () => [],
+    dailyNote: async () => { created++; throw new Error("the preview must not create"); },
+  }, { today: () => "2026-12-14", dailySettings: () => ({ folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false }) }));
+  const result = await bridge.dispatch({ type: "query", name: "daily-note" }, { trustedGesture: false });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const value = result.data as { exists: boolean; day: string };
+  assert.equal(value.exists, false);
+  assert.equal(value.day, "2026-12-14");
+  assert.equal(created, 0);
+});

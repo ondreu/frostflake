@@ -106,6 +106,23 @@ impl Transport for Direct<'_> {
             .publish_checkpoint(self.vault, checkpoint)
             .map_err(server)
     }
+    async fn conflicts(&self) -> Result<Vec<pkm_sync::ConflictPublish>, SyncError> {
+        self.store().conflicts(self.vault).map_err(server)
+    }
+    async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
+        self.store()
+            .publish_conflict(self.vault, self.device, publish)
+            .map_err(server)
+    }
+    async fn resolve_conflict(
+        &self,
+        file: pkm_sync::FileId,
+        pending: pkm_sync::VersionId,
+    ) -> Result<(), SyncError> {
+        self.store()
+            .resolve_conflict(self.vault, file, pending)
+            .map_err(server)
+    }
 }
 
 #[derive(Default)]
@@ -278,6 +295,7 @@ impl Device<'_> {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.device),
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
             replica: &self.replica,
@@ -298,6 +316,7 @@ impl Device<'_> {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.device),
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
             replica: &self.replica,
@@ -312,6 +331,7 @@ impl Device<'_> {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.device),
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
             replica: &self.replica,
@@ -468,6 +488,7 @@ fn a_lazy_attachment_is_fetched_only_when_opened() {
         vault: world.vault,
         keys: &world.key,
         device: "Phone".into(),
+        device_id: None,
         now_ms: 0,
         transport: &phone.transport,
         replica: &phone.replica,
@@ -526,6 +547,7 @@ fn deleting_an_unopened_lazy_attachment_reaches_the_other_device() {
         vault: world.vault,
         keys: &world.key,
         device: "Phone".into(),
+        device_id: None,
         now_ms: 0,
         transport: &phone.transport,
         replica: &phone.replica,
@@ -558,6 +580,7 @@ fn renaming_an_unopened_lazy_attachment_reaches_the_other_device() {
         vault: world.vault,
         keys: &world.key,
         device: "Phone".into(),
+        device_id: None,
         now_ms: 0,
         transport: &phone.transport,
         replica: &phone.replica,
@@ -691,6 +714,63 @@ fn overlapping_edits_pend_instead_of_a_conflict_copy() {
     assert!(phone.pending().is_empty());
 }
 
+/// Cross-device pending conflicts (sync gaps, December 13): the device that
+/// lost the compare-and-swap publishes the record, every device resolves it,
+/// and a resolution on one device clears it everywhere.
+#[test]
+fn a_pending_conflict_is_visible_and_resolvable_on_every_device() {
+    let world = World::new();
+    let (laptop, phone, tablet) = (
+        world.device("X13"),
+        world.device("Phone"),
+        world.device("Tablet"),
+    );
+    laptop.replica.put(DAILY, TEXT);
+    settle(&[&laptop, &phone, &tablet]);
+    laptop.replica.put(DAILY, &TEXT.replace("pump", "valve"));
+    phone.replica.put(DAILY, &TEXT.replace("pump", "filter"));
+    laptop.sync();
+    phone.sync();
+    settle(&[&laptop, &phone, &tablet]);
+    for (name, device) in [("laptop", &laptop), ("phone", &phone), ("tablet", &tablet)] {
+        let pending = device.pending();
+        assert_eq!(pending.len(), 1, "{name}: {pending:?}");
+        assert_eq!(pending[0].path, DAILY, "{name}");
+        assert_eq!(pending[0].kind, "same_words", "{name}");
+        assert_eq!(
+            pending[0].shown_revision,
+            device
+                .replica
+                .text(DAILY)
+                .map(|t| pkm_sync::engine::revision_of(t.as_bytes()))
+                .unwrap_or_default(),
+            "{name}: shown must be at the path"
+        );
+    }
+    // Tablet (never lost a CAS) resolves keep_other: phone's side wins everywhere.
+    assert!(tablet.resolve_pending(DAILY, pkm_sync::engine::ConflictChoice::KeepOther));
+    settle(&[&laptop, &phone, &tablet]);
+    assert_eq!(
+        laptop.replica.text(DAILY).unwrap(),
+        TEXT.replace("pump", "filter")
+    );
+    assert_eq!(
+        phone.replica.text(DAILY).unwrap(),
+        TEXT.replace("pump", "filter")
+    );
+    assert_eq!(
+        tablet.replica.text(DAILY).unwrap(),
+        TEXT.replace("pump", "filter")
+    );
+    for (name, device) in [("laptop", &laptop), ("phone", &phone), ("tablet", &tablet)] {
+        assert!(
+            device.pending().is_empty(),
+            "{name}: record must clear everywhere: {:?}",
+            device.pending()
+        );
+    }
+}
+
 #[test]
 fn renames_and_deletes_follow_the_file() {
     let world = World::new();
@@ -771,6 +851,7 @@ fn a_lost_reply_is_replayed_without_duplicates() {
         vault: world.vault,
         keys: &world.key,
         device: "X13".into(),
+        device_id: None,
         now_ms: 0,
         transport: &laptop.transport,
         replica: &laptop.replica,
@@ -802,6 +883,7 @@ fn another_key_cannot_read_the_vault() {
         vault: world.vault,
         keys: stranger.key,
         device: "Stranger".into(),
+        device_id: None,
         now_ms: 0,
         transport: &stranger.transport,
         replica: &stranger.replica,
@@ -915,6 +997,7 @@ fn a_lost_acknowledged_push_is_sent_again() {
         vault: world.vault,
         keys: &world.key,
         device: "X13".into(),
+        device_id: None,
         now_ms: 0,
         transport: &laptop.transport,
         replica: &laptop.replica,
@@ -1226,6 +1309,7 @@ fn rename_vs_edit_race(rename_first: bool) {
         vault: world.vault,
         keys: &world.key,
         device: "Alpha".into(),
+        device_id: None,
         now_ms: 0,
         transport: &alpha.transport,
         replica: &alpha.replica,
@@ -1400,6 +1484,7 @@ fn rename_vs_rename_race(beta_first: bool) {
         vault: world.vault,
         keys: &world.key,
         device: "Alpha".into(),
+        device_id: None,
         now_ms: 0,
         transport: &alpha.transport,
         replica: &alpha.replica,
@@ -1663,6 +1748,19 @@ impl Transport for Counting<'_> {
     async fn publish_checkpoint(&self, checkpoint: &pkm_sync::Checkpoint) -> Result<(), SyncError> {
         self.inner.publish_checkpoint(checkpoint).await
     }
+    async fn conflicts(&self) -> Result<Vec<pkm_sync::ConflictPublish>, SyncError> {
+        self.inner.conflicts().await
+    }
+    async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
+        self.inner.publish_conflict(publish).await
+    }
+    async fn resolve_conflict(
+        &self,
+        file: pkm_sync::FileId,
+        pending: pkm_sync::VersionId,
+    ) -> Result<(), SyncError> {
+        self.inner.resolve_conflict(file, pending).await
+    }
 }
 
 struct BenchDevice<'a> {
@@ -1679,6 +1777,7 @@ impl<'a> BenchDevice<'a> {
             vault: self.transport.inner.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.inner.device),
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
             replica: &self.replica,

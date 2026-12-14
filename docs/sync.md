@@ -68,7 +68,7 @@ returns `conflict` with the current head (or `missing_blob`), and the client:
 3. pushes the merge result with `parent` set to the head.
 
 Retries are bounded (three rounds); a merge that does not converge, or one
-that overlaps (`Merge::Conflict`), pends as a **pending-conflict record**
+that overlaps (`Merge::Conflict`), pends as a **pending-conflict record**, published sealed to the server (`GET`/`POST`/`DELETE /v1/vaults/{vault}/conflicts`) so every device lists and can resolve the same record and a resolution clears it everywhere (December 2026)
 (step 2 of `docs/sync-auto-merge.md`): the client keeps its queued bytes in
 history (the base store and the server hold both versions), takes the
 server's version into the vault, and reports the conflict in the UI and

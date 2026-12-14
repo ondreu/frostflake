@@ -241,6 +241,14 @@ refuses and becomes the pending-conflict prompt instead of a file.
   cell, same frontmatter key, syntax touch, code/math inline, inline-code
   line) -- exactly the prompt cases, so after step 3 they ask once with the
   ranges highlighted and make no file.
+- December 2026 (sync gaps, merge algorithm 14): two more cases merge
+  clean -- an insertion inside a fence opposite an edit to a different
+  fence line (line-disjoint edits inside opaque blocks merge by lines,
+  never by words), and base lines both sides deleted no longer block
+  disjoint edits on the remaining lines. **10 of 36** still prompt: the
+  true same-word / same-cell / same-key / syntax-touch / code-and-math
+  same-line overlaps, plus delete-words against an edit of the same
+  words. Those stay pending-conflict prompts by design.
 
 The corpus test also pins, for every clean case: swapping the sides gives the
 same bytes, and merging twice gives the same bytes (deterministic).
