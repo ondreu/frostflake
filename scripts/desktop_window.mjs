@@ -1822,8 +1822,12 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   session = (await webdriver("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: habitWrapper } } },
   })).sessionId;
-  let habits = new Window(session);
+  const habits = new Window(session);
   await habits.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
+  // Never let a native confirm stall the card watchdog. Prompt text is
+  // recorded if a grant is ever missing.
+  await habits.run(`window.__vaultPrompts = [];
+    window.confirm = (message) => { window.__vaultPrompts.push(message); return true; };`);
   await habits.click(await habits.button("Hearth"));
   await habits.until("return document.querySelector('.hearth')?.dataset.empty === 'true'");
   async function addHabitTemplate(title) {
@@ -1861,23 +1865,21 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       data.grants.push(...arguments[1]);
       localStorage.setItem(arguments[0], JSON.stringify(data));`, permissionStore, grants);
   }
-  // Restart the app so the cards load with the stored grants and no dialog.
-  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
-  session = (await webdriver("POST", "/session", {
-    capabilities: { alwaysMatch: { "tauri:options": { application: habitWrapper } } },
-  })).sessionId;
-  habits = new Window(session);
-  await habits.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
-  // Belt and braces: even if a grant were stale, a non-blocking in-page
-  // confirm cannot stall the card watchdog. The prompt text is still recorded.
-  await habits.run(`window.__vaultPrompts = [];
-    window.confirm = (message) => { window.__vaultPrompts.push(message); return true; };`);
+  // Remount the cards in this same session so the new grants take effect
+  // without losing the just-saved layout or restarting the app.
+  await habits.click(await habits.button("Quick access"));
+  await habits.until("return document.querySelectorAll('article.hearth-card').length === 0");
   await habits.click(await habits.button("Hearth"));
+  await habits.until("return document.querySelectorAll('article.hearth-card').length === 2");
   async function inHabitFrame(title, action) {
     await habits.run(`document.querySelector("article.hearth-card[aria-label='${title}']")
       ?.scrollIntoView({ block: 'center' });`);
-    await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] iframe")`,
-    );
+    try {
+      await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] iframe")`);
+    } catch (error) {
+      const state = await habits.run(`return document.querySelector("article.hearth-card[aria-label='${title}']")?.textContent || 'card missing'`);
+      throw new Error(`Habit card ${title} did not start: ${state}`, { cause: error });
+    }
     const frame = await habits.css(`article.hearth-card[aria-label='${title}'] iframe`);
     await habits.call("POST", "/frame", { id: { [ELEMENT]: frame } });
     try { return await action(); }
