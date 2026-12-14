@@ -1734,7 +1734,10 @@ export function browserHost(
       if (kind.view.columns.length === 0) kind.view.columns = kind.properties.map((property: any) => property.key);
       // Validate the whole set with the core before writing anything.
       try {
-        await core.objectTypes(JSON.stringify({ version: 1, types: [...set.types, kind] }));
+        // `template_body` is host-only state; the strict type parser has no
+        // such field, so validate without it and keep it for generation.
+        const { template_body: _body, ...validated } = kind;
+        await core.objectTypes(JSON.stringify({ version: 1, types: [...set.types, validated] }));
       } catch (error) {
         throw shapedObject(error);
       }
@@ -1790,7 +1793,10 @@ export function browserHost(
       };
       if (!next.view || !Array.isArray(next.view.columns)) next.view = { kind: "table", columns: [], sort: [{ property: "file.name", descending: false }] };
       try {
-        await core.objectTypes(JSON.stringify({ version: 1, types: set.types.filter((c) => c.name !== original).concat(next) }));
+        const { template_body: _body, ...validated } = next;
+        await core.objectTypes(JSON.stringify({
+          version: 1, types: set.types.filter((c) => c.name !== original).concat(validated),
+        }));
       } catch (error) {
         throw shapedObject(error);
       }
