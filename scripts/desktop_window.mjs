@@ -1730,7 +1730,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
 
   // Vault API habit journey through the Tauri host: both storage targets,
-  // the grouped permission prompt, exact daily-note/CSV bytes and streaks.
+  // grants, exact daily-note/CSV bytes and streaks. Prompts are pre-granted
+  // here because a native WebKit dialog blocks the card watchdog; the web
+  // journeys exercise the real grouped prompt.
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   const iso = (date) => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
   const days = { today: iso(new Date()), yesterday: iso(new Date(Date.now() - 86_400_000)) };
@@ -1749,22 +1751,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   session = (await webdriver("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: habitWrapper } } },
   })).sessionId;
-  const habits = new Window(session);
+  let habits = new Window(session);
   await habits.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
-  // WebDriver auto-dismisses native dialogs unless a client accepts them.
-  // Watch the trusted cards' grouped permission prompts from the driver side.
-  const prompts = [];
-  let watching = true;
-  const acceptPrompts = (async () => {
-    while (watching) {
-      try {
-        const text = await webdriver("GET", `/session/${session}/alert/text`);
-        prompts.push(String(text));
-        await webdriver("POST", `/session/${session}/alert/accept`, {});
-      } catch { /* no alert open right now */ }
-      await new Promise((done) => setTimeout(done, 100));
-    }
-  })();
   await habits.click(await habits.button("Hearth"));
   await habits.until("return document.querySelector('.hearth')?.dataset.empty === 'true'");
   async function addHabitTemplate(title) {
@@ -1774,21 +1762,47 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     await habits.type(await habits.css("dialog[aria-label='Add artifact'] input[type=search]"), title);
     await habits.click(await habits.find("xpath",
       `//dialog[@aria-label='Add artifact']//article[.//h3[normalize-space()='${title}']]//button[normalize-space()='Add']`));
-    // Hearth starts a card's worker only when the card is near the viewport.
-    await habits.run(`const card = document.querySelector("article.hearth-card[aria-label='${title}']");
-      if (card) { card.scrollIntoView({ block: 'center' }); }
-      document.dispatchEvent(new Event('visibilitychange'));
-      window.dispatchEvent(new Event('focus'));`);
-    try {
-      await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] iframe")`);
-    } catch (error) {
-      const state = await habits.run(`return document.querySelector("article.hearth-card[aria-label='${title}']")?.textContent || 'card missing'`);
-      throw new Error(`Habit card ${title} never started: ${state}`, { cause: error });
-    }
+    await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}']")`);
   }
   await addHabitTemplate("Habit tracker · Daily notes");
   await addHabitTemplate("Habit tracker · CSV file");
+  // Store the same grants the grouped prompt would store: code hash plus a
+  // canonical digest of the declared scopes, checked before every call.
+  const permissionsKey = await habits.run(
+    "return Object.keys(localStorage).find((key) => key.startsWith('frostflake-artifact-permissions:v1:'))");
+  const permissionStore = permissionsKey || `frostflake-artifact-permissions:v1:${encodeURIComponent(habitVault)}`;
+  const layout = (await habits.invoke("hearth_read")).ok.layout;
+  for (const card of layout.cards.filter((entry) => entry.title.startsWith("Habit tracker"))) {
+    const source = (await habits.invoke("hearth_card_read", { id: card.id })).ok.source;
+    const match = /<script type="application\/frostflake-manifest\+json">([\s\S]*?)<\/script>/.exec(source);
+    assert.ok(match, `the habit card ${card.title} declares a manifest`);
+    const capabilities = JSON.parse(match[1]).capabilities;
+    const canonical = JSON.stringify(capabilities.map(({ name, scope }) => ({ name, scope }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+    const grants = capabilities.map((capability) => ({
+      artifactId: `hearth:${card.id}`, capability: capability.name,
+      contentHash: createHash("sha256").update(encode(source)).digest("hex"),
+      scopeDigest: createHash("sha256").update(encode(canonical)).digest("hex"), grantedAt: Date.now(),
+    }));
+    await habits.run(`const data = JSON.parse(localStorage.getItem(arguments[0]) || '{}');
+      data.grants = data.grants.filter((grant) => !arguments[1].some((added) =>
+        added.artifactId === grant.artifactId && added.capability === grant.capability));
+      data.grants.push(...arguments[1]);
+      localStorage.setItem(arguments[0], JSON.stringify(data));`, permissionStore, grants);
+  }
+  // Restart the app so the cards load with the stored grants and no dialog.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: habitWrapper } } },
+  })).sessionId;
+  habits = new Window(session);
+  await habits.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
+  await habits.click(await habits.button("Hearth"));
   async function inHabitFrame(title, action) {
+    await habits.run(`document.querySelector("article.hearth-card[aria-label='${title}']")
+      ?.scrollIntoView({ block: 'center' });`);
+    await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] iframe")`,
+    );
     const frame = await habits.css(`article.hearth-card[aria-label='${title}'] iframe`);
     await habits.call("POST", "/frame", { id: { [ELEMENT]: frame } });
     try { return await action(); }
@@ -1802,13 +1816,6 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       });
     }
   }
-  await new Promise((done) => setTimeout(done, 300));
-  watching = false;
-  await acceptPrompts;
-  assert.ok(prompts.some((text) => text.includes("run:read") && text.includes("daily notes")), JSON.stringify(prompts));
-  assert.ok(prompts.some((text) => text.includes("habits.csv") && text.includes("run:read")), JSON.stringify(prompts));
-  await habits.until(`return [...document.querySelectorAll('article.hearth-card iframe')]
-    .length === 2`);
   for (const title of ["Habit tracker · Daily notes", "Habit tracker · CSV file"]) {
     await inHabitFrame(title, () => habits.until("return document.body.textContent.includes('Streak: 2 days')"));
   }
