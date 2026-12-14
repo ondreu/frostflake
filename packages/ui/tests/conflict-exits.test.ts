@@ -19,18 +19,19 @@ function cause(working: string | null = WORKING): ConflictCause {
  * exact-bytes and undo claims are tested against real state transitions. */
 class MemoryHost implements ExitHost {
   files = new Map<string, { source: string; revision: string }>();
-  snapshots: Array<{ path: string; source: string; revision: string; token: string }> = [];
+  snapLog: Array<{ path: string; source: string; revision: string; token: string }> = [];
   private seq = 0;
   constructor(source = WORKING) {
     this.files.set("Plan.md", { source, revision: "r1" });
   }
   async read(path: string) { return this.files.get(path) ?? null; }
   async has(path: string) { return this.files.has(path); }
+  async snapshots() { return [...this.snapLog]; }
   async snapshot(path: string) {
     const current = this.files.get(path);
     if (!current) return "";
     const token = `s${++this.seq}`;
-    this.snapshots.push({ path, ...current, token });
+    this.snapLog.push({ path, ...current, token });
     return token;
   }
   async write(path: string, source: string, expectedRevision: string) {
