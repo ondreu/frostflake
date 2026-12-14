@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
@@ -125,8 +125,11 @@ export function Hearth(props: Props) {
   const [restorePreview, setRestorePreview] = useState<{
     previous: HearthSnapshot; sources: Map<string, string>; next: ReturnType<typeof defaults>;
   } | null>(null);
-  const [recovery] = useState<HearthRecovery | null>(() => loadHearthRecovery(vaultKey));
-  const [, setRecoveryTick] = useState(0);
+  const [recoveryTick, setRecoveryTick] = useState(0);
+  // Reload on every tick: confirmRestore/bringBackRecovery bump the tick
+  // after writing localStorage, and the initializer alone would keep the
+  // mount-time snapshot (so Bring back never appears in the same session).
+  const recovery = useMemo(() => loadHearthRecovery(vaultKey), [vaultKey, recoveryTick]);
   const [cardStates, setCardStates] = useState<Map<string, CardLifecycleState>>(new Map());
   const [cardStopReasons, setCardStopReasons] = useState<Map<string, CardStopReason>>(new Map());
   const watchdog = useRef(createCardWatchdog({
