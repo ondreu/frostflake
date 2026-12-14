@@ -52,6 +52,9 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
     setEditingState(next);
   };
   const table = useRef<HTMLTableElement>(null);
+  /** The last committed grid edit, for Ctrl+Z. Whole-snapshot undo is safe
+   * only while no other write has changed the note since that edit. */
+  const [undo, setUndo] = useState<{ source: string; previous: string } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -114,10 +117,37 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
   async function commit(at: Position, next: string) {
     setEditing(null);
     if (next === value(at)) return;
+    const previous = note.source;
     onStatus("Saving…");
     try {
-      onNote(await writeCell(host, note, at, next, blockIndex));
+      const saved = await writeCell(host, note, at, next, blockIndex);
+      setUndo({ source: saved.source, previous });
+      onNote(saved);
       onStatus("Saved.");
+    } catch (error) {
+      onStatus(errorMessage(error));
+    }
+  }
+
+  /** Reverse the last grid edit only when nothing has changed since it. */
+  async function undoLastEdit() {
+    if (!undo || !canWrite) return;
+    if (note.source !== undo.source) {
+      setUndo(null);
+      onStatus("Nothing to undo: the note changed since that edit.");
+      return;
+    }
+    const last = undo;
+    setUndo(null);
+    onStatus("Undoing…");
+    try {
+      const endByte = new TextEncoder().encode(note.source).length;
+      const saved = await host.editNote({
+        path: note.path, revision: note.revision,
+        patches: [{ startByte: 0, endByte, replacement: last.previous }],
+      });
+      onNote(saved);
+      onStatus("Undone.");
     } catch (error) {
       onStatus(errorMessage(error));
     }
@@ -191,7 +221,14 @@ export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, 
       onFocus: () => setActive(at),
       onClick: () => setActive(at),
       onDoubleClick: canWrite ? () => setEditing({ at, draft: value(at) }) : undefined,
-      onKeyDown: editing ? undefined : (event: KeyboardEvent<HTMLElement>) => onCellKey(event, at),
+      onKeyDown: editing ? undefined : (event: KeyboardEvent<HTMLElement>) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && undo) {
+          event.preventDefault();
+          void undoLastEdit();
+          return;
+        }
+        onCellKey(event, at);
+      },
     };
     return header
       ? <th key={at.column} scope="col" role="columnheader" {...props}>{content}</th>
