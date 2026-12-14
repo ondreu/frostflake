@@ -2582,7 +2582,8 @@ export function browserHost(
   };
   Object.assign(host, {
     async resolveConflictExit(path: string, exit: ConflictExit, merged: string | null, taken: string[]) {
-      const records = await pendingSync?.().pendingConflicts() ?? [];
+      const sync = pendingSync?.() ?? null;
+      const records = sync ? await sync.pendingConflicts() : [];
       const record = records.find((item) => item.path === path);
       if (!record) return { ok: false, cleared: false, snapshotToken: "", siblingPath: null };
       return runConflictExit(host, record, exit, merged, draftVaultId ?? store.name, taken);

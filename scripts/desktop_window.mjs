@@ -1967,13 +1967,21 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
 
   // Conflict resolver ships in the same shared UI bundle on desktop: its
   // responsive compare-view rules must be present in the running window.
-  const resolverStyles = await habits.run(`(() => {
-    try {
-      return [...document.styleSheets].some((sheet) => [...sheet.cssRules]
-        .some((rule) => rule.cssText.includes("conflict-threeway")));
-    } catch { return false; }
+  const resolverStyles = await habits.run(`return (() => {
+    const all = [];
+    const walk = (sheet) => {
+      try {
+        for (const rule of sheet.cssRules) {
+          all.push(rule.cssText);
+          if (rule.cssRules) [...rule.cssRules].forEach((child) => all.push(child.cssText));
+        }
+      } catch { /* a blocked sheet cannot be inspected */ }
+    };
+    for (const sheet of document.styleSheets) walk(sheet);
+    return { found: all.some((text) => text.includes("conflict-threeway")),
+      sheets: document.styleSheets.length, rules: all.length };
   })()`);
-  assert.equal(resolverStyles, true, "the conflict resolver styles are in the desktop window");
+  assert.equal(resolverStyles.found, true, `the conflict resolver styles are in the desktop window: ${JSON.stringify(resolverStyles)}`);
   console.log("conflict resolver: shared compare view is present in the desktop window");
 
   console.log(JSON.stringify({
