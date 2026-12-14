@@ -2038,7 +2038,7 @@ export function browserHost(
       const typesJson = JSON.stringify(set);
       let plan: { path: string; source: string; base: { path: string; source: string } };
       try {
-        plan = core.createObject({
+        plan = await core.createObject({
           types: typesJson,
           type: type.name,
           title: request.title,

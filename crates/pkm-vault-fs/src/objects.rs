@@ -10,7 +10,7 @@
 use std::{
     collections::BTreeMap,
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
@@ -1531,18 +1531,6 @@ pub(crate) fn sync_base_after_rename(vault: &Vault, before: &ObjectType, next: &
             let _ = vault.ensure_type_base(next);
         }
     }
-}
-
-pub(crate) fn preview_link_updates(
-    preview: &crate::batch::BatchPreview,
-) -> Vec<crate::moves::LinkUpdate> {
-    let mut out = Vec::new();
-    for item in &preview.items {
-        if let crate::batch::PreviewOutcome::WouldApply { link_updates, .. } = &item.outcome {
-            out.extend(link_updates.iter().cloned());
-        }
-    }
-    out
 }
 
 pub const PROPERTY_TYPE_KINDS: [&str; 8] = [

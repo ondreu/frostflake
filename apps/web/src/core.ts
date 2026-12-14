@@ -1487,7 +1487,7 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The template could not be read." };
       return output.has === true;
     },
-    createObject(request) {
+    async createObject(request) {
       const input = new TextEncoder().encode(JSON.stringify(request));
       const { call } = await loadWorkflows();
       const [status, text] = call("pkm_create_object", [input]);
