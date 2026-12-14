@@ -2503,15 +2503,13 @@ async function scenario(kind, url, workspace) {
   assert.equal(await graphView.locator(".graph-node").count(), 2);
   await graphView.getByRole("button", { name: "Whole vault" }).click();
   await graphView.getByText("13 notes").waitFor();
-  await page.evaluate(() => { document.documentElement.dataset.motion = "reduce"; });
-  await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
+  await graphView.getByRole("button", { name: "Open 2026-12-05" }).dispatchEvent("click");
   const beside = page.getByRole("region", { name: "Open beside" });
   await beside.getByRole("heading", { name: "2026-12-05", level: 3 }).waitFor();
   assert.equal(await graphView.count(), 1, "opening a graph node preserves the graph beside the note");
   await beside.getByRole("button", { name: "Open in workspace" }).click();
   await page.locator(`.note-header[data-path="${DAILY}"]`).waitFor({ state: "attached" });
   assert.equal(await graphView.count(), 0);
-  await page.evaluate(() => { delete document.documentElement.dataset.motion; });
   // A note whose first H1 repeats its file name (properties first, as in this
   // fixture note) shows that heading once, in Preview only; in Source the
   // page heading is back above the raw Markdown. (Checked here, where no
