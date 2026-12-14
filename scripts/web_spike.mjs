@@ -254,6 +254,11 @@ async function openNote(page, path, view = "source") {
   }
   await files.locator(`button[title="${path}"]`).click();
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
+  // The note is only ready to type into when its load finished: the status
+  // line shows "Opening note…" while busy (the quiet successor of the old
+  // "Note loaded." status). The header and editor shell can mount earlier.
+  await page.waitForFunction((wanted) => document.querySelector(".note-header")?.dataset.path === wanted
+    && document.querySelector("p.status")?.textContent !== "Opening note…", path);
   await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null
     || document.querySelector(".drawing-editor .excalidraw") !== null
     || document.querySelector(".sheet-grid") !== null
@@ -280,10 +285,8 @@ async function openNote(page, path, view = "source") {
     // the rich editor, or for a selection inside it.
     await page.waitForFunction(() => {
       const el = document.activeElement;
-      if (el && el.closest && el.closest(".preview .ProseMirror")) return true;
-      const sel = window.getSelection();
-      return !!(sel && sel.anchorNode && document.querySelector(".preview .ProseMirror")?.contains(sel.anchorNode));
-    }, undefined, { timeout: 5000 }).catch(() => undefined);
+      return !!(el && el.closest && el.closest(".preview .ProseMirror"));
+    }, undefined, { timeout: 10000 }).catch(() => undefined);
   }
 }
 

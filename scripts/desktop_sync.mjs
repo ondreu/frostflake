@@ -146,7 +146,7 @@ async function openNote(window, path) {
   await window.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
   await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
   await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
-  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]", path);
+  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0] && document.querySelector('p.status')?.textContent !== 'Opening note…'", path);
   // Wait for the mounted source field: the header alone can appear while
   // the note is still loading (busy), which drops the first selection.
   await window.until("return document.querySelector('.editor textarea[readonly]') !== null || document.querySelector('.preview .ProseMirror') !== null");
