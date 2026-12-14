@@ -176,7 +176,12 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     settings,
     lineMode,
     setLineMode,
-    update: (change) => setSettings((current) => ({ ...current, ...change })),
+    update: (change) => {
+      setSettings((current) => ({ ...current, ...change }));
+      // Same-document localStorage writes do not fire `storage`; the shell
+      // listens for this event so a home choice takes effect without reload.
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("pkm-settings-changed"));
+    },
     shown,
     open: (section) => setShown(section ?? "categories"),
     close: () => setShown(null),
