@@ -139,7 +139,7 @@ const CASES: &[Case] = &[
         "```\nlet a = 1;\nlet c = 3;\nlet b = 2;\n```\n",
         "```\nlet a = 10;\nlet b = 2;\n```\n",
         true,
-        true,
+        false,
     ),
     case(
         "list-other-items",
@@ -283,7 +283,7 @@ const CASES: &[Case] = &[
         "One ours\nThree\n",
         "One\nThree theirs\n",
         true,
-        true,
+        false,
     ),
     case(
         "delete-paragraph-and-edit-other",
@@ -376,5 +376,8 @@ fn corpus_outcomes_match_expectations_and_counts() {
         before, 15,
         "conflict-copy count before the structured merge"
     );
-    assert_eq!(after, 12, "conflict-copy count after the structured merge");
+    assert_eq!(
+        after, 10,
+        "conflict-copy count after the structured merge plus the December 2026 sync-gaps closures"
+    );
 }

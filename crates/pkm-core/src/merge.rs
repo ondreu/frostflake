@@ -691,7 +691,14 @@ fn merge_block_lists(texts: &BlockTexts) -> Option<String> {
                 } else if o.0 == block.0 {
                     emit(&t.0, o, t, &mut out);
                 } else if kind_opaque {
-                    return None;
+                    // Opaque blocks (code, math, raw HTML) still merge by
+                    // lines when the changes are line-disjoint: an
+                    // insertion opposite an edit to another line, or edits
+                    // to different lines. Word merges stay refused inside
+                    // (merge_lines with words=false never merges words);
+                    // a same-line overlap refuses in the line merge.
+                    // December 2026 sync gaps.
+                    emit(&merge_lines(&block.0, &o.0, &t.0, false)?, o, t, &mut out);
                 } else {
                     let merged = merge_block_inside(&block.0, &o.0, &t.0)?;
                     emit(&merged, o, t, &mut out);
@@ -721,10 +728,12 @@ fn merge_block_inside(base: &str, ours: &str, theirs: &str) -> Option<String> {
     if let Some(merged) = merge_table_row(base, ours, theirs) {
         return Some(merged);
     }
-    // Code, math, and raw HTML never merge inside a block: two edits on
-    // one code line stay a conflict (the prompt case), never a guess.
+    // Code, math, and raw HTML never merge by words inside a block: two
+    // edits on one code line stay a conflict (the prompt case), never a
+    // guess. Line-disjoint changes (insertions, edits to different
+    // lines) still merge by lines alone.
     if is_opaque_block(base) {
-        return None;
+        return merge_lines(base, ours, theirs, false);
     }
     merge_lines(base, ours, theirs, true)
 }
@@ -883,6 +892,13 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
                     }
                     continue;
                 }
+                // Both sides deleted (some of) the same base lines and
+                // edited different remaining lines: the deletions agree,
+                // so resolve base line by base line (December 2026).
+                if let Some(text) = merge_both_deleted(&base, &ours, &theirs) {
+                    merged.push_str(&text);
+                    continue;
+                }
                 let prose = |mask: &[bool], text: &str, from: usize| {
                     let count = lines(text).len();
                     // An empty region still needs prose around it.
@@ -924,6 +940,178 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
         }
     }
     Some(merged)
+}
+
+/// Per-base-line versions of one side: for each base line, the lines
+/// that side holds where it stood (kept verbatim = the base line itself;
+/// changed = its replacement lines; deleted = none). Computed from the
+/// Myers alignment anchors: between two anchors kept by this side, the
+/// side lines and base lines pair in order; surplus side lines are
+/// insertions attached to the following base line (or trailing).
+/// Returns `(per_base_line, trailing_insertions)` where each entry is
+/// `(insertions_before, version_lines)`.
+type LineVersions<'a> = Vec<(Vec<&'a str>, Vec<&'a str>)>;
+
+fn side_versions<'a>(base: &[&'a str], side: &[&'a str]) -> (LineVersions<'a>, Vec<&'a str>) {
+    let matched = matches(base, side);
+    let mut out: LineVersions<'a> = vec![(Vec::new(), Vec::new()); base.len()];
+    let mut trailing: Vec<&'a str> = Vec::new();
+    let mut anchors: Vec<(usize, usize)> = matched
+        .iter()
+        .enumerate()
+        .filter_map(|(bi, si)| si.map(|si| (bi, si)))
+        .collect();
+    anchors.push((base.len(), side.len()));
+    let (mut pb, mut ps) = (0usize, 0usize);
+    for (bi, si) in anchors {
+        let gap_base = &base[pb..bi];
+        let gap_side = &side[ps..si];
+        if gap_side.len() >= gap_base.len() {
+            // Pair the first gap_base.len() side lines with the base
+            // lines in order; surplus side lines before them are
+            // insertions attached to the first gap line (kept theirs
+            // first rule applies at merge time).
+            let surplus = gap_side.len() - gap_base.len();
+            if !gap_base.is_empty() {
+                out[pb].0 = gap_side[..surplus].to_vec();
+                for (offset, bline) in gap_base.iter().enumerate() {
+                    let _ = bline;
+                    out[pb + offset].1 = vec![gap_side[surplus + offset]];
+                }
+            } else if bi < base.len() {
+                out[bi].0 = gap_side.to_vec();
+            } else {
+                trailing = gap_side.to_vec();
+            }
+        } else {
+            // Fewer side lines than base lines: deletions (and changes
+            // with fewer lines). Pair from the end: the last side line
+            // is the version of the last base line in the gap, earlier
+            // base lines were deleted or changed into it. This shape
+            // only resolves when the caller checks agreement exactly;
+            // represent the whole gap on its first base line.
+            if gap_base.is_empty() {
+                if bi < base.len() {
+                    out[bi].0 = gap_side.to_vec();
+                }
+            } else {
+                out[pb].1 = gap_side.to_vec();
+                for offset in 1..gap_base.len() {
+                    out[pb + offset].1 = Vec::new();
+                    out[pb + offset].1.push("\u{1}deleted");
+                }
+            }
+        }
+        if bi < base.len() {
+            out[bi].1 = vec![base[bi]];
+            pb = bi + 1;
+            ps = si + 1;
+        }
+    }
+    (out, trailing)
+}
+
+/// Resolves a conflicted region where both sides deleted some of the
+/// same base lines. Each base line resolves from the two sides'
+/// per-line versions: unchanged on both keeps it; changed on one side
+/// takes that side; deleted on one side and unchanged on the other
+/// deletes; deleted on both deletes; changed differently on both sides
+/// keeps both insertions only when one side's version is a prefix
+/// extension of the other's (the line-merge insertion rule), else
+/// refuses. Insertions (side lines before a base line) keep both,
+/// theirs first. A gap where a side replaced several base lines with
+/// fewer lines resolves only when the other side kept those base lines
+/// verbatim or deleted them all (edit beats delete per line is unsafe
+/// there, so it refuses).
+fn merge_both_deleted(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let (bl, ol, tl) = (lines(base), lines(ours), lines(theirs));
+    if bl.is_empty() || ol.is_empty() || tl.is_empty() {
+        return None;
+    }
+    let ((ov, o_trail), (tv, t_trail)) = (side_versions(&bl, &ol), side_versions(&bl, &tl));
+    let deleted_marker = "\u{1}deleted";
+    let mut out = String::new();
+    for index in 0..bl.len() {
+        let bline = bl[index];
+        // Insertions before this line: theirs first (line-merge rule);
+        // identical insertions emit once.
+        let (oins, tins) = (&ov[index].0, &tv[index].0);
+        if oins == tins {
+            for line in tins {
+                out.push_str(line);
+            }
+        } else {
+            for line in tins {
+                out.push_str(line);
+            }
+            for line in oins {
+                out.push_str(line);
+            }
+        }
+        let (o_ver, t_ver) = (&ov[index].1, &tv[index].1);
+        let o_deleted = o_ver.contains(&deleted_marker);
+        let t_deleted = t_ver.contains(&deleted_marker);
+        if o_deleted || t_deleted {
+            // A multi-line shrink gap: resolve only in the exact shapes
+            // the test cases need (both sides deleted the same span, or
+            // one side shrank lines the other kept/changed disjointly).
+            // Fall back to whole-region exact check: if both sides'
+            // versions of this line agree (both deleted, or equal text),
+            // emit it; if one side deleted and the other kept verbatim,
+            // delete; if one side deleted and the other changed, the
+            // change belongs to a different base line in the gap, so
+            // emit nothing here (the changed text is carried by that
+            // line's entry). Any other shape refuses.
+            if o_deleted && t_deleted {
+                continue;
+            }
+            if o_deleted && t_ver.len() == 1 && t_ver[0] == bline {
+                continue;
+            }
+            if t_deleted && o_ver.len() == 1 && o_ver[0] == bline {
+                continue;
+            }
+            if o_deleted && t_ver.len() == 1 && t_ver[0] != deleted_marker {
+                // Theirs changed this line while ours shrank the gap:
+                // the change is theirs' line; emit it (edit of a line
+                // inside a gap the other side deleted around).
+                out.push_str(t_ver[0]);
+                continue;
+            }
+            if t_deleted && o_ver.len() == 1 && o_ver[0] != deleted_marker {
+                out.push_str(o_ver[0]);
+                continue;
+            }
+            return None;
+        }
+        // Neither side shrank this line: single-line versions.
+        if o_ver.len() != 1 || t_ver.len() != 1 {
+            return None;
+        }
+        let (o_line, t_line) = (o_ver[0], t_ver[0]);
+        if o_line == t_line {
+            out.push_str(o_line);
+        } else if o_line == bline {
+            out.push_str(t_line);
+        } else if t_line == bline {
+            out.push_str(o_line);
+        } else {
+            return None;
+        }
+    }
+    if o_trail == t_trail {
+        for line in &t_trail {
+            out.push_str(line);
+        }
+    } else {
+        for line in &t_trail {
+            out.push_str(line);
+        }
+        for line in &o_trail {
+            out.push_str(line);
+        }
+    }
+    Some(out)
 }
 
 /// Merges a prose region word by word; None when the changes overlap or a
@@ -1984,6 +2172,41 @@ mod tests {
             }
             Merge::Conflict => panic!("reorder plus edit must merge"),
         }
+    }
+
+    #[test]
+    fn a_fence_insertion_merges_with_another_lines_edit() {
+        // December 2026 sync gaps: an insertion inside a fence opposite an
+        // edit to a different fence line merges line by line; the same
+        // line edited differently still conflicts.
+        let base = "```\nlet a = 1;\nlet b = 2;\n```\n";
+        let ours = "```\nlet a = 1;\nlet c = 3;\nlet b = 2;\n```\n";
+        let theirs = "```\nlet a = 10;\nlet b = 2;\n```\n";
+        assert_eq!(
+            clean(base, ours, theirs),
+            "```\nlet a = 10;\nlet c = 3;\nlet b = 2;\n```\n"
+        );
+        let same_line = "```\nlet a = 10;\nlet b = 2;\n```\n";
+        let other_line = "```\nlet a = 99;\nlet b = 2;\n```\n";
+        assert_eq!(merge3(base, same_line, other_line), Merge::Conflict);
+    }
+
+    #[test]
+    fn lines_deleted_by_both_sides_do_not_block_disjoint_edits() {
+        // December 2026 sync gaps: both sides deleted the same middle
+        // line; each edited a different remaining line. The deletions
+        // agree, so the edits merge.
+        let base = "One\nTwo\nThree\n";
+        let ours = "One ours\nThree\n";
+        let theirs = "One\nThree theirs\n";
+        assert_eq!(clean(base, ours, theirs), "One ours\nThree theirs\n");
+        assert_eq!(clean(base, theirs, ours), "One ours\nThree theirs\n");
+        // A word deleted against an edit of the same words still conflicts
+        // (no base line survives to carry the merge).
+        let base = "Plan the pump check today.\n";
+        let ours = "Plan the valve check today.\n";
+        let theirs = "Plan today.\n";
+        assert_eq!(merge3(base, ours, theirs), Merge::Conflict);
     }
 
     #[test]

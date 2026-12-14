@@ -94,7 +94,7 @@ fn session_proof_message_layout_is_pinned() {
     // 11: criss-cross virtual merge base (mesh stress hunt, seed 7).
     // 12: text merge bases stay resident across compaction (MESH-STRESS-06).
     // 13: Hearth layouts merge by card ID through the shared core path.
-    assert_eq!(MERGE_ALGORITHM, 13);
+    assert_eq!(MERGE_ALGORITHM, 14);
 }
 
 #[test]

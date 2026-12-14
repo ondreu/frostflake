@@ -266,6 +266,7 @@ impl Device<'_> {
             vault: self.trust_check_vault(),
             keys: self.keys,
             device: self.name.clone(),
+            device_id: None,
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
             replica: &self.replica,
