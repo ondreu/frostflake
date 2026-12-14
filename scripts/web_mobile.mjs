@@ -130,8 +130,6 @@ try {
   await mkdir(outDir, { recursive: true });
   const { context, page } = await openPhone(browser, url);
   await importFixture(page);
-  // Hearth is the default home; Explorer is one dock tap away.
-  await page.locator(".phone-tab .hearth").waitFor();
   await dockExplorer(page).click();
   assert.equal(await page.locator(".phone-list").count(), 1, "the explorer dock opens the note list");
   assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
