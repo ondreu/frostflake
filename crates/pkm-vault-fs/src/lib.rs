@@ -89,8 +89,8 @@ pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use digest::{
-    BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, ExplainedItem,
-    ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,
+    BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, EditTaskRequest,
+    ExplainedItem, ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,
     MAX_SUGGEST_LIMIT, ReviewTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
 };
 pub use durable::SYNC_POINTS;
@@ -120,8 +120,9 @@ pub use search::{
 pub use seed::{SeedFile, seed_plan};
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
-    AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup, QueryTaskHit,
-    TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult, TaskStateFilter,
+    AddTaskFields, AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup,
+    QueryTaskHit, TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult,
+    TaskStateFilter,
 };
 pub use templates::{
     TemplateCreateReceipt, TemplateEntry, TemplateInsert, TemplateInsertPlan,

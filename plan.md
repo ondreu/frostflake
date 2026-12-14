@@ -2,6 +2,8 @@
 
 Status as of December 7, 2026. This file records project decisions and verification results. When resuming, start with **Next work** and update it after verifying changes.
 
+**December 13 (iris/refine-tasks): tasks daily-use refinement.** One completion planner (`plan_task_completion` in `pkm-retrieval`, dates/recurrence in `pkm_core::task_dates`): editor checkbox, Tasks view, query blocks and MCP `complete_task` now share mark + completion stamp, and a recurring task marked done spawns its next occurrence (advanced from its own dates, or today with `when done`; unparseable rules complete without spawning and say so). Natural dates (`tomorrow`, `fri`, `next week`, `in 3 days`) in the Add form, details editor and MCP (`add_task` structured fields, new `edit_task`, reschedule). Query blocks: `happens`, `is not recurring`, `has/no tags`, row due/priority/status editing, unsupported-line help. Chips renamed Open / Today & overdue / Upcoming / Done (ids unchanged). Slash Task and editor capture carry the vault filter tag. Malformed tasks.json shows the error with a Reset instead of locking the field; saving preserves other keys. Design + parity + open questions: `docs/design/flows/tasks.md`. Checks: Rust 963 passed in the touched crates (incl. new `task_dates`, recurrence, query and MCP tests; failing-first throughout); shared UI tests 331 passed; `scripts/check.sh` under `run_heavy.sh`, web/desktop spikes updated to the planner semantics (query tick now stamps completion; desktop scenario spawns byte-exact).
+
 ## Goal
 
 - **Knowledge base.** The user, Hermes, and other agents create and edit notes together. Agents work in larger batches. RAG helps navigate the material by citing specific locations in notes.

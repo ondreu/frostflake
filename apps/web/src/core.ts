@@ -219,6 +219,8 @@ export type Core = {
    * status or field edit, or null when nothing changes; throws `{code}`.
    */
   planTaskEdit(source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit): Patch | null;
+  /** The completion patch (with `nextLine` on a recurrence spawn), or null. Throws `{code}`. Loads the tasks module on first use. */
+  planTaskCompletion(source: string, task: { start_byte: number; end_byte: number }, done: boolean, today: string): Promise<(Patch & { nextLine?: string | null }) | null>;
   /** The note's Obsidian comments, with their anchors. Throws `{code}`. */
   comments(source: string): Comment[];
   /** The byte patch that adds a comment on `start..end`; throws `{error, message}`. */
@@ -480,6 +482,55 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
       const output = new Uint8Array(
         swasm.memory.buffer, swasm.pkm_result_ptr(), swasm.pkm_result_len(),
       ).slice();
+      return [status, output];
+    },
+  }));
+}
+
+/** The lazily loaded tasks module: task completion planning and natural dates only. */
+type TasksExports = {
+  memory: WebAssembly.Memory;
+  pkm_alloc(len: number): number;
+  pkm_free(ptr: number, len: number): void;
+  pkm_result_ptr(): number;
+  pkm_result_len(): number;
+  pkm_task_completion(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_natural_date(ptr: number, len: number): number;
+};
+
+let tasksModule: Promise<TasksExports> | null = null;
+
+/**
+ * Loads `pkm_tasks.wasm` on first use, keeping the task completion
+ * planner and the natural-date/recurrence rules out of the size-capped
+ * main module. The ABI matches `loadMermaid` (JSON results as text).
+ */
+export function loadTasks(url = `${import.meta.env.BASE_URL}pkm_tasks.wasm`): Promise<{
+  call(name: "pkm_task_completion" | "pkm_natural_date", inputs: Uint8Array[]): [number, string];
+}> {
+  tasksModule ??= (async () => {
+    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+    return instance.exports as unknown as TasksExports;
+  })();
+  return tasksModule.then((twasm) => ({
+    call(name, inputs) {
+      const allocations = inputs.map((bytes) => {
+        const ptr = twasm.pkm_alloc(bytes.length);
+        new Uint8Array(twasm.memory.buffer, ptr, bytes.length).set(bytes);
+        return [ptr, bytes.length] as const;
+      });
+      let status: number;
+      const args = allocations.flat();
+      try {
+        status = name === "pkm_task_completion"
+          ? twasm.pkm_task_completion(args[0], args[1], args[2], args[3])
+          : twasm.pkm_natural_date(args[0], args[1]);
+      } finally {
+        for (const [ptr, len] of allocations) twasm.pkm_free(ptr, len);
+      }
+      const output = new TextDecoder().decode(
+        new Uint8Array(twasm.memory.buffer, twasm.pkm_result_ptr(), twasm.pkm_result_len()).slice(),
+      );
       return [status, output];
     },
   }));
@@ -1041,6 +1092,18 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = text ? JSON.parse(text) : null;
       if (status !== 0) throw { code: output?.code ?? "invalid_request" };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
+    },
+    async planTaskCompletion(source, task, done, today) {
+      const request = { start_byte: task.start_byte, end_byte: task.end_byte, done, today };
+      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(JSON.stringify(request))];
+      const { call } = await loadTasks();
+      const [status, text] = call("pkm_task_completion", inputs);
+      const output = text ? JSON.parse(text) : null;
+      if (status !== 0) throw { code: output?.code ?? "invalid_request" };
+      return output ? {
+        startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement,
+        nextLine: output.next_line ?? null,
+      } : null;
     },
     comments(source) {
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_comments(ptr, len));

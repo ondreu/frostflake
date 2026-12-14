@@ -4161,6 +4161,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-tasks-web"
+version = "0.1.0"
+dependencies = [
+ "pkm-core",
+ "pkm-retrieval",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-template"
 version = "0.1.0"
 dependencies = [
