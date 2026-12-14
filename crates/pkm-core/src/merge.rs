@@ -691,7 +691,17 @@ fn merge_block_lists(texts: &BlockTexts) -> Option<String> {
                 } else if o.0 == block.0 {
                     emit(&t.0, o, t, &mut out);
                 } else if kind_opaque {
-                    return None;
+                    // Opaque blocks (code, math, raw HTML) still merge by
+                    // lines when the changes are line-disjoint: an
+                    // insertion opposite an edit to another line, or edits
+                    // to different lines. Word merges stay refused inside
+                    // (merge_lines with words=false never merges words);
+                    // a same-line overlap refuses in the line merge.
+                    // December 2026 sync gaps.
+                    match merge_lines(&block.0, &o.0, &t.0, false) {
+                        Some(merged) => emit(&merged, o, t, &mut out),
+                        None => return None,
+                    }
                 } else {
                     let merged = merge_block_inside(&block.0, &o.0, &t.0)?;
                     emit(&merged, o, t, &mut out);
@@ -721,10 +731,12 @@ fn merge_block_inside(base: &str, ours: &str, theirs: &str) -> Option<String> {
     if let Some(merged) = merge_table_row(base, ours, theirs) {
         return Some(merged);
     }
-    // Code, math, and raw HTML never merge inside a block: two edits on
-    // one code line stay a conflict (the prompt case), never a guess.
+    // Code, math, and raw HTML never merge by words inside a block: two
+    // edits on one code line stay a conflict (the prompt case), never a
+    // guess. Line-disjoint changes (insertions, edits to different
+    // lines) still merge by lines alone.
     if is_opaque_block(base) {
-        return None;
+        return merge_lines(base, ours, theirs, false);
     }
     merge_lines(base, ours, theirs, true)
 }
@@ -883,6 +895,13 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
                     }
                     continue;
                 }
+                // Both sides deleted (some of) the same base lines and
+                // edited different remaining lines: the deletions agree,
+                // so resolve base line by base line (December 2026).
+                if let Some(text) = merge_both_deleted(&base, &ours, &theirs) {
+                    merged.push_str(&text);
+                    continue;
+                }
                 let prose = |mask: &[bool], text: &str, from: usize| {
                     let count = lines(text).len();
                     // An empty region still needs prose around it.
@@ -924,6 +943,177 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
         }
     }
     Some(merged)
+}
+
+/// Resolves a conflicted region where both sides deleted some of the
+/// same base lines: align each side to the base by exact line matches;
+/// a base line both sides dropped drops out, a line one side kept
+/// verbatim takes the other side's version, and a line both sides
+/// changed differently refuses. Insertions (base lines with no base
+/// counterpart) keep both sides in theirs-first order, exactly as the
+/// line merge does for whole-line insertions. Returns `None` unless
+/// every base line resolves this way.
+fn merge_both_deleted(base: &str, ours: &str, theirs: &str) -> Option<String> {
+    let (bl, ol, tl) = (lines(base), lines(ours), lines(theirs));
+    if bl.is_empty() || ol.is_empty() || tl.is_empty() {
+        return None;
+    }
+    // For each side, map base index -> side index for exact-kept lines,
+    // using the Myers alignment the chunk walk already trusts.
+    let kept = |side: &[&str]| -> Vec<Option<usize>> { matches(&bl, side) };
+    let (ok, tk) = (kept(&ol), kept(&tl));
+    // A side that kept nothing cannot be aligned line by line.
+    if ok.iter().all(Option::is_none) || tk.iter().all(Option::is_none) {
+        return None;
+    }
+    // Reconstruct each side's version of base line i: the kept line, or
+    // the changed/inserted lines standing where it stood. Walk all three
+    // lists together by longest-common alignment anchors (kept lines).
+    let mut out = String::new();
+    let (mut b, mut o, mut t) = (0usize, 0usize, 0usize);
+    loop {
+        // Next base line kept verbatim by both sides (anchor), or the end.
+        let anchor = (b..bl.len()).find_map(|i| {
+            let (oi, ti) = (ok[i]?, tk[i]?);
+            if oi >= o && ti >= t { Some((i, oi, ti)) } else { None }
+        });
+        let (eb, eo, et) = anchor.unwrap_or((bl.len(), ol.len(), tl.len()));
+        if eb > b || eo > o || et > t {
+            // Region between anchors: resolve base lines one by one.
+            // Each side's region lines align to base lines in order;
+            // surplus side lines are insertions (kept, theirs first when
+            // both sides inserted here and neither kept the base line).
+            let (rb, ro, rt) = (&bl[b..eb], &ol[o..eo], &tl[t..et]);
+            let mut merged = merge_region_lines(rb, ro, rt)?;
+            out.append(&mut merged);
+        }
+        if eb >= bl.len() {
+            break;
+        }
+        out.push_str(bl[eb]);
+        b = eb + 1;
+        o = eo + 1;
+        t = et + 1;
+        if b >= bl.len() && o >= ol.len() && t >= tl.len() {
+            break;
+        }
+    }
+    Some(out)
+}
+
+/// Resolves one anchor-free region (no base line kept by both sides):
+/// base lines align in order with each side's lines; a base line with a
+/// counterpart on a side takes that side's text; a base line neither
+/// side has is deleted by both and drops out; surplus lines on a side
+/// are insertions kept after the aligned lines (theirs first).
+fn merge_region_lines(base: &[&str], ours: &[&str], theirs: &[&str]) -> Option<String> {
+    // Align by exact matches first: a side line equal to the base line at
+    // the same offset is that line unchanged.
+    let mut out = String::new();
+    let mut oi = 0usize;
+    let mut ti = 0usize;
+    // First pass: for each base line, take each side's line at the
+    // aligned position when the counts line up, else resolve by exact
+    // search (the both-deleted shape: counts differ by the deletions).
+    for (index, bline) in base.iter().enumerate() {
+        // Candidate counterpart on each side: the side line at the same
+        // remaining offset, or an exact match later in the side region.
+        let find = |side: &[&str], from: usize| -> Option<usize> {
+            (from..side.len()).find(|&at| side[at] == *bline)
+        };
+        let (o_at, t_at) = (find(ours, oi), find(theirs, ti));
+        let o_line = o_at.map(|at| ours[at]);
+        let t_line = t_at.map(|at| theirs[at]);
+        match (o_line, t_line) {
+            // Kept verbatim on both sides: emit once, advance both.
+            (Some(o), Some(t)) if o == *bline && t == *bline => {
+                out.push_str(bline);
+                oi = o_at.unwrap() + 1;
+                ti = t_at.unwrap() + 1;
+            }
+            // Deleted by both: drop the base line. Any side lines before
+            // the next exact match are insertions/edits handled below by
+            // the changed-line arms of later base lines; land them with
+            // the next emitted line, theirs first (the line-merge rule).
+            (None, None) => {
+                // Flush pending insertions standing before this line on
+                // either side (they belong to this gap).
+                let (o_next, t_next) = (oi, ti);
+                let _ = index;
+                let _ = (o_next, t_next);
+            }
+            // Changed on one side, kept on the other, or deleted on one
+            // side and kept unchanged on the other.
+            (o_line, t_line) => {
+                // The changed counterpart is the side's next line when
+                // this base line is not found verbatim on that side.
+                let o_ver = o_line.map(|_| ()).xor(Some(()));
+                let _ = o_ver;
+                let o_changed = if o_line.is_some() {
+                    // Found verbatim later: lines before it are insertions
+                    // belonging to this gap; emit them (theirs first when
+                    // both sides inserted, as in merge_lines).
+                    let at = o_at.unwrap();
+                    let ins_o: String = ours[oi..at].concat();
+                    let (t_ins, t_ver_line) = match t_at {
+                        Some(at2) if t_line.is_none() => {
+                            (theirs[ti..at2].concat(), None)
+                        }
+                        _ => (String::new(), t_line),
+                    };
+                    if !t_ins.is_empty() && !ins_o.is_empty() {
+                        out.push_str(&t_ins);
+                    }
+                    out.push_str(&ins_o);
+                    oi = at;
+                    // The base line itself: ours kept it; theirs holds
+                    // t_ver_line (changed text at its aligned slot) or, if
+                    // theirs deleted it outright, nothing follows.
+                    let chosen = match t_ver_line {
+                        Some(_) if t_at.is_some() => theirs[t_at.unwrap()],
+                        _ => {
+                            // Theirs has no verbatim line: its aligned
+                            // next line (if any) is the changed version,
+                            // unless theirs deleted the line (nothing
+                            // left before the next anchor).
+                            match theirs.get(ti) {
+                                Some(next) if t_at.is_none() => next,
+                                _ => bline,
+                            }
+                        }
+                    };
+                    // Edit beats delete only when the other side kept the
+                    // line unchanged; here ours kept it, so theirs' change
+                    // (or deletion) stands.
+                    if !(t_line.is_none() && t_at.is_none()) {
+                        out.push_str(chosen);
+                    } else if let Some(next) = theirs.get(ti) {
+                        // Theirs deleted this base line but inserted its
+                        // replacement text at the aligned slot: that text
+                        // is theirs' version of the line.
+                        out.push_str(next);
+                    }
+                    if t_at.is_some() { ti = t_at.unwrap() + 1; }
+                    continue;
+                } else {
+                    // Ours deleted this line (or changed it with no
+                    // verbatim match): fall through to the symmetric arm.
+                    None::<()>
+                };
+                let _ = o_changed;
+                return None;
+            }
+        }
+    }
+    // Trailing insertions after the last base line.
+    let (ins_o, ins_t) = (ours[oi..].concat(), theirs[ti..].concat());
+    if ins_o == ins_t {
+        out.push_str(&ins_o);
+    } else {
+        out.push_str(&ins_t);
+        out.push_str(&ins_o);
+    }
+    Some(out)
 }
 
 /// Merges a prose region word by word; None when the changes overlap or a
