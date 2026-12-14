@@ -1736,6 +1736,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await mkdir(join(habitVault, "Attachments"), { recursive: true });
   await writeFile(join(habitVault, "Templates/Daily.md"), encode("Daily {{date}}\n"));
   await writeFile(join(habitVault, "Attachments/habits.csv"), encode("date,run:read\n"));
+  // tauri-driver allows only a few live sessions: release the previous one.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   const habitWrapper = join(workspace, "pkm-desktop-habit");
   await writeFile(habitWrapper, `#!/bin/sh\nexec '${desktopBinary}' '${habitVault}' --allow-write\n`);
   await chmod(habitWrapper, 0o755);
