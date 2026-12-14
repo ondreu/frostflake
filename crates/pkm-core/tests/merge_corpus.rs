@@ -376,5 +376,5 @@ fn corpus_outcomes_match_expectations_and_counts() {
         before, 15,
         "conflict-copy count before the structured merge"
     );
-    assert_eq!(after, 12, "conflict-copy count after the structured merge");
+    assert_eq!(after, 10, "conflict-copy count after the structured merge plus the December 2026 sync-gaps closures");
 }
