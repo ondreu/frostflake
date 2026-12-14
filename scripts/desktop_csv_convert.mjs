@@ -178,7 +178,10 @@ try {
   const input = await window.css('[data-csv-block="0"] input.cell-input');
   // The editor opens with the old value in the field; /element/value appends.
   await window.clear(input);
-  await window.call("POST", `/element/${input}/value`, { text: "=2*4\uE007" });
+  // Clearing a controlled input re-renders it; the old node id is now stale.
+  await window.until(`return document.querySelector('[data-csv-block="0"] input.cell-input') !== null`);
+  const fresh = await window.css('[data-csv-block="0"] input.cell-input');
+  await window.call("POST", `/element/${fresh}/value`, { text: "=2*4\uE007" });
   await window.until(`return document.querySelector('[data-csv-block="0"] [data-row="1"][data-column="1"]')?.textContent.trim() === '8'`);
   assert.equal(await diskBytes(join(vault, "Formula.md"), fence("\n").replace("Pump,6", "Pump,=2*4")),
     fence("\n").replace("Pump,6", "Pump,=2*4"));
