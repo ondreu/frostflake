@@ -115,7 +115,7 @@ impl<'de> Visitor<'de> for ValueVisitor {
         formatter.write_str("a JSON template value")
     }
 
-    fn visit_null<E>(self) -> Result<Self::Value, E> {
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
         Ok(Value::Null)
     }
 

@@ -43,9 +43,9 @@ pub fn tokenize(source: &str, legacy_note: bool, keep_unclosed: bool) -> Result<
     while cursor < source.len() {
         let rest = &source[cursor..];
         let candidates = [
-            rest.find("{{").map((0, 2)),
-            rest.find("{%").map((1, 2)),
-            rest.find("{#").map((2, 2)),
+            rest.find("{{").map(|offset| (0, offset)),
+            rest.find("{%").map(|offset| (1, offset)),
+            rest.find("{#").map(|offset| (2, offset)),
         ];
         let Some((kind_index, offset)) = candidates.into_iter().flatten().min_by_key(|item| item.1) else {
             tokens.push(Token {
@@ -180,7 +180,6 @@ fn remove_standalone_tag_lines(tokens: &mut [Token]) {
                 }
             }
         }
-        let _ = drop_previous_newline;
         if let Some(next) = tokens.get_mut(index + 1) {
             if let Some(text) = text_mut(next) {
                 if let Some(newline) = text.find('\n') {
@@ -204,6 +203,7 @@ pub enum Expr {
     Binary(Binary, Box<Expr>, Box<Expr>),
     Unary(Unary, Box<Expr>),
     Nullish(Box<Expr>, Box<Expr>),
+    Group(Box<Expr>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -227,6 +227,7 @@ pub enum Unary {
 #[derive(Clone, Debug)]
 pub enum Node {
     Text(String),
+    Comment,
     Interpolate { expr: Expr, raw: String },
     LegacyDate { format: String, raw: String },
     Set { name: String, expr: Expr },

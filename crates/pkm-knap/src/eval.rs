@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::error::{Diagnostic, Kind, RenderResult};
 use crate::filter::Registry;
 use crate::parse::{Binary, Expr, Node, Unary};
-use crate::value::{Value, number_text};
+use crate::value::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnknownPolicy {
@@ -341,7 +341,7 @@ impl<'a> Engine<'a> {
                                 Err(error) => self.result.errors.push(error),
                             }
                         }
-                        found.unwrap_or(otherwise)
+                        Some(found.unwrap_or(otherwise))
                     };
                     if let Some(branch) = chosen {
                         self.depth += 1;
@@ -385,7 +385,6 @@ fn equal(left: &Value, right: &Value) -> bool {
         (Value::Bool(a), Value::Str(b)) | (Value::Str(b), Value::Bool(a)) => {
             b == &a.to_string()
         }
-        (Value::Str(a), Value::Number(b)) => a == &number_text(*b),
         _ => left == right,
     }
 }
