@@ -4411,6 +4411,11 @@ async function csvTables(kind, url) {
     await page.getByText("Formulas need a CSV table. Convert this table?").waitFor();
     await page.getByRole("button", { name: "Convert to a CSV block in this note" }).click();
     await waitForBytes(page, inNote, encode("```csv\nName,Qty\nPump,6\n```\n"));
+    // F13: the open note must follow the conversion; the Markdown table and
+    // its "Add formula" conversion prompt are gone, replaced by the CSV grid.
+    await page.getByText("Formulas need a CSV table. Convert this table?").waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("button", { name: "Add formula", exact: true }).count(), 0,
+      "a converted table must not ask to convert again");
 
     // 3. The other choice saves a CSV file in the attachments folder and
     // embeds it in place of the table.
