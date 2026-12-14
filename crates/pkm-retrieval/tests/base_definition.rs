@@ -328,7 +328,7 @@ fn a_plainva_render_hint_is_read_without_touching_that_block() {
     let result = base.query(0, &[], 0);
     assert_eq!(result.render.as_deref(), Some("pinboard"));
     assert_eq!(result.pinboard_pinned, ["Projects/One.md"]);
-    assert!(result.unsupported.is_empty(), "{:?}", result.unsupported);
+    assert_eq!(result.unsupported, ["groupOrder in view Projects"]);
     // Editing another key of that view leaves the plainva block alone.
     let edit: ViewEdit = serde_json::from_value(serde_json::json!({
         "view": 0,
