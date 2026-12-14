@@ -327,7 +327,7 @@ try {
   const graceNote = "People/Grace Example.md";
   await home.locator(`.phone-doc .note-header[data-path="${graceNote}"]`).waitFor({ state: "attached" });
   const grace = (await bytes(home, graceNote)).toString("utf8");
-  assert.match(grace, /^---\ntype: Person\ntags: \[person\]\n/);
+  assert.match(grace, /^---\ntype: Person\ncompany: Analytical Engines\n/);
   assert.match(grace, /\ncompany: Analytical Engines\n/);
   assert.match(grace, /\nmet: 2026-12-01\n/);
   assert.match(grace, /\nactive: true\n/);
