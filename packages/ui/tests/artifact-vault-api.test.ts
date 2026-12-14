@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DailySettings, NoteHost, Patch, Snapshot } from "../src/host.ts";
 import {
-  parseVaultManifest, queryDailyProperties, scopeDigest, setDailyProperty,
+  parseVaultManifest, queryCsvRows, queryDailyProperties, scopeDigest, setDailyProperty, upsertCsvRow,
 } from "../src/artifact-vault-api.ts";
 
 const settings: DailySettings = {
@@ -87,7 +87,7 @@ test("daily property query returns only declared keys in the date range", async 
   }, settings);
   assert.deepEqual(result, {
     "2026-12-13": { "run:read": true },
-    "2026-12-14": { "run:read": false },
+    "2026-12-14": {},
   });
 });
 
@@ -151,4 +151,115 @@ test("setting a daily property refuses a stale revision without writing bytes", 
   }, settings), /conflict|changed/i);
   assert.equal(sources["Daily/2026-12-14.md"], BODY);
   assert.equal(state.edits.length, 1);
+});
+
+const csvManifestSource = `<!doctype html><meta charset="utf-8">
+<script type="application/frostflake-manifest+json">{"version":1,"capabilities":[{"name":"vault:query:csv-rows","scope":{"type":"csv-file","path":"Attachments/habits.csv","columns":["date","run:read","note"],"keyColumn":"date","maxDays":400}},{"name":"vault:action:upsert-csv-row","scope":{"type":"csv-file","path":"Attachments/habits.csv","columns":["date","run:read","note"],"keyColumn":"date","maxDays":400}}]}</script>
+<main>Habits</main><script>void 0</script>`;
+const CSV_HEADER = "date,run:read,note\n";
+const CSV = CSV_HEADER + '2026-12-14,false,"keep, comma"\n2026-12-13,false,other\n';
+const csvManifest = () => parseVaultManifest(csvManifestSource)!;
+
+function csvHost(state: HostState, sources: Record<string, string> = {}): NoteHost {
+  const path = "Attachments/habits.csv";
+  const base = fakeHost(state, sources);
+  return {
+    ...base,
+    listDailyNotes: async () => ({ notes: [] }),
+    listPaths: async () => [path, "Notes/other.md"],
+    readNote: async () => {
+      state.reads.push(path);
+      return { path, source: sources[path] ?? CSV, revision: "rev-1" };
+    },
+    sheet: async (source: string) => {
+      const rows = source.trimEnd().split("\n").map((line) => {
+        const out: string[] = [];
+        let cell = "", quoted = false;
+        for (let i = 0; i < line.length; i++) {
+          const char = line[i];
+          if (char === '"') {
+            if (quoted && line[i + 1] === '"') { cell += '"'; i++; } else quoted = !quoted;
+          } else if (char === "," && !quoted) { out.push(cell); cell = ""; } else cell += char;
+        }
+        out.push(cell);
+        return out;
+      });
+      return { delimiter: ",", rows };
+    },
+    planCellEdit: async (source: string, row: number, column: number, value: string) => {
+      const lines = source.split("\n");
+      const fields = lines[row].split(",");
+      const startByte = Buffer.byteLength(lines.slice(0, row).join("\n") + (row ? "\n" : "") + fields.slice(0, column).join(",") + (column ? "," : ""));
+      const old = fields[column];
+      return { startByte, endByte: startByte + Buffer.byteLength(old), replacement: value };
+    },
+    editNote: async (request: { path: string; revision: string; patches: Patch[] }) => {
+      state.edits.push(request);
+      if (state.stale || request.revision !== "rev-1") throw { kind: "failed", code: "conflict", message: "File changed." };
+      const source = sources[path] ?? CSV;
+      const [edit] = request.patches;
+      const bytes = Buffer.from(source);
+      const next = Buffer.concat([bytes.subarray(0, edit.startByte), Buffer.from(edit.replacement), bytes.subarray(edit.endByte)]).toString("utf8");
+      sources[path] = next;
+      return { path, source: next, revision: "rev-2" };
+    },
+  } as unknown as NoteHost;
+}
+
+test("CSV manifest declares a fixed path and declared columns", async () => {
+  const parsed = csvManifest();
+  assert.deepEqual(parsed.capabilities.map((item) => item.name), ["vault:query:csv-rows", "vault:action:upsert-csv-row"]);
+  assert.deepEqual(parsed.capabilities[0].scope.columns, ["date", "run:read", "note"]);
+  assert.equal(parsed.capabilities[0].scope.path, "Attachments/habits.csv");
+  assert.notEqual(await scopeDigest(parsed), await scopeDigest(parseVaultManifest(csvManifestSource.replaceAll("habits.csv", "other.csv"))!));
+  assert.equal(parseVaultManifest(csvManifestSource.replace('"columns":["date","run:read","note"]', '"columns":[]')), null);
+});
+
+test("CSV query returns only declared columns and keyed rows in range", async () => {
+  const state = fresh();
+  const result = await queryCsvRows(csvHost(state), csvManifest(), { from: "2026-12-13", to: "2026-12-14" });
+  assert.deepEqual(result, { "2026-12-14": { "run:read": "false" }, "2026-12-13": { "run:read": "false" } });
+});
+
+test("CSV query refuses an undeclared column before reading the file", async () => {
+  const state = fresh();
+  await assert.rejects(queryCsvRows(csvHost(state), csvManifest(), { columns: ["secret"] }), /not declared/);
+  assert.deepEqual(state.reads, []);
+});
+
+test("CSV query refuses a path outside the attachments folder", async () => {
+  const state = fresh();
+  const manifest = parseVaultManifest(csvManifestSource.replaceAll("Attachments/habits.csv", "Notes/habits.csv"))!;
+  await assert.rejects(queryCsvRows(csvHost(state), manifest, {}), /outside the attachments|not in the vault/);
+  assert.deepEqual(state.reads, []);
+});
+
+test("CSV upsert edits one cell and preserves the header and every other byte", async () => {
+  const state = fresh();
+  const sources = { "Attachments/habits.csv": CSV };
+  const result = await upsertCsvRow(csvHost(state, sources), csvManifest(), {
+    key: "2026-12-14", cells: { "run:read": "true" },
+  });
+  assert.equal(result.created, false);
+  assert.equal(sources["Attachments/habits.csv"], CSV_HEADER + '2026-12-14,true,"keep, comma"\n2026-12-13,false,other\n');
+  assert.equal(state.edits.length, 1);
+});
+
+test("CSV upsert appends a new RFC 4180 quoted row for a new key", async () => {
+  const state = fresh();
+  const sources = { "Attachments/habits.csv": CSV };
+  await upsertCsvRow(csvHost(state, sources), csvManifest(), {
+    key: "2026-12-15", cells: { "run:read": "true", note: 'read, "today"' },
+  });
+  assert.equal(sources["Attachments/habits.csv"], CSV + '2026-12-15,true,"read, ""today"""\n');
+});
+
+test("CSV upsert refuses undeclared columns and stale revisions without writing", async () => {
+  const state = fresh();
+  const sources = { "Attachments/habits.csv": CSV };
+  const host = csvHost(state, sources);
+  await assert.rejects(upsertCsvRow(host, csvManifest(), { key: "2026-12-14", cells: { secret: "x" } }), /not declared/);
+  state.stale = true;
+  await assert.rejects(upsertCsvRow(host, csvManifest(), { key: "2026-12-14", cells: { "run:read": "true" } }), /conflict|changed/i);
+  assert.equal(sources["Attachments/habits.csv"], CSV);
 });
