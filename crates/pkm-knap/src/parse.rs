@@ -1,4 +1,5 @@
 //! Tokenizer and precedence-climbing parser for the slice-1 Knap subset.
+#![allow(clippy::collapsible_if)]
 
 use crate::error::{Diagnostic, Kind};
 use crate::value::Value;

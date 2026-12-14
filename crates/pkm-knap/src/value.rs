@@ -8,8 +8,9 @@ use serde::{Deserialize, Deserializer};
 #[cfg(not(target_arch = "wasm32"))]
 use std::fmt;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Value {
+    #[default]
     Null,
     Bool(bool),
     Number(String),
@@ -79,12 +80,6 @@ impl Value {
             },
             Self::Object(_) => String::new(),
         }
-    }
-}
-
-impl Default for Value {
-    fn default() -> Self {
-        Self::Null
     }
 }
 

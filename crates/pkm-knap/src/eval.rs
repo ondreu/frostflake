@@ -38,6 +38,7 @@ impl Default for Limits {
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub struct Options<'a> {
     pub unknown: UnknownPolicy,
     pub legacy_note: bool,
