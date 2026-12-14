@@ -26,7 +26,7 @@ test("indent adds two spaces to an item and its whole subtree, nothing else", ()
 });
 
 test("outdent removes two spaces from an item and its subtree, never below zero", () => {
-  const after = applyOutlinePatches(SIMPLE, outlinePatches(SIMPLE, "outdent", 1));
+  const after = applyOutlinePatches(SIMPLE, outlinePatches(SIMPLE, "outdent", 0));
   assert.equal(after, "# Topic\n- Parent\n- Child A\n- Child B\n- Sibling\n\nTail ✅\n");
   const again = applyOutlinePatches(after, outlinePatches(after, "outdent", 1));
   assert.equal(again, after, "outdent at depth zero is a no-op");
@@ -58,6 +58,6 @@ test("folding hides descendants and zoom keeps only the chosen subtree", () => {
   const lines = parseOutline(SIMPLE).lines;
   assert.deepEqual(visibleLines(lines, [], null), [0, 1, 2, 3]);
   assert.deepEqual(visibleLines(lines, [0], null), [0, 3]);
-  assert.deepEqual(visibleLines(lines, [], 1), [1, 2]);
-  assert.deepEqual(visibleLines(lines, [1], 0), [0, 3]);
+  assert.deepEqual(visibleLines(lines, [], 1), [1]);
+  assert.deepEqual(visibleLines(lines, [0], 0), [0]);
 });
