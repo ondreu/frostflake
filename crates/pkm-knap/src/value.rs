@@ -1,8 +1,11 @@
 //! Template values. Ordered objects avoid a hash map in the WASM build and
 //! keep fixture YAML output in source order.
 
+#[cfg(not(target_arch = "wasm32"))]
 use serde::de::{MapAccess, SeqAccess, Visitor};
+#[cfg(not(target_arch = "wasm32"))]
 use serde::{Deserialize, Deserializer};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +100,7 @@ impl Default for Value {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<'de> Deserialize<'de> for Value {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -106,8 +110,10 @@ impl<'de> Deserialize<'de> for Value {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct ValueVisitor;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<'de> Visitor<'de> for ValueVisitor {
     type Value = Value;
 
