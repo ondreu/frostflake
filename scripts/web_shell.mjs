@@ -222,7 +222,7 @@ async function checkDesktop() {
   // A novice creates a folder from the Files view: the folder exists with
   // its first note, appears in the tree, and the note opens.
   const files = page.getByRole("navigation", { name: "Files", exact: true });
-  await files.getByRole("button", { name: "New folder", exact: true }).click();
+  await page.locator(".explorer-actions").getByRole("button", { name: "New folder", exact: true }).click();
   const form = page.locator("form.explorer-new-folder");
   await form.getByLabel("Folder name", { exact: true }).fill("Class 6.A");
   await form.getByRole("button", { name: "Create folder" }).click();
