@@ -215,8 +215,9 @@ try {
     console.log(`resolver ${exit}: banner visible`);
     await tab.getByRole("button", { name: "Review", exact: true }).click();
     const threeWay = tab.getByRole("dialog", { name: "Compare base, mine and theirs" });
+    // Desktop shows all three columns; the phone switches between them by tabs.
     for (const name of ["Base", "Mine (your working copy)", "Theirs"]) {
-      await threeWay.getByRole("tab", { name, exact: true }).waitFor();
+      await threeWay.getByRole("tabpanel", { name, exact: true }).waitFor();
     }
     // These devices changed the same words, so the shared merge correctly
     // refuses: the merged exit stays unavailable rather than guessing.
