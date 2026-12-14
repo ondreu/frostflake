@@ -14,6 +14,11 @@ use serde::{Deserialize, Serialize};
 /// One parsed natural date: the `YYYY-MM-DD` it resolves to today.
 pub type NaturalDate = String;
 
+/// The furthest a natural interval may reach (100 years): a single form
+/// field must not overflow the date arithmetic or wrap a calendar year.
+const MAX_INTERVAL_DAYS: i64 = 36_500;
+const MAX_INTERVAL_MONTHS: i64 = 1_200;
+
 /// Parses `text` as a date relative to `today` (`YYYY-MM-DD`): strict
 /// ISO dates, `today`/`tomorrow`/`yesterday`, weekday names (`fri`,
 /// `friday`, `next friday`, `last monday` - a bare weekday is the next
@@ -74,14 +79,22 @@ pub fn parse_natural_date(text: &str, today: &str) -> Option<NaturalDate> {
             if words[0] == "in"
                 && words.len() == 3
                 && let Ok(n) = words[1].parse::<i64>()
+                && (0..=MAX_INTERVAL_DAYS).contains(&n)
             {
                 let days = match words[2] {
                     "day" | "days" => Some(n),
-                    "week" | "weeks" => Some(n * 7),
-                    "month" | "months" => return add_months(today_parts, n).map(format_date),
+                    "week" | "weeks" => n.checked_mul(7),
+                    "month" | "months" => {
+                        if n > MAX_INTERVAL_MONTHS {
+                            return None;
+                        }
+                        return add_months(today_parts, n).map(format_date);
+                    }
                     _ => None,
                 };
-                return days.map(|d| format_date(date_from_number(base + d)));
+                return days
+                    .and_then(|d| base.checked_add(d))
+                    .map(|d| format_date(date_from_number(d)));
             }
             None
         }
@@ -312,11 +325,14 @@ pub fn next_dates_owned(rule: &RepeatRule, dates: TaskDates<'_>, today: &str) ->
         } else {
             date_parts(value?)?
         };
-        let mut candidate = advance_once(rule, base)?;
+        // Clamping a short month must not shift the user's day-of-month:
+        // keep the original day as the anchor for every later step.
+        let day_anchor = base.2;
+        let mut candidate = advance_once(rule, base, day_anchor)?;
         if !rule.when_done {
             let mut guard = 0;
             while day_number(candidate) <= today_number && guard < 600 {
-                candidate = advance_once(rule, candidate)?;
+                candidate = advance_once(rule, candidate, day_anchor)?;
                 guard += 1;
             }
         }
@@ -334,7 +350,11 @@ pub fn next_dates_owned(rule: &RepeatRule, dates: TaskDates<'_>, today: &str) ->
     }
 }
 
-fn advance_once(rule: &RepeatRule, base: (i32, u32, u32)) -> Option<(i32, u32, u32)> {
+fn advance_once(
+    rule: &RepeatRule,
+    base: (i32, u32, u32),
+    day_anchor: u32,
+) -> Option<(i32, u32, u32)> {
     let number = day_number(base);
     match rule.unit {
         RepeatUnit::Day => Some(date_from_number(number + rule.every as i64)),
@@ -362,14 +382,20 @@ fn advance_once(rule: &RepeatRule, base: (i32, u32, u32)) -> Option<(i32, u32, u
                 let off = if off == 0 { 7 } else { off };
                 best = Some(best.map_or(off, |b: i64| b.min(off)));
             }
-            Some(date_from_number(number + best?))
+            // `every N weeks` skips N-1 whole weeks after the pin.
+            let skip = (rule.every.saturating_sub(1) as i64).saturating_mul(7);
+            Some(date_from_number(
+                number.saturating_add(best?).saturating_add(skip),
+            ))
         }
         RepeatUnit::Month => {
             let shifted = add_months(base, rule.every as i64)?;
             Some(match rule.month_day {
                 Some(MonthDay::Last) => last_day_of(shifted),
                 Some(MonthDay::Day(day)) => clamp_day(shifted, day),
-                None => shifted,
+                // No explicit pin: keep the user's day-of-month, clamped
+                // to this month's length (Jan 31 -> Feb 28 -> Mar 31).
+                None => clamp_day(shifted, day_anchor),
             })
         }
         RepeatUnit::Year => add_months(base, 12 * rule.every as i64),
