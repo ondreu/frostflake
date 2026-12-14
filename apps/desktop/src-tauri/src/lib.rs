@@ -2677,10 +2677,11 @@ async fn restore_deleted(
         }))
         .map_err(|error| VaultError::Io(io::Error::other(error.to_string())))?;
         vault.apply_batch(request)?;
+        let taken = target != path;
         Ok(RestoreDeletedRow {
-            path: target.clone(),
+            path: target,
             original_path: path,
-            taken: target != path,
+            taken,
         })
     })
     .await;

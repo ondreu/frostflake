@@ -183,19 +183,20 @@ impl Vault {
         let mut oversized = Vec::new();
         let limit = max_len.unwrap_or(u64::MAX);
         let rules = self.sync_rules();
-        let mut walk = WalkState {
-            previous: &previous,
-            seen: &mut seen,
-            limit,
-            oversized: &mut oversized,
-            rules: &rules,
-        };
-        self.sync_walk(&self.root, "", &mut walk)?;
-        drop(walk);
+        {
+            let mut walk = WalkState {
+                previous: &previous,
+                seen: &mut seen,
+                limit,
+                oversized: &mut oversized,
+                rules: &rules,
+            };
+            self.sync_walk(&self.root, "", &mut walk)?;
+        }
         // A path the previous scan knew but this one did not was deleted
         // outside the app. Its last retained bytes become a tombstone, which
         // is what Recently deleted restores. App deletes already wrote one.
-        for (path, _) in &previous {
+        for path in previous.keys() {
             if seen.contains_key(path) {
                 continue;
             }
