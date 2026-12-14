@@ -12,33 +12,23 @@ type Props = {
   render: (at: GridPosition) => ReactNode;
   edit: (at: GridPosition, value: string) => void;
   plan?: (edit: TableEdit) => void;
-  recalculate?: () => void;
   undo?: () => void;
   redo?: () => void;
-  /** Exports the grid as XLSX through the host (values plus formulas). */
+  /** Exports the grid as XLSX through the host (shown values only). */
   exportXlsx?: (name: string, rows: { text: string; formula: string | null }[][]) => Promise<Uint8Array>;
 };
 
-const formulaPattern = /^(.*?)\s*%%\s*(=[^\r\n]*?)\s*%%\s*$/;
-
 /** The Markdown grid shows the same table as the note and edits it through the shared planners. */
-export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, recalculate, undo, redo, exportXlsx }: Props) {
+export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, undo, redo, exportXlsx }: Props) {
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const table = useRef<HTMLTableElement>(null);
   const actions = useRef<HTMLDetailsElement>(null);
   const width = rows[0]?.length ?? 0;
   const active = { row: Math.min(at.row, Math.max(0, rows.length - 1)), column: Math.min(at.column, Math.max(0, width - 1)) };
   const raw = rows[active.row]?.[active.column] ?? "";
-  const parsed = active.row > 0 ? formulaPattern.exec(raw) : null;
-  const input = (parsed?.[2] ?? raw).replace(/\\\|/g, "|");
+  const input = raw.replace(/\\\|/g, "|");
   function write(value: string) {
-    if (!canWrite) return;
-    if (active.row === 0 || !value.startsWith("=")) {
-      edit(active, value);
-      return;
-    }
-    const previous = (parsed?.[1] ?? raw).trimEnd().replace(/\\\|/g, "|");
-    edit(active, `${previous ? previous + " " : ""}%% ${value} %%`);
+    if (canWrite) edit(active, value);
   }
   function select(next: GridPosition) {
     setAt(next);
@@ -92,7 +82,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, rec
       {canWrite && undo && <button type="button" className="secondary" onClick={undo}>{t("grid.undo", "Undo")}</button>}
       {canWrite && redo && <button type="button" className="secondary" onClick={redo}>{t("grid.redo", "Redo")}</button>}
       {canWrite && marks.map(({ marker, icon, label }) => <button key={icon} type="button" className="icobtn"
-        aria-label={label} title={label} disabled={!input || !!parsed} onClick={() => {
+        aria-label={label} title={label} disabled={!input} onClick={() => {
           const wrapped = input.startsWith(marker) && input.endsWith(marker) && input.length > 2 * marker.length;
           edit(active, wrapped ? input.slice(marker.length, -marker.length) : `${marker}${input}${marker}`);
         }}><Icon name={icon} /></button>)}
@@ -117,29 +107,25 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, rec
           </label>
         </div>
       </details>}
-      {canWrite && recalculate && <button type="button" className="icobtn" aria-label={t("grid.recalculate", "Recalculate")}
-        title={t("grid.recalculate", "Recalculate")} onClick={recalculate}><Icon name="refresh" /></button>}
       <details className="grid-actions">
         <summary>{t("grid.export", "Export")}</summary>
         <div className="grid-action-menu">
           <button type="button" className="secondary" onClick={() => downloadGrid("table.csv", "text/csv", csvText(rows.map((cells, rowIndex) =>
-            cells.map((cell) => (rowIndex > 0 ? formulaPattern.exec(cell)?.[1] ?? cell : cell).replace(/\\\|/g, "|")))))}>
+            cells.map((cell) => cell.replace(/\\\|/g, "|")))))}>
             {t("grid.exportCsv", "Export CSV")}
           </button>
           <button type="button" className="secondary" onClick={() => downloadGrid("table.md", "text/markdown", markdown)}>{t("grid.exportMarkdown", "Export Markdown")}</button>
           {exportXlsx && <button type="button" className="secondary" onClick={() => {
-            const cells = rows.map((line, rowIndex) => line.map((cell) => {
-              const parsed = rowIndex > 0 ? formulaPattern.exec(cell) : null;
-              const formula = parsed?.[2]?.trim().slice(1) ?? null;
-              return { text: (parsed?.[1] ?? cell).trimEnd().replace(/\\\|/g, "|"), formula };
-            }));
+            const cells = rows.map((line) => line.map((cell) => ({
+              text: cell.replace(/\\\|/g, "|"), formula: null,
+            })));
             void exportXlsx("table.xlsx", cells).then((bytes) =>
               downloadBytes("table.xlsx", bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
           }}>{t("grid.exportXlsx", "Export XLSX")}</button>}
         </div>
       </details>
     </div>
-    <CellBar key={gridAddress(active)} at={active} value={input} canWrite={canWrite} formula onCommit={write} />
+    <CellBar key={gridAddress(active)} at={active} value={input} canWrite={canWrite} onCommit={write} />
     <div className="base-scroll fullscreen-table">
       <table className="base-grid sheet-grid" role="grid" aria-label={t("grid.table", "Table")} aria-readonly={!canWrite} ref={table}>
         <colgroup><col className="grid-row-label" />{Array.from({ length: width }, (_, index) => <col className="grid-column" key={index} />)}</colgroup>

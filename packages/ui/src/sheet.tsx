@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { columnName } from "./grid";
-import { errorMessage, type NoteHost, type SheetFormulas, type SheetGrid, type Snapshot } from "./host";
+import { errorMessage, type CsvBlockData, type NoteHost, type Patch, type SheetFormulas, type SheetGrid, type Snapshot } from "./host";
 import { CellBar, csvText, downloadBytes, downloadGrid, gridAddress } from "./grid-controls";
 import { Icon } from "./icons";
+import { csvFenceIndex } from "./csv-fence";
 import { t } from "./i18n";
 
 // Sheets: a CSV file as a grid. The shared core parses it and plans each
@@ -12,10 +13,12 @@ import { t } from "./i18n";
 type Position = { row: number; column: number };
 
 /** Writes one cell, planning the patch again on a newer version. */
-async function writeCell(host: NoteHost, note: Snapshot, at: Position, value: string): Promise<Snapshot> {
+async function writeCell(host: NoteHost, note: Snapshot, at: Position, value: string, blockIndex?: number): Promise<Snapshot> {
   let latest = note;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const patch = await host.planCellEdit(latest.source, at.row, at.column, value);
+    const patch = blockIndex === undefined
+      ? await host.planCellEdit(latest.source, at.row, at.column, value)
+      : await host.planCsvBlockEdit(latest.source, blockIndex, { op: "set_cell", row: at.row, column: at.column, value });
     if (!patch) return latest;
     try {
       return await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
@@ -27,15 +30,19 @@ async function writeCell(host: NoteHost, note: Snapshot, at: Position, value: st
   throw { kind: "failed", code: "conflict", message: "The sheet keeps changing; try again." };
 }
 
-export function SheetView({ host, note, canWrite, onNote, onStatus }: {
+export function SheetView({ host, note, canWrite, onNote, onStatus, blockIndex, onConvertBack }: {
   host: NoteHost;
   note: Snapshot;
   canWrite: boolean;
   onNote: (note: Snapshot) => void;
   onStatus: (status: string) => void;
+  /** Present when the grid is a `csv`/`tsv` fence in the note, not a file. */
+  blockIndex?: number;
+  onConvertBack?: () => void;
 }) {
   const [grid, setGrid] = useState<SheetGrid | null>(null);
   const [formulas, setFormulas] = useState<SheetFormulas | null>(null);
+  const [block, setBlock] = useState<CsvBlockData | null>(null);
   const [active, setActive] = useState<Position>({ row: 0, column: 0 });
   const [editing, setEditingState] = useState<{ at: Position; draft: string } | null>(null);
   /** The open edit, read by blur handlers that run after it closed. */
@@ -48,17 +55,29 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
 
   useEffect(() => {
     let live = true;
-    host.sheet(note.source).then(
-      (next) => { if (live) setGrid(next); },
-      (error) => { if (live) setGrid({ error: errorMessage(error) }); },
-    );
-    // Values are display-only: the CSV is never rewritten with them.
-    host.sheetFormulas(note.source).then(
-      (next) => { if (live) setFormulas(next); },
-      (error) => { if (live) setFormulas({ error: errorMessage(error) }); },
-    );
+    if (blockIndex !== undefined) {
+      host.csvBlock(note.source, blockIndex).then(
+        (next) => {
+          if (!live) return;
+          setBlock(next);
+          setGrid(next.grid);
+          setFormulas({ values: next.values });
+        },
+        (error) => { if (live) { setGrid({ error: errorMessage(error) }); setFormulas({ error: errorMessage(error) }); } },
+      );
+    } else {
+      host.sheet(note.source).then(
+        (next) => { if (live) setGrid(next); },
+        (error) => { if (live) setGrid({ error: errorMessage(error) }); },
+      );
+      // Values are display-only: the CSV is never rewritten with them.
+      host.sheetFormulas(note.source).then(
+        (next) => { if (live) setFormulas(next); },
+        (error) => { if (live) setFormulas({ error: errorMessage(error) }); },
+      );
+    }
     return () => { live = false; };
-  }, [host, note.source]);
+  }, [host, note.source, blockIndex]);
 
   // Keep the focus on the active cell after moves and edits.
   useEffect(() => {
@@ -97,7 +116,7 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
     if (next === value(at)) return;
     onStatus("Saving…");
     try {
-      onNote(await writeCell(host, note, at, next));
+      onNote(await writeCell(host, note, at, next, blockIndex));
       onStatus("Saved.");
     } catch (error) {
       onStatus(errorMessage(error));
@@ -193,7 +212,8 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
   }
 
   return (
-    <div className="sheet-layout sheet-formulas">
+    <div className="sheet-layout sheet-formulas" data-csv-block={blockIndex ?? undefined}
+      data-csv-info={block?.info}>
       <div className="grid-toolbar">
         <button type="button" className="secondary" onClick={() => downloadGrid("sheet.csv", "text/csv", csvText(rows))}>
           {t("grid.exportCsv", "Export CSV")}
@@ -201,9 +221,17 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
         <button type="button" className="icobtn" aria-label={t("grid.recalculate", "Recalculate")}
           title={t("grid.recalculate", "Recalculate")} onClick={() => {
             setFormulas(null);
-            void host.sheetFormulas(note.source).then(setFormulas,
-              (error) => setFormulas({ error: errorMessage(error) }));
+            if (blockIndex !== undefined) {
+              void host.csvBlock(note.source, blockIndex).then(
+                (next) => setFormulas({ values: next.values }),
+                (error) => setFormulas({ error: errorMessage(error) }));
+            } else {
+              void host.sheetFormulas(note.source).then(setFormulas,
+                (error) => setFormulas({ error: errorMessage(error) }));
+            }
           }}><Icon name="refresh" /></button>
+        {onConvertBack && canWrite && <button type="button" className="secondary" data-convert-back
+          onClick={onConvertBack}>Convert back to Markdown table</button>}
         {host.exportXlsx && <button type="button" className="secondary" onClick={exportXlsx}>
           {t("grid.exportXlsx", "Export XLSX")}
         </button>}
@@ -237,4 +265,64 @@ export function SheetView({ host, note, canWrite, onNote, onStatus }: {
       </div>
     </div>
   );
+}
+
+/** A CSV/TSV code block in a note: the same grid as a CSV attachment. */
+export function CsvFenceView({ host, notePath, unitStart, onStatus }: {
+  host: NoteHost; notePath: string; unitStart: number; onStatus: (status: string) => void;
+}) {
+  const [note, setNote] = useState<Snapshot | null>(null);
+  const [index, setIndex] = useState<number | undefined>(undefined);
+  const [converted, setConverted] = useState(false);
+  useEffect(() => {
+    let live = true;
+    host.readNote(notePath).then(
+      (next) => {
+        if (!live) return;
+        setNote(next);
+        setIndex(csvFenceIndex(next.source, unitStart));
+      },
+      () => { if (live) onStatus("The note could not be read."); },
+    );
+    return () => { live = false; };
+  }, [host, notePath, unitStart, onStatus]);
+  if (converted) return <p className="instruction" role="status">Converted to a Markdown table.</p>;
+  if (!note || index === undefined) return <p className="instruction">Loading…</p>;
+  const apply = async (patch: Patch | null) => {
+    if (!patch) return;
+    try {
+      const next = await host.editNote({ path: note.path, revision: note.revision, patches: [patch] });
+      setNote(next);
+      onStatus("Saved.");
+    } catch (error) {
+      onStatus(errorMessage(error));
+    }
+  };
+  return <SheetView host={host} note={note} canWrite blockIndex={index} onNote={setNote} onStatus={onStatus}
+    onConvertBack={() => {
+      void host.csvBlockToTable(note.source, index).then(
+        (patch) => { void apply(patch).then(() => setConverted(true)); },
+        (error) => onStatus(errorMessage(error)),
+      );
+    }} />;
+}
+
+
+/** A `![[name.csv]]` embed: the same grid as a CSV note. */
+export function CsvFileEmbed({ host, path, onStatus }: {
+  host: NoteHost; path: string; onStatus: (status: string) => void;
+}) {
+  const [note, setNote] = useState<Snapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    host.readNote(path).then(
+      (next) => { if (live) setNote(next); },
+      (cause) => { if (live) setError(errorMessage(cause)); },
+    );
+    return () => { live = false; };
+  }, [host, path]);
+  if (error) return <p className="notice" role="alert">{error}</p>;
+  if (!note) return <p className="instruction">Loading…</p>;
+  return <SheetView host={host} note={note} canWrite onNote={setNote} onStatus={onStatus} />;
 }

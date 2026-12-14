@@ -1,7 +1,7 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
 import { appPlatform } from "./tauri-vaults";
@@ -304,6 +304,33 @@ export const tauriHost: NoteHost = {
   properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
   sheet: async (source) => JSON.parse(await invoke<string>("sheet_grid", { source })) as SheetGrid,
   sheetFormulas: async (source) => JSON.parse(await invoke<string>("sheet_formulas", { source })) as SheetFormulas,
+  async csvBlock(source, index) {
+    const output = JSON.parse(await invoke<string>("csv_block", { source, index }));
+    if (output?.error) throw { message: output.error };
+    return output as CsvBlockData;
+  },
+  async planCsvBlockEdit(source, index, edit: CsvBlockEdit) {
+    const patch = JSON.parse(await invoke<string>("plan_csv_block_edit", {
+      source, request: JSON.stringify({ index, edit }),
+    }));
+    if (patch?.error) throw { message: patch.error };
+    return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
+  },
+  async tableToCsvBlock(source, start, end, info) {
+    const patch = JSON.parse(await invoke<string>("table_to_csv_block", { source, start, end, info }));
+    if (patch?.error) throw { message: patch.error };
+    return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
+  },
+  async csvBlockToTable(source, index) {
+    const patch = JSON.parse(await invoke<string>("csv_block_to_table", { source, index }));
+    if (patch?.error) throw { message: patch.error };
+    return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
+  },
+  async csvToMarkdownTable(csv, delimiter) {
+    const output = JSON.parse(await invoke<string>("csv_to_markdown_table", { csv, delimiter: delimiter ?? null }));
+    if (output?.error) throw { message: output.error };
+    return output.markdown as string;
+  },
   async exportXlsx(name, rows) {
     const bytes = await invoke<number[]>("export_xlsx", { request: JSON.stringify({ name, rows }) });
     return new Uint8Array(bytes);
@@ -399,15 +426,6 @@ export const tauriHost: NoteHost = {
     }));
     if (plan?.error) throw { message: plan.error };
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
-  },
-  async recalculateTable(source, unit) {
-    const plan = JSON.parse(await invoke<string>("plan_table_recalc", {
-      source, start: unit.start, end: unit.end,
-    }));
-    if (plan?.error) throw { message: plan.error };
-    return (plan?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
-      startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
-    })) as Patch[];
   },
   resolveLink: (source, target) => invoke<LinkTarget | null>("resolve_link", { source, target }),
   listConflicts: () => invoke<ConflictCopy[]>("sync_conflicts"),

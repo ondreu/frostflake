@@ -1149,6 +1149,133 @@ struct RemoveComment {
     reason: Option<String>,
 }
 
+/// One cell or row edit of a CSV/TSV block, as MCP sends it.
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum CsvEditOp {
+    SetCell {
+        row: usize,
+        column: usize,
+        value: String,
+    },
+    InsertRow {
+        row: usize,
+        values: Vec<String>,
+    },
+    DeleteRow {
+        row: usize,
+    },
+}
+
+impl From<CsvEditOp> for pkm_core::csv_block::CsvBlockEdit {
+    fn from(op: CsvEditOp) -> Self {
+        match op {
+            CsvEditOp::SetCell { row, column, value } => Self::SetCell { row, column, value },
+            CsvEditOp::InsertRow { row, values } => Self::InsertRow { row, values },
+            CsvEditOp::DeleteRow { row } => Self::DeleteRow { row },
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ReadCsvBlock {
+    /// Path to a Markdown note relative to the vault root.
+    path: String,
+    /// The block's index in the note, from 0, in order of appearance.
+    index: usize,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditCsvBlock {
+    /// Path to a Markdown note relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for this note.
+    expected_revision: String,
+    /// The block's index in the note, from 0.
+    index: usize,
+    /// The cell or row edit to plan inside the fence.
+    edit: CsvEditOp,
+    /// Report the byte patch and write nothing (works without --allow-write).
+    dry_run: Option<bool>,
+    /// Why you make this change, recorded in the audit log.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ConvertTableToCsv {
+    /// Path to a Markdown note relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for this note.
+    expected_revision: String,
+    /// The table's index in the note; use this or start_byte and end_byte.
+    table_index: Option<usize>,
+    start_byte: Option<usize>,
+    end_byte: Option<usize>,
+    /// `block` writes a fenced block in the note (default); `file` writes a
+    /// CSV attachment in the attachments folder and embeds it.
+    target: Option<String>,
+    /// `csv` (default) or `tsv` for a block.
+    info: Option<String>,
+    /// File name for `file` (default: the note name with `.csv`).
+    name: Option<String>,
+    dry_run: Option<bool>,
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ConvertCsvBlockToTable {
+    /// Path to a Markdown note relative to the vault root.
+    path: String,
+    /// Revision returned by read_note for this note.
+    expected_revision: String,
+    /// The block's index in the note, from 0.
+    index: usize,
+    dry_run: Option<bool>,
+    reason: Option<String>,
+}
+
+/// Plans and optionally writes one note patch, with the revision checked
+/// under the vault's save lock. `None` means nothing changed.
+fn write_csv_patch(
+    vault: &Vault,
+    path: &str,
+    revision: Revision,
+    patch: Option<pkm_core::sheet::Patch>,
+    dry_run: bool,
+    reason: Option<&str>,
+) -> Result<Result<serde_json::Value, serde_json::Value>, VaultError> {
+    let note = vault.read_note(path)?;
+    if note.revision() != revision {
+        return Ok(Err(json!({
+            "error": "conflict", "current_revision": note.revision().to_string(),
+        })));
+    }
+    let Some(patch) = patch else {
+        return Ok(Ok(
+            json!({ "path": path, "dry_run": dry_run, "changed": false, "revision": revision.to_string() }),
+        ));
+    };
+    let field = json!({
+        "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
+    });
+    if dry_run {
+        return Ok(Ok(
+            json!({ "path": path, "dry_run": true, "changed": true, "patch": field, "revision": revision.to_string() }),
+        ));
+    }
+    let receipt = vault.edit_note_with_reason(
+        path,
+        revision,
+        patch.start..patch.end,
+        &patch.replacement,
+        reason,
+    )?;
+    Ok(Ok(json!({
+        "path": path, "dry_run": false, "changed": true, "patch": field,
+        "revision": receipt.note.revision().to_string(),
+    })))
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct ReadSheet {
     /// Path to a .csv sheet relative to the vault root.
@@ -1387,28 +1514,6 @@ struct EditTable {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct RecalculateTable {
-    /// Path to an existing Markdown note relative to the vault root.
-    path: String,
-    /// Revision returned by read_note for the note being recalculated.
-    expected_revision: String,
-    /// The table's index in the note, from 0, counted in the order of the
-    /// note's tables. Give this, or start_byte and end_byte, not both.
-    table_index: Option<usize>,
-    /// Inclusive UTF-8 byte offset where the table starts, as an edit unit
-    /// of kind table gives it. Use with end_byte instead of table_index.
-    start_byte: Option<usize>,
-    /// Exclusive UTF-8 byte offset where the table ends.
-    end_byte: Option<usize>,
-    /// Report the patches without writing the note (default false). Works
-    /// without --allow-write.
-    dry_run: Option<bool>,
-    /// Why you recalculate, recorded in the audit log: one line of at most
-    /// 200 characters, without note text.
-    reason: Option<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
 struct ListTags {
     /// Only this tag and the tags below it, such as `project` for
     /// `project/alpha`. A prefix is whole segments: `pro` never matches
@@ -1507,21 +1612,6 @@ struct UnpinNote {
 enum TableChoice {
     Index(usize),
     Range(usize, usize),
-}
-
-/// The patches as the tool reports them.
-fn patches_json(patches: &[pkm_core::sheet::Patch]) -> serde_json::Value {
-    patches
-        .iter()
-        .map(|patch| {
-            json!({
-                "start_byte": patch.start,
-                "end_byte": patch.end,
-                "replacement": patch.replacement,
-            })
-        })
-        .collect::<Vec<_>>()
-        .into()
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -4954,6 +5044,251 @@ impl Server {
     }
 
     #[tool(
+        description = "Read one `csv`/`tsv` code block in a Markdown note: its grid (cell text), computed display values (formula values are never written), byte range, delimiter and info string. Choose the block by index from 0 in order of appearance. Read-only; works without --allow-write.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn read_csv_block(
+        &self,
+        Parameters(input): Parameters<ReadCsvBlock>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let note = vault.read_note(&input.path)?;
+            pkm_core::csv_block::csv_block_json(note.source(), input.index)
+                .map_err(|error| pkm_vault_fs::VaultError::Io(io::Error::other(error.to_string())))
+                .map(|json| serde_json::from_str::<serde_json::Value>(&json).unwrap_or_default())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("CSV block read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Edit one cell or row of a `csv`/`tsv` block in a Markdown note with a byte patch inside the fence: set_cell (row, column, value; row 0 is the header), insert_row (row and values), or delete_row (row). A value starting with `=` is stored as a formula; computed values are shown by read_csv_block and never written. dry_run returns the patch without writing and works without --allow-write; a write needs it. A stale expected_revision returns a conflict.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_csv_block(
+        &self,
+        Parameters(input): Parameters<EditCsvBlock>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })));
+        }
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let edit: pkm_core::csv_block::CsvBlockEdit = input.edit.into();
+        let vault = Arc::clone(&self.vault);
+        let path = input.path;
+        let reason = input.reason;
+        let outcome = tokio::task::spawn_blocking(move || {
+            let note = vault.read_note(&path)?;
+            let patch =
+                pkm_core::csv_block::edit(note.source(), input.index, &edit).map_err(|error| {
+                    pkm_vault_fs::VaultError::Io(io::Error::other(error.to_string()))
+                })?;
+            write_csv_patch(&vault, &path, revision, patch, dry_run, reason.as_deref())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("CSV block edit task failed", None))?;
+        let value = match outcome {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => return Ok(CallToolResult::structured_error(error)),
+            Err(error) => return vault_result(Err::<serde_json::Value, VaultError>(error)),
+        };
+        if value["changed"] == true && value["dry_run"] == false {
+            self.written(Ok(CallToolResult::structured(value)))
+        } else {
+            Ok(CallToolResult::structured(value))
+        }
+    }
+
+    #[tool(
+        description = "Convert one Markdown table to CSV, with dry_run. target `block` (default) wraps the table's cell texts in a `csv`/`tsv` fence in the same note as one revision-checked edit; `file` writes the CSV into the vault's attachments folder (the existing attachmentFolderPath rule) and replaces the table with its `![[name.csv]]` embed. dry_run returns the patch, the CSV text and the planned file path without writing. Choose the table by table_index or start_byte and end_byte. A write needs --allow-write and a fresh expected_revision.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn convert_table_to_csv(
+        &self,
+        Parameters(input): Parameters<ConvertTableToCsv>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let choice = match (input.table_index, input.start_byte, input.end_byte) {
+            (Some(index), None, None) => TableChoice::Index(index),
+            (None, Some(start), Some(end)) => TableChoice::Range(start, end),
+            _ => {
+                return Ok(CallToolResult::structured_error(json!({
+                    "error": "invalid_request",
+                    "message": "Give either table_index, or both start_byte and end_byte.",
+                })));
+            }
+        };
+        let target = input.target.clone().unwrap_or_else(|| "block".to_owned());
+        if target != "block" && target != "file" {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_request"}),
+            ));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })));
+        }
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let info = input.info.clone().unwrap_or_else(|| "csv".to_owned());
+        let name = input.name.clone();
+        let vault = Arc::clone(&self.vault);
+        let path = input.path;
+        let reason = input.reason;
+        let outcome = tokio::task::spawn_blocking(move || -> Result<Result<Value, Value>, VaultError> {
+            let note = vault.read_note(&path)?;
+            if note.revision() != revision {
+                return Ok(Err(json!({"error": "conflict", "current_revision": note.revision().to_string()})));
+            }
+            let source = note.source();
+            let range = match choice {
+                TableChoice::Index(index) => match pkm_core::table::table_ranges(source).get(index) {
+                    Some(range) => range.clone(),
+                    None => return Ok(Err(json!({"error": "table_not_found"}))),
+                },
+                TableChoice::Range(start, end) => start..end,
+            };
+            let fence = pkm_core::csv_block::table_to_block(source, range.start, range.end, &info)
+                .map_err(|error| pkm_vault_fs::VaultError::Io(io::Error::other(error)))?
+                .replacement;
+            let fenced = fence.trim_end_matches(['\r', '\n']);
+            let csv = fenced.split('\n').skip(1).take_while(|line| !line.starts_with("```") && !line.starts_with("~~~"))
+                .map(|line| line.trim_end_matches('\r')).collect::<Vec<_>>().join("\n") + "\n";
+            let csv_text = csv.clone();
+            let target_text = target.to_owned();
+            let mut planned_file: Option<String> = None;
+            if target == "file" {
+                let file_name = name.unwrap_or_else(|| {
+                    format!("{}.csv", path.rsplit('/').next().unwrap_or("Table").trim_end_matches(".md"))
+                });
+                if dry_run {
+                    planned_file = Some(file_name);
+                } else {
+                    let receipt = vault.import_attachment(csv.as_bytes(), &file_name, None, Some(&path))?;
+                    let patch = pkm_core::sheet::Patch {
+                        start: range.start, end: range.end,
+                        replacement: format!("![[{}]]\n", receipt.path.rsplit('/').next().unwrap_or(&file_name)),
+                    };
+                    let written = write_csv_patch(&vault, &path, revision, Some(patch), false, reason.as_deref())?;
+                    return Ok(written.map(|mut value| {
+                        value["file"] = json!(receipt.path);
+                        value["csv"] = json!(csv_text);
+                        value
+                    }));
+                }
+            }
+            let patch = pkm_core::sheet::Patch {
+                start: range.start, end: range.end, replacement: fence,
+            };
+            write_csv_patch(&vault, &path, revision, Some(patch), dry_run, reason.as_deref())
+                .map(|value| value.map(|mut value| {
+                    value["csv"] = json!(csv_text);
+                    value["target"] = json!(target_text);
+                    if let Some(file) = planned_file { value["file"] = json!(file); }
+                    value
+                }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("CSV conversion task failed", None))?;
+        let value = match outcome {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => return Ok(CallToolResult::structured_error(error)),
+            Err(error) => return vault_result(Err::<serde_json::Value, VaultError>(error)),
+        };
+        if value["changed"] == true && value["dry_run"] == false {
+            self.written(Ok(CallToolResult::structured(value)))
+        } else {
+            Ok(CallToolResult::structured(value))
+        }
+    }
+
+    #[tool(
+        description = "Convert one `csv`/`tsv` block in a Markdown note back to a Markdown table of its shown values: formulas are dropped, their computed values are kept. Asks for a fresh expected_revision; dry_run returns the patch without writing and works without --allow-write; a write needs it.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn convert_csv_block_to_table(
+        &self,
+        Parameters(input): Parameters<ConvertCsvBlockToTable>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })));
+        }
+        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
+            return Ok(CallToolResult::structured_error(
+                json!({"error": "invalid_revision"}),
+            ));
+        };
+        let vault = Arc::clone(&self.vault);
+        let path = input.path;
+        let reason = input.reason;
+        let outcome = tokio::task::spawn_blocking(move || {
+            let note = vault.read_note(&path)?;
+            let patch = pkm_core::csv_block::block_to_table(note.source(), input.index).map_err(
+                |error| pkm_vault_fs::VaultError::Io(io::Error::other(error.to_string())),
+            )?;
+            write_csv_patch(
+                &vault,
+                &path,
+                revision,
+                Some(patch),
+                dry_run,
+                reason.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("CSV conversion task failed", None))?;
+        let value = match outcome {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => return Ok(CallToolResult::structured_error(error)),
+            Err(error) => return vault_result(Err::<serde_json::Value, VaultError>(error)),
+        };
+        if value["changed"] == true && value["dry_run"] == false {
+            self.written(Ok(CallToolResult::structured(value)))
+        } else {
+            Ok(CallToolResult::structured(value))
+        }
+    }
+
+    #[tool(
         description = "Read a .csv sheet as rows of cells (text values, unquoted), a page at a time: start_row and row_limit (100 by default, at most 500), start_column and column_limit (50 by default, at most 200). Returns the revision for set_cell, the delimiter, total_rows and total_columns of the whole sheet, rows, next_row when more rows follow, and more_columns when rows have cells past this page. A file that does not parse as CSV returns invalid_sheet.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -5021,137 +5356,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Recalculate the formulas of one Markdown table in an existing note. A formula cell holds its value, then the formula in a comment: `value %% =FORMULA %%`. Only the value parts change; the formula, the comment, the padding, and every other byte of the note stay. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte. dry_run returns the patches (start_byte, end_byte, replacement) and writes nothing; it works without --allow-write, a write needs --allow-write. A stale expected_revision returns a conflict with the current revision. Returns changed (false when every value is current, and then nothing is written), the patches, and the revision after the write.",
-        annotations(
-            read_only_hint = false,
-            destructive_hint = false,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
-    )]
-    async fn recalculate_table(
-        &self,
-        Parameters(input): Parameters<RecalculateTable>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let choice = match (input.table_index, input.start_byte, input.end_byte) {
-            (Some(index), None, None) => TableChoice::Index(index),
-            (None, Some(start), Some(end)) => TableChoice::Range(start, end),
-            _ => {
-                return Ok(CallToolResult::structured_error(json!({
-                    "error": "invalid_request",
-                    "message": "Give either table_index, or both start_byte and end_byte.",
-                })));
-            }
-        };
-        let dry_run = input.dry_run.unwrap_or(false);
-        if !dry_run && !self.allow_write {
-            return Ok(CallToolResult::structured_error(json!({
-                "error": "read_only",
-                "message": "Start the server with --allow-write to write; dry_run works without it.",
-            })));
-        }
-        if pkm_vault_fs::is_sheet_path(&input.path)
-            || pkm_vault_fs::is_not_markdown_path(&input.path)
-        {
-            return Ok(CallToolResult::structured_error(json!({
-                "error": "not_a_note",
-                "message": "Only Markdown notes have formula tables.",
-            })));
-        }
-        let Ok(revision) = input.expected_revision.parse::<Revision>() else {
-            return Ok(CallToolResult::structured_error(
-                json!({"error": "invalid_revision"}),
-            ));
-        };
-        let vault = Arc::clone(&self.vault);
-        let path = input.path;
-        let reason = input.reason;
-        let outcome = tokio::task::spawn_blocking(
-            move || -> Result<Result<serde_json::Value, serde_json::Value>, VaultError> {
-                let note = vault.read_note(&path)?;
-                let current = note.revision();
-                if current != revision {
-                    return Ok(Err(
-                        json!({"error": "conflict", "current_revision": current.to_string()}),
-                    ));
-                }
-                let source = note.source();
-                let range = match choice {
-                    TableChoice::Index(index) => {
-                        match pkm_core::table_recalc::table_ranges(source).get(index) {
-                            Some(range) => range.clone(),
-                            None => return Ok(Err(json!({"error": "table_not_found"}))),
-                        }
-                    }
-                    TableChoice::Range(start, end) => start..end,
-                };
-                let patches = match pkm_core::table_recalc::recalculate_table(source, range) {
-                    Ok(patches) => patches,
-                    Err(error) => {
-                        return Ok(Err(
-                            json!({"error": "not_a_table", "message": error.to_string()}),
-                        ));
-                    }
-                };
-                let changed = !patches.is_empty();
-                if dry_run || !changed {
-                    return Ok(Ok(json!({
-                        "path": path,
-                        "dry_run": dry_run,
-                        "changed": changed,
-                        "patches": patches_json(&patches),
-                        "revision": current.to_string(),
-                    })));
-                }
-                // One revision-checked edit, as edit_note writes it.
-                let Some(covering) = pkm_core::table_recalc::covering_patch(source, &patches)
-                else {
-                    return Err(VaultError::Io(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "a changed table has no covering patch",
-                    )));
-                };
-                let receipt = vault.edit_note_with_reason(
-                    &path,
-                    current,
-                    covering.start..covering.end,
-                    &covering.replacement,
-                    reason.as_deref(),
-                )?;
-                let mut value = json!({
-                    "path": path,
-                    "dry_run": false,
-                    "changed": true,
-                    "patches": patches_json(&patches),
-                    "revision": receipt.note.revision().to_string(),
-                });
-                if let Some(id) = receipt.recovery_id {
-                    value["recovery_id"] = json!(id);
-                }
-                if let Some(status) = index_after_write(&vault, vec![path.clone()]) {
-                    value["search_index"] = serde_json::to_value(status).unwrap_or_default();
-                }
-                Ok(Ok(value))
-            },
-        )
-        .await
-        .map_err(|_| ErrorData::internal_error("Table recalculation task failed", None))?;
-        let value = match outcome {
-            Ok(Ok(value)) => value,
-            Ok(Err(error)) => return Ok(CallToolResult::structured_error(error)),
-            Err(error) => {
-                return vault_result(Err::<serde_json::Value, VaultError>(error));
-            }
-        };
-        if value["changed"] == true && value["dry_run"] == false {
-            self.written(Ok(CallToolResult::structured(value)))
-        } else {
-            Ok(CallToolResult::structured(value))
-        }
-    }
-
-    #[tool(
-        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), sort (column, direction ascending or descending, stable, numeric-aware, empty cells last), fill_down (column, from_row, to_row; copies the source cell's value and formula comment into the rows below, relative A1 references verbatim, [@Name] follows the row), duplicate_row (row from 1, copy inserted below with references rewritten like an insert), duplicate_column (column from 0, copy inserted right with a uniquely suffixed header), and set_alignment (column, alignment left, center, right, or none; rewrites only that delimiter segment). Only the table's own lines change: padding, line endings (LF or CRLF), and every byte outside the table stay; a formula comment (value %% =FORMULA %%) moves with its cell when its row or column moves, and structural edits (insert, delete, move, sort, duplicate) rewrite A1 references in the same patch so each keeps pointing at the same cell, while fill_down copies them verbatim. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
+        description = "Edit one Markdown table in an existing note with one structural operation, planned as one byte patch by the shared core: set_cell (row, column, value; row 0 is the header), insert_row (row from 1, one past the last appends, values in column order), delete_row, move_row (from, to), insert_column (column, header, values), delete_column, move_column (from, to), sort (column, direction ascending or descending, stable, numeric-aware, empty cells last), fill_down (column, from_row, to_row; copies the source cell's value and formula comment into the rows below, relative A1 references verbatim, [@Name] follows the row), duplicate_row (row from 1, copy inserted below with references rewritten like an insert), duplicate_column (column from 0, copy inserted right with a uniquely suffixed header), and set_alignment (column, alignment left, center, right, or none; rewrites only that delimiter segment). Only the table's own lines change: padding, line endings (LF or CRLF), and every byte outside the table stay; a `%% … %%` cell is plain text; Markdown tables hold no formulas. Convert one to a CSV block or file with `convert_table_to_csv` when formulas are needed. Choose the table by table_index (from 0, in the note's order) or by start_byte and end_byte, not both. dry_run returns the patch (start_byte, end_byte, replacement, or null when nothing changes) and writes nothing; it works without --allow-write, a write needs --allow-write and returns the new revision. A stale expected_revision returns a conflict with the current revision.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5209,7 +5414,7 @@ impl Server {
                 let source = note.source();
                 let range = match choice {
                     TableChoice::Index(index) => {
-                        match pkm_core::table_recalc::table_ranges(source).get(index) {
+                        match pkm_core::table::table_ranges(source).get(index) {
                             Some(range) => range.clone(),
                             None => return Ok(Err(json!({"error": "table_not_found"}))),
                         }
@@ -8461,228 +8666,6 @@ mod tests {
     }
 
     const PARTS: &str = "# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n| Valve | 2 | 10 | 0 %% =B2*C2 %% |\n| Sum | | | %% =SUM(D2:D2) %% |\n\nEnd.\n";
-    const RECALCULATED: &str = "# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n| Valve | 2 | 10 | 20 %% =B2*C2 %% |\n| Sum | | | 20 %% =SUM(D2:D2) %% |\n\nEnd.\n";
-
-    fn recalc_request(value: serde_json::Value) -> Parameters<RecalculateTable> {
-        Parameters(serde_json::from_value(value).unwrap())
-    }
-
-    #[test]
-    fn recalculate_table_is_offered_in_both_modes_and_describes_its_writes() {
-        let root = tempfile::tempdir().unwrap();
-        for allow_write in [false, true] {
-            assert!(
-                server(root.path(), allow_write)
-                    .tool_router
-                    .has_route("recalculate_table")
-            );
-        }
-        let tool = server(root.path(), false)
-            .tool_router
-            .list_all()
-            .into_iter()
-            .find(|tool| tool.name == "recalculate_table")
-            .unwrap();
-        let description = tool.description.unwrap_or_default();
-        for word in ["%% =FORMULA %%", "dry_run", "--allow-write", "conflict"] {
-            assert!(description.contains(word), "{word}");
-        }
-        let annotations = tool.annotations.unwrap();
-        assert_eq!(annotations.read_only_hint, Some(false));
-        assert_eq!(annotations.destructive_hint, Some(false));
-        assert_eq!(annotations.idempotent_hint, Some(true));
-        assert_eq!(annotations.open_world_hint, Some(false));
-    }
-
-    #[tokio::test]
-    async fn recalculate_table_dry_run_returns_patches_and_writes_nothing() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("Parts.md");
-        fs_write(&path, PARTS);
-        let server = server(root.path(), true);
-        let revision = Revision::of(PARTS.as_bytes()).to_string();
-
-        let value = server
-            .recalculate_table(recalc_request(json!({
-                "path": "Parts.md", "expected_revision": revision,
-                "table_index": 0, "dry_run": true,
-            })))
-            .await
-            .unwrap()
-            .structured_content
-            .unwrap();
-        assert_eq!(value["dry_run"], true);
-        assert_eq!(value["changed"], true);
-        assert_eq!(value["revision"], revision);
-        let patches = value["patches"].as_array().unwrap();
-        assert_eq!(patches.len(), 2, "{value}");
-        assert_eq!(patches[0]["replacement"], "20");
-        assert_eq!(patches[1]["replacement"], "20 ");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), PARTS);
-
-        // The patches, applied in reverse, give the recalculated note.
-        let mut applied = PARTS.to_owned();
-        for patch in patches.iter().rev() {
-            let start = patch["start_byte"].as_u64().unwrap() as usize;
-            let end = patch["end_byte"].as_u64().unwrap() as usize;
-            applied.replace_range(start..end, patch["replacement"].as_str().unwrap());
-        }
-        assert_eq!(applied, RECALCULATED);
-    }
-
-    #[tokio::test]
-    async fn recalculate_table_writes_once_and_reports_conflicts() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("Parts.md");
-        fs_write(&path, PARTS);
-        let server = server(root.path(), true);
-        let revision = Revision::of(PARTS.as_bytes()).to_string();
-
-        let written = server
-            .recalculate_table(recalc_request(json!({
-                "path": "Parts.md", "expected_revision": revision,
-                "table_index": 0, "reason": "test",
-            })))
-            .await
-            .unwrap();
-        assert_ne!(written.is_error, Some(true), "{written:?}");
-        let value = written.structured_content.unwrap();
-        assert_eq!(value["changed"], true);
-        assert_eq!(value["dry_run"], false);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), RECALCULATED);
-        let current = Revision::of(RECALCULATED.as_bytes()).to_string();
-        assert_eq!(value["revision"], current);
-
-        // Current values again: no patches, no write, the same revision.
-        let again = server
-            .recalculate_table(recalc_request(json!({
-                "path": "Parts.md", "expected_revision": current, "table_index": 0,
-            })))
-            .await
-            .unwrap()
-            .structured_content
-            .unwrap();
-        assert_eq!(again["changed"], false);
-        assert_eq!(again["patches"], json!([]));
-        assert_eq!(again["revision"], current);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), RECALCULATED);
-
-        // A stale revision is a conflict and writes nothing.
-        let stale = server
-            .recalculate_table(recalc_request(json!({
-                "path": "Parts.md", "expected_revision": revision, "table_index": 0,
-            })))
-            .await
-            .unwrap();
-        assert_eq!(stale.is_error, Some(true));
-        assert_eq!(
-            stale.structured_content.unwrap(),
-            json!({"error": "conflict", "current_revision": current})
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), RECALCULATED);
-    }
-
-    #[tokio::test]
-    async fn recalculate_table_read_only_refuses_writes_but_allows_dry_runs() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("Parts.md");
-        fs_write(&path, PARTS);
-        let server = server(root.path(), false);
-        let revision = Revision::of(PARTS.as_bytes()).to_string();
-
-        let refused = server
-            .recalculate_table(recalc_request(json!({
-                "path": "Parts.md", "expected_revision": revision, "table_index": 0,
-            })))
-            .await
-            .unwrap();
-        assert_eq!(refused.is_error, Some(true));
-        assert_eq!(
-            refused.structured_content.unwrap(),
-            json!({
-                "error": "read_only",
-                "message": "Start the server with --allow-write to write; dry_run works without it.",
-            })
-        );
-
-        let dry = server
-            .recalculate_table(recalc_request(json!({
-                "path": "Parts.md", "expected_revision": revision,
-                "table_index": 0, "dry_run": true,
-            })))
-            .await
-            .unwrap()
-            .structured_content
-            .unwrap();
-        assert_eq!(dry["changed"], true);
-        assert_eq!(dry["patches"].as_array().unwrap().len(), 2);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), PARTS);
-    }
-
-    #[tokio::test]
-    async fn recalculate_table_reports_bad_requests_by_code() {
-        let root = tempfile::tempdir().unwrap();
-        fs_write(&root.path().join("Parts.md"), PARTS);
-        fs_write(&root.path().join("Prices.csv"), "a,b\n1,2\n");
-        let server = server(root.path(), true);
-        let revision = Revision::of(PARTS.as_bytes()).to_string();
-
-        for (extra, code) in [
-            (json!({}), "invalid_request"),
-            (
-                json!({"table_index": 0, "start_byte": 0, "end_byte": 1}),
-                "invalid_request",
-            ),
-            (json!({"start_byte": 0}), "invalid_request"),
-            (json!({"table_index": 3}), "table_not_found"),
-            (json!({"start_byte": 0, "end_byte": 4}), "not_a_table"),
-            (json!({"start_byte": 3, "end_byte": 2}), "not_a_table"),
-        ] {
-            let mut request = json!({
-                "path": "Parts.md", "expected_revision": revision, "dry_run": true,
-            });
-            for (key, value) in extra.as_object().unwrap() {
-                request[key] = value.clone();
-            }
-            let result = server
-                .recalculate_table(recalc_request(request))
-                .await
-                .unwrap();
-            assert_eq!(result.is_error, Some(true));
-            assert_eq!(result.structured_content.unwrap()["error"], code);
-        }
-
-        let malformed = server
-            .recalculate_table(recalc_request(json!({
-                "path": "Parts.md", "expected_revision": "not-a-revision",
-                "table_index": 0, "dry_run": true,
-            })))
-            .await
-            .unwrap();
-        assert_eq!(
-            malformed.structured_content.unwrap(),
-            json!({"error": "invalid_revision"})
-        );
-
-        let sheet = server
-            .recalculate_table(recalc_request(json!({
-                "path": "Prices.csv", "expected_revision": revision,
-                "table_index": 0, "dry_run": true,
-            })))
-            .await
-            .unwrap();
-        assert_eq!(sheet.structured_content.unwrap()["error"], "not_a_note");
-
-        // Unknown fields are not a request of this tool.
-        assert!(
-            serde_json::from_value::<RecalculateTable>(json!({
-                "path": "Parts.md", "expected_revision": revision,
-                "table_index": 0, "colour": "1",
-            }))
-            .is_err()
-        );
-    }
-
     fn edit_table_request(value: serde_json::Value) -> Parameters<EditTable> {
         Parameters(serde_json::from_value(value).unwrap())
     }
@@ -11482,6 +11465,87 @@ mod tests {
         assert!(
             ref_after.contains("[[Details#Details|the details]]"),
             "{ref_after}"
+        );
+    }
+    #[test]
+    fn csv_block_tools_are_routed_in_both_modes_for_dry_runs() {
+        let root = tempfile::tempdir().unwrap();
+        for allow_write in [false, true] {
+            let server = server(root.path(), allow_write);
+            for name in [
+                "read_csv_block",
+                "edit_csv_block",
+                "convert_table_to_csv",
+                "convert_csv_block_to_table",
+            ] {
+                assert!(
+                    server.tool_router.has_route(name),
+                    "{name} missing with allow_write={allow_write}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn csv_block_edit_and_conversion_plan_and_write_byte_patches() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("Block.md");
+        let note = "# Parts\n\n```csv\nname,qty\nPump,2\n```\n\nEnd.\n";
+        fs_write(&path, note);
+        let revision = Revision::of(note.as_bytes()).to_string();
+        let server = server(root.path(), true);
+        fn params<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Parameters<T> {
+            Parameters(serde_json::from_value(value).unwrap())
+        }
+        let read = server
+            .read_csv_block(params(json!({ "path": "Block.md", "index": 0 })))
+            .await
+            .unwrap();
+        let read = read.structured_content.unwrap();
+        assert_eq!(read["grid"]["rows"][1][0], "Pump", "{read}");
+        let dry = server.edit_csv_block(params(json!({
+            "path": "Block.md", "expected_revision": revision, "index": 0,
+            "edit": { "op": "set_cell", "row": 1, "column": 1, "value": "=2*3" }, "dry_run": true,
+        }))).await.unwrap();
+        assert_eq!(dry.structured_content.unwrap()["changed"], true);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            note,
+            "dry run wrote the note"
+        );
+        let written = server
+            .edit_csv_block(params(json!({
+                "path": "Block.md", "expected_revision": revision, "index": 0,
+                "edit": { "op": "set_cell", "row": 1, "column": 1, "value": "=2*3" },
+            })))
+            .await
+            .unwrap();
+        assert!(written.is_error != Some(true), "{written:?}");
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(after, note.replace("Pump,2", "Pump,=2*3"), "{after:?}");
+        let current = written.structured_content.unwrap()["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let table = server
+            .convert_csv_block_to_table(params(json!({
+                "path": "Block.md", "expected_revision": current, "index": 0, "dry_run": true,
+            })))
+            .await
+            .unwrap();
+        let patch = table.structured_content.unwrap()["patch"]["replacement"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(patch.contains("| name | qty |"), "{patch:?}");
+        assert!(
+            patch.contains("| Pump | 6 |"),
+            "formulas become shown values: {patch:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            after,
+            "dry run wrote the note"
         );
     }
 }

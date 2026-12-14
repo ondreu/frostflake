@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
@@ -13,6 +13,22 @@ import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/sr
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types.ts";
 
 const RENAME_KEY = (plan: string) => `pkm-tag-rename-${plan}`;
+
+/** Calls one lazily loaded sheet function with JSON in and out. */
+async function callSheets(name: "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", source: string | null, request: unknown) {
+  const sheets = await loadSheets();
+  const encoder = new TextEncoder();
+  const inputs = source === null ? [encoder.encode(JSON.stringify(request))]
+    : [encoder.encode(source), encoder.encode(JSON.stringify(request))];
+  const [status, bytes] = sheets.call(name, inputs);
+  const text = new TextDecoder().decode(bytes);
+  const output = text ? JSON.parse(text) : null;
+  if (status !== 0 || output?.error) throw { message: output?.error ?? "The CSV table could not be handled." };
+  return output;
+}
+
+const toPatch = (patch: { start_byte: number; end_byte: number; replacement: string } | null) =>
+  patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } : null;
 
 const HEARTH_LAYOUT_PATH = ".frostflake/home/layout.json";
 const MAX_HEARTH_LAYOUT_BYTES = 1024 * 1024;
@@ -1156,6 +1172,21 @@ export function browserHost(
       if (status !== 0) return { error: text || "The sheet is not valid UTF-8." };
       return JSON.parse(text) as SheetFormulas;
     },
+    async csvBlock(source, index) {
+      return await callSheets("pkm_csv_block", source, { index }) as CsvBlockData;
+    },
+    async planCsvBlockEdit(source, index, edit) {
+      return toPatch(await callSheets("pkm_csv_block_edit", source, { index, edit }));
+    },
+    async tableToCsvBlock(source, start, end, info) {
+      return toPatch(await callSheets("pkm_table_to_csv_block", source, { start, end, info }));
+    },
+    async csvBlockToTable(source, index) {
+      return toPatch(await callSheets("pkm_csv_block_to_table", source, { index }));
+    },
+    async csvToMarkdownTable(csv, delimiter) {
+      return (await callSheets("pkm_csv_to_markdown_table", csv, { delimiter: delimiter ?? null })).markdown as string;
+    },
     async exportXlsx(name, rows) {
       const sheets = await loadSheets();
       const request = new TextEncoder().encode(JSON.stringify({ name, rows }));
@@ -1342,9 +1373,6 @@ export function browserHost(
     },
     async planTableEdit(source, unit, edit) {
       return core.planTableEdit(source, unit.start, unit.end, edit);
-    },
-    async recalculateTable(source, unit) {
-      return await core.recalculateTable(source, unit.start, unit.end);
     },
     async planPropertyEdit(source, edit) {
       // The core checks declared kinds against this vault's types text before

@@ -2443,6 +2443,13 @@ Gate 49053066723 on `e13a326`: all five other jobs green; desktop reached the tw
 
 Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop apps paired over loopback and synced a note byte for byte") but the Node process stayed alive because the second tauri-driver's WebKit child kept a stdio pipe open; CI cancelled the job at its timeout. The harness now kills the driver's process group and exits cleanly. Final gate is dispatched on the exact fix SHA; no further commit follows a green run.
 
+## CSV tables (branch `iris/csv-tables`)
+
+- Formulas live only in CSV. Markdown `value %% =FORMULA %%` cell storage, `pkm_core::table_recalc`, the `recalculateTable` host methods and MCP tool, the Markdown grid formula bar and their tests/fixtures were removed. A `%% … %%` Markdown cell is plain text; Markdown tables keep cell/row/column edits, sort, alignment and export.
+- New `pkm_core::csv_block` locates `csv`/`tsv` fences and plans cell and row byte patches inside them; `table_to_block`/`block_to_table` convert both ways. `pkm_core::sheet` gained row insert/delete patches. Display values come from `pkm-formula` and are never written.
+- Hosts: lazy `pkm_sheets.wasm` exports (`pkm_csv_block`, `pkm_csv_block_edit`, `pkm_table_to_csv_block`, `pkm_csv_block_to_table`, `pkm_csv_to_markdown_table`), desktop Tauri commands, and MCP `read_csv_block`, `edit_csv_block`, `convert_table_to_csv` (block/file with `dry_run`) and `convert_csv_block_to_table`.
+- UI: a fence renders as the CSV grid; `![[name.csv]]` embeds as the same grid; a Markdown table's Add formula / leading `=` offers conversion to a CSV block (default) or a CSV attachment. Web (OPFS and IndexedDB), Linux desktop and the phone layout share the components; `web_spike` and `desktop_window` exercise the four journeys.
+
 ## Android secret store and recovery-kit restore (iris/android-secret-store)
 
 - Root cause: R8 stripped every member of the JNI-only Kotlin helper from the
@@ -2474,3 +2481,5 @@ Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop 
   settle and re-enters Hearth whenever the search field is gone.
 - Final six-job gate: see the task report for the final SHA and run number; no
   success is claimed here without its result.
+
+- Size gate: `pkm_web.wasm` unchanged at 466,275 Brotli bytes (cap 570,000). The lazy `pkm_sheets_web.wasm` measured 115,658 Brotli bytes after the CSV block ABI, up from 98,920 on `origin/main`; its module cap moved 104,000 -> 120,000 with the measurement recorded in `crates/pkm-syntax/harness/wasm-size.mjs` (the same precedent as Mermaid). No WASM imports.

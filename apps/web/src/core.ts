@@ -248,8 +248,6 @@ export type Core = {
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a structural Markdown table edit in the unit at `start..end`; throws `{message}`. */
   planTableEdit(source: string, start: number, end: number, edit: TableEdit): Patch | null;
-  /** The byte patches that recalculate the table unit at `start..end`; throws `{message}`. */
-  recalculateTable(source: string, start: number, end: number): Promise<Patch[]>;
   planCanvasEdit(source: string, edit: CanvasCardEdit): Patch | null;
   /** One byte patch for a list of canvas changes, or null when nothing changes; throws `{message}`. */
   planCanvasChanges(source: string, changes: CanvasChange[]): Patch | null;
@@ -446,6 +444,11 @@ type SheetsExports = {
   pkm_sheet(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_sheet_formulas(ptr: number, len: number): number;
+  pkm_csv_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_csv_block_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_table_to_csv_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_csv_block_to_table(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_csv_to_markdown_table(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_xlsx_export(ptr: number, len: number): number;
   pkm_template_from_fields(ptr: number, len: number): number;
   pkm_base_view_edit(ptr: number, len: number): number;
@@ -464,7 +467,7 @@ let sheetsModule: Promise<SheetsExports> | null = null;
  * except the result stays bytes so an XLSX workbook is not decoded as text.
  */
 export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): Promise<{
-  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_object_definitions" | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_object_definitions" | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition" | "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   sheetsModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -500,6 +503,16 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
                           ? swasm.pkm_planned_base(args[0], args[1])
                           : name === "pkm_has_definition"
                             ? swasm.pkm_has_definition(args[0], args[1])
+                            : name === "pkm_csv_block"
+                              ? swasm.pkm_csv_block(args[0], args[1], args[2], args[3])
+                              : name === "pkm_csv_block_edit"
+                                ? swasm.pkm_csv_block_edit(args[0], args[1], args[2], args[3])
+                                : name === "pkm_table_to_csv_block"
+                                  ? swasm.pkm_table_to_csv_block(args[0], args[1], args[2], args[3])
+                                  : name === "pkm_csv_block_to_table"
+                                    ? swasm.pkm_csv_block_to_table(args[0], args[1], args[2], args[3])
+                                    : name === "pkm_csv_to_markdown_table"
+                                      ? swasm.pkm_csv_to_markdown_table(args[0], args[1], args[2], args[3])
                             : swasm.pkm_base_view_edit(args[0], args[1]);
       } finally {
         for (const [ptr, len] of allocations) swasm.pkm_free(ptr, len);
@@ -620,7 +633,6 @@ type WorkflowsExports = {
   pkm_result_ptr(): number;
   pkm_result_len(): number;
   pkm_query_base(ptr: number, len: number): number;
-  pkm_table_recalculate(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_graph(ptr: number, len: number): number;
   pkm_similar_pairs(ptr: number, len: number): number;
   pkm_tag_tree(ptr: number, len: number): number;
@@ -1249,18 +1261,6 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0 || output?.error) throw { message: output?.error ?? "The table could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
-    },
-    async recalculateTable(source, start, end) {
-      const request = JSON.stringify({ start, end });
-      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
-      const { call } = await loadWorkflows();
-      const [status, text] = call("pkm_table_recalculate", inputs);
-      const output = JSON.parse(text);
-      if (status !== 0) throw { message: output?.message ?? output?.error ?? "The table could not be recalculated." };
-      if (output?.error) throw { message: output.error };
-      return (output?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
-        startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
-      }));
     },
     resolveLink(paths, source, target) {
       const request = new TextEncoder().encode(JSON.stringify({ paths, source, target }));
