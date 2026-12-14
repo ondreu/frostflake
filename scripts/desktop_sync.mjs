@@ -181,7 +181,23 @@ async function replace(window, text, replacement) {
     .find((b) => b.textContent.trim() === 'Save change')?.disabled === false;`);
   await window.run("document.querySelector('p.status').textContent = ''");
   await window.click(await window.button("Save change"));
-  await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
+  try {
+    await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
+  } catch (error) {
+    // The save never reported: record the editor state that explains why
+    // (a still-full replacement means save() returned early or hung; the
+    // setup state names a refused write).
+    const state = await window.run(`return JSON.stringify({
+      status: document.querySelector('p.status')?.textContent ?? null,
+      busy: document.querySelector('form.replacement textarea')?.disabled ?? null,
+      draft: document.querySelector('form.replacement textarea')?.value ?? null,
+      saveDisabled: [...document.querySelectorAll('button')]
+        .find((b) => b.textContent.trim() === 'Save change')?.disabled ?? null,
+      selected: document.querySelector('pre.selection')?.textContent ?? null,
+      sync: document.querySelector('.sync-state')?.textContent ?? null,
+    })`).catch(() => "(unreadable)");
+    throw new Error(`${error.message} editor state: ${state}`);
+  }
 }
 
 const workspace = await mkdtemp(join(tmpdir(), "pkm-desktop-sync-"));
