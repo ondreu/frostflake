@@ -215,6 +215,17 @@ fi
 if [ $overall -eq 0 ]; then
   # Synthetic note into A's vault (BOM + CRLF), then wait for the server
   # to hold a head for it.
+  # Starter content already creates heads, so compare against a baseline
+  # taken immediately before the synthetic note is written.
+  BASE_HEADS=$(python3 - "$SERVER_STATE/sync.sqlite3" <<'PY'
+import sqlite3, sys
+try:
+    db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    print(db.execute("select count(*) from heads").fetchone()[0])
+except Exception:
+    print(0)
+PY
+)
   printf '\xEF\xBB\xBF# Kit restore note\r\n\r\nSynthetic bytes for the restore check.\r\nSecond line stays.\r\n' > "$WORK/note.md"
   EXPECTED_SHA=$(sha256sum "$WORK/note.md" | awk '{print $1}')
   "$ADB" shell mkdir -p "$DATA/vaults/KitA/Inbox" >/dev/null
@@ -227,22 +238,21 @@ if [ $overall -eq 0 ]; then
 import sqlite3, sys
 try:
     db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
-    files = [row[0] for row in db.execute("select file_id from heads")]
-    print(sum(1 for name in files if "KitNote" in name))
+    print(db.execute("select count(*) from heads").fetchone()[0])
 except Exception:
     print(0)
 PY
 )
-    [ "${note_heads:-0}" -ge 1 ] && { synced=1; break; }
+    [ "${note_heads:-0}" -gt "${BASE_HEADS:-0}" ] && { synced=1; break; }
     sleep 2
   done
   if [ $synced -ne 1 ]; then
-    # Paths only; no vault content or credentials.
-    python3 - "$SERVER_STATE/sync.sqlite3" <<'PY'
+    # Counts only; no vault content or credentials.
+    python3 - "$SERVER_STATE/sync.sqlite3" "$BASE_HEADS" <<'PY'
 import sqlite3, sys
 try:
     db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
-    print("server head file ids:", [row[0] for row in db.execute("select file_id from heads")][:30])
+    print("server heads baseline/current:", sys.argv[2], db.execute("select count(*) from heads").fetchone()[0])
 except Exception as error:
     print("server head query failed:", type(error).__name__)
 PY
@@ -329,11 +339,11 @@ if [ $overall -eq 0 ]; then
     verdict note_byte_for_byte 0; overall=1
     # Failure diagnostics: paths and hashes only (synthetic data).
     "$ADB" shell "ls -la '$DATA/vaults/KitB/Inbox' 2>/dev/null; find '$DATA/vaults' -name 'KitNote.md' -exec ls -l {} + -exec sha256sum {} + 2>/dev/null" 2>/dev/null | tr -d '\r' | head -20 || true
-    python3 - "$SERVER_STATE/sync.sqlite3" <<'PY'
+    python3 - "$SERVER_STATE/sync.sqlite3" "$BASE_HEADS" <<'PY'
 import sqlite3, sys
 try:
     db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
-    print("server head file ids:", [row[0] for row in db.execute("select file_id from heads")][:30])
+    print("server heads baseline/current:", sys.argv[2], db.execute("select count(*) from heads").fetchone()[0])
 except Exception as error:
     print("server head query failed:", type(error).__name__)
 PY
