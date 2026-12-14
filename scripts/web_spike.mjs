@@ -4503,44 +4503,118 @@ async function graphWorkspace(kind, url) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await openPage(context, url, kind);
     const prose = "Glacier studies crystal formation through repeated temperature and pressure measurements.";
-    await putExternal(page, "Glacier.md", encode(`# Glacier\n\n${prose}\n\n[[Ice]] and [[Unmade note]].\n`));
-    await putExternal(page, "Ice.md", encode(`# Ice\n\n${prose}\n`));
+    await putExternal(page, "Glacier.md", encode(`---\ntags: [work]\n---\n# Glacier\n\n${prose}\n\n[[Ice]] and [[Unmade note]].\n`));
+    await putExternal(page, "Ice.md", encode(`---\ntags: [home]\n---\n# Ice\n\n${prose}\n`));
+    await putExternal(page, "Inbox/Lonely.md", encode(`# Lonely\n\n${prose}\n`));
     await page.reload();
     await openNote(page, "Glacier.md", "preview");
     const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
     await navigation.getByRole("button", { name: "Graph", exact: true }).click();
     const graph = page.locator("section.glacier-graph");
     const map = graph.locator("svg.graph");
+    const nodes = map.locator(".graph-node");
     await graph.getByRole("button", { name: "This note", pressed: true }).waitFor();
     await map.locator(".graph-node.ghost").waitFor();
-    await map.locator(".graph-similar line").first().waitFor({ state: "attached" });
-    const opacity = Number(await map.locator(".graph-similar line").first().getAttribute("opacity"));
-    assert.ok(opacity > 0 && opacity <= 0.7);
-    assert.equal(await map.locator(".graph-edges line").count(), 2);
-    const initial = await map.getAttribute("viewBox");
+    const initialView = await map.getAttribute("viewBox");
+
+    // Zoom and Fit keep the same contract as the draft.
     await graph.getByRole("button", { name: "Zoom in" }).click();
-    assert.notEqual(await map.getAttribute("viewBox"), initial);
+    assert.notEqual(await map.getAttribute("viewBox"), initialView, "zoom changes the viewBox");
     await graph.getByRole("button", { name: "Fit graph" }).click();
-    assert.equal(await map.getAttribute("viewBox"), initial);
+    assert.equal(await map.getAttribute("viewBox"), initialView, "Fit restores the viewBox");
+
+    // Hover highlights neighbours and dims unrelated notes.
+    await map.getByRole("button", { name: "Open Ice", exact: true }).hover();
+    await map.locator(".graph-node.dim").first().waitFor();
+    assert.ok(await map.locator(".graph-node.dim").count() >= 1, "hover dims unrelated nodes");
+
+    // Dragging a node pins it under the pointer and the force engine follows.
+    const dragged = map.locator('.graph-node[data-id="Ice.md"]');
+    await dragged.waitFor();
+    const before = await dragged.evaluate((element) => ({ x: Number(element.dataset.x), y: Number(element.dataset.y) }));
+    const box = await dragged.boundingBox();
+    assert.ok(box, "dragged node has a hit box");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 + 45, { steps: 8 });
+    await page.mouse.up();
+    const after = await dragged.evaluate((element) => ({ x: Number(element.dataset.x), y: Number(element.dataset.y) }));
+    assert.ok(Math.abs(after.x - before.x) + Math.abs(after.y - before.y) > 40,
+      `dragging must move the node: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+
+    // Click opens the note; the relationships list is gone.
+    await graph.getByRole("button", { name: "Open Ice", exact: true }).click();
+    const beside = page.getByRole("region", { name: "Open beside" });
+    await beside.getByRole("heading", { name: "Ice", level: 3 }).waitFor();
+    assert.equal(await graph.locator(".graph-relationships").count(), 0, "no Graph relationships section");
+    await beside.getByRole("button", { name: "Close second editor", exact: true }).click();
+
+    // Filters remove nodes from the canvas hit layer and remap edges.
+    await graph.getByRole("button", { name: "Whole vault" }).click();
+    await map.locator('.graph-node[data-id="Inbox/Lonely.md"]').waitFor();
+    const all = await nodes.count();
+    await graph.getByLabel("Filters", { exact: true }).press("Enter");
+    const panel = graph.locator(".graph-filter-list");
+    await panel.getByRole("checkbox", { name: "home", exact: true }).check();
+    await map.locator('.graph-node[data-id="Ice.md"]').waitFor({ state: "detached" });
+    assert.ok(await nodes.count() < all, "tag filter hides nodes");
+    await panel.getByRole("checkbox", { name: "home", exact: true }).uncheck();
+    await map.locator('.graph-node[data-id="Ice.md"]').waitFor();
+    await panel.getByRole("checkbox", { name: "Hide orphan notes" }).check();
+    await map.locator('.graph-node[data-id="Inbox/Lonely.md"]').waitFor({ state: "detached" });
+    await panel.getByRole("checkbox", { name: "Hide orphan notes" }).uncheck();
     await graph.getByLabel("Graph options", { exact: true }).press("Enter");
     await graph.getByRole("checkbox", { name: "Show ghost nodes" }).uncheck();
     await map.locator(".graph-node.ghost").waitFor({ state: "detached" });
-    assert.equal(await map.locator(".graph-edges line").count(), 1);
-    await graph.getByRole("checkbox", { name: "Show similar notes" }).uncheck();
-    assert.equal(await map.locator(".graph-similar line").count(), 0);
-    await map.getByRole("button", { name: "Open Ice", exact: true }).click();
-    const beside = page.getByRole("region", { name: "Open beside" });
-    await beside.getByRole("heading", { name: "Ice", level: 3 }).waitFor();
-    await beside.getByRole("button", { name: "Close second editor", exact: true }).click();
-    await graph.getByText("Graph relationships", { exact: true }).press("Enter");
-    await graph.locator(".graph-relationships").getByRole("button", { name: "Ice", exact: true }).press("Enter");
-    await page.getByRole("region", { name: "Open beside" }).getByRole("heading", { name: "Ice", level: 3 }).waitFor();
+
+    // Force sliders are live keyboard-accessible controls.
+    const slider = graph.getByRole("slider", { name: "Repulsion" });
+    const readout = graph.locator(".graph-slider", { has: slider }).locator("output");
+    const oldForce = await readout.textContent();
+    await slider.focus();
+    for (let step = 0; step < 4; step += 1) await page.keyboard.press("ArrowRight");
+    assert.notEqual(await readout.textContent(), oldForce, "repulsion slider updates");
+
+    // Both themes and densities, plus a real phone-width toolbar pass.
+    const shots = resolve("test-results", "graph-force");
+    await mkdir(shots, { recursive: true });
+    const stage = graph.locator(".graph-stage");
+    for (const theme of ["light", "dark"]) {
+      for (const density of ["comfortable", "compact"]) {
+        await page.evaluate(([nextTheme, nextDensity]) => {
+          document.documentElement.dataset.theme = nextTheme;
+          document.documentElement.dataset.density = nextDensity;
+        }, [theme, density]);
+        await stage.screenshot({ path: resolve(shots, `graph-desktop-${theme}-${density}.png`), animations: "disabled" });
+      }
+    }
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "light";
+      document.documentElement.dataset.density = "comfortable";
+    });
+    await stage.waitFor();
+    const filtersDetails = graph.locator(".graph-filters-panel");
+    if (!(await filtersDetails.evaluate((element) => element.open))) {
+      await graph.getByLabel("Filters", { exact: true }).press("Enter");
+    }
+    const phonePanel = graph.locator(".graph-filter-list");
+    await phonePanel.waitFor();
+    const phoneSlider = graph.getByRole("slider", { name: "Gravity" });
+    await phoneSlider.focus();
+    const oldGravity = await graph.locator(".graph-slider", { has: phoneSlider }).locator("output").textContent();
+    await page.keyboard.press("ArrowRight");
+    assert.notEqual(await graph.locator(".graph-slider", { has: phoneSlider }).locator("output").textContent(),
+      oldGravity, "phone slider works");
+    await stage.screenshot({ path: resolve(shots, "graph-phone-light.png"), animations: "disabled" });
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await stage.screenshot({ path: resolve(shots, "graph-phone-dark.png"), animations: "disabled" });
+    await graph.getByRole("button", { name: "Fit graph" }).click();
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
   }
 }
-
 async function tasksWorkspace(kind, url) {
   const browser = await browserType.launch();
   try {
