@@ -1965,6 +1965,17 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   for (const text of desktopPrompts) assert.match(String(text), /run:read/);
   console.log("vault API habits: daily notes and CSV grants, bytes and streaks verified");
 
+  // Conflict resolver ships in the same shared UI bundle on desktop: its
+  // responsive compare-view rules must be present in the running window.
+  const resolverStyles = await habits.run(`(() => {
+    try {
+      return [...document.styleSheets].some((sheet) => [...sheet.cssRules]
+        .some((rule) => rule.cssText.includes("conflict-threeway")));
+    } catch { return false; }
+  })()`);
+  assert.equal(resolverStyles, true, "the conflict resolver styles are in the desktop window");
+  console.log("conflict resolver: shared compare view is present in the desktop window");
+
   console.log(JSON.stringify({
     sheets_followup: {
       formula: "6", xlsx_bytes: xlsx.length, definition: "type: cards",

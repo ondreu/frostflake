@@ -3177,9 +3177,9 @@ impl Server {
         input: Parameters<ProposeConflictExit>,
     ) -> Result<CallToolResult, ErrorData> {
         let input = input.0;
-        let exit = input.exit.as_str();
+        let exit = input.exit.clone();
         if !matches!(
-            exit,
+            exit.as_str(),
             "adopt_mine" | "adopt_theirs" | "adopt_merged" | "keep_both" | "discard" | "later"
         ) {
             return vault_result(Err::<Value, _>(VaultError::Io(std::io::Error::new(
@@ -3233,7 +3233,7 @@ impl Server {
             }
             if !found {
                 return Ok::<_, VaultError>(json!({
-                    "path": input.path, "pending": false, "exit": exit,
+                    "path": input.path.clone(), "pending": false, "exit": exit.clone(),
                 }));
             }
             let note = vault.read_note(&input.path)?;

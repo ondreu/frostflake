@@ -1,10 +1,10 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
-import { workingStore } from "../../../packages/ui/src/conflict-host.ts";
+import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import { captureFileName, capturePath, inboxGroups, moveTarget, renderCapture, appendCaptureBody, captureBody } from "../../../packages/ui/src/inbox-model.ts";
 import type { NoteStore } from "./storage.ts";
 import {
@@ -579,7 +579,7 @@ export function browserHost(
     const present = new Set(await store.list());
     return paths.map((path) => ({ path, missing: !present.has(path) }));
   };
-  return {
+  const host: NoteHost = {
     async capabilities() {
       return { write: !readOnly, batch: false, recover: false, search: true };
     },
@@ -1303,9 +1303,15 @@ export function browserHost(
     },
     async mergeConflict(base, ours, theirs) { return core.mergeNotes(base, ours, theirs); },
     async recordConflictWorking(vaultKey, path, source, revision) {
-      workingStore(vaultKey).set(path, { source, revision });
+      for (const key of new Set([vaultKey, "", store.name])) workingStore(key).set(path, { source, revision });
     },
-    async conflictWorking(vaultKey, path) { return workingStore(vaultKey).get(path); },
+    async conflictWorking(vaultKey, path) {
+      for (const key of new Set([vaultKey, "", store.name])) {
+        const found = workingStore(key).get(path);
+        if (found) return found;
+      }
+      return null;
+    },
     async listConflicts() {
       const paths = await store.list();
       const copies = await core.conflicts(paths);
@@ -2574,4 +2580,13 @@ export function browserHost(
       }
     },
   };
+  Object.assign(host, {
+    async resolveConflictExit(path: string, exit: ConflictExit, merged: string | null, taken: string[]) {
+      const records = await pendingSync?.().pendingConflicts() ?? [];
+      const record = records.find((item) => item.path === path);
+      if (!record) return { ok: false, cleared: false, snapshotToken: "", siblingPath: null };
+      return runConflictExit(host, record, exit, merged, draftVaultId ?? store.name, taken);
+    },
+  });
+  return host;
 }

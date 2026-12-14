@@ -8,9 +8,11 @@ import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import type { HearthLayout, HearthSnapshot } from "./hearth-types";
 import type { Patch, Step, Unit } from "./units";
+import type { ConflictExit } from "./conflict-exits";
 import type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
 
 export type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
+export type { ConflictExit } from "./conflict-exits";
 
 export type { FileKind, FolderEntry, FolderPage } from "./tree";
 export { folderPage, kindFromName } from "./tree";
@@ -1040,6 +1042,9 @@ export interface NoteHost {
   recordConflictWorking?(vaultKey: string, path: string, source: string, revision: string): Promise<void>;
   /** The recorded working revision, when one exists. */
   conflictWorking?(vaultKey: string, path: string): Promise<{ source: string; revision: string } | null>;
+  /** Applies one exit as one revision-checked, snapshotted write. */
+  resolveConflictExit?(path: string, exit: ConflictExit, merged: string | null, taken: string[]):
+    Promise<{ ok: boolean; cleared: boolean; snapshotToken: string; siblingPath: string | null }>;
   /**
    * A note's retained versions in sync history, newest first: every
    * version the sync source keeps, including both sides of a pending

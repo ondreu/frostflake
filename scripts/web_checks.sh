@@ -35,6 +35,8 @@ node scripts/web_drafts.mjs --store indexeddb --throttle --burst-only "$@"
 node scripts/web_fresh_note.mjs "$@"
 node scripts/web_sync.mjs target/debug "$@"
 node scripts/web_sync.mjs target/debug --store indexeddb "$@"
+node scripts/web_conflict_resolver.mjs target/debug --store opfs
+node scripts/web_conflict_resolver.mjs target/debug --store indexeddb
 node scripts/web_welcome.mjs "$@"
 node scripts/web_mobile.mjs "$@"
 node scripts/web_shell.mjs "$@"

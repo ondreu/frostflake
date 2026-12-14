@@ -89,7 +89,20 @@ export function ConflictBanner({ host, path, vaultKey, canWrite, revision, onCha
     let active = true;
     void (async () => {
       const records = await host.listPendingConflicts?.() ?? [];
-      const found = records.find((item) => item.path === path) ?? null;
+      const raw = records.find((item) => item.path === path) ?? null;
+      // Server sync records carry revisions, not texts: load both sides and
+      // the base the same way the settings review does.
+      let found = raw;
+      if (raw && (raw.shown === undefined || raw.other === undefined) && host.readNoteVersion) {
+        try {
+          const [shown, other, base] = await Promise.all([
+            raw.shown_revision ? host.readNoteVersion(path, raw.shown_revision) : Promise.resolve(null),
+            raw.other_revision ? host.readNoteVersion(path, raw.other_revision) : Promise.resolve(null),
+            raw.base_revision ? host.readNoteVersion(path, raw.base_revision).catch(() => null) : Promise.resolve(null),
+          ]);
+          found = { ...raw, shown: shown?.source, other: other?.source, base: base?.source ?? raw.base };
+        } catch { found = raw; }
+      }
       const working = await host.conflictWorking?.(vaultKey, path).catch(() => null);
       if (!active) return;
       setRecord(found);

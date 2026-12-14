@@ -2560,3 +2560,24 @@ Run 49431312439: check, web, desktop, docker, windows, supply-chain all green. H
 
 ## Fix task C, Hearth/Quick access/artifacts (`claude/gate-he2`, `323dc6f4`, December 15, 2026)
 Run 49436195960: all six jobs green after one web rerun (first attempt: `web_drafts.mjs` twoTabsMerge `page.reload` timeout, second occurrence since gate c4). Branch harness `web_fix_hearth_1214` 9/9; unit suite 474/474 on the branch.
+
+## Conflict resolver, kept simple (December 14)
+
+- Design: `docs/design/flows/conflict-resolver.md`; scope in `plan.md`; Plainva
+  background in `docs/design/plainva-comparison.md` sections 2 and 5.
+- RED: `node --experimental-strip-types --test packages/ui/tests/conflict-exits.test.ts`
+  on the stub commit `32f6f49b6c` exited 1 (exact bytes, undo, working copy all
+  failed on assertions). GREEN: the same command exited 0 with 9/9 passing on
+  the following commit.
+- web journey: `scripts/web_conflict_resolver.mjs` runs two devices against a
+  real sync server, checks the rendered banner, types in the banner state and
+  applies every applicable exit (including Later then Adopt).
+- desktop: `scripts/desktop_window.mjs` asserts the shared compare-view styles
+  are present in the running desktop window.
+- MCP: `propose_conflict_exit` is read-only; applying an exit needs `--allow-write`
+  and the user's confirmation through the existing write tools.
+- Final gate: all six jobs passed on the final pushed SHA; the run id is in the
+  task report. Earlier gates exposed a borrowed-string compile error, a WebKit
+  assertion with no return value, a hidden phone-only tab selector and a
+  journey HTTP server that kept Node alive past the end of the suite; each was
+  fixed with a failing-first check and re-gated.
