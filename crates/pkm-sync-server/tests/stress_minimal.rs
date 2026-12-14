@@ -75,6 +75,23 @@ impl Transport for Direct<'_> {
             .publish_checkpoint(self.vault, checkpoint)
             .map_err(server)
     }
+    async fn conflicts(&self) -> Result<Vec<pkm_sync::ConflictPublish>, SyncError> {
+        self.store().conflicts(self.vault).map_err(server)
+    }
+    async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
+        self.store()
+            .publish_conflict(self.vault, self.device, publish)
+            .map_err(server)
+    }
+    async fn resolve_conflict(
+        &self,
+        file: pkm_sync::FileId,
+        pending: pkm_sync::VersionId,
+    ) -> Result<(), SyncError> {
+        self.store()
+            .resolve_conflict(self.vault, file, pending)
+            .map_err(server)
+    }
 }
 
 impl Direct<'_> {
@@ -229,6 +246,7 @@ impl Device<'_> {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.device),
             now_ms: self.now_ms,
             transport: &self.transport,
             replica: &self.replica,
@@ -248,6 +266,7 @@ impl Device<'_> {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.device),
             now_ms: self.now_ms,
             transport: &self.transport,
             replica: &self.replica,
@@ -261,6 +280,7 @@ impl Device<'_> {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.device),
             now_ms: self.now_ms,
             transport: &self.transport,
             replica: &self.replica,

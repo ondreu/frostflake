@@ -58,8 +58,23 @@ export type DeleteNoteRequest = { path: string; expectedRevision: string };
 /** One inbound link a delete broke (or would break): its note, the link as written, its target's file part, and its byte range. */
 export type BrokenLink = { path: string; link: string; target: string; start_byte: number; end_byte: number };
 
-/** What a delete reports: the inbound links it broke. */
-export type DeleteNoteResult = { brokenLinks: BrokenLink[] };
+/** What a delete reports: the inbound links it broke, and where the
+ * file waits in the trash (older hosts omit it). */
+export type DeleteNoteResult = { brokenLinks: BrokenLink[]; trashPath?: string };
+
+/** One file waiting in the trash: its name, where it came from, when. */
+export type TrashEntry = {
+  trashPath: string;
+  originalPath: string;
+  originalFolder: string;
+  name: string;
+  deletedAtMs: number;
+  revision: string;
+};
+
+/** What a restore reports: where the file landed, and whether the
+ * original path was taken (so it landed at a numbered name). */
+export type RestoreResult = { path: string; originalPath: string; taken: boolean };
 
 /** Applies every patch or none, against the revision the editor read. */
 export type EditRequest = {
@@ -502,6 +517,22 @@ export interface NoteHost {
    * Optional like `moveNote`.
    */
   deleteNote?(request: DeleteNoteRequest): Promise<DeleteNoteResult>;
+  /**
+   * Every file waiting in the vault trash (`.trash/`), newest first.
+   * Optional: a host without a trash leaves it out.
+   */
+  listTrash?(): Promise<TrashEntry[]>;
+  /**
+   * Moves a trashed file back to its original path (numbered when that
+   * path is taken). Throws `{kind: "failed", code}` on failure.
+   * Optional like `listTrash`.
+   */
+  restoreFromTrash?(trashPath: string): Promise<RestoreResult>;
+  /**
+   * Deletes a trashed file forever, sidecar included. Only ever call
+   * this behind a confirmation. Optional like `listTrash`.
+   */
+  deleteForever?(trashPath: string): Promise<void>;
   /**
    * The inbound links deleting `path` would break, without writing.
    * Optional like `moveNote`.

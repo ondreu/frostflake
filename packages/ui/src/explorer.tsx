@@ -22,7 +22,7 @@ function ancestors(path: string): string[] {
   return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
-export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, newDrawing, onImported }: {
+export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, newDrawing, onImported, onDeleted }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
@@ -34,6 +34,9 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   newDrawing?: (folder: string) => void;
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
   onImported?: (path: string) => void;
+  /** A file was moved to the trash from a row: the shell says so and
+   * refreshes (closing an open tab for it). */
+  onDeleted?: (path: string, trashPath?: string) => void;
 }) {
   const { settings } = useSettings();
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
@@ -136,6 +139,24 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
     }
   }
 
+  const [deleting, setDeleting] = useState<string | null>(null);
+
+  /** Moves a row's file to the trash at its current revision. */
+  async function deleteFromRow(path: string) {
+    if (!host.deleteNote || deleting) return;
+    setDeleting(path);
+    try {
+      const snap = await host.readNote(path);
+      const result = await host.deleteNote({ path, expectedRevision: snap.revision });
+      onDeleted?.(path, result.trashPath);
+      void load(path.slice(0, Math.max(0, path.lastIndexOf("/"))));
+    } catch {
+      // The shell keeps the error text; a refused delete changes nothing.
+    } finally {
+      setDeleting(null);
+    }
+  }
+
   function toggle(folder: string) {
     const next = new Set(expanded);
     if (next.has(folder)) next.delete(folder);
@@ -173,7 +194,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
             {expanded.has(entry.path) && render(entry.path, depth + 1)}
           </li>
         ) : (
-          <li key={entry.path}>
+          <li key={entry.path} className="tree-file">
             <button type="button" className="row tree-row" aria-current={entry.path === current} title={entry.path}
               data-open-path={entry.path} aria-keyshortcuts={openBeside ? "Control+Enter" : undefined}
               data-drop-folder={entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")))}
@@ -189,6 +210,14 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
               <Icon name={entry.kind === "base" || entry.kind === "sheet" ? "table" : entry.kind === "canvas" ? "canvas" : entry.kind === "drawing" ? "drawing" : "file"} />
               <span>{entry.kind === "drawing" ? drawingName(entry.name) : entry.name.replace(/\.(md|base|csv|canvas)$/i, "")}</span>
             </button>
+            {host.deleteNote && !disabled && /\.(md|csv|tsv|base|canvas|excalidraw)$/i.test(entry.path) && (
+              <button type="button" className="icobtn tree-delete"
+                aria-label={t("trash.deleteNamed", "Delete {name}", { name: entry.name })}
+                title={t("trash.delete", "Delete note")} disabled={deleting === entry.path}
+                onClick={() => void deleteFromRow(entry.path)}>
+                <Icon name="trash" />
+              </button>
+            )}
           </li>
         ))}
         {listing.next && (
@@ -477,7 +506,7 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
 }
 
 /** Explorer modes are kept on this device. */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects, newDrawing, openBeside, tools, onImported }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, objects, newDrawing, openBeside, tools, onImported, onDeleted }: {
   host: NoteHost;
   current?: string;
   open: (path: string) => void;
@@ -491,6 +520,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
   newDrawing?: (folder: string) => void;
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
   onImported?: (path: string) => void;
+  /** A file was moved to the trash from a row (see `Explorer`). */
+  onDeleted?: (path: string, trashPath?: string) => void;
 }) {
   const [stored, setMode] = useState<ExplorerMode>(loadMode);
   const mode = stored === "objects" && objects ? "objects" : stored === "tags" && host.tagTree ? "tags" : "files";
@@ -511,7 +542,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
         {tools}
       </div>
       {mode === "files"
-        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} openBeside={openBeside} newDrawing={newDrawing} onImported={onImported} />
+        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} openBeside={openBeside} newDrawing={newDrawing} onImported={onImported} onDeleted={onDeleted} />
         : mode === "tags" ? <TagExplorer host={host} refresh={refresh} open={open} />
           : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
     </section>

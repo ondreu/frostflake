@@ -127,13 +127,13 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
             "suggest_links", "weekly_review", "complete_task", "restore_kit",
-            "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment"}, tools
+            "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox", "create_from_template", "insert_template")), tools
+                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox", "create_from_template", "insert_template", "restore_from_trash")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -356,12 +356,13 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs", "graph",
                     "list_pinned", "pin_note", "unpin_note", "query_tasks", "changes_since",
+                    "list_trash", "restore_from_trash",
                     "suggest_links", "weekly_review", "complete_task", "restore_kit",
                     "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
                              "create_drawing", "edit_drawing", "add_task", "edit_task", "explain_change",
-                             "undo_batch", "extract_section"})
+                             "undo_batch", "extract_section", "delete_forever"})
         # read_attachment is offered whenever read_note is; import only to a
         # writable client, then only under a free name, byte-exact.
         expected.add("read_attachment")
@@ -834,6 +835,7 @@ async def batch_smoke(command, root, *, recovery=False):
                     "dry_run": True}))["structuredContent"]
                 assert dry["dry_run"] is True and dry["status"] == "would_apply", dry
                 assert len(dry["broken_links"]) == 1 and dry["broken_links"][0]["path"] == delete_linking.name, dry
+                assert dry["trash_path"] == f".trash/{delete_target.name}", dry
                 assert delete_target.exists(), "delete dry run removed the note"
                 # A stale revision refuses and removes nothing.
                 stale = (await client.tool("delete_note", {
@@ -847,8 +849,34 @@ async def batch_smoke(command, root, *, recovery=False):
                 applied = (await client.tool("delete_note", write))["structuredContent"]
                 assert applied["status"] == "applied" and applied["dry_run"] is False, applied
                 assert len(applied["broken_links"]) == 1, applied
+                assert applied["trash_path"] == f".trash/{delete_target.name}", applied
                 assert not delete_target.exists()
+                trashed = root / ".trash" / delete_target.name
+                assert trashed.read_text() == "# Delete target\n", "the delete moved the bytes to the trash"
                 assert delete_linking.read_text() == "See [[Delete target]].\n", "the linking note is untouched"
+                # list_trash names the entry; restore brings it back byte-identical.
+                listed = (await client.tool("list_trash", {}))["structuredContent"]
+                entries = [e for e in listed["entries"] if e["trash_path"] == f".trash/{delete_target.name}"]
+                assert len(entries) == 1 and entries[0]["original_path"] == delete_target.name, listed
+                restored = (await client.tool("restore_from_trash", {
+                    "trash_path": f".trash/{delete_target.name}",
+                    "expected_revision": entries[0]["revision"]}))["structuredContent"]
+                assert restored["path"] == delete_target.name and restored["taken"] is False, restored
+                assert delete_target.read_text() == "# Delete target\n", "restore is byte-identical"
+                # A fresh delete, then delete_forever removes it for good.
+                again = (await client.tool("delete_note", {
+                    "path": delete_target.name, "expected_revision": read["revision"],
+                    "batch_id": "delete-two"}))["structuredContent"]
+                assert again["status"] == "applied", again
+                forever_dry = (await client.tool("delete_forever", {
+                    "trash_path": f".trash/{delete_target.name}", "dry_run": True}))["structuredContent"]
+                assert forever_dry["dry_run"] is True, forever_dry
+                assert trashed.exists()
+                forever = (await client.tool("delete_forever", {
+                    "trash_path": f".trash/{delete_target.name}",
+                    "expected_revision": forever_dry["revision"]}))["structuredContent"]
+                assert forever["deleted_forever"] is True, forever
+                assert not trashed.exists(), "deleted forever removes the entry"
                 resent = (await client.tool("delete_note", write))["structuredContent"]
                 assert resent == applied, (resent, applied)
             finally:

@@ -108,7 +108,7 @@ export const tauriHost: NoteHost = {
       batch_id,
       items: [item(request.path, { kind: "delete", expected_revision: request.expectedRevision })],
     });
-    type Outcome = { status: string; reason?: string; broken_links?: BrokenLink[] };
+    type Outcome = { status: string; reason?: string; broken_links?: BrokenLink[]; trash_path?: string };
     const refused = (reason: string | undefined) => ({
       kind: "failed" as const, code: reason ?? "delete_refused",
       message: `The note could not be deleted.${reason ? ` (${reason})` : ""}`,
@@ -119,7 +119,29 @@ export const tauriHost: NoteHost = {
     const result = await invoke<{ items: Outcome[] }>("apply_batch", { request: batch(requestId()) });
     const outcome = result.items[0];
     if (!outcome || outcome.status !== "applied") throw refused(outcome?.reason);
-    return { brokenLinks: outcome.broken_links ?? [] };
+    return { brokenLinks: outcome.broken_links ?? [], trashPath: outcome.trash_path };
+  },
+  async listTrash() {
+    const listed = await invoke<Array<{
+      trash_path: string; original_path: string; original_folder: string;
+      name: string; deleted_at_ms: number; revision: string;
+    }>>("list_trash");
+    return listed.map((entry) => ({
+      trashPath: entry.trash_path,
+      originalPath: entry.original_path,
+      originalFolder: entry.original_folder,
+      name: entry.name,
+      deletedAtMs: entry.deleted_at_ms,
+      revision: entry.revision,
+    }));
+  },
+  async restoreFromTrash(trashPath: string) {
+    const receipt = await invoke<{ path: string; original_path: string; taken: boolean }>(
+      "restore_from_trash", { trashPath });
+    return { path: receipt.path, originalPath: receipt.original_path, taken: receipt.taken };
+  },
+  async deleteForever(trashPath: string) {
+    await invoke<void>("delete_forever", { trashPath });
   },
   async planDelete(path) {
     const batch = {

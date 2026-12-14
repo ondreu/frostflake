@@ -1296,7 +1296,29 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.equal(deleted.ok?.items[0].status, "applied", JSON.stringify(deleted));
   assert.equal(deleted.ok.items[0].broken_links?.length, 2, JSON.stringify(deleted));
   assert.ok(!(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8").catch(() => null)),
-    "the note is gone");
+    "the note left its path");
+  // The delete moved it to the trash; list, restore, byte-identical.
+  assert.equal(deleted.ok.items[0].trash_path, ".trash/Links/Renamed note.md", JSON.stringify(deleted));
+  assert.equal(await readFile(join(renameVault, ".trash/Links/Renamed note.md"), "utf8"), renameTargetText,
+    "the trashed bytes are identical");
+  const trashList = await renamer.invoke("list_trash");
+  assert.equal(trashList.ok.length, 1, JSON.stringify(trashList));
+  assert.equal(trashList.ok[0].original_path, "Links/Renamed note.md", JSON.stringify(trashList));
+  const restored = await renamer.invoke("restore_from_trash", { trashPath: ".trash/Links/Renamed note.md" });
+  assert.equal(restored.ok.path, "Links/Renamed note.md", JSON.stringify(restored));
+  assert.equal(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8"), renameTargetText,
+    "restore is byte-identical");
+  // Delete forever removes the entry for good (after a fresh delete).
+  const reSnap = await renamer.invoke("read_note", { path: "Links/Renamed note.md" });
+  assert.ok(reSnap.ok, JSON.stringify(reSnap));
+  const reDeleted = await renamer.invoke("apply_batch", { request: {
+    batch_id: "delete-again", items: [{ item_id: "delete", path: "Links/Renamed note.md", operation: {
+      kind: "delete", expected_revision: reSnap.ok.revision } }], } });
+  assert.equal(reDeleted.ok?.items[0].status, "applied", JSON.stringify(reDeleted));
+  const forever = await renamer.invoke("delete_forever", { trashPath: ".trash/Links/Renamed note.md" });
+  assert.equal(forever.error, undefined, JSON.stringify(forever));
+  assert.ok(!(await readFile(join(renameVault, ".trash/Links/Renamed note.md"), "utf8").catch(() => null)),
+    "deleted forever");
   assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
     "See [[Renamed note]] and [md](Renamed%20note.md).\n", "the linking note is untouched");
   // Pinned notes through the desktop commands: pin, list, a duplicate

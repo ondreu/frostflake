@@ -264,6 +264,8 @@ pub fn router(server: Arc<Server>) -> Router {
         )
         .route("/devices/wrapping-keys", get(wrapping_keys))
         .route("/chain", get(chain_ops).post(append_chain_op))
+        .route("/conflicts", get(conflicts).post(publish_conflict))
+        .route("/conflicts/{file}", delete(resolve_conflict_handler))
         .route(
             "/checkpoints",
             get(checkpoints)
@@ -1445,6 +1447,76 @@ fn sequence_event(sequence: u64) -> Event {
         .event("seq")
         .id(sequence.to_string())
         .data(sequence.to_string())
+}
+
+async fn conflicts(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let list = blocking(&server, move |store| store.conflicts(vault)).await?;
+        Ok::<_, Response>(Json(json!({ "conflicts": list })).into_response())
+    };
+    match result.await {
+        Ok(r) => r,
+        Err(r) => r,
+    }
+}
+
+async fn publish_conflict(
+    State(server): State<Arc<Server>>,
+    Path(vault): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let result = async {
+        let (vault, member) = authorize_device(&server, &vault, &headers).await?;
+        not_session(&member)?;
+        not_read_only(&member)?;
+        let device = member.device;
+        let publish: pkm_sync::ConflictPublish = serde_json::from_slice(&body)
+            .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
+        blocking(&server, move |store| {
+            store.publish_conflict(vault, device, &publish)
+        })
+        .await?;
+        Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
+    };
+    match result.await {
+        Ok(r) => r,
+        Err(r) => r,
+    }
+}
+
+async fn resolve_conflict_handler(
+    State(server): State<Arc<Server>>,
+    Path((vault, file)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let result = async {
+        let (vault, member) = authorize_device(&server, &vault, &headers).await?;
+        not_session(&member)?;
+        not_read_only(&member)?;
+        let file: FileId = file.parse().map_err(|_| error_not_found())?;
+        let resolve: pkm_sync::ConflictResolve = if body.is_empty() {
+            return Err(error(StatusCode::BAD_REQUEST, "invalid_json"));
+        } else {
+            serde_json::from_slice(&body)
+                .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?
+        };
+        blocking(&server, move |store| {
+            store.resolve_conflict(vault, file, resolve.pending_revision)
+        })
+        .await?;
+        Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
+    };
+    match result.await {
+        Ok(r) => r,
+        Err(r) => r,
+    }
 }
 
 async fn push(

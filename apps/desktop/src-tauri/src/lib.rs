@@ -1417,6 +1417,73 @@ async fn apply_batch(
     result
 }
 
+/// Every file waiting in the vault trash, newest first.
+#[tauri::command]
+async fn list_trash(session: tauri::State<'_, Session>) -> Result<Vec<TrashRow>, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    let entries = vault_task(move || {
+        let listed = vault.list_trash()?;
+        let mut out = Vec::with_capacity(listed.len());
+        for entry in listed {
+            let revision = vault.trash_revision(&entry.trash_path)?.to_string();
+            out.push(TrashRow {
+                trash_path: entry.trash_path,
+                original_path: entry.original_path,
+                original_folder: entry.original_folder,
+                name: entry.name,
+                deleted_at_ms: entry.deleted_at_ms,
+                revision,
+            });
+        }
+        Ok(out)
+    })
+    .await?;
+    Ok(entries)
+}
+
+#[derive(serde::Serialize)]
+struct TrashRow {
+    trash_path: String,
+    original_path: String,
+    original_folder: String,
+    name: String,
+    deleted_at_ms: i64,
+    revision: String,
+}
+
+/// Moves a trashed file back to its original path (numbered when taken).
+#[tauri::command]
+async fn restore_from_trash(
+    session: tauri::State<'_, Session>,
+    trash_path: String,
+) -> Result<pkm_vault_fs::RestoreReceipt, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.restore_from_trash(&trash_path)).await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Deletes a trashed file forever (the UI confirms first).
+#[tauri::command]
+async fn delete_forever(
+    session: tauri::State<'_, Session>,
+    trash_path: String,
+) -> Result<(), CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.delete_forever(&trash_path)).await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
 /// What sync is doing, or `None` without `--sync`.
 #[tauri::command]
 fn sync_status(session: tauri::State<'_, Session>) -> Option<SyncStatus> {
@@ -4011,6 +4078,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         save_shared_text,
         save_shared_files,
         apply_batch,
+        list_trash,
+        restore_from_trash,
+        delete_forever,
         daily_note,
         list_daily_notes,
         capture_note,

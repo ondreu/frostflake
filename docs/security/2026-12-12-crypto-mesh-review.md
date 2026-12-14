@@ -19,15 +19,17 @@ passed, so a future regression is visible.
 | --- | --- | --- | --- |
 | CMR-01 | Low (defense in depth) | `crates/pkm-mesh/src/lib.rs` `receive`/`receive_snapshot` held-position resolve | Fixed |
 | CMR-02 | Medium | `crates/pkm-sync-keys/src/wrapping.rs` `unwrap` (low-order X25519 point) | Fixed |
-| CMR-03 | Medium (proposal) | Server rollback/replay of old valid versions (`crates/pkm-sync/src/engine.rs`) | Documented, not fixed |
-| CMR-04 | Low (proposal) | Recovery-kit derivations use an empty passphrase everywhere (`crates/pkm-mesh/src/membership.rs`, callers) | Documented, not fixed |
-| CMR-05 | Info | `DeviceKey`/`RootKey`/`WrappingKey` hold secrets without zeroization on drop | Documented |
+| CMR-03 | Medium | Server rollback/replay of old valid versions (`crates/pkm-sync/src/engine.rs`) | Fixed — device-signed history checkpoints (`544963cb`, `c2bfdaca`, Dec 12) |
+| CMR-04 | Low | Recovery-kit derivations use an empty passphrase everywhere (`crates/pkm-mesh/src/membership.rs`, callers) | Fixed — optional Argon2id passphrase (`0dc26fdf`, Dec 12; restore screens Dec 13) |
+| CMR-05 | Info | `DeviceKey`/`RootKey`/`WrappingKey` hold secrets without zeroization on drop | Fixed — zeroize on drop (`544963cb`, Dec 12) |
 | CMR-06 | Info | Two `chacha20poly1305` versions in the tree (0.10 direct, 0.11 via snow) | Documented |
 
 No critical or high findings were confirmed. The one medium finding that
 is small enough to fix on this branch (CMR-02) is fixed with a
-failing-first test; CMR-01 is fixed as defense in depth. CMR-03 and CMR-04
-are larger changes and are proposals only.
+failing-first test; CMR-01 is fixed as defense in depth. CMR-03, CMR-04
+and CMR-05 were closed after this review (see the per-finding sections
+below, updated December 14, 2026): device-signed history checkpoints,
+an optional recovery-kit passphrase, and zeroize-on-drop.
 
 ## CMR-01 — Held-position resolve consumed peer bytes without verifying the entry
 
@@ -92,9 +94,10 @@ are larger changes and are proposals only.
   removed (test kept) the test fails, exit 101; with the check present it
   passes, exit 0 (Bazzite desktop through `scripts/run_heavy.sh --wait`).
 
-## CMR-03 — Server rollback/replay of old valid versions (proposal)
+## CMR-03 — Server rollback/replay of old valid versions
 
-- Severity: Medium. Status: documented, not fixed (larger change).
+- Severity: Medium. Status: FIXED (closed after this review, December 12,
+  2026; see Resolution below).
 - Location: `crates/pkm-sync/src/engine.rs` (fresh device starts from
   server `heads`; existing device replays from `checkpoint`; a server-set
   `rewound` flag rebuilds from heads and re-pushes local bytes as edits
@@ -105,16 +108,24 @@ are larger changes and are proposals only.
   compromised server can roll every client back to an earlier vault state
   without an error, and withhold or reorder versions within the bounds
   the head/checkpoint logic tolerates.
-- Proposal: a monotonic, device-signed vault checkpoint (sequence plus
-  digest of the head set), persisted by each device and gossiped on sync;
-  a checkpoint below the highest seen is refused or surfaced as an
-  explicit conflict, never applied silently. Backup-restore stays
-  possible only through a user-visible path. This needs a protocol
-  change and is out of scope for a small-fix branch.
+- Resolution (December 12, 2026): implemented as proposed. A device-signed
+  checkpoint binds vault, sequence, canonical head digest and epoch
+  (`544963cb` primitive on `iris/crypto-18`; `c2bfdaca` wires it through
+  the shared engine, native service/CLI and the web worker end to end).
+  The server stores the latest checkpoint per signer; every pull checks
+  before applying anything; a listing below the pinned high-water mark
+  or below the newest member-signed checkpoint is refused with a typed
+  code (`history_rollback`, `history_trimmed`, `checkpoint_replay`, and
+  kin). A legitimate backup restore takes the explicit user-confirmed
+  re-baseline in Settings -> Sync / MCP / CLI (CMR-04 work). Tests:
+  `history_checkpoint_attacks.rs` (primitives) and wire-level
+  `history_checkpoints.rs` against a real server. Withholding service
+  remains detectable only. See `docs/crypto.md` 4.10 and open issue 18.
 
 ## CMR-04 — Recovery-kit derivations use an empty passphrase at every call site
 
-- Severity: Low. Status: documented, not fixed.
+- Severity: Low. Status: FIXED (closed after this review, December 12,
+  2026; see Resolution below).
 - Location: `crates/pkm-mesh/src/membership.rs` (`root_key`,
   `server_content_key`, `recovery_wrapping_secret`, `recovery_public`
   all take a passphrase) and every caller passes `""`
@@ -126,14 +137,23 @@ are larger changes and are proposals only.
   factor. A passphrase field exists in the API but is never used, so the
   "24 words and a passphrase" story in `docs/p2p.md` overstates the
   protection.
-- Proposal: either wire a user-chosen passphrase into kit creation and
-  every derivation (stored nowhere; asked at restore), or drop the
-  passphrase parameter and document the words as the single secret. The
-  current state — an unused parameter that looks like a second factor —
-  is the worst of both. Needs a product decision; not a small fix.
+- Resolution (December 12, 2026; user decision): the first option.
+  `RecoveryKit::generate_with_passphrase` / `from_words_with_passphrase`
+  (`0dc26fdf` on `iris/cmr04-restore`, merged via gate `14f741b`) derive
+  every kit key from Argon2id over the passphrase with the words seed as
+  a domain-separated salt (m=64 MiB, t=3, p=1); a kit made with a
+  passphrase cannot be restored from the words alone, and a kit without
+  one is byte-for-byte unchanged (no migration or compatibility shim).
+  Restore screens and tools ask for the passphrase (`463aa4fa`, then the
+  December 13 follow-ups). The kit file still holds only the words
+  (0600); the passphrase is kept separately by the user. See
+  `docs/crypto.md` 4.11 and 7.7.
 
 ## CMR-05 — Secret key types do not zeroize on drop (info)
 
+- Status: FIXED (closed December 12, 2026, with CMR-03 in `544963cb`):
+  `DeviceKey`, `RootKey` and `WrappingKey` now zeroize on drop
+  (`zeroize` is a direct dependency of `pkm-mesh` and `pkm-sync-keys`).
 - Location: `crates/pkm-mesh/src/membership.rs` (`DeviceKey`, `RootKey`),
   `crates/pkm-sync-keys/src/wrapping.rs` (`WrappingKey`),
   `crates/pkm-sync/src/envelope.rs` (`VaultKey`).
@@ -144,11 +164,8 @@ are larger changes and are proposals only.
   heap until overwritten. For a local-first app whose threat model is a
   stolen device file rather than a memory-disclosure bug, this is
   acceptable, but it should be a stated decision, not an accident.
-  Proposal: add `zeroize` and implement `Drop` for the three secret
-  types, or document why file-system protection (0600 in a 0700 folder,
-  state.rs) is treated as sufficient. Not changed here: adding a
-  dependency and touching every secret copy site is larger than a small
-  fix, and the keychain branch is changing key storage concurrently.
+  Resolution: `zeroize` added; `Drop` implemented for the three types
+  (best effort, as with `VaultKey`).
 
 ## CMR-06 — Two chacha20poly1305 versions in the tree (info)
 
@@ -284,5 +301,6 @@ All runs on the Bazzite desktop through `scripts/run_heavy.sh --wait`
   formal verification of the Noise/SPAKE2 implementations (upstream
   `snow`/`spake2` crates were treated as trusted dependencies).
 - `docs/crypto.md` §6–7 findings from the earlier review were
-  spot-checked, not re-derived; CMR-03 restates the rollback item from
-  that review because it is still open.
+  spot-checked, not re-derived; CMR-03 restated the rollback item from
+  that review. It has since been closed (see CMR-03 above); the
+  December 14, 2026 update to this document reflects that.

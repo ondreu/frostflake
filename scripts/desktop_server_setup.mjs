@@ -371,6 +371,9 @@ try {
   await restored.window.click(await restored.window.button("Restore this vault"));
   await restored.window.until("return document.querySelector(\"section[aria-label='Add a server device'] button\")?.textContent === 'Add a device'");
   await snap(restored.window, "desktop-restore-from-kit-done");
+  // The device list refreshes asynchronously after the restore lands;
+  // wait for it instead of reading it once (flake, run 49185713458).
+  await restored.window.until("return [...document.querySelectorAll('.server-devices .device-name')].some((name) => name.textContent === 'Restored desktop')");
   const restoredDevices = await restored.window.run(
     "return [...document.querySelectorAll('.server-devices .device-name')].map((n) => n.textContent)");
   assert.ok(restoredDevices.includes("Restored desktop"), `restored device not listed: ${restoredDevices}`);
