@@ -10,7 +10,6 @@ import {
 import { DEFAULT_DAILY_APP_SETTINGS, dailySettings } from "./daily-model";
 import { useSettings } from "./settings";
 import { dateLink, relativeDate } from "./units";
-import { t } from "./i18n";
 
 // The Inbox view: the vault's captures (notes with an `inbox` source that
 // are not processed yet), grouped by source, newest first. Gathering uses

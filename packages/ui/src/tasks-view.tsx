@@ -638,7 +638,6 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
   const [priority, setPriority] = useState("");
   const [tags, setTags] = useState("");
   const [target, setTarget] = useState("");
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const [creationStatus, setCreationStatus] = useState("");
   const [saving, setSaving] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
