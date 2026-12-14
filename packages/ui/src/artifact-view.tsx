@@ -4,9 +4,12 @@ import { ArtifactRunner } from "./artifact-runner";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard";
 import { artifactNetworkUrl, fetchArtifactText } from "./artifact-network";
 import {
-  grantArtifactPermission, hasArtifactPermission, subscribeArtifactPermissions,
+  grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission, subscribeArtifactPermissions,
   type ArtifactCapability,
 } from "./artifact-permissions";
+import type { VaultManifest } from "./artifact-vault-api.ts";
+type VaultApiModule = typeof import("./artifact-vault-api.ts");
+type VaultBinding = { manifest: VaultManifest; module: VaultApiModule; digest: string; label: string };
 import type { ArtifactFence } from "./fence-info";
 import type { HearthCard } from "./hearth-types";
 import { getHearthTemplate, hearthSourceWithoutState, isTrustedHearthTemplate } from "./hearth-templates";
@@ -151,12 +154,16 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   const [message, setMessage] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const [permissionVersion, setPermissionVersion] = useState(0);
+  const [vaultApi, setVaultApi] = useState<VaultBinding | null>(null);
+  const vaultReady = useRef<Promise<void> | null>(null);
+  const vaultApiRef = useRef<VaultBinding | null>(null);
   const [undo, setUndo] = useState<(() => Promise<unknown>) | null>(null);
   const recentRef = useRef(recent);
   recentRef.current = recent;
   const bridgeInputs = useRef({ frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged });
   bridgeInputs.current = { frequentNotes, selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged };
   const hash = snapshot?.trustRevision;
+  const source = snapshot?.source;
   // Inline fences lack persistent IDs. Including their cleaned content guards
   // against reusing another fence's grant when a note is reorganized.
   const instance = hearthId ? `hearth:${hearthId}` : at === null ? path ?? "" : `${path ?? ""}#artifact:${at}:${hash ?? ""}:${fence?.profile ?? "plain"}`;
@@ -208,6 +215,54 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   }, [sessionKey]);
 
   useEffect(() => subscribeArtifactPermissions(() => setPermissionVersion((v) => v + 1)), []);
+  // The vault API is a separate lazy chunk: only cards with a trusted manifest load it.
+  useEffect(() => {
+    let live = true;
+    setVaultApi(null);
+    vaultApiRef.current = null;
+    if (!source || !source.includes("application/frostflake-manifest+json")) return;
+    let ready: () => void = () => {};
+    vaultReady.current = new Promise<void>((resolve) => { ready = resolve; });
+    void import("./artifact-vault-api.ts").then(async (module) => {
+      const manifest = module.parseVaultManifest(source);
+      if (!manifest) return;
+      const info = module.describeVaultManifest(manifest);
+      const digest = await module.scopeDigest(manifest);
+      const label = info.kind === "csv"
+        ? `${info.path} · columns ${info.read.join(", ")} (key ${info.keyColumn}, last ${info.maxDays} days)`
+        : `Daily notes · read: ${info.read.join(", ")} (last ${info.maxDays} days); write: ${info.write.join(", ")}`;
+      if (live) {
+        const binding: VaultBinding = { manifest, module, digest, label };
+        vaultApiRef.current = binding;
+        setVaultApi(binding);
+      }
+    }).catch(() => { /* a malformed manifest grants nothing */ }).finally(ready);
+    return () => { live = false; };
+  }, [source]);
+
+  function permissionKey(capability: string): ArtifactCapability {
+    const binding = vaultApiRef.current ?? vaultApi;
+    const key = binding && binding.module.isVaultCapability(capability) ? `${capability}\u0000${binding.digest}` : capability;
+    // Session-only keys are internal; persisted grants always use the exact capability string.
+    return key as ArtifactCapability;
+  }
+
+  async function approveVault(): Promise<boolean> {
+    const binding = vaultApiRef.current ?? vaultApi;
+    if (!binding || !hash || !permitted("run")) return false;
+    const info = binding.module.describeVaultManifest(binding.manifest);
+    const target = info.kind === "csv" ? info.path : t("artifact.vaultDailyNotes", "your daily notes");
+    const text = t("artifact.vaultPermissionPrompt",
+      "{artifact} wants to use {target}.\n• Read {read} for dates you choose, up to {days} days back.\n• Set {write} on that date; for daily notes a missing note is created from your daily template, for CSV one keyed row is added.\nIt cannot open other files, change other text, columns or properties, or choose paths. If a file changes after it was read, the write is refused. You will be asked again if this card's code changes.\nAllow?",
+      { artifact: title || instance, target, read: info.read.join(", ") || "—", write: info.write.join(", ") || "—", days: String(info.maxDays) });
+    if (!window.confirm(text)) return false;
+    for (const capability of binding.manifest.capabilities.map((item) => item.name)) {
+      if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability as ArtifactCapability, hash, binding.digest, binding.label);
+      else sessionPermissions.current.add(permissionKey(capability));
+    }
+    setPermissionVersion((version) => version + 1);
+    return true;
+  }
   useEffect(() => {
     let live = true;
     if (!(hearthId ? host.hearthArtifactRead || fallbackSource : host.readArtifact && path)) return;
@@ -227,11 +282,17 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
 
   const bridge = useMemo(() => createArtifactBridgeGuard({
     host,
+    vaultApi: () => {
+      const binding = vaultApiRef.current ?? vaultApi;
+      return binding ? { manifest: binding.manifest, module: binding.module } : undefined;
+    },
     artifactId: instance,
     contentHash: () => hash ?? "",
     vaultKey: vaultKey ?? "",
     hasPermission: (capability) => permitted(capability),
     approveAction: async (capability, summary) => {
+      const binding = vaultApiRef.current ?? vaultApi;
+      if (binding && binding.module.isVaultCapability(capability)) return approveVault();
       if (!hash || !permitted("run") || !writeAllowed(instance, title, capability, summary)) return false;
       if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability, hash);
       else sessionPermissions.current.add(capability);
@@ -269,9 +330,16 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   useEffect(() => { bridge.clearTokens(); }, [bridge]);
 
   function permitted(capability: ArtifactCapability) {
-    return !!(hash && (permissionVaultKey
+    if (!hash) return false;
+    const binding = vaultApiRef.current ?? vaultApi;
+    if (binding && binding.module.isVaultCapability(capability)) {
+      return permissionVaultKey
+        ? hasVaultArtifactPermission(permissionVaultKey, instance, capability, hash, binding.digest)
+        : sessionPermissions.current.has(permissionKey(capability));
+    }
+    return permissionVaultKey
       ? hasArtifactPermission(permissionVaultKey, instance, capability, hash)
-      : sessionPermissions.current.has(capability)));
+      : sessionPermissions.current.has(capability);
   }
 
   const profile = profileOverride ?? fence?.profile;
@@ -291,7 +359,12 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   }, [hearthId, templateTrusted, allowTemplateAutorun, hash, permissionVaultKey, instance, onTemplateAutorun]);
 
   async function onRequest(request: ArtifactRequest) {
+    // A trusted card can call the bridge before its lazy manifest module has
+    // loaded; wait for the host-side parse instead of answering "no scope".
+    if (!vaultApiRef.current && source?.includes("application/frostflake-manifest+json")) await vaultReady.current;
     if (!permitted("run") || !hash) throw fault("permission_denied");
+    // No vault scope is needed: this is the host's own write consent state.
+    if (request.method === "host.can-write" && request.args.length === 0) return (await host.capabilities()).write;
     if (request.method === "network.get" && request.args.length === 1) {
       const url = artifactNetworkUrl(request.args[0], window.location.href);
       if (!url || (!permitted(`network:${url.host}`) && (!request.gesture || !await allowNetwork([url.host])))) {

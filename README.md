@@ -8,7 +8,11 @@ self-hosted server that only ever sees encrypted data.
 
 The plan, decisions, and dated history are in [plan.md](plan.md); the latest
 result of every check is in [docs/verification.md](docs/verification.md);
-working rules are in [AGENTS.md](AGENTS.md).
+working rules are in [AGENTS.md](AGENTS.md). The [documentation index](docs/README.md)
+groups the guides by task. Agents and tools should read the
+[vault file-format contract](docs/format/README.md), served read-only as the
+MCP resource `frostflake://format`; every release also carries a
+[Known limitations](docs/releases/known-limitations.md) list.
 
 ## Try it
 
@@ -43,7 +47,7 @@ Last updated: December 10, 2026.
 | HTML embeds (```` ```artefact ````) and full-screen views | `packages/ui` | Testing | Sandboxed frame, inline styles allowed, scripts blocked |
 | Artifact runtime | `crates/pkm-core`, `packages/ui`, desktop, web, MCP | Testing | Click-to-run HTML and offline Preact+htm in a bounded JavaScript worker with per-artifact grants, shared state and sync, named vault bridges, MCP previews, and a chat card hook ([design](docs/design/artifacts.md)). |
 | Local safety net (snapshots, deleted-file recovery) | `crates/pkm-vault-fs`, `crates/pkm-mcp`, `apps/web/src/snapshots.ts` | Testing (slice 1, `iris/safety-net`) | Private content-addressed snapshots before every core write, one timeline with sync versions, and Recently deleted; daily ZIP backup is slice 2 ([design](docs/design/safety-net.md)) |
-| Hearth | `packages/ui`, `pkm-core`, desktop, web, MCP | Testing (slices 1–3 merged; slice 3 December 14, `fa159b31`) | Warm responsive home, four starter artifacts, a separate phone order, artifact library and import, and synced revision-checked layout ([design](docs/design/hearth.md)); slice 3: restore preview and Bring back from the recovery notice, which writes only missing card files and returns parked cards in place of their default twins; lazy `pkm_hearth.wasm`; open gaps listed under "Implementation status" in `docs/design/hearth.md` |
+| Hearth | `packages/ui`, `pkm-core`, desktop, web, MCP | Testing (slices 1–3 merged; slice 3 December 14, `fa159b31`) | Warm responsive home, four starter artifacts, a separate phone order, artifact library and import, and synced revision-checked layout ([design](docs/design/hearth.md)); slice 3: restore preview and Bring back from the recovery notice, which writes only missing card files and returns parked cards in place of their default twins; lazy `pkm_hearth.wasm`; open gaps listed under "Implementation status" in `docs/design/hearth.md`; Habit tracker now stores ticks in daily-note frontmatter or a declared CSV attachment through the [artifact vault API](docs/design/artifact-vault-api.md), granted in one prompt |
 | Web embeds (`<iframe>`, YouTube and X in notes, canvas link cards) and remote content setting | `packages/ui` (`web-embed*.ts(x)`), desktop and web hosts | Testing | Sandboxed cross-origin frame, Open in browser bar, remote images and embeds load by default with a setting (off by default in web server mode) ([design](docs/web-embeds.md)) |
 | Markdown tables and CSV conversion | `crates/pkm-core/src/table.rs`, `crates/pkm-core/src/csv_block.rs`, hosts in desktop/web/MCP | Testing | Structural edits (insert/delete/move row or column, stable numeric-aware sort, set cell) as byte patches; Markdown tables hold no formulas. Adding one offers conversion to a `csv`/`tsv` fence (default) or a CSV attachment with an embed. |
 | Table formulas (CSV only) | `crates/pkm-formula`, `crates/pkm-core/src/sheet.rs` | Testing | A cell starting with `=` in a CSV sheet or a `csv`/`tsv` fence holds a formula; values are computed for display and never written. The engine is shared by native, WASM and MCP ([design](docs/table-formulas.md)). |
