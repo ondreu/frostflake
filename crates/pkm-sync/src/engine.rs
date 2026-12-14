@@ -1359,8 +1359,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // recreate visible to history even then.
                     if let Some((ref path, ref current)) = occupant {
                         if let Ok(bytes) = self.replica.read(path).await {
-                            if revision_of(&bytes) == current {
-                                let _ = self.store.save_base(&current, &bytes).await;
+                            if revision_of(&bytes) == *current {
+                                let _ = self.store.save_base(current, &bytes).await;
                             }
                         }
                         let aside = free_numbered(&path, &local.taken());
