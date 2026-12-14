@@ -100,8 +100,7 @@ test("obvious gaps are caught before the core runs", () => {
   assert.equal(precheckType(emptyTypeForm()), "Give the type a name.");
   const form = emptyTypeForm();
   form.name = "Book";
-  assert.match(precheckType(form) ?? "", /template/);
-  form.template = "Templates/Book.md";
+  // The template path is derived now (decision A); no template field is asked.
   assert.equal(precheckType(form), null);
   form.properties.push({ key: " ", kind: "text", target: "", defaultText: "" });
   assert.match(precheckType(form) ?? "", /key/);

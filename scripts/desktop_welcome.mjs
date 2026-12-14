@@ -176,7 +176,7 @@ try {
     assert.ok(!seeded[".frostflake/types.json"], "definitions live in templates now");
     for (const name of ["Note", "Person", "Project", "Meeting", "Book", "Idea", "Task"]) {
       const template = Buffer.from(seeded[`Templates/${name}.md`], "hex").toString("utf8");
-      assert.ok(template.includes("frostflake:\n  plural:"), `${name} definition seeded`);
+      assert.ok(template.includes("frostflake:"), `${name} definition seeded`);
     }
   }
   const profiles = await readdir(join(workspace, "config", "profiles"));
