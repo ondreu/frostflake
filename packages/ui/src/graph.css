@@ -1,0 +1,56 @@
+/* Interactive graph: Glacier tokens only, no hard-coded theme colours.
+ * Loaded by graph.tsx so the rest of the UI keeps the shared rules in ui.css. */
+
+.glacier-graph .graph-tools {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 8px; min-height: 48px; position: relative; z-index: 4;
+}
+.glacier-graph .graph-tools .seg button { white-space: nowrap; }
+.glacier-graph .graph-fps { font-size: var(--type-meta, 11px); color: var(--color-text-muted); min-width: 44px; }
+
+.glacier-graph .graph-stage {
+  position: relative; flex: 1 1 auto; min-height: min(62vh, 640px);
+  background: var(--color-surface-2); border-radius: var(--radius-card, 16px);
+  overflow: hidden; touch-action: none; cursor: grab;
+}
+.glacier-graph .graph-stage:active { cursor: grabbing; }
+.glacier-graph .graph-canvas,
+.glacier-graph svg.graph-hits { position: absolute; inset: 0; width: 100%; height: 100%; }
+.glacier-graph svg.graph-hits { overflow: visible; }
+.glacier-graph .graph-node { fill: transparent; stroke: transparent; cursor: grab; outline: none; }
+.glacier-graph .graph-node:active { cursor: grabbing; }
+.glacier-graph .graph-node.dim { opacity: 0.3; }
+.glacier-graph .graph-node:focus-visible { stroke: var(--color-focus); stroke-width: 2; }
+
+.glacier-graph .graph-options,
+.glacier-graph .graph-filters-panel { position: relative; }
+.glacier-graph .graph-options > div,
+.glacier-graph .graph-filter-list {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 8;
+  display: grid; gap: 6px; min-width: 210px; max-width: min(320px, 90vw);
+  max-height: min(70vh, 520px); overflow: auto;
+  padding: 12px; border-radius: var(--radius-card, 12px);
+  background: var(--color-surface); border: 1px solid var(--color-border-strong);
+  box-shadow: var(--elevation-popover, 0 8px 24px #0003);
+}
+.glacier-graph .graph-filter-list fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 2px; }
+.glacier-graph .graph-filter-list legend,
+.glacier-graph .graph-filter-list h3 {
+  color: var(--color-text-muted); font-size: var(--type-label, 11px);
+  text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px;
+}
+.glacier-graph .graph-filter-list .check { min-height: 28px; font-size: var(--type-ui, 13px); }
+.glacier-graph .graph-slider {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px;
+  font-size: var(--type-ui, 13px); min-height: 44px;
+}
+.glacier-graph .graph-slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--color-accent-ink); }
+.glacier-graph .graph-slider output { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 640px) {
+  .glacier-graph .graph-tools { gap: 4px; padding: 6px; }
+  .glacier-graph .graph-tools .seg { flex: 1 1 auto; }
+  .glacier-graph .graph-stage { min-height: 58vh; }
+  .glacier-graph .graph-options > div,
+  .glacier-graph .graph-filter-list { right: 0; min-width: min(300px, calc(100vw - 20px)); max-height: 62vh; }
+}

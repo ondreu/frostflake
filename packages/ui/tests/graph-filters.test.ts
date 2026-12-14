@@ -13,7 +13,8 @@ const edges = [
   { source: 0, target: 1 }, { source: 0, target: 3 }, { source: 3, target: 4 },
 ];
 const graph = { nodes, edges, total: nodes.length };
-const none = { tags: [], folders: [], orphans: false, attachments: false, ghosts: false };
+// The default graph shows ghost nodes, so the baseline keeps them.
+const none = { tags: [], folders: [], orphans: false, attachments: false, ghosts: true };
 
 test("folder and attachment classification follows the note path", () => {
   assert.equal(folderOf("Projects/A.md"), "Projects");
@@ -36,6 +37,6 @@ test("orphan, attachment and ghost filters remove only their own nodes", () => {
     ["Projects/A.md", "Projects/B.md", "Inbox/Missing.md", "Assets/picture.png"]);
   assert.deepEqual(filterGraph(graph, { ...none, attachments: true }).nodes.map((node) => node.id),
     ["Projects/A.md", "Projects/B.md", "Inbox/C.md", "Inbox/Missing.md"]);
-  assert.deepEqual(filterGraph(graph, { ...none, ghosts: true }).nodes.map((node) => node.id),
+  assert.deepEqual(filterGraph(graph, { ...none, ghosts: false }).nodes.map((node) => node.id),
     ["Projects/A.md", "Projects/B.md", "Inbox/C.md", "Assets/picture.png"]);
 });
