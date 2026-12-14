@@ -1090,3 +1090,12 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
    only, on the shared tokens; the rows reuse .slash-item. */
 .template-list { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; }
 .template-empty { display: flex; flex-direction: column; gap: 8px; }
+
+/* Offline shell: a new build is announced, never applied behind the user. */
+.update-notice {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; z-index: 1000;
+  padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-ctrl);
+  background: var(--panel); color: var(--ink); box-shadow: var(--shadow);
+}
+.update-notice button { min-height: var(--control-height); }
