@@ -384,6 +384,43 @@ pub fn plan_attachment_updates(
             });
         }
     }
+    // Relative wikilink embeds of non-note files (`![[img.png]]`,
+    // `[[doc.pdf|200]]`): a `./` attachment folder keeps them beside the
+    // note, so they point elsewhere once the note moves, exactly like the
+    // Markdown forms above. Only an embed exists here (`[[...]]` names a
+    // note and is the move planner's own work), only when the target as
+    // written is relative — vault-absolute (`/…`) and bare-name targets
+    // that do not resolve beside the note stay untouched — and only the
+    // path part changes: any `#…`/`|…` tail stays byte for byte.
+    for link in metadata::links_to(source, &[]) {
+        if link.kind != LinkKind::Embed || has_md_extension(&link.target) {
+            continue;
+        }
+        let Some((start, end, _)) = target_span(source, &link) else {
+            continue;
+        };
+        let raw = &source[start..end];
+        if raw.starts_with('/') {
+            continue;
+        }
+        let Some(file) = join(folder(from), &link.target) else {
+            continue;
+        };
+        if !exists(&file) {
+            continue;
+        }
+        let inserted = relative_to(folder(to), &file);
+        if inserted != raw {
+            edits.push(LinkEdit {
+                path: to.to_owned(),
+                start_byte: start,
+                end_byte: end,
+                removed: raw.to_owned(),
+                inserted,
+            });
+        }
+    }
+    edits.sort_by_key(|edit| edit.start_byte);
     edits
 }
 

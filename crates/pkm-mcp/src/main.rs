@@ -65,6 +65,66 @@ fn hearth_scope_error() -> CallToolResult {
     }))
 }
 
+/// Base64 encode (RFC 4648, padded), the bytes form an attachment crosses
+/// the wire in. Hand-rolled like the desktop decoder so no crate joins the
+/// MCP binary for four lines of arithmetic.
+fn encode_base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(ALPHABET[(triple >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(triple >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(triple >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[triple as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Base64 decode (RFC 4648, padded), refusing anything else. The exact
+/// inverse of [`encode_base64`]: `=` padding ends the data, and any other
+/// byte outside the alphabet is an error.
+fn decode_base64(text: &str) -> Result<Vec<u8>, ()> {
+    fn value(byte: u8) -> Option<u32> {
+        match byte {
+            b'A'..=b'Z' => Some((byte - b'A') as u32),
+            b'a'..=b'z' => Some((byte - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((byte - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut nbits = 0u32;
+    for &byte in bytes {
+        if byte == b'=' {
+            break;
+        }
+        let v = value(byte).ok_or(())?;
+        acc = (acc << 6) | v;
+        nbits += 6;
+        if nbits >= 8 {
+            nbits -= 8;
+            out.push((acc >> nbits) as u8);
+        }
+    }
+    Ok(out)
+}
+
 /// The short public fingerprint of an existing kit, or an error for words
 /// that do not parse. A wrong passphrase parses but gives a different
 /// fingerprint; the vault rejects it just as it rejects different words.
@@ -503,6 +563,92 @@ struct CreateNote {
     /// Plan only: report the path, properties, and missing required
     /// properties without writing anything.
     dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CreateFromTemplate {
+    /// The note's title; the file name is made safe from it.
+    title: String,
+    /// Vault path of the template note, for example `Templates/Person.md`
+    /// (from list_templates).
+    template: String,
+    /// Vault folder for the note, created when missing; omit for the root.
+    folder: Option<String>,
+    /// Markdown appended after the rendered template.
+    body: Option<String>,
+    /// Your ID for this create (letters, digits, `-`, `_`). Resending the
+    /// same request with the same batch_id reports the first outcome and
+    /// never makes a second note; a different request needs a new ID.
+    batch_id: String,
+    /// The local time for date variables, RFC 3339 with the UTC offset
+    /// (2026-03-07T09:05:00+01:00). Default: now in time_zone, or in the
+    /// server's zone.
+    now: Option<String>,
+    /// An IANA time zone (Europe/Prague) for the default now.
+    time_zone: Option<String>,
+    /// Why you create this note, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+    /// Plan only: report the path, rendered source, and cursor byte
+    /// without writing anything.
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct InsertTemplate {
+    /// Path to an existing Markdown note relative to the vault root.
+    path: String,
+    /// Vault path of the template note (from list_templates).
+    template: String,
+    /// Revision returned by read_note for the note being edited. A stale
+    /// revision returns conflict and writes nothing.
+    expected_revision: String,
+    /// Inclusive UTF-8 byte offset in the note where the template body
+    /// lands. Default: the end of the note. A range inside the note's
+    /// frontmatter clamps to just after it.
+    at_byte: Option<usize>,
+    /// Bytes to replace from at_byte (default 0: a pure insertion).
+    replace_len: Option<usize>,
+    /// The local time for date variables, RFC 3339 with the UTC offset.
+    /// Default: now in time_zone, or in the server's zone.
+    now: Option<String>,
+    /// An IANA time zone (Europe/Prague) for the default now.
+    time_zone: Option<String>,
+    /// Why you insert the template, recorded in the audit log: one line of
+    /// at most 200 characters, without note text.
+    reason: Option<String>,
+    /// Plan only: report the patches and cursor byte without writing.
+    dry_run: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ReadAttachment {
+    /// Path to a vault file that is not a note (an image, PDF, media or
+    /// other attachment), relative to the vault root.
+    path: String,
+    /// Return the file's bytes as base64 instead of only its metadata.
+    /// Files over 64 MiB are refused (too_large).
+    include_bytes: Option<bool>,
+    /// Return the file's text (UTF-8, at most 2 MiB) instead of its bytes.
+    /// Non-UTF-8 bytes are not_text.
+    include_text: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ImportAttachment {
+    /// The file's exact bytes, base64-encoded. At most 64 MiB decoded.
+    bytes_base64: String,
+    /// The file's plain name (no path): one name, not hidden, no
+    /// separators. A taken name gains ` 1`, ` 2`, …; nothing is ever
+    /// overwritten.
+    name: String,
+    /// The vault folder to import into (an explicit drop target). Omit for
+    /// the vault's attachment folder: an external Obsidian vault's
+    /// `attachmentFolderPath`, otherwise `Attachments/`.
+    folder: Option<String>,
+    /// The note the file goes into, when imported inside one: a `./`
+    /// attachment folder resolves against its folder.
+    note_path: Option<String>,
 }
 
 /// A tool argument as parsed, with the JSON the client sent kept beside it,
@@ -1402,6 +1548,20 @@ struct AddTask {
     target: Option<String>,
     /// Local time as RFC 3339 with a UTC offset, for today's date in tests.
     now: Option<String>,
+    /// Due date: YYYY-MM-DD or natural words (tomorrow, fri, next week).
+    /// Composed in Obsidian Tasks syntax; a due date already in `text`
+    /// wins and is not duplicated.
+    due: Option<String>,
+    /// Scheduled date, as for `due`.
+    scheduled: Option<String>,
+    /// Start date, as for `due`.
+    start: Option<String>,
+    /// Priority: highest, high, medium, low, or lowest.
+    priority: Option<String>,
+    /// Repeat rule text, e.g. "every week" or "every weekday when done".
+    repeat: Option<String>,
+    /// Extra tags for the line (with or without `#`).
+    tags: Option<Vec<String>>,
 }
 
 /// The omitted-argument default for `ListTasks::global_filter`: `None` means
@@ -1826,6 +1986,39 @@ struct CompleteTask {
     /// Why you change the task, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
     reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditTask {
+    /// Path to the note holding the task, relative to the vault root.
+    path: String,
+    /// 1-based line number of the task (from list_tasks). Give line or
+    /// task_id.
+    line: Option<usize>,
+    /// A trailing block id (`^id` or bare id) addressing the task line.
+    task_id: Option<String>,
+    /// due, scheduled, start, priority, or repeat.
+    field: EditTaskField,
+    /// New value: a date (YYYY-MM-DD or natural words like tomorrow or
+    /// next friday) for the date fields, a priority name, or repeat
+    /// rule text. Omit or null removes the field.
+    value: Option<String>,
+    /// Plan only: report the planned line without writing (default
+    /// false). Works without --allow-write.
+    dry_run: Option<bool>,
+    /// Why you change the task, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum EditTaskField {
+    Due,
+    Scheduled,
+    Start,
+    Priority,
+    Repeat,
 }
 
 #[derive(Clone)]
@@ -2439,6 +2632,7 @@ impl Server {
         }
         if !allow_write {
             tool_router.remove_route("resolve_pending_conflict");
+            tool_router.remove_route("import_attachment");
             tool_router.remove_route("edit_note");
             tool_router.remove_route("add_comment");
             tool_router.remove_route("edit_comment");
@@ -2488,6 +2682,7 @@ impl Server {
             tool_router.remove_route("create_note");
             tool_router.remove_route("capture");
             tool_router.remove_route("add_task");
+            tool_router.remove_route("edit_task");
             tool_router.remove_route("create_object");
             tool_router.remove_route("create_drawing");
             tool_router.remove_route("edit_drawing");
@@ -2754,6 +2949,40 @@ impl Server {
     }
 
     #[tool(
+        description = "Describe one attachment (a vault file that is not a note: an image, PDF, media, or other file): its path, size, kind (image, pdf, media, or other, with MIME type), and revision (the SHA-256 of its exact bytes, so a changed file is visible). With include_bytes, also its exact bytes as base64 (at most 64 MiB, otherwise too_large). With include_text, its UTF-8 text instead (at most 2 MiB; non-UTF-8 bytes are not_text). With neither flag only the metadata comes back, so listing large files stays cheap. Paths outside this client's read scope return out_of_scope. Read-only: an attachment changes only through import_attachment, which never overwrites.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_attachment(
+        &self,
+        Parameters(input): Parameters<ReadAttachment>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let info = vault.attachment_info(&input.path)?;
+            let mut base = json!({
+                "path": info.path,
+                "size": info.size,
+                "file_kind": info.file_kind,
+                "revision": info.revision,
+            });
+            if input.include_text == Some(true) {
+                let text = vault.read_text(&input.path, 2 * 1024 * 1024)?;
+                base["text"] = json!(text);
+                return Ok::<_, VaultError>(base);
+            }
+            if input.include_bytes == Some(true) {
+                let bytes = vault.read_attachment(&input.path, 64 * 1024 * 1024)?;
+                base["bytes_base64"] = json!(encode_base64(&bytes));
+                return Ok::<_, VaultError>(base);
+            }
+            Ok::<_, VaultError>(base)
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Attachment read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
         description = "Compare the note as it stands now against one retained version: returns path, the selected revision, the current revision, and `lines` — each line marked same (in both), note (only in the current text), or copy (only in the selected version) — so the user can see what changed before restoring. `lines` is null when either side is not UTF-8 text or too long to compare; it is empty when both texts are identical. An unknown revision answers version_not_found; a vault that does not sync answers no_history. Read-only.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -2776,6 +3005,63 @@ impl Server {
         .await
         .map_err(|_| ErrorData::internal_error("Version compare task failed", None))?;
         vault_result(result)
+    }
+
+    #[tool(
+        description = "Import one file into the vault as an attachment: base64 bytes and a plain file name. The folder is the vault's attachment folder (an external Obsidian vault's attachmentFolderPath, otherwise Attachments/), or folder when given (an explorer drop target); note_path resolves a ./ folder against that note. A taken name gains ` 1`, ` 2`, … — nothing is ever overwritten, so this needs no revision check and resending imports a second copy under the next free name. Returns the vault path that landed and the text a note inserts for it (![[...]] for images, PDFs and media, [[...]] for everything else): insert that text through edit_note/apply_batch to link the file. At most 64 MiB decoded (too_large); an unusable name is invalid_attachment_name. Needs --allow-write; the write is audited.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn import_attachment(
+        &self,
+        Parameters(input): Parameters<ImportAttachment>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write.",
+            })));
+        }
+        let bytes = match decode_base64(&input.bytes_base64) {
+            Ok(bytes) => bytes,
+            Err(()) => {
+                return Ok(CallToolResult::structured_error(json!({
+                    "error": "invalid_attachment_name",
+                    "message": "The file bytes could not be read: not valid base64.",
+                })));
+            }
+        };
+        if bytes.len() as u64 > 64 * 1024 * 1024 {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "too_large",
+                "message": format!(
+                    "The file is {} bytes, more than the {}-byte limit.",
+                    bytes.len(),
+                    64 * 1024 * 1024
+                ),
+            })));
+        }
+        let vault = Arc::clone(&self.vault);
+        let folder = input.folder.clone();
+        let note_path = input.note_path.clone();
+        let name = input.name.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            vault.import_attachment_with_setting(
+                &bytes,
+                &name,
+                folder.as_deref(),
+                note_path.as_deref(),
+                64 * 1024 * 1024,
+                None,
+            )
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Attachment import task failed", None))?;
+        self.written(vault_result(result))
     }
 
     #[tool(
@@ -3131,7 +3417,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Add a task line to a note through the shared write path. With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs --allow-write and a batch journal.",
+        description = "Add a task line to a note through the shared write path. With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Optional due, scheduled, and start accept YYYY-MM-DD or natural words (tomorrow, fri, next week) and are composed in Obsidian Tasks syntax (a date already in text wins); priority is highest/high/medium/low/lowest, repeat is rule text like \"every week\", tags are extra #tags. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs --allow-write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -3157,13 +3443,57 @@ impl Server {
         }
         let vault = Arc::clone(&self.vault);
         let writable = self.allow_write;
+        // Clone the owned inputs so the blocking closure can be 'static.
+        let text = input.text.clone();
+        let target = input.target.clone();
+        let now = input.now.clone();
+        let due = input.due.clone();
+        let scheduled = input.scheduled.clone();
+        let start = input.start.clone();
+        let priority = input.priority.clone();
+        let repeat = input.repeat.clone();
+        let tags = input.tags.clone().unwrap_or_default();
+        let has_fields = due.is_some()
+            || scheduled.is_some()
+            || start.is_some()
+            || priority.is_some()
+            || repeat.is_some()
+            || !tags.is_empty();
         let result = tokio::task::spawn_blocking(move || {
-            vault.add_task(
-                &input.text,
-                input.target.as_deref(),
-                input.now.as_deref(),
-                writable,
-            )
+            // MCP only: omitted settings follow the vault's detected
+            // convention (the documented behaviour for an agent in an
+            // external vault's own structure). The app UI always passes
+            // its effective settings instead.
+            let daily = vault
+                .detected_daily_settings()
+                .unwrap_or_else(|| vault.daily_settings());
+            if has_fields {
+                let tag_refs: Vec<&str> = tags.iter().map(String::as_str).collect();
+                let fields = pkm_vault_fs::AddTaskFields {
+                    due: due.as_deref(),
+                    scheduled: scheduled.as_deref(),
+                    start: start.as_deref(),
+                    priority: priority.as_deref(),
+                    repeat: repeat.as_deref(),
+                    tags: &tag_refs,
+                };
+                vault.add_task_fields(
+                    &text,
+                    target.as_deref(),
+                    now.as_deref(),
+                    writable,
+                    Some(&fields),
+                    Some(&daily),
+                )
+            } else {
+                vault.add_task(
+                    &text,
+                    target.as_deref(),
+                    now.as_deref(),
+                    writable,
+                    Some(&daily),
+                )
+            }
         })
         .await
         .map_err(|_| ErrorData::internal_error("Task append failed", None))?;
@@ -3188,9 +3518,16 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             vault.daily_note(
                 &input.date,
-                &input
-                    .settings
-                    .map_or_else(|| vault.daily_settings(), |s| s.settings()),
+                // MCP only: omitted settings follow the vault's detected
+                // convention (see Vault::detected_daily_settings).
+                &input.settings.map_or_else(
+                    || {
+                        vault
+                            .detected_daily_settings()
+                            .unwrap_or_else(|| vault.daily_settings())
+                    },
+                    |s| s.settings(),
+                ),
                 input.now.as_deref(),
                 writable,
             )
@@ -3212,9 +3549,16 @@ impl Server {
         let result = tokio::task::spawn_blocking(move || {
             vault
                 .list_daily_notes(
-                    &input
-                        .settings
-                        .map_or_else(|| vault.daily_settings(), |s| s.settings()),
+                    // MCP only: omitted settings follow the vault's
+                    // detected convention (see Vault::detected_daily_settings).
+                    &input.settings.map_or_else(
+                        || {
+                            vault
+                                .detected_daily_settings()
+                                .unwrap_or_else(|| vault.daily_settings())
+                        },
+                        |s| s.settings(),
+                    ),
                     input.cursor.as_deref(),
                     input.limit.unwrap_or(100),
                 )
@@ -3426,6 +3770,78 @@ impl Server {
             .await
             .map_err(|_| ErrorData::internal_error("Create note task failed", None))?;
         let result = rejected_as_error(vault_result(result));
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
+    }
+
+    #[tool(
+        description = "List the vault's templates: the detected templates folder (Obsidian core Templates, then Templater, else a root Templates/) and the notes directly in it, each with its path and name. Read-only; a vault without templates lists none and templates_folder null. Use this to find a template before create_from_template or insert_template.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_templates(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || vault.list_templates())
+            .await
+            .map_err(|_| ErrorData::internal_error("List templates task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Create a note from a vault template (from list_templates), rendered with the shared note-template variables ({{title}}, {{type}}, {{date}}, {{year}}, {{month}}, {{day}}, {{time}}, {{datetime}}, {{date:FORMAT}}, {{cursor}}) at the caller's local time; unknown variables stay as written. The template's frontmatter becomes the note's. body is appended after the rendered template. A note with the same name anywhere is an error (exists or equivalent_exists), never a second note. Returns the path, revision, and cursor_byte when the template wrote {{cursor}}. Use dry_run to see the rendered source first. After an interrupted reply, resend the exact request with the same batch_id. Writing needs --allow-write and a batch journal.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn create_from_template(
+        &self,
+        Parameters(input): Parameters<CreateFromTemplate>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || create_from_template_value(&vault, input))
+            .await
+            .map_err(|_| ErrorData::internal_error("Create from template task failed", None))?;
+        let result = vault_result(result);
+        if dry_run {
+            result
+        } else {
+            self.written(result)
+        }
+    }
+
+    #[tool(
+        description = "Insert a vault template (from list_templates) into an existing note at a byte range: the template renders with the note's title and type and the caller's local time ({{title}}, {{type}}, {{date}}, {{time}}, {{cursor}} and the other shared variables; unknown variables stay as written), its frontmatter keys merge into the note's frontmatter without duplicating or overwriting existing keys, and its body replaces at_byte..at_byte+replace_len (default: the end of the note, a pure insertion). One revision-checked write; bytes outside the merge and the range are kept exactly. Returns the new revision and cursor_byte (where {{cursor}} landed, else the insertion point). Use dry_run to preview the patches. Errors include conflict (stale expected_revision), invalid_range, invalid_frontmatter, invalid_template, template_missing, template_folder_missing, read_only and out_of_scope. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn insert_template(
+        &self,
+        Parameters(input): Parameters<InsertTemplate>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if pkm_vault_fs::is_sheet_path(&input.path)
+            || pkm_vault_fs::is_not_markdown_path(&input.path)
+        {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "not_a_note",
+                "message": "Templates insert into Markdown notes only.",
+            })));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || insert_template_value(&vault, input))
+            .await
+            .map_err(|_| ErrorData::internal_error("Insert template task failed", None))?;
+        let result = vault_result(result);
         if dry_run {
             result
         } else {
@@ -4967,7 +5383,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). action done marks it done (adding the planner's completion field in the line's form), open reopens it, reschedule sets the due date (date, YYYY-MM-DD) in the line's own form. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, and due. Writing needs --allow-write.",
+        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). action done marks it done (adding the completion field in the line's form; a recurring task also spawns its next occurrence after the line, returned as next_line), open reopens it, reschedule sets the due date (date: YYYY-MM-DD or natural words like tomorrow or next friday) in the line's own form. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, due, and next_line when one spawned. Writing needs --allow-write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5037,6 +5453,84 @@ impl Server {
             })
             .await
             .map_err(|_| ErrorData::internal_error("Task completion task failed", None))?;
+        let result = vault_result(result);
+        if dry_run {
+            return result;
+        }
+        self.written(result)
+    }
+
+    #[tool(
+        description = "Set or remove one inline field of a task line through the shared task planner, in the line's own form (Dataview fields, Tasks-plugin emoji, or the line's existing style): field is due, scheduled, start, priority, or repeat; value is a date (YYYY-MM-DD or natural words like tomorrow or next friday) for the date fields, a priority name, or repeat rule text; omit value to remove the field. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, and due. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_task(
+        &self,
+        Parameters(input): Parameters<EditTask>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to change a task field; dry_run works without it.",
+            })));
+        }
+        if input.line.is_none() && input.task_id.is_none() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "Give line or task_id.",
+            })));
+        }
+        let field = match input.field {
+            EditTaskField::Due => pkm_retrieval::metadata::TaskField::Due,
+            EditTaskField::Scheduled => pkm_retrieval::metadata::TaskField::Scheduled,
+            EditTaskField::Start => pkm_retrieval::metadata::TaskField::Start,
+            EditTaskField::Priority => pkm_retrieval::metadata::TaskField::Priority,
+            EditTaskField::Repeat => pkm_retrieval::metadata::TaskField::Repeat,
+        };
+        let vault = Arc::clone(&self.vault);
+        let path = input.path.clone();
+        let reason = input.reason.clone();
+        let value = input.value.clone();
+        let result =
+            tokio::task::spawn_blocking(move || -> Result<serde_json::Value, VaultError> {
+                if dry_run {
+                    let receipt = vault.edit_task(pkm_vault_fs::EditTaskRequest {
+                        path: &path,
+                        line: input.line,
+                        task_id: input.task_id.as_deref(),
+                        field,
+                        value: value.as_deref(),
+                        reason: reason.as_deref(),
+                        dry_run: true,
+                    })?;
+                    let mut value =
+                        serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
+                    value["dry_run"] = json!(true);
+                    return Ok(value);
+                }
+                let receipt = vault.edit_task(pkm_vault_fs::EditTaskRequest {
+                    path: &path,
+                    line: input.line,
+                    task_id: input.task_id.as_deref(),
+                    field,
+                    value: value.as_deref(),
+                    reason: reason.as_deref(),
+                    dry_run: false,
+                })?;
+                let mut value = serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
+                if let Some(status) = index_after_write(&vault, vec![path.clone()]) {
+                    value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+                }
+                Ok(value)
+            })
+            .await
+            .map_err(|_| ErrorData::internal_error("Task field edit task failed", None))?;
         let result = vault_result(result);
         if dry_run {
             return result;
@@ -5846,6 +6340,179 @@ fn edit_mermaid_value(
     });
     if let Some(status) = index_after_write(vault, vec![path.to_owned()]) {
         value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+    }
+    Ok(value)
+}
+
+/// Creates a note from a vault template through the shared planner and
+/// the caller's batch journal: a resend with the same `batch_id` replays
+/// the first outcome and never makes a second note.
+fn create_from_template_value(
+    vault: &Arc<Vault>,
+    input: CreateFromTemplate,
+) -> Result<serde_json::Value, VaultError> {
+    let CreateFromTemplate {
+        title,
+        template,
+        folder,
+        body,
+        batch_id,
+        now,
+        time_zone,
+        reason,
+        dry_run,
+    } = input;
+    let now = pkm_vault_fs::resolve_now(now.as_deref(), time_zone.as_deref())?;
+    let body = body.unwrap_or_default();
+    let plan = vault.plan_template_note(&title, folder.as_deref(), &body, &template, "", &now)?;
+    if dry_run.unwrap_or(false) {
+        let mut value = json!({
+            "path": plan.path,
+            "source": plan.source,
+            "now": now,
+            "time_zone": pkm_vault_fs::time_zone_of(&now).or(time_zone),
+        });
+        if let Some(byte) = plan.cursor_byte {
+            value["cursor_byte"] = json!(byte);
+        }
+        return Ok(value);
+    }
+    let request = BatchRequest {
+        batch_id: batch_id.clone(),
+        items: vec![BatchItem {
+            item_id: "note".into(),
+            path: plan.path.clone(),
+            operation: BatchOperation::Create {
+                source: plan.source.clone(),
+                create_folders: true,
+            },
+        }],
+        reason,
+        now: Some(now.clone()),
+        time_zone: None,
+    };
+    let fingerprint = pkm_vault_fs::batch_fingerprint(&serde_json::json!({
+        "title": title,
+        "template": template,
+        "folder": folder,
+        "body": body,
+        "now": now,
+    }))
+    .map_err(|error| VaultError::Io(io::Error::other(error.to_string())))?;
+    let result = vault.apply_batch_with_fingerprint(request, &fingerprint)?;
+    let item = only_item(&result.items)?;
+    let status = index_after_write(vault, vec![item.path.clone()]);
+    let (status_text, revision) = match &item.outcome {
+        BatchOutcome::Applied { revision, .. } => ("applied", Some(revision.clone())),
+        BatchOutcome::Skipped { reason, .. } => {
+            return Err(VaultError::NoteType {
+                item_id: "note".to_owned(),
+                code: "not_created",
+                message: format!("the note was not created: {reason}"),
+            });
+        }
+        BatchOutcome::Rejected { reason, .. } => {
+            return Err(VaultError::NoteType {
+                item_id: "note".to_owned(),
+                code: match reason.as_str() {
+                    "exists" => "exists",
+                    "equivalent_exists" => "equivalent_exists",
+                    "equivalent_folder_exists" => "equivalent_folder_exists",
+                    "case_collision" => "exists",
+                    "out_of_scope" => "out_of_scope",
+                    "unportable_path" | "invalid_note_path" => "unsafe_path",
+                    _ => "not_created",
+                },
+                message: format!("the note was not created: {reason}"),
+            });
+        }
+    };
+    let mut value = json!({
+        "path": item.path,
+        "status": status_text,
+        "now": now,
+        "time_zone": pkm_vault_fs::time_zone_of(&now).or(time_zone),
+    });
+    if let Some(byte) = plan.cursor_byte {
+        value["cursor_byte"] = json!(byte);
+    }
+    if let Some(revision) = revision {
+        value["revision"] = json!(revision);
+    }
+    if let Some(status) = status {
+        value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
+    }
+    Ok(value)
+}
+
+/// Inserts a template into a note: plans with the shared core, then (when
+/// not dry-running) writes with `edit_note_patches` at the caller's
+/// revision. Returns the patches and the final caret byte.
+fn insert_template_value(
+    vault: &Arc<Vault>,
+    input: InsertTemplate,
+) -> Result<serde_json::Value, VaultError> {
+    let InsertTemplate {
+        path,
+        template,
+        expected_revision,
+        at_byte,
+        replace_len,
+        now,
+        time_zone,
+        reason,
+        dry_run,
+    } = input;
+    let revision: Revision = expected_revision
+        .parse()
+        .map_err(|_| VaultError::NoteType {
+            item_id: "template".to_owned(),
+            code: "invalid_revision",
+            message: "expected_revision must be 64 hexadecimal digits".into(),
+        })?;
+    let now = pkm_vault_fs::resolve_now(now.as_deref(), time_zone.as_deref())?;
+    let note = vault.read_note(&path)?;
+    let at_byte = at_byte.unwrap_or_else(|| note.source().len());
+    let plan =
+        vault.plan_insert_template(&path, &template, at_byte, replace_len.unwrap_or(0), &now)?;
+    if plan.revision != revision.to_string() {
+        return Err(VaultError::NoteType {
+            item_id: "template".to_owned(),
+            code: "conflict",
+            message: format!("the note changed; current revision is {}", plan.revision),
+        });
+    }
+    if dry_run.unwrap_or(false) {
+        return Ok(json!({
+            "path": path,
+            "revision": plan.revision,
+            "patches": plan.patches.iter().map(|patch| json!({
+                "start_byte": patch.start_byte,
+                "end_byte": patch.end_byte,
+                "replacement": patch.replacement,
+            })).collect::<Vec<_>>(),
+            "cursor_byte": plan.cursor_byte,
+            "now": now,
+        }));
+    }
+    let receipt = vault.insert_template(pkm_vault_fs::TemplateInsert {
+        path: &path,
+        template_path: &template,
+        expected_revision: revision,
+        at_byte,
+        replace_len: replace_len.unwrap_or(0),
+        now: &now,
+        reason: reason.as_deref(),
+    })?;
+    let status = index_after_write(vault, vec![path.clone()]);
+    let mut value = json!({
+        "path": receipt.path,
+        "revision": receipt.revision,
+        "cursor_byte": receipt.cursor_byte,
+        "now": now,
+    });
+    if let Some(status) = status {
+        value["search_index"] = serde_json::to_value(status).map_err(io::Error::other)?;
     }
     Ok(value)
 }
@@ -6997,6 +7664,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn add_task_without_settings_follows_the_vault_daily_convention() {
+        // MCP only: omitted settings follow the vault's detected convention
+        // (Diary/DD.MM.YYYY here), the documented behaviour for an agent
+        // working in an external vault's own structure.
+        let root = tempfile::tempdir().unwrap();
+        let batch = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+        fs_write(
+            &root.path().join(".obsidian/daily-notes.json"),
+            "{\"folder\":\"Diary\",\"format\":\"DD.MM.YYYY\",\"template\":\"\"}\n",
+        );
+        let server = Server::new(
+            Vault::open_with_batch_state(root.path(), batch.path()).unwrap(),
+            true,
+            None,
+            None,
+        );
+        let result = server
+            .add_task(Parameters(
+                serde_json::from_value(json!({
+                    "text": "Call Ada", "now": "2026-12-10T09:05:00+01:00"
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(result["path"], json!("Diary/10.12.2026.md"), "{result}");
+        assert!(root.path().join("Diary/10.12.2026.md").exists());
+        assert!(!root.path().join("Daily").exists());
+    }
+
+    #[tokio::test]
     async fn add_task_appends_to_todays_daily_note_without_touching_other_bytes() {
         let root = tempfile::tempdir().unwrap();
         let batch = tempfile::tempdir().unwrap();
@@ -7025,6 +7726,142 @@ mod tests {
         assert_eq!(result["start_byte"], json!(before.len()), "{result}");
         let after = std::fs::read_to_string(root.path().join("Daily/2026-12-10.md")).unwrap();
         assert_eq!(after, format!("{before}\r\n- [ ] Call Ada #task\r\n"));
+    }
+
+    #[tokio::test]
+    async fn templates_list_create_and_insert_match_the_desktop_contract() {
+        let root = tempfile::tempdir().unwrap();
+        let batch = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("Templates")).unwrap();
+        fs_write(
+            &root.path().join("Templates/Full.md"),
+            "---\ncompany: Acme\n---\n\n# {{title}} [{{type}}] {{year}}\n\n{{cursor}}Body {{date}}.\n",
+        );
+        let target = "---\ntags: [work]\n---\n\n# Target\n\nTail.\n";
+        fs_write(&root.path().join("Target.md"), target);
+        let server = Server::new(
+            Vault::open_with_batch_state(root.path(), batch.path()).unwrap(),
+            true,
+            None,
+            None,
+        );
+        for name in ["list_templates", "create_from_template", "insert_template"] {
+            assert!(server.tool_router.has_route(name), "missing {name}");
+        }
+        // list_templates: root Templates/ fallback, sorted.
+        let listed = server
+            .list_templates()
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(listed["templates_folder"], Value::Null);
+        assert_eq!(listed["templates"][0]["path"], "Templates/Full.md");
+        assert_eq!(listed["templates"][0]["name"], "Full");
+        let now = "2026-12-09T14:05:00+01:00";
+        // dry_run renders without writing.
+        let dry = server
+            .create_from_template(Parameters(
+                serde_json::from_value(json!({
+                    "title": "Ada", "template": "Templates/Full.md",
+                    "batch_id": "tpl-dry", "now": now, "dry_run": true
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(dry["path"], "Ada.md");
+        assert_eq!(
+            dry["source"],
+            "---\ncompany: Acme\n---\n\n# Ada [] 2026\n\nBody 2026-12-09.\n"
+        );
+        assert!(!root.path().join("Ada.md").exists());
+        // create writes once; a resend with the same batch_id replays.
+        let request = json!({
+            "title": "Ada", "template": "Templates/Full.md",
+            "batch_id": "tpl-create", "now": now
+        });
+        let created = server
+            .create_from_template(Parameters(serde_json::from_value(request.clone()).unwrap()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(created["path"], "Ada.md", "{created}");
+        let source = dry["source"].as_str().unwrap();
+        assert_eq!(
+            created["cursor_byte"].as_u64().unwrap() as usize,
+            source.find("Body").unwrap()
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Ada.md")).unwrap(),
+            source
+        );
+        let replay = server
+            .create_from_template(Parameters(serde_json::from_value(request).unwrap()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(replay["path"], "Ada.md");
+        // insert merges frontmatter without duplicating `tags`.
+        let revision = Revision::of(target.as_bytes()).to_string();
+        let at = target.find("Tail.").unwrap();
+        let dry_insert = server
+            .insert_template(Parameters(
+                serde_json::from_value(json!({
+                    "path": "Target.md", "template": "Templates/Full.md",
+                    "expected_revision": revision, "at_byte": at, "now": now,
+                    "dry_run": true
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(dry_insert["patches"].as_array().unwrap().len(), 2);
+        let inserted = server
+            .insert_template(Parameters(
+                serde_json::from_value(json!({
+                    "path": "Target.md", "template": "Templates/Full.md",
+                    "expected_revision": revision, "at_byte": at, "now": now
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let after = std::fs::read_to_string(root.path().join("Target.md")).unwrap();
+        assert_eq!(
+            after,
+            "---\ntags: [work]\ncompany: Acme\n---\n\n# Target\n\n\n# Target [] 2026\n\nBody 2026-12-09.\nTail.\n"
+        );
+        assert_eq!(
+            inserted["cursor_byte"].as_u64().unwrap() as usize,
+            after.find("Body").unwrap()
+        );
+        // A stale revision writes nothing and answers conflict.
+        let stale = server
+            .insert_template(Parameters(
+                serde_json::from_value(json!({
+                    "path": "Target.md", "template": "Templates/Full.md",
+                    "expected_revision": revision, "at_byte": 0, "now": now
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(stale.is_error, Some(true));
+        let stale_value = stale.structured_content.unwrap();
+        assert_eq!(stale_value["error"], "conflict", "{stale_value}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Target.md")).unwrap(),
+            after
+        );
     }
 
     const PARTS: &str = "# Parts\n\n| Item | Qty | Price | Total |\n|---|--:|--:|--:|\n| Valve | 2 | 10 | 0 %% =B2*C2 %% |\n| Sum | | | %% =SUM(D2:D2) %% |\n\nEnd.\n";
@@ -7888,6 +8725,39 @@ mod tests {
 
     fn daily_list(value: serde_json::Value) -> Parameters<ListDailyNotesInput> {
         Parameters(serde_json::from_value(value).unwrap())
+    }
+
+    #[tokio::test]
+    async fn daily_note_without_settings_follows_the_vault_daily_convention() {
+        // MCP only: omitted settings follow the vault's detected convention
+        // (Diary/DD.MM.YYYY here), the documented behaviour for an agent
+        // working in an external vault's own structure.
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+        fs_write(
+            &root.path().join(".obsidian/daily-notes.json"),
+            "{\"folder\":\"Diary\",\"format\":\"DD.MM.YYYY\",\"template\":\"\"}\n",
+        );
+        let server = Server::new(
+            Vault::open_with_batch_state(root.path(), state.path()).unwrap(),
+            true,
+            None,
+            None,
+        );
+        let result = server
+            .daily_note(daily_settings(json!({
+                "date": "2026-12-13",
+                "now": "2026-12-13T08:15:00+01:00",
+            })))
+            .await
+            .unwrap();
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        let created = result.structured_content.unwrap();
+        assert_eq!(created["path"], "Diary/13.12.2026.md");
+        assert_eq!(created["created"], true);
+        assert!(root.path().join("Diary/13.12.2026.md").exists());
+        assert!(!root.path().join("Daily").exists());
     }
 
     #[tokio::test]

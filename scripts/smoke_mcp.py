@@ -9,6 +9,7 @@ from scripts/fetch_model.sh in PKM_MODEL_CACHE or ~/.cache/rust-pkm-models.
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -126,13 +127,13 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_object_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
             "suggest_links", "weekly_review", "complete_task", "restore_kit",
-            "list_inbox", "process_inbox"}, tools
+            "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment"}, tools
         # recalculate_table, rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
         assert all(tool["annotations"]["readOnlyHint"] is True
                    for tool in tools
-                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox")), tools
+                   if tool["name"] not in ("recalculate_table", "edit_table", "rename_tag", "delete_note", "daily_note", "complete_task", "apply_home_change", "process_inbox", "create_from_template", "insert_template")), tools
         read = await client.tool("read_note", {"path": note.name})
         assert read["structuredContent"]["source"] == source, read
         denied = await client.call("tools/call", {"name": "edit_note", "arguments": {
@@ -308,12 +309,38 @@ async def smoke(command, root, *, batches=False, recovery=False):
                 linking_note.unlink(missing_ok=True)
         finally:
             tags_note.unlink()
+        # Attachments through MCP: a read-only client describes an image and
+        # reads its bytes and a text file's text, but the write tool is not
+        # offered and nothing is written.
+        image = b"\x89PNG\r\n\x1a\n" + b"synthetic chart bytes"
+        (root / "Attachments").mkdir(parents=True, exist_ok=True)
+        (root / "Attachments" / "chart.png").write_bytes(image)
+        (root / "Attachments" / "notes.txt").write_text("plain text\n", encoding="utf-8")
+        info = (await client.tool("read_attachment", {"path": "Attachments/chart.png"}))["structuredContent"]
+        assert info["path"] == "Attachments/chart.png", info
+        assert info["size"] == len(image), info
+        assert info["file_kind"] == {"kind": "image", "mime": "image/png"}, info
+        assert len(info["revision"]) == 64, info
+        assert "bytes_base64" not in info and "text" not in info, info
+        with_bytes = (await client.tool(
+            "read_attachment", {"path": "Attachments/chart.png", "include_bytes": True}
+        ))["structuredContent"]
+        assert base64.b64decode(with_bytes["bytes_base64"]) == image, with_bytes
+        text = (await client.tool(
+            "read_attachment", {"path": "Attachments/notes.txt", "include_text": True}
+        ))["structuredContent"]
+        assert text["text"] == "plain text\n", text
+        refused = await client.tool(
+            "read_attachment", {"path": "Attachments/chart.png", "include_text": True}
+        )
+        assert refused.get("isError"), refused
         # Pinned notes: a missing pin file lists none read-only; the write
         # tools are not offered without --allow-write and nothing is written.
         pinned = (await client.tool("list_pinned", {}))["structuredContent"]
         assert pinned["pinned"] == [], pinned
         offered = {tool["name"] for tool in (await client.result("tools/list", {}))["tools"]}
         assert "pin_note" not in offered and "unpin_note" not in offered, offered
+        assert "import_attachment" not in offered and "read_attachment" in offered, offered
         assert not (root / ".frostflake" / "pinned.json").exists()
     assert note.read_bytes() == source.encode()
 
@@ -330,11 +357,15 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs", "graph",
                     "list_pinned", "pin_note", "unpin_note", "query_tasks", "changes_since",
                     "suggest_links", "weekly_review", "complete_task", "restore_kit",
-                    "list_inbox", "process_inbox"}
+                    "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object",
-                             "create_drawing", "edit_drawing", "add_task", "explain_change",
+                             "create_drawing", "edit_drawing", "add_task", "edit_task", "explain_change",
                              "undo_batch", "extract_section"})
+        # read_attachment is offered whenever read_note is; import only to a
+        # writable client, then only under a free name, byte-exact.
+        expected.add("read_attachment")
+        expected.add("import_attachment")
         if recovery:
             expected.update({"list_recoveries", "read_recovery", "acknowledge_recovery",
                              "prune_recovery"})
@@ -346,6 +377,25 @@ async def smoke(command, root, *, batches=False, recovery=False):
         assert ("create_drawing" in listed) == batches, listed
         assert ("edit_drawing" in listed) == batches, listed
         assert "read_drawing" in listed, listed
+        # import_attachment: a chart lands under Attachments/, a second copy
+        # under the next free name, and the read-back bytes are exact.
+        payload = base64.b64encode(b"\x89PNG\r\n\x1a\nagent chart").decode()
+        imported = (await client.tool("import_attachment", {
+            "bytes_base64": payload, "name": "chart.png"}))["structuredContent"]
+        assert imported["path"] == "Attachments/chart 1.png", imported
+        assert imported["embed"] == "![[Attachments/chart 1.png]]", imported
+        assert (root / "Attachments" / "chart 1.png").read_bytes() == \
+            b"\x89PNG\r\n\x1a\nagent chart"
+        again = (await client.tool("import_attachment", {
+            "bytes_base64": payload, "name": "chart.png"}))["structuredContent"]
+        assert again["path"] == "Attachments/chart 2.png", again
+        back = (await client.tool("read_attachment", {
+            "path": "Attachments/chart 1.png", "include_bytes": True}
+        ))["structuredContent"]
+        assert base64.b64decode(back["bytes_base64"]) == b"\x89PNG\r\n\x1a\nagent chart", back
+        bad = await client.tool("import_attachment", {
+            "bytes_base64": payload, "name": "../evil.png"})
+        assert bad.get("isError") or bad.get("structuredContent", {}).get("error"), bad
         # Pinned notes through the writable client: pin, list, duplicate
         # refused, unpin, and the file bytes; a stale revision conflicts.
         pinned_file = root / ".frostflake" / "pinned.json"
@@ -401,8 +451,9 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "error": "conflict", "current_revision": current["revision"]
         }, conflict
         assert note.read_bytes() == external.encode()
-        # The pin step above left the (now empty) pin file behind.
-        assert {path.name for path in root.iterdir()} == {note.name, ".frostflake"}
+        # The pin step above left the (now empty) pin file behind, and the
+        # attachment step in the read-only pass left its Attachments/ folder.
+        assert {path.name for path in root.iterdir()} == {note.name, ".frostflake", "Attachments"}
 
         # Sheets: read as rows, change cell by cell; edit_note refuses them.
         sheet = root / "Prices.csv"

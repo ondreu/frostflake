@@ -574,8 +574,8 @@ async function bytesOf(page, path) {
 }
 
 async function slashMenu(page) {
-  const task = await slashInsert(page, "/task", "- [ ] \n");
-  assert.equal(task, "- [ ] \n", "task replaces the whole /query, leaving the note's line ending");
+  const task = await slashInsert(page, "/task", "- [ ] #task \n");
+  assert.equal(task, "- [ ] #task \n", "a slash Task carries the vault filter tag so the Tasks view lists it");
   const code = await slashInsert(page, "/code", "```rust\n\n```\n", "rust");
   assert.equal(code, "```rust\n\n```\n", "the chosen language is written after the backticks");
   await slashStart(page);
@@ -1281,7 +1281,11 @@ async function scenario(kind, url, workspace) {
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
   await waitForBytes(page, DAILY, encode(current));
   await page.locator('.preview [data-unit="list_item"]', { hasText: "Agent task" }).getByRole("checkbox").click();
-  current = current.replace("- [ ] Agent task", "- [x] Agent task");
+  const agentToday = await page.evaluate(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  current = current.replace("- [ ] Agent task [due:: 2026-12-07]", `- [x] Agent task [due:: 2026-12-07] [completion:: ${agentToday}]`);
   await waitForBytes(page, DAILY, encode(current));
   current += "External line.\r\n";
   await putExternal(otherTab, DAILY, encode(current));
@@ -1955,7 +1959,11 @@ async function scenario(kind, url, workspace) {
   slice = slice.replace("First para here.", "First para here. Typed.");
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-unit="list_item"]', { hasText: "Task one" }).getByRole("checkbox").click();
-  slice = slice.replace("- [ ] Task one", "- [x] Task one");
+  const sliceToday = await page.evaluate(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  slice = slice.replace("- [ ] Task one", `- [x] Task one [completion:: ${sliceToday}]`);
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-cell="1:1"]').click();
   await page.getByLabel("Row 1, column 2").fill("5");
@@ -2571,7 +2579,7 @@ async function seeded(kind, url) {
       const pad = (value) => String(value).padStart(2, "0");
       return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
     });
-    const plan = await page.evaluate((day) => window.pkmSpike.core.seedPlan(day), today);
+    const plan = await page.evaluate(async (day) => await window.pkmSpike.core.seedPlan(day), today);
     const byPath = new Map(Object.entries(await exportStore(page)));
     assert.equal(byPath.size, plan.length, `store holds the ${plan.length} seeded files`);
     for (const file of plan) {
@@ -2986,17 +2994,23 @@ async function tasksQuery(kind, url) {
     assert.match(await queries.nth(2).getByRole("alert").textContent(), /frobnicate everything/);
     await live.getByRole("button", { name: "Refresh task query" }).click();
 
-    // Ticking a rendered result edits only that checkbox byte of the source
-    // note, at the revision the query read; the query block itself is intact.
+    // Ticking a rendered result completes through the one planner: the
+    // mark flips and the completion stamp is appended (the line's own
+    // emoji due form is kept), at the revision the query read; the
+    // query block itself is intact.
     await live.getByRole("checkbox", { name: "Soon: Open", exact: true }).click();
-    await waitForBytes(page, "Query.md", encode(source.replace("- [ ] Soon", "- [x] Soon")));
+    const completedSoon = source.replace("- [ ] Soon 📅 2026-12-11 #task", "- [x] Soon 📅 2026-12-11 #task [completion:: " + (await page.evaluate(() => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    })) + "]");
+    await waitForBytes(page, "Query.md", encode(completedSoon));
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
     assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump #ops"]);
     await openNote(page, queryPath, "source");
     assert.match(await markdown(page).inputValue(), /```tasks\nnot done/);
 
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
-    assert.deepEqual((await exportStore(page))["Query.md"], encode(source.replace("- [ ] Soon", "- [x] Soon")));
+    assert.deepEqual((await exportStore(page))["Query.md"], encode(completedSoon));
     report.tasksQuery = report.tasksQuery ?? [];
     report.tasksQuery.push({ requested: kind, store: page.store.kind });
     await context.close();
@@ -3029,6 +3043,104 @@ async function createImport(kind, url) {
     assert.equal(standup.path, "Standup.md");
     assert.equal(await storedText("Standup.md"),
       "---\ntags: [person]\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
+    // Templates journey (refine-templates): listTemplates reads the root
+    // Templates/ fallback, variables render in full, {{cursor}} reports its
+    // byte, and insertTemplate merges frontmatter in one revision-checked
+    // write. Fixed local time comes from the page clock via a stubbed Date
+    // is not available here, so variable checks stay structural (title/date
+    // shapes) while byte-exactness is pinned on the merged result below.
+    const listed = await host(async () => window.pkmSpike.host.listTemplates());
+    assert.deepEqual(listed.templates.map((entry) => entry.path), ["Templates/Person.md"], JSON.stringify(listed));
+    // A template with every variable + cursor, created through the host.
+    await page.evaluate(async () => {
+      await window.pkmSpike.store.put("Templates/Full.md", new TextEncoder().encode(
+        "---\ncompany: Acme\n---\n\n# {{title}} [{{type}}] {{year}}\n\n{{cursor}}Body {{date}}.\n"));
+      await window.pkmSpike.store.put("Target.md", new TextEncoder().encode(
+        "---\ntags: [work]\n---\n\n# Target\n\nTail.\n"));
+    });
+    const full = await host(async () =>
+      window.pkmSpike.host.createNote({ title: "Full note", templatePath: "Templates/Full.md" }));
+    assert.equal(full.path, "Full note.md");
+    const fullText = await storedText("Full note.md");
+    assert.match(fullText, /^---\ncompany: Acme\n---\n\n# Full note \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\n$/);
+    assert.equal(typeof full.cursor_byte, "number");
+    assert.equal(fullText.slice(full.cursor_byte, full.cursor_byte + 4), "Body");
+    // Insert: frontmatter merges without duplicating `tags`, body at caret.
+    const inserted = await page.evaluate(async () => {
+      const host = window.pkmSpike.host;
+      const note = await host.readNote("Target.md");
+      const at = note.source.indexOf("Tail.");
+      return host.insertTemplate({
+        path: "Target.md", revision: note.revision, atByte: at, replaceLen: 0,
+        templatePath: "Templates/Full.md",
+      });
+    });
+    const targetText = await storedText("Target.md");
+    assert.match(targetText, /^---\ntags: \[work\]\ncompany: Acme\n---\n\n# Target\n\n\n# Target \[\] \d{4}\n\nBody \d{4}-\d{2}-\d{2}\.\nTail\.\n$/);
+    assert.equal(targetText.slice(inserted.cursor_byte, inserted.cursor_byte + 4), "Body");
+    // A stale revision writes nothing.
+    const stale = await page.evaluate(async () => {
+      try {
+        await window.pkmSpike.host.insertTemplate({
+          path: "Target.md", revision: "0".repeat(64), atByte: 0, replaceLen: 0,
+          templatePath: "Templates/Full.md",
+        });
+        return null;
+      } catch (error) { return error; }
+    });
+    assert.equal(stale.kind, "conflict", JSON.stringify(stale));
+    assert.equal(await storedText("Target.md"), targetText);
+    // The slash menu offers the picker item and opens the template picker,
+    // following the slashInsert pattern on a one-paragraph note: focus the
+    // text unit, caret to its end, then type the query.
+    await page.evaluate(async () => {
+      await window.pkmSpike.store.put("Slash target.md", new TextEncoder().encode("Base paragraph.\n"));
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, "Slash target.md", "preview");
+    const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Base paragraph." }).first();
+    await para.click();
+    await caretToEnd(para);
+    for (let i = 0; i < 20; i += 1) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Shift+End");
+    await page.keyboard.type("/template");
+    const card = page.locator('[data-slash-kind="items"]');
+    await card.waitFor();
+    assert.match(await card.textContent(), /Insert template/);
+    await page.keyboard.press("Enter");
+    const picker = page.locator('[data-slash-kind="templates"]');
+    await picker.waitFor();
+    assert.match(await picker.textContent(), /Full/);
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    // Visual evidence: the New note dialog with the template picker, in
+    // both themes and densities, plus the phone width (representative
+    // combinations, stored under test-results, never committed).
+    const shots = resolve("test-results", "templates");
+    await mkdir(shots, { recursive: true });
+    for (const theme of ["light", "dark"]) {
+      for (const density of ["comfortable", "compact"]) {
+        await page.evaluate(([t, d]) => {
+          document.documentElement.dataset.theme = t;
+          document.documentElement.dataset.density = d;
+        }, [theme, density]);
+        await page.keyboard.press("Control+K");
+        await page.getByPlaceholder("Search files and commands").fill("New note from template").catch(() => {});
+        await page.keyboard.press("Escape");
+        await page.getByRole("button", { name: "New note", exact: true }).first().click().catch(() => {});
+        await page.locator("dialog.new-object").waitFor({ timeout: 5000 }).catch(() => {});
+        await page.screenshot({ path: join(shots, `new-note-${theme}-${density}.png`), animations: "disabled" });
+        await page.keyboard.press("Escape");
+      }
+    }
+    const phoneContext = await browser.newContext({ viewport: { width: 412, height: 915 } });
+    const phone = await phoneContext.newPage();
+    await phone.goto(`${url}?store=${kind}`);
+    await phone.waitForFunction(() => window.pkmSpike);
+    await phone.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await phone.screenshot({ path: join(shots, "new-note-phone.png"), animations: "disabled" });
+    await phoneContext.close();
     // importAttachment: exact bytes, unique second name.
     const png = [0x89, 0x50, 0x4e, 0x47, 0x73, 0x79, 0x6e];
     const importBytes = (bytes, name) => page.evaluate(async ([raw, fileName]) =>
@@ -3159,6 +3271,86 @@ async function createImport(kind, url) {
     const droppedErrors = page.errors.slice(errorsBeforeDrop);
     assert.ok(droppedErrors.every((error) => /not valid UTF-8/.test(String(error?.message ?? error))),
       `unexpected page errors: ${droppedErrors.map((e) => String(e?.message ?? e)).join(", ")}`);
+
+    // Drop a link onto the note: the URL text lands in the note bytes, and
+    // nothing is fetched or imported for it.
+    await page.evaluate(async () => {
+      const data = new DataTransfer();
+      data.setData("text/uri-list", "https://example.invalid/page\n");
+      const view = document.querySelectorAll(".preview .ProseMirror")[0];
+      const rect = view.getBoundingClientRect();
+      const ev = new DragEvent("drop", {
+        bubbles: true, cancelable: true,
+        clientX: rect.left + 20, clientY: rect.top + 20,
+      });
+      Object.defineProperty(ev, "dataTransfer", { value: data });
+      view.dispatchEvent(ev);
+    });
+    const linkLanded = await page.waitForFunction(async () => {
+      const bytes = await window.pkmSpike.store.readBytes("Web plain note.md");
+      return bytes !== null
+        && new TextDecoder().decode(bytes).includes("https://example.invalid/page");
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(linkLanded, true, "dropped link text landed in the note");
+    assert.deepEqual(
+      (await page.evaluate(async () => (await window.pkmSpike.store.list())
+        .filter((path) => path.startsWith("https:")))),
+      [],
+      "a dropped link imported nothing",
+    );
+
+    // Import a folder through the explorer picker: files keep their shape,
+    // hidden entries are skipped, and a taken path lands beside, never on top.
+    await page.evaluate(async () => {
+      const input = document.querySelector('input[aria-label="Import a folder"]');
+      if (!input) throw new Error("no import-folder control");
+      const files = [
+        new File(["# From another app\n"], "note.md", { type: "text/markdown" }),
+        new File(["plain bytes"], "data.txt", { type: "text/plain" }),
+        new File(["{}"], ".hidden.json", { type: "application/json" }),
+      ];
+      for (const file of files) {
+        Object.defineProperty(file, "webkitRelativePath", { value: `Imported/${file.name}` });
+      }
+      const transfer = new DataTransfer();
+      for (const file of files) transfer.items.add(file);
+      Object.defineProperty(input, "files", { value: transfer.files });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const folderLanded = await page.waitForFunction(async () => {
+      const all = await window.pkmSpike.store.list();
+      return all.includes("Imported/note.md") && all.includes("Imported/data.txt");
+    }, null, { timeout: 20000 }).then(() => true).catch(() => false);
+    assert.equal(folderLanded, true, "folder import landed with its shape");
+    assert.equal((await exportBytes(page))["Imported/note.md"].toString("utf8"), "# From another app\n");
+    assert.deepEqual(
+      (await page.evaluate(async () => (await window.pkmSpike.store.list())
+        .filter((path) => path.includes(".hidden")))),
+      [],
+      "folder import skipped the hidden entry",
+    );
+
+    // A PDF embed shows its first page and an audio embed a player, rather
+    // than a plain link.
+    await page.evaluate(async () => {
+      const store = window.pkmSpike.store;
+      await store.put("Attachments/show.pdf", new TextEncoder().encode("%PDF-1.7 synthetic\n"));
+      await store.put("Attachments/tone.mp3", new TextEncoder().encode("ID3 synthetic audio"));
+      await store.put("Media note.md", new TextEncoder().encode(
+        "# Media\n\n![[Attachments/show.pdf]]\n\n![[Attachments/tone.mp3]]\n",
+      ));
+    });
+    await page.reload();
+    await page.locator('nav[aria-label="Files"]').waitFor();
+    await page.locator('button[title="Media note.md"]').click();
+    // The loop above embedded loop1..10 PDFs in the previous note, and the
+    // preview still holds them while this note loads; scope the waits to
+    // this note's own embeds (the strict-mode locator otherwise matches
+    // every accumulated att-pdf frame, as the gate commit shows too).
+    await page.locator('iframe.att-pdf[title="show.pdf"]').waitFor({ timeout: 20000 });
+    await page.locator("audio.att-media").first().waitFor({ timeout: 20000 });
+    assert.equal(await page.evaluate(() => document.querySelectorAll("a[href*='show.pdf']").length), 0,
+      "the PDF embed is a preview, not a bare link");
     await context.close();
     report.createImport = report.createImport ?? [];
     report.createImport.push({ requested: kind, store: page.store.kind });
@@ -3629,6 +3821,26 @@ async function taskSettings(kind, url) {
     }
     const text = afterDaily.toString("utf8");
     assert.ok(text.includes("- [ ] Call Ada daily #todo\n"), text);
+
+    // UI daily writes pass the effective settings: with the device's
+    // Daily/YYYY-MM-DD the task lands in Daily/ even in a vault that
+    // detects Diary/DD.MM.YYYY — never open the Day view, never silently
+    // follow the detected convention (that fallback is MCP only).
+    await putExternal(page, ".obsidian/daily-notes.json",
+      encode(JSON.stringify({ folder: "Diary", format: "DD.MM.YYYY", template: "" })));
+    const detected = await page.evaluate(() => window.pkmSpike.host.detectConventions());
+    assert.equal(detected.daily.folder, "Diary");
+    assert.equal(detected.daily.date_format, "DD.MM.YYYY");
+    const storeNow = await exportStore(page);
+    assert.equal(Object.keys(storeNow).some((path) => path.startsWith("Diary/")), false, "no Diary note may exist yet");
+    const deviceSettings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false };
+    const uiReceipt = await page.evaluate((settings) =>
+      window.pkmSpike.host.addTask("Call Ada ui daily", undefined, settings), deviceSettings);
+    assert.equal(uiReceipt.path, dailyPath, "the UI task lands where the Daily view (device settings) shows it");
+    const afterUi = (await exportStore(page))[dailyPath];
+    assert.ok(afterUi.toString("utf8").includes("- [ ] Call Ada ui daily #todo\n"), afterUi.toString("utf8"));
+    assert.equal(Object.keys(await exportStore(page)).some((path) => path.startsWith("Diary/")), false,
+      "no note is created under the detected convention the user did not choose");
 
     const tasks = await page.evaluate(() => window.pkmSpike.host.listTasks({ globalFilter: "#todo" }));
     assert.ok(tasks.some((task) => task.text === "Call Ada"), JSON.stringify(tasks));

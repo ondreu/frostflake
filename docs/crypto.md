@@ -427,6 +427,33 @@ that a forgotten passphrase makes the kit useless; the MCP and CLI restore
 paths accept the same kit through the shared core. No key, passphrase or
 recovery word is logged.
 
+**Kit restore rejoins the same vault (`POST /v1/recover`).** Restore never
+claims a fresh vault. The kit derives `recovery_public` and the owner
+signing key; the recovering device generates its own signing/wrapping
+keys and sends an owner-signed `Add` op for itself with
+`{device_name, recovery_public, chain}` and no setup code
+(`store.recover_vault`). The server admits it only when exactly one
+vault row matches `recovery_public`, the op verifies, its signer is
+that vault's `owner_signing_public`, every parent is known, and the
+device id is new; it then inserts the device and the op in one
+transaction and returns `{vault_id, device_id, token}` like
+`/v1/setup`. A wrong passphrase derives a different recovery public
+and owner key, matches no vault, and is refused with the same plain
+answer as wrong words (`SetupError::RecoverRefused`); the desktop host
+writes nothing (no server key saved) until the server admits the
+device. The `Add` carries no parents (the device has not fetched the
+chain); root-signed ops count in `replay_members` regardless of
+parents, and a device with a `Remove` in the chain stays removed.
+Epoch keys published before the restore have no wrap for the fresh
+device: at restore time the kit unwraps every existing epoch key from
+its recovery wrap (`recover_epoch_keys`, after `verify_chain` against
+the kit-rooted pin) and the host persists them in the sync state
+(`epoch-keys.json`, 0600); the server also admits a still-member,
+root-admitted device for every epoch blob (`device_has_epoch`).
+Restoring before any rotation therefore does not prove the second
+gate. This endpoint is additive; it does not change version, blob or
+conflict handling.
+
 **Confirmed restore after a legitimate server backup.** A signed checkpoint
 lower than a device's pin is no longer a dead end and no longer a silent
 rewind. `check_history` returns the typed `SyncError::RestoreRequired`
