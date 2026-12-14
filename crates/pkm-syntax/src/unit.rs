@@ -493,7 +493,15 @@ fn push_text(out: &mut Vec<Inline>, text: &str, start: usize, end: usize) {
     let mut cleaned = String::new();
     for (index, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
         let line = line.trim_end_matches('\r');
-        if index > 0 && (!cleaned.is_empty() || !out.is_empty()) {
+        // A break is a word separator only when neither side already ends in
+        // whitespace: trailing spaces before a newline are the author's own
+        // spacing (and a hard break), not another space to add.
+        let after_space = cleaned.ends_with(char::is_whitespace);
+        let before_space = cleaned.is_empty() && out.last().is_some_and(|node| match node {
+            Inline::Text { text, .. } => text.ends_with(char::is_whitespace),
+            _ => false,
+        });
+        if index > 0 && !after_space && !before_space {
             cleaned.push(' ');
         }
         let spaces = line.len() - line.trim_start_matches(' ').len();
