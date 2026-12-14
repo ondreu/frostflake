@@ -11,7 +11,7 @@ export type VaultBridgeBinding = { manifest: VaultManifest; module: VaultApiModu
 
 export type ArtifactBridgeOptions = {
   host: NoteHost;
-  vaultApi?: VaultBridgeBinding;
+  vaultApi?: VaultBridgeBinding | (() => VaultBridgeBinding | undefined);
   artifactId: string;
   contentHash: string;
   vaultKey: string;
@@ -87,6 +87,9 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
   const taskTokens = new Map<string, VaultTask>();
   const noteTokens = new Map<string, { path: string; source: ArtifactCapability }>();
 
+  function vaultBinding(): VaultBridgeBinding | undefined {
+    return typeof options.vaultApi === "function" ? options.vaultApi() : options.vaultApi;
+  }
   function rememberNote(path: string, source: ArtifactCapability) {
     if (!isNotePath(path)) throw new Error("This note is unavailable.");
     const token = randomToken(); noteTokens.set(token, { path, source });
@@ -126,7 +129,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
   async function query(name: ArtifactQuery, args: Record<string, unknown>) {
     const capability: ArtifactCapability = `vault:query:${name}`;
     if (name === "daily-properties" || name === "csv-rows") {
-      const api = options.vaultApi;
+      const api = vaultBinding();
       if (!api) throw new Error("The artifact declares no vault data scope.");
       const summary = name === "daily-properties"
         ? "Allow this artifact to read declared properties from your daily notes?"
@@ -225,7 +228,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
     if (!context?.trustedGesture) throw new Error("A trusted user gesture is required.");
     const capability: ArtifactCapability = `vault:action:${name}`;
     if (name === "set-daily-property" || name === "upsert-csv-row") {
-      const api = options.vaultApi;
+      const api = vaultBinding();
       if (!api) throw new Error("The artifact declares no vault data scope.");
       const summary = name === "set-daily-property"
         ? "Allow this artifact to set one declared property on a daily note?"

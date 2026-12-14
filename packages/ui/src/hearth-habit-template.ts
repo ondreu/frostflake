@@ -75,8 +75,8 @@ void load();
   return base.replace("<main>", habitManifest(target) + "<main>");
 }
 
-const habit = habitArtifact("daily");
-const habitCsv = habitArtifact("csv");
+export const habit = habitArtifact("daily");
+export const habitCsv = habitArtifact("csv");
 
 
 export function getHabitTemplate(id: string | undefined): { source: string; title: string; description: string } | undefined {
