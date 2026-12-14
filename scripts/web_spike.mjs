@@ -2819,7 +2819,11 @@ async function noteActions(kind, url) {
     await dialog.getByLabel("Folder").selectOption("Archive");
     await dialog.getByRole("button", { name: "Move note" }).click();
     await dialog.waitFor({ state: "detached" });
-    await page.waitForFunction(() => document.querySelector('.note-header[data-path="Archive/Moved note.md"]') !== null);
+    await page.waitForFunction(() => document.querySelector('.note-header[data-path="Archive/Moved note.md"]') !== null, undefined, { timeout: 10000 }).catch(async () => {
+      const header = await page.evaluate(() => document.querySelector(".note-header")?.dataset.path ?? "(no header)");
+      const stored = await exportStore(page);
+      throw new Error(`Moved note header never showed Archive/Moved note.md (header=${header}, moved keys=${JSON.stringify(Object.keys(stored).filter((path) => path.includes("Moved")))}, status=${await page.locator("p.status").textContent()})`);
+    });
     assert.ok((await page.locator('.workspace-tab[data-active="true"]').textContent()).includes("Moved note"),
       "the open tab followed the note to its new path");
     const stored = await exportStore(page);

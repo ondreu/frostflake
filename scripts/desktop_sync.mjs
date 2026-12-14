@@ -161,17 +161,27 @@ async function openNote(window, path) {
 }
 
 async function replace(window, text, replacement) {
-  const field = await window.css(".editor textarea[readonly]");
-  await window.run(`
-    const field = arguments[0];
-    const start = field.value.indexOf(arguments[1]);
-    if (start < 0) throw new Error("Missing " + arguments[1]);
-    field.focus();
-    field.setSelectionRange(start, start + arguments[1].length);
-  `, { [ELEMENT]: field }, text);
-  await window.type(field, SHIFT);
-  await window.type(await window.css(".replacement textarea"), replacement);
-  await window.until("return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Save change' && !b.disabled)");
+  // A sync reload while typing clears the React selection (and canSave with
+  // it), so the Save click silently does nothing. Redo the selection and
+  // typing when the wired-up state is gone, instead of clicking a dead form.
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const field = await window.css(".editor textarea[readonly]");
+    await window.run(`
+      const field = arguments[0];
+      const start = field.value.indexOf(arguments[1]);
+      if (start < 0) throw new Error("Missing " + arguments[1]);
+      field.focus();
+      field.setSelectionRange(start, start + arguments[1].length);
+    `, { [ELEMENT]: field }, text);
+    await window.type(field, SHIFT);
+    await window.type(await window.css(".replacement textarea"), replacement);
+    try {
+      await window.untilWithin(10_000, "return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Save change' && !b.disabled) && document.querySelector('[data-markdown-replacement]')?.value === arguments[0]", replacement);
+      break;
+    } catch {
+      if (attempt === 3) throw new Error(`Replacement ${JSON.stringify(replacement)} never wired up for ${JSON.stringify(text)}`);
+    }
+  }
   await window.run("document.querySelector('p.status').textContent = ''");
   // The click can land while a sync banner covers the button or the
   // selection state is mid-update; the save handler then returns without a
