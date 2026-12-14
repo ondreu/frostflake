@@ -62,20 +62,22 @@ export function sortedRowIndices(rows: string[][], column: number, descending: b
 export function sortedViewIndices(rows: string[][], indices: number[], column: number, descending: boolean): number[] {
   const header = indices.filter((index) => index === 0);
   const body = indices.filter((index) => index !== 0);
-  const numeric = body.every((index) => (rows[index]?.[column] ?? "").trim() !== ""
-    && Number.isFinite(Number(rows[index][column])));
-  body.sort((a, b) => {
-    const left = rows[a]?.[column] ?? "";
-    const right = rows[b]?.[column] ?? "";
+  const filled = body.filter((index) => (rows[index]?.[column] ?? "").trim() !== "");
+  const empty = body.filter((index) => (rows[index]?.[column] ?? "").trim() === "");
+  const numeric = filled.every((index) => Number.isFinite(Number(rows[index][column])));
+  filled.sort((a, b) => {
+    const left = rows[a][column];
+    const right = rows[b][column];
     const compared = numeric ? Number(left) - Number(right) : left.localeCompare(right);
     return descending ? -compared : compared;
   });
-  return [...header, ...body];
+  // Empty rows stay last in either direction: sort must not hide the add row.
+  return [...header, ...filled, ...empty];
 }
 
 /** A display hint only: CSV stores plain text, nothing is written by this choice. */
 export function inferColumnType(rows: string[][], column: number): "text" | "number" | "formula" | "date" {
-  const cells = rows.map((row) => (row[column] ?? "").trim()).filter(Boolean);
+  const cells = rows.slice(1).map((row) => (row[column] ?? "").trim()).filter(Boolean);
   if (cells.some((cell) => cell.startsWith("="))) return "formula";
   if (cells.every((cell) => Number.isFinite(Number(cell)))) return "number";
   if (cells.length && cells.every((cell) => /^\d{4}-\d{2}-\d{2}/.test(cell))) return "date";
