@@ -1,7 +1,9 @@
 //! Synthetic fixtures for the read-only at-rest detector. No real disk or
 //! mount is touched: mountinfo lines and dm UUID pairs are supplied here.
 
-use pkm_core::at_rest::{AtRestState, analyze_path, android, parse_mountinfo, unknown_platform, web};
+use pkm_core::at_rest::{
+    AtRestState, DmDevice, analyze_path, android, parse_mountinfo, unknown_platform, web,
+};
 
 const LUKS_EXT4: &str =
     "30 1 252:0 / /var/home rw,relatime shared:117 - ext4 /dev/mapper/luks-abc rw,seclabel\n";
@@ -13,8 +15,18 @@ const OVERLAY: &str =
 const TMPFS: &str = "64 53 0:53 / /tmp rw,nosuid - tmpfs tmpfs rw,size=16G\n";
 const FSCRYPT: &str = "32 1 259:2 / /home rw,relatime - ext4 /dev/nvme0n1p3 rw,fscrypt\n";
 
-fn dm_luks() -> Vec<(String, String)> {
-    vec![("252:0".into(), "CRYPT-LUKS2-abc-luks-abc".into())]
+fn dm_luks() -> Vec<DmDevice> {
+    vec![DmDevice {
+        name: "luks-abc".into(),
+        id: "252:0".into(),
+        uuid: "CRYPT-LUKS2-abc-luks-abc".into(),
+    }]
+}
+
+fn dm_btrfs() -> Vec<DmDevice> {
+    let mut device = dm_luks();
+    device[0].id = "0:38".into(); // btrfs subvolumes can carry a virtual devno
+    device
 }
 
 #[test]
@@ -34,7 +46,7 @@ fn plain_ext4_vault_is_not_encrypted() {
 
 #[test]
 fn btrfs_on_dm_crypt_is_encrypted() {
-    let status = analyze_path(DM_BTRFS, "/var/home/ondreu/vault/Note.md", &dm_luks());
+    let status = analyze_path(DM_BTRFS, "/var/home/ondreu/vault/Note.md", &dm_btrfs());
     assert_eq!(status.state, AtRestState::Encrypted);
     assert!(status.method.contains("luks"), "{status:?}");
 }
@@ -65,7 +77,7 @@ fn longest_mount_point_wins() {
     let status = analyze_path(
         &format!("{OVERLAY}{DM_BTRFS}"),
         "/var/home/ondreu/vault/Note.md",
-        &dm_luks(),
+        &dm_btrfs(),
     );
     assert_eq!(status.state, AtRestState::Encrypted);
 }
