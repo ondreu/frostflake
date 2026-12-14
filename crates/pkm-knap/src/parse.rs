@@ -213,7 +213,6 @@ pub enum Binary {
     Lt,
     Gte,
     Lte,
-    Contains,
     And,
     Or,
 }
@@ -427,7 +426,6 @@ impl ExprParser {
                     "<=" => Some(Binary::Lte),
                     _ => None,
                 },
-                Some(EToken::Ident(word)) if word == "contains" => Some(Binary::Contains),
                 _ => None,
             };
             if let Some(operator) = operator {

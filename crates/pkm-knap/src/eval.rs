@@ -218,7 +218,6 @@ impl<'a> Engine<'a> {
                     Binary::Lt => Value::Bool(compare(&left, &right).is_some_and(|order| order.is_lt())),
                     Binary::Gte => Value::Bool(compare(&left, &right).is_some_and(|order| !order.is_lt())),
                     Binary::Lte => Value::Bool(compare(&left, &right).is_some_and(|order| !order.is_gt())),
-                    Binary::Contains => Value::Bool(contains(&left, &right)),
                     Binary::And => Value::Bool(left.truthy() && right.truthy()),
                     Binary::Or => Value::Bool(left.truthy() || right.truthy()),
                 })
@@ -403,15 +402,6 @@ fn compare(left: &Value, right: &Value) -> Option<std::cmp::Ordering> {
             (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
             _ => None,
         },
-    }
-}
-
-fn contains(haystack: &Value, needle: &Value) -> bool {
-    match haystack {
-        Value::Str(text) => text.contains(&needle.text()),
-        Value::Array(items) => items.iter().any(|item| equal(item, needle)),
-        Value::Object(entries) => entries.iter().any(|(key, _)| key == &needle.text()),
-        _ => false,
     }
 }
 

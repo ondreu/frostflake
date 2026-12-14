@@ -77,11 +77,7 @@ impl Value {
                 [one] => one.text(),
                 many => many.iter().map(Self::text).collect::<Vec<_>>().join(","),
             },
-            Self::Object(entries) => entries
-                .iter()
-                .map(|(key, value)| format!("{key}: {}", value.text()))
-                .collect::<Vec<_>>()
-                .join(", "),
+            Self::Object(_) => String::new(),
         }
     }
 }
