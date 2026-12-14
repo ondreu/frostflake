@@ -692,7 +692,7 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
           {Object.entries(PRIORITY_LABEL).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
         </select></label>
         <label className="task-create-wide">{t("tasks.tags", "Tags")}<input value={tags} placeholder="work, home" disabled={saving} onChange={(event) => setTags(event.currentTarget.value)} /></label>
-        <label className="task-create-wide">{t("tasks.newTarget", "Note")}<input value={target} disabled={saving}
+        <label className="task-create-wide">{t("tasks.newTarget", "Note")}<input aria-label={t("tasks.newTarget", "Note")} value={target} disabled={saving}
           placeholder={t("tasks.newTargetHint", "Today's daily note")}
           onChange={(event) => setTarget(event.currentTarget.value)} /></label>
       </div>
