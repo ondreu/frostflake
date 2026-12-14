@@ -20,7 +20,8 @@ use serde_json::Value as Json;
 /// The one `version` this reader supports.
 pub const VERSION: u32 = 1;
 
-/// One vault's object types, as `.frostflake/types.json` declares them.
+/// The seed generator's in-memory type-set shape. Object definitions live in
+/// the vault's template frontmatter, not in a `.frostflake/types.json` store.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TypeSet {
@@ -437,7 +438,9 @@ fn check_default(kind: PropertyKind, default: &Json) -> bool {
 }
 
 impl TypeSet {
-    /// Reads and checks `.frostflake/types.json`, filling defaults.
+    /// Parses and checks the seed generator's in-memory type-set JSON, filling
+    /// defaults (each folder from `plural`, each file name from `{{title}}`).
+    /// This reads no vault file: object types are template frontmatter.
     pub fn parse(json: &str) -> Result<Self, TypeSetError> {
         let mut set: Self = serde_json::from_str(json)
             .map_err(|error| TypeSetError::InvalidJson(error.to_string()))?;
