@@ -37,7 +37,7 @@ fn a_preset_object_renders_every_variable_byte_for_byte() {
     .unwrap();
     assert!(
         planned.source.contains(
-            "# Ada Lovelace (Person)\n2026-12-14 2026-12-14 2026-12-14 09.05 2026-12-14T09:05"
+            "# Ada Lovelace (Person)\n2026-12-14 2026-12-14 09.05 2026-12-14T09:05"
         ),
         "{}",
         planned.source

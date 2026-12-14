@@ -624,6 +624,28 @@ impl TypeSet {
     }
 }
 
+/// Keeps a frontmatter delimiter intact when a logic tag is the first body
+/// line: Knap trims the whitespace before a standalone tag, and our frontmatter
+/// assembly needs its closing `---` line to stay on its own line.
+fn protect_frontmatter(source: &str) -> std::borrow::Cow<'_, str> {
+    if !source.starts_with("---\n") {
+        return std::borrow::Cow::Borrowed(source);
+    }
+    let rest = &source[4..];
+    let Some(end) = rest.find("\n---") else {
+        return std::borrow::Cow::Borrowed(source);
+    };
+    let after = end + 5;
+    if rest[after..].starts_with('{') && !rest[after..].starts_with("\n") {
+        let mut owned = String::with_capacity(source.len() + 1);
+        owned.push_str(&source[..4 + after]);
+        owned.push('\n');
+        owned.push_str(&rest[after..]);
+        return std::borrow::Cow::Owned(owned);
+    }
+    std::borrow::Cow::Borrowed(source)
+}
+
 /// The path and bytes of one object of `template.kind` called `title`.
 pub fn plan_object(
     template: ObjectTemplate<'_>,
@@ -693,7 +715,8 @@ pub fn plan_object(
     } else {
         format!("{folder}/{name}.md")
     };
-    let text = render(template.source, &vars, str::to_owned).map_err(ObjectError::Template)?;
+    let text = render(&protect_frontmatter(template.source), &vars, str::to_owned)
+        .map_err(ObjectError::Template)?;
     let source = assemble(kind, &title, &text, &checked)?;
     Ok(PlannedObject { path, source })
 }
