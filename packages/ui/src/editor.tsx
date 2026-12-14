@@ -1116,7 +1116,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       settingsSections={[
         ...(vaultKey ? [{
           id: "artifact-permissions", name: t("artifactPermissions.title", "Artifact permissions"), icon: "objects" as const,
-          render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} />,
+          render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} host={host} canWrite={canWrite} />,
         }] : []),
         ...(tasks.enabled ? [{
           id: "tasks", name: t("tasks.title", "Tasks"), icon: "tasks" as const,

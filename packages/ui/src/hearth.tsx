@@ -608,7 +608,7 @@ export function Hearth(props: Props) {
     </div>
     <HearthLibrary open={library} onClose={() => setLibrary(false)} vaultKey={vaultKey} templates={hearthTemplates} onAdd={add} />
     {permissions && <dialog ref={permissionDialog} className="hearth-dialog" onClose={() => setPermissions(false)} aria-label={t("hearth.permissions", "Artifact permissions")}>
-      <ArtifactPermissionsSettingsSection vaultKey={vaultKey} />
+      <ArtifactPermissionsSettingsSection vaultKey={vaultKey} host={host} canWrite={props.canWrite} />
       <button type="button" onClick={() => permissionDialog.current?.close()}>{t("common.close", "Close")}</button>
     </dialog>}
     {restorePreview && <dialog ref={restoreDialog} className="hearth-dialog" onClose={() => setRestorePreview(null)} aria-label={t("hearth.restorePreview", "Restore default layout")}>
