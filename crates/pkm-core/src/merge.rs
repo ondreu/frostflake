@@ -898,7 +898,7 @@ fn merge_lines(base: &str, ours: &str, theirs: &str, words: bool) -> Option<Stri
                 // Both sides deleted (some of) the same base lines and
                 // edited different remaining lines: the deletions agree,
                 // so resolve base line by base line (December 2026).
-                if let Some(text) = merge_both_deleted(&base, &ours, &theirs) {
+                if let Some(text) = merge_both_deleted(&base, &ours, &theirs) { eprintln!("DEBUG both_deleted base={base:?} ours={ours:?} theirs={theirs:?} -> {text:?}");
                     merged.push_str(&text);
                     continue;
                 }
