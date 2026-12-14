@@ -47,8 +47,9 @@ test("a new folder is planned from a plain name and creates a note to exist", ()
   assert.deepEqual(planNewFolder("Projects", "Atlas", ["Projects/Atlas/Plan.md"]), {
     error: "A folder with that name is already here.",
   });
+  // The folder already holds a file, so the name is taken (no silent merge).
   assert.deepEqual(planNewFolder("", "Notes", ["Notes/New note.md"]), {
-    folder: "Notes", note: "Notes/New note 2.md",
+    error: "A folder with that name is already here.",
   });
   assert.ok("error" in planNewFolder("", "../Not allowed", []));
   assert.ok("error" in planNewFolder("", "", []));
