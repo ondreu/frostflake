@@ -612,6 +612,12 @@ pub struct Vault {
 }
 
 impl Vault {
+    /// The vault's folder on this device, for read-only host information
+    /// such as encryption-at-rest detection.
+    pub fn root_path(&self) -> &Path {
+        &self.root_path
+    }
+
     /// Another handle on the same vault for a different client. It shares
     /// the search caches, batch journal, recovery state, and write locks, and
     /// starts with this vault's scopes and audit; narrow them with
