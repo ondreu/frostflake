@@ -151,7 +151,7 @@ fn three_core_edits_restore_the_first_version_byte_for_byte() {
         .set_snapshot_root(dir.path().join("private/snapshots"))
         .unwrap();
 
-    for next in [V2, b"third bytes\n" as &[u8]] {
+    for next in [V2, b"third bytes\n" as &[u8], b"fourth bytes\n" as &[u8]] {
         let current = vault.read_note("Plan.md").unwrap();
         vault
             .edit_note(

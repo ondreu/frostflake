@@ -1,5 +1,34 @@
 # Verification
 
+## Local safety net, slice 1 (December 14, 2026, `iris/safety-net`)
+
+Branch `iris/safety-net` from `origin/main` `39b6fa4302`. Private
+content-addressed snapshots before core writes, merged local/sync timeline,
+deleted-file recovery, web store and MCP tools. `pkm_web.wasm` unchanged
+(no new WASM module; the web code is TypeScript in a separate module).
+
+- RED at `a153962c39`: `crates/pkm-vault-fs/tests/snapshots.rs` on the stub
+  store, `cargo test --locked -p pkm-vault-fs --test snapshots`:
+  `test result: FAILED. 0 passed; 6 failed`, all six assertions failing on
+  missing records (`left: 0, right: 2` etc.) through
+  `scripts/run_heavy.sh` on Bazzite.
+- GREEN at the final code SHA: the same suite `8 passed; 0 failed`
+  (dedupe, byte exactness with BOM/CRLF/NUL, retention keeping the last copy
+  of a deleted file, crash before the write, torn index line, external
+  delete, three edits with byte-exact restore of the first version,
+  deleted-file recovery outside the trash path).
+- MCP: `cargo test --locked -p pkm-mcp local_timeline` and
+  `restore_version_is_removed`: `1 passed` each; the merged timeline reads a
+  local version, restores it as a revision-checked write, lists a file
+  deleted outside the app, and `restore_version` is gated by `--allow-write`.
+- Web: `node --experimental-strip-types --test apps/web/tests/snapshots.test.ts`:
+  4/4 (dedupe, byte-exact restore, last-copy retention, write hook).
+  Browser journey `scripts/web_safety_net.mjs` runs the production module on
+  OPFS and IndexedDB (three edits, byte-exact restore, external delete).
+- Full gates (`check.sh`, `web_checks.sh`, `desktop_checks.sh`) and the six
+  `check.yml` jobs must pass on the single final SHA containing `origin/main`;
+  the CI run id and each job's result are in the task report.
+
 ## Encryption at rest, OS level (December 14, 2026, iris/at-rest)
 
 - `pkm-core::at_rest` parses `/proc/self/mountinfo` and sysfs dm data; 9 tests (LUKS, plain, btrfs on dm-crypt, overlay, tmpfs, fuse, fscrypt). RED at test-only `6e03ed19` (unresolved import), GREEN at `0794b135`.

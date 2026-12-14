@@ -67,7 +67,7 @@ pub struct Snapshot {
 /// A vault-level Recently deleted row. `source` is `snapshot` (this store,
 /// including deletes noticed by a scan) or `trash` when a host adds the
 /// `.trash`/`.trash-meta` entries.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct DeletedFile {
     pub path: String,
     pub hash: String,

@@ -4,7 +4,6 @@
 // the exact bytes a host write replaced.
 
 import type { NoteStore, StoredNote } from "./storage.ts";
-import type { EditResult } from "./core.ts";
 import type { Patch } from "../../packages/ui/src/units.ts";
 
 export type SnapshotRow = {
@@ -103,7 +102,11 @@ export class MemoryBackend implements SnapshotBackend {
 /** OPFS: one private directory per vault, never inside the vault. */
 export class OpfsBackend implements SnapshotBackend {
   readonly kind = "opfs" as const;
-  private constructor(private root: FileSystemDirectoryHandle) {}
+  private root: FileSystemDirectoryHandle;
+
+  private constructor(root: FileSystemDirectoryHandle) {
+    this.root = root;
+  }
 
   static async open(vaultName: string): Promise<OpfsBackend> {
     const origin = await navigator.storage.getDirectory();
@@ -171,7 +174,11 @@ export class OpfsBackend implements SnapshotBackend {
 /** IndexedDB fallback: two stores, one per path index and one for blobs. */
 export class IndexedDbBackend implements SnapshotBackend {
   readonly kind = "indexeddb" as const;
-  private constructor(private db: IDBDatabase) {}
+  private db: IDBDatabase;
+
+  private constructor(db: IDBDatabase) {
+    this.db = db;
+  }
 
   static async open(name: string): Promise<IndexedDbBackend> {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -230,7 +237,11 @@ function parse(line: string): SnapshotRow | null {
 }
 
 export class WebSnapshotStore {
-  constructor(readonly backend: SnapshotBackend) {}
+  readonly backend: SnapshotBackend;
+
+  constructor(backend: SnapshotBackend) {
+    this.backend = backend;
+  }
 
   async record(
     path: string,
