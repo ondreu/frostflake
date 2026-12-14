@@ -426,7 +426,9 @@ export function Hearth(props: Props) {
       session.cards.set(id, source);
       try { await host.hearthCardWrite?.(id, source, null); } catch { /* The session copy stays usable. */ }
     }
-    void save({ ...layout, cards, scrollable: Boolean(layout.scrollable ?? parked.scrollable) }, sources).catch(() => {});
+    void save({ ...layout, cards, scrollable: Boolean(layout.scrollable ?? parked.scrollable) }, sources).catch((failure: unknown) => {
+      setError(errorMessage(failure) || uiError());
+    });
     clearHearthRecovery(vaultKey, parked.id);
     setRecoveryTick((tick) => tick + 1);
     setStatus(t("hearth.recoveryRestored", "Your previous cards were brought back."));

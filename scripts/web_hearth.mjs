@@ -140,6 +140,9 @@ try {
   await settings();
   await option("Edit layout").click();
   await hearth.getByRole("button", { name: /Bring back previous cards/ }).click();
+  // Bring-back writes the card files, then saves the layout async; wait for
+  // the guest card itself before asserting (it may land a beat later).
+  await guest.waitFor();
   await guest.scrollIntoViewIfNeeded();
   assert.equal(await hearth.locator(".hearth-card").count(), 5, "bring-back returned the custom card");
   await select("Done").click();
