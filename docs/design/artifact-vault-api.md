@@ -1,7 +1,10 @@
 # Artifact vault API
 
-Status: design accepted by the user decision of 2026-12-14; slice 1 implemented
-on `iris/artifact-vault-api`. Date: 2026-12-14. Supersedes the "Habit tracker |
+Status: design accepted by the user decision of 2026-12-14; amended the same day
+with the user's second decision: an artifact may declare **either** daily-note
+frontmatter **or** a CSV attachment as its storage target, and the Habit tracker
+starter supports both. Slice 1 is implemented on `iris/artifact-vault-api`.
+Date: 2026-12-14. Supersedes the "Habit tracker |
 none (in-artifact state)" line in [artifacts.md](artifacts.md#prebuilt-card-templates)
 for the rebuilt starter.
 
@@ -31,7 +34,11 @@ Goals:
   write path, syncable and undoable.
 - Property values typed by the vault's `.frostflake/types.json` object model
   (checkbox → boolean, number → number, text → string).
-- Portability: the resulting daily notes are plain Markdown with frontmatter.
+- Portability: daily notes are plain Markdown with frontmatter; the CSV target
+  is an ordinary `.csv` attachment embeddable as `![[habits.csv]]`, openable in
+  any sheet editor, with formulas staying in CSV as decided for CSV tables.
+- A setup choice for the Habit tracker: keep ticks in daily notes or in one
+  declared CSV file; both targets share the same capability/semantics.
 
 Non-goals (this design): a general scripting API over the vault, network
 access, arbitrary paths, arbitrary note sections in slice 1, cross-vault
@@ -74,6 +81,7 @@ is one of:
 | `objectType` | A type from `.frostflake/types.json` | Resolved to its configured folder and patterns; unknown type refused |
 | `daily-notes` | The configured daily-note folder and format | Paths come from `listDailyNotes`/`dailyNote` and must be in the configured folder and in `listPaths` |
 | `propertyKeys` | Explicit list of frontmatter keys | Checked on both read and write; undeclared keys never returned or written |
+| `csv-file` | One fixed, visible attachment path chosen at setup (e.g. `Attachments/habits.csv`), declared columns and one key column | Path fixed in the manifest, never a guest argument; must exist in `listPaths`, be inside the attachments folder, be a `.csv`, and never be hidden; only declared columns are read or written |
 
 Capabilities follow the existing naming: `vault:query:<name>` (read-only) and
 `vault:action:<name>` (write, trusted gesture). Each carries its scope. The
@@ -123,6 +131,44 @@ artifact must not be silently under-permissioned). A malformed manifest grants
 nothing and leaves the card click-to-run. The manifest is part of the trusted
 source hash, so editing it invalidates existing grants.
 
+### CSV storage target (second decision, 2026-12-14)
+
+A second manifest variant declares the CSV target instead of daily notes:
+
+```html
+<script type="application/frostflake-manifest+json">
+{"version":1,"capabilities":[
+  {"name":"vault:query:csv-rows","scope":{"type":"csv-file","path":"Attachments/habits.csv","columns":["date","run:read"],"keyColumn":"date","maxDays":400}},
+  {"name":"vault:action:upsert-csv-row","scope":{"type":"csv-file","path":"Attachments/habits.csv","columns":["date","run:read"],"keyColumn":"date"}}
+]}
+</script>
+```
+
+- The path is fixed at setup and cannot be changed by guest code. It must be
+  a visible `.csv` attachment in the attachments folder and appear in
+  `listPaths`; a symlink-like traversal, hidden segment or other file is
+  refused. No other file is ever opened, created or written by this target.
+- `columns` is the complete declared allowlist. The header is read from the
+  file and must contain the key column and every declared column; undeclared
+  columns are left byte-for-byte untouched, never returned to the guest.
+- Rows are keyed by the declared key column (a `YYYY-MM-DD` date for habits).
+  Operations are `read rows/range`, `upsert row by key`, and `set cell`; no
+  delete, no whole-file replace, no arbitrary row index from the guest.
+- CSV text is RFC 4180: commas, quotes and newlines inside a cell are quoted by
+  doubling quotes; the header is kept; only the byte range of the edited row
+  (or the new appended row) changes. The existing shared core CSV parser and
+  `planCellEdit` provide the parse and quoting semantics; a minimal row-upsert
+  planner lives in the **lazy shared capability module** so `pkm_web` does not
+  grow. The `iris/csv-tables` row/upsert work is an overlap to reuse later —
+  this slice does not wait for it and records that overlap here.
+- Writes are revision-checked through `readNote` + `editNote` like every other
+  vault write, audited by the host, synced with the file, and undoable via the
+  inverse patch. A note changed since the read is refused with zero writes.
+- The CSV file must exist at setup (setup creates it explicitly through the
+  existing note/file creation path with the declared header only after the
+  user picks the CSV target and path). silent creation during a read is never
+  allowed.
+
 ## Operations (this design; slice 1 marked)
 
 | Capability | Args from guest | Result |
@@ -133,6 +179,8 @@ source hash, so editing it invalidates existing grants.
 | `vault:action:set-daily-property` (slice 1) | `{day,key,value}` | `{day,key,created,undoAvailable}` |
 | `vault:action:set-section` (later) | named section + text, no byte range | one core-planned patch |
 | `vault:action:create-note` (later) | type name + fields resolved from types | note token |
+| `vault:query:csv-rows` (slice 1) | `{from?,to?,columns?}` | `{date:{declaredColumn:value}}` from keyed rows |
+| `vault:action:upsert-csv-row` (slice 1) | `{key,cells}` or `{key,column,value}` | `{key,created,undoAvailable}`; one row patch |
 | `vault:action:tasks` (later) | existing task tokens | task toggles via core planner |
 
 ## Slice 1 contract
@@ -164,19 +212,38 @@ preserved exactly. The inverse patch is offered to the UI as Undo. The action
 requires a trusted gesture, a writable vault and the capability grant; it is
 refused in session-only external vaults.
 
+### CSV operations in detail
+
+`vault:query:csv-rows` accepts only `from`, `to`, `columns`. Dates bound the key
+column; `columns` must be declared; reply is capped like the daily query. The
+host reads the file at its revision, parses it with `sheet(source)`, maps the
+header to declared columns, and returns only keyed rows in range.
+`vault:action:upsert-csv-row` accepts only `key`, `cells` (or `column`+`value`
+for `set cell`). Cells must be declared columns. If the key row exists, the
+module computes one minimal byte patch over that row (using `planCellEdit`
+for existing cells and RFC 4180 quoting for a row appended at EOF). The header
+and all other rows/columns keep their exact bytes. The note's revision from
+the read is passed to `editNote`; a conflict changes nothing. Undo uses the
+inverse byte patch.
+
 ### Habit tracker starter
 
-`habits = declared keys` (starter defaults: `run:read`). The card shows a week
-strip and a current streak: it reads the last 7 days (and up to 400 days for
-the streak) with `dailyProperties`, and ticking a day writes `run: read: true`
-to that day's daily note. No habit data stays in the card's data section; the
-old in-card records are not migrated (user decision: no migrations before real
-use). The starter keeps its state section only as the host-managed trust-hash
-exclusion mechanism, empty by default.
+At setup the starter asks where to keep the data: **Daily notes** or **A CSV
+file**. The choice is stored in the card's configuration; the manifest and
+grants follow the choice. `habits = declared keys/columns` (starter default:
+`run:read`). The card shows a week strip and a current streak: it reads the
+last 7 days (and up to 400 days for the streak) through the selected target's
+query, and ticking a day writes `run:read: true` (daily notes) or sets the
+`run:read` cell of the row keyed by that date (CSV). No habit data stays in the
+card's data section; the old in-card records are not migrated (user decision:
+no migrations before real use). The starter keeps its state section only as
+the host-managed trust-hash exclusion mechanism, empty by default.
 
 ## Permission prompt and Settings (English defaults, i18n keys)
 
 Prompt (`artifact.vaultPermissionPrompt`, shown once for the whole manifest):
+
+Daily-note variant:
 
 > "Habit tracker wants to use your daily notes.
 > • Read properties `run:read` for dates you choose, up to 400 days back.
@@ -187,6 +254,17 @@ Prompt (`artifact.vaultPermissionPrompt`, shown once for the whole manifest):
 > asked again if this card's code changes.
 > [Allow] [Not now]"
 
+CSV variant:
+
+> "Habit tracker wants to use `Attachments/habits.csv`.
+> • Read the `date` and `run:read` columns for dates you choose, up to 400 days
+>   back.
+> • Add or update one row per date and set `run:read` in that row.
+> It cannot open other files, change undeclared columns, delete rows or replace
+> the header. If the file changes after it was read, the write is refused. You
+> will be asked again if this card's code changes.
+> [Allow] [Not now]"
+
 Per-action summaries stay short and name only what is requested. `window.confirm`
 is the existing host prompt; the wording is an i18n key with the English string
 above as its default.
@@ -195,13 +273,17 @@ Settings (`artifact-permissions` section, one row per card/capability):
 
 > Habit tracker — Daily notes · read: `run:read` (last 400 days); write:
 > `run:read`. Granted 14 Dec 2026. [Revoke] [Revoke all for this card]
+> Habit tracker — CSV · `Attachments/habits.csv` · columns `date`, `run:read`
+> (key `date`, last 400 days). Granted 14 Dec 2026. [Revoke] [Revoke all for this card]
 
 Session-only cards have no persisted grants and show "Session only" instead.
 
 ## Constraints
 
-- No new WASM in `pkm_web`; `WEB_BROTLI_CAP` unchanged, heavy code in a lazy
-  module loaded only for manifest-declared capabilities.
+- No new WASM in `pkm_web`; `WEB_BROTLI_CAP` unchanged. Both targets' logic,
+  including the minimal CSV row upsert, live in the lazy module loaded only
+  for manifest-declared capabilities. Existing core parsers/planners
+  (`sheet`, `planCellEdit`, `planPropertyEdit`) are reused, not duplicated.
 - Both Glacier themes, desktop and phone (412 px and 360 px) use the shared
   components and semantic tokens; no new hard-coded colours.
 - i18n keys with English defaults for every new string.
@@ -219,15 +301,21 @@ Network access (a separate `network:` capability, never part of the vault
 API), arbitrary paths or hidden folders, vault-wide search through this API,
 binary files, editing external/unconsented vaults, generic section editing and
 object creation in slice 1, cross-vault grant portability, migration of the old
-habit state, and any write path that bypasses `planPropertyEdit`/`editNote`.
+habit state, CSV row deletion/header rewriting/whole-file replacement, and any
+write path that bypasses `planPropertyEdit`/`planCellEdit`/`editNote`.
 
 ## Tests and evidence
 
 - Shared/host unit tests: undeclared key refused; path outside daily notes
   refused; stale revision refused; unrelated bytes and properties preserved;
   manifest invalid → no grants; code change → grant invalid.
-- `scripts/web_hearth.mjs` journey on OPFS and IndexedDB: grant, tick today and
-  yesterday, assert exact daily-note bytes, reload, streak shown.
-- `scripts/desktop_window.mjs` step: the same journey through the Tauri host.
+- Shared/host unit tests for the CSV target: undeclared column refused, path
+  outside the attachments folder or another file refused, stale revision
+  refused, RFC 4180 quoting of a value containing a comma, header and other
+  rows byte-identical, keyed upsert (not a duplicate row).
+- `scripts/web_hearth.mjs` journeys on OPFS and IndexedDB: grant, tick today
+  and yesterday, assert exact daily-note bytes and exact CSV bytes, reload,
+  streak shown — for both storage targets.
+- `scripts/desktop_window.mjs` step: the same journeys through the Tauri host.
 - Repository gates: `check.yml` six jobs (check, web, desktop, docker,
   windows, supply-chain) green on one final SHA containing `origin/main`.
