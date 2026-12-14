@@ -30,7 +30,8 @@ REPORT: docs/testing/novice-YYYY-MM-DD.md with one entry per finding: title in p
      check-in) and are never changed by Dev.
    - **DUPLICATE / KNOWN**: already tracked; link it.
    The triage is written into the report (a `Triage` column) and pushed.
-3. **Dev** (a separate Iris session, topic `frostflake-novice-dev-YYYYMMDD`)
+3. The coding session shows the user the report summary and the triage first; Dev starts only after the user has seen it (user, December 14).
+   **Dev** (a separate Iris session, topic `frostflake-novice-dev-YYYYMMDD`)
    fixes only FIX items: each with a failing-first test (a harness step that
    reproduces Dana's steps where possible), on one branch, gated by check.yml
    6/6 on one SHA containing main. If a FIX item turns out to need a design

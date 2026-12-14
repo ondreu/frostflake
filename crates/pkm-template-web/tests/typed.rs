@@ -1,7 +1,7 @@
-//! Typed creates through the web boundary give exactly what desktop and
-//! MCP give for the same profile and time.
+//! Typed creates through the lazy template boundary give exactly what
+//! desktop and MCP give for the same profile and time.
 
-use pkm_web::{new_note, note_types, status};
+use pkm_template_web::{new_note, note_types, profile_presets, status};
 use serde_json::{Value, json};
 
 fn profile() -> Value {
@@ -71,7 +71,7 @@ fn errors_carry_the_same_codes_as_mcp() {
 }
 
 #[test]
-fn the_plain_default_and_the_type_list() {
+fn the_plain_default() {
     let (code, json) = new_note(
         json!({
             "profile": null,
@@ -85,7 +85,10 @@ fn the_plain_default_and_the_type_list() {
     assert_eq!(code, status::OK, "{json}");
     let note: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(note["path"], "Inbox.md");
+}
 
+#[test]
+fn the_type_list() {
     let (code, json) = note_types(profile().to_string().as_bytes());
     assert_eq!(code, status::OK, "{json}");
     let types: Value = serde_json::from_str(&json).unwrap();
@@ -97,7 +100,7 @@ fn the_plain_default_and_the_type_list() {
         .collect();
     assert!(names.contains(&"Meeting"), "{names:?}");
     let (code, _) = note_types(b"null");
-    assert_eq!(code, status::OK);
+    assert_eq!(code, status::OK, "the plain default has types");
     let (code, _) = note_types(
         json!({"preset": "para", "nesting": 9, "structure": 0})
             .to_string()
@@ -108,7 +111,7 @@ fn the_plain_default_and_the_type_list() {
 
 #[test]
 fn the_web_offers_the_desktops_presets() {
-    let presets: Value = serde_json::from_str(&pkm_web::profile_presets()).unwrap();
+    let presets: Value = serde_json::from_str(&profile_presets()).unwrap();
     let names: Vec<&str> = presets["presets"]
         .as_array()
         .unwrap()

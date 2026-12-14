@@ -18,7 +18,7 @@ export function vaultUrl(vault: BrowserVault): string {
 
 export function webVaultHost(
   list: VaultList,
-  presets: () => { presets: PresetChoice[]; max: number },
+  presets: () => Promise<{ presets: PresetChoice[]; max: number }>,
   go: (url: string) => void = (url) => location.assign(url),
   core?: Core,
   currentVault?: BrowserVault,
@@ -33,7 +33,7 @@ export function webVaultHost(
       return list.list();
     },
     async presets() {
-      return presets();
+      return await presets();
     },
     async createVault(_folder, name, profile: ProfileChoice, options) {
       const vault = list.create(name, opfsUnavailableReason() ? "indexeddb" : "opfs", profile);
