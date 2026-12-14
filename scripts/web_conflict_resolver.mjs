@@ -145,13 +145,27 @@ try {
   }, { p: path, text });
   const callExit = (exit) => tab.evaluate(async ({ p, exit }) => {
     const { host } = window.pkmSpike;
+    const [record] = await host.listPendingConflicts();
+    const read = async (revision) => {
+      if (!revision) return null;
+      try { return (await host.readNoteVersion(p, revision)).source; } catch { return null; }
+    };
+    const shown = await read(record?.shown_revision) ?? record?.shown;
+    const theirs = await read(record?.other_revision) ?? record?.other;
+    const baseText = await read(record?.base_revision) ?? record?.base;
+    const working = await host.conflictWorking?.("", p);
+    let merged = null;
+    if (baseText && shown && theirs && host.mergeConflict) {
+      const result = await host.mergeConflict(baseText, working?.source ?? shown, theirs);
+      merged = result.clean ? result.text ?? null : null;
+    }
     const sibling = `${p.replace(/\.md$/, "")} (incoming).md`;
     const taken = [];
     try { await host.readNote(sibling); taken.push(sibling); } catch { /* free */ }
-    return host.resolveConflictExit(p, exit, null, taken);
+    return host.resolveConflictExit(p, exit, merged, taken);
   }, { p: path, exit });
 
-  const exits = ["adopt_mine", "adopt_theirs", "adopt_merged", "keep_both", "discard", "later"];
+  const exits = ["adopt_mine", "adopt_theirs", "keep_both", "discard", "later"];
   for (const exit of exits) {
     // Reset both devices to the same base.
     await putBrowser(base);
@@ -183,6 +197,9 @@ try {
     for (const name of ["Base", "Mine (your working copy)", "Theirs"]) {
       await threeWay.getByRole("tab", { name, exact: true }).waitFor();
     }
+    // These devices changed the same words, so the shared merge correctly
+    // refuses: the merged exit stays unavailable rather than guessing.
+    assert.equal(await threeWay.getByRole("button", { name: "Adopt merged result", exact: true }).isDisabled(), true);
     await threeWay.getByRole("button", { name: "Close", exact: true }).click();
     await tab.evaluate(async ({ p, addition }) => {
       const { store, sync } = window.pkmSpike;
