@@ -60,7 +60,7 @@ export async function findGrantOptions(host?: NoteHost): Promise<GrantOption[]> 
           label, description });
       }
     } else {
-      const fixed = fixedCapability(snapshot.source);
+      const fixed = fixedCapability(artifact.source);
       if (fixed) options.push({ artifactId: instance, title: card.title, contentHash: artifact.trustRevision, ...fixed });
     }
   }
