@@ -360,6 +360,27 @@ impl World {
             state: MemoryState::default(),
         }
     }
+    /// Revisions of every retained version (heads and CAS losers), via
+    /// each file's full version list.
+    fn retained_revisions(&self, device: DeviceId) -> BTreeSet<String> {
+        let mut revisions = BTreeSet::new();
+        let changes = self.store.changes(self.vault, 0, None, 10_000).expect("history listing");
+        let mut files = BTreeSet::new();
+        for sequenced in &changes.versions { files.insert(sequenced.version.file_id); }
+        for publish in self.store.conflicts(self.vault).unwrap_or_default() { files.insert(publish.record.file); }
+        for file in files {
+            if let Ok(versions) = self.store.file_versions(self.vault, file) {
+                for sequenced in versions {
+                    if let Ok(metadata) = open_metadata(&self.key, self.vault, &sequenced.version) {
+                        revisions.insert(metadata.revision);
+                    }
+                    let _ = device;
+                }
+            }
+        }
+        revisions
+    }
+
     /// Every plaintext version the server still holds, and its metadata
     /// revision, so an edit in retained history counts as kept.
     fn history(&self, device: DeviceId) -> (Vec<String>, BTreeSet<String>) {
@@ -605,7 +626,7 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
                     .base_texts()
                     .iter()
                     .any(|bytes| revision_of(bytes) == *named);
-                let in_history = world.history(all[index].transport.device).1.contains(named);
+                let in_history = world.retained_revisions(all[index].transport.device).contains(named);
                 assert!(
                     in_bases || in_history,
                     "device {index} names revision {named} in a pending record \
