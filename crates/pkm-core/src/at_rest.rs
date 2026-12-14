@@ -33,7 +33,11 @@ pub struct AtRestStatus {
 
 impl AtRestStatus {
     fn new(state: AtRestState, method: &str, reason: impl Into<String>) -> Self {
-        Self { state, method: method.into(), reason: reason.into() }
+        Self {
+            state,
+            method: method.into(),
+            reason: reason.into(),
+        }
     }
 }
 
@@ -105,7 +109,11 @@ fn is_within(path: &str, mount_point: &str) -> bool {
 
 /// The most specific mount containing `path` (longest mount point wins).
 pub fn choose_mount<'a>(mounts: &'a [Mount], path: &str) -> Option<&'a Mount> {
-    let path = if path.len() > 1 { path.trim_end_matches('/') } else { path };
+    let path = if path.len() > 1 {
+        path.trim_end_matches('/')
+    } else {
+        path
+    };
     mounts
         .iter()
         .filter(|mount| is_within(path, &mount.mount_point))
@@ -116,7 +124,10 @@ pub fn choose_mount<'a>(mounts: &'a [Mount], path: &str) -> Option<&'a Mount> {
 /// sysfs; the UUID decides whether the backing device is dm-crypt.
 pub fn analyze(mount: &Mount, dm: &[DmDevice], target: &str) -> AtRestStatus {
     let options: Vec<&str> = mount.super_options.split(',').collect();
-    if options.iter().any(|option| *option == "fscrypt" || option.starts_with("fscrypt=")) {
+    if options
+        .iter()
+        .any(|option| *option == "fscrypt" || option.starts_with("fscrypt="))
+    {
         return AtRestStatus::new(
             AtRestState::Encrypted,
             "fscrypt",
@@ -144,7 +155,10 @@ pub fn analyze(mount: &Mount, dm: &[DmDevice], target: &str) -> AtRestStatus {
         );
     }
     if mount.fstype.starts_with("fuse")
-        || matches!(mount.fstype.as_str(), "nfs" | "nfs4" | "cifs" | "smb3" | "9p" | "sshfs")
+        || matches!(
+            mount.fstype.as_str(),
+            "nfs" | "nfs4" | "cifs" | "smb3" | "9p" | "sshfs"
+        )
     {
         return AtRestStatus::new(
             AtRestState::Unknown,
@@ -160,19 +174,23 @@ pub fn analyze(mount: &Mount, dm: &[DmDevice], target: &str) -> AtRestStatus {
     let backing = dm
         .iter()
         .find(|device| device.id == mount.major_minor || device.name == source_name);
-    if let Some(device) = backing {
-        if device.uuid.starts_with("CRYPT-LUKS") || device.uuid.starts_with("CRYPT-PLAIN") {
-            let kind = if device.uuid.starts_with("CRYPT-LUKS") { "LUKS" } else { "dm-crypt" };
-            return AtRestStatus::new(
-                AtRestState::Encrypted,
-                "luks",
-                format!(
-                    "The {target} path is on a {} filesystem backed by a {kind} \
+    if let Some(device) = backing
+        && (device.uuid.starts_with("CRYPT-LUKS") || device.uuid.starts_with("CRYPT-PLAIN"))
+    {
+        let kind = if device.uuid.starts_with("CRYPT-LUKS") {
+            "LUKS"
+        } else {
+            "dm-crypt"
+        };
+        return AtRestStatus::new(
+            AtRestState::Encrypted,
+            "luks",
+            format!(
+                "The {target} path is on a {} filesystem backed by a {kind} \
                      device-mapper volume ({}).",
-                    mount.fstype, device.uuid
-                ),
-            );
-        }
+                mount.fstype, device.uuid
+            ),
+        );
     }
     if mount.major_minor.starts_with("0:") {
         return AtRestStatus::new(

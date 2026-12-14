@@ -10,8 +10,7 @@ const LUKS_EXT4: &str =
 const PLAIN_EXT4: &str = "31 1 259:1 / /srv rw,relatime - ext4 /dev/nvme1n1p1 rw,seclabel\n";
 const DM_BTRFS: &str = "74 53 0:38 / /var rw,relatime - btrfs /dev/mapper/luks-abc rw,subvolid=258,subvol=/var\n\
 78 74 0:38 /home /var/home rw,relatime - btrfs /dev/mapper/luks-abc rw,subvolid=257,subvol=/home\n";
-const OVERLAY: &str =
-    "53 1 0:43 / / ro,relatime - overlay composefs ro,lowerdir+=/run/ostree/.private/cfsroot-lower\n";
+const OVERLAY: &str = "53 1 0:43 / / ro,relatime - overlay composefs ro,lowerdir+=/run/ostree/.private/cfsroot-lower\n";
 const TMPFS: &str = "64 53 0:53 / /tmp rw,nosuid - tmpfs tmpfs rw,size=16G\n";
 const FSCRYPT: &str = "32 1 259:2 / /home rw,relatime - ext4 /dev/nvme0n1p3 rw,fscrypt\n";
 
@@ -55,14 +54,20 @@ fn btrfs_on_dm_crypt_is_encrypted() {
 fn overlay_reports_unknown() {
     let status = analyze_path(OVERLAY, "/etc/hostname", &[]);
     assert_eq!(status.state, AtRestState::Unknown);
-    assert!(status.reason.to_lowercase().contains("overlay"), "{status:?}");
+    assert!(
+        status.reason.to_lowercase().contains("overlay"),
+        "{status:?}"
+    );
 }
 
 #[test]
 fn tmpfs_reports_not_encrypted() {
     let status = analyze_path(TMPFS, "/tmp/vault/Note.md", &[]);
     assert_eq!(status.state, AtRestState::NotEncrypted);
-    assert!(status.reason.to_lowercase().contains("temporary"), "{status:?}");
+    assert!(
+        status.reason.to_lowercase().contains("temporary"),
+        "{status:?}"
+    );
 }
 
 #[test]
@@ -95,5 +100,9 @@ fn unbacked_platforms_say_what_they_are() {
     assert_eq!(android().state, AtRestState::Encrypted);
     assert_eq!(web().state, AtRestState::Unknown);
     assert_eq!(unknown_platform("windows").state, AtRestState::Unknown);
-    assert!(web().reason.to_lowercase().contains("browser"), "{:?}", web());
+    assert!(
+        web().reason.to_lowercase().contains("browser"),
+        "{:?}",
+        web()
+    );
 }
