@@ -1,5 +1,19 @@
 # Web bug hunt — 2026-12-12 (iris/web-explore, from origin/main 8d850e86)
 
+## Status summary — re-run 2026-12-14 on current main (85d3a28b)
+
+Re-run in Chromium on a fresh build of `origin/main`
+`85d3a28bb6a913c8fed7cb4f39a902292066c0a0`, through
+`scripts/run_heavy.sh --exclusive --wait` on the Bazzite desktop, over both
+OPFS and IndexedDB. `web_checks.sh` exited 0 at that SHA.
+
+| ID | Status | Evidence on current main |
+| --- | --- | --- |
+| WEX-01 | [fixed in `5024f863`, `ea05c6e5`; merged in `a52d0fbe`] | Refused save merges or keeps a durable draft; `web_drafts.mjs` cases 2–3 green |
+| WEX-02 | [fixed in `768b3774`, `5ee38102`] | Debounced autosave + persisted draft; `web_drafts.mjs` cases 1 and 4 green, both stores |
+| WEX-03 | [fixed in `cc782870`, `4dfb68bb`] | Explorer rename/move dialogs and vault trash with restore; `web_spike.mjs` renameDelete green |
+| WEX-04 | [fixed in `0d8cc53d`, `bc626d74`] | Select-all + Replacement writes only the replacement: probe stored `"REPLACEMENT ONLY\n"` in OPFS and IndexedDB |
+
 Exploratory Playwright hunt on the Bazzite desktop
 (`scripts/run_heavy.sh --exclusive --wait`, Chromium, OPFS store) against a
 fresh local build of current `main`. Synthetic data only. Known/assigned
@@ -30,7 +44,7 @@ explorer, Source view) and verified byte-for-byte in the store.
 - Quota failure (simulated `QuotaExceededError` on save): status reads "The browser could not save the note. The draft is kept. QuotaExceededError: …", the draft stays visible, stored bytes unchanged. No silent loss.
 - Source view replace: select-all + Replacement + Save change saves the replacement (see WEX-04 for a selection nuance found while probing).
 
-## WEX-01 — Two tabs on one vault: second tab's edit refused, text only in a dismissible banner [data loss risk, medium] — FIXED
+## WEX-01 — Two tabs on one vault: second tab's edit refused, text only in a dismissible banner [data loss risk, medium] — FIXED — [fixed in `5024f863`, `ea05c6e5`; merged in `a52d0fbe`]
 
 Fix (branch `iris/editor-never-lose-text`): a refused save now tries the
 core three-way merge (`pkm_core::merge::merge3`, the sync auto-merge rules;
@@ -71,7 +85,7 @@ copies), or keep the banner until explicitly copied/dismissed across
 reloads (localStorage draft). Not fixed here: the fix touches the
 save/conflict design (WEB-02 area) and exceeds a small patch.
 
-## WEX-02 — Unsaved draft lost on page reload [data loss risk, medium] — FIXED
+## WEX-02 — Unsaved draft lost on page reload [data loss risk, medium] — FIXED — [fixed in `768b3774`, `5ee38102`]
 
 Fix (branch `iris/editor-never-lose-text`): the note editor autosaves
 through the normal revision-checked byte-patch path after ~1 s without
@@ -104,7 +118,7 @@ Fix direction: debounced autosave already exists for drawings (800 ms);
 apply persisted-draft restore (or at least a `beforeunload` guard) to the
 note editor. Not fixed here: behavior/design choice with WEB-02.
 
-## WEX-03 — No rename/move/delete/trash in the web UI [broken function, medium]
+## WEX-03 — No rename/move/delete/trash in the web UI [broken function, medium] — [fixed in `cc782870`, `4dfb68bb`]
 
 Repro: open the web app, right-click a note in Files, look for Rename /
 Move / Delete; also check the note header/context menus.
@@ -122,7 +136,7 @@ Severity: medium (broken function, known). The UI shell redesign in
 parallel may add it; recorded here so the behaviour gap stays visible.
 No code change in this task (UI shell owned by the parallel redesign).
 
-## WEX-04 — Source view: "select all" then typing in Replacement can append instead of replace if the Markdown selection is lost [minor, needs confirmation]
+## WEX-04 — Source view: "select all" then typing in Replacement can append instead of replace if the Markdown selection is lost [minor, needs confirmation] — [fixed in `0d8cc53d`, `bc626d74`; probe confirmed both stores]
 
 Found while probing: after Ctrl+A in the Markdown textarea, filling the
 Replacement box and clicking Save change saved the replacement at the

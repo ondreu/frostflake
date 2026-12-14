@@ -1325,6 +1325,9 @@ async def scope_smoke(command, root, state):
               "extra_env": {"PKM_AUDIT_LOG": str(audit), "PKM_CLIENT_ID": "smoke-agent"}}
     async with connect(command, root, writable=True, **scoped) as client:
         access = (await client.tool("vault_access", {}))["structuredContent"]
+        at_rest = access.pop("at_rest")
+        assert at_rest["state"] in {"encrypted", "not_encrypted", "unknown"}, at_rest
+        assert at_rest["method"] and at_rest["reason"], at_rest
         assert access == {"read_scope": ["Projects"], "write_scope": ["Projects/Alpha"],
                           "can_write": True, "can_batch": True, "audited": True}, access
         for path in ["Private/Salary.md", "Private/Missing.md"]:

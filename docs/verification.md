@@ -1,5 +1,12 @@
 # Verification
 
+## Encryption at rest, OS level (December 14, 2026, iris/at-rest)
+
+- `pkm-core::at_rest` parses `/proc/self/mountinfo` and sysfs dm data; 9 tests (LUKS, plain, btrfs on dm-crypt, overlay, tmpfs, fuse, fscrypt). RED at test-only `6e03ed19` (unresolved import), GREEN at `0794b135`.
+- Read-only run on the Bazzite desktop: `/var/home` is LUKS2 (encrypted); the Data disk is plain ext4 (not encrypted); root overlay and fuse mounts report unknown.
+- `web_spike.mjs` reads Settings → Vault's at-rest line; `desktop_window.mjs` checks the native answer.
+- Merged with the Android secret-store fix in gate `claude/gate-aa` `4b24c520`, run 49253583631: all six jobs green.
+
 ## Recovery-kit restore rejoins its vault (December 13, 2026, iris/android-kit-restore)
 
 Bug: Restore from recovery kit claimed a brand-new vault on a fresh
@@ -2443,3 +2450,34 @@ Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop 
 - Hosts: lazy `pkm_sheets.wasm` exports (`pkm_csv_block`, `pkm_csv_block_edit`, `pkm_table_to_csv_block`, `pkm_csv_block_to_table`, `pkm_csv_to_markdown_table`), desktop Tauri commands, and MCP `read_csv_block`, `edit_csv_block`, `convert_table_to_csv` (block/file with `dry_run`) and `convert_csv_block_to_table`.
 - UI: a fence renders as the CSV grid; `![[name.csv]]` embeds as the same grid; a Markdown table's Add formula / leading `=` offers conversion to a CSV block (default) or a CSV attachment. Web (OPFS and IndexedDB), Linux desktop and the phone layout share the components; `web_spike` and `desktop_window` exercise the four journeys.
 
+## Android secret store and recovery-kit restore (iris/android-secret-store)
+
+- Root cause: R8 stripped every member of the JNI-only Kotlin helper from the
+  nightly release APK (`FrostflakeSecretStore` dexdumped as an empty class),
+  so the first `secret_get` raised a Java error that the Rust JNI glue mapped
+  to the typed unavailable error. Bounded logcat on the failing claim printed
+  `secret store: get failed` and `secret store: pending exception failed` only.
+- RED: `scripts/android_secret_store_test.sh` exit 1 with 3 ok / 2 FAIL before
+  the fix (no keep rule, not idempotent). GREEN: exit 0 with 5 ok after
+  `scripts/android_secret_store.sh` began writing the keep rule; added to
+  `scripts/check.sh`. Sibling asserts stayed exit 0.
+- Rebuild through `scripts/run_heavy.sh --exclusive --wait`: debug x86_64 APK
+  SHA-256 `88fc802a3b9689804094e54ed898f5d99b9c4efdc84e4900d6e6758a3ff7efb9`;
+  release x86_64 APK SHA-256
+  `1b4ccec3168e0565bb008763dd810927160c82f5fc7c66ecf664bbe31f00377d`, whose
+  dexdump now shows the helper's fields (R8 keep rule effective).
+- `scripts/android_kit_restore.sh` on the rebuilt debug APK exit 0: claim,
+  synthetic note pushed (new head over baseline), fresh install, wrong
+  passphrase refused with an identical vault-tree hash, right passphrase
+  restored, note byte for byte, and no passphrase/setup code in touched logs.
+  Full verdict list in `docs/bugs/2026-12-13-android-hunt.md`.
+- Gate 49237805669 on `f9cf9b3a7`: `check` failed only because the new test
+  script lacked the executable bit; windows, docker, desktop, web and
+  supply-chain passed. The mode is recorded as 100755 in the following commit.
+- Gate 49242575351 on `d9b223a3c`: `check`, docker, windows, desktop and
+  supply-chain passed; `web` failed in `web_hearth.mjs` at `search.fill("")`
+  after the IME Enter: navigation unmounted Hearth after the old 5 s probe,
+  leaving a stale combobox locator. The scenario now waits for the surface to
+  settle and re-enters Hearth whenever the search field is gone.
+- Final six-job gate: see the task report for the final SHA and run number; no
+  success is claimed here without its result.

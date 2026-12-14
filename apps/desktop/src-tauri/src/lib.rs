@@ -1511,6 +1511,29 @@ fn current_vault(session: tauri::State<'_, Session>) -> Option<VaultInfo> {
     session.get().map(|open| open.info())
 }
 
+/// Read-only answer about OS encryption under the open vault. Detection
+/// touches no disk, mount or system setting; unknown platforms say unknown.
+#[tauri::command]
+fn vault_at_rest(session: tauri::State<'_, Session>) -> pkm_core::at_rest::AtRestStatus {
+    let Some(open) = session.get() else {
+        return pkm_core::at_rest::unknown_platform("this device");
+    };
+    #[cfg(target_os = "android")]
+    {
+        let _ = open;
+        pkm_core::at_rest::android()
+    }
+    #[cfg(all(not(target_os = "android"), target_os = "linux"))]
+    {
+        pkm_core::at_rest::read_linux(&open.path)
+    }
+    #[cfg(all(not(target_os = "android"), not(target_os = "linux")))]
+    {
+        let _ = open;
+        pkm_core::at_rest::unknown_platform(std::env::consts::OS)
+    }
+}
+
 /// What this build can do: mobile hides the folder picker until Android's
 /// storage access framework is wired up.
 #[tauri::command]
@@ -3957,6 +3980,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
     builder.invoke_handler(tauri::generate_handler![
         open_url,
         current_vault,
+        vault_at_rest,
         tag_tree,
         tag_notes,
         platform_info,

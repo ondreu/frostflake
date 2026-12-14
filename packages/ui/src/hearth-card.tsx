@@ -15,6 +15,8 @@ export type HearthCardContentProps = {
   onTemplateAutorun?: () => void;
   /** Keep grants in memory for externally opened read-only cards. */
   ephemeralPermissions?: boolean;
+  onHeartbeat?: () => void;
+  onWatchdogTick?: () => void;
   frequentNotes?: readonly string[];
   selectedNotePath?: string;
   onOpenNote?: (path: string) => Promise<void> | void;
@@ -24,7 +26,7 @@ export type HearthCardContentProps = {
 
 export function HearthCardContent({
   host, card, source, visible = true, allowTemplateAutorun = false, frequentNotes,
-  selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onTemplateAutorun, ephemeralPermissions,
+  selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onTemplateAutorun, ephemeralPermissions, onHeartbeat, onWatchdogTick,
 }: HearthCardContentProps) {
   const templateId = typeof card.template === "string" ? card.template : undefined;
   // When the shell supplied session source, verify it here before marking it
@@ -44,6 +46,8 @@ export function HearthCardContent({
     allowTemplateAutorun={allowTemplateAutorun}
     onTemplateAutorun={onTemplateAutorun}
     ephemeralPermissions={ephemeralPermissions}
+    onHeartbeat={onHeartbeat}
+    onWatchdogTick={onWatchdogTick}
     frequentNotes={frequentNotes}
     selectedNotePath={selectedNotePath}
     onOpenNote={onOpenNote}

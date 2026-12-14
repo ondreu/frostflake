@@ -97,6 +97,7 @@ product defects:
   `hunt_arm64.avd`, `hunt_arm64.ini` removed from that scratch AVD home.
 
 Screenshots (all synthetic content): `docs/bugs/assets/android-1213-*.png`.
+
 # Android nightly x86_64 APK — hunt 2026-12-13
 
 Branch `iris/android-x86` from `origin/main` (`8ea6fdb2`). Synthetic data only.
@@ -247,3 +248,71 @@ Tests: `a_passphrase_kit_restores_the_same_vault_and_its_notes` and
 `scripts/android_kit_restore.sh` (claim, sync a synthetic note, fresh
 install, wrong passphrase writes nothing, right passphrase restores
 the note byte for byte).
+
+## Secret store unavailable in the x86_64 nightly (2026-12-14)
+
+Branch `iris/android-secret-store`. Synthetic vaults, loopback server and
+source-built x86_64 APKs on Bazzite; all emulator work through
+`scripts/run_heavy.sh --exclusive --wait`. No user data was touched.
+
+### Evidence and root cause
+
+The nightly-test APK `frostflake-nightly-338a6eb-x86_64.apk` (release build)
+reached Settings → Sync → Set up this server and stopped at the 32-character
+alert, `a_setup: 0`. A bounded logcat capture around the claim printed only
+value-free step names:
+
+    secret store: get failed
+    secret store: pending exception failed
+
+The earlier JNI class-loader fix (`5a50641f58`, already on main and in this
+branch) was present in that APK, so the failure was below class resolution.
+`dexdump` on the release APK showed the helper class as an empty shell —
+`Static fields -`, `Direct methods -`, `Virtual methods -`, source
+`r8-map-id-…` — while the debug APK contained its fields and methods. The
+generated release build enables R8 (`optimization.enable = true`), and Rust
+reaches `FrostflakeSecretStore` only by name through `loadClass`, so no
+compiled reference kept its members. `loadClass` found an empty class; the
+first `get` call raised a Java error, `check()` cleared it and returned the
+typed `SecretError::Unavailable`, which the UI renders as
+`The secret store is unavailable.`
+
+### Fix and failing-first test
+
+`scripts/android_secret_store.sh` now writes an idempotent
+`-keep class cz.frostflake.desktop.FrostflakeSecretStore { *; }` into the
+generated `app/proguard-rules.pro`. `scripts/android_secret_store_test.sh`
+builds a synthetic generated project on the host and asserts the helper
+package, the JNI methods, `allowBackup=false`, the keep rule and idempotence;
+it is invoked from `scripts/check.sh`. RED before the fix: 3 ok / 2 FAIL
+(missing keep rule and idempotence). GREEN after: 5 ok / 0 FAIL, exit 0.
+The earlier sibling asserts (`android_open_intent_test.sh`, `assert_lint.mjs`)
+also stayed exit 0.
+
+The rebuilt release APK `app-universal-release3.apk`, SHA-256
+`1b4ccec3168e0565bb008763dd810927160c82f5fc7c66ecf664bbe31f00377d`,
+now dexdumps real `ALIAS` / `FOLDER` fields on the helper class. The debug
+APK used for the end-to-end check is SHA-256
+`88fc802a3b9689804094e54ed898f5d99b9c4efdc84e4900d6e6758a3ff7efb9`.
+
+### Recovery-kit restore verdicts (all PASS)
+
+`scripts/android_kit_restore.sh` on the rebuilt debug x86_64 APK, exit 0;
+kernel log in `/var/home/ondreu/iris-android-kit-restore/ss-final-run.log`,
+verdict lines also in `$FF_ROOT/last-results.jsonl`:
+
+| Step | Verdict |
+|---|---|
+| Device A vault created, kit shown, server claimed | PASS |
+| Synthetic note written and a new server head observed (baseline compared) | PASS |
+| Fresh install (`pm clear`), device B vault created | PASS |
+| Wrong passphrase refused in words and vault tree hash unchanged | PASS |
+| Right passphrase restores, no secret fields in the UI | PASS |
+| Restored note byte for byte (BOM + CRLF, sha256 compared) | PASS |
+| No passphrase or setup code in the harness's touched logs | PASS |
+
+Harness fixes made along the way: bounded logcat grep, wait for a usable adb
+connection after `adb root`, release the heavy flock slots by stopping the
+job's own adb server in the trap, early exit after a failed claim, UI probes
+that print booleans/labels only, and compare head counts against a fresh
+baseline (server file ids are opaque hashes, not paths).

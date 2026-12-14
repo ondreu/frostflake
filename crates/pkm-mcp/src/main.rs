@@ -8,6 +8,7 @@ use std::{
     sync::Arc,
 };
 
+use pkm_core::at_rest;
 use pkm_core::{EditError, Note, Revision};
 use pkm_mesh::RecoveryKit;
 use pkm_mesh_native::{service::MeshService, state::MeshState};
@@ -3227,11 +3228,17 @@ impl Server {
     }
 
     #[tool(
-        description = "Describe what this client may do: the folders it may read and write (null means the whole vault), whether edits are enabled, whether batches are available, and whether writes are recorded in an audit log. Paths outside the scopes return out_of_scope; search, lists, tasks, and backlinks never show them.",
+        description = "Describe what this client may do: the folders it may read and write (null means the whole vault), whether edits are enabled, whether batches are available, and whether writes are recorded in an audit log. Paths outside the scopes return out_of_scope; search, lists, tasks, and backlinks never show them. Also reports at_rest: a read-only statement (state encrypted/not_encrypted/unknown, method, reason) about the OS encryption protecting this vault's folder; unknown means the platform or mount hides the backing device.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn vault_access(&self) -> Result<CallToolResult, ErrorData> {
         let vault = &self.vault;
+        #[cfg(target_os = "linux")]
+        let at_rest = at_rest::read_linux(vault.root_path());
+        #[cfg(target_os = "android")]
+        let at_rest = at_rest::android();
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let at_rest = at_rest::unknown_platform(std::env::consts::OS);
         let write_scope = vault
             .write_scope()
             .or(vault.read_scope())
@@ -3242,6 +3249,7 @@ impl Server {
             "can_write": self.allow_write,
             "can_batch": self.allow_write && vault.can_batch(),
             "audited": vault.is_audited(),
+            "at_rest": at_rest,
         })))
     }
 
