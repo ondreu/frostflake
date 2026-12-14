@@ -1278,6 +1278,11 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Cancel")));
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
 
+  // A conditional section in the type template renders through the same Knap
+  // engine as the web and MCP hosts.
+  const knapTemplate = templateText + "\n{% if active %}Active: yes{% endif %}\n";
+  await writeFile(templatePath, knapTemplate);
+
   // New object: from the sidebar button, with the type's properties.
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New object\"]') !== null");
   await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
@@ -1289,6 +1294,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const ada = "People/Ada Example.md";
   await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null`);
   const adaText = await readFile(join(objectsVault, ada), "utf8");
+  assert.match(adaText, /Active: yes/, "a conditional section renders through Knap on desktop");
   assert.match(adaText, /type: Person\n/);
   assert.match(adaText, /company: Analytical Engines\n/);
   assert.match(adaText, /met: 2026-12-01\n/);

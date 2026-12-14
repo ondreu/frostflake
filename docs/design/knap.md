@@ -1,8 +1,10 @@
 # Knap adoption plan for the Frostflake Rust core
 
-Status: **Designed, not implemented** (decision of December 14, 2026). This is a
-documentation-only change. No product code, no build or gate changes, and no
-change to the `pkm_web.wasm` cap are part of it.
+Status: **Slice 1 implemented and under test** (decision of December 14, 2026;
+slice 1 landed on `iris/knap-slice1`). The plan below stays the source of
+truth for the remaining slices; slice 2 (daily-note compatibility and `for`)
+and slice 3 (full façade removal) are still open. The `pkm_web.wasm` cap is
+unchanged and all rendering code ships in the lazily loaded template module.
 
 Frostflake will use Knap as its template language so a template written in
 Frostflake stays usable in Obsidian, the same reasoning already applied to
@@ -11,6 +13,19 @@ Bases (`.base` files in the vault). Upstream was read at pinned commit
 claim about behaviour below refers to that commit, not to a later release.
 Nothing here proposes running JavaScript in the core: the plan is a Rust port
 with a host-controlled filter registry.
+
+## Slice 1 status (implemented)
+
+`crates/pkm-knap` is the synchronous Rust engine; it owns no filters, clock or
+I/O. `pkm-template` is its façade and registers our own `date`, `safe_name`,
+`yaml`/`yaml_property` and the shared text filters. The vendored
+`third_party/knap-fixtures/render.json` is data only, with the upstream MIT
+notice in `LICENSE`; no Knap source was copied. The runner
+`crates/pkm-knap/tests/portable.rs` inspects all 188 cases: 53 pass, 135 are
+skipped with a named construct, and none fail silently; a regression in a
+slice-1 case fails the test. The lazy `pkm_template.wasm` carries the engine
+and its Brotli size is measured by the CI size step against the unchanged
+80,000-byte cap.
 
 ## 1. What Knap is
 

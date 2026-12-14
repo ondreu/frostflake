@@ -3530,7 +3530,7 @@ async function objects(kind, url) {
     await form.getByLabel("Name", { exact: true }).fill("Book");
     assert.match(await form.getByLabel("Plural (folder)", { exact: true }).inputValue().then((v) => v) ?? "", /\w*/);
     await form.getByLabel("Plural (folder)", { exact: true }).fill("Books");
-    await form.getByLabel("Body template").fill("# {{title}}\n\n## Summary\n");
+    await form.getByLabel("Body template").fill("# {{title}}\n\n## Summary\n\n{% if status %}Status: {{status}}{% endif %}\n");
     await form.getByRole("button", { name: "Add a property" }).click();
     await form.getByLabel("Property 1 key").fill("author");
     await form.getByRole("button", { name: "Add a property" }).click();
@@ -3562,6 +3562,7 @@ async function objects(kind, url) {
     assert.match(dune, /author: Frank Herbert\n/);
     assert.match(dune, /status: to-read\n/, "the preset is pre-filled");
     assert.match(dune, /## Summary\n/);
+    assert.match(dune, /Status: to-read/, "a conditional section renders through Knap on web");
     assert.ok(!dune.includes("frostflake:"), "definition keys never leak into objects");
 
     // The type's list is pinned in the Objects explorer and opens the base.
