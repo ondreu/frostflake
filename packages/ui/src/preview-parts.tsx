@@ -322,7 +322,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
         }
         if (/\.(csv|tsv)$/i.test(target)) {
           const folder = from.split("/").slice(0, -1).join("/");
-          for (const candidate of [folder && `${folder}/${target}`, target]) {
+          for (const candidate of [folder && `${folder}/${target}`, `Attachments/${target}`, target]) {
             const exists = await host.readText(candidate).then(() => true, () => false);
             if (exists) {
               if (live) setFound({ path: candidate, kind: "sheet" });
@@ -708,8 +708,9 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
     const name = (ctx.notePath.split("/").pop() ?? "Table").replace(/\.md$/i, "") + ".csv";
     const imported = await ctx.host.importAttachment?.({ bytes: new TextEncoder().encode(csv), name });
     if (!imported) return;
+    const csvName = imported.path.split("/").pop() ?? name;
     await ctx.host.editNote({ path: note.path, revision: note.revision, patches: [{
-      startByte: target.start, endByte: target.end, replacement: `${imported.embed}\n`,
+      startByte: target.start, endByte: target.end, replacement: `![[${csvName}]]\n`,
     }] });
   }
 

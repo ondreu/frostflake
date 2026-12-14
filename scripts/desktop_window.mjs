@@ -372,7 +372,7 @@ try {
     assert.equal(imported.ok.path, "Attachments/CSV convert file.csv");
     await window.invoke("edit_note", {
       path: fileNote, revision: fileSnap.ok.revision,
-      patches: [{ startByte: 0, endByte: tableSource.length, replacement: imported.ok.embed + "\n" }],
+      patches: [{ startByte: 0, endByte: tableSource.length, replacement: "![[CSV convert file.csv]]\n" }],
     });
     assert.match(await readFile(join(vault, fileNote), "utf8"), /!\[\[CSV convert file\.csv\]\]/);
     assert.equal(await readFile(join(vault, imported.ok.path), "utf8"), "Name,Qty\nPump,6\n");

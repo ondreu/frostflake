@@ -4833,7 +4833,7 @@ impl Server {
                     let receipt = vault.import_attachment(csv.as_bytes(), &file_name, None, Some(&path))?;
                     let patch = pkm_core::sheet::Patch {
                         start: range.start, end: range.end,
-                        replacement: format!("{}\n", receipt.embed),
+                        replacement: format!("![[{}]]\n", receipt.path.rsplit('/').next().unwrap_or(&file_name)),
                     };
                     let written = write_csv_patch(&vault, &path, revision, Some(patch), false, reason.as_deref())?;
                     return Ok(written.map(|mut value| {
