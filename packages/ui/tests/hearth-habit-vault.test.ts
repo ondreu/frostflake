@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { getHabitTemplate as getHearthTemplate } from "../src/hearth-habit-template.ts";
 import { parseVaultManifest } from "../src/artifact-vault-api.ts";
@@ -30,4 +31,16 @@ test("habit tracker CSV starter declares a fixed CSV path and keyed columns", ()
   assert.match(template.source, /csvRows/);
   assert.match(template.source, /upsertCsvRow/);
   assert.doesNotMatch(template.source, /frostflake\.state/);
+});
+
+test("guest camelCase bridge names map to the vault capabilities", () => {
+  const worker = readFileSync(new URL("../src/artifact-vm.worker.ts", import.meta.url), "utf8");
+  for (const [call, request] of [
+    ["dailyProperties: args => request(\"query.daily-properties\"", "dailyProperties"],
+    ["setDailyProperty: args => request(\"action.set-daily-property\"", "setDailyProperty"],
+    ["csvRows: args => request(\"query.csv-rows\"", "csvRows"],
+    ["upsertCsvRow: args => request(\"action.upsert-csv-row\"", "upsertCsvRow"],
+  ] as const) {
+    assert.ok(worker.includes(call), `guest bridge is missing ${request}`);
+  }
 });
