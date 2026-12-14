@@ -215,3 +215,35 @@ terminated by PID. The private `pkm_verify` AVD and its config were removed;
 the shared `pkm_test` AVD and the Android SDK were left untouched. No sleep
 inhibitor was ever started, so none needed releasing. Build output created by
 this task lives under `~/iris-android-x86-verify/` and `~/iris-android-verify/`.
+
+## Recovery-kit restore claimed a new vault instead of rejoining (fixed)
+
+Restore from a recovery kit (24 words plus the optional passphrase)
+claimed a brand-new vault (`/v1/setup`) instead of rejoining the
+vault the kit names. On a fresh server any kit succeeds, so a wrong
+passphrase was silently accepted into a new empty vault whose notes
+never sync to the real one: a data-safety bug, not a cosmetic one.
+
+Fix on `iris/android-kit-restore`: restore now calls
+`POST /v1/recover` with an owner-signed `Add` for the recovering
+device (`store.recover_vault` / `recover_device`). The server admits
+it only when exactly one vault matches the kit's `recovery_public`,
+the op verifies and is owner-signed, parents are known and the device
+id is new. A wrong passphrase derives different material, matches no
+vault and gets the one plain refusal; the host writes nothing until
+admission. Two further gates let a restored device read notes synced
+before it joined: at restore time the kit unwraps every existing
+epoch key from its recovery wrap and the host persists them
+(`recover_epoch_keys`, `epoch-keys.json`), and the server admits a
+still-member root-admitted device for every epoch blob
+(`device_has_epoch`). Minimal additive protocol change; documented in
+`docs/crypto.md` 4.11. The cross-device conflict work on
+`iris/sync-gaps` does not touch this endpoint.
+
+Tests: `a_passphrase_kit_restores_the_same_vault_and_its_notes` and
+`a_rotated_vault_restores_its_notes_from_the_kit` in
+`crates/pkm-sync-native/tests/setup.rs`,
+`scripts/desktop_server_setup.mjs` step 6, and the emulator harness
+`scripts/android_kit_restore.sh` (claim, sync a synthetic note, fresh
+install, wrong passphrase writes nothing, right passphrase restores
+the note byte for byte).

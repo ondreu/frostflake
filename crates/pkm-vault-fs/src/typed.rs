@@ -54,6 +54,26 @@ impl NotePlanInternal {
     }
 }
 
+/// A template plan with the caret position (`{{cursor}}` in the rendered
+/// template), for hosts that open the created note at the marker.
+#[derive(Debug)]
+pub struct TemplatePlan {
+    pub path: String,
+    pub source: String,
+    /// Byte offset of `{{cursor}}` in `source`, when the template wrote one.
+    pub cursor_byte: Option<usize>,
+}
+
+impl TemplatePlan {
+    /// The plain create plan (path and source), dropping the caret offset.
+    pub fn into_note_plan(self) -> NotePlanInternal {
+        NotePlanInternal {
+            path: self.path,
+            source: self.source,
+        }
+    }
+}
+
 fn type_error(item_id: &str, code: &'static str, message: impl Into<String>) -> VaultError {
     VaultError::NoteType {
         item_id: item_id.to_owned(),
@@ -310,11 +330,13 @@ impl Vault {
     }
 
     /// Plans a note from a vault template: the template's text rendered with
-    /// the shared template variables (title, date, time), the caller's
-    /// `body` appended after it, at `folder/title.md` (the title made a
-    /// safe file name exactly as a typed create makes it). A missing
-    /// template is `template_missing`; a missing folder is
-    /// `template_folder_missing`, as daily notes refuse them.
+    /// the shared note-template variables (every built-in, `{{date:FORMAT}}`,
+    /// `{{cursor}}`), the caller's `body` appended after it, at
+    /// `folder/title.md` (the title made a safe file name exactly as a typed
+    /// create makes it). A missing template is `template_missing`; a missing
+    /// folder is `template_folder_missing`, as daily notes refuse them.
+    /// `kind` is the `{{type}}` value (empty for a plain new note). The
+    /// returned plan carries the `{{cursor}}` byte offset, when written.
     pub fn plan_note_from_template(
         &self,
         title: &str,
@@ -323,6 +345,22 @@ impl Vault {
         template_path: &str,
         now: &str,
     ) -> Result<crate::NotePlan, VaultError> {
+        Ok(self
+            .plan_template_note(title, folder, body, template_path, "", now)?
+            .into_note_plan())
+    }
+
+    /// [`Vault::plan_note_from_template`] with the `{{type}}` value and the
+    /// cursor position kept.
+    pub fn plan_template_note(
+        &self,
+        title: &str,
+        folder: Option<&str>,
+        body: &str,
+        template_path: &str,
+        kind: &str,
+        now: &str,
+    ) -> Result<TemplatePlan, VaultError> {
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
         let name = pkm_profile::file_name_part(&title);
         if name.is_empty() || !name.chars().any(char::is_alphanumeric) {
@@ -361,8 +399,10 @@ impl Vault {
         let clock = local_time(now)?;
         let date = format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day);
         let time = format!("{:02}:{:02}", clock.hour, clock.minute);
-        let mut source = pkm_daily::render_template(&template, &date, &time, &title)
+        let rendered = pkm_daily::render_note(&template, &title, kind, &time, &date)
             .map_err(|error| type_error("note", error.code(), error.to_string()))?;
+        let mut source = rendered.text;
+        let cursor_byte = rendered.cursor_byte;
         if !body.is_empty() {
             if !source.is_empty() && !source.ends_with('\n') {
                 source.push('\n');
@@ -381,7 +421,11 @@ impl Vault {
         } else {
             format!("{folder}/{name}.md")
         };
-        Ok(crate::NotePlan { path, source })
+        Ok(TemplatePlan {
+            path,
+            source,
+            cursor_byte,
+        })
     }
 }
 

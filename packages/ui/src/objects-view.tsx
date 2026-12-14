@@ -1,3 +1,4 @@
+import { useTemplates } from "./templates";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { NoteHost, ObjectType, ObjectTypesFile } from "./host";
 import { ICON_NAMES, Icon, iconFor } from "./icons";
@@ -84,12 +85,13 @@ function KindDefault({ property, label, onChange }: { property: PropertyForm; la
   );
 }
 
-function TypeFormView({ editing, state, saving, problem, renameCount, onChange, onSave, onCancel, onRemove, onReload, onGenerateTemplate }: {
+function TypeFormView({ editing, state, saving, problem, renameCount, onChange, onSave, onCancel, onRemove, onReload, onGenerateTemplate, templates }: {
   editing: Editing; state: ObjectTypesState; saving: boolean; problem: { text: string; conflict: boolean } | null;
   /** Notes carrying the original type name, counted when the name changes or removal is asked. */
   renameCount: number | null;
   onChange: (form: TypeForm) => void; onSave: () => void; onCancel: () => void; onRemove: () => void; onReload: () => void;
   onGenerateTemplate?: () => void;
+  templates?: { path: string; name: string }[];
 }) {
   const { form, original } = editing;
   const listId = useId();
@@ -119,6 +121,10 @@ function TypeFormView({ editing, state, saving, problem, renameCount, onChange, 
         <label className="wide">Body template
           <textarea aria-label="Body template" rows={4} value={form.body} placeholder={"# {{title}}\n\n## Notes\n"}
             onChange={(event) => patch({ body: event.currentTarget.value })} />
+        </label>
+        <label className="wide">Template note
+          <input value={form.template} placeholder="Templates/Person.md" list="object-template-options" onChange={(event) => patch({ template: event.currentTarget.value })} />
+          <datalist id="object-template-options">{(templates ?? []).map((template) => <option key={template.path} value={template.path} />)}</datalist>
         </label>
         {onGenerateTemplate && <button type="button" className="secondary wide" onClick={onGenerateTemplate}>
           {t("objects.customizeTemplate", "Customize template")}
@@ -202,6 +208,7 @@ function TypeFormView({ editing, state, saving, problem, renameCount, onChange, 
  * revision read with the list; the core's answer is shown in words.
  */
 export function ObjectsSettingsSection({ host, state, canWrite, onOpenTemplate }: { host: NoteHost; state: ObjectTypesState; canWrite: boolean; onOpenTemplate?: (path: string) => void }) {
+  const templates = useTemplates(host);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<{ text: string; conflict: boolean } | null>(null);
@@ -409,7 +416,7 @@ export function ObjectsSettingsSection({ host, state, canWrite, onOpenTemplate }
       )}
       {saved && !editing && <p className="instruction" role="status">{saved}</p>}
       {editing && (
-        <TypeFormView editing={editing} state={state} saving={saving} problem={problem} renameCount={renameCount}
+        <TypeFormView editing={editing} state={state} saving={saving} problem={problem} renameCount={renameCount} templates={templates?.templates}
           onChange={(form) => setEditing({ ...editing, form })} onSave={save} onRemove={remove}
           onCancel={() => { setEditing(null); setProblem(null); }}
           onReload={() => { void state.reload().then(() => { setProblem(null); setEditing(null); }); }}

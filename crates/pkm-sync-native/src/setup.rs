@@ -48,6 +48,7 @@ pub enum SetupError {
     Declined,
     TooMany,
     Revoked,
+    RecoverRefused,
     Protocol,
     DeviceList,
     DeviceRemove,
@@ -68,6 +69,9 @@ impl fmt::Display for SetupError {
             Self::Declined => "The other device declined this one.",
             Self::TooMany => "Too many pairing attempts. Try again later.",
             Self::Revoked => "This device was removed from the vault.",
+            Self::RecoverRefused => {
+                "The words or passphrase do not match. Check both and try again."
+            }
             Self::Protocol => "The server sent something this app did not understand.",
             Self::DeviceList => "The device list could not be read.",
             Self::DeviceRemove => "The device could not be removed.",
@@ -92,6 +96,7 @@ impl From<pkm_sync_setup::SetupError> for SetupError {
             pkm_sync_setup::SetupError::Declined => Self::Declined,
             pkm_sync_setup::SetupError::TooMany => Self::TooMany,
             pkm_sync_setup::SetupError::Revoked => Self::Revoked,
+            pkm_sync_setup::SetupError::RecoverRefused => Self::RecoverRefused,
             pkm_sync_setup::SetupError::Protocol => Self::Protocol,
             pkm_sync_setup::SetupError::DeviceList => Self::DeviceList,
             pkm_sync_setup::SetupError::DeviceRemove => Self::DeviceRemove,
@@ -412,6 +417,112 @@ pub fn first_device_genesis(
         }
         _ => Err(SetupError::Protocol),
     }
+}
+
+/// Restores an existing vault from its recovery kit (docs 4.9): the
+/// caller derives `key`, `recovery_public` and the owner secret from the
+/// kit words and passphrase; this device signs an `Add` for itself with
+/// the owner key and the server admits it to the vault those derivations
+/// name. A wrong passphrase derives different material, matches no
+/// vault, and is refused as [`SetupError::RecoverRefused`] — the same
+/// answer wrong words get. Trust is seeded from the kit's root public
+/// (never adopted from the server); the first sync completes the member
+/// set from the fetched chain, as for a pairing joiner.
+pub fn recover_device(
+    server: &str,
+    device_name: &str,
+    key: [u8; 32],
+    recovery_public: &str,
+    owner_secret: [u8; 32],
+) -> Result<ServerCredentials, SetupError> {
+    recover_device_with_ca(
+        server,
+        device_name,
+        key,
+        recovery_public,
+        owner_secret,
+        None,
+    )
+}
+
+/// Like [`recover_device`], trusting an additional private CA.
+pub fn recover_device_with_ca(
+    server: &str,
+    device_name: &str,
+    key: [u8; 32],
+    recovery_public: &str,
+    owner_secret: [u8; 32],
+    ca_pem: Option<&[u8]>,
+) -> Result<ServerCredentials, SetupError> {
+    let client = Client::new_with_ca(server, ca_pem)?;
+    let signing_key = crate::DeviceSigningKey::generate().map_err(|_| SetupError::Failed)?;
+    let wrapping_key = WrappingKey::generate().map_err(|_| SetupError::Failed)?;
+    let device_id = DeviceId::from_bytes({
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|_| SetupError::Failed)?;
+        bytes
+    });
+    let owner = crate::DeviceSigningKey::from_bytes(owner_secret);
+    let add = owner.sign_add(
+        Vec::new(),
+        device_id,
+        &signing_key.public_hex(),
+        &wrapping_key.public_hex(),
+    );
+    let state = SetupState::recover(server, device_name, key, recovery_public.to_owned(), add)
+        .map_err(core_error)?;
+    match drive(state, &client)? {
+        SetupResult::Claimed(found) => {
+            let mut out = credentials(client.base, found, wrapping_key, signing_key);
+            out.device_id = Some(device_id);
+            let mut trust = crate::PinnedTrust::new_from_root(owner.public_hex());
+            trust.members.insert(
+                device_id,
+                pkm_sync::chain::MemberKeys {
+                    signing: out.signing_key.public_hex(),
+                    wrapping: out.wrapping_key.public_hex(),
+                },
+            );
+            out.trust = Some(trust);
+            out.root_signing_public = Some(owner.public_hex());
+            Ok(out)
+        }
+        _ => Err(SetupError::Protocol),
+    }
+}
+
+/// Unwraps every existing epoch key from its recovery wrap for a device
+/// that just restored its vault from the kit: epochs published before
+/// the restore have no device wrap for this fresh device, so the kit is
+/// the only way in. The served chain is verified against the seeded
+/// trust pin first, and the advanced pin comes back with the keys. The
+/// caller persists both; the words and passphrase never leave the kit.
+pub fn recover_epoch_keys(
+    server: &str,
+    vault: VaultId,
+    token: &str,
+    kit: &RecoveryKit,
+    initial: &VaultKey,
+    trust: &crate::PinnedTrust,
+) -> Result<
+    (
+        std::collections::BTreeMap<pkm_sync::KeyEpoch, VaultKey>,
+        crate::PinnedTrust,
+    ),
+    SetupError,
+> {
+    let transport =
+        crate::http_transport(server, vault, token, None).map_err(|_| SetupError::Failed)?;
+    let epochs = futures_executor::block_on(transport.epochs()).map_err(|_| SetupError::Failed)?;
+    let chain = futures_executor::block_on(transport.chain()).map_err(|_| SetupError::Failed)?;
+    let mut advanced = trust.clone();
+    advanced
+        .verify_chain(&chain.ops, vault)
+        .map_err(|_| SetupError::Failed)?;
+    let ring =
+        crate::wrapping::keyring_from_recovery(kit, initial.clone(), &epochs, &advanced, vault)
+            .map_err(|_| SetupError::Failed)?;
+    Ok((ring.keys().clone(), advanced))
 }
 
 /// Opens a pairing slot as a chained member (docs 4.9): the host signs

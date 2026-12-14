@@ -950,12 +950,34 @@ pub enum TaskEdit {
 }
 
 /// A byte-range replacement confined to one task line: applying it leaves
-/// every byte outside `start_byte..end_byte` untouched.
+/// every byte outside `start_byte..end_byte` untouched - except
+/// `next_line`, the recurrence spawn: when a recurring task is marked
+/// done, the next occurrence (open, with its dates advanced) is inserted
+/// as its own line directly after this one, in the same note, so the
+/// completed line and its history stay exactly as written. Applying a
+/// patch with a `next_line` inserts `<eol><next_line>` at `end_byte`
+/// (the line's end, before its line ending); every caller folds the two
+/// into one revision-checked write (see `plan_task_completion`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskPatch {
     pub start_byte: usize,
     pub end_byte: usize,
     pub replacement: String,
+    /// The next occurrence's line (without its line ending), when this
+    /// patch completes a recurring task.
+    pub next_line: Option<String>,
+}
+
+impl TaskPatch {
+    /// A patch with no recurrence spawn (the common case).
+    pub fn new(start_byte: usize, end_byte: usize, replacement: String) -> Self {
+        Self {
+            start_byte,
+            end_byte,
+            replacement,
+            next_line: None,
+        }
+    }
 }
 
 /// One line-local splice the planner applies right to left.
@@ -1050,6 +1072,137 @@ fn valid_field_value(field: TaskField, value: &str) -> Result<String, &'static s
             usable.then(|| trimmed.to_owned()).ok_or("invalid_value")
         }
     }
+}
+
+/// Plans completing (or reopening) one task line: the one completion
+/// semantics every surface shares. Marking `done` stamps the completion
+/// date the way [`plan_task_edit`] does; reopening removes it. When the
+/// line carries a parseable repeat rule and is marked done from an open
+/// state, the returned patch also carries the next occurrence in
+/// `next_line` (see [`TaskPatch`]): an open copy with its due/scheduled/
+/// start dates advanced by the rule, completion removed, and any
+/// trailing block id dropped (the completed line keeps it). An
+/// unparseable rule completes the task without spawning. `today` is
+/// `YYYY-MM-DD`. Errors are [`plan_task_edit`]'s codes.
+pub fn plan_task_completion(
+    source: &str,
+    start_byte: usize,
+    end_byte: usize,
+    done: bool,
+    today: &str,
+) -> Result<Option<TaskPatch>, &'static str> {
+    let status = if done { "done" } else { "open" };
+    let Some(mut patch) = plan_task_edit(
+        source,
+        start_byte,
+        end_byte,
+        &TaskEdit::Status {
+            status: status.to_owned(),
+            today: today.to_owned(),
+        },
+    )?
+    else {
+        return Ok(None);
+    };
+    if done {
+        patch.next_line = next_occurrence_line(&patch.replacement, today);
+    }
+    Ok(Some(patch))
+}
+
+/// The next occurrence's line for a recurring task being completed, built
+/// from the completed (planned) line, or `None` when the line has no
+/// repeat rule, the rule does not parse, or no date can be advanced
+/// (then the task simply completes, and the caller says so).
+fn next_occurrence_line(planned: &str, today: &str) -> Option<String> {
+    let occurrences = scan_task_fields(planned);
+    let repeat = occurrences
+        .iter()
+        .find(|occ| occ.key == FieldKey::Repeat)
+        .map(|occ| occ.value.clone())?;
+    let rule = pkm_core::task_dates::parse_repeat(&repeat)?;
+    let due = field_date(&occurrences, FieldKey::Due);
+    let scheduled = field_date(&occurrences, FieldKey::Scheduled);
+    let start = field_date(&occurrences, FieldKey::Start);
+    let dates = pkm_core::task_dates::TaskDates {
+        due: due.as_deref(),
+        scheduled: scheduled.as_deref(),
+        start: start.as_deref(),
+    };
+    let next = pkm_core::task_dates::next_dates_owned(&rule, dates, today)?;
+    Some(spawn_line(planned, &occurrences, &next))
+}
+
+/// Builds the next occurrence from a completed task's planned line: the
+/// checkbox mark back to open, the completion field gone, every
+/// date/priority/repeat field kept in its own written form with the
+/// date values replaced by the advanced ones, and a trailing block id
+/// dropped (the completed line keeps it).
+fn spawn_line(
+    line: &str,
+    occurrences: &[FieldOcc],
+    next: &pkm_core::task_dates::NextDates,
+) -> String {
+    let mut ops: Vec<LineOp> = Vec::new();
+    // The checkbox mark back to open: the mark character of the first
+    // `[.]` in the line (the checkbox itself, never task text after it).
+    let bytes = line.as_bytes();
+    let mut at = 0;
+    while at + 2 < bytes.len() {
+        if bytes[at] == b'[' && bytes[at + 2] == b']' {
+            ops.push(LineOp {
+                start: at + 1,
+                end: at + 2,
+                replacement: " ".to_owned(),
+            });
+            break;
+        }
+        at += 1;
+    }
+    for occ in occurrences {
+        match occ.key {
+            FieldKey::Completion => ops.push(remove_field_op(line, occ)),
+            FieldKey::Due | FieldKey::Scheduled | FieldKey::Start => {
+                let value = match occ.key {
+                    FieldKey::Due => &next.due,
+                    FieldKey::Scheduled => &next.scheduled,
+                    _ => &next.start,
+                };
+                match value {
+                    Some(value) => ops.push(LineOp {
+                        start: occ.start,
+                        end: occ.end,
+                        replacement: field_in_form(occ.form, occ.key, value),
+                    }),
+                    None => ops.push(remove_field_op(line, occ)),
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(at) = trailing_block_id(line) {
+        ops.push(remove_field_op(
+            line,
+            &FieldOcc {
+                key: FieldKey::Repeat,
+                form: FieldForm::Bracket,
+                start: at,
+                end: line.trim_end().len(),
+                value: String::new(),
+            },
+        ));
+    }
+    ops.sort_by(|left, right| {
+        right
+            .start
+            .cmp(&left.start)
+            .then_with(|| right.end.cmp(&left.end))
+    });
+    let mut out = line.to_owned();
+    for op in ops {
+        out.replace_range(op.start..op.end, &op.replacement);
+    }
+    out.trim_end().to_owned()
 }
 
 /// Plans one edit on the task line at `start_byte..end_byte` (a range from
@@ -1181,11 +1334,7 @@ pub fn plan_task_edit(
     if replacement == line {
         return Ok(None);
     }
-    Ok(Some(TaskPatch {
-        start_byte,
-        end_byte,
-        replacement,
-    }))
+    Ok(Some(TaskPatch::new(start_byte, end_byte, replacement)))
 }
 
 /// The host JSON request [`task_edit_json`] reads.
@@ -1231,6 +1380,41 @@ pub fn task_edit_json(source: &str, request: &str) -> Result<String, &'static st
             "start_byte": patch.start_byte,
             "end_byte": patch.end_byte,
             "replacement": patch.replacement,
+        })
+        .to_string()),
+    }
+}
+
+/// Plans one completion (mark done, or reopen) from JSON
+/// `{"start_byte", "end_byte", "done", "today"}`: the same one-patch
+/// shape as [`task_edit_json`], plus `"next_line"` when the completed
+/// task recurs and the next occurrence spawns after it. `null` when
+/// nothing changes. Malformed JSON is `invalid_request`; other errors
+/// are [`plan_task_edit`]'s codes.
+pub fn task_completion_json(source: &str, request: &str) -> Result<String, &'static str> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct CompletionRequest {
+        start_byte: usize,
+        end_byte: usize,
+        done: bool,
+        today: String,
+    }
+    let request: CompletionRequest =
+        serde_json::from_str(request).map_err(|_| "invalid_request")?;
+    match plan_task_completion(
+        source,
+        request.start_byte,
+        request.end_byte,
+        request.done,
+        &request.today,
+    )? {
+        None => Ok("null".to_owned()),
+        Some(patch) => Ok(serde_json::json!({
+            "start_byte": patch.start_byte,
+            "end_byte": patch.end_byte,
+            "replacement": patch.replacement,
+            "next_line": patch.next_line,
         })
         .to_string()),
     }
@@ -2511,6 +2695,138 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(applied(source, &patch), "- [?] A\n");
+    }
+
+    #[test]
+    fn plan_task_completion_spawns_the_next_occurrence() {
+        // Emoji line, completing on Friday 2026-12-11: done line keeps
+        // its repeat form and gains the completion stamp; the spawn is
+        // open, its due advanced a week, no completion field.
+        let source = "- [ ] Sweep floors \u{1f501} every week \u{1f4c5} 2026-12-11 ^id9\n";
+        let task = &tasks(source)[0];
+        let patch =
+            plan_task_completion(source, task.start_byte, task.end_byte, true, "2026-12-11")
+                .unwrap()
+                .unwrap();
+        assert!(
+            patch.replacement.starts_with("- [x] Sweep floors"),
+            "{}",
+            patch.replacement
+        );
+        assert!(
+            patch.replacement.contains("[completion:: 2026-12-11]"),
+            "{}",
+            patch.replacement
+        );
+        let next = patch.next_line.expect("spawn");
+        assert!(next.starts_with("- [ ] Sweep floors"), "{next}");
+        assert!(next.contains("\u{1f4c5} 2026-12-18"), "{next}");
+        assert!(next.contains("\u{1f501} every week"), "{next}");
+        assert!(!next.contains("completion"), "{next}");
+        assert!(!next.contains("^id9"), "{next}");
+
+        // Dataview line: dates advance in bracket form, priority kept.
+        let source = "- [ ] Report [priority:: high] [due:: 2026-12-11] [repeat:: every 2 weeks]\n";
+        let task = &tasks(source)[0];
+        let patch =
+            plan_task_completion(source, task.start_byte, task.end_byte, true, "2026-12-11")
+                .unwrap()
+                .unwrap();
+        let next = patch.next_line.expect("spawn");
+        assert!(next.contains("[due:: 2026-12-25]"), "{next}");
+        assert!(next.contains("[priority:: high]"), "{next}");
+
+        // `when done`: advance from today, not the stale due date.
+        let source = "- [ ] Sweep \u{1f501} every week when done \u{1f4c5} 2026-11-27\n";
+        let task = &tasks(source)[0];
+        let patch =
+            plan_task_completion(source, task.start_byte, task.end_byte, true, "2026-12-11")
+                .unwrap()
+                .unwrap();
+        let next = patch.next_line.expect("spawn");
+        assert!(next.contains("\u{1f4c5} 2026-12-18"), "{next}");
+
+        // `[/]` in-progress recurring task completes and spawns open.
+        let source = "- [/] Water plants [due:: 2026-12-11] [repeat:: every day]\n";
+        let task = &tasks(source)[0];
+        let patch =
+            plan_task_completion(source, task.start_byte, task.end_byte, true, "2026-12-11")
+                .unwrap()
+                .unwrap();
+        assert!(
+            patch.replacement.starts_with("- [x] Water plants"),
+            "{}",
+            patch.replacement
+        );
+        let next = patch.next_line.expect("spawn");
+        assert!(next.starts_with("- [ ] Water plants"), "{next}");
+        assert!(next.contains("[due:: 2026-12-12]"), "{next}");
+    }
+
+    #[test]
+    fn plan_task_completion_without_a_rule_just_completes() {
+        // No repeat: no spawn. Unparseable repeat: completes, no spawn.
+        let source = "- [ ] One-off [due:: 2026-12-11]\n";
+        let task = &tasks(source)[0];
+        let patch =
+            plan_task_completion(source, task.start_byte, task.end_byte, true, "2026-12-11")
+                .unwrap()
+                .unwrap();
+        assert_eq!(patch.next_line, None);
+        let source = "- [ ] Odd \u{1f501} every someday \u{1f4c5} 2026-12-11\n";
+        let task = &tasks(source)[0];
+        let patch =
+            plan_task_completion(source, task.start_byte, task.end_byte, true, "2026-12-11")
+                .unwrap()
+                .unwrap();
+        assert_eq!(patch.next_line, None);
+        // Reopening never spawns.
+        let source =
+            "- [x] Done [due:: 2026-12-11] [repeat:: every week] [completion:: 2026-12-11]\n";
+        let task = &tasks(source)[0];
+        let patch =
+            plan_task_completion(source, task.start_byte, task.end_byte, false, "2026-12-11")
+                .unwrap()
+                .unwrap();
+        assert_eq!(patch.next_line, None);
+        assert!(
+            patch.replacement.starts_with("- [ ] Done"),
+            "{}",
+            patch.replacement
+        );
+        assert!(
+            !patch.replacement.contains("completion"),
+            "{}",
+            patch.replacement
+        );
+        // Already done, no completion field yet: stamping it again is
+        // still a no-change done (the planner keeps completion-less
+        // done lines done) - nothing spawns twice.
+        let source =
+            "- [x] Done [due:: 2026-12-11] [repeat:: every week] [completion:: 2026-12-11]\n";
+        let task = &tasks(source)[0];
+        assert_eq!(
+            plan_task_completion(source, task.start_byte, task.end_byte, true, "2026-12-11"),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn task_completion_json_round_trips_the_host_request() {
+        let source = "- [ ] Sweep [due:: 2026-12-11] [repeat:: every week]\n";
+        let task = &tasks(source)[0];
+        let request = format!(
+            "{{\"start_byte\":{},\"end_byte\":{},\"done\":true,\"today\":\"2026-12-11\"}}",
+            task.start_byte, task.end_byte
+        );
+        let json = task_completion_json(source, &request).unwrap();
+        let patch: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            patch["next_line"],
+            "- [ ] Sweep [due:: 2026-12-18] [repeat:: every week]"
+        );
+        let bad = task_completion_json(source, "{\"start_byte\":0}");
+        assert_eq!(bad, Err("invalid_request"));
     }
 
     #[test]
