@@ -4,8 +4,6 @@
 // the exact bytes a host write replaced.
 
 import type { NoteStore, StoredNote } from "./storage.ts";
-import type { EditResult } from "./core.ts";
-import type { Patch } from "../../../packages/ui/src/units.ts";
 
 export type SnapshotRow = {
   id: string;
@@ -385,8 +383,10 @@ export function withSnapshots(
     return snapshots.record(path, bytes, kind, at, time, deleted).then(() => undefined);
   };
   const before = async (path: string) => store.readBytes(path);
-  return {
-    ...store,
+  // A browser store is a class: spreading it would lose every prototype
+  // method (`files`, `readBytes`, ...). A proxy keeps the real store's
+  // methods bound to it and replaces only the mutating entry points.
+  const overrides: Partial<NoteStore> = {
     put: async (path, bytes) => {
       await snapshot(path, await before(path), "edit", false);
       return store.put(path, bytes);
@@ -407,11 +407,21 @@ export function withSnapshots(
       await snapshot(from, await before(from), "edit", false);
       return store.renameIf(from, to, expected);
     },
-    edit: async (request: { path: string; expectedRevision: string; patches: Patch[] }): Promise<EditResult> => {
+    edit: async (request) => {
       await snapshot(request.path, await before(request.path), "edit", false);
-      return store.edit(request as Parameters<NoteStore["edit"]>[0]);
+      return store.edit(request);
     },
-  } satisfies NoteStore;
+  };
+  return new Proxy(store, {
+    get(target, property) {
+      if (property in overrides) {
+        return overrides[property as keyof NoteStore];
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+
 }
 
 export type { StoredNote };
