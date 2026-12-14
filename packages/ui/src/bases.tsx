@@ -124,6 +124,23 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const [sortRows, setSortRows] = useState(false);
   const [snippets, setSnippets] = useState<Record<string, string>>({});
   const filterTrigger = useRef<HTMLButtonElement>(null);
+  // Cards show a short plain-text preview; read only the notes on screen.
+  // This hook must stay above BaseView's early returns: React needs the same
+  // hook order on the loading, error and loaded renders.
+  useEffect(() => {
+    if (loaded?.views[target.view]?.type !== "cards") return;
+    let live = true;
+    const paths = [...new Set(loaded.groups.flatMap((group) => group.rows.map((row) => row.path)))];
+    void Promise.all(paths.filter((path) => /\.md$/i.test(path)).map(async (path) => {
+      try {
+        const note = await host.readNote(path);
+        return [path, plainSnippet(note.source)] as const;
+      } catch {
+        return [path, ""] as const;
+      }
+    })).then((entries) => { if (live) setSnippets(Object.fromEntries(entries)); });
+    return () => { live = false; };
+  }, [host, loaded, target.view]);
   const result = useMemo(() => {
     if (!loaded || (!filter.trim() && !sortRows)) return loaded;
     const query = filter.trim().toLocaleLowerCase();
@@ -233,22 +250,6 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }
 
   /** The properties a list item or card shows: every column but the name, when it has a value. */
-  // Cards show a short plain-text preview; read only the notes on screen.
-  useEffect(() => {
-    if (layout !== "cards" || !result) return;
-    let live = true;
-    const paths = [...new Set(result.groups.flatMap((group) => group.rows.map((row) => row.path)))];
-    void Promise.all(paths.filter((path) => /\.md$/i.test(path)).map(async (path) => {
-      try {
-        const note = await host.readNote(path);
-        return [path, plainSnippet(note.source)] as const;
-      } catch {
-        return [path, ""] as const;
-      }
-    })).then((entries) => { if (live) setSnippets(Object.fromEntries(entries)); });
-    return () => { live = false; };
-  }, [host, layout, result]);
-
   const shown = (row: { cells: Json[] }) => result!.columns
     .map((column, index) => ({ column, index }))
     .filter(({ index }) => index !== nameIndex && row.cells[index] !== null && row.cells[index] !== "" &&
