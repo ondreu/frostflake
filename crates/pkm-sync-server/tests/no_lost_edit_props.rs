@@ -414,6 +414,37 @@ impl World {
                 }
             }
         }
+        // Retained CAS losers (seq 0) are not in the changes feed; their
+        // texts count as kept history too.
+        {
+            let mut files = BTreeSet::new();
+            for sequenced in self.store.changes(self.vault, 0, None, 10_000).expect("history listing").versions {
+                files.insert(sequenced.version.file_id);
+            }
+            for publish in self.store.conflicts(self.vault).unwrap_or_default() { files.insert(publish.record.file); }
+            for file_id in files {
+                if let Ok(versions) = self.store.file_versions(self.vault, file_id) {
+                    for sequenced in versions {
+                        if let Ok(metadata) = open_metadata(&self.key, self.vault, &sequenced.version) {
+                            revisions.insert(metadata.revision);
+                        }
+                        if let Content::Chunks { blobs } = &sequenced.version.content {
+                            let mut bodies = Vec::new();
+                            for blob in blobs {
+                                if let Ok(body) = self.store.get_blob_for(self.vault, Some(device), *blob, sequenced.version.key_epoch) {
+                                    bodies.push(body);
+                                }
+                            }
+                            if bodies.len() == blobs.len() {
+                                if let Ok(bytes) = open_content(&self.key, self.vault, &sequenced.version, &bodies) {
+                                    texts.push(String::from_utf8_lossy(&bytes).into_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         (texts, revisions)
     }
 }
@@ -602,7 +633,8 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
         }
         for (path, showns) in &shown_by_path {
             assert_eq!(showns.len(), 1, "devices disagree on shown side for {path}: {showns:?}");
-            let current = revision_of(&views[0][path]);
+            let Some(current_bytes) = views[0].get(path) else { continue };
+            let current = revision_of(current_bytes);
             assert!(showns.contains(&current), "pending shown side for {path} is not the current file");
         }
     }

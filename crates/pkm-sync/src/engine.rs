@@ -2215,7 +2215,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // The head moved past the shown revision (a resolution or
                 // a newer edit landed): the record is answered. Its own
                 // resolution marker never keeps it alive past the push.
-                Some(file) => !file.deleted && file.revision != record.shown_revision,
+                Some(file) => file.deleted || file.revision != record.shown_revision,
                 None => false,
             }
         }).map(|(id, _)| *id).collect();
