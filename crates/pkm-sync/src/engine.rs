@@ -883,6 +883,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 self.store.save(state).await?;
             }
             if !page.more {
+                self.refresh_shared(state).await;
                 return Ok(());
             }
         }
@@ -2200,7 +2201,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         // revision (a resolution or a newer edit landed).
         let stale: Vec<FileId> = state.conflicts.iter().filter(|(id, record)| {
             match state.files.get(*id) {
-                Some(file) => !file.deleted && file.revision != record.shown_revision && !state.resolved.contains_key(*id),
+                // The head moved past the shown revision (a resolution or
+                // a newer edit landed): the record is answered. Its own
+                // resolution marker never keeps it alive past the push.
+                Some(file) => !file.deleted && file.revision != record.shown_revision,
                 None => false,
             }
         }).map(|(id, _)| *id).collect();
