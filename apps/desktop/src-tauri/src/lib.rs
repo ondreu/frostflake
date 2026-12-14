@@ -4670,6 +4670,20 @@ fn warm_search_index(vault: &Arc<Vault>) {
     });
 }
 
+/// Private snapshot root for a vault opened from the command line, before
+/// Tauri has an app-data directory. `PKM_SNAPSHOT_STATE` is the explicit host
+/// root (shared with MCP); otherwise the user's data directory is used. The
+/// store is always outside the vault.
+fn cli_snapshot_root(vault_id: &str) -> Option<PathBuf> {
+    let base = env::var_os("PKM_SNAPSHOT_STATE")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("XDG_DATA_HOME").map(|dir| PathBuf::from(dir).join("frostflake")))
+        .or_else(|| {
+            env::var_os("HOME").map(|dir| PathBuf::from(dir).join(".local/share/frostflake"))
+        })?;
+    Some(pkm_vault_fs::snapshot_root(&base, vault_id))
+}
+
 /// The session for a vault named on the command line, with the sync or
 /// mesh it names.
 fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, AnyError> {
@@ -4699,13 +4713,12 @@ fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, A
         }
         None => None,
     };
-    let (vault, audit_log) = open_vault_at(
-        &path,
-        allow_write,
-        profile.as_deref(),
-        None,
-        &pkm_vault_fs::vault_id(&path),
-    )?;
+    let vault_id = pkm_vault_fs::vault_id(&path);
+    let (mut vault, audit_log) =
+        open_vault_at(&path, allow_write, profile.as_deref(), None, &vault_id)?;
+    if allow_write && let Some(root) = cli_snapshot_root(&vault_id) {
+        vault.set_snapshot_root(root)?;
+    }
     let sync = match sync {
         Some((config, store)) => {
             let mut replica = vault.view()?;
