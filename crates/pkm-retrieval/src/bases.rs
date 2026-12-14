@@ -2310,7 +2310,7 @@ fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
         },
         "frostflake" => {
             let mut lines: Vec<String> = Vec::new();
-            let scalar = |key: &str, value: &Option<Option<String>>| {
+            let mut scalar = |key: &str, value: &Option<Option<String>>| {
                 if let Some(Some(text)) = value {
                     lines.push(format!("{indent}  {key}: {}", yaml_scalar(text)));
                 }
@@ -2319,7 +2319,7 @@ fn render_value(key: &str, edit: &ViewEdit, first: bool) -> Option<String> {
             scalar("dateField", &edit.date_field);
             scalar("endField", &edit.end_field);
             scalar("coverImage", &edit.cover_image);
-            let list = |key: &str, value: &Option<Vec<String>>| {
+            let mut list = |key: &str, value: &Option<Vec<String>>| {
                 if let Some(items) = value {
                     if items.is_empty() {
                         lines.push(format!("__REMOVE__{key}"));
@@ -2412,7 +2412,7 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
                 other => other,
             });
             let mut hints: Vec<String> = Vec::new();
-            let scalar = |key: &str, value: &Option<Option<String>>| {
+            let mut scalar = |key: &str, value: &Option<Option<String>>| {
                 if let Some(Some(text)) = value {
                     hints.push(format!("      {key}: {}", yaml_scalar(text)));
                 }
@@ -2421,7 +2421,7 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
             scalar("dateField", &edit.date_field);
             scalar("endField", &edit.end_field);
             scalar("coverImage", &edit.cover_image);
-            let list = |key: &str, value: &Option<Vec<String>>| {
+            let mut list = |key: &str, value: &Option<Vec<String>>| {
                 if let Some(items) = value {
                     if !items.is_empty() {
                         hints.push(format!("      {key}:"));
