@@ -69,6 +69,7 @@ try {
           name: `journey-${kind}`,
           current: () => ({ bytes: note.bytes.slice(), revision: note.revision }),
           readBytes: async () => note.bytes.slice(),
+          put: async () => undefined,
           writeIf: async (_path, value, expected) => {
             if (expected !== note.revision) throw new Error("stale revision");
             note = { bytes: value.slice(), revision: `r${note.revision.slice(1)}x` };
