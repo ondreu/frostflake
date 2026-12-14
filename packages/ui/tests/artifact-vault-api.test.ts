@@ -264,3 +264,13 @@ test("CSV upsert refuses undeclared columns and stale revisions without writing"
   await assert.rejects(upsertCsvRow(host, csvManifest(), { key: "2026-12-14", cells: { "run:read": "true" } }), (error) => (error as { code?: string }).code === "conflict");
   assert.equal(sources["Attachments/habits.csv"], CSV);
 });
+
+test("CSV upsert of several cells patches in header order and keeps exact bytes", async () => {
+  const state = fresh();
+  const simple = "date,run:read,note\n2026-12-14,false,plain\n";
+  const sources = { "Attachments/habits.csv": simple };
+  await upsertCsvRow(csvHost(state, sources), csvManifest(), {
+    key: "2026-12-14", cells: { note: "later text", "run:read": "true" },
+  });
+  assert.equal(sources["Attachments/habits.csv"], "date,run:read,note\n2026-12-14,true,later text\n");
+});
