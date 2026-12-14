@@ -3501,22 +3501,7 @@ async function objects(kind, url) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await openPage(context, url, kind);
     await importFixture(page);
-    const storeText = async (path) => {
-      const value = (await exportStore(page))[path];
-      if (value === undefined) return undefined;
-      // A host-written base arrives as bytes whose toString() joins them with
-      // commas; decode the underlying bytes with TextDecoder, never toString.
-      const decode = (bytes) => new TextDecoder().decode(new Uint8Array(bytes));
-      if (Buffer.isBuffer(value) || ArrayBuffer.isView(value)) {
-        return decode(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
-      }
-      const text = String(value);
-      const parts = text.split(",").map((part) => Number(part.trim()));
-      if (parts.length > 1 && parts.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
-        return decode(parts);
-      }
-      return text;
-    };
+    const storeText = async (path) => (await exportStore(page))[path]?.toString("utf8");
     // The fixture's Person definition lives in its template frontmatter.
     assert.match(await storeText("Templates/Person.md"), /frostflake:\n  name: Person\n/);
     assert.equal(await storeText(".frostflake/types.json"), undefined);

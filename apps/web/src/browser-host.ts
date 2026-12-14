@@ -1761,8 +1761,10 @@ export function browserHost(
         receipt.template = "kept";
         receipt.warnings.push(`the template ${kind.template} already exists, so it was left as it is`);
       }
-      const baseBytes = new TextEncoder().encode(await core.plannedBase(coreType(kind)));
-      const base = await writeBase(store, core, kind.base, baseBytes as any);
+      // writeBase takes the base *text*; pre-encoding it would store the
+      // comma-joined byte values as the file's contents.
+      const baseText = await core.plannedBase(coreType(kind));
+      const base = await writeBase(store, core, kind.base, baseText as any);
       if (base.status === "base_modified") receipt.warnings.push(`the base ${kind.base} was edited by hand, so it was left as it is`);
       else if (base.status === "failed") receipt.warnings.push(`the base could not be written: ${base.message ?? "unknown error"}`);
       onWrite();
