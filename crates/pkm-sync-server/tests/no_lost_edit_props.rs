@@ -629,10 +629,7 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
                 let in_history = world.retained_revisions(all[index].transport.device).contains(named);
                 assert!(
                     in_bases || in_history,
-                    "device {index} names revision {named} (kind={} path={} shown={} other={} base={:?}) in a pending record \
-                     but does not retain its bytes; retained={:?}; bases_count={}",
-                    record.kind, record.path, record.shown_revision, record.other_revision, record.base_revision,
-                    world.retained_revisions(all[index].transport.device), all[index].state.bases.borrow().len()
+                    "device {index} names revision {named} in a pending record but does not retain its bytes"
                 );
             }
         }

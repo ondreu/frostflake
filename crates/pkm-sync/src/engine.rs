@@ -622,6 +622,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     break;
                 }
             }
+            self.publish_shared(&state).await;
         }
         Ok(report)
     }
@@ -2216,6 +2217,22 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             if state.conflicts.contains_key(&publish.record.file) { continue; }
             if crate::protocol::open_conflict_record(self.keys, self.vault, &publish.sealed, &publish.record).is_err() { continue; }
             if publish.digest != publish.record.digest(self.vault) { continue; }
+            // Fetch-or-skip: a record whose other side this device cannot
+            // obtain is not adopted (its publisher still holds it locally).
+            let mut retained = self.store.load_base(&publish.record.other_revision).await.ok().flatten().is_some();
+            if !retained {
+                if let Ok(bytes) = self.read_note_version(&file.path, &publish.record.other_revision).await {
+                    retained = self.store.save_base(&publish.record.other_revision, &bytes).await.is_ok();
+                }
+            }
+            if !retained { continue; }
+            if let Some(base_rev) = &publish.record.base_revision {
+                if self.store.load_base(base_rev).await.ok().flatten().is_none() {
+                    if let Ok(bytes) = self.read_note_version(&file.path, base_rev).await {
+                        let _ = self.store.save_base(base_rev, &bytes).await;
+                    }
+                }
+            }
             state.conflicts.insert(publish.record.file, PendingRecord {
                 path: if publish.record.path.is_empty() { file.path.clone() } else { publish.record.path.clone() },
                 base_revision: publish.record.base_revision.clone(),
@@ -2227,18 +2244,6 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 binary: publish.record.binary,
             });
             changed = true;
-            if self.store.load_base(&publish.record.other_revision).await.map_err(|_| ()).ok().flatten().is_none() {
-                if let Ok(bytes) = self.read_note_version(&file.path, &publish.record.other_revision).await {
-                    let _ = self.store.save_base(&publish.record.other_revision, &bytes).await;
-                }
-            }
-            if let Some(base_rev) = &publish.record.base_revision {
-                if self.store.load_base(base_rev).await.map_err(|_| ()).ok().flatten().is_none() {
-                    if let Ok(bytes) = self.read_note_version(&file.path, base_rev).await {
-                        let _ = self.store.save_base(base_rev, &bytes).await;
-                    }
-                }
-            }
         }
         if changed { let _ = self.store.save(state).await; }
     }
@@ -2274,6 +2279,13 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     Err(_) => continue,
                 }
                 if publish.digest != publish.record.digest(self.vault) { continue; }
+                let mut retained = self.store.load_base(&publish.record.other_revision).await.ok().flatten().is_some();
+                if !retained {
+                    if let Ok(bytes) = self.read_note_version(&file.path, &publish.record.other_revision).await {
+                        retained = self.store.save_base(&publish.record.other_revision, &bytes).await.is_ok();
+                    }
+                }
+                if !retained { continue; }
                 state.conflicts.insert(publish.record.file, PendingRecord {
                     path: if publish.record.path.is_empty() { file.path.clone() } else { publish.record.path.clone() },
                     base_revision: publish.record.base_revision.clone(),
@@ -2285,11 +2297,6 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     binary: publish.record.binary,
                 });
                 adopted = true;
-                if self.store.load_base(&publish.record.other_revision).await.map_err(|_| ()).ok().flatten().is_none() {
-                    if let Ok(bytes) = self.read_note_version(&file.path, &publish.record.other_revision).await {
-                        let _ = self.store.save_base(&publish.record.other_revision, &bytes).await;
-                    }
-                }
             }
         }
         if adopted { let _ = self.store.save(&state).await; }
