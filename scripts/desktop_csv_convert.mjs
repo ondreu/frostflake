@@ -73,7 +73,16 @@ class Window {
       if (value) return value;
       await new Promise((done) => setTimeout(done, 100));
     }
-    throw new Error(`Timed out waiting for ${script}`);
+    const diag = await this.run(`return JSON.stringify({
+      header: document.querySelector('.note-header')?.dataset.path ?? null,
+      view: document.querySelector('.editor-options .seg button[aria-pressed="true"]')?.textContent ?? null,
+      units: document.querySelectorAll('.preview [data-unit]').length,
+      kinds: [...document.querySelectorAll('.preview [data-unit]')].map((n) => n.dataset.unit).slice(0, 12),
+      tools: document.querySelectorAll('.preview .table-tools').length,
+      buttons: [...document.querySelectorAll('.preview button')].map((b) => b.textContent.trim()).slice(0, 20),
+      text: document.querySelector('.preview')?.innerText?.slice(0, 200) ?? null,
+    })`).catch(() => null);
+    throw new Error(`Timed out waiting for ${script}; diag=${diag}`);
   }
   async open(path) {
     const row = await this.css(`nav[aria-label="Files"] button[title="${path}"]`);
@@ -122,7 +131,7 @@ try {
     // rich-editor Preview, not in the source editor.
     const selected = await window.run(`return document.querySelector('.editor-options .seg button[aria-pressed="true"]')?.textContent`);
     if (selected !== "Preview") {
-      await window.click(await window.css('button[aria-label="View options"]'));
+      await window.click(await window.css('summary[aria-label="View options"]'));
       await window.click(await window.find("xpath", "//div[@role='group'][@aria-label='View']//button[normalize-space()='Preview']"));
     }
     // The table's NodeView mounts its tool button a frame after the unit.

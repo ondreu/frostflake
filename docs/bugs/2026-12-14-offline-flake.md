@@ -27,6 +27,18 @@ for an active worker and a committed cache before cutting the network, and
 `registration.active ?? registration.installing` is a valid message target.
 The concurrent messages are both legitimate product traffic.
 
+Follow-up on the merge clue: gate SHA `94e87d10` was `10c4f188` +
+`iris/bughunt-1214b` (`0304fed8`). I reproduced that merge on current
+`origin/main` (`561400de` + `0304fed8`, scratch SHA `3e7eb743`) in an isolated
+checkout and ran `web_offline.mjs` 30 times over both stores: 30/30 passed,
+so the merge alone does not reproduce the failure locally. That branch's two
+commits change CSV fence byte offsets, grid Ctrl+Z, Hearth bring-back and two
+harnesses; none touch `sw.js`, registration or the update notice. Its added
+`web_hearth` bring-back context lengthens the web job before `web_offline.mjs`
+(the failing job reached it 24 minutes in), which widens the timing window
+for the dropped check. The defect itself is in the worker and exists on main
+too; the CI log is the direct symptom.
+
 Fix: serialize checks through a promise chain instead of dropping them. Each
 `FF_CHECK_UPDATE` gets a fresh manifest read after the earlier check finishes.
 
@@ -64,7 +76,17 @@ same shared UI in the desktop window and is a step of `desktop_checks.sh`.
 Loop counts are reported in the delivery report, not here: only results that
 have already been measured belong in the repository.
 
+## 3. A conversion could not be undone (medium, fixed)
+
+`TableGrid.convertTable` called `host.editNote` directly, outside the rich
+editor's history, so Ctrl+Z left the CSV fence or embed in the note. CI proved
+it on run `49345133754`'s predecessor (`49341269448`, web job
+`151836905643`): the undo wait timed out with the fence still on disk.
+Conversions now go through the editor's recorded-edit path; the same CI step
+passed on `cb26b3df`.
+
 ## Status
 
 - Finding 1: fixed, unit RED/GREEN verified, counted loops recorded in the report.
 - Finding 2: fixed, unit RED/GREEN verified, browser and desktop harness steps added.
+- Finding 3: fixed, CI RED then GREEN on the exact step.
