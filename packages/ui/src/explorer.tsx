@@ -4,6 +4,7 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
 import { useSettings } from "./settings";
+import { planNewFolder } from "./display-copy";
 
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
@@ -41,6 +42,36 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(loadOpen);
   const folderInput = useRef<HTMLInputElement | null>(null);
+  const [newFolderParent, setNewFolderParent] = useState<string | null>(null);
+  const [folderName, setFolderName] = useState("");
+  const [folderProblem, setFolderProblem] = useState("");
+  const [makingFolder, setMakingFolder] = useState(false);
+
+  /** A folder exists once it holds a file: create it with its first note. */
+  async function createFolder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parent = newFolderParent ?? "";
+    if (makingFolder || !host.createNote) return;
+    setMakingFolder(true);
+    setFolderProblem("");
+    try {
+      const taken = await host.listPaths();
+      const plan = planNewFolder(parent, folderName, taken);
+      if ("error" in plan) { setFolderProblem(plan.error); return; }
+      const note = await host.createNote({ title: "New note", folder: plan.folder });
+      setExpanded((now) => new Set(now).add(plan.folder));
+      void load(parent);
+      void load(plan.folder);
+      onImported?.(t("files.folderCreated", "Created the folder {folder} with a new note.", { folder: plan.folder }));
+      setNewFolderParent(null);
+      setFolderName("");
+      open(note.path);
+    } catch (error) {
+      setFolderProblem(errorMessage(error));
+    } finally {
+      setMakingFolder(false);
+    }
+  }
 
   /** Imports a chosen folder's files, keeping its shape; the core plans the
    * paths and nothing is overwritten. Called with the folder's files as
@@ -190,6 +221,12 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
                 New drawing here
               </button>
             )}
+            {host.createNote && !disabled && (
+              <button type="button" className="ghost folder-new-here" style={{ marginLeft: depth * 14 + 22 }}
+                onClick={() => { setNewFolderParent(entry.path); setFolderName(""); setFolderProblem(""); }}>
+                {t("files.newFolderHere", "New folder here")}
+              </button>
+            )}
             {expanded.has(entry.path) && render(entry.path, depth + 1)}
           </li>
         ) : (
@@ -238,6 +275,25 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
           </button>
         </div>
       )}
+      {host.createNote && !disabled && (
+        <div className="explorer-actions">
+          <button type="button" className="ghost" disabled={disabled}
+            aria-label={t("files.newFolder", "New folder")}
+            onClick={() => { setNewFolderParent(""); setFolderName(""); setFolderProblem(""); }}>
+            <Icon name="folder" /><span>{t("files.newFolder", "New folder")}</span>
+          </button>
+        </div>
+      )}
+      {newFolderParent !== null && <form className="explorer-new-folder" onSubmit={(event) => void createFolder(event)}>
+        <label>{t("files.folderName", "Folder name")}
+          <input aria-label={t("files.folderName", "Folder name")} value={folderName} required autoFocus
+            onChange={(event) => setFolderName(event.currentTarget.value)} /></label>
+        <button type="submit" disabled={makingFolder || !folderName.trim()}>
+          {t("files.createFolder", "Create folder")}</button>
+        <button type="button" className="ghost" onClick={() => setNewFolderParent(null)}>
+          {t("common.cancel", "Cancel")}</button>
+        {folderProblem && <p className="notice" role="alert">{folderProblem}</p>}
+      </form>}
       {host.importFolder && !disabled && (
         <div className="explorer-actions">
           <input ref={folderInput} type="file" multiple hidden
