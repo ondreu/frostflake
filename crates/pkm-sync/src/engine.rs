@@ -1351,8 +1351,18 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 });
                 if !deleted && !tracked && !same {
                     // An untracked local file in the way keeps its bytes
-                    // under a free name; the next scan pushes it.
+                    // under a free name; the next scan pushes it. Its bytes
+                    // also enter the bases store now: the scan's rename
+                    // attribution may be ambiguous later (several missing
+                    // files), and a create-push would seal new bytes
+                    // without them; the bases entry is what makes the
+                    // recreate visible to history even then.
                     if let Some((path, current)) = occupant {
+                        if let Ok(bytes) = self.replica.read(&path).await {
+                            if revision_of(&bytes) == current {
+                                let _ = self.store.save_base(&current, &bytes).await;
+                            }
+                        }
                         let aside = free_numbered(&path, &local.taken());
                         self.replica.rename(&path, &aside, &current).await?;
                         local.renamed(&path, &aside);
@@ -1368,7 +1378,18 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .await?;
                 }
                 // A tracked file in the way is a path collision: `settle`
-                // decides who keeps the path once the base is saved.
+                // decides who keeps the path once the base is saved. Keep
+                // the occupant's bytes in the bases store regardless, so a
+                // recreate is never silently dropped (see above).
+                if let Some((path, current)) = &occupant {
+                    if *current != metadata.revision {
+                        if let Ok(bytes) = self.replica.read(path).await {
+                            if revision_of(&bytes) == *current {
+                                let _ = self.store.save_base(current, &bytes).await;
+                            }
+                        }
+                    }
+                }
             }
             Some(file) => {
                 let current = local.get(&file.path).cloned();
