@@ -1856,21 +1856,28 @@ pub struct QueryResult {
     pub views: Vec<ViewInfo>,
     pub view: usize,
     /// The current view's `groupBy` property (column id), or null.
+    #[serde(rename = "groupBy")]
     pub group_by: Option<String>,
     /// The current view's effective kind: the render hint (board, calendar,
     /// timeline, pinboard) when set, else the on-disk `type` (gallery
     /// views report `cards`; the UI labels them Gallery by name).
     pub render: Option<String>,
     /// Gallery cover property (column id), or null.
+    #[serde(rename = "coverImage")]
     pub cover_image: Option<String>,
     /// Calendar/timeline start date property (column id), or null.
+    #[serde(rename = "dateField")]
     pub date_field: Option<String>,
     /// Timeline end date property (column id), or null.
+    #[serde(rename = "endField")]
     pub end_field: Option<String>,
     /// Manual board column order; empty = the group order as evaluated.
+    #[serde(rename = "boardColumnOrder")]
     pub board_column_order: Vec<String>,
     /// Pinboard manual orders; empty = evaluated order.
+    #[serde(rename = "pinboardOrder")]
     pub pinboard_order: Vec<String>,
+    #[serde(rename = "pinboardPinned")]
     pub pinboard_pinned: Vec<String>,
     pub columns: Vec<Column>,
     pub groups: Vec<Group>,
