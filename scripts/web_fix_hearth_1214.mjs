@@ -183,8 +183,6 @@ try {
       await dialog.getByRole("button", { name: "Close", exact: true }).click();
       await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
       await page.waitForFunction(async () => (await window.pkmSpike.host.listPaths()).some((path) => path.includes("art project")), null, { timeout: 10_000 });
-      console.log("CAPTURE_CARD", JSON.stringify((await captureCard.innerText()).slice(0, 500)));
-      console.log("CAPTURE_PATHS", JSON.stringify((await page.evaluate(async () => (await window.pkmSpike.host.listPaths()).filter((path) => path.includes("art project"))))));
       await captureCard.getByText("Saved to Inbox.", { exact: true }).waitFor();
     } finally { await context.close(); }
   });
@@ -226,11 +224,8 @@ try {
         return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       });
       const grantsNow = await page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((key) => key.startsWith("frostflake-artifact-permissions:v1:")).map((key) => [key, localStorage.getItem(key)])));
-      console.log("HABIT_GRANTS", JSON.stringify(grantsNow).slice(0, 1200));
       await habitCard.getByRole("button", { name: `Tick ${today}` }).click();
       await page.waitForTimeout(700);
-      console.log("HABIT_CARD", JSON.stringify((await habitCard.innerText()).slice(0, 700)));
-      console.log("HABIT_PATHS", JSON.stringify((await page.evaluate(async (day) => (await window.pkmSpike.host.listPaths()).filter((path) => path.includes(day)), today))));
       await page.waitForFunction(async (day) => {
         const source = (await window.pkmSpike.host.readNote(`Daily/${day}.md`)).source;
         return source.includes("run:read");
