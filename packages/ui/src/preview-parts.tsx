@@ -13,6 +13,7 @@ import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
 import type { FileKind, NoteHost, PropertyEdit, TableEdit, Unit } from "./host";
 import type { TableOp } from "./edit-map";
+import { csvFromTableFence, noteEol } from "./csv-fence";
 import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
 import { artifactFence, fenceKind } from "./fence-info";
 import { sanitizeHtmlBlock } from "./sanitized-html";
@@ -703,14 +704,13 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
       await ctx.host.editNote({ path: note.path, revision: note.revision, patches: [patch] });
       return;
     }
-    const fenced = patch.replacement.replace(/\r?\n$/, "");
-    const csv = fenced.split("\n").slice(1, -1).join("\n");
+    const csv = csvFromTableFence(patch.replacement);
     const name = (ctx.notePath.split("/").pop() ?? "Table").replace(/\.md$/i, "") + ".csv";
     const imported = await ctx.host.importAttachment?.({ bytes: new TextEncoder().encode(csv), name });
     if (!imported) return;
     const csvName = imported.path.split("/").pop() ?? name;
     await ctx.host.editNote({ path: note.path, revision: note.revision, patches: [{
-      startByte: target.start, endByte: target.end, replacement: `![[${csvName}]]\n`,
+      startByte: target.start, endByte: target.end, replacement: `![[${csvName}]]${noteEol(note.source)}`,
     }] });
   }
 
