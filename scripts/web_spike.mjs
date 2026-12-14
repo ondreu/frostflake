@@ -3165,7 +3165,7 @@ async function createImport(kind, url) {
       window.pkmSpike.host.createNote({ title: "Standup", body: "Agenda.\n", templatePath: "Templates/Person.md" }));
     assert.equal(standup.path, "Standup.md");
     assert.equal(await storedText("Standup.md"),
-      "---\ntype: Person\ntags: [person]\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
+      "---\ntype: Person\ncompany:\nmet:\nactive: true\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
     // Templates journey (refine-templates): listTemplates reads the root
     // Templates/ fallback, variables render in full, {{cursor}} reports its
     // byte, and insertTemplate merges frontmatter in one revision-checked

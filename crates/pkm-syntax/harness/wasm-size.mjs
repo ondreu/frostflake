@@ -72,8 +72,11 @@ const MERMAID_BROTLI_CAP = 120_000;
 // The sheets module is lazily loaded like Mermaid. Measured on the Bazzite
 // desktop with the CI lockfile regeneration (release wasm profile): 298,159
 // raw / 99,128 Brotli bytes with zero imports. The cap is that plus ~5%,
-// mirroring the other modules.
-const SHEETS_BROTLI_CAP = 104_000;
+// mirroring the other modules. Raised to 165,000 on December 14, 2026: the
+// compact object-definition ABI (definition_of/sync_template/generated/base)
+// joined this lazy module and CI measures 562,031 raw / 156,760 Brotli bytes
+// with zero imports; the cap is that measurement plus ~5%.
+const SHEETS_BROTLI_CAP = 165_000;
 // The tasks module is lazily loaded like Mermaid and Sheets (fetched by
 // apps/web only when a task is completed or a natural date is parsed).
 // It carries the completion planner and the natural-date/recurrence
