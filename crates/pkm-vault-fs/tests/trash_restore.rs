@@ -29,9 +29,9 @@ fn restore_uses_a_numbered_name_when_a_directory_holds_the_original_path() {
         receipt.taken,
         "a directory at the original path must count as taken"
     );
-    assert_eq!(receipt.path, "Plan.md (2).md");
+    assert_eq!(receipt.path, "Plan (2).md");
     assert_eq!(
-        fs::read(root.path().join("Plan.md (2).md")).unwrap(),
+        fs::read(root.path().join("Plan (2).md")).unwrap(),
         b"# Plan\n"
     );
     assert_eq!(
