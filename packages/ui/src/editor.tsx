@@ -940,7 +940,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
         </div>
       </>}
-      sidebar={(
+      sidebarTop2={(
         <>
           {host.listPinned && (!mobile || !!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
             <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
@@ -969,6 +969,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             {pinError && <p className="notice" role="alert">{pinError}</p>}
           </section>}
           <BasesNav host={host} current={base} refresh={filesVersion} onTarget={setBase} />
+        </>
+      )}
+      sidebar={(
+        <>
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
             onImported={(message) => { refreshFiles(); setStatus(message); }}

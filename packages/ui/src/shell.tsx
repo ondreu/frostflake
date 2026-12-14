@@ -25,6 +25,8 @@ export type ShellProps = {
   sidebar: ReactNode;
   railActions?: ReactNode;
   sidebarTop?: ReactNode;
+  /** Anchored sidebar content (Pinned, Bases) above the scrolling tree. */
+  sidebarTop2?: ReactNode;
   sidebarBottom?: ReactNode;
   titleBar?: ReactNode;
   tabs?: (settingsOpen: boolean, closeSettings: () => void) => ReactNode;
@@ -59,7 +61,7 @@ export function Shell(props: ShellProps) {
       {props.titleBar}
       {mobile ? (
         <MobileShell title={props.mobileTitle ?? t("app.name", "Frostflake")} docPath={props.mobileDocPath}
-          sidebar={<>{props.sidebar}{props.sidebarBottom}</>} vault={props.top} topRight={props.topRight}
+          sidebar={<>{props.sidebarTop2}{props.sidebar}{props.sidebarBottom}</>} vault={props.top} topRight={props.topRight}
           home={props.mobileHome} panels={props.mobilePanels ?? []} dock={props.mobileDock} menu={props.mobileMenu}
           status={props.mobileStatus} fab={props.mobileFab}>
           {props.children}
@@ -76,7 +78,7 @@ function ShellButton({ icon, label, onClick, expanded }: {
   return <button type="button" className="icobtn" aria-label={label} title={label} aria-expanded={expanded} onClick={onClick}><Icon name={icon} /></button>;
 }
 
-function Frame({ top, topRight, sidebar, sidebarTop, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
+function Frame({ top, topRight, sidebar, sidebarTop, sidebarTop2, sidebarBottom, railActions, tabs, activeTab, tabPanelId,
   tabLabel, docHead, children, context, contextHidden, contextTitle = t("workspace.context", "Context"), contextRequest,
   onOpenAi, settingsSections = [] }: ShellProps) {
   const { open: openSettings, close: closeSettings, shown } = useSettings();
@@ -195,6 +197,7 @@ function Frame({ top, topRight, sidebar, sidebarTop, sidebarBottom, railActions,
             title={sidebarAction} aria-label={sidebarAction} onClick={toggleSide}><Icon name="panel" /></button>
         </header>
         <div className="side-top" hidden={!showSide}>{sidebarTop}</div>
+        <div className="side-pinned" hidden={!showSide || !sidebarTop2}>{sidebarTop2}</div>
         <div className="side-scroll" hidden={!showSide}>{sidebar}</div>
         <div className="side-bottom" hidden={!showSide}>{sidebarBottom}</div>
         {!showSide && <div className="side-rail-actions">{railActions}</div>}
