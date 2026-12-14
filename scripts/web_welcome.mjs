@@ -235,7 +235,9 @@ try {
   await confirm.getByRole("button", { name: "Delete" }).click();
   await confirm.waitFor({ state: "detached" });
   assert.deepEqual((await vaultList()).map((vault) => vault.name), ["Garden"]);
-  assert.deepEqual(await storeNames(), [`notes-${second}`, `notes-${second}-snapshots`].sort());
+  assert.deepEqual(await storeNames(), [
+    `notes-${first}-snapshots`, `notes-${second}`, `notes-${second}-snapshots`,
+  ].sort());
 
   // 7. The spike's store is still reachable by `?store=` for the other checks.
   await page.goto(`${url}?store=opfs`);
