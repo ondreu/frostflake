@@ -294,6 +294,9 @@ try {
     await externalPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
     await external.getByRole("article", { name: "Tasks", exact: true }).waitFor();
     assert.equal(await external.evaluate(() => window.pkmSpike.host.hearthRead()), null);
+    await external.getByLabel("Hearth settings", { exact: true }).click();
+    await external.getByRole("button", { name: /Scrollable dashboard/ }).click();
+    await external.getByLabel("Hearth settings", { exact: true }).click();
     // A read-only vault must give the habit card a clear state, never a
     // stopped worker or a permission prompt for a write it cannot make.
     await external.getByLabel("Hearth settings", { exact: true }).click();
