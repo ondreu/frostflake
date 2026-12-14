@@ -133,8 +133,23 @@ done
 [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] \
   || { tail -20 "$WORK/emulator.log"; die "emulator did not boot"; }
 "$ADB" root >/dev/null 2>&1 || true
-"$ADB" reverse "tcp:$SERVER_PORT" "tcp:$SERVER_PORT" >/dev/null \
-  || die "adb reverse failed"
+# adb root restarts the daemon; the device can report offline for a few
+# seconds. Wait for a usable connection before setting up the loopback.
+state=
+for _ in $(seq 1 60); do
+  state=$("$ADB" get-state 2>/dev/null | tr -d '\r')
+  [ "$state" = device ] && break
+  sleep 2
+done
+[ "$state" = device ] || die "adb device offline after root"
+reversed=0
+for _ in $(seq 1 10); do
+  if "$ADB" reverse "tcp:$SERVER_PORT" "tcp:$SERVER_PORT" >/dev/null 2>&1; then
+    reversed=1; break
+  fi
+  sleep 2
+done
+[ $reversed -eq 1 ] || die "adb reverse failed"
 say "install APK"
 "$ADB" uninstall "$PACKAGE" >/dev/null 2>&1 || true
 "$ADB" install "$APK" >/dev/null || die "APK install failed"
