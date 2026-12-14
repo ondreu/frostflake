@@ -122,7 +122,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_object_types", "list_property_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
             "suggest_links", "weekly_review", "complete_task", "restore_kit",
-            "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash"}, tools
+            "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash",
+            "list_versions", "read_version", "recently_deleted"}, tools
         # rename_tag and delete_note write when not a dry run, and daily_note
         # creates a missing note when writes are allowed (here it only opens one),
         # so they are the exceptions. pin_note/unpin_note are removed read-only.
@@ -355,7 +356,8 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "suggest_links", "weekly_review", "complete_task", "restore_kit",
                     "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template",
                     "create_object_type", "update_object_type", "remove_object_type", "adopt_object_candidate",
-                    "set_property_type"}
+                    "set_property_type",
+                    "list_versions", "read_version", "recently_deleted", "restore_version"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object", "create_object_type", "update_object_type", "rename_object_type", "remove_object_type", "adopt_object_candidate", "set_property_type",
                              "create_drawing", "edit_drawing", "add_task", "edit_task", "explain_change",
