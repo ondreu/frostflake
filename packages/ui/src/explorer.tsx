@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { errorMessage, type FolderEntry, type NoteHost, type ObjectType, type VaultTag, type VaultTags } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
