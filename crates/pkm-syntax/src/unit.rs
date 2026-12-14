@@ -493,7 +493,7 @@ fn push_text(out: &mut Vec<Inline>, text: &str, start: usize, end: usize) {
     let mut cleaned = String::new();
     for (index, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
         let line = line.trim_end_matches('\r');
-        if (index > 0 && (!cleaned.is_empty() || !out.is_empty())) {
+        if index > 0 && (!cleaned.is_empty() || !out.is_empty()) {
             cleaned.push(' ');
         }
         let spaces = line.len() - line.trim_start_matches(' ').len();
