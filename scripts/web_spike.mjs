@@ -4641,6 +4641,7 @@ async function tasksWorkspace(kind, url) {
     assert.deepEqual(stored[path], encode(expected));
     await tasks.getByRole("button", { name: "Add task", exact: true }).click();
     await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Chosen note task");
+    await add.getByRole("button", { name: "Dates and details", exact: true }).click();
     await add.getByLabel("Note", { exact: true }).fill(path);
     const beforeChosen = (await exportStore(page))[path];
     const chosenEol = beforeChosen.toString("utf8").includes("\r\n") ? "\r\n" : "\n";
