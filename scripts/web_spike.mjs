@@ -286,7 +286,7 @@ async function openNote(page, path, view = "source") {
     await page.waitForFunction(() => {
       const el = document.activeElement;
       return !!(el && el.closest && el.closest(".preview .ProseMirror"));
-    }, undefined, { timeout: 10000 }).catch(() => undefined);
+    }, undefined, { timeout: 3000 }).catch(() => undefined);
   }
 }
 

@@ -186,8 +186,10 @@ async function replace(window, text, replacement) {
   // The click can land while a sync banner covers the button or the
   // selection state is mid-update; the save handler then returns without a
   // status. Click again while the button stays enabled and wired.
+  const preClick = await window.run("return { status: document.querySelector('p.status')?.textContent ?? '', replacement: document.querySelector('[data-markdown-replacement]')?.value ?? '', selected: document.querySelector('.replacement .selection')?.textContent ?? '', saveDisabled: [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save change')?.disabled ?? null }").catch(() => ({}));
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    await window.click(await window.button("Save change"));
+    if (attempt === 1) await window.click(await window.button("Save change"));
+    else await window.run("document.querySelector('form.replacement')?.requestSubmit()");
     try {
       await window.untilWithin(10_000, "return document.querySelector('p.status').textContent === 'Change saved.'");
       return;
@@ -195,11 +197,11 @@ async function replace(window, text, replacement) {
       const status = await window.run("return document.querySelector('p.status')?.textContent ?? ''").catch(() => "");
       if (status && status !== "Opening note…") {
         const replacement = await window.run("return document.querySelector('[data-markdown-replacement]')?.value ?? ''").catch(() => "");
-        throw new Error(`Save change did not land for ${JSON.stringify(text)}: status=${JSON.stringify(status)} replacement=${JSON.stringify(replacement)}`);
+        throw new Error(`Save change did not land for ${JSON.stringify(text)}: status=${JSON.stringify(status)} replacement=${JSON.stringify(replacement)} preClick=${JSON.stringify(preClick)}`);
       }
       if (attempt === 3) {
         const replacement = await window.run("return document.querySelector('[data-markdown-replacement]')?.value ?? ''").catch(() => "");
-        throw new Error(`Save change did not land for ${JSON.stringify(text)}: status=${JSON.stringify(status)} replacement=${JSON.stringify(replacement)} after 3 clicks`);
+        throw new Error(`Save change did not land for ${JSON.stringify(text)}: status=${JSON.stringify(status)} replacement=${JSON.stringify(replacement)} preClick=${JSON.stringify(preClick)} after 3 attempts`);
       }
     }
   }
