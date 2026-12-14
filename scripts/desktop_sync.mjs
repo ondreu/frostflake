@@ -174,6 +174,11 @@ async function replace(window, text, replacement) {
   `, { [ELEMENT]: field }, text);
   await window.type(field, SHIFT);
   await window.type(await window.css(".replacement textarea"), replacement);
+  // Wait until the button can actually save: clicking a still-disabled
+  // button submits nothing, and the status line then stays empty instead
+  // of reporting the refusal. Record the button state on timeout too.
+  await window.until(`return [...document.querySelectorAll('button')]
+    .find((b) => b.textContent.trim() === 'Save change')?.disabled === false;`);
   await window.run("document.querySelector('p.status').textContent = ''");
   await window.click(await window.button("Save change"));
   await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
