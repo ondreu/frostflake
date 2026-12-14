@@ -9,7 +9,7 @@ const ids = (query) => filterItems(query).map((item) => item.id);
 
 test("every item belongs to a declared group and carries an icon and description", () => {
   assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Templates"]);
-  assert.equal(SLASH_ITEMS.length, 13);
+  assert.equal(SLASH_ITEMS.length, 15);
   for (const item of SLASH_ITEMS) {
     assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
     assert.ok(item.icon.length > 0, `${item.id} icon`);
@@ -22,7 +22,7 @@ test("items are ordered by group, then by their place in the group", () => {
   assert.deepEqual(SLASH_ITEMS.map((item) => item.id), [
     "h1", "h2", "h3", "quote", "divider",
     "bulleted", "numbered", "task",
-    "code", "table", "mermaid", "math", "template",
+    "code", "table", "mermaid", "math", "drawing", "canvas", "template",
   ]);
 });
 
@@ -64,6 +64,23 @@ test("every item inserts exactly its Markdown, and code takes its language", () 
   assert.equal(template.group, "Templates");
   assert.equal(insertFor(template), "", "the template item has no static Markdown");
   assert.deepEqual(ids("template"), ["template"]);
+});
+
+test("the drawing and canvas items create a file and embed it", () => {
+  const drawing = SLASH_ITEMS.find((item) => item.id === "drawing");
+  const canvas = SLASH_ITEMS.find((item) => item.id === "canvas");
+  if (!drawing || !canvas) throw new Error("Insert block must offer a drawing and a Canvas");
+  assert.equal(drawing.label, "Excalidraw drawing");
+  assert.equal(canvas.label, "Canvas");
+  assert.equal(drawing.group, "Blocks");
+  assert.equal(canvas.group, "Blocks");
+  assert.deepEqual(drawing.keywords.includes("excalidraw"), true);
+  assert.deepEqual(canvas.keywords.includes("whiteboard"), true);
+  assert.deepEqual(ids("drawing"), ["drawing"]);
+  assert.deepEqual(ids("canvas"), ["canvas"]);
+  // Their Markdown is dynamic: the host creates the file and returns its path.
+  assert.equal(insertFor(drawing), "");
+  assert.equal(insertFor(canvas), "");
 });
 
 test("languages are a common, filterable list with a stable order", () => {

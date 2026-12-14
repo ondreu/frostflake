@@ -779,6 +779,32 @@ test("tableStep applies each operation to the whole table text", () => {
   assert.equal(run({ kind: "removeColumn", column: 2 }), null);
 });
 
+test("editing inside a code span next to bold keeps its backtick delimiters", () => {
+  // A code span's node range includes its backticks. The editor's editable
+  // text does not, so a plan must never replace the delimiters with typed text.
+  const source = "awd``awdawdaw``**da**``wd``";
+  const bytes = bytesOf(source);
+  const at = (text: string, from = 0) => {
+    const start = source.indexOf(text, from);
+    return { start, end: start + text.length };
+  };
+  const unit = {
+    kind: "paragraph", start: 0, end: source.length, content_start: 0, content_end: source.length,
+    hash: "h", inline: [
+      { t: "text", text: "awd", start: 0, end: 3 },
+      { t: "code", text: "awdawdaw", ...at("``awdawdaw``") },
+      { t: "strong", ...at("**da**"), children: [{ t: "text", text: "da", ...at("da", 14) }] },
+      { t: "code", text: "wd", ...at("``wd``") },
+    ],
+  } as UnitLike;
+  const { map } = buildUnit(bytes, unit);
+  assert.equal(map.text, "awdawdawdawdawd");
+  const after = `${map.text.slice(0, -2)}XX`;
+  const { steps } = planUnit(bytes, "h", map, after, map.marks);
+  const saved = applySteps(source, steps, "\n");
+  assert.equal(saved, "awd``awdawdaw``**da**``XX``");
+});
+
 test("matchSavedPending prefers the text typed during a save, but keeps the part that was written", () => {
   const saved = bytesOf("Base paragraph.\n\nFirst\n");
   const units = [

@@ -892,6 +892,24 @@ mod unit_tests {
     }
 
     #[test]
+    fn a_soft_break_between_words_becomes_a_space() {
+        // A line break inside one paragraph is a word separator in the
+        // preview, not a glue for the words on either side.
+        let source = "You can edit or\ndelete.";
+        let tree = parse(source);
+        let data = unit_data(source, &tree, 0..source.len());
+        let text: String = data
+            .inline
+            .iter()
+            .map(|node| match node {
+                Inline::Text { text, .. } | Inline::Code { text, .. } => text.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(text, "You can edit or delete.", "{:?}", data.inline);
+    }
+
+    #[test]
     fn footnote_reference_and_inline_math_emit_display_variants() {
         let source = "See ref[^1] and math $x^2$ here.\n\n[^1]: The note text.\n";
         let tree = parse(source);
