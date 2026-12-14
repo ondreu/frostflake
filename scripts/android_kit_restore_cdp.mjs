@@ -263,7 +263,18 @@ async function main() {
   if (!(await createVault("KitA"))) { verdict("a_vault", false); return; }
   verdict("a_vault", true);
   if (!(await openSyncSettings())) { verdict("a_settings", false); return; }
-  if (!(await clickText("Set up this server"))) { verdict("a_setup_open", false); return; }
+  if (!(await clickText("Set up this server"))) {
+    // UI labels only, never field values or kit material.
+    const probe = await evaluate(`(() => ({
+      dialog: !!document.querySelector("dialog.phone-settings"),
+      workspace: !!document.querySelector(".settings-workspace"),
+      sync_form: !!document.querySelector(${JSON.stringify(SETUP_FORM)}),
+      buttons: [...document.querySelectorAll("button")]
+        .map((b) => (b.getAttribute("aria-label") ?? b.textContent.trim())).filter(Boolean).slice(0, 24),
+    }))()`).catch(() => null);
+    verdict("a_setup_open", false, { probe: probe ?? {} });
+    return;
+  }
   if (!(await waitFor(`document.querySelector(${JSON.stringify(SETUP_FORM)}) !== null`, "server setup form"))) {
     verdict("a_setup_form", false); return;
   }
