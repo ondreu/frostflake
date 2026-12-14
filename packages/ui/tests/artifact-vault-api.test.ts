@@ -196,10 +196,11 @@ function csvHost(state: HostState, sources: Record<string, string> = {}): NoteHo
     editNote: async (request: { path: string; revision: string; patches: Patch[] }) => {
       state.edits.push(request);
       if (state.stale || request.revision !== "rev-1") throw { kind: "failed", code: "conflict", message: "File changed." };
-      const source = sources[path] ?? CSV;
-      const [edit] = request.patches;
-      const bytes = Buffer.from(source);
-      const next = Buffer.concat([bytes.subarray(0, edit.startByte), Buffer.from(edit.replacement), bytes.subarray(edit.endByte)]).toString("utf8");
+      let next = sources[path] ?? CSV;
+      for (const edit of [...request.patches].sort((a, b) => b.startByte - a.startByte)) {
+        const bytes = Buffer.from(next);
+        next = Buffer.concat([bytes.subarray(0, edit.startByte), Buffer.from(edit.replacement), bytes.subarray(edit.endByte)]).toString("utf8");
+      }
       sources[path] = next;
       return { path, source: next, revision: "rev-2" };
     },

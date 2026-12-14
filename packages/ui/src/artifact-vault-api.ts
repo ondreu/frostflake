@@ -362,7 +362,10 @@ export async function upsertCsvRow(
   let source = original;
   let delta = 0;
   if (rowIndex >= 0) {
-    for (const [column, value] of Object.entries(cells)) {
+    // Core cell patches are byte offsets in source order: plan them left to
+    // right even when the guest supplied the cells in another order.
+    const ordered = Object.entries(cells).sort((a, b) => header.indexOf(a[0]) - header.indexOf(b[0]));
+    for (const [column, value] of ordered) {
       const computed = await host.planCellEdit(source, rowIndex, header.indexOf(column), value);
       if (!computed) continue;
       patches.push({ startByte: computed.startByte - delta, endByte: computed.endByte - delta, replacement: computed.replacement });
