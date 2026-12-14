@@ -97,11 +97,11 @@ pub fn tokenize(source: &str, legacy_note: bool, keep_unclosed: bool) -> Result<
             ));
         };
         let mut content_end = content_start + relative_end;
+        let end = content_end + closer.len();
         let right_trim = content_end > content_start && source.as_bytes()[content_end - 1] == b'-';
         if right_trim {
             content_end -= 1;
         }
-        let end = content_end + closer.len();
         let (line, column) = line_col(source, start);
         let inner = source[content_start..content_end].to_owned();
         let raw = source[start..end].to_owned();
