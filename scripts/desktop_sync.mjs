@@ -189,6 +189,19 @@ async function replace(window, text, replacement) {
     }
     el.textContent = '';
   `);
+  await window.run(`
+    window.__pkmCalls = [];
+    const orig = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd, args) => {
+      const entry = { cmd, args: JSON.stringify(args)?.slice(0, 400) };
+      window.__pkmCalls.push(entry);
+      return orig(cmd, args).then(
+        (ok) => { entry.result = "ok"; return ok; },
+        (err) => { entry.result = "err: " + JSON.stringify(err)?.slice(0, 300); throw err; },
+      );
+    };
+    window.__pkmOrigInvoke = orig;
+  `);
   await window.click(await window.button("Save change"));
   try {
     await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
@@ -198,6 +211,9 @@ async function replace(window, text, replacement) {
     // setup state names a refused write).
     const state = await window.run(`return JSON.stringify({
       seen: window.__pkmStatusSeen ?? null,
+      calls: window.__pkmCalls ?? null,
+      notePath: document.querySelector('.note-header')?.dataset.path ?? null,
+      sourceHead: document.querySelector('.editor textarea[readonly]')?.value?.slice(0, 120) ?? null,
       status: document.querySelector('p.status')?.textContent ?? null,
       busy: document.querySelector('form.replacement textarea')?.disabled ?? null,
       draft: document.querySelector('form.replacement textarea')?.value ?? null,
