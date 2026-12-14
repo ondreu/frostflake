@@ -804,7 +804,10 @@ impl Vault {
         let mut kind = ObjectType {
             name: candidate.name.clone(),
             icon: "file".into(),
-            plural: plural_of(&candidate.name),
+            // The detected folder IS this type's plural: a compact definition
+            // can only say the folder, so adopting keeps the folder the notes
+            // already use instead of inventing a plural from the type name.
+            plural: folder.to_owned(),
             folder: folder.to_owned(),
             file_name: "{{title}}".into(),
             template: String::new(),
@@ -932,7 +935,8 @@ impl Vault {
             return Ok(None);
         };
         let revision = self.property_types_revision()?;
-        self.set_property_type(property, Some(kind), revision.as_deref()).map(Some)
+        self.set_property_type(property, Some(kind), revision.as_deref())
+            .map(Some)
     }
 
     /// The registry entries a new type would add, read-only. Inference uses
