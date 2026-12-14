@@ -110,10 +110,18 @@ impl Transport for Direct<'_> {
         Ok(self.store().conflicts(self.vault).map_err(server)?)
     }
     async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
-        self.store().publish_conflict(self.vault, self.device, publish).map_err(server)
+        self.store()
+            .publish_conflict(self.vault, self.device, publish)
+            .map_err(server)
     }
-    async fn resolve_conflict(&self, file: pkm_sync::FileId, pending: pkm_sync::VersionId) -> Result<(), SyncError> {
-        self.store().resolve_conflict(self.vault, file, pending).map_err(server)
+    async fn resolve_conflict(
+        &self,
+        file: pkm_sync::FileId,
+        pending: pkm_sync::VersionId,
+    ) -> Result<(), SyncError> {
+        self.store()
+            .resolve_conflict(self.vault, file, pending)
+            .map_err(server)
     }
 }
 
@@ -712,7 +720,11 @@ fn overlapping_edits_pend_instead_of_a_conflict_copy() {
 #[test]
 fn a_pending_conflict_is_visible_and_resolvable_on_every_device() {
     let world = World::new();
-    let (laptop, phone, tablet) = (world.device("X13"), world.device("Phone"), world.device("Tablet"));
+    let (laptop, phone, tablet) = (
+        world.device("X13"),
+        world.device("Phone"),
+        world.device("Tablet"),
+    );
     laptop.replica.put(DAILY, TEXT);
     settle(&[&laptop, &phone, &tablet]);
     laptop.replica.put(DAILY, &TEXT.replace("pump", "valve"));
@@ -725,16 +737,37 @@ fn a_pending_conflict_is_visible_and_resolvable_on_every_device() {
         assert_eq!(pending.len(), 1, "{name}: {pending:?}");
         assert_eq!(pending[0].path, DAILY, "{name}");
         assert_eq!(pending[0].kind, "same_words", "{name}");
-        assert_eq!(pending[0].shown_revision, device.replica.text(DAILY).map(|t| pkm_sync::engine::revision_of(t.as_bytes())).unwrap_or_default(), "{name}: shown must be at the path");
+        assert_eq!(
+            pending[0].shown_revision,
+            device
+                .replica
+                .text(DAILY)
+                .map(|t| pkm_sync::engine::revision_of(t.as_bytes()))
+                .unwrap_or_default(),
+            "{name}: shown must be at the path"
+        );
     }
     // Tablet (never lost a CAS) resolves keep_other: phone's side wins everywhere.
     assert!(tablet.resolve_pending(DAILY, pkm_sync::engine::ConflictChoice::KeepOther));
     settle(&[&laptop, &phone, &tablet]);
-    assert_eq!(laptop.replica.text(DAILY).unwrap(), TEXT.replace("pump", "filter"));
-    assert_eq!(phone.replica.text(DAILY).unwrap(), TEXT.replace("pump", "filter"));
-    assert_eq!(tablet.replica.text(DAILY).unwrap(), TEXT.replace("pump", "filter"));
+    assert_eq!(
+        laptop.replica.text(DAILY).unwrap(),
+        TEXT.replace("pump", "filter")
+    );
+    assert_eq!(
+        phone.replica.text(DAILY).unwrap(),
+        TEXT.replace("pump", "filter")
+    );
+    assert_eq!(
+        tablet.replica.text(DAILY).unwrap(),
+        TEXT.replace("pump", "filter")
+    );
     for (name, device) in [("laptop", &laptop), ("phone", &phone), ("tablet", &tablet)] {
-        assert!(device.pending().is_empty(), "{name}: record must clear everywhere: {:?}", device.pending());
+        assert!(
+            device.pending().is_empty(),
+            "{name}: record must clear everywhere: {:?}",
+            device.pending()
+        );
     }
 }
 
@@ -1715,9 +1748,19 @@ impl Transport for Counting<'_> {
     async fn publish_checkpoint(&self, checkpoint: &pkm_sync::Checkpoint) -> Result<(), SyncError> {
         self.inner.publish_checkpoint(checkpoint).await
     }
-    async fn conflicts(&self) -> Result<Vec<pkm_sync::ConflictPublish>, SyncError> { self.inner.conflicts().await }
-    async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> { self.inner.publish_conflict(publish).await }
-    async fn resolve_conflict(&self, file: pkm_sync::FileId, pending: pkm_sync::VersionId) -> Result<(), SyncError> { self.inner.resolve_conflict(file, pending).await }
+    async fn conflicts(&self) -> Result<Vec<pkm_sync::ConflictPublish>, SyncError> {
+        self.inner.conflicts().await
+    }
+    async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
+        self.inner.publish_conflict(publish).await
+    }
+    async fn resolve_conflict(
+        &self,
+        file: pkm_sync::FileId,
+        pending: pkm_sync::VersionId,
+    ) -> Result<(), SyncError> {
+        self.inner.resolve_conflict(file, pending).await
+    }
 }
 
 struct BenchDevice<'a> {

@@ -1459,7 +1459,10 @@ async fn conflicts(
         let list = blocking(&server, move |store| store.conflicts(vault)).await?;
         Ok::<_, Response>(Json(json!({ "conflicts": list })).into_response())
     };
-    match result.await { Ok(r) => r, Err(r) => r }
+    match result.await {
+        Ok(r) => r,
+        Err(r) => r,
+    }
 }
 
 async fn publish_conflict(
@@ -1475,10 +1478,16 @@ async fn publish_conflict(
         let device = member.device;
         let publish: pkm_sync::ConflictPublish = serde_json::from_slice(&body)
             .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?;
-        blocking(&server, move |store| store.publish_conflict(vault, device, &publish)).await?;
+        blocking(&server, move |store| {
+            store.publish_conflict(vault, device, &publish)
+        })
+        .await?;
         Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
     };
-    match result.await { Ok(r) => r, Err(r) => r }
+    match result.await {
+        Ok(r) => r,
+        Err(r) => r,
+    }
 }
 
 async fn resolve_conflict_handler(
@@ -1495,12 +1504,19 @@ async fn resolve_conflict_handler(
         let resolve: pkm_sync::ConflictResolve = if body.is_empty() {
             return Err(error(StatusCode::BAD_REQUEST, "invalid_json"));
         } else {
-            serde_json::from_slice(&body).map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?
+            serde_json::from_slice(&body)
+                .map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_json"))?
         };
-        blocking(&server, move |store| store.resolve_conflict(vault, file, resolve.pending_revision)).await?;
+        blocking(&server, move |store| {
+            store.resolve_conflict(vault, file, resolve.pending_revision)
+        })
+        .await?;
         Ok::<_, Response>(StatusCode::NO_CONTENT.into_response())
     };
-    match result.await { Ok(r) => r, Err(r) => r }
+    match result.await {
+        Ok(r) => r,
+        Err(r) => r,
+    }
 }
 
 async fn push(

@@ -4,9 +4,9 @@
 //! mapping here; each supplies only an [`Http`] that sends one request.
 
 use crate::{
-    BlobId, ChainOp, Changes, Checkpoint, ConflictPublish, ConflictResolve, EpochPublish, EpochPublishResult, Epochs, FileId,
-    FileVersions, GcReport, Heads, KeyEpoch, Push, PushResult, Sequenced, VaultId, VersionId,
-    WrappingKeys,
+    BlobId, ChainOp, Changes, Checkpoint, ConflictPublish, ConflictResolve, EpochPublish,
+    EpochPublishResult, Epochs, FileId, FileVersions, GcReport, Heads, KeyEpoch, Push, PushResult,
+    Sequenced, VaultId, VersionId, WrappingKeys,
     engine::{SyncError, Transport},
 };
 
@@ -177,9 +177,22 @@ impl<H: Http> ApiTransport<H> {
     pub async fn publish_conflict(&self, publish: &ConflictPublish) -> Result<(), SyncError> {
         self.post("/conflicts", publish).await.map(|_| ())
     }
-    pub async fn resolve_conflict(&self, file: FileId, pending: VersionId) -> Result<(), SyncError> {
-        let resolve = ConflictResolve { pending_revision: pending };
-        self.call("DELETE", &format!("/conflicts/{file}"), Some("application/json"), Some(&serde_json::to_vec(&resolve).map_err(failed)?)).await.map(|_| ())
+    pub async fn resolve_conflict(
+        &self,
+        file: FileId,
+        pending: VersionId,
+    ) -> Result<(), SyncError> {
+        let resolve = ConflictResolve {
+            pending_revision: pending,
+        };
+        self.call(
+            "DELETE",
+            &format!("/conflicts/{file}"),
+            Some("application/json"),
+            Some(&serde_json::to_vec(&resolve).map_err(failed)?),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Waits up to `seconds` (the server caps it at 25) for versions after
@@ -314,9 +327,15 @@ impl<H: Http> Transport for ApiTransport<H> {
     async fn publish_checkpoint(&self, checkpoint: &Checkpoint) -> Result<(), SyncError> {
         ApiTransport::publish_checkpoint(self, checkpoint).await
     }
-    async fn conflicts(&self) -> Result<Vec<ConflictPublish>, SyncError> { ApiTransport::conflicts(self).await }
-    async fn publish_conflict(&self, publish: &ConflictPublish) -> Result<(), SyncError> { ApiTransport::publish_conflict(self, publish).await }
-    async fn resolve_conflict(&self, file: FileId, pending: VersionId) -> Result<(), SyncError> { ApiTransport::resolve_conflict(self, file, pending).await }
+    async fn conflicts(&self) -> Result<Vec<ConflictPublish>, SyncError> {
+        ApiTransport::conflicts(self).await
+    }
+    async fn publish_conflict(&self, publish: &ConflictPublish) -> Result<(), SyncError> {
+        ApiTransport::publish_conflict(self, publish).await
+    }
+    async fn resolve_conflict(&self, file: FileId, pending: VersionId) -> Result<(), SyncError> {
+        ApiTransport::resolve_conflict(self, file, pending).await
+    }
 }
 
 #[cfg(test)]

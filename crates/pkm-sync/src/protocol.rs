@@ -3,8 +3,8 @@
 //! sealed metadata. Paths, names, and text exist only inside sealed objects.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{
     envelope::{self, Binding, CHUNK_SIZE, EnvelopeError, KeyRing, Part},
@@ -296,8 +296,16 @@ impl ConflictRecord {
         hasher.update(self.pending_revision.as_bytes());
         hasher.update(self.publisher.as_bytes());
         hasher.update(self.key_epoch.as_bytes());
-        if self.binary { hasher.update([1]); } else { hasher.update([0]); }
-        hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
+        if self.binary {
+            hasher.update([1]);
+        } else {
+            hasher.update([0]);
+        }
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 }
 
@@ -324,7 +332,13 @@ pub struct ConflictResolve {
 }
 
 fn conflict_binding(vault: VaultId, record: &ConflictRecord) -> crate::envelope::Binding {
-    crate::envelope::Binding { vault, file: record.file, version: record.pending_revision, epoch: record.key_epoch, part: crate::envelope::Part::Metadata { mode: 7 } }
+    crate::envelope::Binding {
+        vault,
+        file: record.file,
+        version: record.pending_revision,
+        epoch: record.key_epoch,
+        part: crate::envelope::Part::Metadata { mode: 7 },
+    }
 }
 
 /// The outcome of a push, for all its versions together.
@@ -405,19 +419,33 @@ pub fn open_metadata(
 
 /// Seals a shared conflict record for the server. The binding names the
 /// file and the head it was made against, so records cannot be moved.
-pub fn seal_conflict_record(keys: &KeyRing, vault: VaultId, record: &ConflictRecord) -> Result<String, EnvelopeError> {
+pub fn seal_conflict_record(
+    keys: &KeyRing,
+    vault: VaultId,
+    record: &ConflictRecord,
+) -> Result<String, EnvelopeError> {
     let json = serde_json::to_vec(record).map_err(|_| EnvelopeError::Invalid)?;
     let key = keys.key(record.key_epoch)?;
     let sealed = envelope::seal(key, &conflict_binding(vault, record), &json)?;
     Ok(STANDARD.encode(sealed))
 }
 /// Opens a shared conflict record; fails unless sealed for this record.
-pub fn open_conflict_record(keys: &KeyRing, vault: VaultId, sealed_b64: &str, expected: &ConflictRecord) -> Result<ConflictRecord, EnvelopeError> {
-    let sealed = STANDARD.decode(sealed_b64).map_err(|_| EnvelopeError::Invalid)?;
+pub fn open_conflict_record(
+    keys: &KeyRing,
+    vault: VaultId,
+    sealed_b64: &str,
+    expected: &ConflictRecord,
+) -> Result<ConflictRecord, EnvelopeError> {
+    let sealed = STANDARD
+        .decode(sealed_b64)
+        .map_err(|_| EnvelopeError::Invalid)?;
     let key = keys.key(expected.key_epoch)?;
     let json = envelope::open(key, &conflict_binding(vault, expected), &sealed)?;
-    let opened: ConflictRecord = serde_json::from_slice(&json).map_err(|_| EnvelopeError::Invalid)?;
-    if opened != *expected { return Err(EnvelopeError::Invalid); }
+    let opened: ConflictRecord =
+        serde_json::from_slice(&json).map_err(|_| EnvelopeError::Invalid)?;
+    if opened != *expected {
+        return Err(EnvelopeError::Invalid);
+    }
     Ok(opened)
 }
 

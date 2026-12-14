@@ -79,10 +79,18 @@ impl Transport for Direct<'_> {
         Ok(self.store().conflicts(self.vault).map_err(server)?)
     }
     async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
-        self.store().publish_conflict(self.vault, self.device, publish).map_err(server)
+        self.store()
+            .publish_conflict(self.vault, self.device, publish)
+            .map_err(server)
     }
-    async fn resolve_conflict(&self, file: pkm_sync::FileId, pending: pkm_sync::VersionId) -> Result<(), SyncError> {
-        self.store().resolve_conflict(self.vault, file, pending).map_err(server)
+    async fn resolve_conflict(
+        &self,
+        file: pkm_sync::FileId,
+        pending: pkm_sync::VersionId,
+    ) -> Result<(), SyncError> {
+        self.store()
+            .resolve_conflict(self.vault, file, pending)
+            .map_err(server)
     }
 }
 

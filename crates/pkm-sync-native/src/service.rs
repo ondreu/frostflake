@@ -811,7 +811,7 @@ fn run_rounds(shared: &Shared, vault: &Vault, config: &SyncConfig, store: &FileS
             vault: config.vault_id,
             keys: &keys,
             device: config.device.clone(),
-            device_id: Some(self.shared.config.device_id),
+            device_id: Some(config.device_id),
             now_ms: now_ms(),
             transport: &transport,
             replica: &replica,

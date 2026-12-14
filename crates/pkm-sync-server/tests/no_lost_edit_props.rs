@@ -113,13 +113,27 @@ impl Transport for Direct<'_> {
             .map_err(server_error)
     }
     async fn conflicts(&self) -> Result<Vec<pkm_sync::ConflictPublish>, SyncError> {
-        Ok(self.store.get().conflicts(self.vault).map_err(server_error)?)
+        Ok(self
+            .store
+            .get()
+            .conflicts(self.vault)
+            .map_err(server_error)?)
     }
     async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
-        self.store.get().publish_conflict(self.vault, self.device, publish).map_err(server_error)
+        self.store
+            .get()
+            .publish_conflict(self.vault, self.device, publish)
+            .map_err(server_error)
     }
-    async fn resolve_conflict(&self, file: pkm_sync::FileId, pending: pkm_sync::VersionId) -> Result<(), SyncError> {
-        self.store.get().resolve_conflict(self.vault, file, pending).map_err(server_error)
+    async fn resolve_conflict(
+        &self,
+        file: pkm_sync::FileId,
+        pending: pkm_sync::VersionId,
+    ) -> Result<(), SyncError> {
+        self.store
+            .get()
+            .resolve_conflict(self.vault, file, pending)
+            .map_err(server_error)
     }
 }
 
@@ -364,10 +378,17 @@ impl World {
     /// each file's full version list.
     fn retained_revisions(&self, device: DeviceId) -> BTreeSet<String> {
         let mut revisions = BTreeSet::new();
-        let changes = self.store.changes(self.vault, 0, None, 10_000).expect("history listing");
+        let changes = self
+            .store
+            .changes(self.vault, 0, None, 10_000)
+            .expect("history listing");
         let mut files = BTreeSet::new();
-        for sequenced in &changes.versions { files.insert(sequenced.version.file_id); }
-        for publish in self.store.conflicts(self.vault).unwrap_or_default() { files.insert(publish.record.file); }
+        for sequenced in &changes.versions {
+            files.insert(sequenced.version.file_id);
+        }
+        for publish in self.store.conflicts(self.vault).unwrap_or_default() {
+            files.insert(publish.record.file);
+        }
         for file in files {
             if let Ok(versions) = self.store.file_versions(self.vault, file) {
                 for sequenced in versions {
@@ -418,25 +439,41 @@ impl World {
         // texts count as kept history too.
         {
             let mut files = BTreeSet::new();
-            for sequenced in self.store.changes(self.vault, 0, None, 10_000).expect("history listing").versions {
+            for sequenced in self
+                .store
+                .changes(self.vault, 0, None, 10_000)
+                .expect("history listing")
+                .versions
+            {
                 files.insert(sequenced.version.file_id);
             }
-            for publish in self.store.conflicts(self.vault).unwrap_or_default() { files.insert(publish.record.file); }
+            for publish in self.store.conflicts(self.vault).unwrap_or_default() {
+                files.insert(publish.record.file);
+            }
             for file_id in files {
                 if let Ok(versions) = self.store.file_versions(self.vault, file_id) {
                     for sequenced in versions {
-                        if let Ok(metadata) = open_metadata(&self.key, self.vault, &sequenced.version) {
+                        if let Ok(metadata) =
+                            open_metadata(&self.key, self.vault, &sequenced.version)
+                        {
                             revisions.insert(metadata.revision);
                         }
                         if let Content::Chunks { blobs } = &sequenced.version.content {
                             let mut bodies = Vec::new();
                             for blob in blobs {
-                                if let Ok(body) = self.store.get_blob_for(self.vault, Some(device), *blob, sequenced.version.key_epoch) {
+                                if let Ok(body) = self.store.get_blob_for(
+                                    self.vault,
+                                    Some(device),
+                                    *blob,
+                                    sequenced.version.key_epoch,
+                                ) {
                                     bodies.push(body);
                                 }
                             }
                             if bodies.len() == blobs.len() {
-                                if let Ok(bytes) = open_content(&self.key, self.vault, &sequenced.version, &bodies) {
+                                if let Ok(bytes) =
+                                    open_content(&self.key, self.vault, &sequenced.version, &bodies)
+                                {
                                     texts.push(String::from_utf8_lossy(&bytes).into_owned());
                                 }
                             }
@@ -628,14 +665,26 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
         let mut shown_by_path: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for records in &pending {
             for record in records {
-                shown_by_path.entry(record.path.clone()).or_default().insert(record.shown_revision.clone());
+                shown_by_path
+                    .entry(record.path.clone())
+                    .or_default()
+                    .insert(record.shown_revision.clone());
             }
         }
         for (path, showns) in &shown_by_path {
-            assert_eq!(showns.len(), 1, "devices disagree on shown side for {path}: {showns:?}");
-            let Some(current_bytes) = views[0].get(path) else { continue };
+            assert_eq!(
+                showns.len(),
+                1,
+                "devices disagree on shown side for {path}: {showns:?}"
+            );
+            let Some(current_bytes) = views[0].get(path) else {
+                continue;
+            };
             let current = revision_of(current_bytes);
-            assert!(showns.contains(&current), "pending shown side for {path} is not the current file");
+            assert!(
+                showns.contains(&current),
+                "pending shown side for {path} is not the current file"
+            );
         }
     }
     // Retention: every revision any record names must still have its
@@ -658,7 +707,9 @@ fn run(ops: &[Op], devices: usize) -> Vec<String> {
                     .base_texts()
                     .iter()
                     .any(|bytes| revision_of(bytes) == *named);
-                let in_history = world.retained_revisions(all[index].transport.device).contains(named);
+                let in_history = world
+                    .retained_revisions(all[index].transport.device)
+                    .contains(named);
                 assert!(
                     in_bases || in_history,
                     "device {index} names revision {named} in a pending record but does not retain its bytes"
@@ -865,20 +916,43 @@ fn shrunk_recreate_after_delete_keeps_bytes() {
     let ops = [
         Op::Sync { device: 3 },
         Op::Sync { device: 3 },
-        Op::Edit { device: 3, slot: 0, token: 41466 },
+        Op::Edit {
+            device: 3,
+            slot: 0,
+            token: 41466,
+        },
         Op::Sync { device: 3 },
         Op::KillPull { device: 2 },
-        Op::Edit { device: 1, slot: 1, token: 27543 },
+        Op::Edit {
+            device: 1,
+            slot: 1,
+            token: 27543,
+        },
         Op::Sync { device: 2 },
         Op::Delete { device: 2, slot: 0 },
         Op::Sync { device: 2 },
-        Op::Edit { device: 1, slot: 0, token: 62872 },
+        Op::Edit {
+            device: 1,
+            slot: 0,
+            token: 62872,
+        },
         Op::Delete { device: 3, slot: 0 },
-        Op::Edit { device: 3, slot: 0, token: 16908 },
-        Op::Edit { device: 1, slot: 1, token: 35695 },
+        Op::Edit {
+            device: 3,
+            slot: 0,
+            token: 16908,
+        },
+        Op::Edit {
+            device: 1,
+            slot: 1,
+            token: 35695,
+        },
     ];
     let kept = run(&ops, 4);
-    assert!(kept.contains(&"[16908]\n".to_owned()), "recreated edit must be kept: {kept:?}");
+    assert!(
+        kept.contains(&"[16908]\n".to_owned()),
+        "recreated edit must be kept: {kept:?}"
+    );
 }
 
 /// Longer seed sweep for nightly / heavy hosts.

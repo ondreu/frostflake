@@ -13,9 +13,10 @@ use std::{
 
 use base64::Engine as _;
 use pkm_sync::{
-    ConflictPublish,    BlobId, ChainChange, ChainOp, Changes, Checkpoint, Content, DeviceId, DeviceWrapping,
-    EpochInfo, EpochPublish, EpochPublishResult, Epochs, FileId, GcReport, Heads, KeyEpoch, Push,
-    PushResult, Sequenced, Source, VaultId, Version, VersionId, WrappedKey, WrappingKeys,
+    BlobId, ChainChange, ChainOp, Changes, Checkpoint, ConflictPublish, Content, DeviceId,
+    DeviceWrapping, EpochInfo, EpochPublish, EpochPublishResult, Epochs, FileId, GcReport, Heads,
+    KeyEpoch, Push, PushResult, Sequenced, Source, VaultId, Version, VersionId, WrappedKey,
+    WrappingKeys,
     chain::{self, MemberKeys},
     envelope::MAX_BLOB,
 };
@@ -1843,13 +1844,28 @@ impl Store {
     /// Publishes one shared pending-conflict record (sealed). Idempotent
     /// for the same pending head and both revisions; a newer pending head
     /// replaces an older record. The server stores it opaquely.
-    pub fn publish_conflict(&self, vault: VaultId, device: DeviceId, publish: &ConflictPublish) -> Result<()> {
+    pub fn publish_conflict(
+        &self,
+        vault: VaultId,
+        device: DeviceId,
+        publish: &ConflictPublish,
+    ) -> Result<()> {
         let record = &publish.record;
-        if record.file.to_string().is_empty() || record.shown_revision.is_empty() || record.other_revision.is_empty() || record.kind.is_empty() || publish.sealed.is_empty() || record.publisher != device {
+        if record.file.to_string().is_empty()
+            || record.shown_revision.is_empty()
+            || record.other_revision.is_empty()
+            || record.kind.is_empty()
+            || publish.sealed.is_empty()
+            || record.publisher != device
+        {
             return Err(StoreError::InvalidKind);
         }
         // Bound sizes: a record is ids and ranges, never note bytes.
-        if publish.sealed.len() > 1 << 20 || record.path.len() > 1024 || record.kind.len() > 64 || record.ranges.len() > 1024 {
+        if publish.sealed.len() > 1 << 20
+            || record.path.len() > 1024
+            || record.kind.len() > 64
+            || record.ranges.len() > 1024
+        {
             return Err(StoreError::InvalidKind);
         }
         let expected_digest = record.digest(vault);
@@ -1864,15 +1880,22 @@ impl Store {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         ).optional()?;
         if let Some((pending, shown, other, _body)) = existing {
-            let same = pending == record.pending_revision.to_string() && shown == record.shown_revision && other == record.other_revision;
-            if same { transaction.commit()?; return Ok(()); }
+            let same = pending == record.pending_revision.to_string()
+                && shown == record.shown_revision
+                && other == record.other_revision;
+            if same {
+                transaction.commit()?;
+                return Ok(());
+            }
             // A different pending head replaces the record only when the
             // file's current head is that pending head.
-            let head: Option<String> = transaction.query_row(
-                "SELECT version_id FROM heads WHERE vault_id = ?1 AND file_id = ?2",
-                params![vault.to_string(), record.file.to_string()],
-                |row| row.get(0),
-            ).optional()?;
+            let head: Option<String> = transaction
+                .query_row(
+                    "SELECT version_id FROM heads WHERE vault_id = ?1 AND file_id = ?2",
+                    params![vault.to_string(), record.file.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
             if head.as_deref() != Some(&record.pending_revision.to_string()) {
                 transaction.commit()?;
                 return Err(StoreError::Conflict);
@@ -1881,24 +1904,29 @@ impl Store {
             // First record for this file: it must name a version the
             // server holds (the shown head, normally), so a record cannot
             // be planted before either side exists.
-            let known: Option<i64> = transaction.query_row(
-                "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
-                params![vault.to_string(), record.pending_revision.to_string()],
-                |row| row.get(0),
-            ).optional()?;
-            if known.is_none() {
-                let known_other: Option<i64> = transaction.query_row(
+            let known: Option<i64> = transaction
+                .query_row(
                     "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
-                    params![vault.to_string(), record.other_revision.to_string()],
+                    params![vault.to_string(), record.pending_revision.to_string()],
                     |row| row.get(0),
-                ).optional()?;
+                )
+                .optional()?;
+            if known.is_none() {
+                let known_other: Option<i64> = transaction
+                    .query_row(
+                        "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
+                        params![vault.to_string(), record.other_revision.to_string()],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
                 if known_other.is_none() {
                     transaction.commit()?;
                     return Err(StoreError::Conflict);
                 }
             }
         }
-        let body = serde_json::to_string(publish).map_err(|e| StoreError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
+        let body = serde_json::to_string(publish)
+            .map_err(|e| StoreError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
         transaction.execute(
             "INSERT INTO conflict_records (vault_id, file_id, pending_revision, shown_revision, other_revision, publisher, body) VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(vault_id, file_id) DO UPDATE SET pending_revision=excluded.pending_revision, shown_revision=excluded.shown_revision, other_revision=excluded.other_revision, publisher=excluded.publisher, body=excluded.body",
             params![vault.to_string(), record.file.to_string(), record.pending_revision.to_string(), record.shown_revision, record.other_revision, device.to_string(), body],
@@ -1910,19 +1938,27 @@ impl Store {
     /// Every shared pending-conflict record for the vault, with its seal.
     pub fn conflicts(&self, vault: VaultId) -> Result<Vec<ConflictPublish>> {
         let database = self.database();
-        let mut statement = database.prepare("SELECT body FROM conflict_records WHERE vault_id = ?1 ORDER BY file_id")?;
+        let mut statement = database
+            .prepare("SELECT body FROM conflict_records WHERE vault_id = ?1 ORDER BY file_id")?;
         let rows = statement.query_map([vault.to_string()], |row| row.get::<_, String>(0))?;
         let mut out = Vec::new();
         for row in rows {
             let body: String = row?;
-            if let Ok(publish) = serde_json::from_str::<ConflictPublish>(&body) { out.push(publish); }
+            if let Ok(publish) = serde_json::from_str::<ConflictPublish>(&body) {
+                out.push(publish);
+            }
         }
         Ok(out)
     }
 
     /// Answers a shared record: deletes it only when its pending head
     /// still matches. A stale answer is a silent no-op.
-    pub fn resolve_conflict(&self, vault: VaultId, file: FileId, pending_revision: VersionId) -> Result<()> {
+    pub fn resolve_conflict(
+        &self,
+        vault: VaultId,
+        file: FileId,
+        pending_revision: VersionId,
+    ) -> Result<()> {
         let mut database = self.database();
         let transaction = database.transaction()?;
         transaction.execute(
@@ -2691,11 +2727,13 @@ impl Store {
             // version is stored under its own id; file_versions lists it.
             for version in &push.versions {
                 if conflicts.contains(&version.file_id) {
-                    let stored: Option<i64> = transaction.query_row(
-                        "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
-                        params![vault.to_string(), version.version_id.to_string()],
-                        |row| row.get(0),
-                    ).optional()?;
+                    let stored: Option<i64> = transaction
+                        .query_row(
+                            "SELECT 1 FROM versions WHERE vault_id = ?1 AND version_id = ?2",
+                            params![vault.to_string(), version.version_id.to_string()],
+                            |row| row.get(0),
+                        )
+                        .optional()?;
                     if stored.is_none() {
                         // Retained rows carry seq 0; heads/changes queries
                         // order by seq and join heads, so seq-0 rows are
