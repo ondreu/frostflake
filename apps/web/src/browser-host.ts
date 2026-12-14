@@ -318,6 +318,23 @@ function coreType(kind: any): any {
   return clean;
 }
 
+/** Applying a template never copies its namespaced definition into a note. */
+function stripDefinitionBlock(source: string): string {
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const kept: string[] = [];
+  let inDefinition = false;
+  for (const line of source.split(/\r?\n/)) {
+    if (/^frostflake\s*:/.test(line)) {
+      inDefinition = true;
+      continue;
+    }
+    if (inDefinition && /^[ \t]/.test(line)) continue;
+    inDefinition = false;
+    kept.push(line);
+  }
+  return kept.join(eol);
+}
+
 /**
  * Writes the type's base when it is missing. A base that differs is the
  * user's file: reported as base_modified, never overwritten.
@@ -2214,6 +2231,7 @@ export function browserHost(
         } catch (error) {
           throw shapedObject(error);
         }
+        plan.source = stripDefinitionBlock(plan.source);
       } else {
         let made: { ok: true; note: { path: string; source: string; missing_required: string[] } } | { ok: false; error: { code: string; message: string } };
         try {
