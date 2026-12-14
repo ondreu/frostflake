@@ -542,6 +542,10 @@ async function pendingStructureLoss(page) {
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
     await openNote(page, EMPTY, "preview");
+    // The quiet open no longer settles on a "Note loaded." status, which used
+    // to land after the empty document's caret was placed. Wait for that
+    // caret (the editor focuses the pending paragraph itself), not a click.
+    await page.waitForFunction(() => document.activeElement?.closest(".preview .ProseMirror") != null);
     await page.keyboard.type("first line");
     await page.keyboard.press("Escape");
     await waitForBytes(page, EMPTY, encode("first line\n"));
