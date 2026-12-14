@@ -152,7 +152,7 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
         </>
       )}
       {directory && <ConventionsPanel host={host} canWrite={canWrite} />}
-      <DefaultFolderSection host={vault ? webVaultHost(new VaultList(localStorage), () => ({ presets: [], max: 0 })) : vaultHostStub} />
+      <DefaultFolderSection host={vault ? webVaultHost(new VaultList(localStorage), async () => ({ presets: [], max: 0 })) : vaultHostStub} />
       {vault && (
         <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
           Switch vault…
