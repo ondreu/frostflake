@@ -1,0 +1,404 @@
+// Local safety-net snapshots for the web host. No WASM: the same private,
+// content-addressed store the desktop keeps on disk lives in OPFS or
+// IndexedDB here. The core still decides revisions; this module only keeps
+// the exact bytes a host write replaced.
+
+import type { NoteStore, StoredNote } from "./storage.ts";
+import type { EditResult } from "./core.ts";
+import type { Patch } from "../../../packages/ui/src/units.ts";
+
+export type SnapshotRow = {
+  id: string;
+  path: string;
+  hash: string;
+  at: number;
+  time: string;
+  kind: "edit" | "delete" | "sync" | "external";
+  deleted: boolean;
+  size: number;
+};
+
+export type DeletedRow = Omit<SnapshotRow, "path" | "kind"> & { path: string; source: string };
+
+export type Retention = {
+  recentDays: number;
+  dailyDays: number;
+  maxBytes: number;
+  deletedDays: number;
+};
+
+export const DEFAULT_RETENTION: Retention = {
+  recentDays: 7,
+  dailyDays: 90,
+  maxBytes: 2_000_000_000,
+  deletedDays: 30,
+};
+
+const DAY_MS = 86_400_000;
+
+/** The durable primitives a host storage supplies. */
+export interface SnapshotBackend {
+  readonly kind: "memory" | "opfs" | "indexeddb";
+  readIndex(path: string): Promise<string[]>;
+  writeIndex(path: string, lines: string[]): Promise<void>;
+  indexPaths(): Promise<string[]>;
+  hasBlob(hash: string): Promise<boolean>;
+  writeBlob(hash: string, bytes: Uint8Array): Promise<void>;
+  readBlob(hash: string): Promise<Uint8Array>;
+  removeBlob(hash: string): Promise<void>;
+}
+
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>),
+  );
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function encodePath(path: string): string {
+  return Array.from(new TextEncoder().encode(path), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function decodePath(name: string): string {
+  const bytes = new Uint8Array(name.match(/../g)!.map((pair) => Number.parseInt(pair, 16)));
+  return new TextDecoder().decode(bytes);
+}
+
+function validPath(path: string): boolean {
+  const parts = path.split("/");
+  return path.length > 0 && !parts.some((p) => p === "" || p === "." || p === "..");
+}
+
+export class MemoryBackend implements SnapshotBackend {
+  readonly kind = "memory" as const;
+  readonly indexes = new Map<string, string[]>();
+  readonly blobs = new Map<string, Uint8Array>();
+
+  async readIndex(path: string) {
+    return [...(this.indexes.get(path) ?? [])];
+  }
+  async writeIndex(path: string, lines: string[]) {
+    if (lines.length) this.indexes.set(path, [...lines]);
+    else this.indexes.delete(path);
+  }
+  async indexPaths() {
+    return [...this.indexes.keys()];
+  }
+  async hasBlob(hash: string) {
+    return this.blobs.has(hash);
+  }
+  async writeBlob(hash: string, bytes: Uint8Array) {
+    if (!this.blobs.has(hash)) this.blobs.set(hash, bytes.slice());
+  }
+  async readBlob(hash: string) {
+    const bytes = this.blobs.get(hash);
+    if (!bytes) throw new Error("snapshot blob is missing");
+    return bytes.slice();
+  }
+  async removeBlob(hash: string) {
+    this.blobs.delete(hash);
+  }
+}
+
+/** OPFS: one private directory per vault, never inside the vault. */
+export class OpfsBackend implements SnapshotBackend {
+  readonly kind = "opfs" as const;
+  private root: FileSystemDirectoryHandle;
+
+  private constructor(root: FileSystemDirectoryHandle) {
+    this.root = root;
+  }
+
+  static async open(vaultName: string): Promise<OpfsBackend> {
+    const origin = await navigator.storage.getDirectory();
+    const root = await origin.getDirectoryHandle(`${vaultName}-snapshots`, { create: true });
+    await root.getDirectoryHandle("blobs", { create: true });
+    await root.getDirectoryHandle("index", { create: true });
+    return new OpfsBackend(root);
+  }
+
+  private async text(path: string): Promise<FileSystemFileHandle> {
+    const index = await this.root.getDirectoryHandle("index");
+    return index.getFileHandle(encodePath(path), { create: true });
+  }
+
+  async readIndex(path: string) {
+    const file = await (await this.text(path)).getFile();
+    const text = await file.text();
+    return text.split("\n").filter((line) => line.length > 0);
+  }
+  async writeIndex(path: string, lines: string[]) {
+    const handle = await this.text(path);
+    const writable = await handle.createWritable({ keepExistingData: false });
+    try {
+      await writable.write(lines.map((line) => `${line}\n`).join(""));
+      await writable.close();
+    } catch (error) {
+      await writable.abort().catch(() => undefined);
+      throw error;
+    }
+  }
+  async indexPaths() {
+    const index = await this.root.getDirectoryHandle("index");
+    const paths: string[] = [];
+    for await (const [name, handle] of index.entries()) {
+      if (handle.kind === "file") paths.push(decodePath(name));
+    }
+    return paths;
+  }
+  async hasBlob(hash: string) {
+    const blobs = await this.root.getDirectoryHandle("blobs");
+    try {
+      await blobs.getFileHandle(hash);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async writeBlob(hash: string, bytes: Uint8Array) {
+    const blobs = await this.root.getDirectoryHandle("blobs");
+    const handle = await blobs.getFileHandle(hash, { create: true });
+    const writable = await handle.createWritable({ keepExistingData: false });
+    await writable.write(bytes as Uint8Array<ArrayBuffer>);
+    await writable.close();
+  }
+  async readBlob(hash: string) {
+    const blobs = await this.root.getDirectoryHandle("blobs");
+    const file = await (await blobs.getFileHandle(hash)).getFile();
+    return new Uint8Array((await file.arrayBuffer()) as ArrayBuffer);
+  }
+  async removeBlob(hash: string) {
+    const blobs = await this.root.getDirectoryHandle("blobs");
+    await blobs.removeEntry(hash);
+  }
+}
+
+/** IndexedDB fallback: two stores, one per path index and one for blobs. */
+export class IndexedDbBackend implements SnapshotBackend {
+  readonly kind = "indexeddb" as const;
+  private db: IDBDatabase;
+
+  private constructor(db: IDBDatabase) {
+    this.db = db;
+  }
+
+  static async open(name: string): Promise<IndexedDbBackend> {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(`${name}-snapshots`, 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore("index");
+        request.result.createObjectStore("blobs");
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    return new IndexedDbBackend(db);
+  }
+
+  private tx<T>(store: string, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>) {
+    return new Promise<T>((resolve, reject) => {
+      const request = run(this.db.transaction(store, mode).objectStore(store));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async readIndex(path: string) {
+    return (await this.tx<string[] | undefined>("index", "readonly", (s) => s.get(path))) ?? [];
+  }
+  async writeIndex(path: string, lines: string[]) {
+    await this.tx("index", "readwrite", (s) => s.put(lines, path));
+  }
+  async indexPaths() {
+    return this.tx<string[]>("index", "readonly", (s) => s.getAllKeys() as IDBRequest<string[]>);
+  }
+  async hasBlob(hash: string) {
+    return (await this.tx("blobs", "readonly", (s) => s.getKey(hash))) !== undefined;
+  }
+  async writeBlob(hash: string, bytes: Uint8Array) {
+    await this.tx("blobs", "readwrite", (s) => s.put(bytes, hash));
+  }
+  async readBlob(hash: string) {
+    const bytes = await this.tx<Uint8Array>("blobs", "readonly", (s) => s.get(hash));
+    if (!bytes) throw new Error("snapshot blob is missing");
+    return bytes;
+  }
+  async removeBlob(hash: string) {
+    await this.tx("blobs", "readwrite", (s) => s.delete(hash));
+  }
+}
+
+function parse(line: string): SnapshotRow | null {
+  try {
+    const row = JSON.parse(line) as SnapshotRow;
+    return typeof row.hash === "string" && typeof row.at === "number" ? row : null;
+  } catch {
+    // A power cut can leave a partial line; earlier rows stay readable.
+    return null;
+  }
+}
+
+export class WebSnapshotStore {
+  readonly backend: SnapshotBackend;
+
+  constructor(backend: SnapshotBackend) {
+    this.backend = backend;
+  }
+
+  async record(
+    path: string,
+    bytes: Uint8Array,
+    kind: SnapshotRow["kind"],
+    at: number,
+    time: string,
+    deleted: boolean,
+  ): Promise<SnapshotRow | null> {
+    if (!validPath(path)) throw new Error("snapshot path must be vault-relative");
+    const hash = await sha256Hex(bytes);
+    const rows = await this.list(path);
+    if (rows[0]?.hash === hash && rows[0]?.deleted === deleted) return null;
+    if (!(await this.backend.hasBlob(hash))) await this.backend.writeBlob(hash, bytes);
+    const row: SnapshotRow = {
+      id: `${hash}-${at}-${kind}-${rows.length}`,
+      path,
+      hash,
+      at,
+      time,
+      kind,
+      deleted,
+      size: bytes.length,
+    };
+    const lines = (await this.backend.readIndex(path)).filter((line) => parse(line));
+    lines.push(JSON.stringify(row));
+    await this.backend.writeIndex(path, lines);
+    return row;
+  }
+
+  async list(path: string): Promise<SnapshotRow[]> {
+    return (await this.backend.readIndex(path))
+      .map(parse)
+      .filter((row): row is SnapshotRow => row !== null)
+      .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
+  }
+
+  async bytes(row: SnapshotRow): Promise<Uint8Array> {
+    const bytes = await this.backend.readBlob(row.hash);
+    if ((await sha256Hex(bytes)) !== row.hash) throw new Error("snapshot bytes changed");
+    return bytes;
+  }
+
+  async recentlyDeleted(): Promise<DeletedRow[]> {
+    const rows: DeletedRow[] = [];
+    for (const path of await this.backend.indexPaths()) {
+      for (const row of await this.list(path)) {
+        if (row.deleted) {
+          const { path: rowPath, kind: _kind, ...rest } = row;
+          rows.push({ ...rest, path: rowPath, source: "snapshot" });
+        }
+      }
+    }
+    return rows.sort((a, b) => b.at - a.at || a.path.localeCompare(b.path));
+  }
+
+  async storageUsed(): Promise<number> {
+    let total = 0;
+    for (const path of await this.backend.indexPaths()) {
+      for (const row of await this.list(path)) total += row.size;
+    }
+    return total;
+  }
+
+  /** Oldest-first cache pruning; the last copy of a recently deleted file
+   * survives even below the cap. Nothing in the vault is touched. */
+  async prune(retention: Retention, now: number) {
+    const all: { path: string; row: SnapshotRow }[] = [];
+    for (const path of await this.backend.indexPaths()) {
+      for (const row of await this.list(path)) all.push({ path, row });
+    }
+    all.sort((a, b) => a.row.at - b.row.at);
+    const protectedIds = new Set<string>();
+    const lastForPath = new Map<string, string>();
+    const firstOfDay = new Map<string, string>();
+    for (const { path, row } of all) {
+      lastForPath.set(path, row.id);
+      if (row.at >= now - retention.recentDays * DAY_MS) protectedIds.add(row.id);
+      else if (row.at >= now - retention.dailyDays * DAY_MS) {
+        const key = `${path}:${Math.floor(row.at / DAY_MS)}`;
+        if (!firstOfDay.has(key)) {
+          firstOfDay.set(key, row.id);
+          protectedIds.add(row.id);
+        }
+      }
+    }
+    for (const { path, row } of all) {
+      if (row.deleted && row.at >= now - retention.deletedDays * DAY_MS) {
+        protectedIds.add(row.id);
+        const last = lastForPath.get(path);
+        if (last) protectedIds.add(last);
+      }
+    }
+    const kept = all.filter(({ row }) => protectedIds.has(row.id));
+    for (const path of await this.backend.indexPaths()) {
+      await this.backend.writeIndex(
+        path,
+        kept.filter((entry) => entry.path === path).map((entry) => JSON.stringify(entry.row)),
+      );
+    }
+    const hashes = new Set(kept.map(({ row }) => row.hash));
+    const used = all.reduce((sum, { row }) => Math.max(sum, 0) + row.size, 0);
+    if (used > retention.maxBytes) {
+      for (const { row } of all) {
+        if (used <= retention.maxBytes) break;
+        if (!protectedIds.has(row.id) && !hashes.has(row.hash)) await this.backend.removeBlob(row.hash);
+      }
+    }
+    return { recordsRemoved: all.length - kept.length };
+  }
+}
+
+/** Wraps a web note store so every mutating host write first snapshots the
+ * exact bytes it will replace. Identical writes dedupe in the store. */
+export function withSnapshots(
+  store: NoteStore,
+  snapshots: WebSnapshotStore,
+  clock: () => { at: number; time: string } = () => ({
+    at: Date.now(),
+    time: new Date().toISOString(),
+  }),
+): NoteStore {
+  const snapshot = (path: string, bytes: Uint8Array | null, kind: SnapshotRow["kind"], deleted: boolean) => {
+    if (!bytes) return Promise.resolve();
+    const { at, time } = clock();
+    return snapshots.record(path, bytes, kind, at, time, deleted).then(() => undefined);
+  };
+  const before = async (path: string) => store.readBytes(path);
+  return {
+    ...store,
+    put: async (path, bytes) => {
+      await snapshot(path, await before(path), "edit", false);
+      return store.put(path, bytes);
+    },
+    writeIf: async (path, bytes, expected) => {
+      await snapshot(path, await before(path), "edit", false);
+      return store.writeIf(path, bytes, expected);
+    },
+    remove: async (path) => {
+      await snapshot(path, await before(path), "delete", true);
+      return store.remove(path);
+    },
+    removeIf: async (path, expected) => {
+      await snapshot(path, await before(path), "delete", true);
+      return store.removeIf(path, expected);
+    },
+    renameIf: async (from, to, expected) => {
+      await snapshot(from, await before(from), "edit", false);
+      return store.renameIf(from, to, expected);
+    },
+    edit: async (request: { path: string; expectedRevision: string; patches: Patch[] }): Promise<EditResult> => {
+      await snapshot(request.path, await before(request.path), "edit", false);
+      return store.edit(request as Parameters<NoteStore["edit"]>[0]);
+    },
+  } satisfies NoteStore;
+}
+
+export type { StoredNote };

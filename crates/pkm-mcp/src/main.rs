@@ -9,6 +9,7 @@ use std::{
 };
 
 use pkm_core::at_rest;
+use pkm_core::versions::NoteVersion;
 use pkm_core::{EditError, Note, Revision};
 use pkm_mesh::RecoveryKit;
 use pkm_mesh_native::{service::MeshService, state::MeshState};
@@ -17,9 +18,9 @@ use pkm_retrieval::metadata::TagMatch;
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus, config::read_private};
 use pkm_vault_fs::{
     Backlink, BaseOutcome, BatchItem, BatchOperation, BatchOutcome, BatchRequest, Citation,
-    DenseState, FileAuditLog, FolderScope, IndexStatus, ListKind, NoteMetadata, NoteRange,
-    ObjectCreate, PropertyFilter, SearchCriteria, SearchMode, TaskQuery, TaskStateFilter, Vault,
-    VaultError,
+    DenseState, FileAuditLog, FolderScope, HistorySource, IndexStatus, ListKind, LocalHistory,
+    NoteMetadata, NoteRange, ObjectCreate, PropertyFilter, SearchCriteria, SearchMode, TaskQuery,
+    TaskStateFilter, Vault, VaultError, merge_versions,
 };
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
@@ -2039,6 +2040,15 @@ struct NoteVersionRead {
     revision: String,
 }
 
+/// A version in the merged local + sync timeline.
+#[derive(Deserialize, JsonSchema)]
+struct SafetyVersionRef {
+    /// Path to a note relative to the vault root.
+    path: String,
+    /// The revision from `list_versions` (SHA-256 of the exact bytes).
+    revision: String,
+}
+
 /// The sync source behind this process as the vault's history source
 /// (T17): absent when the vault does not sync, which is the typed
 /// `no_history` answer the façade turns into an error.
@@ -2825,6 +2835,7 @@ impl Server {
             tool_router.remove_route("resolve_pending_conflict");
             tool_router.remove_route("import_attachment");
             tool_router.remove_route("edit_note");
+            tool_router.remove_route("restore_version");
             tool_router.remove_route("add_comment");
             tool_router.remove_route("edit_comment");
             tool_router.remove_route("remove_comment");
@@ -3153,6 +3164,128 @@ impl Server {
         })
         .await
         .map_err(|_| ErrorData::internal_error("Version read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "List one note's full timeline: local snapshots (including offline and external-vault edits) merged with retained sync versions, newest first. Each row has revision (SHA-256 of the exact bytes), time, device (Local or the writing device) and size. Works without sync; out-of-scope paths answer out_of_scope.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_versions(
+        &self,
+        Parameters(input): Parameters<NoteVersionRef>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let sync = self.sync.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let local: Vec<NoteVersion> = vault
+                .note_snapshots_scoped(&input.path)?
+                .into_iter()
+                .map(|snapshot| NoteVersion {
+                    revision: snapshot.hash,
+                    time: snapshot.time,
+                    device: "Local".to_owned(),
+                    size: snapshot.size,
+                })
+                .collect();
+            let synced = if sync.is_some() {
+                vault.note_versions(&McpHistory(sync), &input.path)?
+            } else {
+                Vec::new()
+            };
+            Ok::<_, VaultError>(json!({
+                "path": input.path,
+                "versions": merge_versions(local, synced),
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Version list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Read one version from the merged timeline by revision, including local snapshots. Returns its exact UTF-8 source. An unknown revision answers version_not_found; a path outside read scope answers out_of_scope. Read-only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_version(
+        &self,
+        Parameters(input): Parameters<SafetyVersionRef>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let sync = self.sync.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let local = vault.note_snapshots_scoped(&input.path)?;
+            let source_text =
+                if let Some(snapshot) = local.iter().find(|s| s.hash == input.revision) {
+                    String::from_utf8(vault.read_note_snapshot(snapshot)?).map_err(|_| {
+                        VaultError::Io(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "this version is not UTF-8 text",
+                        ))
+                    })?
+                } else {
+                    let source = McpHistory(sync);
+                    let bytes = vault.read_note_version(&source, &input.path, &input.revision)?;
+                    String::from_utf8(bytes).map_err(|_| {
+                        VaultError::Io(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "this version is not UTF-8 text",
+                        ))
+                    })?
+                };
+            Ok::<_, VaultError>(json!({
+                "path": input.path,
+                "revision": input.revision,
+                "source": source_text,
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Version read task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Restore one version from the merged timeline as a new revision-checked write against the note's current revision, so a concurrent edit produces a conflict instead of an overwrite. Works for local snapshots without sync. Requires --allow-write and obeys --write-scope.",
+        annotations(read_only_hint = false, open_world_hint = false)
+    )]
+    async fn restore_version(
+        &self,
+        Parameters(input): Parameters<SafetyVersionRef>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let sync = self.sync.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let local = LocalHistory::new(&vault);
+            let has_local = local
+                .versions(&input.path)
+                .is_ok_and(|rows| rows.iter().any(|row| row.revision == input.revision));
+            let receipt = if has_local {
+                vault.restore_note_version(&local, &input.path, &input.revision)?
+            } else {
+                vault.restore_note_version(&McpHistory(sync), &input.path, &input.revision)?
+            };
+            Ok::<_, VaultError>(json!({
+                "path": input.path,
+                "revision": input.revision,
+                "restored_revision": receipt.note.revision().to_string(),
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Version restore task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "List files deleted through the core (including deletes noticed outside the app): path, revision of the exact last bytes, time, size and source. Read-only; out-of-scope paths are hidden. Restore with create_note or an ordinary write of the remembered bytes after confirming the path is free.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn recently_deleted(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            Ok::<_, VaultError>(json!({ "files": vault.recently_deleted_files_scoped() }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Deleted-file list task failed", None))?;
         vault_result(result)
     }
 
@@ -7645,6 +7778,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         session_state("PKM_TEST_RECOVERY_STATE"),
     )?;
     let mut vault = vault;
+    // Local safety-net snapshots live outside the vault, under a private
+    // state root the host supplies. Without it the history tools stay
+    // available but answer with sync versions only.
+    if let Some(root) = env::var_os("PKM_SNAPSHOT_STATE") {
+        let per_vault = PathBuf::from(root).join(pkm_vault_fs::vault_id(&path));
+        vault.set_snapshot_root(per_vault)?;
+    }
     // The vault profile lives in app config, outside the vault.
     if let Some(profile) = pkm_vault_fs::find_profile(&path, profile.as_deref())? {
         eprintln!(
@@ -11079,6 +11219,94 @@ mod tests {
             None,
         );
         (server, state)
+    }
+
+    fn safety_server(root: &std::path::Path, state: &std::path::Path) -> Server {
+        let mut vault = Vault::open_with_batch_state(root, state).unwrap();
+        vault.set_snapshot_root(state.join("snapshots")).unwrap();
+        Server::new(vault, true, None, None)
+    }
+
+    #[tokio::test]
+    async fn local_timeline_reads_restores_and_lists_deleted_files_without_sync() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("Plan.md"), "first\n").unwrap();
+        let server = safety_server(root.path(), state.path());
+        let revision = server
+            .vault
+            .read_note("Plan.md")
+            .unwrap()
+            .revision()
+            .to_string();
+        server
+            .edit_note(call_params(json!({
+                "path": "Plan.md",
+                "expected_revision": revision,
+                "start_byte": 0,
+                "end_byte": 6,
+                "replacement": "second\n",
+                "reason": "safety net"
+            })))
+            .await
+            .unwrap();
+
+        let listed = structured(
+            &server
+                .list_versions(call_params(json!({"path": "Plan.md"})))
+                .await
+                .unwrap(),
+        );
+        let versions = listed["versions"].as_array().unwrap();
+        assert!(
+            !versions.is_empty(),
+            "the replaced bytes are retained locally"
+        );
+        let first = versions.last().unwrap()["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let read = structured(
+            &server
+                .read_version(call_params(
+                    json!({"path": "Plan.md", "revision": first.clone()}),
+                ))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(read["source"], "first\n");
+
+        let restored = structured(
+            &server
+                .restore_version(call_params(json!({"path": "Plan.md", "revision": first})))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(
+            std::fs::read(root.path().join("Plan.md")).unwrap(),
+            b"first\n"
+        );
+        assert!(restored["restored_revision"].is_string());
+
+        server
+            .vault
+            .snapshot_external_change("Gone.md", b"deleted bytes\n", true);
+        let deleted = structured(&server.recently_deleted().await.unwrap());
+        assert!(
+            deleted["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["path"] == "Gone.md")
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_version_is_removed_without_write_access() {
+        let root = tempfile::tempdir().unwrap();
+        let readonly = Server::new(Vault::open(root.path()).unwrap(), false, None, None);
+        assert!(!readonly.tool_router.has_route("restore_version"));
+        assert!(readonly.tool_router.has_route("list_versions"));
     }
 
     fn call_params<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Parameters<T> {

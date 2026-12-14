@@ -1436,6 +1436,15 @@ impl Vault {
                                 .map(|note| note.source().as_bytes().to_vec()),
                             _ => None,
                         };
+                        if let Some(bytes) = &before_bytes {
+                            let deleting = matches!(prepared, Prepared::Delete(_));
+                            self.snapshot_before_write(
+                                &item.path,
+                                bytes,
+                                if deleting { "delete" } else { "edit" },
+                                deleting,
+                            );
+                        }
                         let recovery_id =
                             self.batch_recovery_id(&prepared, &name, &journal.request_hash, index);
                         journal.entries[index] = Some(Entry::Pending {
@@ -1969,6 +1978,9 @@ impl Vault {
             },
             || {
                 let (current, _) = crate::load_note(&directory, name)?;
+                // A tombstone with the exact bytes, written before the move,
+                // so "Recently deleted" survives even when trash is skipped.
+                self.snapshot_before_write(path, current.source().as_bytes(), "delete", true);
                 if current.revision() != planned.base {
                     return Err(EditError::StaleRevision {
                         actual: current.revision(),
