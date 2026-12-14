@@ -263,6 +263,8 @@ try {
       assert.equal((await name.textContent())?.trim(), "Dana's Classroom");
       const box = await name.boundingBox();
       assert.ok(box && box.width > 60 && box.height > 8, `notebook name is clipped: ${JSON.stringify(box)}`);
+      const color = await name.evaluate((node) => getComputedStyle(node).color);
+      assert.notEqual(color, "rgb(255, 255, 255)", "notebook name must not be white-on-light in Glacier light");
       await capture(page, "notebook-name-header");
     } finally { await context.close(); }
   });

@@ -69,7 +69,7 @@
   padding: var(--space-2);
   border-radius: var(--radius-control);
 }
-.vault-trigger { width: 100%; border: 0; background: transparent; text-align: start; }
+.vault-trigger { width: 100%; border: 0; background: transparent; text-align: start; color: var(--color-text); }
 .vault-trigger:hover { background: var(--color-surface-2); }
 .vault-mark {
   width: 30px;
