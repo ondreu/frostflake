@@ -6,6 +6,7 @@
 // overlap conflicts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import * as draftStore from "../src/draft-store.ts";
 import {
   conflictDraftText, decideDraft, decideDraftAsync, DraftQueue, draftForOpen, isTombstoned, mergeDecision,
   type DraftMerge, type NoteDraft,
@@ -192,4 +193,56 @@ test("logical stamps keep post-clear drafts newer than the tombstone within one 
   const first = q.nextStamp();
   const second = q.nextStamp();
   assert.ok(second > first, "each queued operation gets a strictly newer stamp");
+});
+
+// AND-02: the Source-view replacement must survive a process kill. These
+// helpers are the shared-core contract the editor uses to persist it in the
+// same host draft store desktop and web already use.
+const sourceDraftKey = (draftStore as unknown as {
+  sourceDraftKey?: (path: string) => string;
+}).sourceDraftKey;
+const makeSourceDraft = (draftStore as unknown as {
+  makeSourceDraft?: (path: string, revision: string, payload: {
+    start: number; end: number; replacement: string; baseRevision: string;
+  }, time: number) => NoteDraft;
+}).makeSourceDraft;
+const sourceDraftForOpen = (draftStore as unknown as {
+  sourceDraftForOpen?: (stored: NoteDraft | null | undefined, path: string,
+    revision: string, length: number) => {
+      start: number; end: number; replacement: string; baseRevision: string;
+    } | null;
+}).sourceDraftForOpen;
+
+test("the Source replacement uses a distinct key in the existing draft store", () => {
+  assert.equal(typeof sourceDraftKey, "function",
+    "the shared core exposes a source-draft key (RED: AND-02 replacement is React state only)");
+  const key = sourceDraftKey!("Data/Note.md");
+  assert.notEqual(key, "Data/Note.md", "it cannot collide with the rich editor's whole-note draft");
+  assert.equal(key, sourceDraftKey!("Data/Note.md"), "the key is stable across opens");
+  assert.notEqual(key, sourceDraftKey!("Other.md"), "different notes get different keys");
+});
+
+test("a stored replacement restores only for its own note and revision", () => {
+  assert.equal(typeof makeSourceDraft, "function", "the shared core builds a host draft record");
+  assert.equal(typeof sourceDraftForOpen, "function", "the shared core restores a stored replacement");
+  const payload = { start: 3, end: 8, replacement: "REPLACED", baseRevision: "rev-a" };
+  const record = makeSourceDraft!("Data/Note.md", "rev-a", payload, 42);
+  assert.equal(record.path, sourceDraftKey!("Data/Note.md"));
+  assert.equal(record.time, 42);
+  assert.deepEqual(record.source, payload);
+  assert.deepEqual(sourceDraftForOpen!(record, "Data/Note.md", "rev-a", 40), payload);
+  assert.equal(sourceDraftForOpen!(record, "Data/Note.md", "rev-b", 40), null,
+    "a note that moved on is a conflict: the stale replacement is invalidated");
+  assert.equal(sourceDraftForOpen!(record, "Other.md", "rev-a", 40), null,
+    "a draft recorded for another note is never restored");
+  assert.equal(sourceDraftForOpen!(record, "Data/Note.md", "rev-a", 5), null,
+    "a stale byte/character range is invalidated, not applied to unrelated text");
+  assert.equal(sourceDraftForOpen!(null, "Data/Note.md", "rev-a", 40), null);
+});
+
+test("a rich-editor draft record is not mistaken for a Source replacement", () => {
+  const rich: NoteDraft = {
+    path: "Data/Note.md", baseRevision: "rev-a", baseText: BASE, text: "Mine.\n", time: 3,
+  };
+  assert.equal(sourceDraftForOpen!(rich, "Data/Note.md", "rev-a", BASE.length), null);
 });
