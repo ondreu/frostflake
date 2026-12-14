@@ -1266,7 +1266,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.match(templateText, /frostflake:\n  plural: People\n/);
   assert.match(templateText, /\nactive: true\n/);
   assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /type == "Person"/);
-  const templateBytes = await readFile(templatePath);
+  // A conditional section in the type template renders through the same
+  // Knap engine as the web and MCP hosts.
+  const knapTemplate = templateText + "{% if active %}Active: yes{% endif %}\n";
+  await writeFile(templatePath, knapTemplate);
   // The core refuses a key with a space, in words, and writes nothing.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
@@ -1289,6 +1292,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const ada = "People/Ada Example.md";
   await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null`);
   const adaText = await readFile(join(objectsVault, ada), "utf8");
+  assert.match(adaText, /Active: yes/, "a conditional section renders through Knap on desktop");
   assert.match(adaText, /type: Person\n/);
   assert.match(adaText, /company: Analytical Engines\n/);
   assert.match(adaText, /met: 2026-12-01\n/);
