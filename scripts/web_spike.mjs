@@ -283,10 +283,10 @@ async function openNote(page, path, view = "source") {
     // mounting and focusing the pending paragraph, and typing tests rely on
     // that settle (a keystroke before focus is dropped). Wait for focus in
     // the rich editor, or for a selection inside it.
-    await page.waitForFunction(() => {
-      const el = document.activeElement;
-      return !!(el && el.closest && el.closest(".preview .ProseMirror"));
-    }, undefined, { timeout: 3000 }).catch(() => undefined);
+    // No focus wait here: most opens never move focus into the editor, and
+    // waiting for it burned seconds per open. The busy wait above is the
+    // load-finished signal; callers that type without clicking rely on the
+    // empty-document caret the editor itself asserts on load.
   }
 }
 

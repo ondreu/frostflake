@@ -507,6 +507,9 @@ try {
   // The live preview opens first; rendering it writes nothing.
   // The pending caret may add a paragraph beside the four persisted body units.
   await window.until("return document.querySelectorAll('.doc .preview [data-unit]').length >= 4 && document.querySelectorAll('.properties-target [data-unit=frontmatter]').length === 1");
+  // The rendered units can precede the editor document sync; clicking and
+  // typing before the sync lands loses the edit on the next sync pass.
+  await window.until("return document.querySelector('.preview .ProseMirror')?.textContent.includes('plan the review')");
   assert.deepEqual(await files(vault), original);
 
   // Typing in the live preview (units from the core's note_blocks command)
