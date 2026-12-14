@@ -141,6 +141,10 @@ try {
     assert.equal(after, before[path].replace(replacement[0], replacement[1]),
       `${path}: only the tag bytes changed`);
   }
+  // The rename now runs in Settings: close it, revisit Tags and check the new tree.
+  await window.click(await window.css(".settings-workspace button[aria-label='Close settings']"));
+  await window.run("[...document.querySelectorAll('.explorer-head .seg button')].find(b => b.textContent === 'Files').click()");
+  await window.run("[...document.querySelectorAll('.explorer-head .seg button')].find(b => b.textContent === 'Tags').click()");
   await window.until("return !!document.querySelector('[data-tag=\"notes\"]')");
 
   await window.click(await window.css(".deep-open"));
