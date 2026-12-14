@@ -4480,6 +4480,10 @@ async function csvTables(kind, url) {
     await putExternal(page, blockPath, encode(blockSource));
     await page.reload();
     await openNote(page, blockPath, "preview");
+    await page.waitForFunction(() => document.querySelector("[data-csv-block]")
+      || document.querySelector(".preview .notice"));
+    const blockNotice = await page.locator(".preview .notice").textContent().catch(() => null);
+    assert.equal(blockNotice, null, `CSV block did not render: ${blockNotice}; errors: ${JSON.stringify(page.errors)}`);
     const grid = page.locator('[data-csv-block="0"]');
     await grid.waitFor();
     const cell = grid.locator('[data-row="1"][data-column="1"]');
