@@ -26,7 +26,11 @@ Filters:
 - `priority is [above|below|not] <highest|high|medium|low|lowest|none>`
 - `heading includes <text>` / `heading does not include <text>` — the
   nearest heading above the task in its note.
-- `is recurring` (a task with a repeat rule)
+- `is recurring` / `is not recurring` (a task with a repeat rule)
+- `has tags` / `no tags`
+- `happens (before|after|on|on or before|on or after|in) <date>` - the
+  task's effective date (due, else scheduled, else start) satisfies the
+  comparison; a task with none of the three never happens
 
 Boolean combination: separate filter lines are ANDed; `AND`, `OR`,
 `NOT`, and `XOR` with parentheses combine expressions
@@ -56,12 +60,21 @@ Fields: `due`, `scheduled`, `start`, `created`, `done`, `priority`,
 - No regex filters, no `{{query.file.…}}` templates, no presets, no
   `filter by function` / `group by function`, no `view …`, no
   `short mode`/`full mode`, no task dependencies or `id`, no
-  `sort by random`, no `happens`, no invalid-date filters, and no
-  `explain`. An unknown or malformed instruction is a typed
+  `sort by random`, no invalid-date filters, and no `explain`. An unknown or malformed instruction is a typed
   `invalid_task_query` error naming the line; the block source is never
   modified.
 - One `group by`, one `sort by`, and one `limit` per block; a repeated
-  line replaces the earlier one. `limit groups` is accepted as `limit`.
+  line replaces the earlier one. `limit groups` is accepted as `limit`
+  (applied as a task limit, not a group limit - see the flow doc's open
+  questions).
+- Completion is one planner everywhere: marking done stamps the
+  completion date and, for a recurring task, spawns the next occurrence
+  directly after the completed line (dates advanced from the task's own
+  dates, or from today with `when done`; `pkm_core::task_dates`).
+  Natural dates (`tomorrow`, `fri`, `next week`, `in 3 days`) are
+  accepted by the Add-task form, the details editor, MCP `add_task` /
+  `edit_task` / `complete_task` reschedule, and resolved against today;
+  stored lines always keep `YYYY-MM-DD`.
 
 ## Hosts
 

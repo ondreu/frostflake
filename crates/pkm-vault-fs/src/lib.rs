@@ -59,6 +59,7 @@ mod sync_replica;
 mod tag_rename;
 mod tag_tree;
 mod templates;
+mod trash;
 pub use pkm_retrieval::metadata::TagMatch;
 pub use pkm_retrieval::tags::{TagNode, TagTree};
 pub use tag_rename::SkippedNote;
@@ -89,8 +90,8 @@ pub use check::{PendingBatchItem, StateCheck, UnpairedIntent};
 pub use conflicts::{ConflictCopy, Resolution, ResolveReceipt};
 pub use daily::{DailyNoteEntry, DailyNotePage, DailyNoteReceipt};
 pub use digest::{
-    BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, ExplainedItem,
-    ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,
+    BatchExplanation, ChangeEntry, ChangeKind, ChangePage, CompleteTaskReceipt, EditTaskRequest,
+    ExplainedItem, ExtractPlan, ExtractProblem, LinkSuggestion, MAX_CHANGE_LIMIT, MAX_REVIEW_TASKS,
     MAX_SUGGEST_LIMIT, ReviewTask, TaskAction, UndoItem, UndoPlan, WeeklyReview,
 };
 pub use durable::SYNC_POINTS;
@@ -120,13 +121,15 @@ pub use search::{
 pub use seed::{SeedFile, seed_plan};
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
 pub use tasks::{
-    AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup, QueryTaskHit,
-    TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult, TaskStateFilter,
+    AddTaskFields, AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup,
+    QueryTaskHit, TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult,
+    TaskStateFilter,
 };
 pub use templates::{
     TemplateCreateReceipt, TemplateEntry, TemplateInsert, TemplateInsertPlan,
     TemplateInsertReceipt, TemplateList,
 };
+pub use trash::RestoreReceipt;
 pub use typed::{
     NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, TemplatePlan, app_config_dir,
     default_profile_path, find_profile, profile_hash, read_profile, resolve_now, time_zone_of,
@@ -273,6 +276,9 @@ pub enum VaultError {
         code: &'static str,
         message: String,
     },
+    /// A trash operation named a path outside `.trash/`, or a sidecar
+    /// that names a hidden path: refused before anything is touched.
+    InvalidTrashPath,
     /// The file is not a conflict copy that sync or the mesh made.
     NotAConflictCopy,
     /// The note of a conflict copy is gone, and a file that looks like it
@@ -306,6 +312,9 @@ impl fmt::Display for VaultError {
         match self {
             Self::InvalidNotePath => {
                 formatter.write_str("expected a relative supported text-file path")
+            }
+            Self::InvalidTrashPath => {
+                formatter.write_str("expected a path inside the vault trash (.trash/)")
             }
             Self::NotRegularFile => formatter.write_str("note must be a regular file"),
             Self::InvalidCursor => formatter.write_str("invalid search cursor"),
@@ -505,6 +514,7 @@ impl VaultError {
             Self::InvalidReason => "invalid_reason",
             Self::MoveUnavailable => "move_unavailable",
             Self::Attachment { code, .. } => code,
+            Self::InvalidTrashPath => "invalid_trash_path",
             Self::NotAConflictCopy => "not_a_conflict_copy",
             Self::ConflictNoteMoved(_) => "conflict_note_moved",
             Self::ConflictNoteReplaced => "conflict_note_replaced",

@@ -3,7 +3,6 @@
 
 import { t } from "./i18n";
 import { workerFailedMessage } from "./worker-failed";
-import { errorSentence } from "./error-sentence";
 
 import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
@@ -59,8 +58,23 @@ export type DeleteNoteRequest = { path: string; expectedRevision: string };
 /** One inbound link a delete broke (or would break): its note, the link as written, its target's file part, and its byte range. */
 export type BrokenLink = { path: string; link: string; target: string; start_byte: number; end_byte: number };
 
-/** What a delete reports: the inbound links it broke, and where the file waits in the trash when the host moves it there instead of deleting it (older hosts omit it). */
+/** What a delete reports: the inbound links it broke, and where the
+ * file waits in the trash (older hosts omit it). */
 export type DeleteNoteResult = { brokenLinks: BrokenLink[]; trashPath?: string };
+
+/** One file waiting in the trash: its name, where it came from, when. */
+export type TrashEntry = {
+  trashPath: string;
+  originalPath: string;
+  originalFolder: string;
+  name: string;
+  deletedAtMs: number;
+  revision: string;
+};
+
+/** What a restore reports: where the file landed, and whether the
+ * original path was taken (so it landed at a numbered name). */
+export type RestoreResult = { path: string; originalPath: string; taken: boolean };
 
 /** Applies every patch or none, against the revision the editor read. */
 export type EditRequest = {
@@ -400,6 +414,13 @@ export type TasksQueryResult = {
   show?: string[];
 };
 
+/**
+ * A planned completion: the byte patch for the completed line, plus
+ * `nextLine` - the next occurrence's line, when a recurring task spawns
+ * one after the completed line.
+ */
+export type TaskPatchWire = Patch & { nextLine?: string | null };
+
 /** What to change on one task; the core plans it as a byte patch. */
 export type TaskEdit =
   | { kind: "status"; status: TaskStatus; today: string }
@@ -497,6 +518,22 @@ export interface NoteHost {
    */
   deleteNote?(request: DeleteNoteRequest): Promise<DeleteNoteResult>;
   /**
+   * Every file waiting in the vault trash (`.trash/`), newest first.
+   * Optional: a host without a trash leaves it out.
+   */
+  listTrash?(): Promise<TrashEntry[]>;
+  /**
+   * Moves a trashed file back to its original path (numbered when that
+   * path is taken). Throws `{kind: "failed", code}` on failure.
+   * Optional like `listTrash`.
+   */
+  restoreFromTrash?(trashPath: string): Promise<RestoreResult>;
+  /**
+   * Deletes a trashed file forever, sidecar included. Only ever call
+   * this behind a confirmation. Optional like `listTrash`.
+   */
+  deleteForever?(trashPath: string): Promise<void>;
+  /**
    * The inbound links deleting `path` would break, without writing.
    * Optional like `moveNote`.
    */
@@ -564,6 +601,18 @@ export interface NoteHost {
   planTaskEdit?(
     source: string, task: { start_byte: number; end_byte: number }, edit: TaskEdit,
   ): Promise<Patch | null>;
+  /**
+   * The one completion plan every surface shares, planned by the core
+   * against `source` (the note at the task's revision): mark + completion
+   * stamp, and - for a recurring task marked done - `nextLine`, the next
+   * occurrence to insert directly after the completed line in the same
+   * note. The caller folds the two into one revision-checked write.
+   * Null when nothing changes. Throws `{code}`. Optional: a host without
+   * the core planner falls back to `planTaskEdit` status edits.
+   */
+  planTaskCompletion?(
+    source: string, task: { start_byte: number; end_byte: number }, done: boolean, today: string,
+  ): Promise<TaskPatchWire | null>;
   /** A note's Obsidian comments, computed by the shared core. Optional: a host without them leaves it out. */
   listComments?(source: string): Promise<Comment[]>;
   /**
@@ -1108,12 +1157,34 @@ export type CanvasChange =
 const FALLBACK_ERROR = "Something went wrong. Try again.";
 
 /**
- * A readable sentence for a host failure, in words a person can act on.
- * The shaping lives in `error-sentence.ts` (self-contained so
- * `node --test` can run it); this keeps the public name and supplies
- * the worker sentence. A bare Error or string is shown only when it
- * already reads as a sentence, never as a dump.
+ * A readable sentence for a host failure. Typed failures keep their own
+ * message; a bare Error or string is shown only when it already reads as a
+ * sentence, never as a dump (an object stringifies to "[object Object]").
  */
 export function errorMessage(error: unknown): string {
-  return errorSentence(error, workerFailedMessage(t));
+  const result = error as CommandError | null;
+  if (result?.kind === "worker_failed") return workerFailedMessage(t, result.step);
+  if (result?.kind === "failed") {
+    // Older builds sent worker failures as typed failures without a step.
+    if (result.code === "worker_failed") {
+      const step = (result as { step?: unknown }).step;
+      return workerFailedMessage(t, typeof step === "string" ? step : undefined);
+    }
+    if (result.code === "cursor_expired") return "The results have changed. Search again.";
+    if (result.code === "storage_full") {
+      return "The disk is full. Nothing was changed. Free some space and try again.";
+    }
+    if (result.code === "sync_failed") {
+      return "The change was saved but could not be confirmed on disk, so it may not survive a crash. "
+        + "Reopen the note to check it.";
+    }
+    if (result.code === "damaged_state") {
+      return "A saved recovery or batch file is damaged, so it was not used. Nothing was changed. "
+        + "Run pkm-mcp with --check for details.";
+    }
+    return result.message;
+  }
+  if (error instanceof Error) return error.message || FALLBACK_ERROR;
+  if (typeof error === "string" && error) return error;
+  return FALLBACK_ERROR;
 }

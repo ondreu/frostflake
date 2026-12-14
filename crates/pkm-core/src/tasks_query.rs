@@ -103,6 +103,13 @@ enum Term {
     HeadingIncludes(String),
     HeadingExcludes(String),
     Recurring(bool),
+    /// `happens <op> <date>`: the task's effective date (due, else
+    /// scheduled, else start) satisfies the comparison - the plugin's
+    /// way to ask "what is on today" across today's three date fields.
+    Happens {
+        op: DateOp,
+        range: (String, String),
+    },
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
     Not(Box<Expr>),
@@ -566,8 +573,13 @@ impl Parser {
                     Term::NoDate(*field)
                 });
             }
-            if field_word.eq_ignore_ascii_case("tags") && is_has {
-                return Ok(Term::TagIncludes(String::new()));
+            if field_word.eq_ignore_ascii_case("tags") {
+                return Ok(if is_has {
+                    Term::TagIncludes(String::new())
+                } else {
+                    // No tags at all (the empty-tag match is "has any").
+                    Term::Not(Box::new(Term::TagIncludes(String::new())))
+                });
             }
             return Err(self.fail(format!("unknown filter `{lower} {field_word}`")));
         }
@@ -581,11 +593,23 @@ impl Parser {
         if lower == "priority" {
             return self.parse_priority(source, line);
         }
+        // `happens before|after|on|in <date>` over the effective date.
+        if lower == "happens" {
+            return self.parse_happens(source, line);
+        }
         // Recurrence.
         if lower == "is" {
             let next = self.next().unwrap_or_default().to_lowercase();
             return match next.as_str() {
                 "recurring" => Ok(Term::Recurring(true)),
+                "not" => {
+                    let tail = self.next().unwrap_or_default().to_lowercase();
+                    if tail == "recurring" {
+                        Ok(Term::Recurring(false))
+                    } else {
+                        Err(self.fail(format!("unknown filter `is not {tail}`")))
+                    }
+                }
                 _ => Err(self.fail(format!("unknown filter `is {next}`"))),
             };
         }
@@ -607,6 +631,44 @@ impl Parser {
             "unknown instruction `{}`; supported filters are documented in docs/tasks-query.md",
             line.trim()
         )))
+    }
+
+    /// `happens <op> <date>`, sharing the date filters' operators and
+    /// tails (`before`, `after`, `on`, `on or before/after`, `in`).
+    fn parse_happens(&mut self, source: &str, line: &str) -> Result<Expr, QueryError> {
+        let op_word = self.next().unwrap_or_default().to_lowercase();
+        let (op, tail) = match op_word.as_str() {
+            "before" => (DateOp::Before, self.take_date_tail()?),
+            "after" => (DateOp::After, self.take_date_tail()?),
+            "on" => {
+                let save = self.pos;
+                let next = self.next().unwrap_or_default().to_lowercase();
+                if next == "or" {
+                    let dir = self.next().unwrap_or_default().to_lowercase();
+                    let op = match dir.as_str() {
+                        "before" => DateOp::OnOrBefore,
+                        "after" => DateOp::OnOrAfter,
+                        _ => {
+                            return Err(self.fail(format!(
+                                "expected `before` or `after` after `happens on or`, got `{dir}`"
+                            )));
+                        }
+                    };
+                    (op, self.take_date_tail()?)
+                } else {
+                    self.pos = save;
+                    (DateOp::On, self.take_date_tail()?)
+                }
+            }
+            "in" => (DateOp::In, self.take_period_tail()?),
+            other => {
+                return Err(self.fail(format!(
+                    "expected before/after/on/in after `happens`, got `{other}`"
+                )));
+            }
+        };
+        let _ = (source, line);
+        Ok(Term::Happens { op, range: tail })
     }
 
     fn parse_date_filter(
@@ -1063,6 +1125,27 @@ fn eval(term: &Term, task: &QueryTask, today: (i32, u32, u32)) -> bool {
             .as_deref()
             .is_some_and(|h| contains_ci(h, text)),
         Term::Recurring(want) => task.repeat.is_some() == *want,
+        Term::Happens { op, range } => {
+            // The plugin's effective date: due, else scheduled, else start.
+            let Some(value) = task
+                .due
+                .as_deref()
+                .or(task.scheduled.as_deref())
+                .or(task.start.as_deref())
+            else {
+                return false;
+            };
+            let Some((from, to)) = resolve_pair(&range.0, &range.1, today) else {
+                return false;
+            };
+            match op {
+                DateOp::Before => value < from.as_str(),
+                DateOp::After => value > to.as_str(),
+                DateOp::On | DateOp::In => value >= from.as_str() && value <= to.as_str(),
+                DateOp::OnOrBefore => value <= to.as_str(),
+                DateOp::OnOrAfter => value >= from.as_str(),
+            }
+        }
     }
 }
 

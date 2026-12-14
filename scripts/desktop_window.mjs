@@ -46,7 +46,7 @@ const DAILY = "Daily/2026-12-05.md";
 const DESKTOP_QUERY = "Queries/Desktop query.md";
 const DESKTOP_TASKS = "Queries/Desktop tasks.md";
 const DESKTOP_QUERY_SOURCE = "```tasks\nnot done\npath includes Desktop tasks\n```\n";
-const DESKTOP_TASKS_SOURCE = "- [ ] Desktop query task #task\n- [ ] Other desktop task #task\n";
+const DESKTOP_TASKS_SOURCE = "- [ ] Desktop query task [due:: 2026-12-11] [repeat:: every week] #task\n- [ ] Other desktop task #task\n";
 const ARCHIVED = "Archive/Old survey.md";
 const SOURCES = "Research/Café sources.md";
 const RENAMED = "Research/Survey sources.md";
@@ -1083,8 +1083,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   }
 
   // A rendered tasks block lists matches in the native rich editor and
-  // ticking one edits only that checkbox byte in the source note through the
-  // shared write path; the query source is untouched and remains editable.
+  // ticking one completes through the shared planner (mark, completion
+  // stamp, and the recurring task's next occurrence); the query source
+  // is untouched and remains editable.
   {
     await calendar.goTo(DESKTOP_QUERY);
     await calendar.until(`return document.querySelector('.note-header[data-path="${DESKTOP_QUERY}"]') !== null`);
@@ -1103,14 +1104,21 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       ["Desktop query task", "Other desktop task"]);
     assert.equal(await calendar.run("return document.querySelector('.task-query [role=checkbox]')?.getAttribute('aria-label')"),
       "Desktop query task: Open");
+    const todayIso = await calendar.run(`
+      const now = new Date();
+      return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+    `);
     await calendar.click(await calendar.css(".task-query [role=checkbox]"));
-    const expected = DESKTOP_TASKS_SOURCE.replace("- [ ] Desktop query task", "- [x] Desktop query task");
+    const expected =
+      "- [x] Desktop query task [due:: 2026-12-11] [repeat:: every week] #task [completion:: " + todayIso + "]\n" +
+      "- [ ] Desktop query task [due:: 2026-12-18] [repeat:: every week] #task\n" +
+      "- [ ] Other desktop task #task\n";
     for (let attempt = 0; attempt < 100; attempt += 1) {
       if (await readFile(join(dailyVault, DESKTOP_TASKS), "utf8") === expected) break;
       await new Promise((done) => setTimeout(done, 100));
     }
     assert.equal(await readFile(join(dailyVault, DESKTOP_TASKS), "utf8"), expected,
-      "ticking a query result changes one checkbox byte only");
+      "ticking a query result completes through the planner and spawns the next occurrence");
     assert.equal(await readFile(join(dailyVault, DESKTOP_QUERY), "utf8"), DESKTOP_QUERY_SOURCE);
   }
 
@@ -1304,7 +1312,29 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.equal(deleted.ok?.items[0].status, "applied", JSON.stringify(deleted));
   assert.equal(deleted.ok.items[0].broken_links?.length, 2, JSON.stringify(deleted));
   assert.ok(!(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8").catch(() => null)),
-    "the note is gone");
+    "the note left its path");
+  // The delete moved it to the trash; list, restore, byte-identical.
+  assert.equal(deleted.ok.items[0].trash_path, ".trash/Links/Renamed note.md", JSON.stringify(deleted));
+  assert.equal(await readFile(join(renameVault, ".trash/Links/Renamed note.md"), "utf8"), renameTargetText,
+    "the trashed bytes are identical");
+  const trashList = await renamer.invoke("list_trash");
+  assert.equal(trashList.ok.length, 1, JSON.stringify(trashList));
+  assert.equal(trashList.ok[0].original_path, "Links/Renamed note.md", JSON.stringify(trashList));
+  const restored = await renamer.invoke("restore_from_trash", { trashPath: ".trash/Links/Renamed note.md" });
+  assert.equal(restored.ok.path, "Links/Renamed note.md", JSON.stringify(restored));
+  assert.equal(await readFile(join(renameVault, "Links/Renamed note.md"), "utf8"), renameTargetText,
+    "restore is byte-identical");
+  // Delete forever removes the entry for good (after a fresh delete).
+  const reSnap = await renamer.invoke("read_note", { path: "Links/Renamed note.md" });
+  assert.ok(reSnap.ok, JSON.stringify(reSnap));
+  const reDeleted = await renamer.invoke("apply_batch", { request: {
+    batch_id: "delete-again", items: [{ item_id: "delete", path: "Links/Renamed note.md", operation: {
+      kind: "delete", expected_revision: reSnap.ok.revision } }], } });
+  assert.equal(reDeleted.ok?.items[0].status, "applied", JSON.stringify(reDeleted));
+  const forever = await renamer.invoke("delete_forever", { trashPath: ".trash/Links/Renamed note.md" });
+  assert.equal(forever.error, undefined, JSON.stringify(forever));
+  assert.ok(!(await readFile(join(renameVault, ".trash/Links/Renamed note.md"), "utf8").catch(() => null)),
+    "deleted forever");
   assert.equal(await readFile(join(renameVault, "Links/Linker.md"), "utf8"),
     "See [[Renamed note]] and [md](Renamed%20note.md).\n", "the linking note is untouched");
   // Pinned notes through the desktop commands: pin, list, a duplicate

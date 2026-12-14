@@ -76,7 +76,13 @@ class Window {
       if (value) return value;
       await new Promise((done) => setTimeout(done, 100));
     }
-    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)}`);
+    // Record what the status line actually says when a wait times out:
+    // the timeout alone cannot tell a refused save from a missing one.
+    let status = "";
+    try {
+      status = await this.run("return document.querySelector('p.status')?.textContent ?? ''");
+    } catch { /* the page is gone or reloading: that is the diagnostic */ }
+    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)} (status: ${JSON.stringify(status)})`);
   }
   syncState() {
     return this.run("return document.querySelector('.sync-state')?.textContent ?? ''");
@@ -146,11 +152,8 @@ async function openNote(window, path) {
   await window.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
   await window.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
   await window.type(await window.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
-  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0] && document.querySelector('p.status')?.textContent !== 'Opening note…'", path);
-  // Wait for the mounted source field: the header alone can appear while
-  // the note is still loading (busy), which drops the first selection.
-  await window.until("return document.querySelector('.editor textarea[readonly]') !== null || document.querySelector('.preview .ProseMirror') !== null");
-
+  await window.until("return document.querySelector('.note-header')?.dataset.path === arguments[0]"
+    + " && document.querySelector('p.status').textContent === 'Note loaded.'", path);
   // The byte-range tools live in the source view.
   if (!await window.run("return !!document.querySelector('.editor textarea[readonly]')")) {
     const options = await window.run("return !!document.querySelector('.editor-options summary')");
@@ -161,49 +164,68 @@ async function openNote(window, path) {
 }
 
 async function replace(window, text, replacement) {
-  // A sync reload while typing clears the React selection (and canSave with
-  // it), so the Save click silently does nothing. Redo the selection and
-  // typing when the wired-up state is gone, instead of clicking a dead form.
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const field = await window.css(".editor textarea[readonly]");
-    await window.run(`
-      const field = arguments[0];
-      const start = field.value.indexOf(arguments[1]);
-      if (start < 0) throw new Error("Missing " + arguments[1]);
-      field.focus();
-      field.setSelectionRange(start, start + arguments[1].length);
-    `, { [ELEMENT]: field }, text);
-    await window.type(field, SHIFT);
-    await window.type(await window.css(".replacement textarea"), replacement);
-    try {
-      await window.untilWithin(10_000, "return [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Save change' && !b.disabled) && document.querySelector('[data-markdown-replacement]')?.value === arguments[0]", replacement);
-      break;
-    } catch {
-      if (attempt === 3) throw new Error(`Replacement ${JSON.stringify(replacement)} never wired up for ${JSON.stringify(text)}`);
+  const field = await window.css(".editor textarea[readonly]");
+  await window.run(`
+    const field = arguments[0];
+    const start = field.value.indexOf(arguments[1]);
+    if (start < 0) throw new Error("Missing " + arguments[1]);
+    field.focus();
+    field.setSelectionRange(start, start + arguments[1].length);
+  `, { [ELEMENT]: field }, text);
+  await window.type(field, SHIFT);
+  await window.type(await window.css(".replacement textarea"), replacement);
+  // Wait until the button can actually save: clicking a still-disabled
+  // button submits nothing, and the status line then stays empty instead
+  // of reporting the refusal. Record the button state on timeout too.
+  await window.until(`return [...document.querySelectorAll('button')]
+    .find((b) => b.textContent.trim() === 'Save change')?.disabled === false;`);
+  await window.run(`
+    window.__pkmStatusSeen = [];
+    const el = document.querySelector('p.status');
+    if (el && !el.__pkmHooked) {
+      el.__pkmHooked = true;
+      new MutationObserver(() => window.__pkmStatusSeen.push(el.textContent))
+        .observe(el, { childList: true, characterData: true, subtree: true });
     }
-  }
-  await window.run("document.querySelector('p.status').textContent = ''");
-  // The click can land while a sync banner covers the button or the
-  // selection state is mid-update; the save handler then returns without a
-  // status. Click again while the button stays enabled and wired.
-  const preClick = await window.run("return { status: document.querySelector('p.status')?.textContent ?? '', replacement: document.querySelector('[data-markdown-replacement]')?.value ?? '', selected: document.querySelector('.replacement .selection')?.textContent ?? '', saveDisabled: [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save change')?.disabled ?? null }").catch(() => ({}));
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    if (attempt === 1) await window.click(await window.button("Save change"));
-    else await window.run("document.querySelector('form.replacement')?.requestSubmit()");
-    try {
-      await window.untilWithin(10_000, "return document.querySelector('p.status').textContent === 'Change saved.'");
-      return;
-    } catch {
-      const status = await window.run("return document.querySelector('p.status')?.textContent ?? ''").catch(() => "");
-      if (status && status !== "Opening note…") {
-        const replacement = await window.run("return document.querySelector('[data-markdown-replacement]')?.value ?? ''").catch(() => "");
-        throw new Error(`Save change did not land for ${JSON.stringify(text)}: status=${JSON.stringify(status)} replacement=${JSON.stringify(replacement)} preClick=${JSON.stringify(preClick)}`);
-      }
-      if (attempt === 3) {
-        const replacement = await window.run("return document.querySelector('[data-markdown-replacement]')?.value ?? ''").catch(() => "");
-        throw new Error(`Save change did not land for ${JSON.stringify(text)}: status=${JSON.stringify(status)} replacement=${JSON.stringify(replacement)} preClick=${JSON.stringify(preClick)} after 3 attempts`);
-      }
-    }
+    el.textContent = '';
+  `);
+  await window.run(`
+    window.__pkmCalls = [];
+    const orig = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (cmd, args) => {
+      const entry = { cmd, args: JSON.stringify(args)?.slice(0, 400) };
+      window.__pkmCalls.push(entry);
+      return orig(cmd, args).then(
+        (ok) => { entry.result = "ok"; return ok; },
+        (err) => { entry.result = "err: " + JSON.stringify(err)?.slice(0, 300); throw err; },
+      );
+    };
+    window.__pkmOrigInvoke = orig;
+  `);
+  await window.click(await window.button("Save change"));
+  try {
+    await window.until("return document.querySelector('p.status').textContent === 'Change saved.'");
+  } catch (error) {
+    // The save never reported: record the editor state that explains why
+    // (a still-full replacement means save() returned early or hung; the
+    // setup state names a refused write).
+    const state = await window.run(`return JSON.stringify({
+      seen: window.__pkmStatusSeen ?? null,
+      calls: window.__pkmCalls ?? null,
+      notePath: document.querySelector('.note-header')?.dataset.path ?? null,
+      statuses: [...document.querySelectorAll('p.status')].map((el) => el.textContent),
+      polls: [...document.querySelectorAll('p')].filter((el) => el.textContent.includes('loaded') || el.textContent.includes('Opening') || el.textContent.includes('changed')).map((el) => el.className + ":" + el.textContent.slice(0, 80)),
+      statusCount: document.querySelectorAll('p.status').length,
+      sourceHead: document.querySelector('.editor textarea[readonly]')?.value?.slice(0, 120) ?? null,
+      status: document.querySelector('p.status')?.textContent ?? null,
+      busy: document.querySelector('form.replacement textarea')?.disabled ?? null,
+      draft: document.querySelector('form.replacement textarea')?.value ?? null,
+      saveDisabled: [...document.querySelectorAll('button')]
+        .find((b) => b.textContent.trim() === 'Save change')?.disabled ?? null,
+      selected: document.querySelector('pre.selection')?.textContent ?? null,
+      sync: document.querySelector('.sync-state')?.textContent ?? null,
+    })`).catch(() => "(unreadable)");
+    throw new Error(`${error.message} editor state: ${state}`);
   }
 }
 

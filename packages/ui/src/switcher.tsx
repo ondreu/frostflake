@@ -3,6 +3,15 @@ import { errorMessage, type NoteHost, type SearchHit } from "./host";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { mergeBodyHits, rankPaths, type BodyHit } from "./switch";
+import {
+  isComposingEvent, switcherDeepSearchItem, switcherSearchState,
+} from "./switcher-search";
+
+export {
+  QUICK_SWITCHER_SHORTCUT, isComposingEvent, isQuickSwitcherShortcut,
+  quickSwitcherShortcutLabel, switcherDeepSearchItem, switcherSearchState,
+} from "./switcher-search";
+export type { DeepSearchItem, SwitcherSearchState } from "./switcher-search";
 
 // The quick switcher: type part of a file's name or path, pick it with the
 // arrow keys, open it with Enter. Notes, sheets, and bases. The app can add
@@ -16,7 +25,8 @@ function kindIcon(path: string) {
 /** An action the switcher offers besides files, such as "New object…". */
 export type SwitcherCommand = { id: string; label: string; icon: IconName; run: () => void };
 
-type Item = { kind: "file"; path: string; excerpt?: string } | { kind: "command"; command: SwitcherCommand };
+type Item = { kind: "file"; path: string; excerpt?: string } | { kind: "command"; command: SwitcherCommand }
+  | { kind: "deep-search"; query: string };
 
 /** The commands whose label contains every word typed. */
 export function matchCommands(commands: SwitcherCommand[], query: string): SwitcherCommand[] {
@@ -24,7 +34,8 @@ export function matchCommands(commands: SwitcherCommand[], query: string): Switc
   return commands.filter((command) => words.every((word) => command.label.toLowerCase().includes(word)));
 }
 
-export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, actions, refresh = 0, anchored = false }: {
+export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, actions, refresh = 0, anchored = false,
+  onDeepSearch, shortcutLabel }: {
   host: NoteHost;
   recent: string[];
   commands?: SwitcherCommand[];
@@ -33,6 +44,10 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   actions?: ReactNode;
   refresh?: number;
   anchored?: boolean;
+  /** Opens the existing Deep search with the typed query (anchored results footer). */
+  onDeepSearch?: (query: string) => void;
+  /** The configured quick-switcher shortcut, read where the editor reads it. */
+  shortcutLabel?: string;
 }) {
   const id = useId();
   const mark = new URL("../../../assets/brand/frostflake.svg", import.meta.url).href;
@@ -45,6 +60,12 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   const [active, setActive] = useState(0);
   const [bodyHits, setBodyHits] = useState<SearchHit[]>([]);
   const [bodyError, setBodyError] = useState("");
+  const [bodyPending, setBodyPending] = useState(false);
+  // True between compositionstart and compositionend on the field. Some
+  // browsers report isComposing unreliably on the confirming keydown, so
+  // the composition window itself blocks submit/navigation keys; the
+  // first Enter after compositionend runs normally.
+  const composing = useRef(false);
 
   useEffect(() => {
     const element = dialog.current;
@@ -64,17 +85,18 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   useEffect(() => {
     const term = query.trim();
     setBodyError("");
-    if (!term) { setBodyHits([]); return; }
+    if (!term) { setBodyHits([]); setBodyPending(false); return; }
     let live = true;
+    setBodyPending(true);
     const timer = window.setTimeout(() => {
       void host.search(term).then((page) => { if (live) setBodyHits(page.hits); }, (failure) => {
         if (!live) return;
         setBodyHits([]);
-        if (anchored) setBodyError(errorMessage(failure) || t("quick.searchFailed", "Could not search note contents."));
-      });
+        setBodyError(errorMessage(failure) || t("quick.searchFailed", "Could not search note contents."));
+      }).finally(() => { if (live) setBodyPending(false); });
     }, 150);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [host, query, anchored]);
+  }, [host, query]);
 
   const names = !onClose && !query.trim() ? recent.filter((path) => paths?.includes(path)) : paths;
   const merged = names ? mergeBodyHits(rankPaths(names, query, recent), bodyHits as BodyHit[]) : [];
@@ -83,8 +105,13 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   const found: Item[] = (!onClose && !anchored && !query ? [] : matchCommands(commands, commandMode ? query.slice(1) : query)).map((command) => ({ kind: "command", command }));
   // Typing "new ..." asks for a command; otherwise files come first.
   const items = commandMode ? found : /^new\b/i.test(query.trim()) ? [...found, ...files] : [...files, ...found];
+  const deep = anchored && onDeepSearch ? switcherDeepSearchItem(query) : null;
   const index = Math.min(Math.max(0, active), items.length - 1);
   const chosen = items[index];
+  const state = switcherSearchState({
+    pathsReady: paths !== null, bodyPending, hasError: Boolean(error || bodyError),
+    query, itemCount: items.length,
+  });
 
   function step(delta: number) {
     const next = Math.max(0, Math.min(index + delta, items.length - 1));
@@ -98,7 +125,8 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
     if (anchored) setExpanded(false);
     if (!onClose) { setQuery(""); setActive(0); }
     if (item.kind === "file") onOpen(item.path);
-    else item.command.run();
+    else if (item.kind === "command") item.command.run();
+    else onDeepSearch?.(item.query);
   }
 
   const content = (
@@ -112,8 +140,17 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
             placeholder={onClose ? "Type a file name" : t("quick.placeholder", "Find a note or type / for commands…")} value={query}
             onFocus={() => { if (anchored) setExpanded(true); }}
             onChange={(event) => { if (anchored) setExpanded(true); setQuery(event.currentTarget.value); setActive(0); }}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={(event) => {
+              composing.current = false;
+              // The committed text lands here; adopt it so the first Enter
+              // after the composition searches the finished query.
+              setQuery(event.currentTarget.value); setActive(0);
+            }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              // While an IME is composing, the input method owns Enter and
+              // the arrows: never submit or navigate on a composing key.
+              if (composing.current || isComposingEvent(event.nativeEvent)) return;
               if (anchored && event.key === "Escape" && expanded) { event.stopPropagation(); setExpanded(false); return; }
               if (anchored && !expanded && (event.key === "ArrowDown" || event.key === "Enter")) {
                 event.preventDefault(); setExpanded(true); return;
@@ -122,12 +159,12 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
               if (event.key === "ArrowUp") { event.preventDefault(); step(-1); }
               if (event.key === "Enter") { event.preventDefault(); run(chosen); }
             }} />
-          {!onClose && !anchored && <kbd>Ctrl K</kbd>}
+          {shortcutLabel && <kbd className="switcher-shortcut">{shortcutLabel}</kbd>}
         </label>
         {actions}
         {!onClose && !anchored && <h2>{query ? t("quick.results", "Results") : t("quick.recent", "Recent")}</h2>}
-        <div className="switcher-results" hidden={!showResults} onMouseDown={(event) => { if (anchored) event.preventDefault(); }}>
-        {(error || bodyError) && <p className="notice" role="alert">{error || bodyError}</p>}
+        <div className="switcher-results" hidden={!showResults} onMouseDown={(event) => { if (anchored) event.preventDefault(); }}
+          onTouchStart={() => { /* Touch taps land as clicks on the rows below. */ }}>
         <ul id={id} role="listbox" aria-label="Files" className="switcher-list">
           {items.map((item, at) => {
             if (item.kind === "command") {
@@ -140,6 +177,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
                 </li>
               );
             }
+            if (item.kind === "deep-search") return null;
             const path = item.path;
             const slash = path.lastIndexOf("/");
             return (
@@ -153,10 +191,16 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
             );
           })}
         </ul>
-        {paths && !items.length && <p className="instruction">{!onClose && !query
-          ? t("quick.noRecent", "No recent notes. Search by name above to find a note.")
-          : t("quick.noMatch", "No file matches “{query}”. Check the spelling, or use Deep search to find words inside notes.", { query: query.trim() })}</p>}
-        {!paths && !error && <p className="instruction" role="status">{t("quick.loading", "Loading…")}</p>}
+        {state === "loading" && <p className="instruction switcher-state" role="status">{t("quick.loading", "Loading…")}</p>}
+        {state === "error" && <p className="notice switcher-state" role="alert">{error || bodyError}</p>}
+        {state === "no-matches" && <p className="instruction switcher-state">
+          {t("quick.noMatch", "No file matches “{query}”.", { query: query.trim() })}</p>}
+        {state === "empty" && <p className="instruction switcher-state">
+          {t("quick.empty", "Type to search notes and commands.")}</p>}
+        {deep && <button type="button" className="switcher-deep" onClick={() => onDeepSearch?.(deep.query)}>
+          <Icon name="search" />
+          <span>{t("quick.deepSearch", "Deep search for “{query}”", { query: deep.query })}</span>
+        </button>}
         </div>
       </div>
   );

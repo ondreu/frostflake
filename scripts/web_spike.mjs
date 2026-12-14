@@ -596,8 +596,8 @@ async function bytesOf(page, path) {
 }
 
 async function slashMenu(page) {
-  const task = await slashInsert(page, "/task", "- [ ] \n");
-  assert.equal(task, "- [ ] \n", "task replaces the whole /query, leaving the note's line ending");
+  const task = await slashInsert(page, "/task", "- [ ] #task \n");
+  assert.equal(task, "- [ ] #task \n", "a slash Task carries the vault filter tag so the Tasks view lists it");
   const code = await slashInsert(page, "/code", "```rust\n\n```\n", "rust");
   assert.equal(code, "```rust\n\n```\n", "the chosen language is written after the backticks");
   await slashStart(page);
@@ -1312,7 +1312,11 @@ async function scenario(kind, url, workspace) {
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
   await waitForBytes(page, DAILY, encode(current));
   await page.locator('.preview [data-unit="list_item"]', { hasText: "Agent task" }).getByRole("checkbox").click();
-  current = current.replace("- [ ] Agent task", "- [x] Agent task");
+  const agentToday = await page.evaluate(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  current = current.replace("- [ ] Agent task [due:: 2026-12-07]", `- [x] Agent task [due:: 2026-12-07] [completion:: ${agentToday}]`);
   await waitForBytes(page, DAILY, encode(current));
   current += "External line.\r\n";
   await putExternal(otherTab, DAILY, encode(current));
@@ -1986,7 +1990,11 @@ async function scenario(kind, url, workspace) {
   slice = slice.replace("First para here.", "First para here. Typed.");
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-unit="list_item"]', { hasText: "Task one" }).getByRole("checkbox").click();
-  slice = slice.replace("- [ ] Task one", "- [x] Task one");
+  const sliceToday = await page.evaluate(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  });
+  slice = slice.replace("- [ ] Task one", `- [x] Task one [completion:: ${sliceToday}]`);
   await waitForBytes(page, SLICE, encode(slice));
   await page.locator('.preview [data-cell="1:1"]').click();
   await page.getByLabel("Row 1, column 2").fill("5");
@@ -2956,8 +2964,24 @@ async function renameDelete(kind, url) {
       return host.deleteNote({ path, expectedRevision: snap.revision });
     }, "Archive/Renamed note.md");
     assert.equal(deleted.brokenLinks.length, 5, JSON.stringify(deleted));
-    assert.ok(!(await storePaths()).includes("Archive/Renamed note.md"), "the note is gone");
+    assert.ok(!(await storePaths()).includes("Archive/Renamed note.md"), "the note left its path");
+    // The delete moved it to the trash with its bytes intact.
+    assert.equal(deleted.trashPath, ".trash/Archive/Renamed note.md", JSON.stringify(deleted));
+    assert.ok((await storePaths()).includes(".trash/Archive/Renamed note.md"), "the note waits in the trash");
+    const listedTrash = await page.evaluate(() => window.pkmSpike.host.listTrash());
+    assert.equal(listedTrash.length, 1, JSON.stringify(listedTrash));
+    assert.equal(listedTrash[0].originalPath, "Archive/Renamed note.md", JSON.stringify(listedTrash));
+    const restoredTrash = await page.evaluate(async (trashPath) => window.pkmSpike.host.restoreFromTrash(trashPath), ".trash/Archive/Renamed note.md");
+    assert.equal(restoredTrash.path, "Archive/Renamed note.md", JSON.stringify(restoredTrash));
+    assert.ok((await storePaths()).includes("Archive/Renamed note.md"), "the note is back: links resolve again");
     assert.ok((await exportStore(page))[linker].equals(before), "the linking note is byte-identical after the delete");
+    // Delete it again (for the pinned-note steps below): a repeat goes
+    // to a numbered trash entry, never overwriting the first restore.
+    await page.evaluate(async (path) => {
+      const host = window.pkmSpike.host;
+      const snap = await host.readNote(path);
+      return host.deleteNote({ path, expectedRevision: snap.revision });
+    }, "Archive/Renamed note.md");
 
     // A stale delete revision refuses and removes nothing.
     const staleDeleted = "Links/Own links.md";
@@ -3079,17 +3103,23 @@ async function tasksQuery(kind, url) {
     assert.match(await queries.nth(2).getByRole("alert").textContent(), /frobnicate everything/);
     await live.getByRole("button", { name: "Refresh task query" }).click();
 
-    // Ticking a rendered result edits only that checkbox byte of the source
-    // note, at the revision the query read; the query block itself is intact.
+    // Ticking a rendered result completes through the one planner: the
+    // mark flips and the completion stamp is appended (the line's own
+    // emoji due form is kept), at the revision the query read; the
+    // query block itself is intact.
     await live.getByRole("checkbox", { name: "Soon: Open", exact: true }).click();
-    await waitForBytes(page, "Query.md", encode(source.replace("- [ ] Soon", "- [x] Soon")));
+    const completedSoon = source.replace("- [ ] Soon 📅 2026-12-11 #task", "- [x] Soon 📅 2026-12-11 #task [completion:: " + (await page.evaluate(() => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    })) + "]");
+    await waitForBytes(page, "Query.md", encode(completedSoon));
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
     assert.deepEqual(await live.locator(".ttl").allTextContents(), ["Repair pump #ops"]);
     await openNote(page, queryPath, "source");
     assert.match(await markdown(page).inputValue(), /```tasks\nnot done/);
 
     assert.deepEqual((await exportStore(page))[queryPath], encode(querySource));
-    assert.deepEqual((await exportStore(page))["Query.md"], encode(source.replace("- [ ] Soon", "- [x] Soon")));
+    assert.deepEqual((await exportStore(page))["Query.md"], encode(completedSoon));
     report.tasksQuery = report.tasksQuery ?? [];
     report.tasksQuery.push({ requested: kind, store: page.store.kind });
     await context.close();

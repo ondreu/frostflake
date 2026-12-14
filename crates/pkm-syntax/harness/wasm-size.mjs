@@ -31,6 +31,9 @@ import { brotliCompressSync, constants } from "node:zlib";
 // pkm_workflows module, bringing pkm_web back under 545,000 Brotli bytes
 // on the same measurement. The 570,000 cap above is unchanged (user
 // decision); the workflows module carries its own cap below.
+// The cap stays 570,000 (user decision, December 9, 2026). The task
+// completion planner and the natural-date/recurrence rules live in the
+// lazily loaded pkm-tasks-web module instead of raising this cap.
 const WEB_BROTLI_CAP = 570_000;
 
 const path = process.argv[2] ?? "target/wasm32-unknown-unknown/wasm/pkm_web.wasm";
@@ -71,6 +74,14 @@ const MERMAID_BROTLI_CAP = 120_000;
 // raw / 99,128 Brotli bytes with zero imports. The cap is that plus ~5%,
 // mirroring the other modules.
 const SHEETS_BROTLI_CAP = 104_000;
+// The tasks module is lazily loaded like Mermaid and Sheets (fetched by
+// apps/web only when a task is completed or a natural date is parsed).
+// It carries the completion planner and the natural-date/recurrence
+// rules. Measured on the Bazzite desktop (Ryzen 5 5500, opt-level "z"):
+// 656,095 raw / 180,979 Brotli bytes with zero imports; the cap is that
+// plus ~5%, mirroring the other modules. Most of the mass is the shared
+// retrieval metadata code the planner sits on, not the planner itself.
+const TASKS_BROTLI_CAP = 190_000;
 // The workflows module is lazily loaded like Mermaid (fetched only when a
 // Bases view, daily note, object type, tag tree, graph, conflict, or table
 // recalculation is used). Measured after the split from pkm_web
@@ -99,6 +110,7 @@ const CAPS = {
   "pkm_web.wasm": WEB_BROTLI_CAP,
   "pkm_mermaid_web.wasm": MERMAID_BROTLI_CAP,
   "pkm_sheets_web.wasm": SHEETS_BROTLI_CAP,
+  "pkm_tasks_web.wasm": TASKS_BROTLI_CAP,
   "pkm_workflows_web.wasm": WORKFLOWS_BROTLI_CAP,
   "pkm_workflows.wasm": WORKFLOWS_BROTLI_CAP,
   "pkm_hearth_web.wasm": HEARTH_BROTLI_CAP,
@@ -106,10 +118,14 @@ const CAPS = {
   "pkm_template.wasm": TEMPLATE_BROTLI_CAP,
   "pkm_attachments_web.wasm": ATTACHMENTS_BROTLI_CAP,
 };
+// The public/ copies carry short names (pkm_mermaid.wasm, pkm_tasks.wasm);
+// enforce the same caps on them so web_checks.sh is not a silent pass.
+const PUBLIC_ALIASES = { "pkm_mermaid.wasm": "pkm_mermaid_web.wasm", "pkm_tasks.wasm": "pkm_tasks_web.wasm" };
 const name = basename(path);
-if (name in CAPS) {
-  if (brotli.length > CAPS[name]) {
-    console.error(`${name} is ${brotli.length} Brotli bytes; the cap is ${CAPS[name]}.`);
+const capName = PUBLIC_ALIASES[name] ?? name;
+if (capName in CAPS) {
+  if (brotli.length > CAPS[capName]) {
+    console.error(`${name} is ${brotli.length} Brotli bytes; the cap is ${CAPS[capName]}.`);
     process.exitCode = 1;
   }
   if (imports !== 0) {

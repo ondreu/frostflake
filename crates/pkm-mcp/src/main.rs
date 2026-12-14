@@ -1376,6 +1376,20 @@ struct DeleteNote {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct TrashPath {
+    /// The trashed file's vault-relative path, as list_trash reported it
+    /// (under `.trash/`).
+    trash_path: String,
+    /// List what would happen without writing (default false). Works
+    /// without --allow-write for restore_from_trash; delete_forever
+    /// still needs --allow-write even for its dry run.
+    dry_run: Option<bool>,
+    /// The trashed file's revision, as list_trash reported it. A stale
+    /// revision refuses and changes nothing.
+    expected_revision: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct PinNote {
     /// Path to an existing note relative to the vault root.
     path: String,
@@ -1548,6 +1562,20 @@ struct AddTask {
     target: Option<String>,
     /// Local time as RFC 3339 with a UTC offset, for today's date in tests.
     now: Option<String>,
+    /// Due date: YYYY-MM-DD or natural words (tomorrow, fri, next week).
+    /// Composed in Obsidian Tasks syntax; a due date already in `text`
+    /// wins and is not duplicated.
+    due: Option<String>,
+    /// Scheduled date, as for `due`.
+    scheduled: Option<String>,
+    /// Start date, as for `due`.
+    start: Option<String>,
+    /// Priority: highest, high, medium, low, or lowest.
+    priority: Option<String>,
+    /// Repeat rule text, e.g. "every week" or "every weekday when done".
+    repeat: Option<String>,
+    /// Extra tags for the line (with or without `#`).
+    tags: Option<Vec<String>>,
 }
 
 /// The omitted-argument default for `ListTasks::global_filter`: `None` means
@@ -1972,6 +2000,39 @@ struct CompleteTask {
     /// Why you change the task, recorded in the audit log: one line of at
     /// most 200 characters, without note text.
     reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EditTask {
+    /// Path to the note holding the task, relative to the vault root.
+    path: String,
+    /// 1-based line number of the task (from list_tasks). Give line or
+    /// task_id.
+    line: Option<usize>,
+    /// A trailing block id (`^id` or bare id) addressing the task line.
+    task_id: Option<String>,
+    /// due, scheduled, start, priority, or repeat.
+    field: EditTaskField,
+    /// New value: a date (YYYY-MM-DD or natural words like tomorrow or
+    /// next friday) for the date fields, a priority name, or repeat
+    /// rule text. Omit or null removes the field.
+    value: Option<String>,
+    /// Plan only: report the planned line without writing (default
+    /// false). Works without --allow-write.
+    dry_run: Option<bool>,
+    /// Why you change the task, recorded in the audit log: one line of at
+    /// most 200 characters, without note text.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum EditTaskField {
+    Due,
+    Scheduled,
+    Start,
+    Priority,
+    Repeat,
 }
 
 #[derive(Clone)]
@@ -2596,6 +2657,9 @@ impl Server {
             tool_router.remove_route("edit_mermaid");
             tool_router.remove_route("pin_note");
             tool_router.remove_route("unpin_note");
+            // restore_from_trash still previews with dry_run when read-only;
+            // delete_forever needs explicit write mode even for its dry run.
+            tool_router.remove_route("delete_forever");
             // complete_task still previews with dry_run when read-only.
             tool_router.remove_route("undo_batch");
             for name in [
@@ -2635,8 +2699,10 @@ impl Server {
             tool_router.remove_route("create_note");
             tool_router.remove_route("capture");
             tool_router.remove_route("add_task");
+            tool_router.remove_route("edit_task");
             tool_router.remove_route("create_object");
             tool_router.remove_route("create_drawing");
+            tool_router.remove_route("delete_forever");
             tool_router.remove_route("edit_drawing");
             tool_router.remove_route("explain_change");
             tool_router.remove_route("undo_batch");
@@ -3369,7 +3435,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Add a task line to a note through the shared write path. With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs --allow-write and a batch journal.",
+        description = "Add a task line to a note through the shared write path. With no target, append it to today's daily note and create that note through the daily-notes path when it is missing; the vault's global filter tag is added to the line. Optional due, scheduled, and start accept YYYY-MM-DD or natural words (tomorrow, fri, next week) and are composed in Obsidian Tasks syntax (a date already in text wins); priority is highest/high/medium/low/lowest, repeat is rule text like \"every week\", tags are extra #tags. Bytes outside the inserted line are preserved. Returns the note path, its new revision, and the inserted byte range. Needs --allow-write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -3395,6 +3461,22 @@ impl Server {
         }
         let vault = Arc::clone(&self.vault);
         let writable = self.allow_write;
+        // Clone the owned inputs so the blocking closure can be 'static.
+        let text = input.text.clone();
+        let target = input.target.clone();
+        let now = input.now.clone();
+        let due = input.due.clone();
+        let scheduled = input.scheduled.clone();
+        let start = input.start.clone();
+        let priority = input.priority.clone();
+        let repeat = input.repeat.clone();
+        let tags = input.tags.clone().unwrap_or_default();
+        let has_fields = due.is_some()
+            || scheduled.is_some()
+            || start.is_some()
+            || priority.is_some()
+            || repeat.is_some()
+            || !tags.is_empty();
         let result = tokio::task::spawn_blocking(move || {
             // MCP only: omitted settings follow the vault's detected
             // convention (the documented behaviour for an agent in an
@@ -3403,13 +3485,33 @@ impl Server {
             let daily = vault
                 .detected_daily_settings()
                 .unwrap_or_else(|| vault.daily_settings());
-            vault.add_task(
-                &input.text,
-                input.target.as_deref(),
-                input.now.as_deref(),
-                writable,
-                Some(&daily),
-            )
+            if has_fields {
+                let tag_refs: Vec<&str> = tags.iter().map(String::as_str).collect();
+                let fields = pkm_vault_fs::AddTaskFields {
+                    due: due.as_deref(),
+                    scheduled: scheduled.as_deref(),
+                    start: start.as_deref(),
+                    priority: priority.as_deref(),
+                    repeat: repeat.as_deref(),
+                    tags: &tag_refs,
+                };
+                vault.add_task_fields(
+                    &text,
+                    target.as_deref(),
+                    now.as_deref(),
+                    writable,
+                    Some(&fields),
+                    Some(&daily),
+                )
+            } else {
+                vault.add_task(
+                    &text,
+                    target.as_deref(),
+                    now.as_deref(),
+                    writable,
+                    Some(&daily),
+                )
+            }
         })
         .await
         .map_err(|_| ErrorData::internal_error("Task append failed", None))?;
@@ -4941,7 +5043,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Delete one note (or sheet, canvas, base, or plain drawing) at its expected_revision. Inbound links are not rewritten: they break, and the result lists them as broken_links (path, link, target, start_byte, end_byte). First call with dry_run true: the result lists broken_links without writing; it works without --allow-write. Then call again with dry_run false, the same path and expected_revision, and a new batch_id. A stale expected_revision returns a conflict and deletes nothing. Resending the same batch_id after an interrupted reply finishes the delete and reports the first outcome. Writing needs --allow-write and batch state.",
+        description = "Move one note (or sheet, canvas, base, or plain drawing) to the trash at its expected_revision: the file moves to `.trash/<its path>` (numbered on repeats) instead of being removed, so it stays restorable with list_trash and restore_from_trash. Inbound links are not rewritten: they break, and the result lists them as broken_links (path, link, target, start_byte, end_byte) and trash_path. First call with dry_run true: the result lists broken_links and trash_path without writing; it works without --allow-write. Then call again with dry_run false, the same path and expected_revision, and a new batch_id. A stale expected_revision returns a conflict and moves nothing. Resending the same batch_id after an interrupted reply finishes the delete and reports the first outcome. Writing needs --allow-write and batch state.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -5009,6 +5111,175 @@ impl Server {
             .as_ref()
             .is_ok_and(|value| value["status"] == "applied");
         if applied {
+            self.written(vault_result(result))
+        } else {
+            vault_result(result)
+        }
+    }
+
+    #[tool(
+        description = "List the files waiting in the vault trash (`.trash/`): each entry names its trash_path, original_path, original_folder, name, deleted_at_ms, and revision. Newest deletion first. Read-only; needs no --allow-write.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn list_trash(&self) -> Result<CallToolResult, ErrorData> {
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let entries = vault.list_trash()?;
+            let mut out = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let revision = vault.trash_revision(&entry.trash_path)?.to_string();
+                out.push(json!({
+                    "trash_path": entry.trash_path,
+                    "original_path": entry.original_path,
+                    "original_folder": entry.original_folder,
+                    "name": entry.name,
+                    "deleted_at_ms": entry.deleted_at_ms,
+                    "revision": revision,
+                }));
+            }
+            Ok::<_, VaultError>(json!({ "entries": out }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Trash list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Restore one trashed file to its original path: the bytes move back unchanged, so links to the path work again. When the original path is now taken, the file lands at the next free numbered name and the result says so (taken: true, path). First call with dry_run true to see the destination without writing. A stale expected_revision (as list_trash reported it) returns a conflict and restores nothing. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn restore_from_trash(
+        &self,
+        Parameters(input): Parameters<TrashPath>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to write; dry_run works without it.",
+            })));
+        }
+        let trash_path = input.trash_path.clone();
+        let expected = input.expected_revision.clone();
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let current = vault.trash_revision(&trash_path)?.to_string();
+            if let Some(expected) = &expected
+                && *expected != current
+            {
+                return Ok(json!({
+                    "error": "conflict",
+                    "current_revision": current,
+                    "trash_path": trash_path,
+                }));
+            }
+            if dry_run {
+                let original = vault
+                    .list_trash()?
+                    .into_iter()
+                    .find(|entry| entry.trash_path == trash_path)
+                    .map(|entry| entry.original_path)
+                    .ok_or(VaultError::InvalidTrashPath)?;
+                return Ok(json!({
+                    "dry_run": true,
+                    "trash_path": trash_path,
+                    "original_path": original,
+                    "revision": current,
+                }));
+            }
+            let receipt = vault.restore_from_trash(&trash_path)?;
+            Ok(json!({
+                "dry_run": false,
+                "trash_path": trash_path,
+                "path": receipt.path,
+                "original_path": receipt.original_path,
+                "taken": receipt.taken,
+                "revision": current,
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Restore task failed", None))?;
+        let applied = result
+            .as_ref()
+            .is_ok_and(|value| value.get("taken").is_some() || value.get("path").is_some());
+        if applied && !dry_run {
+            self.written(vault_result(result))
+        } else {
+            vault_result(result)
+        }
+    }
+
+    #[tool(
+        description = "Delete one trashed file forever: the file and its trash sidecar are removed permanently (this cannot be undone; restore_from_trash before this point is the way back). Explicit write mode only (--allow-write required even for dry_run). First call with dry_run true: the result names the entry without writing. Then call again with dry_run false and the same expected_revision (as list_trash reported it); a stale revision returns a conflict and deletes nothing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_forever(
+        &self,
+        Parameters(input): Parameters<TrashPath>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "delete_forever needs explicit write mode (--allow-write), dry runs included.",
+            })));
+        }
+        let dry_run = input.dry_run.unwrap_or(false);
+        let trash_path = input.trash_path.clone();
+        let expected = input.expected_revision.clone();
+        let vault = Arc::clone(&self.vault);
+        let result = tokio::task::spawn_blocking(move || {
+            let current = vault.trash_revision(&trash_path)?.to_string();
+            if let Some(expected) = &expected
+                && *expected != current
+            {
+                return Ok(json!({
+                    "error": "conflict",
+                    "current_revision": current,
+                    "trash_path": trash_path,
+                }));
+            }
+            if dry_run {
+                let entry = vault
+                    .list_trash()?
+                    .into_iter()
+                    .find(|entry| entry.trash_path == trash_path)
+                    .ok_or(VaultError::InvalidTrashPath)?;
+                return Ok(json!({
+                    "dry_run": true,
+                    "trash_path": trash_path,
+                    "original_path": entry.original_path,
+                    "revision": current,
+                }));
+            }
+            vault.delete_forever(&trash_path)?;
+            Ok(json!({
+                "dry_run": false,
+                "trash_path": trash_path,
+                "deleted_forever": true,
+                "revision": current,
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Delete forever task failed", None))?;
+        let applied = result
+            .as_ref()
+            .is_ok_and(|value| value.get("deleted_forever").is_some());
+        if applied && !dry_run {
             self.written(vault_result(result))
         } else {
             vault_result(result)
@@ -5299,7 +5570,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). action done marks it done (adding the planner's completion field in the line's form), open reopens it, reschedule sets the due date (date, YYYY-MM-DD) in the line's own form. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, and due. Writing needs --allow-write.",
+        description = "Check off, reopen, or reschedule one task line, byte-exactly through the shared task planner: the line keeps its own form (Dataview [due:: ...] fields, Tasks-plugin emoji dates, or a plain date) and every other byte of the note stays. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). action done marks it done (adding the completion field in the line's form; a recurring task also spawns its next occurrence after the line, returned as next_line), open reopens it, reschedule sets the due date (date: YYYY-MM-DD or natural words like tomorrow or next friday) in the line's own form. First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, due, and next_line when one spawned. Writing needs --allow-write.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5369,6 +5640,84 @@ impl Server {
             })
             .await
             .map_err(|_| ErrorData::internal_error("Task completion task failed", None))?;
+        let result = vault_result(result);
+        if dry_run {
+            return result;
+        }
+        self.written(result)
+    }
+
+    #[tool(
+        description = "Set or remove one inline field of a task line through the shared task planner, in the line's own form (Dataview fields, Tasks-plugin emoji, or the line's existing style): field is due, scheduled, start, priority, or repeat; value is a date (YYYY-MM-DD or natural words like tomorrow or next friday) for the date fields, a priority name, or repeat rule text; omit value to remove the field. Address the line by line (1-based, from list_tasks) or by task_id (a trailing ^block-id). First call with dry_run true to see the planned line without writing; it works without --allow-write. Returns path, revision, line, byte range, replacement, status, and due. Writing needs --allow-write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn edit_task(
+        &self,
+        Parameters(input): Parameters<EditTask>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let dry_run = input.dry_run.unwrap_or(false);
+        if !dry_run && !self.allow_write {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "read_only",
+                "message": "Start the server with --allow-write to change a task field; dry_run works without it.",
+            })));
+        }
+        if input.line.is_none() && input.task_id.is_none() {
+            return Ok(CallToolResult::structured_error(json!({
+                "error": "invalid_request",
+                "message": "Give line or task_id.",
+            })));
+        }
+        let field = match input.field {
+            EditTaskField::Due => pkm_retrieval::metadata::TaskField::Due,
+            EditTaskField::Scheduled => pkm_retrieval::metadata::TaskField::Scheduled,
+            EditTaskField::Start => pkm_retrieval::metadata::TaskField::Start,
+            EditTaskField::Priority => pkm_retrieval::metadata::TaskField::Priority,
+            EditTaskField::Repeat => pkm_retrieval::metadata::TaskField::Repeat,
+        };
+        let vault = Arc::clone(&self.vault);
+        let path = input.path.clone();
+        let reason = input.reason.clone();
+        let value = input.value.clone();
+        let result =
+            tokio::task::spawn_blocking(move || -> Result<serde_json::Value, VaultError> {
+                if dry_run {
+                    let receipt = vault.edit_task(pkm_vault_fs::EditTaskRequest {
+                        path: &path,
+                        line: input.line,
+                        task_id: input.task_id.as_deref(),
+                        field,
+                        value: value.as_deref(),
+                        reason: reason.as_deref(),
+                        dry_run: true,
+                    })?;
+                    let mut value =
+                        serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
+                    value["dry_run"] = json!(true);
+                    return Ok(value);
+                }
+                let receipt = vault.edit_task(pkm_vault_fs::EditTaskRequest {
+                    path: &path,
+                    line: input.line,
+                    task_id: input.task_id.as_deref(),
+                    field,
+                    value: value.as_deref(),
+                    reason: reason.as_deref(),
+                    dry_run: false,
+                })?;
+                let mut value = serde_json::to_value(&receipt).map_err(std::io::Error::other)?;
+                if let Some(status) = index_after_write(&vault, vec![path.clone()]) {
+                    value["search_index"] = serde_json::to_value(status).unwrap_or_default();
+                }
+                Ok(value)
+            })
+            .await
+            .map_err(|_| ErrorData::internal_error("Task field edit task failed", None))?;
         let result = vault_result(result);
         if dry_run {
             return result;
