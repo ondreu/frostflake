@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getHearthTemplate } from "../src/hearth-templates.ts";
+import { getHabitTemplate as getHearthTemplate } from "../src/hearth-habit-template.ts";
 import { parseVaultManifest } from "../src/artifact-vault-api.ts";
 
 test("habit tracker starter declares daily-note properties, not in-card state", () => {

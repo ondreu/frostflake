@@ -148,7 +148,7 @@ test("setting a daily property refuses a stale revision without writing bytes", 
   const sources = { "Daily/2026-12-14.md": BODY };
   await assert.rejects(setDailyProperty(fakeHost(state, sources), parseVaultManifest(manifestSource)!, {
     day: "2026-12-14", key: "run:read", value: true,
-  }, settings), /conflict|changed/i);
+  }, settings), (error) => (error as { code?: string }).code === "conflict");
   assert.equal(sources["Daily/2026-12-14.md"], BODY);
   assert.equal(state.edits.length, 1);
 });
@@ -218,7 +218,8 @@ test("CSV manifest declares a fixed path and declared columns", async () => {
 test("CSV query returns only declared columns and keyed rows in range", async () => {
   const state = fresh();
   const result = await queryCsvRows(csvHost(state), csvManifest(), { from: "2026-12-13", to: "2026-12-14" });
-  assert.deepEqual(result, { "2026-12-14": { "run:read": "false" }, "2026-12-13": { "run:read": "false" } });
+  assert.deepEqual(result, { "2026-12-14": { "run:read": "false", note: "keep, comma" },
+    "2026-12-13": { "run:read": "false", note: "other" } });
 });
 
 test("CSV query refuses an undeclared column before reading the file", async () => {
@@ -260,6 +261,6 @@ test("CSV upsert refuses undeclared columns and stale revisions without writing"
   const host = csvHost(state, sources);
   await assert.rejects(upsertCsvRow(host, csvManifest(), { key: "2026-12-14", cells: { secret: "x" } }), /not declared/);
   state.stale = true;
-  await assert.rejects(upsertCsvRow(host, csvManifest(), { key: "2026-12-14", cells: { "run:read": "true" } }), /conflict|changed/i);
+  await assert.rejects(upsertCsvRow(host, csvManifest(), { key: "2026-12-14", cells: { "run:read": "true" } }), (error) => (error as { code?: string }).code === "conflict");
   assert.equal(sources["Attachments/habits.csv"], CSV);
 });
