@@ -63,6 +63,13 @@ pub trait Transport {
     async fn checkpoints(&self) -> Result<Vec<Checkpoint>, SyncError>;
     /// Stores a checkpoint signed by this device after an accepted push.
     async fn publish_checkpoint(&self, checkpoint: &Checkpoint) -> Result<(), SyncError>;
+    /// Every shared pending-conflict record, with its seal. Default empty
+    /// for transports that do not serve them.
+    async fn conflicts(&self) -> Result<Vec<crate::ConflictPublish>, SyncError> { Ok(Vec::new()) }
+    /// Publishes one shared pending-conflict record. Default no-op.
+    async fn publish_conflict(&self, _publish: &crate::ConflictPublish) -> Result<(), SyncError> { Ok(()) }
+    /// Answers a shared record. Default no-op.
+    async fn resolve_conflict(&self, _file: crate::FileId, _pending: crate::VersionId) -> Result<(), SyncError> { Ok(()) }
 }
 
 /// The device's pinned history trust, supplied by `pkm-sync-keys` so native,
@@ -519,6 +526,9 @@ pub struct Engine<'a, T, R, S> {
     /// The device name recorded in version metadata. Rename-versus-rename
     /// ties break toward the smaller device name (step 3).
     pub device: String,
+    /// This device's id, publisher of shared conflict records. `None` on
+    /// read-only/history engines that cannot publish.
+    pub device_id: Option<DeviceId>,
     /// The device's clock for display only, in milliseconds.
     pub now_ms: u64,
     pub transport: &'a T,
@@ -575,6 +585,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 self.send(&mut state, pending, &mut report, guard).await?;
             }
             self.pull(&mut state, &mut report, &rules, guard).await?;
+            self.publish_shared(&state).await;
             let changes = self.scan(&state, &mut report, &rules).await?;
             if changes.is_empty() {
                 report.converged = true;
@@ -818,6 +829,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         guard: &dyn HistoryGuard,
     ) -> Result<(), SyncError> {
         self.check_history(state, guard).await?;
+        self.refresh_shared(state).await;
         let mut local = LocalView::new(self.local_revisions(rules).await?);
         if state.restore_rewind {
             state.restore_rewind = false;
@@ -2146,10 +2158,109 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         );
     }
 
+    /// The record to publish for a local pending conflict, sealed for the
+    /// server. `None` when this engine cannot publish (no device id).
+    fn shared_record(&self, file: FileId, record: &PendingRecord, state: &SyncState) -> Option<crate::ConflictPublish> {
+        let publisher = self.device_id?;
+        let head = state.files.get(&file)?;
+        if head.deleted { return None; }
+        let shared = crate::ConflictRecord {
+            file, path: record.path.clone(), kind: record.kind.clone(), ranges: record.ranges.clone(),
+            base_revision: record.base_revision.clone(), shown_revision: record.shown_revision.clone(),
+            other_revision: record.other_revision.clone(), binary: record.binary,
+            pending_revision: head.version, publisher, key_epoch: self.keys.current_epoch(),
+        };
+        let sealed = crate::protocol::seal_conflict_record(self.keys, self.vault, &shared).ok()?;
+        let digest = shared.digest(self.vault);
+        Some(crate::ConflictPublish { record: shared, sealed, digest })
+    }
+
+    /// Adopts shared records and prunes local ones the server no longer
+    /// holds for the current head (answered elsewhere, or superseded).
+    async fn refresh_shared(&self, state: &mut SyncState) {
+        let Ok(publishes) = self.transport.conflicts().await else { return };
+        let mut changed = false;
+        let shared_files: std::collections::BTreeSet<FileId> = publishes.iter().map(|p| p.record.file).collect();
+        // Prune stale local records: head moved past the record's shown
+        // revision (a resolution or a newer edit landed).
+        let stale: Vec<FileId> = state.conflicts.iter().filter(|(id, record)| {
+            match state.files.get(*id) {
+                Some(file) => !file.deleted && file.revision != record.shown_revision && !state.resolved.contains_key(*id),
+                None => false,
+            }
+        }).map(|(id, _)| *id).collect();
+        for id in stale { state.conflicts.remove(&id); changed = true; }
+        let _ = shared_files;
+        for publish in publishes {
+            let Some(file) = state.files.get(&publish.record.file).cloned() else { continue };
+            if file.deleted || file.version != publish.record.pending_revision { continue; }
+            if state.conflicts.contains_key(&publish.record.file) { continue; }
+            if crate::protocol::open_conflict_record(self.keys, self.vault, &publish.sealed, &publish.record).is_err() { continue; }
+            if publish.digest != publish.record.digest(self.vault) { continue; }
+            state.conflicts.insert(publish.record.file, PendingRecord {
+                path: if publish.record.path.is_empty() { file.path.clone() } else { publish.record.path.clone() },
+                base_revision: publish.record.base_revision.clone(),
+                shown_revision: publish.record.shown_revision.clone(),
+                other_revision: publish.record.other_revision.clone(),
+                kind: publish.record.kind.clone(),
+                ranges: publish.record.ranges.clone(),
+                heads: vec![publish.record.pending_revision.to_string()],
+                binary: publish.record.binary,
+            });
+            changed = true;
+        }
+        if changed { let _ = self.store.save(state).await; }
+    }
+
+    /// Publishes every local pending record (best effort: a transport
+    /// without the endpoint is a no-op in the trait default).
+    async fn publish_shared(&self, state: &SyncState) {
+        let records: Vec<(FileId, PendingRecord)> = state.conflicts.iter().map(|(id, r)| (*id, r.clone())).collect();
+        for (file, record) in records {
+            if let Some(publish) = self.shared_record(file, &record, state) {
+                let _ = self.transport.publish_conflict(&publish).await;
+            }
+        }
+    }
+
+    /// Answers a shared record after a local resolution.
+    async fn answer_shared(&self, file: FileId, pending: VersionId) {
+        let _ = self.transport.resolve_conflict(file, pending).await;
+    }
+
     /// The pending-conflict records this device holds, sorted by path.
     /// Each entry names both revisions; the bytes are in server history.
     pub async fn list_pending_conflicts(&self) -> Result<Vec<PendingRecord>, SyncError> {
-        let state = self.store.load().await?.unwrap_or_default();
+        let mut state = self.store.load().await?.unwrap_or_default();
+        // Adopt shared records published by other devices: the showing
+        // side must be the current head revision; the other side's bytes
+        // are fetched from history / bases on demand by resolve.
+        let mut adopted = false;
+        if let Ok(publishes) = self.transport.conflicts().await {
+            for publish in publishes {
+                let Some(file) = state.files.get(&publish.record.file).cloned() else { continue };
+                if file.deleted || file.version != publish.record.pending_revision { continue; }
+                if state.conflicts.contains_key(&publish.record.file) { continue; }
+                // Verify the seal before trusting any field.
+                match crate::protocol::open_conflict_record(self.keys, self.vault, &publish.sealed, &publish.record) {
+                    Ok(_) => {}
+                    Err(_) => continue,
+                }
+                if publish.digest != publish.record.digest(self.vault) { continue; }
+                state.conflicts.insert(publish.record.file, PendingRecord {
+                    path: if publish.record.path.is_empty() { file.path.clone() } else { publish.record.path.clone() },
+                    base_revision: publish.record.base_revision.clone(),
+                    shown_revision: publish.record.shown_revision.clone(),
+                    other_revision: publish.record.other_revision.clone(),
+                    kind: publish.record.kind.clone(),
+                    ranges: publish.record.ranges.clone(),
+                    heads: vec![publish.record.pending_revision.to_string()],
+                    binary: publish.record.binary,
+                });
+                adopted = true;
+            }
+        }
+        if adopted { let _ = self.store.save(&state).await; }
         let mut out: Vec<PendingRecord> = state.conflicts.values().cloned().collect();
         out.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(out)
@@ -2177,6 +2288,14 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         else {
             return Ok(false);
         };
+        let shared_pending = state.files.get(&file_id).map(|f| f.version);
+        // Other side may not be in this device's bases (adopted record):
+        // fetch it from server history before any write.
+        if self.store.load_base(&record.other_revision).await?.is_none() {
+            if let Ok(bytes) = self.read_note_version(path, &record.other_revision).await {
+                let _ = self.store.save_base(&record.other_revision, &bytes).await;
+            }
+        }
         // Read the bytes at the path rather than listing: a path held by a
         // large local file is absent from the listing but very much there.
         let current_bytes = self
@@ -2195,6 +2314,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             ConflictChoice::KeepShown => {
                 if current_revision == record.shown_revision {
                     state.conflicts.remove(&file_id);
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                     return self.store.save(&state).await.map(|_| true);
                 }
                 if !oversized && current_revision == record.other_revision {
@@ -2202,6 +2322,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // bytes: the sides agree again and the record dissolves
                     // without touching the file.
                     state.conflicts.remove(&file_id);
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                     return self.store.save(&state).await.map(|_| true);
                 }
                 if !oversized {
@@ -2213,6 +2334,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         .save_base(&current_revision, &current_bytes)
                         .await?;
                     state.conflicts.remove(&file_id);
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                     state.resolved.insert(file_id, current_revision);
                     return self.store.save(&state).await.map(|_| true);
                 }
@@ -2227,6 +2349,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .write(path, &bytes, Some(&current_revision))
                     .await?;
                 state.conflicts.remove(&file_id);
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                 self.store.save(&state).await?;
                 Ok(true)
             }
@@ -2236,6 +2359,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     // kept as-is): remember it until the next round so a
                     // pull does not re-pend the answer.
                     state.conflicts.remove(&file_id);
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                     state
                         .resolved
                         .insert(file_id, record.other_revision.clone());
@@ -2255,6 +2379,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     .write(path, &bytes, Some(&current_revision))
                     .await?;
                 state.conflicts.remove(&file_id);
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                 // Remember the chosen revision until the push lands, so a pull
                 // that re-offers the shown side does not re-pend the answer.
                 state
@@ -2283,6 +2408,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                         .write(path, &bytes, Some(&current_revision))
                         .await?;
                     state.conflicts.remove(&file_id);
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                     state
                         .resolved
                         .insert(file_id, record.other_revision.clone());
@@ -2331,6 +2457,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 let sibling = free_numbered(path, &taken);
                 self.replica.write(&sibling, &sibling_bytes, None).await?;
                 state.conflicts.remove(&file_id);
+                    if let Some(p) = shared_pending { let _ = self.transport.resolve_conflict(file_id, p).await; }
                 if marker {
                     state
                         .resolved
@@ -3023,6 +3150,7 @@ mod tests {
             vault,
             keys: &key,
             device: "Phone".into(),
+            device_id: None,
             now_ms: 0,
             transport: &transport,
             replica: &replica,
@@ -3112,6 +3240,7 @@ mod tests {
             vault,
             keys: &key,
             device: "Phone".into(),
+            device_id: None,
             now_ms: 0,
             transport: &transport,
             replica: &replica,
@@ -3250,6 +3379,7 @@ mod tests {
             vault,
             keys: &key,
             device: "Phone".into(),
+            device_id: None,
             now_ms: 0,
             transport: &transport,
             replica: &replica,
@@ -3279,6 +3409,7 @@ mod tests {
             vault,
             keys: &key,
             device: "Phone".into(),
+            device_id: None,
             now_ms: 0,
             transport: &transport,
             replica: &replica,
@@ -3375,6 +3506,7 @@ mod tests {
             vault,
             keys: &key,
             device: "Phone".into(),
+            device_id: None,
             now_ms: 0,
             transport: &transport,
             replica: &replica,
@@ -3564,6 +3696,7 @@ mod tests {
             vault,
             keys: &keys,
             device: "Phone".into(),
+            device_id: None,
             now_ms: 0,
             transport: &transport,
             replica: &replica,
@@ -3592,6 +3725,7 @@ mod tests {
             vault,
             keys: &keys,
             device: "Phone".into(),
+            device_id: None,
             now_ms: 0,
             transport: &transport,
             replica: &replica,

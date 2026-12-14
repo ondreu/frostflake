@@ -112,6 +112,15 @@ impl Transport for Direct<'_> {
             .publish_checkpoint(self.vault, checkpoint)
             .map_err(server_error)
     }
+    async fn conflicts(&self) -> Result<Vec<pkm_sync::ConflictPublish>, SyncError> {
+        Ok(self.store.get().conflicts(self.vault).map_err(server_error)?)
+    }
+    async fn publish_conflict(&self, publish: &pkm_sync::ConflictPublish) -> Result<(), SyncError> {
+        self.store.get().publish_conflict(self.vault, self.device, publish).map_err(server_error)
+    }
+    async fn resolve_conflict(&self, file: pkm_sync::FileId, pending: pkm_sync::VersionId) -> Result<(), SyncError> {
+        self.store.get().resolve_conflict(self.vault, file, pending).map_err(server_error)
+    }
 }
 
 /// A replica that keeps bytes without a merge layer, so the generated edits
@@ -257,6 +266,7 @@ impl Device<'_> {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.device),
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
             replica: &self.replica,
@@ -281,6 +291,7 @@ impl Device<'_> {
             vault: self.transport.vault,
             keys: self.key,
             device: self.name.clone(),
+            device_id: Some(self.transport.device),
             now_ms: 1_796_556_180_000,
             transport: &self.transport,
             replica: &self.replica,
