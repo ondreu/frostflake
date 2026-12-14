@@ -2447,23 +2447,23 @@ pub fn plan_view_edit(source: &str, edit: &ViewEdit) -> Result<Vec<BasePatch>, S
                 if let Some(disk) = disk_type
                     && is_view(start)
                 {
-                        let line = lines[start].trim_end_matches(['\n', '\r']);
-                        if line
-                            .strip_prefix("  - ")
-                            .and_then(|rest| rest.strip_prefix("type:"))
-                            .is_some()
-                        {
-                            let from = offset(&lines, start) + 4;
-                            let to = offset(&lines, start + 1);
-                            let replacement = format!("type: {}\n", yaml_scalar(disk));
-                            if source[from..to] != replacement {
-                                patches.push(BasePatch {
-                                    start: from,
-                                    end: to,
-                                    replacement,
-                                });
-                            }
+                    let line = lines[start].trim_end_matches(['\n', '\r']);
+                    if line
+                        .strip_prefix("  - ")
+                        .and_then(|rest| rest.strip_prefix("type:"))
+                        .is_some()
+                    {
+                        let from = offset(&lines, start) + 4;
+                        let to = offset(&lines, start + 1);
+                        let replacement = format!("type: {}\n", yaml_scalar(disk));
+                        if source[from..to] != replacement {
+                            patches.push(BasePatch {
+                                start: from,
+                                end: to,
+                                replacement,
+                            });
                         }
+                    }
                 }
                 let block = if hints.is_empty() {
                     String::new()
