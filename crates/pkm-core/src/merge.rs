@@ -985,7 +985,7 @@ fn merge_both_deleted(base: &str, ours: &str, theirs: &str) -> Option<String> {
             // both sides inserted here and neither kept the base line).
             let (rb, ro, rt) = (&bl[b..eb], &ol[o..eo], &tl[t..et]);
             let mut merged = merge_region_lines(rb, ro, rt)?;
-            out.append(&mut merged);
+            out.push_str(&merged);
         }
         if eb >= bl.len() {
             break;
