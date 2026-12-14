@@ -1,5 +1,12 @@
 # Verification
 
+## Encryption at rest, OS level (December 14, 2026, iris/at-rest)
+
+- `pkm-core::at_rest` parses `/proc/self/mountinfo` and sysfs dm data; 9 tests (LUKS, plain, btrfs on dm-crypt, overlay, tmpfs, fuse, fscrypt). RED at test-only `6e03ed19` (unresolved import), GREEN at `0794b135`.
+- Read-only run on the Bazzite desktop: `/var/home` is LUKS2 (encrypted); the Data disk is plain ext4 (not encrypted); root overlay and fuse mounts report unknown.
+- `web_spike.mjs` reads Settings → Vault's at-rest line; `desktop_window.mjs` checks the native answer.
+- Merged with the Android secret-store fix in gate `claude/gate-aa` `4b24c520`, run 49253583631: all six jobs green.
+
 ## Recovery-kit restore rejoins its vault (December 13, 2026, iris/android-kit-restore)
 
 Bug: Restore from recovery kit claimed a brand-new vault on a fresh
