@@ -283,7 +283,8 @@ const TYPES = JSON.stringify({ version: 1, types: [{ name: "Person", folder: "Pe
   const [code, plan] = call("pkm_seed_plan", { today: "2026-12-11" });
   assert.equal(code, 0, JSON.stringify(plan));
   assert.ok(Array.isArray(plan.files) && plan.files.length > 0, JSON.stringify(plan).slice(0, 200));
-  assert.ok(plan.files.some((f) => f.path === ".frostflake/types.json"), JSON.stringify(plan.files.map((f) => f.path)));
+  assert.ok(!plan.files.some((f) => f.path === ".frostflake/types.json"), JSON.stringify(plan.files.map((f) => f.path)));
+  assert.ok(plan.files.some((f) => f.path === "Templates/Person.md"), JSON.stringify(plan.files.map((f) => f.path)));
   assert.ok(plan.files.some((f) => f.path === "Daily/2026-12-11.md"), JSON.stringify(plan.files.map((f) => f.path)));
   assert.equal(call("pkm_seed_plan", {})[0], 5);
 }
