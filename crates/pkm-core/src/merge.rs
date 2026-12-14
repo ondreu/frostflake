@@ -1987,6 +1987,41 @@ mod tests {
     }
 
     #[test]
+    fn a_fence_insertion_merges_with_another_lines_edit() {
+        // December 2026 sync gaps: an insertion inside a fence opposite an
+        // edit to a different fence line merges line by line; the same
+        // line edited differently still conflicts.
+        let base = "```\nlet a = 1;\nlet b = 2;\n```\n";
+        let ours = "```\nlet a = 1;\nlet c = 3;\nlet b = 2;\n```\n";
+        let theirs = "```\nlet a = 10;\nlet b = 2;\n```\n";
+        assert_eq!(
+            clean(base, ours, theirs),
+            "```\nlet a = 10;\nlet c = 3;\nlet b = 2;\n```\n"
+        );
+        let same_line = "```\nlet a = 10;\nlet b = 2;\n```\n";
+        let other_line = "```\nlet a = 99;\nlet b = 2;\n```\n";
+        assert_eq!(merge3(base, &same_line, &other_line), Merge::Conflict);
+    }
+
+    #[test]
+    fn lines_deleted_by_both_sides_do_not_block_disjoint_edits() {
+        // December 2026 sync gaps: both sides deleted the same middle
+        // line; each edited a different remaining line. The deletions
+        // agree, so the edits merge.
+        let base = "One\nTwo\nThree\n";
+        let ours = "One ours\nThree\n";
+        let theirs = "One\nThree theirs\n";
+        assert_eq!(clean(base, ours, theirs), "One ours\nThree theirs\n");
+        assert_eq!(clean(base, theirs, ours), "One ours\nThree theirs\n");
+        // A word deleted against an edit of the same words still conflicts
+        // (no base line survives to carry the merge).
+        let base = "Plan the pump check today.\n";
+        let ours = "Plan the valve check today.\n";
+        let theirs = "Plan today.\n";
+        assert_eq!(merge3(base, ours, theirs), Merge::Conflict);
+    }
+
+    #[test]
     fn conflict_info_names_the_overlap_for_the_prompt() {
         let base = "The pump is noisy.\n";
         let ours = "The pump is loud.\n";

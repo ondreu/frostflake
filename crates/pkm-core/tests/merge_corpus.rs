@@ -139,7 +139,7 @@ const CASES: &[Case] = &[
         "```\nlet a = 1;\nlet c = 3;\nlet b = 2;\n```\n",
         "```\nlet a = 10;\nlet b = 2;\n```\n",
         true,
-        true,
+        false,
     ),
     case(
         "list-other-items",
@@ -283,7 +283,7 @@ const CASES: &[Case] = &[
         "One ours\nThree\n",
         "One\nThree theirs\n",
         true,
-        true,
+        false,
     ),
     case(
         "delete-paragraph-and-edit-other",
