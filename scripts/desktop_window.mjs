@@ -1266,10 +1266,7 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.match(templateText, /frostflake:\n  plural: People\n/);
   assert.match(templateText, /\nactive: true\n/);
   assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /type == "Person"/);
-  // A conditional section in the type template renders through the same
-  // Knap engine as the web and MCP hosts.
-  const knapTemplate = templateText + "\n{% if active %}Active: yes{% endif %}\n";
-  await writeFile(templatePath, knapTemplate);
+  const templateBytes = await readFile(templatePath);
   // The core refuses a key with a space, in words, and writes nothing.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
@@ -1280,6 +1277,11 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.ok((await readFile(templatePath)).equals(templateBytes), "a refused edit writes nothing");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Cancel")));
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
+
+  // A conditional section in the type template renders through the same Knap
+  // engine as the web and MCP hosts.
+  const knapTemplate = templateText + "\n{% if active %}Active: yes{% endif %}\n";
+  await writeFile(templatePath, knapTemplate);
 
   // New object: from the sidebar button, with the type's properties.
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New object\"]') !== null");
