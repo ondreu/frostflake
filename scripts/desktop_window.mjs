@@ -366,7 +366,7 @@ try {
     await writeFile(join(vault, fileNote), encode(tableSource));
     const fileSnap = await window.invoke("read_note", { path: fileNote });
     const imported = await window.invoke("import_attachment", {
-      request: { name: "CSV convert file.csv", bytesBase64: Buffer.from("Name,Qty\nPump,6\n", "utf8").toString("base64") },
+      request: { name: "CSV convert file.csv", bytesBase64: Buffer.from("Name,Qty\nPump,6", "utf8").toString("base64") },
     });
     assert.equal(imported.error, undefined, JSON.stringify(imported));
     assert.equal(imported.ok.path, "Attachments/CSV convert file.csv");
@@ -375,7 +375,7 @@ try {
       patches: [{ startByte: 0, endByte: tableSource.length, replacement: "![[CSV convert file.csv]]\n" }],
     });
     assert.match(await readFile(join(vault, fileNote), "utf8"), /!\[\[CSV convert file\.csv\]\]/);
-    assert.equal(await readFile(join(vault, imported.ok.path), "utf8"), "Name,Qty\nPump,6\n");
+    assert.equal(await readFile(join(vault, imported.ok.path), "utf8"), "Name,Qty\nPump,6");
 
     // A CSV attachment embed reads back as the same grid.
     const embeddedNote = "Data/CSV embedded.md";

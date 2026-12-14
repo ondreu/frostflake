@@ -4524,7 +4524,7 @@ async function csvTables(kind, url) {
     }
     const stored = await exportStore(page);
     assert.match(stored[asFile].toString("utf8"), /!\[\[CSV convert file\.csv\]\]/);
-    assert.equal(stored["Attachments/CSV convert file.csv"]?.toString("utf8"), "Name,Qty\nPump,6\n");
+    assert.equal(stored["Attachments/CSV convert file.csv"]?.toString("utf8"), "Name,Qty\nPump,6");
 
     // 4. A CSV file embed is the same live grid.
     const embedded = "Data/CSV embedded.md";
