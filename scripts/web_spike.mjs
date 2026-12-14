@@ -269,7 +269,22 @@ async function openNote(page, path, view = "source") {
   }
   if (view !== "preview") return;
   if (isDrawingFile(path)) await page.locator(".drawing-editor .excalidraw").waitFor();
-  else await page.locator(".preview .unit, .preview .instruction").first().waitFor();
+  else if (/\.(csv|tsv)$/i.test(path)) await page.locator(".sheet-grid").waitFor();
+  else if (path.endsWith(".canvas")) await page.locator(".canvas-node").first().waitFor();
+  else {
+    await page.locator(".preview .unit, .preview .instruction").first().waitFor();
+    // The mounted editor must also HOLD the caret before callers type without
+    // clicking: the old "Note loaded." status settled after loadNote finished
+    // mounting and focusing the pending paragraph, and typing tests rely on
+    // that settle (a keystroke before focus is dropped). Wait for focus in
+    // the rich editor, or for a selection inside it.
+    await page.waitForFunction(() => {
+      const el = document.activeElement;
+      if (el && el.closest && el.closest(".preview .ProseMirror")) return true;
+      const sel = window.getSelection();
+      return !!(sel && sel.anchorNode && document.querySelector(".preview .ProseMirror")?.contains(sel.anchorNode));
+    }, undefined, { timeout: 5000 }).catch(() => undefined);
+  }
 }
 
 const isDrawingFile = (path) => /\.excalidraw(\.md)?$/i.test(path);

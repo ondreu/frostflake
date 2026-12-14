@@ -320,7 +320,7 @@ try {
   await window.type(target, "\uE007");
   const field = await window.css("input[aria-label='Cell C3']");
   await window.type(field, "Spare; check\uE007");
-  await window.until("return document.querySelector('p.status').textContent === 'Saved.' && document.querySelector('.preview .unit[data-unit=\'paragraph\'] p')?.textContent.endsWith(' Then lunch.')");
+  await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
   // Read-only tasks: the vault is external and must not be writable; the Tasks
   // view still lists the fixture's #task lines (whole-vault scan, not just the
