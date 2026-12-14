@@ -314,16 +314,21 @@ try {
     const looperSource = '<button id="loop">Loop</button><script>document.getElementById("loop").addEventListener("click", async () => { for (;;) { try { await frostflake.query.tasks({ query: "not done" }); } catch { break; } } });</script>';
     const floodSource = '<button id="flood">Flood</button><script>document.getElementById("flood").addEventListener("click", async () => { for (let i = 0; i < 400; i++) { try { await frostflake.query.tasks({ query: "not done" }); } catch { break; } } });</script>';
     const hangSource = '<button id="hang">Hang</button><script>document.getElementById("hang").addEventListener("click", () => { const end = Date.now() + 60000; while (Date.now() < end) {} });</script>';
-    for (const [title, source] of [["Looping card", looperSource], ["Flooding card", floodSource], ["Hanging card", hangSource]]) {
-      await spage.evaluate(async ({ title, source }) => {
+    const safetyCards = [
+      { title: "Looping card", source: looperSource, y: 8 },
+      { title: "Flooding card", source: floodSource, y: 12 },
+      { title: "Hanging card", source: hangSource, y: 16 },
+    ];
+    for (const { title, source, y } of safetyCards) {
+      await spage.evaluate(async ({ title, source, y }) => {
         const host = window.pkmSpike.host;
         const id = crypto.randomUUID();
         await host.hearthCardWrite(id, source, null);
         const layout = (await host.hearthRead()).layout;
         const phoneOrder = Math.max(-1, ...layout.cards.map((c) => c.phoneOrder)) + 1;
-        layout.cards.push({ id, title, phoneOrder, grid: { wide: { x: 0, y: 8, w: 6, h: 4 }, medium: { x: 0, y: 8, w: 4, h: 4 } } });
+        layout.cards.push({ id, title, phoneOrder, grid: { wide: { x: 0, y, w: 6, h: 4 }, medium: { x: 0, y, w: 4, h: 4 } } });
         await host.hearthWrite(layout, (await host.hearthRead()).revision);
-      }, { title, source });
+      }, { title, source, y });
     }
     await spage.reload();
     await spage.locator(".hearth").waitFor();
@@ -358,9 +363,21 @@ try {
     const looping = shearth.getByRole("article", { name: "Looping card", exact: true });
     const flooding = shearth.getByRole("article", { name: "Flooding card", exact: true });
     const hanging = shearth.getByRole("article", { name: "Hanging card", exact: true });
-    await looping.getByRole("button", { name: "Loop", exact: true }).click();
-    await flooding.getByRole("button", { name: "Flood", exact: true }).click();
-    await hanging.getByRole("button", { name: "Hang", exact: true }).click();
+    // A runner starts its worker only once the card is near the viewport and
+    // visible. Scroll first: an off-screen card keeps its generic "Run
+    // artifact" control and never renders the script's own button.
+    async function runSafetyCard(card, label) {
+      await card.scrollIntoViewIfNeeded();
+      const button = card.getByRole("button", { name: label, exact: true });
+      try { await button.waitFor(); }
+      catch (error) {
+        throw new Error(`"${label}" missing in card: ${await card.innerText()}`, { cause: error });
+      }
+      await button.click();
+    }
+    await runSafetyCard(looping, "Loop");
+    await runSafetyCard(flooding, "Flood");
+    await runSafetyCard(hanging, "Hang");
     await spage.waitForFunction(() => document.querySelector(".hearth")?.textContent?.includes("Stopped:"), null, { timeout: 20_000 });
     assert.ok((await shearth.innerText()).includes("Stopped:"), "a stopped card shows its stopped state");
     await spage.getByRole("button", { name: "Quick access", exact: true }).click();
