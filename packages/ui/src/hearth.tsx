@@ -426,10 +426,12 @@ export function Hearth(props: Props) {
       setStatus(t("hearth.recoveryEmpty", "Those cards are already on this dashboard."));
       return;
     }
-    for (const [id, source] of sources) {
-      session.cards.set(id, source);
-      try { await host.hearthCardWrite?.(id, source, null); } catch { /* The session copy stays usable. */ }
-    }
+    // save() writes every source in `sources` itself (hearthCardWrite with
+    // expectedRevision null = must-not-exist), so do not pre-write them here:
+    // a pre-write would make save()'s write fail as a conflict and the
+    // layout would never be saved. Session copies keep the cards usable
+    // until the save lands.
+    for (const [id, source] of sources) session.cards.set(id, source);
     void save({ ...layout, cards, scrollable: Boolean(layout.scrollable ?? parked.scrollable) }, sources).catch((failure: unknown) => {
       setError(errorMessage(failure) || uiError());
     });
