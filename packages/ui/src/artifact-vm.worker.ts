@@ -264,6 +264,7 @@ const DOM_SHIM = String.raw`
   globalThis.frostflake = {
     request,
     state,
+    host: { canWrite: () => request("host.can-write", []) },
     network: { get: url => request("network.get", [url]) },
     query: {
       tasks: args => request("query.tasks", [args || {}]),
@@ -275,6 +276,8 @@ const DOM_SHIM = String.raw`
       dailyNote: args => request("query.daily-note", [args || {}]),
       frontmatter: args => request("query.frontmatter", [args || {}]),
       base: args => request("query.base", [args || {}]),
+      dailyProperties: args => request("query.daily-properties", [args || {}]),
+      csvRows: args => request("query.csv-rows", [args || {}]),
     },
     action: {
       appendDaily: args => request("action.append-daily", [args]),
@@ -285,6 +288,8 @@ const DOM_SHIM = String.raw`
       createDaily: args => request("action.create-daily", [args || {}]),
       captureInbox: args => request("action.capture-inbox", [args]),
       openTasks: args => request("action.open-tasks", [args || {}]),
+      setDailyProperty: args => request("action.set-daily-property", [args || {}]),
+      upsertCsvRow: args => request("action.upsert-csv-row", [args || {}]),
     },
   };
 })();
