@@ -415,10 +415,14 @@ export function Hearth(props: Props) {
     const parked = loadHearthRecovery(vaultKey);
     if (!parked) return;
     const kept = new Map(layout.cards.map((card) => [card.id, card]));
+    // The restored defaults carry new ids, so a parked starter card counts
+    // as present when a card from the same template is already shown.
+    const templates = new Set(layout.cards.flatMap((card) => card.template ? [card.template] : []));
     const cards = [...layout.cards];
     const sources = new Map<string, string>();
     for (const entry of parked.cards) {
       if (kept.has(entry.card.id)) continue;
+      if (entry.card.template && templates.has(entry.card.template)) continue;
       cards.push(entry.card);
       sources.set(entry.card.id, entry.source);
     }
