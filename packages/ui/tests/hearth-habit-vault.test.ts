@@ -44,3 +44,12 @@ test("guest camelCase bridge names map to the vault capabilities", () => {
     assert.ok(worker.includes(call), `guest bridge is missing ${request}`);
   }
 });
+
+test("habit starters show a read-only state instead of stopping or prompting", () => {
+  for (const id of ["habit", "habit-csv"]) {
+    const source = getHearthTemplate(id)!.source;
+    assert.match(source, /frostflake\.host\.canWrite\(\)/);
+    assert.match(source, /This vault is read-only/);
+    assert.doesNotMatch(source, /Stopped: this card stopped responding/);
+  }
+});
