@@ -290,6 +290,14 @@ impl<'a> Engine<'a> {
                     self.push(&value);
                 }
                 Node::Interpolate { expr, raw } => {
+                    if self.options.legacy_note
+                        && raw.trim_start_matches('{').trim_end_matches('}').trim() == "cursor"
+                    {
+                        if self.result.cursor_byte.is_none() {
+                            self.result.cursor_byte = Some(self.result.output.len());
+                        }
+                        continue;
+                    }
                     let value = match self.evaluate(expr) {
                         Ok(value) => value,
                         Err(error) => {
