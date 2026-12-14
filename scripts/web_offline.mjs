@@ -112,7 +112,7 @@ try {
       await page.waitForFunction(() => window.pkmSpike, null, { timeout: 20000 });
       await openNote(page, path);
       await typeAndSave(page, "offline edit");
-      await untilStored(page, path, "Offline base.\noffline edit\n");
+      await untilStored(page, path, "Offline base.\n\noffline edit\n");
 
       // Back online, a changed build is fetched in the background and announced.
       await context.setOffline(false);
