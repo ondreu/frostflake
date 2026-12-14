@@ -210,10 +210,10 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
     let raw = &source[range.clone()];
     let (start, end) = (range.start, range.end);
     match tree.kind(id) {
-        Kind::Text => push_text(out, raw, start, end),
-        Kind::Escape => push_text(out, raw.strip_prefix('\\').unwrap_or(raw), start, end),
-        Kind::Entity => push_text(out, raw, start, end),
-        Kind::SoftBreak => push_text(out, " ", start, end),
+        Kind::Text => push_text(out, source, raw, start, end),
+        Kind::Escape => push_text(out, source, raw.strip_prefix('\\').unwrap_or(raw), start, end),
+        Kind::Entity => push_text(out, source, raw, start, end),
+        Kind::SoftBreak => push_text(out, source, " ", start, end),
         Kind::HardBreak => out.push(Inline::Br { start, end }),
         Kind::CodeSpan => {
             let ticks = raw.chars().take_while(|c| *c == '`').count();
@@ -322,7 +322,7 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
                 start,
                 end,
             }),
-            _ => push_text(out, raw, start, end),
+            _ => push_text(out, source, raw, start, end),
         },
         Kind::InlineMath => match split_math(raw) {
             Some((tex, display)) => out.push(Inline::Math {
@@ -331,10 +331,10 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
                 start,
                 end,
             }),
-            None => push_text(out, raw, start, end),
+            None => push_text(out, source, raw, start, end),
         },
-        Kind::HtmlInline => push_text(out, raw, start, end),
-        _ => push_text(out, raw, start, end),
+        Kind::HtmlInline => push_text(out, source, raw, start, end),
+        _ => push_text(out, source, raw, start, end),
     }
 }
 
