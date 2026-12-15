@@ -5,6 +5,7 @@ import { errorMessage } from "../../../packages/ui/src/host";
 import { AtRestSection, checkingAtRest, type AtRestStatus } from "../../../packages/ui/src/at-rest";
 import { TagRenameTool } from "../../../packages/ui/src/tag-rename-tool";
 import { BackupGuidance } from "../../../packages/ui/src/backup-guidance";
+import { SafetySettings } from "../../../packages/ui/src/safety-settings";
 import { t } from "../../../packages/ui/src/i18n";
 import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings";
 import { Welcome } from "../../../packages/ui/src/welcome";
@@ -125,6 +126,9 @@ function App({ vault, mobile, joining }: { vault: VaultInfo; mobile: boolean; jo
       id: "sync", name: "Sync", icon: "sync",
       render: () => <SyncSettings open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
         refreshFiles={context.refreshFiles} joining={joining} />,
+    }, {
+      id: "safety", name: t("safety.title", "Safety"), icon: "shield",
+      render: () => <SafetySettings host={tauriHost} native canPick={!mobile} onRecentlyDeleted={context.openTrash} />,
     }]}
     panels={(context) => <>
       {context.capabilities.batch && context.view === "source" && (

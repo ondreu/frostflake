@@ -7,6 +7,7 @@ import { workerFailedMessage } from "./worker-failed";
 import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import type { HearthLayout, HearthSnapshot } from "./hearth-types";
+import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "./safety-backup-model";
 import type { Patch, Step, Unit } from "./units";
 import type { ConflictExit } from "./conflict-exits";
 import type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
@@ -1108,6 +1109,19 @@ export interface NoteHost {
   listRecentlyDeleted?(): Promise<DeletedEntry[]>;
   /** Restores a deleted file additively at its original or next free path. */
   restoreDeleted?(path: string, id: string): Promise<RestoreResult>;
+  /** Settings → Safety: choices, last outcome and our own backup files. */
+  backupStatus?(): Promise<BackupStatus>;
+  backupConfigure?(settings: SafetySettings): Promise<BackupStatus>;
+  /** Writes (desktop/Android) or downloads (web) one verified backup ZIP. */
+  backupNow?(): Promise<BackupReportRow>;
+  /** Preview without creating any folder; refuses a damaged ZIP. */
+  backupPreview?(name: string): Promise<BackupPreview>;
+  /** Restores into a fresh folder, never over the open vault. */
+  backupRestore?(name: string): Promise<{ path: string }>;
+  /** Native folder picker for backups; absent on web and Android. */
+  pickBackupFolder?(): Promise<string | null>;
+  /** Prunes this private snapshot cache only, never vault files. */
+  trimSnapshots?(): Promise<{ removed: number }>;
   /** How the file opens, classified by the shared core (extension and magic bytes). */
   fileKind(path: string): Promise<FileKind>;
   /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */

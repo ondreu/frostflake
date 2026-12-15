@@ -556,6 +556,17 @@ dialog.phone-settings {
 .settings .set-row .txt b { font-size: var(--type-ui); }
 .glacier-shell .sidebar-shortcuts .row, .settings .set-row .txt span { font-size: calc(var(--type-ui) * .86); }
 
+/* Settings → Safety: the same Glacier surfaces, spacing and type scale in
+   both themes, both densities and on the phone settings dialog. */
+.safety-settings .safety-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding-block: var(--space-2); }
+.safety-settings .safety-status { color: var(--muted); font-size: calc(var(--type-ui) * .86); }
+.safety-settings .safety-reminder { border: 1px solid var(--line); border-radius: 8px; padding: var(--space-2); display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.safety-settings .safety-folder { min-width: 0; width: min(260px, 100%); }
+.safety-settings .safety-restore { border-top: 1px solid var(--line); margin-top: var(--space-3); padding-top: var(--space-2); }
+.safety-settings .safety-restore h3 { font-size: var(--type-ui); margin: 0 0 var(--space-1); }
+.safety-settings .safety-note { color: var(--muted); font-size: calc(var(--type-ui) * .86); }
+.safety-settings .linkbtn { padding: 0; color: var(--accent); text-decoration: underline; }
+
 .glacier-shell .quick-access .switcher-field input:focus-visible { outline: none; }
 
 .glacier-shell .explorer-head { display: block; }

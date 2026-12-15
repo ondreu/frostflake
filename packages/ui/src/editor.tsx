@@ -74,6 +74,8 @@ export type PanelContext = {
   view: "preview" | "source";
   /** Reloads the file explorer after files were added, moved, or removed. */
   refreshFiles: () => void;
+  /** Opens the vault-level Recently deleted view. */
+  openTrash: () => void;
 };
 
 export type EditorProps = {
@@ -824,7 +826,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const shownAttachment = attachment && attachment.path === activeTab.path && !base && !overlay ? attachment : null;
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
-    refreshFiles,
+    refreshFiles, openTrash: () => selectView(TRASH),
   };
   function renderHearth(showNote?: () => void) {
     if (capabilityHost !== host) return <p role="status">{t("hearth.loading", "Loading Hearth…")}</p>;

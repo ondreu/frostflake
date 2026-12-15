@@ -49,6 +49,7 @@ const paths = {
   history: "M4 5v5h5 M4.5 10a8 8 0 1 1 1.8 7.5 M12 8v5l3 2",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0",
   objects: "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M15.5 13l4.5 3.5-4.5 3.5-4.5-3.5z",
+  shield: "M12 3l8 3v6c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V6z M9 12l2 2 4-4",
   trash: "M4 7h16 M10 11v6 M14 11v6 M6 7l1 13h10l1-13 M9 7V4h6v3",
 } as const;
 
