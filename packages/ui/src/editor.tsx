@@ -442,8 +442,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }, [hearthAvailable, host, homePreferences.desktop, homePreferences.phone, mobile, vaultKey]);
 
   async function restoreMissingNote() {
-    if (!missingNote?.trashPath || !host.restoreFromTrash || busy) return;
     const target = missingNote;
+    if (!target?.trashPath || !host.restoreFromTrash || busy) return;
     setBusy(true);
     try {
       const restored = await host.restoreFromTrash(target.trashPath);
