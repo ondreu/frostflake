@@ -40,7 +40,7 @@ class Window {
   }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
   async click(element) {
-    await this.run("arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });", [{ [ELEMENT]: element }]);
+    await this.run("arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });", { [ELEMENT]: element });
     await this.call("POST", `/element/${element}/click`, {});
   }
   async until(script, ...args) {
