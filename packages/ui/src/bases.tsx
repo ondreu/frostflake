@@ -220,7 +220,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
 
   /** The row's title: opens Markdown notes and bases; other files show their name. */
   function title(row: { path: string; cells: Json[] }) {
-    const name = String((nameIndex >= 0 ? row.cells[nameIndex] : null) ?? row.path);
+    const name = cardTitle(row.path, nameIndex >= 0 ? row.cells[nameIndex] : undefined);
     if (!/\.(md|base)$/i.test(row.path)) return <span className="base-item-title" title={row.path}>{name}</span>;
     return (
       <button type="button" className="link base-open base-item-title" title={row.path} onClick={() => onOpen(row.path)}>
