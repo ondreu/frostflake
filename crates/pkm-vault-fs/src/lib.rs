@@ -122,8 +122,8 @@ pub use tasks::{
     TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult, TaskStateFilter,
 };
 pub use templates::{
-    TemplateCreateReceipt, TemplateEntry, TemplateInsert, TemplateInsertPlan, TemplateInsertReceipt,
-    TemplateList,
+    TemplateCreateReceipt, TemplateEntry, TemplateInsert, TemplateInsertPlan,
+    TemplateInsertReceipt, TemplateList,
 };
 pub use typed::{
     NotePlan, NoteReceipt, NoteTypeInfo, NoteTypes, PropertyDefault, TemplatePlan, app_config_dir,
