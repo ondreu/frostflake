@@ -169,14 +169,9 @@ try {
       assert.ok(start, `starter note exists: ${JSON.stringify(paths)}`);
       await openNote(page, start);
       await page.locator(".preview").first().waitFor();
-      const text = await page.locator("body").innerText();
+      const text = await page.locator(".preview").innerText();
       assert.doesNotMatch(text, /edit\s*ordelete/i, "the words must not run together");
-      const html = await page.evaluate(() => {
-        const markup = document.body.innerHTML;
-        const at = markup.indexOf("Person");
-        return markup.slice(Math.max(0, at - 180), at + 260);
-      });
-      assert.doesNotMatch(text, /Person\s*,\s*Project/i, `the list must have a space after the comma; DOM ${html}`);
+      assert.doesNotMatch(text, /Person\s*,\s*Project/i, "the list must have a space after the comma");
       assert.match(text, /edit or delete/);
       assert.match(text, /Person, Project/);
       await capture(page, "F12_starter_words");
@@ -207,12 +202,12 @@ try {
       const row = items.locator('.slash-item[data-slash-id="drawing"]');
       const geometry = await row.evaluate((node) => {
         const label = node.querySelector("strong");
-        const hint = node.querySelector("small");
         const box = node.getBoundingClientRect();
-        return { height: box.height, labelTop: label?.getBoundingClientRect().top, hintTop: hint?.getBoundingClientRect().top };
+        return { height: box.height, label: label?.textContent, tooltip: node.getAttribute("title"), small: node.querySelectorAll("small").length };
       });
       assert.ok(geometry.height <= 46, `row height ${geometry.height}`);
-      assert.ok(Math.abs(geometry.labelTop - geometry.hintTop) <= 4, `icon+name and description on one line: ${JSON.stringify(geometry)}`);
+      assert.ok(geometry.tooltip && geometry.tooltip.length > 8, "the description stays as a tooltip");
+      assert.equal(geometry.small, 0, "the description is not a second visible line");
       await capture(page, "slash_one_line_rows");
       await page.keyboard.type("mermaid");
       await page.keyboard.press("Enter");
@@ -237,6 +232,13 @@ try {
       assert.match(await notice.innerText(), /Moved to trash\./);
       assert.equal(await notice.getByRole("button", { name: "Moved to Trash · Undo" }).count(), 1);
       await capture(page, "F22_explorer_undo");
+      // Simulate a delete made elsewhere: the tab is still open, so the
+      // reload reads a path that is now in the trash.
+      await page.evaluate(async () => {
+        await window.pkmSpike.store.put("Stale probe.md", new TextEncoder().encode("# Stale probe\n"));
+      });
+      await openNote(page, "Stale probe.md");
+      await page.evaluate(async () => { await window.pkmSpike.store.remove("Stale probe.md"); });
       await page.locator('button[title="Reload latest version"]').click();
       await page.waitForFunction(() => {
         const status = document.querySelector(".status");
