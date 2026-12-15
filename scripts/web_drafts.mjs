@@ -19,6 +19,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { handleDialog } from "./web_drafts_dialogs.mjs";
 
 const { values: options } = parseArgs({
   options: {
@@ -57,10 +58,7 @@ async function openPage(context, url) {
   const page = await context.newPage();
   page.errors = [];
   page.on("pageerror", (error) => page.errors.push(error));
-  page.on("dialog", (dialog) => {
-    page.errors.push(new Error(`Unexpected dialog: ${dialog.message()}`));
-    void dialog.dismiss();
-  });
+  page.on("dialog", (dialog) => { void handleDialog(dialog, page.errors); });
   await page.goto(`${url}?store=${options.store}`);
   await page.waitForFunction(() => window.pkmSpike);
   return page;
