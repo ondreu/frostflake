@@ -26,6 +26,7 @@ const { values: options } = parseArgs({
     store: { type: "string", default: "opfs" },
     throttle: { type: "boolean", default: false },
     "burst-only": { type: "boolean", default: false },
+    "two-tabs-only": { type: "boolean", default: false },
   },
 });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
@@ -217,6 +218,30 @@ async function reloadWithoutEscape(page) {
 // (2) WEX-01 clean: two tabs edit different lines of one note. The stale
 // tab's refused save merges through the core three-way merge; both edits
 // survive byte for byte.
+/**
+ * Investigation-only wrapper: a reload that times out reports the page and
+ * worker state instead of only "waiting for navigation until load".
+ */
+async function reloadWithDiag(page, label) {
+  try {
+    await page.reload();
+  } catch (error) {
+    const state = await Promise.race([
+      page.evaluate(() => ({
+        url: location.href,
+        ready: document.readyState,
+        title: document.title,
+        controlled: !!navigator.serviceWorker?.controller,
+        notices: document.querySelectorAll("[data-update-notice]").length,
+        scripts: [...document.scripts].map((s) => s.src.split("/").pop()),
+      })).catch((problem) => String(problem)),
+      new Promise((done) => setTimeout(() => done("evaluate timed out"), 2000)),
+    ]).catch((problem) => String(problem));
+    console.log(`RELOAD_DIAG ${label}: ${JSON.stringify(state)}; ${String(error).split("\n")[0]}`);
+    throw error;
+  }
+}
+
 async function twoTabsMerge(page, other) {
   const path = "Data/Drafts two tabs.md";
   const base = "First paragraph.\n\nSecond paragraph.\n";
@@ -224,8 +249,8 @@ async function twoTabsMerge(page, other) {
   await settleDrafts(page, path);
   await settleDrafts(other, path);
   await putExternal(page, path, encode(base));
-  await page.reload();
-  await other.reload();
+  await reloadWithDiag(page, "two-tabs page");
+  await reloadWithDiag(other, "two-tabs other");
   await page.waitForFunction(() => window.pkmSpike);
   await other.waitForFunction(() => window.pkmSpike);
   await openNote(page, path);
@@ -401,7 +426,10 @@ try {
   const context = await browser.newContext();
   const page = await openPage(context, url);
   const other = await openPage(context, url);
-  if (options["burst-only"]) {
+  if (options["two-tabs-only"]) {
+    await reloadWithoutEscape(page);
+    await twoTabsMerge(page, other);
+  } else if (options["burst-only"]) {
     await typingBurst(page);
   } else {
     await reloadWithoutEscape(page);
