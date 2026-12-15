@@ -52,14 +52,14 @@ fn json(value: &Value) -> String {
     }
 }
 
-fn str_value(value: String) -> Value {
-    Value::Str(value)
+fn str_value(value: String) -> Option<Value> {
+    Some(Value::Str(value))
 }
 
-fn array_value(items: Vec<String>) -> Value {
-    str_value(json(&Value::Array(
-        items.into_iter().map(str_value).collect(),
-    )))
+fn array_value(items: Vec<String>) -> Option<Value> {
+    Some(Value::Str(json(&Value::Array(
+        items.into_iter().map(Value::Str).collect(),
+    ))))
 }
 
 fn fixed(value: f64, decimals: usize) -> String {
@@ -188,7 +188,7 @@ fn parse_date(text: &str, input_format: Option<&str>) -> Option<(i64, i64, i64, 
     let second = time_parts
         .get(2)
         .and_then(|value| value.parse::<f64>().ok())
-        .and_then(|value| value as i64)
+        .map(|value| value as i64)
         .unwrap_or(0);
     Some((year, month, day, hour, minute, second))
 }
@@ -430,7 +430,6 @@ fn regex_replace(text: &str, expression: &str, replacement: &str) -> Option<Stri
     let all = flags.contains('g');
     let mut output = String::new();
     let mut changed = false;
-    let mut index = 0;
     for character in text.chars() {
         if matches_pattern(character, source, insensitive) && (all || !changed) {
             output.push_str(replacement);
@@ -792,7 +791,7 @@ pub fn register(registry: &mut Registry) {
             "array" => str_value(json(&Value::Array(
                 entries
                     .iter()
-                    .map(|(key, value)| Value::Array(vec![str_value(key.clone()), value.clone()]))
+                    .map(|(key, value)| Value::Array(vec![Value::Str(key.clone()), value.clone()]))
                     .collect(),
             ))),
             _ => Some(input.clone()),

@@ -401,11 +401,11 @@ impl<'a> Engine<'a> {
                         self.depth -= 1;
                     }
                 }
-                Node::Unsupported { raw } => {
+                Node::Unsupported { .. } => {
                     self.result.errors.push(
                         Diagnostic::new(
                             Kind::UnsupportedConstruct,
-                            format!("construct is not in this slice: {raw}"),
+                            "construct is not in this slice",
                             0,
                             0,
                         )
