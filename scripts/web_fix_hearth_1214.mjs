@@ -239,7 +239,10 @@ try {
       const page = await openApp(context);
       await page.locator(".hearth").waitFor();
       await defaults(page);
-      await page.locator(".hearth-scroll").evaluate((node) => { node.scrollTop = node.scrollHeight; });
+      // Bring the last card fully into the scroll viewport before measuring;
+      // the card list grows with the saved layout, so a fixed scrollTop is
+      // not a reliable way to reach the bottom.
+      await page.locator(".hearth-card").last().scrollIntoViewIfNeeded();
       await page.waitForTimeout(300);
       const boxes = await page.locator(".hearth-card input[type=checkbox]").evaluateAll((items) =>
         items.map((item) => ({ width: item.getBoundingClientRect().width, height: item.getBoundingClientRect().height })));
