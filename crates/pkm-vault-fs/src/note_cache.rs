@@ -42,6 +42,11 @@ pub(crate) struct ParsedNote {
     pub(crate) tags: Arc<[String]>,
     /// Outgoing links with byte ranges, in source order.
     pub(crate) links: Arc<[Link]>,
+    /// Outgoing links to movable files (`MOVABLE_EXTENSIONS`), for the
+    /// move link planner: the same extraction `plan_link_updates` does
+    /// per note, computed once per stamp so a repeat move plan reuses it
+    /// instead of re-parsing every note.
+    pub(crate) movable_links: Arc<[Link]>,
     /// Checkbox task lines with the vault's global filter unset. A scan
     /// with a filter re-derives from `source`, which is cheap next to I/O.
     pub(crate) tasks: Arc<[Task]>,
@@ -149,6 +154,11 @@ impl Vault {
         let source: Arc<str> = Arc::from(note.source());
         let tags: Arc<[String]> = metadata::tags(note.source()).into();
         let links: Arc<[Link]> = metadata::links(note.source()).into();
+        let movable_links: Arc<[Link]> = metadata::links_to(
+            note.source(),
+            pkm_retrieval::link_update::MOVABLE_EXTENSIONS,
+        )
+        .into();
         let properties: Arc<Map<String, serde_json::Value>> =
             Arc::new(match metadata::frontmatter(note.source()) {
                 Some(metadata::Frontmatter {
@@ -168,6 +178,7 @@ impl Vault {
             revision: Arc::from(note.revision().to_string().as_str()),
             tags,
             links,
+            movable_links,
             tasks: metadata::tasks_filtered(note.source(), None).into(),
             properties,
             link_targets,

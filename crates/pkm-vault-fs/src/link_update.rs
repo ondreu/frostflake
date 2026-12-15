@@ -9,11 +9,10 @@ use std::path::Path;
 
 use pkm_core::canvas;
 
-use crate::{Vault, VaultError, load_note, search::visit_files};
+use crate::{Vault, VaultError, search::visit_files};
 
 pub use pkm_retrieval::link_update::{
     BrokenLink, LinkEdit, LinkPlan, LinkProblem, MOVABLE_EXTENSIONS, plan_attachment_updates,
-    plan_link_updates,
 };
 
 /// Plans the edits that keep canvas file cards showing the same file after
@@ -127,12 +126,29 @@ impl Vault {
     /// but they are YAML expressions this plan does not edit, so a base
     /// that names the moved file by path keeps naming its old path.
     pub fn plan_move_links(&self, from: &str, to: &str) -> Result<LinkPlan, VaultError> {
-        let mut notes = Vec::new();
-        let mut canvases = Vec::new();
+        // Notes and canvases read through the stamp-keyed parse cache
+        // (`cached_note`), exactly like backlinks/tasks/Bases: an
+        // unchanged file serves its cached source, an externally edited
+        // file has a new stamp and is re-read, and a file changed while
+        // being read is stored under `Stamp::NEVER` and never served
+        // stale. The planner below still sees every note's current
+        // source and the full file list, and the `links_changed`
+        // re-plan equality check in apply is untouched, so a note
+        // edited between preview and apply is still detected. No
+        // fsync, journal, or write-ordering change: durability is
+        // exactly as before (option A of
+        // `docs/perf/2026-12-12-rename-apply.md`).
+        let mut notes: Vec<(
+            String,
+            std::sync::Arc<str>,
+            std::sync::Arc<[pkm_retrieval::metadata::Link]>,
+        )> = Vec::new();
+        let mut canvases: Vec<(String, std::sync::Arc<str>)> = Vec::new();
         // Sheets, canvases, and bases, which links name with their extension.
         let mut files = Vec::new();
         // Every file, for which file a canvas card shows.
         let mut paths = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
         visit_files(
             &self.root,
             "",
@@ -144,37 +160,47 @@ impl Vault {
                     .extension()
                     .and_then(|extension| extension.to_str())
                     .map(str::to_ascii_lowercase);
-                let into = match extension.as_deref() {
-                    Some("md") => &mut notes,
+                match extension.as_deref() {
+                    Some("md") => {
+                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
+                            notes.push((
+                                path.to_owned(),
+                                parsed.source.clone(),
+                                parsed.movable_links.clone(),
+                            ));
+                            visited.push(path.to_owned());
+                        }
+                    }
                     Some("canvas") => {
                         files.push(path.to_owned());
-                        &mut canvases
+                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
+                            canvases.push((path.to_owned(), parsed.source.clone()));
+                            visited.push(path.to_owned());
+                        }
                     }
                     Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
                         files.push(path.to_owned());
-                        return Ok(());
                     }
-                    _ => return Ok(()),
-                };
-                match load_note(directory, name.as_ref()) {
-                    Ok((note, _)) => into.push((path.to_owned(), note.source().to_owned())),
-                    // Not UTF-8 or not a regular file: it has no links.
-                    Err(VaultError::NotRegularFile) => {}
-                    Err(VaultError::Io(error))
-                        if matches!(
-                            error.kind(),
-                            std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
-                        ) => {}
-                    Err(error) => return Err(error),
+                    _ => {}
                 }
                 Ok(())
             },
         )?;
-        let mut plan = plan_link_updates(&notes, &files, from, to);
-        let cards = plan_canvas_updates(&canvases, &paths, from, to);
+        self.evict_note_cache(&visited)?;
+        let notes_owned: Vec<(String, String, Vec<pkm_retrieval::metadata::Link>)> = notes
+            .iter()
+            .map(|(path, source, links)| (path.clone(), source.to_string(), links.to_vec()))
+            .collect();
+        let canvases_owned: Vec<(String, String)> = canvases
+            .iter()
+            .map(|(path, source)| (path.clone(), source.to_string()))
+            .collect();
+        let mut plan =
+            pkm_retrieval::link_update::plan_link_updates_cached(&notes_owned, &files, from, to);
+        let cards = plan_canvas_updates(&canvases_owned, &paths, from, to);
         plan.edits.extend(cards.edits);
         plan.problems.extend(cards.problems);
-        if let Some((_, source)) = notes.iter().find(|(path, _)| path == from) {
+        if let Some((_, source, _)) = notes.iter().find(|(path, _, _)| path == from) {
             let exists = |path: &str| {
                 self.access.can_read(path)
                     && self
