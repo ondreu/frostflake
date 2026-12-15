@@ -3308,10 +3308,11 @@ async function createImport(kind, url) {
           .fill("New note from template", { timeout: 3000 });
         await switcher.getByRole("option", { name: /New note from template/ })
           .click({ timeout: 3000 });
-        await page.locator("dialog.new-object").waitFor({ state: "visible", timeout: 3000 });
+        const noteDialog = page.getByRole("dialog", { name: "New note" });
+        await noteDialog.waitFor({ state: "visible", timeout: 3000 });
         await page.screenshot({ path: join(shots, `new-note-${theme}-${density}.png`), animations: "disabled" });
         await page.keyboard.press("Escape");
-        await page.locator("dialog.new-object").waitFor({ state: "hidden", timeout: 3000 });
+        await noteDialog.waitFor({ state: "hidden", timeout: 3000 });
       }
     }
     const evidenceMs = Date.now() - evidenceStart;
