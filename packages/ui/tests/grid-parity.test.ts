@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  calculate, columnValues, displayedOrder, emptyView, escapeCell, gridCommand, inRange, jumpFocus,
+  matches, moveFocus, normalizeRange, numeric, parseTsv, pasteCells, rangeCells, rangeValues,
+  toTsv, unescapeCell, usedBounds, type Bounds,
+} from "../src/grid-parity.ts";
+
+const table = [
+  ["Item", "Qty", "Price"],
+  ["Řepa", "2", "2,5"],
+  ["Desk", "10", "12"],
+  ["Book", "1 200", "3"],
+  ["Chair", "2", "2,5"],
+];
+
+const bounds: Bounds = { rows: table.length, columns: 3 };
+
+test("a shift selection is a rectangle of real cells", () => {
+  assert.deepEqual(normalizeRange({ row: 3, column: 2 }, { row: 1, column: 0 }),
+    { top: 1, left: 0, bottom: 3, right: 2 });
+  assert.deepEqual(rangeCells(normalizeRange({ row: 1, column: 1 }, { row: 2, column: 2 })), [
+    { row: 1, column: 1 }, { row: 1, column: 2 }, { row: 2, column: 1 }, { row: 2, column: 2 },
+  ]);
+  assert.equal(inRange({ row: 2, column: 2 }, { top: 1, left: 1, bottom: 2, right: 2 }), true);
+  assert.equal(inRange({ row: 0, column: 2 }, { top: 1, left: 1, bottom: 2, right: 2 }), false);
+});
+
+test("arrows move and clamp to the table, never past the header or last cell", () => {
+  const mods = { shift: false, jump: false };
+  assert.deepEqual(moveFocus({ row: 0, column: 0 }, "ArrowLeft", mods, bounds), { row: 0, column: 0 });
+  assert.deepEqual(moveFocus({ row: 0, column: 0 }, "ArrowUp", mods, bounds), { row: 0, column: 0 });
+  assert.deepEqual(moveFocus({ row: 4, column: 2 }, "ArrowRight", mods, bounds), { row: 4, column: 2 });
+  assert.deepEqual(moveFocus({ row: 1, column: 0 }, "ArrowDown", { ...mods, shift: true }, bounds), { row: 2, column: 0 });
+});
+
+test("Ctrl+arrows jump to the used edge; Home and End reach the whole grid", () => {
+  const jump = { shift: false, jump: true };
+  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "ArrowRight", jump, bounds), { row: 2, column: 2 });
+  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "ArrowDown", jump, bounds), { row: 4, column: 1 });
+  assert.deepEqual(jumpFocus("Home", bounds), { row: 0, column: 0 });
+  assert.deepEqual(jumpFocus("End", bounds), { row: 4, column: 2 });
+  assert.deepEqual(usedBounds([["a", "b"], ["c"]]), { rows: 2, columns: 2 });
+});
+
+test("Tab, Shift+Tab, Enter and Shift+Enter step through cells", () => {
+  assert.deepEqual(moveFocus({ row: 1, column: 0 }, "Tab", { shift: false, jump: false }, bounds), { row: 1, column: 1 });
+  assert.deepEqual(moveFocus({ row: 1, column: 1 }, "Tab", { shift: true, jump: false }, bounds), { row: 1, column: 0 });
+  assert.deepEqual(moveFocus({ row: 1, column: 1 }, "Enter", { shift: false, jump: false }, bounds), { row: 2, column: 1 });
+  assert.deepEqual(moveFocus({ row: 2, column: 1 }, "Enter", { shift: true, jump: false }, bounds), { row: 1, column: 1 });
+});
+
+test("the grid claims undo and redo keys before the editor's keymap sees them", () => {
+  assert.equal(gridCommand("z", { ctrl: true, meta: false, shift: false }), "undo");
+  assert.equal(gridCommand("z", { ctrl: false, meta: true, shift: true }), "redo");
+  assert.equal(gridCommand("y", { ctrl: true, meta: false, shift: false }), "redo");
+  assert.equal(gridCommand("z", { ctrl: false, meta: false, shift: false }), null);
+});
+
+test("view sort is numeric-aware, stable and keeps row 1 on top", () => {
+  const order = displayedOrder(table, { sort: { column: 1, direction: "ascending" }, filter: null });
+  assert.deepEqual(order, [0, 1, 4, 2, 3], "numeric order: 2, 2, 10, 1 200");
+});
+
+test("view sort descending keeps equal values in their original order", () => {
+  const order = displayedOrder(table, { sort: { column: 1, direction: "descending" }, filter: null });
+  assert.deepEqual(order, [0, 3, 2, 1, 4]);
+  assert.deepEqual(table[0], ["Item", "Qty", "Price"], "sorting the view never mutates the note rows");
+});
+
+test("view filter hides rows but leaves the note rows and header alone", () => {
+  const view = { sort: null, filter: { column: 0, mode: "contains" as const, query: "e" } };
+  assert.deepEqual(displayedOrder(table, view), [0, 1, 2]);
+  assert.equal(matches("22", { mode: "greater", query: "10" }), true);
+  assert.equal(matches("2,5", { mode: "less", query: "10" }), true);
+  assert.equal(matches("Řepa", { mode: "equals", query: "řepa" }), true);
+  assert.equal(matches("", { mode: "contains", query: "anything" }), false);
+  assert.deepEqual(table[3], ["Book", "1 200", "3"], "the filtered-out row stays in the table");
+});
+
+test("filter and sort compose on the same view", () => {
+  const view = {
+    sort: { column: 2, direction: "ascending" as const },
+    filter: { column: 1, mode: "greater" as const, query: "2" },
+  };
+  assert.deepEqual(displayedOrder(table, view), [0, 3, 2]);
+  assert.deepEqual(displayedOrder(table, emptyView), [0, 1, 2, 3, 4]);
+});
+
+test("cells with spaces, commas and diacritics parse as numbers only when they are numbers", () => {
+  assert.equal(numeric("1 200"), 1200);
+  assert.equal(numeric("2,5"), 2.5);
+  assert.equal(numeric("2\u00a0500"), 2500);
+  assert.equal(numeric("-3"), -3);
+  assert.equal(numeric("Řepa"), null);
+  assert.equal(numeric(""), null);
+  assert.equal(numeric("12abc"), null);
+});
+
+test("one-time calculations cover sum, average, count, min and max", () => {
+  const values = columnValues(table, displayedOrder(table, emptyView), 1);
+  assert.equal(calculate(values, "count"), "4");
+  assert.equal(calculate(values, "sum"), "1214");
+  assert.equal(calculate(values, "average"), "303.5");
+  assert.equal(calculate(values, "min"), "2");
+  assert.equal(calculate(values, "max"), "1200");
+  assert.equal(calculate(["x", "", "y"], "sum"), "");
+  assert.deepEqual(rangeValues(table, normalizeRange({ row: 1, column: 1 }, { row: 2, column: 2 })), ["2", "2,5", "10", "12"]);
+});
+
+test("paste and write escape literal pipes without doubling escapes", () => {
+  assert.equal(escapeCell("a|b"), "a\\|b");
+  assert.equal(escapeCell("a\\|b"), "a\\|b");
+  assert.equal(unescapeCell("a\\|b"), "a|b");
+  const pasted = parseTsv("a|b\tc\\|d\r\n1\t2");
+  assert.deepEqual(pasted, [["a|b", "c\\|d"], ["1", "2"]]);
+  const written = pasted[0].map(escapeCell);
+  assert.deepEqual(written, ["a\\|b", "c\\|d"]);
+  assert.deepEqual(written.map(unescapeCell), ["a|b", "c|d"]);
+});
+
+test("copy round-trips a rectangle through TSV, including quotes and tabs", () => {
+  const copied = toTsv([["a|b", "say \"hi\""], ["one\ttwo", ""]]);
+  assert.equal(copied, "a|b\t\"say \"\"hi\"\"\"\r\n\"one\ttwo\"\t");
+  assert.deepEqual(parseTsv(copied), [["a|b", "say \"hi\""], ["one\ttwo", ""]]);
+});
+
+test("pasting a block past the right or bottom edge writes only cells that exist", () => {
+  const cells = pasteCells(bounds, { row: 3, column: 2 }, [["x", "y"], ["", "z"], ["w"]]);
+  assert.deepEqual(cells, [{ row: 3, column: 2 }]);
+  assert.deepEqual(pasteCells(bounds, { row: 1, column: 0 }, [["a", "b"], ["c", "d"]]), [
+    { row: 1, column: 0 }, { row: 1, column: 1 }, { row: 2, column: 0 }, { row: 2, column: 1 },
+  ]);
+});
