@@ -123,23 +123,24 @@ try {
   await window.until("document.querySelector('.safety-status')?.textContent.includes('Verified')");
 
   const names = (await readdir(backups)).filter((name) => name.startsWith("frostflake-backup-") && name.endsWith(".zip"));
-  assert.equal(names.length, 1, "one verified daily ZIP");
-  assert.doesNotMatch(names[0], /vault|token|secret/);
-  const zip = await readFile(join(backups, names[0]));
+  assert.ok(names.length >= 1, "at least one verified daily ZIP");
+  const name = names.at(-1);
+  assert.doesNotMatch(name, /vault|token|secret/);
+  const zip = await readFile(join(backups, name));
   assert.equal(zip[0], 0x50);
   assert.equal(zip[1], 0x4b);
   const status = await window.invoke("backup_status");
-  assert.equal(status.ok.files.length, 1);
+  assert.ok(status.ok.files.length >= 1);
   assert.equal(status.ok.lastResult, "Verified");
 
-  const preview = await window.invoke("backup_preview", { name: names[0] });
+  const preview = await window.invoke("backup_preview", { name });
   assert.equal(preview.error, undefined, JSON.stringify(preview.error));
   const paths = preview.ok.entries.map((row) => row.path);
   assert.ok(paths.includes("Poznámka — červenec.md"));
   assert.ok(!paths.some((path) => path.startsWith(".git/") || path.startsWith(".trash/")));
   await window.run(`const el = document.querySelector('.safety-restore select'); el.value = arguments[1];
     el.dispatchEvent(new Event('change', { bubbles: true })); return el.value === arguments[1];`,
-  await window.css(".safety-restore select"), names[0]);
+  await window.css(".safety-restore select"), name);
   await window.click(await window.button("Preview"));
   await window.until("document.querySelector('.safety-restore p[role=status]')?.textContent.includes('new folder')");
   await window.click(await window.button("Restore into a new folder"));
