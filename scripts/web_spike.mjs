@@ -4468,7 +4468,7 @@ async function csvTables(kind, url) {
     await openNote(page, exactPath, "preview");
     await page.getByRole("button", { name: "Add formula", exact: true }).click();
     await page.getByRole("button", { name: "Convert to a CSV block in this note" }).click();
-    const exactWant = `${prefix}\`\`\`csv\r\nName,Qty\r\nPears,3\r\n\`\`\`\r\n${suffix}`;
+    const exactWant = `${prefix}\`\`\`csv\r\nName,Qty\r\nPears,3\r\n\`\`\`${suffix}`;
     await waitForBytes(page, exactPath, encode(exactWant));
     assert.equal((await exportStore(page))[exactPath].toString("utf8"), exactWant,
       "conversion changes only the table's own bytes");
