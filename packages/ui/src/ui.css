@@ -395,10 +395,13 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .link-local { color: var(--accent-ink); }
 .unit hr { border: none; border-top: 1px solid var(--line-2); margin: 12px 0; }
 ::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); }
-.u-table { overflow-x: auto; }
-.u-table table { border-collapse: collapse; font-size: 14px; line-height: 1.5; }
-.u-table th, .u-table td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
-.u-table th { color: var(--ink); font-weight: 600; border-bottom-color: var(--line-2); }
+/* Markdown tables: an 8px outer outline, hairline rules and one-line empty rows. */
+.u-table { overflow-x: auto; border: 1px solid var(--color-border); border-radius: 8px; background: var(--panel); }
+.u-table table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.5; }
+.u-table :is(th, td) { height: var(--row-height); min-width: 6em; padding: 6px 12px;
+  border-bottom: 1px solid var(--color-border); text-align: left; vertical-align: middle; }
+.u-table th { color: var(--ink); font-weight: 600; }
+.u-table :is(th, td):empty::after { content: "\00a0"; }
 .u-props { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; padding: 10px 14px; border-radius: var(--r-card); background: var(--panel-2); font-size: 12.5px; line-height: 1.5; }
 .u-props > div { display: contents; }
 .u-props dt { color: var(--faint); }
