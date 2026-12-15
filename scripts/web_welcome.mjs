@@ -337,7 +337,7 @@ try {
   // Import surface on web: the wizard opens, states that a local source
   // needs the desktop host, and never offers a write it cannot make.
   await page.goto(url);
-  await page.getByRole("button", { name: "Create a vault" }).waitFor();
+  await page.getByRole("button", { name: "Create a notebook" }).waitFor();
   await page.getByRole("button", { name: "Import notes…" }).click();
   await page.getByRole("heading", { name: "Import notes…" }).waitFor();
   assert.match(await page.locator("[data-import-wizard]").textContent(), /available in the desktop app/);
@@ -346,7 +346,7 @@ try {
   assert.equal(await page.getByRole("button", { name: "Preview import" }).isDisabled(), true);
   assert.equal(await page.getByRole("button", { name: "Run import" }).isDisabled(), true);
   await page.getByRole("button", { name: "Back" }).click();
-  await page.getByRole("button", { name: "Create a vault" }).waitFor();
+  await page.getByRole("button", { name: "Create a notebook" }).waitFor();
 
   assert.deepEqual(errors, []);
   console.log(`web welcome: 11 scenarios passed (${options.browser})`);
