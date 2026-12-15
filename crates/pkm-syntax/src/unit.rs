@@ -211,7 +211,13 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
     let (start, end) = (range.start, range.end);
     match tree.kind(id) {
         Kind::Text => push_text(out, source, raw, start, end),
-        Kind::Escape => push_text(out, source, raw.strip_prefix('\\').unwrap_or(raw), start, end),
+        Kind::Escape => push_text(
+            out,
+            source,
+            raw.strip_prefix('\\').unwrap_or(raw),
+            start,
+            end,
+        ),
         Kind::Entity => push_text(out, source, raw, start, end),
         Kind::SoftBreak => push_text(out, source, " ", start, end),
         Kind::HardBreak => out.push(Inline::Br { start, end }),
@@ -506,8 +512,20 @@ fn push_text(out: &mut Vec<Inline>, source: &str, text: &str, start: usize, end:
     // cover the break itself, but never the container prefix after it.
     let break_end = text.find('\n').map(|at| start + at + 1);
     let mut indentation_only = false;
-    for (index, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
-        let line = line.trim_end_matches('\r');
+    let mut line_start = start;
+    for (index, segment) in text.split_inclusive('\n').enumerate() {
+        let ends_with_lf = segment.ends_with('\n');
+        let line_end = if ends_with_lf {
+            let before_lf = line_start + segment.len() - 1;
+            if before_lf > line_start && source.as_bytes()[before_lf - 1] == b'\r' {
+                before_lf - 1
+            } else {
+                before_lf
+            }
+        } else {
+            line_start + segment.len()
+        };
+        let line = &source[line_start..line_end];
         // A break is a word separator only when neither side already ends in
         // whitespace: trailing spaces before a newline are the author's own
         // spacing (and a hard break), not another space to add.
@@ -522,8 +540,14 @@ fn push_text(out: &mut Vec<Inline>, source: &str, text: &str, start: usize, end:
             .trim_start_matches([' ', '\t'])
             .strip_prefix('>')
             .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace));
-        let next_space = next_is_space(source, end);
-        if index > 0 && !after_space && !before_space && !next_indented && !marked_space && !next_space {
+        let next_space = next_is_space(source, line_start);
+        if index > 0
+            && !after_space
+            && !before_space
+            && !next_indented
+            && !marked_space
+            && !next_space
+        {
             cleaned.push(' ');
         }
         let spaces = line.len() - line.trim_start_matches(' ').len();
@@ -541,6 +565,7 @@ fn push_text(out: &mut Vec<Inline>, source: &str, text: &str, start: usize, end:
         if index > 0 && next_indented && cleaned.chars().all(|c| c == ' ') {
             indentation_only = true;
         }
+        line_start += segment.len();
     }
     if cleaned.is_empty() {
         return;
@@ -1074,3 +1099,4 @@ mod unit_tests {
         }
     }
 }
+
