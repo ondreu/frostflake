@@ -111,7 +111,8 @@ try {
   });
   assert.equal(refused.error?.code, "invalid_backup_folder", "a backup inside the vault is refused");
 
-  await window.click(await window.button("Settings"));
+  await window.until("document.querySelector('[aria-label=\"Settings\"]') !== null");
+  await window.click(await window.css('[aria-label="Settings"]'));
   await window.click(await window.button("Safety"));
   await window.until("Boolean(document.querySelector('.safety-settings'))");
   await window.until("document.querySelector('.safety-status')?.textContent.length > 0");
@@ -141,7 +142,8 @@ try {
   await window.run(`const el = document.querySelector('.safety-restore select'); el.value = arguments[1];
     el.dispatchEvent(new Event('change', { bubbles: true })); return el.value === arguments[1];`,
   await window.css(".safety-restore select"), name);
-  await window.click(await window.button("Preview"));
+  await window.click(await window.find("xpath",
+    "//div[contains(@class, 'safety-restore')]//button[normalize-space()='Preview']"));
   await window.until("document.querySelector('.safety-restore p[role=status]')?.textContent.includes('new folder')");
   await window.click(await window.button("Restore into a new folder"));
   await window.until("document.body.innerText.includes('A copy was restored into a new folder.')");
