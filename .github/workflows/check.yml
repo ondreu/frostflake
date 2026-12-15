@@ -316,6 +316,7 @@ jobs:
       - name: Pack the shared build
         run: |
           tar -cf web-build.tar \
+            apps/web/dist \
             apps/web/public \
             apps/web/src/generated \
             apps/web/node_modules \
