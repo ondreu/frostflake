@@ -2278,8 +2278,15 @@ class NoteController {
       this.env.clearConflict();
     }
     if (lost.length > 0) {
-      this.env.lost(lost.join("\n\n"));
-      this.env.onStatus(CONFLICT_SAVE);
+      // A refused rebase is not lost text when the bytes just written already
+      // carry it (a typed list item plus its continuation). Only report what
+      // is genuinely absent from the file.
+      const saved = visible(snapshot.source);
+      const genuinelyLost = lost.filter((text) => !saved.includes(visible(text)));
+      if (genuinelyLost.length > 0) {
+        this.env.lost(genuinelyLost.join("\n\n"));
+        this.env.onStatus(CONFLICT_SAVE);
+      }
     }
   }
 
