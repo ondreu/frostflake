@@ -19,10 +19,10 @@ export const WELCOME_COPY = {
 } as const;
 
 const PRESET_DESCRIPTIONS: Record<string, string> = {
-  kepano: "Notes in one flat notebook, with links between them.",
-  folders: "A few simple folders inside your notebook.",
-  para: "Projects, Areas, Resources and Archives folders.",
-  johnny_decimal: "Numbered folders, like 10–19 Projects.",
+  kepano: t("welcome.preset.kepano", "Notes in one flat notebook, with links between them."),
+  folders: t("welcome.preset.folders", "A few simple folders inside your notebook."),
+  para: t("welcome.preset.para", "Projects, Areas, Resources and Archives folders."),
+  johnny_decimal: t("welcome.preset.johnnyDecimal", "Numbered folders, like 10–19 Projects."),
 };
 
 export function presetDescription(preset: string): string {

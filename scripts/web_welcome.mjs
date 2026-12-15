@@ -58,8 +58,8 @@ try {
     // No folder picker on the web: the vault lives in the browser's storage.
     assert.equal(await page.getByRole("button", { name: /Choose a folder/ }).count(), 0);
     if (preset) {
-      await page.getByText("Customize organization", { exact: true }).click();
-      await page.getByLabel("Start from").selectOption({ label: preset });
+      await page.getByText("Choose how notes are arranged", { exact: true }).click();
+      await page.getByLabel("Begin with").selectOption({ label: preset });
     }
     await page.getByRole("button", { name: "Create vault" }).click();
   }
@@ -309,8 +309,8 @@ try {
     const name = `Org ${preset} ${nesting}${structure}`;
     await page.getByRole("button", { name: "Create a notebook" }).click();
     await page.getByLabel("Name").fill(name);
-    await page.getByText("Customize organization", { exact: true }).click();
-    await page.getByLabel("Start from").selectOption({ label });
+    await page.getByText("Choose how notes are arranged", { exact: true }).click();
+    await page.getByLabel("Begin with").selectOption({ label });
     const sliders = page.locator("input[type=range]");
     for (const [index, value] of [[0, nesting], [1, structure]]) {
       await sliders.nth(index).evaluate((element, wanted) => {
