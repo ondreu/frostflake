@@ -465,7 +465,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 continue;
             }
             for sequenced in &page.versions {
-                self.apply(state, sequenced, report, &mut local, rules).await?;
+                self.apply(state, sequenced, report, &mut local, rules)
+                    .await?;
                 state.applied = sequenced.seq;
                 state.advance(sequenced.seq, sequenced.version.version_id);
             }
@@ -791,12 +792,16 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     ) -> Result<(), SyncError> {
         let files_before = state.files.clone();
         let report_before = report.clone();
-        match self.apply_once(state, sequenced, report, local, rules).await {
+        match self
+            .apply_once(state, sequenced, report, local, rules)
+            .await
+        {
             Err(SyncError::Replica(_)) => {
                 state.files = files_before;
                 *report = report_before;
                 *local = LocalView::new(self.local_revisions(rules).await?);
-                self.apply_once(state, sequenced, report, local, rules).await
+                self.apply_once(state, sequenced, report, local, rules)
+                    .await
             }
             result => result,
         }
@@ -1114,7 +1119,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         })
     }
 
-    async fn local_revisions(&self, rules: &SyncRules) -> Result<BTreeMap<String, String>, SyncError> {
+    async fn local_revisions(
+        &self,
+        rules: &SyncRules,
+    ) -> Result<BTreeMap<String, String>, SyncError> {
         Ok(self
             .replica
             .list()
@@ -1143,9 +1151,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let mut missing = Vec::new();
         // A path claimed by two live files belongs to the one created first.
         let mut owners: BTreeMap<String, (u64, FileId)> = BTreeMap::new();
-        for (id, file) in state.files.iter().filter(|(_, file)| {
-                !file.deleted && syncable(&file.path, rules)
-            }) {
+        for (id, file) in state
+            .files
+            .iter()
+            .filter(|(_, file)| !file.deleted && syncable(&file.path, rules))
+        {
             let entry = owners
                 .entry(path_key(&file.path))
                 .or_insert((file.created, *id));
@@ -1153,9 +1163,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 *entry = (file.created, *id);
             }
         }
-        for (id, file) in state.files.iter().filter(|(_, file)| {
-                !file.deleted && syncable(&file.path, rules)
-            }) {
+        for (id, file) in state
+            .files
+            .iter()
+            .filter(|(_, file)| !file.deleted && syncable(&file.path, rules))
+        {
             if owners.get(&path_key(&file.path)) != Some(&(file.created, *id)) {
                 missing.push((*id, file));
                 continue;

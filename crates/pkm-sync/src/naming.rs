@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::FileId;
 
-pub use pkm_core::paths::path_key;
 pub use crate::excludes::syncable;
+pub use pkm_core::paths::path_key;
 
 /// `Folder/Name (n).ext` for `Folder/Name.ext`.
 fn numbered(path: &str, suffix: &str) -> String {

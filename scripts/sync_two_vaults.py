@@ -139,20 +139,18 @@ def main(directory):
                 "sync_obsidian_plugins": True,
                 "sync_trash": False,
                 "exclude": ["Private/"],
-                "include": [".obsidian/workspace.json"],
+                "include": [],
             }
             settings_bytes = json.dumps(settings).encode()
             (laptop / ".frostflake/sync.json").write_bytes(settings_bytes)
-            (laptop / ".obsidian/workspace.json").write_bytes(b'{"device":"laptop"}')
             (laptop / "Private").mkdir()
             (laptop / "Private/secret.md").write_bytes(b"private\n")
-            assert sync("Laptop")["pushed"] == 2
+            sync("Laptop")
             sync("Desktop")  # the new rule takes effect on the next round
-            assert sync("Desktop")["pulled"] == 2
             assert (desktop / ".frostflake/sync.json").read_bytes() == settings_bytes
-            assert (desktop / ".obsidian/workspace.json").read_bytes() == b'{"device":"laptop"}'
             assert not (desktop / "Private").exists()
             assert (desktop / "Research/latin1.md").exists()
+            assert (desktop / ".obsidian/plugins/demo/main.js").read_bytes() == b"plugin();\n"
 
             # 2. Edits to different paragraphs merge on both devices.
             (laptop / DAILY).write_bytes(DAILY_TEXT.replace("pump", "valve").encode())

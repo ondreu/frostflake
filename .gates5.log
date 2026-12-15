@@ -1,0 +1,575 @@
+FMT_EXIT=0
+    Checking pkm-vault-fs v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/sync-frostflake/crates/pkm-vault-fs)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.25s
+CLIPPY_EXIT=0
+   Compiling pkm-vault-fs v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/sync-frostflake/crates/pkm-vault-fs)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
+     Running unittests src/lib.rs (target/debug/build/pkm-mesh/3258bc86d984d4cc/out/pkm_mesh-3258bc86d984d4cc)
+
+running 2 tests
+test session::tests::an_older_merge_algorithm_is_refused ... ok
+test store::tests::random_and_truncated_bytes_never_panic ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/disk.rs (target/debug/build/pkm-mesh/0eb19c8f4b17711e/out/disk-0eb19c8f4b17711e)
+
+running 9 tests
+test a_crash_before_saving_what_was_applied_records_nothing_new ... ok
+test a_device_that_crashes_after_reconciling_finds_its_folder_in_step ... ok
+test an_edit_made_while_writing_is_never_overwritten ... ok
+test an_edit_in_one_folder_reaches_the_others_byte_for_byte ... ok
+test applied_survives_a_round_trip ... ok
+test deletions_and_concurrent_edits_reach_every_folder ... ok
+test folder_and_case_spellings_follow_what_each_disk_holds ... ok
+test two_files_with_one_identity_on_linux_sync_one_and_report_the_other ... ok
+test random_folder_edits_end_with_every_folder_in_step ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.31s
+
+     Running tests/durability.rs (target/debug/build/pkm-mesh/eb319f2fa1baecec/out/durability-eb319f2fa1baecec)
+
+running 5 tests
+test bytes_that_are_not_a_vault_are_refused ... ok
+test a_device_reads_back_what_it_saved ... ok
+test damaged_bytes_keep_the_prefix_and_start_a_new_incarnation ... ok
+test sending_unsaved_entries_then_crashing_forks_the_log ... ok
+test crashes_at_random_points_never_fork_and_devices_converge ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.94s
+
+     Running tests/key_vectors.rs (target/debug/build/pkm-mesh/977b38324f383f4e/out/key_vectors-977b38324f383f4e)
+
+running 1 test
+test the_kit_derives_the_existing_mesh_root_and_the_server_content_key ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/membership.rs (target/debug/build/pkm-mesh/c54df54c29324444/out/membership-c54df54c29324444)
+
+running 19 tests
+test a_device_cannot_sign_for_a_vault_it_does_not_belong_to ... ok
+test a_forged_entry_is_refused ... ok
+test a_removed_device_cannot_remove_and_the_kit_can ... ok
+test a_removal_wins_over_a_concurrent_re_approval_of_the_same_device ... ok
+test a_stolen_device_cannot_admit_an_attacker_while_it_is_being_removed ... ok
+test a_stolen_device_cannot_keep_itself_by_re_adding_itself ... ok
+test a_stolen_device_writes_after_its_removal_reach_no_one ... ok
+test an_approval_after_the_removal_brings_a_device_back ... ok
+test an_approved_device_syncs_and_an_unknown_one_is_refused ... ok
+test a_tampered_or_foreign_operation_is_refused ... ok
+test an_attacker_admitted_in_a_dispute_cannot_remove_the_owner_devices ... ok
+test an_edit_built_on_a_hidden_entry_still_syncs ... ok
+test any_device_can_remove_a_stolen_one_and_the_removal_spreads ... ok
+test devices_that_remove_each_other_are_both_removed_and_the_kit_restores_the_owner ... ok
+test members_do_not_depend_on_arrival_order ... ok
+test remove_stolen_takes_the_devices_it_admitted_too ... ok
+test removing_a_stolen_device_can_also_remove_the_devices_it_admitted ... ok
+test the_kit_words_give_the_same_root_key_and_a_wrong_passphrase_does_not ... ok
+test a_removed_device_never_receives_what_is_written_after_its_removal ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.00s
+
+     Running tests/pairing.rs (target/debug/build/pkm-mesh/5900a50b0abeedc0/out/pairing-5900a50b0abeedc0)
+
+running 9 tests
+test a_relay_between_two_connections_cannot_complete_a_pairing ... ok
+test a_removed_device_cannot_approve_a_new_one ... ok
+test a_declined_device_learns_nothing_of_the_vault ... ok
+test a_version_one_host_still_pairs_without_a_server_key ... ok
+test codes_are_six_digits_and_vary ... ok
+test names_with_control_characters_are_never_shown ... ok
+test a_wrong_code_is_refused_before_anyone_is_asked ... ok
+test a_version_two_response_carries_the_server_content_key ... ok
+test the_right_code_and_an_approval_bring_the_new_device_in_with_the_vault ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/session.rs (target/debug/build/pkm-mesh/683345d401b95ee8/out/session-683345d401b95ee8)
+
+running 5 tests
+test a_relay_that_joins_two_connections_cannot_pose_as_either_device ... ok
+test a_removed_device_learns_of_its_removal_and_receives_nothing ... ok
+test a_device_of_another_vault_is_refused ... ok
+test two_devices_sync_over_a_connection ... ok
+test dropped_sessions_never_leak_to_a_removed_device_and_members_converge ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+
+     Running tests/simulation.rs (target/debug/build/pkm-mesh/257bda46d38834ee/out/simulation-257bda46d38834ee)
+
+running 24 tests
+test a_conflict_copy_name_gives_its_note ... ok
+test a_change_travels_through_a_device_in_between ... ok
+test a_new_note_at_a_deleted_path_replaces_the_deletion ... ok
+test a_note_added_to_a_folder_deleted_concurrently_survives ... ok
+test a_copy_name_taken_by_a_real_note_is_lengthened_the_same_way_everywhere ... ok
+test a_rename_by_case_only_is_one_file_with_the_new_spelling ... ok
+test a_rename_concurrent_with_an_edit_keeps_both ... ok
+test a_restore_that_reuses_the_old_log_is_refused_not_merged ... ok
+test an_edit_concurrent_with_a_delete_survives ... ok
+test a_restored_device_loses_nothing_with_a_new_incarnation ... ok
+test a_case_rename_concurrent_with_an_edit_keeps_both ... ok
+test binary_files_never_merge ... ok
+test copy_names_keep_the_folder_and_extension ... ok
+test heads_with_the_same_bytes_are_one_file_not_a_conflict ... ok
+test concurrent_edits_to_different_lines_merge_the_same_way_everywhere ... ok
+test identical_writes_on_two_devices_are_one_version ... ok
+test keeping_a_conflict_copy_makes_it_a_note_of_its_own ... ok
+test an_interrupted_transfer_resumes_without_holes ... ok
+test names_differing_only_in_case_or_unicode_form_are_one_file ... ok
+test overlapping_edits_keep_both_with_the_same_copy_name_everywhere ... ok
+test two_renames_of_one_note_keep_both_targets ... ok
+test a_long_offline_device_does_not_resurrect_a_deleted_note ... ok
+test random_schedules_converge_to_identical_files ... ok
+test many_files_and_devices_stay_fast ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.04s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-mesh-native/ccb4bf91ff977c5a/out/pkm_mesh_native-ccb4bf91ff977c5a)
+
+running 6 tests
+test setup::tests::kit_bytes_have_one_header_line_and_one_word_line ... ok
+test setup::tests::a_concrete_host_is_shown_as_written ... ok
+test setup::tests::kit_file_name_is_stable ... ok
+test config::tests::the_state_folder_is_found_from_the_settings_file ... ok
+test setup::tests::save_writes_the_same_bytes_and_refuses_to_overwrite ... ok
+test noise::tests::handshake_and_session_work_when_an_accepted_stream_is_nonblocking ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/pkm-mesh.rs (target/debug/build/pkm-mesh-native/9147e3f1f9be1839/out/pkm_mesh-9147e3f1f9be1839)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/agent_races.rs (target/debug/build/pkm-mesh-native/43e824254585e98e/out/agent_races-43e824254585e98e)
+
+running 3 tests
+test an_agent_write_first_goes_out_in_the_next_session ... ok
+test a_mesh_write_first_makes_the_agents_stale_edit_a_conflict ... ok
+test a_batch_planned_before_a_mesh_write_applies_only_what_is_still_current ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/discovery.rs (target/debug/build/pkm-mesh-native/f3781e156d481499/out/discovery-f3781e156d481499)
+
+running 3 tests
+test another_process_of_the_same_vault_is_heard_with_its_port ... ok
+test own_datagrams_other_vaults_old_tags_and_noise_are_ignored ... ok
+test the_tag_changes_every_hour_and_differs_between_vaults ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/f89bcdc99b0061a0/out/processes-f89bcdc99b0061a0)
+
+running 5 tests
+test syncing_without_allow_write_is_refused ... ok
+test a_wrong_code_or_a_refusal_leaves_the_new_device_outside ... ok
+test two_processes_pair_sync_and_a_removed_device_gets_nothing_new ... ok
+test running_devices_find_each_other_on_the_local_network ... ok
+test two_running_devices_pass_an_edit_made_while_they_run ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+
+     Running tests/service.rs (target/debug/build/pkm-mesh-native/d42af2a72ac6d796/out/service-d42af2a72ac6d796)
+
+running 3 tests
+test a_service_syncs_logs_through_its_callback_and_reports_status ... ok
+test a_stopped_service_closes_its_port_and_releases_the_device ... ok
+test round_soon_ends_the_pause_between_rounds ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s
+
+     Running tests/setup.rs (target/debug/build/pkm-mesh-native/6068add8bacc5890/out/setup-6068add8bacc5890)
+
+running 11 tests
+test a_device_name_is_short_and_safe_to_show ... ok
+test a_wrong_code_uses_the_window_up_and_creates_nothing ... ok
+test a_native_join_receives_the_server_content_key ... ok
+test a_new_device_pairs_and_receives_the_vault ... ok
+test an_existing_device_is_refused_before_connecting ... ok
+test the_app_settings_round_trip_with_a_private_file_and_relative_state ... ok
+test the_pairing_window_expires ... ok
+test the_recovery_kit_is_shown_challenged_and_saved_privately ... ok
+test cancelling_closes_the_listener_and_releases_the_host ... ok
+test declining_leaves_the_new_device_out ... ok
+test pairing_does_not_put_secrets_in_status_errors_logs_or_settings ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.13s
+
+     Running tests/state.rs (target/debug/build/pkm-mesh-native/d6636ac608f7f21b/out/state-d6636ac608f7f21b)
+
+running 6 tests
+test a_record_torn_by_a_crash_is_cut_off_when_opening ... ok
+test the_map_names_who_added_each_device_and_which_are_active ... ok
+test the_device_map_lists_this_device_members_and_removed_ones_with_their_contacts ... ok
+test the_state_folder_and_key_are_private_and_the_secret_stays_out_of_the_log ... ok
+test two_devices_sync_restart_and_keep_syncing ... ok
+test a_device_restarts_from_its_state_folder ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/vaults.rs (target/debug/build/pkm-mesh-native/294b8d3f65d33f13/out/vaults-294b8d3f65d33f13)
+
+running 3 tests
+test hidden_folders_sync_except_per_device_files ... ok
+test notes_and_attachments_reach_the_other_vault_byte_for_byte ... ok
+test deletions_and_concurrent_edits_on_disk_reach_both_vaults ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-sync/ff5f1eee6cb8f021/out/pkm_sync-ff5f1eee6cb8f021)
+
+running 20 tests
+test engine::tests::formats_display_times ... ok
+test api::tests::errors_carry_only_the_status_and_a_plain_code ... ok
+test envelope::tests::buckets_sizes ... ok
+test envelope::tests::refuses_other_keys_bindings_and_tampering ... ok
+test envelope::tests::refuses_non_canonical_padding ... ok
+test excludes::tests::settings_file_is_read_and_always_syncs ... ok
+test excludes::tests::hidden_folders_sync_except_the_default_exclusions ... ok
+test excludes::tests::settings_json_keeps_plugins_when_obsidian_is_off ... ok
+test excludes::tests::user_patterns_exclude_and_include ... ok
+test ids::tests::round_trips_and_refuses_malformed_ids ... ok
+test excludes::tests::toggles_off_exclude_their_folders ... ok
+test naming::tests::a_conflict_copy_names_its_origin ... ok
+test naming::tests::keys_fold_case_and_normalization ... ok
+test naming::tests::collisions_resolve_the_same_way_in_any_order ... ok
+test naming::tests::names_numbered_and_conflict_copies ... ok
+test protocol::tests::seals_and_opens_a_version ... ok
+test protocol::tests::validates_pushes ... ok
+test engine::tests::pulling_many_versions_lists_the_replica_a_constant_number_of_times ... ok
+test envelope::tests::round_trips_every_bucket_edge ... ok
+test protocol::tests::splits_large_files_into_ordered_full_chunks ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+
+     Running tests/epochs.rs (target/debug/build/pkm-sync/5dd2eb5e36d494e0/out/epochs-5dd2eb5e36d494e0)
+
+running 1 test
+test a_member_with_two_epochs_opens_old_and_new_versions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-vault-fs/dfcab31a1f639f8b/out/pkm_vault_fs-dfcab31a1f639f8b)
+
+running 78 tests
+test access::tests::scope_folders_must_be_portable ... ok
+test access::tests::unportable_paths_are_outside_every_scope ... ok
+test app_vaults::tests::a_bare_name_resolves_under_vaults ... ok
+test access::tests::scopes_match_whole_normalized_components ... ok
+test app_vaults::tests::names_are_single_folder_names ... ok
+test app_vaults::tests::a_symlink_out_of_the_app_data_folder_is_refused ... ok
+test app_vaults::tests::locations_stay_inside_the_app_data_folder ... ok
+test app_vaults::tests::removal_is_confined_to_vaults_under_the_app_data_folder ... ok
+test attachments::tests::external_path_accepts_a_file_inside_the_vault ... ok
+test attachments::tests::external_path_refuses_unsafe_or_unknown_paths ... ok
+test attachments::tests::file_kind_reads_the_head_and_the_name ... ok
+test attachments::tests::links_never_resolve_out_of_or_inside_the_vault ... ok
+test attachments::tests::read_text_keeps_the_bom_and_refuses_invalid_utf8 ... ok
+test attachments::tests::reads_bytes_exactly_and_refuses_a_too_large_file ... ok
+test attachments::tests::readers_refuse_paths_outside_the_read_scope ... ok
+test audit::tests::two_logs_on_one_file_append_after_each_other ... ok
+test batch::tests::a_create_beside_a_folder_of_the_same_name_is_a_case_collision ... ok
+test batch::tests::a_create_through_a_folder_spelled_differently_on_disk_is_refused ... ok
+test batch::tests::a_create_of_an_existing_name_is_reported_as_existing_not_as_a_case_collision ... ok
+test batch::tests::a_move_to_a_case_variant_of_a_file_in_its_folder_is_rejected ... ok
+test batch::tests::a_move_to_an_unportable_name_is_rejected_and_a_case_rename_is_not ... ok
+test batch::tests::a_note_changed_during_a_tag_rename_is_reported_not_written ... ok
+test batch::tests::a_resent_typed_batch_keeps_the_time_of_its_first_attempt ... ok
+test batch::tests::creates_with_unportable_names_are_rejected_before_any_write ... ok
+test batch::tests::a_replay_finishes_an_interrupted_tag_rename_and_skips_changed_notes ... ok
+test batch::tests::a_replay_finishes_the_link_updates_of_an_interrupted_move ... ok
+test batch::tests::preview_plans_items_in_order_without_writing ... ok
+test batch::tests::a_replay_finishes_interrupted_moves_of_bases ... ok
+test busy::tests::gives_up_after_the_last_pause_with_the_last_error ... ok
+test busy::tests::other_errors_are_not_retried ... ok
+test busy::tests::retries_a_busy_file_until_it_is_free ... ok
+test busy::tests::the_default_pauses_stay_under_two_seconds ... ok
+test batch::tests::interrupted_batch_uses_the_durable_recovery_id_even_when_live_matches_proposal ... ok
+test batch::tests::recovers_a_pending_write_after_reopening_the_journal ... ok
+test link_update::tests::a_ghost_link_that_would_start_resolving_is_reported ... ok
+test link_update::tests::attachments_of_the_moved_note_follow_it ... ok
+test link_update::tests::canvas_cards_follow_the_file_they_show ... ok
+test batch::tests::set_frontmatter_edits_keys_replays_and_refuses_unsafe_notes ... ok
+test link_update::tests::moving_a_note_fixes_its_own_relative_links_and_ambiguous_names ... ok
+test link_update::tests::relative_paths ... ok
+test link_update::tests::links_to_a_moved_sheet_keep_their_style_and_extension ... ok
+test link_update::tests::rename_keeps_every_link_style ... ok
+test check::tests::reports_leftovers_without_changing_anything ... ok
+test listing::tests::lists_other_files_with_their_kinds_by_name ... ok
+test check::tests::damaged_state_is_reported_and_refused ... ok
+test note_info::tests::ranges_are_line_aligned_with_context ... ok
+test listing::tests::lists_direct_children_in_pages_without_touching_the_vault ... ok
+test note_info::tests::links_resolve_and_backlinks_find_every_kind ... ok
+test recovery::tests::a_later_successful_edit_does_not_invalidate_a_completed_record ... ok
+test recovery::tests::deleting_the_live_note_after_target_check_does_not_recreate_it ... ok
+test recovery::tests::acknowledging_a_prepared_record_abandons_its_proposal ... ok
+test recovery::tests::finish_returns_the_recovery_id_after_a_competing_write ... ok
+test recovery::tests::an_exchange_found_after_a_crash_stays_applied_through_later_edits ... ok
+test recovery::tests::hard_linked_note_is_rejected_without_writing_a_recovery_record ... ok
+test recovery::tests::normal_edit_retains_the_displaced_inode_for_a_later_open_handle_write ... ok
+test recovery::tests::acknowledgment_is_bound_to_versions_and_releases_a_blocked_note ... ok
+test recovery::tests::pruning_skips_a_held_file_then_removes_it_on_the_next_pass ... ok
+test recovery::tests::recovery_records_and_pruning_follow_scopes_and_are_audited ... ok
+test recovery::tests::reopening_after_exchange_keeps_a_last_instant_external_rename_and_a_second_replacement ... ok
+test recovery::tests::reopening_before_exchange_reports_prepared_and_leaves_the_live_path_alone ... ok
+test rename::tests::refuses_to_replace_and_keeps_bytes ... ok
+test sealed::tests::seals_reads_legacy_and_refuses_damage ... ok
+test search::tests::utf8_citations_and_cursors_survive_only_their_original_results ... ok
+test staging::tests::dropped_named_staging_is_removed_and_the_target_kept ... ok
+test staging::tests::named_staging_replaces_the_target_and_leaves_nothing_else ... ok
+test recovery::tests::recovery_survives_abrupt_process_exit_on_either_side_of_exchange ... ok
+test tasks::tests::tag_filter_matches_descendants_unless_exact ... ok
+test tasks::tests::filters_sort_and_paginate_tasks ... ok
+test tests::notices_external_save_after_staging ... ok
+test tests::refuses_to_overwrite_an_attribute_changed_after_staging ... ok
+test typed::config_dir_tests::pkm_config_dir_comes_before_the_platform_folders ... ok
+test tests::named_staging_saves_and_cleans_up_like_android ... ok
+test vector_store::tests::another_identity_starts_empty_and_compaction_keeps_given_entries ... ok
+test vector_store::tests::appends_reloads_and_ignores_a_torn_tail ... ok
+test vector_store::tests::the_cache_is_private ... ok
+test recovery::tests::pruning_refuses_future_times_and_restores_changed_or_interrupted_records ... ok
+test recovery::tests::pruning_keeps_new_quiet_and_unreviewed_records ... ok
+test vector_store::tests::a_held_lock_skips_persistence_without_blocking ... ok
+
+test result: ok. 78 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/bases.rs (target/debug/build/pkm-vault-fs/9e25d1c6888f3772/out/bases-9e25d1c6888f3772)
+
+running 7 tests
+test listings_show_saved_bases_only_with_all_kinds ... ok
+test base_files_are_checked ... ok
+test folder_scopes_apply_to_rows_and_counts ... ok
+test the_graph_covers_readable_notes_only ... ok
+test other_files_are_rows_with_file_facts ... ok
+test a_saved_base_and_the_automatic_base_over_the_vault ... ok
+test this_is_the_saved_base_file_through_the_vault ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/conflicts.rs (target/debug/build/pkm-vault-fs/295a4819d36bc589/out/conflicts-295a4819d36bc589)
+
+running 8 tests
+test a_binary_copy_is_resolved_as_bytes ... ok
+test a_client_without_write_scope_there_cannot_resolve ... ok
+test copies_of_both_kinds_are_listed_with_revisions ... ok
+test an_orphan_copy_is_restored_as_its_note ... ok
+test using_the_copy_keeps_the_notes_old_version_in_the_resolved_folder ... ok
+test a_renamed_or_replaced_note_is_not_restored_or_replaced ... ok
+test keeping_the_note_moves_the_copy_to_the_resolved_folder ... ok
+test stale_revisions_and_other_names_change_nothing ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/daily.rs (target/debug/build/pkm-vault-fs/45b9d38f2cad83d5/out/daily-45b9d38f2cad83d5)
+
+running 10 tests
+test an_existing_note_is_opened_and_never_rewritten ... ok
+test a_missing_template_folder_or_file_is_a_typed_error ... ok
+test a_read_only_vault_opens_but_never_creates ... ok
+test creates_the_note_from_the_template_then_only_opens_it ... ok
+test listing_a_missing_folder_is_empty ... ok
+test carry_over_copies_unfinished_tasks_and_keeps_the_earlier_note ... ok
+test settings_and_dates_are_validated_before_anything_is_read ... ok
+test lists_daily_notes_newest_first_and_skips_other_files ... ok
+test creating_without_a_batch_state_is_refused_but_opening_works ... ok
+test carry_over_writes_no_heading_when_nothing_is_open ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/edit_patches.rs (target/debug/build/pkm-vault-fs/2de4b1062467e8b8/out/edit_patches-2de4b1062467e8b8)
+
+running 11 tests
+test child_applies_patches ... ignored
+test empty_patch_list_with_stale_revision_is_a_conflict ... ok
+test empty_patch_list_with_current_revision_writes_nothing ... ok
+test external_change_after_planning_is_a_conflict_and_is_kept ... ok
+test out_of_range_second_patch_is_refused_and_writes_nothing ... ok
+test a_two_patch_transaction_is_one_audited_write ... ok
+test fixture_patches_write_expected_bytes_and_keep_every_other_byte ... ok
+test overlapping_patches_are_refused_and_write_nothing ... ok
+test stale_revision_is_a_conflict_and_leaves_the_file_unchanged ... ok
+test recovery_mode_applies_the_patches_and_returns_a_recovery_id ... ok
+test crash_after_staging_leaves_the_note_unchanged ... ok
+
+test result: ok. 10 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/linux_exchange.rs (target/debug/build/pkm-vault-fs/412d8373dcb89fc6/out/linux_exchange-412d8373dcb89fc6)
+
+running 6 tests
+test exchange_keeps_metadata_on_the_displaced_inode ... ok
+test exchange_refuses_to_recreate_a_concurrently_deleted_note ... ok
+test displaced_inode_captures_writes_from_an_editor_with_an_existing_handle ... ok
+test exchange_preserves_external_rename_after_last_revision_check ... ok
+test vault_edit_rejects_set_id_permissions ... ok
+test vault_edit_keeps_ownership_mode_and_extended_attributes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/move_files.rs (target/debug/build/pkm-vault-fs/aeeca89e1bf6d424/out/move_files-aeeca89e1bf6d424)
+
+running 8 tests
+test a_card_that_would_start_showing_the_moved_file_is_a_problem ... ok
+test a_canvas_and_a_base_move_byte_for_byte ... ok
+test an_invalid_canvas_is_skipped_and_kept ... ok
+test canvases_outside_the_scopes_are_problems ... ok
+test a_sheet_moves_with_every_link_and_card_and_nothing_else ... ok
+test a_canvas_changed_after_the_preview_refuses_the_move ... ok
+test canvas_cards_follow_a_moved_note_and_keep_their_subpath ... ok
+test moves_of_sheets_canvases_and_bases_are_checked ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/moves.rs (target/debug/build/pkm-vault-fs/eb0487752a40d5a5/out/moves-eb0487752a40d5a5)
+
+running 6 tests
+test a_bare_name_that_becomes_ambiguous_gets_a_path ... ok
+test a_moved_note_keeps_its_relative_links_working ... ok
+test a_move_never_rewrites_a_link_inside_code ... ok
+test targets_scopes_and_batch_shape_are_checked ... ok
+test an_external_edit_after_preview_refuses_the_move ... ok
+test a_previewed_move_updates_every_link_and_nothing_else ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/objects.rs (target/debug/build/pkm-vault-fs/ffff23b46f9fa85c/out/objects-ffff23b46f9fa85c)
+
+running 10 tests
+test a_missing_template_is_refused_before_anything_is_written ... ok
+test a_hand_edited_base_is_reported_not_overwritten ... ok
+test a_name_that_differs_only_by_case_elsewhere_is_a_collision ... ok
+test a_read_only_client_cannot_create_an_object ... ok
+test a_vault_without_type_definitions_has_no_objects ... ok
+test a_taken_name_is_a_collision_and_writes_nothing ... ok
+test a_resend_of_an_object_with_a_different_title_is_refused ... ok
+test a_late_resend_of_an_object_replays_the_first_result ... ok
+test broken_type_definitions_are_a_typed_error ... ok
+test an_object_is_created_through_the_batch_and_its_base_lists_it ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/scope_audit.rs (target/debug/build/pkm-vault-fs/4594d2e446f5bccd/out/scope_audit-4594d2e446f5bccd)
+
+running 8 tests
+test external_changes_and_bad_reasons_write_nothing ... ok
+test reads_stay_inside_the_read_scope ... ok
+test a_write_that_cannot_be_audited_is_not_made ... ok
+test scopes_and_logs_are_validated ... ok
+test applied_writes_leave_paired_records_without_note_text ... ok
+test writes_outside_the_write_scope_are_refused_without_audit_records ... ok
+test batch_journals_are_kept_per_client ... ok
+test views_share_the_vault_with_their_own_scopes_and_client ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/sheets.rs (target/debug/build/pkm-vault-fs/c0e539682d6edc42/out/sheets-c0e539682d6edc42)
+
+running 5 tests
+test a_sheet_reads_in_pages_and_sets_one_cell ... ok
+test a_list_of_canvas_changes_is_one_revision_checked_write ... ok
+test a_sheet_is_listed_read_and_edited_cell_by_cell ... ok
+test a_canvas_is_listed_and_read_but_not_changed_by_note_operations ... ok
+test note_operations_on_a_sheet_are_rejected_and_change_nothing ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/staging_leftovers.rs (target/debug/build/pkm-vault-fs/27e59f5f379be61f/out/staging_leftovers-27e59f5f379be61f)
+
+running 1 test
+test torn_staging_files_are_never_taken_for_committed_versions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sync_replica.rs (target/debug/build/pkm-vault-fs/6de7ff848a5bc558/out/sync_replica-6de7ff848a5bc558)
+
+running 4 tests
+test scopes_limit_what_sync_sees_and_writes ... ok
+test later_scans_see_edits_that_keep_size_and_modification_time ... ok
+test a_size_limited_scan_lists_large_files_apart_without_reading_them ... ok
+test whole_file_operations_check_revisions_and_preserve_other_bytes ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/tags.rs (target/debug/build/pkm-vault-fs/bfba09086069da14/out/tags-bfba09086069da14)
+
+running 8 tests
+test renames_are_alone_checked_and_need_batch_state ... ok
+test folder_scopes_hide_notes_from_the_tree ... ok
+test scopes_skip_notes_outside_the_write_scope_and_hide_unreadable_ones ... ok
+test a_rename_previews_then_rewrites_only_tag_bytes ... ok
+test a_stale_plan_is_rejected_and_nothing_is_written ... ok
+test the_tree_counts_inline_and_frontmatter_tags_once_per_note ... ok
+test the_native_tree_matches_the_web_tree_and_the_golden_file ... ok
+test renaming_into_a_descendant_and_back_round_trips ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/typed_notes.rs (target/debug/build/pkm-vault-fs/093bf171db4de9d2/out/typed_notes-093bf171db4de9d2)
+
+running 6 tests
+test a_folder_named_like_a_missing_one_is_not_duplicated ... ok
+test a_note_of_the_same_name_elsewhere_is_never_duplicated ... ok
+test a_typed_create_does_not_follow_a_symlinked_folder ... ok
+test a_missing_required_property_rejects_the_batch_before_any_folder_exists ... ok
+test a_meeting_lands_in_new_dated_folders_and_nothing_else_changes ... ok
+test an_unknown_type_or_bad_time_is_refused ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vault.rs (target/debug/build/pkm-vault-fs/860004b75c98f1a9/out/vault-860004b75c98f1a9)
+
+running 9 tests
+test rejects_paths_outside_the_vault_and_non_markdown_files ... ok
+test refuses_symbolic_links_to_files_and_directories ... ok
+test opening_and_reading_preserve_the_entire_vault ... ok
+test concurrent_application_saves_from_one_revision_accept_one_edit ... ok
+test replacement_preserves_note_permissions ... ok
+test saves_only_the_requested_range_and_detects_a_stale_editor ... ok
+test search_cursor_expires_when_tag_match_changes ... ok
+test search_tag_filter_applies_before_ranking_and_pagination ... ok
+test tag_filters_match_descendants_by_default_and_exact_on_request ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/vector_store.rs (target/debug/build/pkm-vault-fs/aa4788b3b91172ce/out/vector_store-aa4788b3b91172ce)
+
+running 3 tests
+test index_status_reports_pending_passages_until_they_are_embedded ... ok
+test a_damaged_store_only_costs_re_embedding ... ok
+test restart_reuses_vectors_and_edits_embed_only_changed_passages ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_mesh
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_mesh_native
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_sync
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_vault_fs
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+TEST_EXIT=0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+BUILD_EXIT=0
+Two-vault sync passed: bytes, attachments, hidden folders and settings, exclude and include rules, merge, conflict copies for a note and an attachment, rename, delete, latency 0.11 s
+TWO_VAULTS_EXIT=0
+GATE_FAIL=0

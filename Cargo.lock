@@ -4067,6 +4067,7 @@ dependencies = [
  "pkm-objects",
  "pkm-profile",
  "pkm-retrieval",
+ "pkm-sync",
  "rustix",
  "schemars",
  "serde",
