@@ -486,4 +486,21 @@ mod tests {
             "csv_block_not_found"
         );
     }
+
+    #[test]
+    fn table_conversion_preserves_bytes_outside_the_table_with_crlf_and_no_trailing_newline() {
+        let table = "| Name | Qty |\r\n| --- | --- |\r\n| Pears | 3 |";
+        let source = format!("Prefix line\r\n\r\n{table}\r\nRight after.\r\nTail without newline");
+        let unit = crate::blocks::blocks(&source)
+            .into_iter()
+            .find(|block| block.kind == crate::blocks::BlockKind::Table)
+            .expect("the table is an edit unit");
+        let patch = table_to_block(&source, unit.start, unit.end, "csv").unwrap();
+        let converted = body(&source, &patch);
+        assert_eq!(
+            converted,
+            "Prefix line\r\n\r\n```csv\r\nName,Qty\r\nPears,3\r\n```\r\nRight after.\r\nTail without newline",
+            "only the table bytes may change"
+        );
+    }
 }
