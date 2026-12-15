@@ -229,7 +229,7 @@ try {
         await seed(page, notePath, note);
         await openNote(page, notePath);
         const { dialog } = await fullGrid(page);
-        dialog.locator('[data-grid-cell="B2"]').click();
+        await dialog.locator('[data-grid-cell="B2"]').click();
         await capture(page, `full-grid-${name}`);
         assert.equal(await dialog.getByRole("grid", { name: "Table" }).isVisible(), true);
       } finally { await context.close(); }

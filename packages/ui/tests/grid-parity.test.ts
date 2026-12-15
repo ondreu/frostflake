@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   calculate, columnValues, displayedOrder, emptyView, escapeCell, gridCommand, inRange, jumpFocus,
@@ -131,4 +132,11 @@ test("pasting a block past the right or bottom edge writes only cells that exist
   assert.deepEqual(pasteCells(bounds, { row: 1, column: 0 }, [["a", "b"], ["c", "d"]]), [
     { row: 1, column: 0 }, { row: 1, column: 1 }, { row: 2, column: 0 }, { row: 2, column: 1 },
   ]);
+});
+
+test("cell focus does not reset the shift-selection anchor", () => {
+  const grid = readFileSync(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
+  const focus = grid.match(/onFocus=\{\(\) => ([^}]+)\}/)?.[1] ?? "";
+  assert.ok(focus.includes("setAt(position)"), `focus must update the active cell: ${focus}`);
+  assert.ok(!focus.includes("setAnchor"), `focus must not reset the range anchor: ${focus}`);
 });

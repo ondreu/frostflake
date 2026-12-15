@@ -308,7 +308,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, und
                 return <td key={columnIndex} role="gridcell" data-grid-cell={address}
                   aria-label={t("grid.cell", "{address}: {value}", { address, value: cells[columnIndex] || t("grid.empty", "empty") })}
                   aria-selected={inRange(position, selection)} tabIndex={rowIndex === row && columnIndex === column ? 0 : -1}
-                  onFocus={() => { setAt(position); setAnchor(position); }} onClick={() => select(position)} onKeyDown={(event) => key(event, position)}
+                  onFocus={() => setAt(position)} onClick={() => select(position)} onKeyDown={(event) => key(event, position)}
                   onContextMenu={plan && canWrite ? (event) => {
                     event.preventDefault();
                     select(position);
