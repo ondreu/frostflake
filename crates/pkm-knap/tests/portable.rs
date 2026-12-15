@@ -286,7 +286,7 @@ fn skip_reason(case: &Case) -> Option<String> {
         .find(|tag| {
             !matches!(
                 tag.split_whitespace().next(),
-                Some("if" | "elseif" | "else" | "endif" | "set")
+                Some("if" | "elseif" | "else" | "endif" | "set" | "for" | "endfor")
             )
         })
     {
@@ -407,6 +407,15 @@ const SLICE1: &[&str] = &[
     "typed-values/length-singleton-array",
 ];
 
+/// Slice-2 loop cases must pass; a regression is a test failure, not a skip.
+const SLICE2: &[&str] = &[
+    "logic/for/list-tags",
+    "clipper-logic/nested-loops",
+    "clipper-logic/combined-logic",
+    "clipper-logic/empty-iterations-before-and-after-content",
+    "clipper-logic/loop-metadata",
+];
+
 #[test]
 fn portable_fixtures_pass_or_are_skipped_by_construct() {
     let fixture: Fixture = serde_json::from_str(FIXTURE).expect("vendored fixture parses");
@@ -478,5 +487,13 @@ fn portable_fixtures_pass_or_are_skipped_by_construct() {
     assert!(
         missing.is_empty(),
         "slice-1 cases did not pass: {missing:?}"
+    );
+    let missing = SLICE2
+        .iter()
+        .filter(|id| !passed.contains(**id))
+        .collect::<Vec<_>>();
+    assert!(
+        missing.is_empty(),
+        "slice-2 cases did not pass: {missing:?}"
     );
 }
