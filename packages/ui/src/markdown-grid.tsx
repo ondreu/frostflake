@@ -33,7 +33,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const [anchor, setAnchor] = useState<Position>({ row: 0, column: 0 });
   const [query, setQuery] = useState("");
-  const [filterColumn, setFilterColumn] = useState(1);
+  const [filterColumn, setFilterColumn] = useState(0);
   const [filterMode, setFilterMode] = useState<FilterMode>("contains");
   const [sort, setSort] = useState<boolean | null>(null);
   const [freeze, setFreeze] = useState(false);
