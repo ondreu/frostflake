@@ -26,7 +26,11 @@ fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
         for entry in fs::read_dir(&dir).unwrap() {
             let entry = entry.unwrap();
             let path = entry.path();
-            let name = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            let name = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
             let meta = fs::symlink_metadata(&path).unwrap();
             if meta.is_dir() {
                 stack.push(path);
@@ -41,12 +45,24 @@ fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
 /// A vault with non-ASCII names, CRLF bytes, binary attachments and the
 /// config that must survive a backup, plus data that must not.
 fn make_vault(root: &Path) -> (BTreeMap<String, Vec<u8>>, BTreeMap<String, Vec<u8>>) {
-    put(&root.join("Poznámka — červenec.md"), b"první řádek\r\ndruhý řádek\r\n");
-    put(&root.join("Přílohy/obrázek 🔒.png"), &[0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a, 0x1a]);
+    put(
+        &root.join("Poznámka — červenec.md"),
+        "první řádek\r\ndruhý řádek\r\n".as_bytes(),
+    );
+    put(
+        &root.join("Přílohy/obrázek 🔒.png"),
+        &[0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a, 0x1a],
+    );
     put(&root.join("Desky/Plán.base"), b"{\"views\":[]}\n");
     put(&root.join("Desky/Mapa.canvas"), b"{\"nodes\":[]}\n");
-    put(&root.join("Desky/Kresba.excalidraw"), b"{\"elements\":[]}\n");
-    put(&root.join(".frostflake/settings.json"), b"{\"theme\":\"dark\"}\n");
+    put(
+        &root.join("Desky/Kresba.excalidraw"),
+        b"{\"elements\":[]}\n",
+    );
+    put(
+        &root.join(".frostflake/settings.json"),
+        b"{\"theme\":\"dark\"}\n",
+    );
     put(&root.join(".git/config"), b"[remote \"origin\"]\n");
     put(&root.join("target/debug/pkm-desktop"), b"build output\n");
     put(&root.join(".trash/deleted.md"), b"deleted bytes\n");
@@ -71,8 +87,11 @@ fn backup_round_trip_is_byte_exact_for_unicode_crlf_and_binary() {
 
     let report = backup(dir.path(), &vault, NOW, &BackupOptions::default());
     assert!(report.verified, "a backup is only done after verification");
-    assert!(report.name.starts_with(BACKUP_PREFIX), "generic, secret-free name");
-    assert!(!report.name.to_string_lossy().contains("vault"), "no vault path in name");
+    assert!(
+        report.name.starts_with(BACKUP_PREFIX),
+        "generic, secret-free name"
+    );
+    assert!(!report.name.contains("vault"), "no vault path in name");
 
     let zip = dir.path().join("backups").join(&report.name);
     let preview = preview_backup(&zip).unwrap();
@@ -80,13 +99,16 @@ fn backup_round_trip_is_byte_exact_for_unicode_crlf_and_binary() {
         .manifest
         .entries
         .iter()
-        .map(|e| (e.path.as_str(), (&e.size, &e.sha256)))
+        .map(|e| (e.path.as_str(), (&e.size, e.sha256.as_str())))
         .collect();
     for (path, bytes) in &expected {
         use sha2::Digest;
         let hash = format!("{:x}", sha2::Sha256::digest(bytes));
-        assert_eq!(listed.get(path.as_str()).map(|v| *v.0), Some(bytes.len() as u64));
-        assert_eq!(listed.get(path.as_str()).map(|v| *v.1), Some(hash.as_str()));
+        assert_eq!(
+            listed.get(path.as_str()).map(|v| *v.0),
+            Some(bytes.len() as u64)
+        );
+        assert_eq!(listed.get(path.as_str()).map(|v| v.1), Some(hash.as_str()));
     }
     assert_eq!(listed.len(), expected.len(), "exactly the expected files");
     assert_eq!(report.entries, expected.len());
@@ -95,7 +117,11 @@ fn backup_round_trip_is_byte_exact_for_unicode_crlf_and_binary() {
     fs::create_dir_all(&parent).unwrap();
     let restored = restore_backup(&zip, &parent).unwrap();
     assert_ne!(restored, vault, "restore never targets the source vault");
-    assert_eq!(tree(&restored), expected, "every byte survives the round trip");
+    assert_eq!(
+        tree(&restored),
+        expected,
+        "every byte survives the round trip"
+    );
     assert_eq!(tree(&vault), before, "backup never modifies the vault");
 }
 
@@ -111,9 +137,17 @@ fn retention_deletes_only_our_own_zips_and_keeps_the_newest() {
 
     let day = 86_400_000_i64;
     for offset in [0, 1, 2, 3] {
-        backup(dir.path(), &vault, NOW - offset * day, &BackupOptions::default());
+        backup(
+            dir.path(),
+            &vault,
+            NOW - offset * day,
+            &BackupOptions::default(),
+        );
     }
-    let before_user = (fs::read(folder.join("my-holiday.zip")).unwrap(), fs::read(folder.join("notes.txt")).unwrap());
+    let before_user = (
+        fs::read(folder.join("my-holiday.zip")).unwrap(),
+        fs::read(folder.join("notes.txt")).unwrap(),
+    );
     let pruned = prune_backups(&folder, 2).unwrap();
     assert_eq!(pruned.len(), 2, "only the two oldest of ours go");
 
@@ -124,8 +158,18 @@ fn retention_deletes_only_our_own_zips_and_keeps_the_newest() {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(kept.len(), 2, "retention count is respected");
-    assert!(kept.iter().any(|n| n == &format!("{BACKUP_PREFIX}2026-12-15.zip")), "the newest stays");
-    assert_eq!((fs::read(folder.join("my-holiday.zip")).unwrap(), fs::read(folder.join("notes.txt")).unwrap()), before_user);
+    assert!(
+        kept.iter()
+            .any(|n| n == &format!("{BACKUP_PREFIX}2026-12-15.zip")),
+        "the newest stays"
+    );
+    assert_eq!(
+        (
+            fs::read(folder.join("my-holiday.zip")).unwrap(),
+            fs::read(folder.join("notes.txt")).unwrap()
+        ),
+        before_user
+    );
     assert_eq!(tree(&vault).len(), 9, "pruning never touches the vault");
 }
 
@@ -155,15 +199,29 @@ fn corrupted_zip_is_refused_by_preview_and_restore() {
     // Flip a byte inside a stored file's data, not in a header.
     let mut bytes = fs::read(&zip).unwrap();
     let needle = b"\r\ndruh";
-    let at = bytes.windows(needle.len()).position(|w| w == needle).unwrap() + 2;
+    let at = bytes
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .unwrap()
+        + 2;
     bytes[at] ^= 0x40;
     fs::write(&zip, bytes).unwrap();
 
-    assert!(preview_backup(&zip).is_err(), "a bad hash or CRC is refused");
+    assert!(
+        preview_backup(&zip).is_err(),
+        "a bad hash or CRC is refused"
+    );
     let parent = dir.path().join("restore-parent");
     fs::create_dir_all(&parent).unwrap();
-    assert!(restore_backup(&zip, &parent).is_err(), "corrupt ZIP creates nothing");
-    assert_eq!(fs::read_dir(&parent).unwrap().count(), 0, "no partial restore");
+    assert!(
+        restore_backup(&zip, &parent).is_err(),
+        "corrupt ZIP creates nothing"
+    );
+    assert_eq!(
+        fs::read_dir(&parent).unwrap().count(),
+        0,
+        "no partial restore"
+    );
 }
 
 #[test]
@@ -178,8 +236,25 @@ fn trash_is_included_only_when_asked() {
         dir.path(),
         &vault,
         NOW,
-        &BackupOptions { include_trash: true, keep: 14 },
+        &BackupOptions {
+            include_trash: true,
+            keep: 14,
+        },
     );
-    assert!(!preview_backup(&folder.join(&plain.name)).unwrap().manifest.entries.iter().any(|e| e.path.starts_with(".trash/")));
-    assert!(preview_backup(&folder.join(&with_trash.name)).unwrap().manifest.entries.iter().any(|e| e.path == ".trash/deleted.md"));
+    assert!(
+        !preview_backup(&folder.join(&plain.name))
+            .unwrap()
+            .manifest
+            .entries
+            .iter()
+            .any(|e| e.path.starts_with(".trash/"))
+    );
+    assert!(
+        preview_backup(&folder.join(&with_trash.name))
+            .unwrap()
+            .manifest
+            .entries
+            .iter()
+            .any(|e| e.path == ".trash/deleted.md")
+    );
 }
