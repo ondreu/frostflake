@@ -90,7 +90,7 @@ try {
   await window.click(await window.css('.preview [data-unit="table"] button[aria-label="Full screen"]'));
   await window.until(`return document.querySelector('[role="dialog"][aria-label="Table"] [role="grid"]') !== null`);
 
-  const tools = await window.run(`return ['[data-grid-undo]', '[data-grid-paste]', '[aria-label="Calculate"]',
+  const tools = await window.run(`return ['[aria-label="Undo"]', '[data-grid-paste]', '[aria-label="Calculate"]',
     '[aria-label="Sort column descending (view only)"]'].every((selector) =>
       document.querySelector('[role="dialog"][aria-label="Table"] ' + selector) !== null)`);
   assert.equal(tools, true, "the desktop full grid exposes undo, paste, calculate and view sort");
