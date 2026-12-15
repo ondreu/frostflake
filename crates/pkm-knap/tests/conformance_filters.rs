@@ -234,12 +234,11 @@ fn format_date_parts(date: (i64, i64, i64, i64, i64, i64), format: &str) -> Stri
     let mut output = String::new();
     let mut rest = format;
     while !rest.is_empty() {
-        if rest.starts_with('[') {
-            if let Some(end) = rest.find(']') {
-                output.push_str(&rest[1..end]);
-                rest = &rest[end + 1..];
-                continue;
-            }
+        if let Some((literal, tail)) = rest.strip_prefix('[').and_then(|part| part.split_once(']'))
+        {
+            output.push_str(literal);
+            rest = tail;
+            continue;
         }
         if let Some((token, value)) = tokens.iter().find(|(token, _)| rest.starts_with(token)) {
             output.push_str(value);
@@ -398,8 +397,10 @@ fn matches_pattern(character: char, pattern: &str, insensitive: bool) -> bool {
     let chars = pattern.chars().collect::<Vec<_>>();
     let mut index = 0;
     while index < chars.len() {
-        if chars[index] == '[' {
-            if let Some(end) = chars[index + 1..].iter().position(|c| *c == ']') {
+        if chars[index] == '['
+            && let Some(end) = chars[index + 1..].iter().position(|c| *c == ']')
+        {
+            {
                 let set = &chars[index + 1..index + 1 + end];
                 if set.contains(&character)
                     || (insensitive
@@ -704,8 +705,8 @@ pub fn register(registry: &mut Registry) {
             Value::Array(items) => str_value(json(&Value::Array(items[range].to_vec()))),
             Value::Str(text) => str_value(
                 text.chars()
-                    .skip(range.start as usize)
-                    .take((range.end - range.start) as usize)
+                    .skip(range.start)
+                    .take(range.end - range.start)
                     .collect(),
             ),
             other => Some(other.clone()),
@@ -1308,8 +1309,10 @@ fn register_html(registry: &mut Registry) {
         let mut index = 0;
         let bytes = text.as_bytes();
         while index < bytes.len() {
-            if bytes[index] == b'<' {
-                if let Some(end) = text[index..].find('>') {
+            if bytes[index] == b'<'
+                && let Some(end) = text[index..].find('>')
+            {
+                {
                     let tag = &text[index + 1..index + end];
                     let name = tag
                         .trim_start_matches('/')
@@ -1375,8 +1378,10 @@ fn register_html(registry: &mut Registry) {
         let mut output = String::new();
         let mut index = 0;
         while index < text.len() {
-            if text[index..].starts_with('<') {
-                if let Some(end) = text[index..].find('>') {
+            if text[index..].starts_with('<')
+                && let Some(end) = text[index..].find('>')
+            {
+                {
                     let tag = &text[index..=index + end];
                     output.push_str(&strip_attributes(tag, &keep));
                     index += end + 1;
@@ -1407,7 +1412,7 @@ fn register_html(registry: &mut Registry) {
                 }
                 if chars.peek() == Some(&'(') {
                     chars.next();
-                    while let Some(next) = chars.next() {
+                    for next in chars.by_ref() {
                         if next == ')' {
                             break;
                         }
