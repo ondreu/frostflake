@@ -114,6 +114,7 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
     finally { setBusy(false); }
   };
 
+  const trim = host.trimSnapshots;
   const reminder = !native && (() => {
     const last = localStorage.getItem(REMINDER_KEY);
     return shouldRemind(last === null ? null : Number(last), Date.now()) && !reminded;
@@ -152,11 +153,11 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
       </Row>
       <Row title={t("safety.snapshotRetention", "Local version retention")}
         hint={snapshotRetentionText(DEFAULT_SNAPSHOT_RETENTION)}>
-        {host.trimSnapshots
+        {trim
           ? <button type="button" className="secondary" disabled={busy}
             onClick={() => void (async () => {
               setBusy(true); setError("");
-              try { const row = await host.trimSnapshots(); setMessage(t("safety.trimmed", "Removed {count} old local versions.", { count: String(row.removed) })); }
+              try { const row = await trim(); setMessage(t("safety.trimmed", "Removed {count} old local versions.", { count: String(row.removed) })); }
               catch { setError(t("safety.trimFailed", "Local versions could not be trimmed.")); }
               finally { setBusy(false); }
             })()}>{t("safety.trim", "Trim old versions")}</button>
