@@ -52,7 +52,7 @@ export function CellBar({ at, value, canWrite, formula, onCommit }: {
     <output aria-label={t("grid.reference", "Cell reference")}>{gridAddress(at)}</output>
     <input aria-label={label} value={draft ?? value} readOnly={!canWrite} onChange={(event) => setDraft(event.currentTarget.value)}
       onBlur={commit} onKeyDown={(event) => {
-        if (event.key !== "Escape" || draft === null) return;
+        if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
         setDraft(null);

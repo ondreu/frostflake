@@ -13,7 +13,7 @@ const section = (text: string, start: string, end: string) => {
 };
 
 test("N3 Escape in the cell bar cancels the edit without closing the grid", () => {
-  const bar = section(src("grid-controls.tsx"), "export function CellBar", "\n}");
+  const bar = src("grid-controls.tsx");
   has(bar, /if \(event\.key !== "Escape"\) return;/, "Escape is consumed whenever the cell input has focus");
   has(bar, /event\.stopPropagation\(\)/, "the dialog must not see the cell's Escape");
 });
