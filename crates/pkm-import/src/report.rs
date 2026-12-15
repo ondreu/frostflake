@@ -15,7 +15,13 @@ fn list(items: &[Skip]) -> String {
 
 /// Render the honest report. No timestamps: the same source and destination
 /// always produce the same report bytes.
-pub fn render(plan: &ImportPlan, skipped: &[Skip], notes: usize, attachments: usize) -> String {
+pub fn render(
+    plan: &ImportPlan,
+    skipped: &[Skip],
+    notes: usize,
+    attachments: usize,
+    written: &[String],
+) -> String {
     let mut out = String::new();
     out.push_str("# Import report\n\n");
     out.push_str(&format!("Source: `{}\n`\n", plan.source));
@@ -49,7 +55,28 @@ pub fn render(plan: &ImportPlan, skipped: &[Skip], notes: usize, attachments: us
         plan.counts.skipped,
         skipped.len()
     ));
-    out.push_str("## Files skipped, and why\n\n");
+    out.push_str("## Files written\n\n");
+    if written.is_empty() {
+        out.push_str("None.\n");
+    } else {
+        for path in written {
+            let planned = plan.files.iter().find(|file| &file.destination == path);
+            match planned {
+                Some(file) if file.changed => out.push_str(&format!(
+                    "- `{}` (from `{}`): {}\n",
+                    path,
+                    file.source,
+                    file.changes.join("; ")
+                )),
+                Some(file) => out.push_str(&format!(
+                    "- `{}` (from `{}`): byte-exact\n",
+                    path, file.source
+                )),
+                None => out.push_str(&format!("- `{path}`\n")),
+            }
+        }
+    }
+    out.push_str("\n## Files skipped, and why\n\n");
     out.push_str(&list(skipped));
     out.push_str("\n## Changes made to files\n\n");
     let changed: Vec<_> = plan.files.iter().filter(|file| file.changed).collect();

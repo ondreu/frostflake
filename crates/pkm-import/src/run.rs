@@ -34,6 +34,7 @@ pub fn run_import(plan_to_run: &ImportPlan) -> Result<RunResult, ImportError> {
     let mut notes_written = 0;
     let mut attachments_written = 0;
     let mut skipped = plan_to_run.skipped.clone();
+    let mut written = Vec::new();
 
     for item in &prepared {
         let destination = &item.file.destination;
@@ -46,6 +47,7 @@ pub fn run_import(plan_to_run: &ImportPlan) -> Result<RunResult, ImportError> {
         }
         match fs::write(&full, &item.bytes) {
             Ok(()) => {
+                written.push(destination.clone());
                 if item.file.kind == "note" {
                     notes_written += 1
                 } else {
@@ -56,7 +58,14 @@ pub fn run_import(plan_to_run: &ImportPlan) -> Result<RunResult, ImportError> {
         }
     }
 
-    let report_text = report::render(plan_to_run, &skipped, notes_written, attachments_written);
+    written.push(plan_to_run.report_path.clone());
+    let report_text = report::render(
+        plan_to_run,
+        &skipped,
+        notes_written,
+        attachments_written,
+        &written,
+    );
     let report_path = target.join(&plan_to_run.report_path);
     fs::write(&report_path, &report_text)
         .map_err(|error| ImportError(format!("could not write the report: {error}")))?;
