@@ -381,16 +381,18 @@ try {
       await dailyCard.getByRole("button", { name: `Untick ${day}` }).waitFor();
     }
     await dailyCard.getByText("Streak: 2 days").waitFor();
-    assert.ok(prompts.some((text) => text.includes("run:read") && text.includes("daily notes")),
-      `the daily-note permission prompt names the declared key: ${JSON.stringify(prompts)}`);
+    assert.ok(prompts.some((text) => text.includes("your daily notes") && text.includes("the dates you choose")
+      && !text.includes("run:read")),
+    `the daily-note permission prompt uses plain words: ${JSON.stringify(prompts)}`);
     await csvCard.scrollIntoViewIfNeeded();
     for (const day of [days.today, days.yesterday]) {
       await csvCard.getByRole("button", { name: `Tick ${day}` }).click();
       await csvCard.getByRole("button", { name: `Untick ${day}` }).waitFor();
     }
     await csvCard.getByText("Streak: 2 days").waitFor();
-    assert.ok(prompts.some((text) => text.includes("habits.csv") && text.includes("run:read")),
-      `the CSV permission prompt names the fixed path and column: ${JSON.stringify(prompts)}`);
+    assert.ok(prompts.some((text) => text.includes("habits.csv") && text.includes("columns")
+      && !text.includes("run:read")),
+    `the CSV permission prompt names the plain path and columns: ${JSON.stringify(prompts)}`);
     const exact = await vpage.evaluate(async (days) => {
       const host = window.pkmSpike.host;
       return {

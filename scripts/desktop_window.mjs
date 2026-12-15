@@ -1973,7 +1973,10 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   assert.equal(await readFile(join(habitVault, "Attachments/habits.csv"), "utf8"),
     `date,run:read\n${days.today},true\n${days.yesterday},true\n`);
   const desktopPrompts = await habits.run("return window.__vaultPrompts || []");
-  for (const text of desktopPrompts) assert.match(String(text), /run:read/);
+  for (const text of desktopPrompts) {
+    assert.doesNotMatch(String(text), /run:read|run:write/);
+    assert.match(String(text), /daily notes|columns/i);
+  }
   console.log("vault API habits: daily notes and CSV grants, bytes and streaks verified");
 
   // Conflict resolver ships in the same shared UI bundle on desktop: its
