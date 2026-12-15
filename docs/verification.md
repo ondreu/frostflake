@@ -2587,3 +2587,6 @@ Run 49436195960: all six jobs green after one web rerun (first attempt: `web_dra
   assertion with no return value, a hidden phone-only tab selector and a
   journey HTTP server that kept Node alive past the end of the suite; each was
   fixed with a failing-first check and re-gated.
+
+## Fix task B, tables and grid (`claude/gate-gr`, `496b111a`, December 15, 2026)
+Run 49445139989: check, web, desktop, docker, windows, supply-chain all green. Grid contract tests RED at `0bdef9a6` then green; unit suite 486/486 on the branch; Chromium measurements of row heights, column widths and toolbar width in both themes and densities, desktop and phone.
