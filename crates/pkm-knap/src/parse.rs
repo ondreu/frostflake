@@ -179,15 +179,20 @@ fn remove_standalone_tag_lines(tokens: &mut [Token]) {
         if !matches!(tokens[index].kind, TokenKind::Tag { .. }) {
             continue;
         }
-        if let Some(previous) = index.checked_sub(1).and_then(|i| tokens.get_mut(i)) {
-            if let Some(text) = text_mut(previous) {
-                if text
-                    .rsplit('\n')
-                    .next()
-                    .is_some_and(|line| line.trim().is_empty())
-                {
-                    if let Some(newline) = text.rfind('\n') {
-                        text.truncate(newline);
+        // An opening loop keeps the line break that ends the previous output
+        // line, so a body starting on the next line stays on its own line.
+        let opens_loop = matches!(&tokens[index].kind, TokenKind::Tag { inner, .. } if inner.trim_start().starts_with("for "));
+        if !opens_loop {
+            if let Some(previous) = index.checked_sub(1).and_then(|i| tokens.get_mut(i)) {
+                if let Some(text) = text_mut(previous) {
+                    if text
+                        .rsplit('\n')
+                        .next()
+                        .is_some_and(|line| line.trim().is_empty())
+                    {
+                        if let Some(newline) = text.rfind('\n') {
+                            text.truncate(newline);
+                        }
                     }
                 }
             }
@@ -236,6 +241,11 @@ pub enum Node {
     Set {
         name: String,
         expr: Expr,
+    },
+    For {
+        name: String,
+        iterable: Expr,
+        body: Vec<Node>,
     },
     If {
         condition: Expr,
@@ -611,7 +621,7 @@ fn parse_until(
                 expr: parse_expression(inner)?,
                 raw: raw.clone(),
             }),
-            TokenKind::Tag { inner, raw } => {
+            TokenKind::Tag { inner, .. } => {
                 let (name, rest) = command(inner);
                 if stops.contains(&name) {
                     *position -= 1;
@@ -693,7 +703,41 @@ fn parse_until(
                             expr: parse_expression(expression)?,
                         });
                     }
-                    "for" | "endfor" => nodes.push(Node::Unsupported { raw: raw.clone() }),
+                    "for" => {
+                        let (name, iterable) = rest.split_once(" in ").ok_or_else(|| {
+                            Diagnostic::new(Kind::Parse, "for needs a name and a list", 0, 0)
+                        })?;
+                        let name = name.trim();
+                        if name.is_empty() || iterable.trim().is_empty() {
+                            return Err(Diagnostic::new(
+                                Kind::Parse,
+                                "for needs a name and a list",
+                                0,
+                                0,
+                            ));
+                        }
+                        let body = parse_until(tokens, position, &["endfor"])?;
+                        let closed = tokens.get(*position).is_some_and(|token| {
+                            matches!(&token.kind, TokenKind::Tag { inner, .. } if command(inner).0 == "endfor")
+                        });
+                        if !closed {
+                            return Err(Diagnostic::new(Kind::Parse, "for without endfor", 0, 0));
+                        }
+                        *position += 1;
+                        nodes.push(Node::For {
+                            name: name.to_owned(),
+                            iterable: parse_expression(iterable)?,
+                            body,
+                        });
+                    }
+                    "endfor" => {
+                        return Err(Diagnostic::new(
+                            Kind::Parse,
+                            "endfor without for",
+                            token.line,
+                            token.column,
+                        ));
+                    }
                     _ => {
                         return Err(Diagnostic::new(
                             Kind::Parse,
