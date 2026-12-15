@@ -65,9 +65,9 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, und
     try {
       if (mode === "paste") {
         const pasted = parseTsv(await navigator.clipboard.readText());
-        const cells = pasteCells(bounds, active, pasted);
+        const cells = pasteCells(bounds, { row: selection.top, column: selection.left }, pasted);
         for (const at of cells) {
-          const value = pasted[at.row - active.row]?.[at.column - active.column] ?? "";
+          const value = pasted[at.row - selection.top]?.[at.column - selection.left] ?? "";
           edit(at, escapeCell(value));
         }
         setStatus(t("grid.pasted", "Pasted {count} cells.", { count: cells.length }));

@@ -70,7 +70,7 @@ async function openNote(page, path, wanted = "Preview") {
   await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
   await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null || document.querySelector(".sheet-grid") !== null);
   const selected = page.locator('.editor-options .seg button[aria-pressed="true"]');
-  if ((await selected.textContent()) !== wanted) {
+  if (await selected.count() && (await selected.textContent()) !== wanted) {
     await page.getByLabel("View options", { exact: true }).click();
     await page.getByRole("group", { name: "View" }).getByRole("button", { name: wanted }).click();
   }

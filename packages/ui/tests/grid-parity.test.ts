@@ -141,6 +141,11 @@ test("cell focus does not reset the shift-selection anchor", () => {
   assert.ok(!focus.includes("setAnchor"), `focus must not reset the range anchor: ${focus}`);
 });
 
+test("a range paste starts at the selection's top-left cell", () => {
+  const grid = readFileSync(new URL("../src/markdown-grid.tsx", import.meta.url), "utf8");
+  assert.match(grid, /pasteCells\(bounds, \{ row: selection\.top, column: selection\.left \}/);
+});
+
 test("sequential grid writes find the table at its position after its hash changes", () => {
   const editor = readFileSync(new URL("../src/rich-editor.tsx", import.meta.url), "utf8");
   const plan = editor.slice(editor.indexOf("planTable(unit: Unit"), editor.indexOf("mermaidEdit(", editor.indexOf("planTable(unit: Unit")));
