@@ -199,7 +199,8 @@ fn note_templates_render_every_variable_and_track_the_cursor() {
 fn the_shipped_project_object_template_renders_frontmatter_and_heading() {
     // scripts/fixtures/snowbox/vault/Templates/Project.md, byte for byte.
     let extra = BTreeMap::new();
-    let pattern = "---\ntype: {{type}}\nstatus: Todo\ncompleted: false\n---\n\n# {{title}}\n\n## Summary\n";
+    let pattern =
+        "---\ntype: {{type}}\nstatus: Todo\ncompleted: false\n---\n\n# {{title}}\n\n## Summary\n";
     assert_eq!(
         render(pattern, &vars(&extra), str::to_owned).unwrap(),
         "---\ntype: Person\nstatus: Todo\ncompleted: false\n---\n\n# Ada Lovelace\n\n## Summary\n"
