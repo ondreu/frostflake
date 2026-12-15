@@ -449,8 +449,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       const restored = await host.restoreFromTrash(target.trashPath);
       setMissingNote(null);
       setFilesVersion((version) => version + 1);
-      setStatus(t("trash.restored", "Restored {path}.", { path: restored.path }));
-      await openPath(restored.path);
+      setStatus(t("trash.restored", "Restored {path}.", { path: restored.path ?? target.path }));
+      if (restored.path) await openPath(restored.path);
     } catch (error) { setStatus(errorMessage(error)); }
     finally { setBusy(false); }
   }
