@@ -1,0 +1,182 @@
+// Settings → Safety. One panel on desktop, Android and web; the host decides
+// whether "Back up now" writes a file or downloads one. All copy uses stable
+// i18n keys with English defaults, and the shared settings rows inherit the
+// Glacier light/dark themes and both density modes.
+
+import { useEffect, useRef, useState } from "react";
+import { t } from "./i18n";
+import { Row, Toggle } from "./settings";
+import {
+  backupSummary, downloadName, previewNote, retentionChoices, shouldRemind,
+  type BackupPreview, type BackupReportRow, type BackupStatus, type SafetySettings,
+} from "./safety-backup-model";
+import type { NoteHost } from "./host";
+
+const REMINDER_KEY = "pkm-backup-reminder";
+
+export function SafetySettings({ host, onRecentlyDeleted, native = false, canPick = false }: {
+  host: NoteHost;
+  onRecentlyDeleted: () => void;
+  native?: boolean;
+  canPick?: boolean;
+}) {
+  const [status, setStatus] = useState<BackupStatus | null>(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [chosen, setChosen] = useState("");
+  const [preview, setPreview] = useState<BackupPreview | null>(null);
+  const [reminded, setReminded] = useState(false);
+  const lastAttempt = useRef("");
+
+  const refresh = async () => {
+    if (!host.backupStatus) return;
+    try { setStatus(await host.backupStatus()); } catch { setError(t("safety.statusFailed", "The backup status could not be read.")); }
+  };
+
+  useEffect(() => { void refresh(); }, [host]);
+
+  const configure = async (change: Partial<SafetySettings>) => {
+    if (!host.backupConfigure || !status) return;
+    const next = {
+      enabled: status.enabled, folder: status.folder, keep: status.keep,
+      includeTrash: status.includeTrash, ...change,
+    };
+    setBusy(true);
+    setError("");
+    try { setStatus(await host.backupConfigure(next)); }
+    catch { setError(t("safety.settingsFailed", "That setting could not be saved.")); }
+    finally { setBusy(false); }
+  };
+
+  const backUp = async () => {
+    if (!host.backupNow) return;
+    setBusy(true);
+    setError("");
+    try {
+      const report: BackupReportRow = await host.backupNow();
+      setMessage(t("safety.backupDone", "Backed up {entries} files · {name}", {
+        entries: String(report.entries), name: report.name,
+      }));
+      if (!native) {
+        const last = localStorage.getItem(REMINDER_KEY);
+        if (shouldRemind(last === null ? null : Number(last), Date.now())) {
+          localStorage.setItem(REMINDER_KEY, String(Date.now()));
+          setReminded(true);
+        }
+      }
+      await refresh();
+    } catch { setError(t("safety.backupFailed", "The backup could not be completed.")); }
+    finally { setBusy(false); }
+  };
+
+  // Desktop and Android open the app daily: one backup per UTC day while the
+  // app is running, and one as soon as it opens if today's is missing.
+  useEffect(() => {
+    if (!native || !status?.enabled || !host.backupNow) return;
+    const due = () => {
+      const day = new Date().toISOString().slice(0, 10);
+      if (lastAttempt.current === day) return;
+      if (status.lastAt && status.lastAt.slice(0, 10) === day) return;
+      lastAttempt.current = day;
+      void backUp();
+    };
+    due();
+    const timer = window.setInterval(due, 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [native, status?.enabled, status?.lastAt, host]);
+
+  const pick = async () => {
+    if (!host.pickBackupFolder) return;
+    const folder = await host.pickBackupFolder();
+    if (folder) await configure({ folder, enabled: true });
+  };
+
+  const showPreview = async () => {
+    if (!host.backupPreview || !chosen) return;
+    setError("");
+    setPreview(null);
+    try { setPreview(await host.backupPreview(chosen)); }
+    catch { setError(t("safety.badBackup", "That backup is damaged and cannot be restored.")); }
+  };
+
+  const restore = async () => {
+    if (!host.backupRestore || !chosen) return;
+    setBusy(true);
+    setError("");
+    try {
+      await host.backupRestore(chosen);
+      setMessage(t("safety.restored", "A copy was restored into a new folder."));
+      setPreview(null);
+    } catch { setError(t("safety.restoreFailed", "The copy could not be restored.")); }
+    finally { setBusy(false); }
+  };
+
+  const reminder = !native && (() => {
+    const last = localStorage.getItem(REMINDER_KEY);
+    return shouldRemind(last === null ? null : Number(last), Date.now()) && !reminded;
+  })();
+
+  return (
+    <div className="safety-settings">
+      {reminder && <p className="safety-reminder" role="status">
+        {t("safety.weeklyReminder", "A local backup keeps your notes if sync carries a bad write to every device.")}
+        <button type="button" onClick={() => setReminded(true)}>{t("safety.dismiss", "Dismiss")}</button>
+      </p>}
+      <Row title={t("safety.dailyBackup", "Daily backup")}
+        hint={t("safety.dailyHint", "A verified ZIP of this vault, written outside it. Off until you choose a folder.")}>
+        <Toggle label={t("safety.dailyBackup", "Daily backup")} on={status?.enabled ?? false}
+          onChange={(enabled) => void configure({ enabled })} />
+      </Row>
+      <Row title={t("safety.folder", "Backup folder")}
+        hint={t("safety.folderHint", "Frostflake's own ZIPs only. Your other files are never deleted.")}>
+        {native ? <>
+          <input className="safety-folder" aria-label={t("safety.folder", "Backup folder")} value={status?.folder ?? ""}
+            onChange={(event) => setStatus(status ? { ...status, folder: event.target.value } : status)}
+            onBlur={(event) => void configure({ folder: event.target.value })} />
+          {canPick && <button type="button" className="secondary" disabled={busy}
+            onClick={() => void pick()}>{t("safety.choose", "Choose folder")}</button>}
+        </> : <span>{t("safety.browserFolder", "Browser downloads (a browser cannot write to an arbitrary folder).")}</span>}
+      </Row>
+      <Row title={t("safety.retention", "Keep backups")}
+        hint={t("safety.retentionHint", "Only Frostflake's oldest ZIPs are pruned; the newest stays.")}>
+        <select aria-label={t("safety.retention", "Keep backups")} value={status?.keep ?? 14}
+          onChange={(event) => void configure({ keep: Number(event.target.value) })}>
+          {retentionChoices().map((count) => <option key={count} value={count}>{count}</option>)}
+        </select>
+      </Row>
+      <Row title={t("safety.includeTrash", "Include Recently deleted")}
+        hint={t("safety.includeTrashHint", "Add the vault's .trash entries to each backup.")}>
+        <Toggle label={t("safety.includeTrash", "Include Recently deleted")} on={status?.includeTrash ?? false}
+          onChange={(includeTrash) => void configure({ includeTrash })} />
+      </Row>
+      <div className="safety-actions">
+        <button type="button" disabled={busy || !host.backupNow}
+          onClick={() => void backUp()}>{t("safety.backUpNow", "Back up now")}</button>
+        <span role="status" className="safety-status">{status ? backupSummary(status) : ""}</span>
+        {status && status.sizeBytes > 0 && <span>{t("safety.storageUsed", "Storage used: {bytes} bytes", { bytes: String(status.sizeBytes) })}</span>}
+      </div>
+      {message && <p role="status">{message}</p>}
+      {error && <p role="alert">{error}</p>}
+      {native && <div className="safety-restore">
+        <h3>{t("safety.restoreTitle", "Restore a copy")}</h3>
+        <p>{t("safety.restoreHint", "A copy is written into a new folder. The open vault is never changed.")}</p>
+        <div className="safety-actions">
+          <select aria-label={t("safety.restoreTitle", "Restore a copy")} value={chosen}
+            onChange={(event) => { setChosen(event.target.value); setPreview(null); }}>
+            <option value="">{t("safety.chooseBackup", "Choose a backup")}</option>
+            {(status?.files ?? []).map((file) => <option key={file.name} value={file.name}>{file.name}</option>)}
+          </select>
+          <button type="button" className="secondary" disabled={!chosen || !host.backupPreview}
+            onClick={() => void showPreview()}>{t("safety.preview", "Preview")}</button>
+          <button type="button" disabled={!chosen || !preview || busy || !host.backupRestore}
+            onClick={() => void restore()}>{t("safety.restore", "Restore into a new folder")}</button>
+        </div>
+        {preview && <p role="status">{previewNote(preview)}</p>}
+      </div>}
+      <p><button type="button" className="linkbtn" onClick={onRecentlyDeleted}>
+        {t("safety.recentlyDeleted", "Recently deleted")}</button></p>
+      {!native && <p className="safety-note">{t("safety.webExport", "Downloads use a date-only name such as {name}; no vault name or token is included.", { name: downloadName(new Date("2026-12-15T12:00:00Z")) })}</p>}
+    </div>
+  );
+}

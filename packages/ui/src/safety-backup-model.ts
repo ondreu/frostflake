@@ -1,5 +1,8 @@
 // Settings → Safety helper model. Kept free of host and DOM dependencies so
 // the same rules are unit-tested on desktop, web and Android.
+//
+// Backup names are deliberately derived from the UTC date only: no vault
+// name, folder, device id or token ever appears in a file name or a log.
 
 export type BackupStatus = {
   enabled: boolean;
@@ -40,22 +43,40 @@ export const DEFAULT_SAFETY: SafetySettings = {
   includeTrash: false,
 };
 
+export const WEEK_MS = 7 * 86_400_000;
+
+/** Counts shown in Settings; 14 keeps two weeks of daily ZIPs. */
 export function retentionChoices(): number[] {
-  return [];
+  return [7, 14, 30];
 }
 
+/** One status sentence; the chosen folder is deliberately not echoed. */
 export function backupSummary(status: BackupStatus): string {
-  return "";
+  if (!status.enabled) return "Backup is off. Choose a folder to start daily backups.";
+  if (!status.lastAt) return "No backup yet. Back up now to create the first one.";
+  const files = status.files.length;
+  const noun = files === 1 ? "backup" : "backups";
+  return `Last backup ${status.lastAt} · ${status.lastResult} · ${files} ${noun} kept.`;
 }
 
+/** The web reminder is weekly; it never nags twice in one week. */
 export function shouldRemind(lastPromptAt: number | null, now: number): boolean {
-  return false;
+  return lastPromptAt === null || now - lastPromptAt >= WEEK_MS;
 }
 
+/** A UTC date-based name, safe to show, log and download. */
 export function downloadName(now: Date): string {
-  return "";
+  const year = now.getUTCFullYear();
+  const month = `${now.getUTCMonth() + 1}`.padStart(2, "0");
+  const day = `${now.getUTCDate()}`.padStart(2, "0");
+  return `frostflake-backup-${year}-${month}-${day}.zip`;
 }
 
+/** Exactly what a restore would write, before a folder is created. */
 export function previewNote(preview: BackupPreview): string {
-  return "";
+  const count = preview.entries.length;
+  const noun = count === 1 ? "file" : "files";
+  const names = preview.entries.slice(0, 3).map((entry) => entry.path).join(", ");
+  const more = count > 3 ? ` and ${count - 3} more` : "";
+  return `Restore ${count} ${noun} (${names}${more}) into a new folder. The current vault stays untouched.`;
 }
