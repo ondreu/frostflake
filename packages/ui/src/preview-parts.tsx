@@ -1,12 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
-  type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
 import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
-import { FullScreen } from "./fullscreen";
 import { MarkdownGrid } from "./markdown-grid";
+import { FullScreen } from "./fullscreen";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { Icon } from "./icons";
 import { GRID_TOOLS, filteredRowIndices, inPlaceCellEditable, inferColumnType, sortedRowIndices } from "./grid-tools";
@@ -311,6 +311,15 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
       if (!live) return;
       if (link && /\.html$/i.test(link.path)) return setFound({ path: link.path, kind: "artifact" });
       if (link && isDrawingPath(link.path)) return setFound({ path: link.path, mime: DRAWING });
+      if (link && /\.md$/i.test(link.path) && !/\.md$/i.test(target)) {
+        // `![[Name]]` can point at a drawing stored as Name.excalidraw.md.
+        try {
+          const note = await host.readNote(link.path);
+          await host.readDrawing(link.path, note.source);
+          if (live) setFound({ path: link.path, mime: DRAWING });
+          return;
+        } catch { /* a normal note embed */ }
+      }
       if (!link && /\.excalidraw$/i.test(target)) {
         // Obsidian links `![[Name.excalidraw]]` to `Name.excalidraw.md`.
         const drawing = await host.resolveLink(from, `${target}.md`).catch(() => null);
@@ -637,22 +646,27 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   /** A table cell being edited in place: its table unit's start, row (0 is the header), and column. */
   const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
   const cellOpen = useRef(false);
+  const cellToken = useRef(0);
   const [fullscreen, setFullscreen] = useState(false);
+  const [handleMenu, setHandleMenu] = useState<{ kind: "row" | "column"; index: number; x: number; y: number } | null>(null);
   const [contextCell, setContextCell] = useState<{ row: number; column: number } | null>(null);
   const [convert, setConvert] = useState<Unit | null>(null);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
+    // A blur from the cell just left must not close the one Tab just opened.
+    if (next) cellToken.current += 1;
     setCellState(next);
   };
 
   /** A table cell: shown formatted, edited in place on click, Enter, or F2. */
-  function tableCell(unit: Unit, row: number, column: number, cellData: Cell, width: number, align?: "center" | "right") {
+  function tableCell(unit: Unit, row: number, column: number, cellData: Cell, width: number, align?: "center" | "right", handle?: ReactNode) {
     const raw = text(cellData.start, cellData.end);
     const Tag = row === 0 ? "th" : "td";
     const editing = cell?.start === unit.start && cell.row === row && cell.column === column;
     const editableCell = canWrite && column < width;
     const name = `Row ${row === 0 ? "header" : row}, column ${column + 1}`;
     if (editing) {
+      const opened = cellToken.current;
       const next = (draft: string, step: number) => {
         setCell(null);
         if (row > 0 && draft.startsWith("=")) { setConvert(unit); return; }
@@ -669,7 +683,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
             if (node && document.activeElement !== node) node.focus();
           }}
           aria-label={name}
-          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current) next(event.currentTarget.textContent ?? "", 0); }}
+          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current && opened === cellToken.current) next(event.currentTarget.textContent ?? "", 0); }}
           onKeyDown={(event: ReactKeyboardEvent<HTMLTableCellElement>) => {
             event.stopPropagation();
             if (event.key === "Escape") { event.preventDefault(); setCell(null); }
@@ -685,7 +699,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
       <Tag key={column} style={{ textAlign: align }} data-cell={`${row}:${column}`}
         tabIndex={editableCell ? 0 : undefined} aria-label={editableCell ? `Edit ${name}` : undefined}
         onClick={editableCell ? (event) => {
-          if ((event.target as HTMLElement).closest("a, button")) return;
+          if ((event.target as HTMLElement).closest("a, button, summary, details")) return;
           event.stopPropagation();
           setCell({ start: unit.start, row, column, draft: raw });
         } : undefined}
@@ -700,7 +714,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
           event.stopPropagation();
           setCell({ start: unit.start, row, column, draft: raw });
         } : undefined}
-        onContextMenu={editableCell && onPlanEdit ? (event) => { event.preventDefault(); setContextCell({ row, column }); } : undefined}>
+        onContextMenu={editableCell && onPlanEdit ? (event: ReactMouseEvent<HTMLTableCellElement>) => { event.preventDefault(); setContextCell({ row, column }); } : undefined}>
+        {handle}
         <InlineView nodes={cellData.inline} ctx={ctx} />
       </Tag>
     );
@@ -757,6 +772,72 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
       )}
     </>
   ) : undefined;
+  /** Opens the structure menu beside its handle, in a fixed layer above the table. */
+  function openHandle(kind: "row" | "column", index: number, event: React.MouseEvent<HTMLButtonElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    setHandleMenu({ kind, index, x: Math.max(8, Math.min(rect.left, window.innerWidth - 200)),
+      y: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 180)) });
+  }
+  function structure(label: string, edit: TableEdit, disabled = false) {
+    return <button type="button" role="menuitem" disabled={disabled}
+      onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); onPlanEdit?.(unit, edit); setHandleMenu(null); }}>{label}</button>;
+  }
+  useEffect(() => {
+    if (!handleMenu) return;
+    const close = (event: PointerEvent) => {
+      if (!(event.target as HTMLElement).closest(".table-handle-menu, .table-handle-trigger")) setHandleMenu(null);
+    };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setHandleMenu(null); };
+    window.addEventListener("pointerdown", close, true);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointerdown", close, true);
+      window.removeEventListener("keydown", key);
+    };
+  }, [handleMenu]);
+  /** A handle on a column: drag to reorder, click for insert/remove. */
+  function columnHandle(column: number) {
+    return <span className="table-handle table-col-handle">
+      <button type="button" className="table-handle-trigger" draggable
+        aria-label={t("grid.columnHandle", "Column {number}", { number: column + 1 })}
+        title={t("grid.columnHandle", "Column {number}", { number: column + 1 })}
+        onClick={(event) => { event.preventDefault(); event.stopPropagation(); openHandle("column", column, event); }}
+        onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("application/x-frostflake-table-column", String(column));
+        }}
+        onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-table-column")) event.preventDefault(); }}
+        onDrop={(event) => {
+          const from = Number(event.dataTransfer.getData("application/x-frostflake-table-column"));
+          if (!Number.isInteger(from)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (from !== column) onPlanEdit?.(unit, { op: "move_column", from, to: column });
+        }}>⋮</button>
+    </span>;
+  }
+  /** A handle on a body row: drag to reorder, click for insert/remove. */
+  function rowHandle(row: number) {
+    return <span className="table-handle table-row-handle">
+      <button type="button" className="table-handle-trigger" draggable
+        aria-label={t("grid.rowHandle", "Row {number}", { number: row })}
+        title={t("grid.rowHandle", "Row {number}", { number: row })}
+        onClick={(event) => { event.preventDefault(); event.stopPropagation(); openHandle("row", row, event); }}
+        onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = "move";
+          event.dataTransfer.setData("application/x-frostflake-table-row", String(row));
+        }}
+        onDragOver={(event) => { if (event.dataTransfer.types.includes("application/x-frostflake-table-row")) event.preventDefault(); }}
+        onDrop={(event) => {
+          const from = Number(event.dataTransfer.getData("application/x-frostflake-table-row"));
+          if (!Number.isInteger(from)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (from !== row) onPlanEdit?.(unit, { op: "move_row", from, to: row });
+        }}>⋮</button>
+    </span>;
+  }
+  const withHandles = canWrite && !!onPlanEdit;
   return (
     <div className="note-table">
       <div className="table-tools">
@@ -795,14 +876,35 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
       </div>}
       <div className="u-table">
         <table>
-          <thead><tr>{head.map((cell, i) => tableCell(unit, 0, i, cell, head.length, align[i]))}</tr></thead>
+          <thead><tr>
+            {withHandles && <th className="table-corner" aria-hidden="true" />}
+            {head.map((cell, i) => tableCell(unit, 0, i, cell, head.length, align[i], withHandles ? columnHandle(i) : undefined))}
+          </tr></thead>
           <tbody>
             {rows.slice(1).map((row, r) => (
-              <tr key={r}>{row.map((cell, i) => tableCell(unit, r + 1, i, cell, head.length, align[i]))}</tr>
+              <tr key={r}>
+                {withHandles && <th className="table-row-head">{rowHandle(r + 1)}</th>}
+                {row.map((cell, i) => tableCell(unit, r + 1, i, cell, head.length, align[i]))}
+              </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {handleMenu && (
+        <div className="table-handle-menu floating" role="menu"
+          style={{ left: handleMenu.x, top: handleMenu.y }}
+          onPointerDown={(event) => event.stopPropagation()}>
+          {handleMenu.kind === "row" ? <>
+            {structure(t("grid.insertRowAbove", "Insert row above"), { op: "insert_row", row: handleMenu.index })}
+            {structure(t("grid.insertRowBelow", "Insert row below"), { op: "insert_row", row: handleMenu.index + 1 })}
+            {structure(t("grid.deleteRow", "Delete row"), { op: "delete_row", row: handleMenu.index }, bodyRows <= 1)}
+          </> : <>
+            {structure(t("grid.insertColumnLeft", "Insert column left"), { op: "insert_column", column: handleMenu.index })}
+            {structure(t("grid.insertColumnRight", "Insert column right"), { op: "insert_column", column: handleMenu.index + 1 })}
+            {structure(t("grid.deleteColumn", "Delete column"), { op: "delete_column", column: handleMenu.index }, head.length <= 1)}
+          </>}
+        </div>
+      )}
       {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
         <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
           markdown={text(unit.start, unit.end)} canWrite={canWrite}

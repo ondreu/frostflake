@@ -11,7 +11,6 @@ import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings
 import { Welcome } from "../../../packages/ui/src/welcome";
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel";
 import { DefaultFolderSection } from "../../../packages/ui/src/vault-location";
-import { RecoveryPanel } from "./recovery-panel";
 import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
 import { listenForSharedText } from "./share";
@@ -19,6 +18,7 @@ import { listenForFileDrop } from "./drop";
 import { appPlatform, closeVault, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
 import { WindowBar } from "./window-bar";
 import { BatchPanel, SearchPanel } from "./vault-panel";
+import { RecoveryPanel } from "./recovery-panel";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import "../../../packages/ui/src/workspace.css";
@@ -81,8 +81,12 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
         : t("vault.opensReadOnly", "This folder comes from another app, so it opens read-only.")}</p>
       <div className="vault-settings-actions">
         {external && vault.id && <button type="button" className="secondary" onClick={() => setConfirming(true)}>{settingLabel}</button>}
-        <button type="button" className="secondary" onClick={() => void closeVault().then(() => window.location.reload(),
-          (problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
+        <button type="button" className="secondary" onClick={() => void closeVault().then(() => {
+          sessionStorage.setItem("pkm-welcome", "1");
+          const next = new URL(location.href);
+          next.searchParams.set("welcome", "1");
+          location.assign(next);
+        }, (problem) => setError(errorMessage(problem)))}>{t("vault.switchFromSettings", "Switch vault…")}</button>
       </div>
       {!confirming && error && <p role="alert">{error}</p>}
       {external && <ConventionsPanel host={tauriHost} canWrite={vault.writable} />}
@@ -126,17 +130,16 @@ function App({ vault, mobile, joining }: { vault: VaultInfo; mobile: boolean; jo
       id: "safety", name: t("safety.title", "Safety"), icon: "shield",
       render: () => <SafetySettings host={tauriHost} native canPick={!mobile} onRecentlyDeleted={context.openTrash} />,
     }]}
-    panels={(context) => (
-    <>
-      {context.capabilities.batch && (
+    panels={(context) => <>
+      {context.capabilities.batch && context.view === "source" && (
         <BatchPanel queue={context.queue} setQueue={context.setQueue} note={context.note}
           busy={context.busy} setBusy={context.setBusy} review={context.setRecoveryId} />
       )}
-      {context.capabilities.recover && (
+      {context.capabilities.recover && context.recoveryId && (
         <RecoveryPanel selected={context.recoveryId} select={context.setRecoveryId} />
       )}
-    </>
-  )} />
+    </>}
+  />
   );
 }
 
@@ -145,11 +148,26 @@ function App({ vault, mobile, joining }: { vault: VaultInfo; mobile: boolean; jo
 // app-storage host (no folder picker); desktop keeps the system picker.
 const url = new URL(location.href);
 const joining = url.searchParams.get("setup") === "join";
-if (joining) {
+const welcomeRequested = url.searchParams.get("welcome") === "1" || sessionStorage.getItem("pkm-welcome") === "1";
+if (welcomeRequested) sessionStorage.removeItem("pkm-welcome");
+if (joining || welcomeRequested) {
   url.searchParams.delete("setup");
+  url.searchParams.delete("welcome");
   history.replaceState(history.state, "", url);
 }
-void Promise.all([currentVault(), appPlatform()]).then(([vault, platform]) => root.render(vault
+void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform]) => {
+  let vault = current;
+  // Open the most recent vault at launch; the welcome screen is for none.
+  if (!vault && !platform.mobile && !joining && !welcomeRequested) {
+    try {
+      const known = await tauriVaults.listVaults();
+      if (known[0]) {
+        await tauriVaults.openFolder(known[0].location);
+        vault = await currentVault();
+      }
+    } catch { /* fall through to the welcome screen */ }
+  }
+  root.render(vault
   ? <App vault={vault} mobile={platform.mobile} joining={joining} />
   : <SettingsProvider>{!platform.mobile && <WindowBar />}
     <Welcome host={platform.mobile ? mobileVaults : tauriVaults} onOpened={(intent) => {
@@ -159,4 +177,5 @@ void Promise.all([currentVault(), appPlatform()]).then(([vault, platform]) => ro
         location.assign(next);
       } else location.reload();
     }} />
-  </SettingsProvider>));
+  </SettingsProvider>);
+});

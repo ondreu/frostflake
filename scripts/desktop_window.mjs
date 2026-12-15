@@ -252,9 +252,9 @@ try {
   await window.until("return document.body.innerText.toLowerCase().includes('search the vault')");
   await window.goTo(DAILY);
   await window.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
-  for (const text of ["Batch changes", "Recovery records"]) {
-    await window.until("return document.body.innerText.toLowerCase().includes(arguments[0].toLowerCase())", text);
-  }
+  // The context panel is the note's: backlinks, links, similar notes and comments.
+  // Batch and recovery are no longer permanent panels there.
+  await window.until("return document.querySelector('.ctx .ctx-section') !== null");
 
   // Conventions: the shared read-only detection reports an Obsidian config the
   // fixture does not have by default. The call writes nothing; after removing
@@ -336,7 +336,7 @@ try {
 
   // Bases: the automatic view, evaluated by the core's query_base command,
   // lists every note; reading it writes nothing.
-  await window.click(await window.find("xpath", "//nav[@aria-labelledby='bases-heading']//button[normalize-space()='All notes']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Bases']//button[normalize-space()='Bases']"));
   // The window's vault: the four notes, and the three Markdown drawings (Pump, Agent, Drawing embeds).
   await window.until("return document.querySelectorAll('table.base-grid tbody tr[data-path]').length === 7");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path)"),
@@ -583,7 +583,7 @@ try {
   await window.until("return document.querySelector('dialog[open][aria-label=\"HTML embed\"]') !== null");
   await window.type(await window.find("xpath", "//dialog[@aria-label='HTML embed']//button[normalize-space()='Close']"), ESCAPE);
   await window.until("return document.querySelector('dialog[open][aria-label=\"HTML embed\"]') === null");
-  // A Markdown table's full screen: the grid exposes the same cells and an editable formula bar.
+  // A Markdown table's full screen: the grid exposes the same cells and an editable cell bar.
   await window.click(await window.css('.table-tools button[aria-label="Full screen"]'));
   await window.until("return document.querySelector('table[role=grid][aria-label=Table]') !== null");
   assert.deepEqual(await window.run("return [...document.querySelectorAll('table[role=grid][aria-label=Table] tbody td')].map((cell) => cell.textContent)"),
@@ -910,9 +910,9 @@ try {
   const mover = new Window(session);
   await mover.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
   await mover.goTo(SOURCES);
-  await mover.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
-  await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
+  await mover.until("return document.querySelector('.note-header')?.dataset.path === arguments[0] && document.querySelector('.preview .ProseMirror') !== null && document.querySelector('p.status')?.textContent !== 'Opening note…'", SOURCES);
   await sourceView(mover);
+  await mover.until("return document.body.innerText.toLowerCase().includes('batch changes')");
   await mover.type(await mover.find("xpath", "//form[contains(@class, 'move-note')]//input"), RENAMED);
   await mover.click(await mover.button("Preview move"));
   const planned = await mover.until(`
@@ -1338,6 +1338,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   // New object: from the sidebar button, with the type's properties.
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New object\"]') !== null");
   await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
+  await objectsWindow.until("return document.querySelectorAll('.new-object-menu button').length > 0");
+  await objectsWindow.run("document.querySelector('.new-object-menu button')?.focus()");
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
   await setValue("dialog.new-object input[placeholder='Ada Example']", "Ada Example");
   await setValue("dialog.new-object input[type=text]:not([placeholder='Ada Example'])", "Analytical Engines");
@@ -1789,13 +1791,14 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
 
   // 3b. The group order is editable through the same byte-exact patch path.
   await sheets.click(await sheets.button("Edit view definition"));
-  await sheets.until("return document.querySelector('.base-definition input[placeholder=\"Default\"]')?.value === 'status'");
-  const groupField = await sheets.css(".base-definition input[placeholder='Default']");
+  await sheets.until("return [...document.querySelectorAll('.base-definition .base-chip')].some(el => el.textContent.trim() === 'status')");
+  const groupInput = await sheets.css(".base-definition input[aria-label='Add a group value']");
   await sheets.run(`const field = arguments[0];
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'priority, status');
-    field.dispatchEvent(new Event('input', { bubbles: true }));`, { [ELEMENT]: groupField });
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'priority');
+    field.dispatchEvent(new Event('input', { bubbles: true }));`, { [ELEMENT]: groupInput });
+  await sheets.click(await sheets.button("Add"));
   await sheets.click(await sheets.button("Save"));
-  const groupPatched = patched.replace("      - status\n", "      - priority\n      - status\n");
+  const groupPatched = patched.replace("      - status\n", "      - status\n      - priority\n");
   for (let attempt = 0; attempt < 100 && (await readFile(join(sheetsVault, basePath), "utf8")) !== groupPatched; attempt += 1) {
     await new Promise((done) => setTimeout(done, 100));
   }

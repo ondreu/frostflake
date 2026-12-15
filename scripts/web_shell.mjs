@@ -97,8 +97,11 @@ async function checkDesktop() {
   assert.deepEqual(await results.boundingBox(), original, "Quick access results keep their geometry during filtering");
   await quick.press("Enter");
   await page.getByRole("tab", { name: "Start here", selected: true }).waitFor();
-  await file(page, "Knowledge").click();
-  const knowledge = page.getByRole("tab", { name: "Knowledge" });
+  // Navigation replaces the active tab; a second tab comes from +.
+  await page.getByRole("button", { name: "New tab", exact: true }).click();
+  await quick.fill("Knowledge");
+  await quick.press("Enter");
+  const knowledge = page.getByRole("tab", { name: "Knowledge", selected: true });
   await knowledge.waitFor();
   await knowledge.focus();
   await knowledge.press("ArrowLeft");
@@ -160,7 +163,7 @@ async function checkDesktop() {
   assert.equal(new Set(await search.locator(".deep-search-results small").allTextContents()).size, 25,
     "the second page appends results from its cursor");
 
-  await knowledge.click();
+  await file(page, "Knowledge").click();
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
   const sidebarResize = page.getByRole("separator", { name: "Resize sidebar" });
   await sidebarResize.focus();
@@ -178,15 +181,16 @@ async function checkDesktop() {
   await navigation.locator(".rail-space").click();
   assert.equal(await sidebarResize.getAttribute("aria-valuenow"), "300");
   const ctx = page.getByRole("separator", { name: "Resize context panel" });
+  const ctxBefore = Number(await ctx.getAttribute("aria-valuenow"));
   await ctx.press("ArrowLeft");
-  await page.waitForFunction(() => document.querySelector('[aria-label="Resize context panel"]')?.getAttribute("aria-valuenow") === "310");
-  assert.equal(await ctx.getAttribute("aria-valuenow"), "310");
+  await page.waitForFunction((previous) => Number(document.querySelector('[aria-label="Resize context panel"]')?.getAttribute("aria-valuenow")) > previous, ctxBefore);
+  assert.ok(Number(await ctx.getAttribute("aria-valuenow")) > ctxBefore, "ArrowLeft widens the context panel");
   await page.getByRole("separator", { name: "Resize AI panel" }).press("ArrowUp");
   assert.equal(await page.getByRole("separator", { name: "Resize AI panel" }).getAttribute("aria-valuenow"), "52");
   await page.locator(".agent-dock").getByRole("status").getByText("Not connected").waitFor();
   await page.getByRole("button", { name: "Open AI workspace" }).click();
   await page.getByRole("tabpanel", { name: "AI", exact: true }).getByText("Not connected").waitFor();
-  await knowledge.click();
+  await file(page, "Knowledge").click();
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
   await page.getByRole("button", { name: "Close context" }).click();
   const contextRail = page.locator(".right-rail .context-control button");
@@ -206,11 +210,11 @@ async function checkDesktop() {
     const css = getComputedStyle(document.documentElement);
     return [css.getPropertyValue("--type-ui").trim(), css.getPropertyValue("--body-size").trim(), css.getPropertyValue("--motion-normal").trim()];
   });
-  assert.deepEqual(type, ["17px", "16px", "0ms"]);
+  assert.deepEqual(type, ["17px", "15px", "0ms"]);
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "detached" });
   assert.equal(await settingsButton.evaluate((button) => button === document.activeElement), true, "closing settings restores focus");
-  await knowledge.click();
+  await file(page, "Knowledge").click();
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
   await page.setViewportSize({ width: 920, height: 700 });
   await noOverflow(page, "reduced viewport");
@@ -359,11 +363,12 @@ async function captureMatrix() {
           await app.getByRole("button", { name: "Edit view definition" }).click();
           const editor = app.locator(".base-definition");
           await editor.waitFor();
-          const groupField = editor.getByLabel("Group order (comma separated)");
-          for (let attempt = 0; attempt < 50 && (await groupField.inputValue()) !== "status"; attempt += 1) {
+          for (let attempt = 0; attempt < 50; attempt += 1) {
+            if ((await editor.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status")) break;
             await new Promise((done) => setTimeout(done, 100));
           }
-          assert.equal(await groupField.inputValue(), "status", "the definition form shows the saved group order");
+          assert.ok((await editor.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status"),
+            "the definition form shows the saved group order");
           const gapDefinition = `${width}x${height}-${theme}-${density}-definition`;
           await noOverflow(app, gapDefinition);
           await app.screenshot({ path: join(evidence, `${gapDefinition}-app.png`), animations: "disabled" });

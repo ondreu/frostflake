@@ -1375,7 +1375,7 @@ async function scenario(kind, url, workspace) {
 
   // Bases: the automatic view lists every note, typed; a cell edit is one
   // property edit planned by the core, and a row opens its note.
-  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "All notes" }).click();
+  await page.getByRole("navigation", { name: "Bases" }).getByRole("button", { name: "Bases" }).click();
   const grid = page.locator("table.base-grid");
   await grid.waitFor();
   assert.deepEqual(await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path)),
@@ -1399,7 +1399,10 @@ async function scenario(kind, url, workspace) {
     "views:\n  - type: table\n    name: Done\n    filters: 'status == \"done\"'\n    order: [file.name, status]\n" +
     "  - type: table\n    name: Base files\n    filters: 'file.ext == \"base\"'\n    order: [file.name, file.size]\n" +
     "  - type: list\n    name: Done list\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n" +
-    "  - type: cards\n    name: Done cards\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n")));
+    "  - type: cards\n    name: Done cards\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n" +
+    "  - type: table\n    name: Done board\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n    groupBy:\n      property: status\n    frostflake:\n      render: board\n" +
+    "  - type: table\n    name: Done calendar\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases, updated]\n    frostflake:\n      render: calendar\n      dateField: updated\n" +
+    "  - type: table\n    name: Done pinboard\n    filters: 'status == \"done\"'\n    order: [file.name, status, aliases]\n    frostflake:\n      render: pinboard\n")));
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   const files = page.locator('nav[aria-label="Files"]');
@@ -1415,16 +1418,24 @@ async function scenario(kind, url, workspace) {
   // List and cards views: the name opens the note, set properties show as
   // values, empty ones are left out.
   await page.getByRole("tab", { name: "Done list" }).click();
-  const item = page.locator(`ul.base-list li[data-path="${OLD}"]`);
+  const item = page.locator(`table.base-list tbody tr[data-path="${OLD}"]`);
   await item.waitFor();
-  assert.equal(await page.locator("table.base-grid").count(), 0);
-  assert.deepEqual(await item.locator(".base-list-prop").allTextContents(), ["status: done"]);
+  assert.equal(await page.locator("table.base-grid:not(.base-list)").count(), 0);
+  assert.deepEqual(await page.locator("table.base-list thead th").allTextContents(), ["Name", "status", "aliases"]);
+  assert.deepEqual(await item.locator("td .base-list-prop").allTextContents(), ["status: done", "aliases: –"]);
   await page.getByRole("tab", { name: "Done cards" }).click();
   const baseCard = page.locator(`article.base-card[data-path="${OLD}"]`);
   await baseCard.waitFor();
   assert.deepEqual(await baseCard.locator("dt").allTextContents(), ["status"]);
   assert.deepEqual(await baseCard.locator("dd").allTextContents(), ["done"]);
   assert.equal(await baseCard.locator(".base-item-title").innerText(), "Old survey", "the card title drops the .md suffix");
+  // Board by groupBy, calendar by dateField, pinboard cards.
+  await page.getByRole("tab", { name: "Done board" }).click();
+  await page.locator(`.base-board-col[data-path], .base-board-col[aria-label="done"] article[data-path="${OLD}"]`).waitFor();
+  await page.getByRole("tab", { name: "Done calendar" }).click();
+  await page.locator(`.base-calendar-item[data-path="${OLD}"]`).waitFor();
+  await page.getByRole("tab", { name: "Done pinboard" }).click();
+  await page.locator(`.base-pinboard article[data-path="${OLD}"]`).waitFor();
   await baseCard.getByRole("button", { name: "Old survey", exact: true }).click();
   await page.locator(`.note-header[data-path="${OLD}"]`).waitFor({ state: "attached" });
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
@@ -1845,8 +1856,12 @@ async function scenario(kind, url, workspace) {
   await waitForBytes(page, PUMP, encode(fixture[PUMP]));
   assert.deepEqual(drawingRefused, [], "no Content Security Policy violation while Excalidraw opens");
 
-  // New drawing (in the Files list header) creates a drawing in the Excalidraw folder and opens it.
-  await page.locator(".explorer-actions").getByRole("button", { name: "New drawing" }).click();
+  // A new drawing comes from the command palette (the explorer no longer
+  // carries a permanent New drawing button).
+  await page.keyboard.press("Control+K");
+  const newSwitcher = page.getByRole("dialog", { name: "Go to file" });
+  await newSwitcher.getByRole("combobox", { name: "File name" }).fill("new drawing");
+  await newSwitcher.getByRole("option", { name: /New drawing/ }).click();
   await page.locator('.drawing-editor[data-path^="Excalidraw/Drawing "]').waitFor();
   await canvas.waitFor();
   const NEW = await editor.getAttribute("data-path");
@@ -2059,9 +2074,13 @@ async function scenario(kind, url, workspace) {
   await page.keyboard.press("Backspace");
   slice = slice.replace("First \r\n\r\nNew para here.", "First New para here.");
   await waitForBytes(page, SLICE, encode(slice));
-  // A table row is a structural edit of the whole table unit.
-  await page.getByRole("button", { name: "Add row" }).click();
-  slice = slice.replace("| Valve | 5 |\r\n", "| Valve | 5 |\r\n|   |   |\r\n");
+  // A table row is a structural edit of the whole table unit, from its row handle.
+  const tableRows = page.locator(".preview .u-table tbody tr");
+  await tableRows.last().hover();
+  await tableRows.last().locator(".table-row-handle .table-handle-trigger").click();
+  await page.locator(".table-handle-menu[role=menu]").getByRole("menuitem", { name: "Insert row below", exact: true }).click();
+  await page.waitForTimeout(300);
+  slice = slice.replace("| Valve | 5 |\r\n", "| Valve | 5 |\r\n| | |\r\n");
   await waitForBytes(page, SLICE, encode(slice));
   assert.equal(await page.locator(".preview textarea").count(), 0, "no Markdown text field");
   await page.evaluate((path) => window.pkmSpike.store.remove(path), SLICE);
@@ -2265,7 +2284,7 @@ async function scenario(kind, url, workspace) {
   // Bases: one cell's save is in flight while another cell is typed in.
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
-  await page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "All notes" }).click();
+  await page.getByRole("navigation", { name: "Bases" }).getByRole("button", { name: "Bases" }).click();
   const baseGrid = page.locator("table.base-grid");
   await baseGrid.waitFor();
   await holdWrites(page);
@@ -4231,7 +4250,7 @@ async function blockControls(kind, url) {
     await page.getByRole("button", { name: "Version history", exact: true }).click();
     const history = page.getByRole("dialog", { name: "Version history", exact: true });
     await history.getByText(/This vault has no retained versions for this note yet/).waitFor();
-    assert.equal(await history.getByRole("button", { name: "Restore as new version" }).count(), 0);
+    assert.equal(await history.getByRole("button", { name: "Restore this version" }).count(), 0);
     await history.getByRole("button", { name: "Close", exact: true }).press("Escape");
     await history.waitFor({ state: "detached" });
     assert.equal(await page.getByLabel("View options", { exact: true }).evaluate((control) => control === document.activeElement), true);
@@ -4318,9 +4337,10 @@ async function markdownGrid(kind, url) {
     assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 |\r\n");
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
-    await page.locator('.preview [data-cell="1:0"]').click({ button: "right" });
-    const cellActions = page.getByRole("group", { name: "Cell actions" });
-    await cellActions.getByRole("button", { name: "Insert row below", exact: true }).click();
+    const firstBodyRow = page.locator('.preview .u-table tbody tr').first();
+    await firstBodyRow.hover();
+    await firstBodyRow.locator('.table-row-handle .table-handle-trigger').click();
+    await page.locator('.table-handle-menu[role=menu]').getByRole("menuitem", { name: "Insert row below", exact: true }).click();
     await page.locator('.preview [data-cell="2:0"]').waitFor();
     const after = (await exportStore(page))[path].toString("utf8");
     assert.ok(after.startsWith("\uFEFF# Grid fixture\r\n\r\n| Qty | Total |\r\n|--:|--:|"));
@@ -4371,16 +4391,18 @@ async function sheetAndBases(kind, url) {
     // A second edit changes only the group order, byte for byte.
     await page.getByRole("button", { name: "Edit view definition" }).click();
     const groupForm = page.locator(".base-definition");
-    const groupField = groupForm.getByLabel("Group order (comma separated)");
-    for (let attempt = 0; attempt < 50 && (await groupField.inputValue()) !== "status"; attempt += 1) {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if ((await groupForm.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status")) break;
       await new Promise((done) => setTimeout(done, 100));
     }
-    assert.equal(await groupField.inputValue(), "status");
-    await groupField.fill("priority, status");
+    assert.ok((await groupForm.locator(".base-chip").allTextContents()).some((text) => text.trim() === "status"),
+      "the saved group order shows as a chip");
+    await groupForm.getByLabel("Add a group value").fill("priority");
+    await groupForm.getByRole("button", { name: "Add", exact: true }).click();
     await groupForm.getByRole("button", { name: "Save" }).click();
     await waitForBytes(page, basePath, encode(base
       .replace("type: table", "type: cards")
-      .replace("      - status\n", "      - priority\n      - status\n")));
+      .replace("      - status\n", "      - status\n      - priority\n")));
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
@@ -4510,8 +4532,9 @@ async function csvConvertRoundTrip(kind, url) {
     }
     assert.equal((await exportStore(page))[block].toString("utf8"), fence, "only the table bytes changed");
     // The note's own undo restores the exact original bytes.
-    await page.locator(".preview .ProseMirror").click();
-    await page.keyboard.press("Control+z");
+    // The converted CSV fence keeps its cell bar focused; use the app's Undo
+    // control so the note's own undo history is exercised, not the input's.
+    await page.locator('button[aria-label="Undo"]').first().click();
     await waitForBytes(page, block, encode(table("\n")));
 
     // 2. The file choice: an attachment plus an embed, nothing else in the note.

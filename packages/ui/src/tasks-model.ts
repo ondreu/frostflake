@@ -442,6 +442,7 @@ export type ComposeFields = {
   start?: string;
   priority?: string;
   repeat?: string;
+  tags?: string;
 };
 
 /**
@@ -487,6 +488,9 @@ export function composeTaskText(
   }
   if (fields.repeat?.trim()) {
     if (!text.includes("🔁") && !hasField("repeat")) parts.push(`🔁 ${fields.repeat.trim()}`);
+  }
+  for (const tag of (extra?.tags ?? "").split(/[\s,]+/).map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean)) {
+    parts.push(`#${tag}`);
   }
   return parts.join(" ");
 }

@@ -21,22 +21,52 @@ function DisconnectedChat() {
 export function AgentWorkspace({ phone = false }: { phone?: boolean }) {
   const [history, setHistory] = useState(!phone);
   const historyTitle = t("ai.conversations", "Conversations");
+  const mark = new URL("../../../assets/brand/frostflake.svg", import.meta.url).href;
+  const starters = [
+    t("ai.starter.summarize", "Summarize the open note"),
+    t("ai.starter.related", "Find related notes"),
+    t("ai.starter.plan", "Plan my day"),
+    t("ai.starter.capture", "Capture a thought"),
+  ];
   return (
     <section className="ai-workspace" aria-label={aiLabel}>
       {history && <aside aria-label={historyTitle} className="ai-history">
-        <h2>{historyTitle}</h2><p>{t("ai.history.empty", "No conversations")}</p>
-        <section className="ai-planned" aria-label={t("ai.plannedFeatures", "Planned AI features")}>
-          <h3>{t("feature.planned", "Planned")}</h3>
-          {plannedFeatures.map((label) => <button key={label} type="button" disabled>{label}</button>)}
-        </section>
+        <header className="ai-history-head"><h2>{historyTitle}</h2>
+          <button type="button" className="icobtn" aria-label={t("ai.newChat", "New chat")} disabled><Icon name="plus" /></button>
+        </header>
+        <label className="ai-history-search"><Icon name="search" />
+          <input aria-label={t("ai.searchChats", "Search conversations")} placeholder={t("ai.searchChats", "Search conversations")} disabled />
+        </label>
+        <p className="ai-history-empty">{t("ai.history.empty", "No conversations yet")}</p>
+        <div className="ai-history-foot">
+          <button type="button" disabled><Icon name="dots" />{t("ai.prompts", "Prompt library")}</button>
+          <button type="button" disabled><Icon name="gear" />{t("ai.settings", "AI settings")}</button>
+        </div>
       </aside>}
       <div className="ai-thread">
-        <header>
+        <header className="ai-thread-head">
           <button type="button" className="icobtn" aria-label={historyTitle} title={historyTitle}
             aria-expanded={history} onClick={() => setHistory(!history)}><Icon name="panel" /></button>
-          <h1>{aiLabel}</h1>
+          <div className="ai-thread-title"><b>{aiLabel}</b><small role="status">{disconnected}</small></div>
+          <span className="ai-status"><i aria-hidden="true" />{t("ai.offline", "Local only")}</span>
         </header>
-        <DisconnectedChat />
+        <div className="ai-home">
+          <img className="ai-mark" src={mark} alt="" />
+          <h2>{t("ai.greeting", "What are we thinking about?")}</h2>
+          <p>{t("ai.greetingHint", "Connect a model in Settings to ask about your vault. Nothing leaves this device.")}</p>
+          <div className="ai-starters">
+            {starters.map((label) => <button key={label} type="button" disabled>
+              <Icon name="chat" /><span>{label}</span><Icon name="chevron" />
+            </button>)}
+          </div>
+        </div>
+        <div className="ai-composer">
+          <textarea disabled aria-label={t("ai.message", "Message")} placeholder={t("ai.notConnectedHint", "AI is not connected in this build.")} rows={2} />
+          <div className="ai-composer-foot">
+            <small>{t("ai.context", "Uses the open note and its links")}</small>
+            <button type="button" className="icobtn" disabled aria-label={t("ai.send", "Send message")}><Icon name="arrowUp" /></button>
+          </div>
+        </div>
       </div>
     </section>
   );

@@ -100,7 +100,7 @@ async function openNote(page) {
 
 /** Chooses an entry of the note screen's more menu (the pill's three dots). */
 async function chooseMenu(page, role, name) {
-  const more = page.getByRole("button", { name: "More", exact: true });
+  const more = page.locator('button.phone-icon[aria-label="More"]');
   await more.click();
   assert.equal(await more.getAttribute("aria-expanded"), "true");
   await page.getByRole("menu", { name: "More" }).getByRole(role, { name, exact: true }).click();

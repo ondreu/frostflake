@@ -293,8 +293,6 @@ try {
   // 3. After a restart the vault opens from the list and syncs by itself:
   // the laptop's next session with it brings a new note in.
   window = await launch(desktopConfig, places);
-  await window.until("return document.querySelector('.welcome-vaults')?.textContent.includes('Notes')");
-  await window.click(await window.css(".welcome-vault"));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Notes'");
   await window.until("return document.querySelector('.sync-state') !== null");
   await openSync(window);

@@ -450,6 +450,7 @@ type SheetsExports = {
   pkm_xlsx_export(ptr: number, len: number): number;
   pkm_template_from_fields(ptr: number, len: number): number;
   pkm_base_view_edit(ptr: number, len: number): number;
+  pkm_automatic_base_source(ptr: number, len: number): number;
   pkm_object_definitions(ptr: number, len: number): number;
   pkm_sync_template(ptr: number, len: number): number;
   pkm_generated_template(ptr: number, len: number): number;
@@ -465,7 +466,7 @@ let sheetsModule: Promise<SheetsExports> | null = null;
  * except the result stays bytes so an XLSX workbook is not decoded as text.
  */
 export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): Promise<{
-  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_object_definitions" | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition" | "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_automatic_base_source" | "pkm_object_definitions" | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition" | "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   sheetsModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -491,7 +492,9 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
                 ? swasm.pkm_xlsx_export(args[0], args[1])
                 : name === "pkm_template_from_fields"
                   ? swasm.pkm_template_from_fields(args[0], args[1])
-                  : name === "pkm_object_definitions"
+                                    : name === "pkm_automatic_base_source"
+                    ? swasm.pkm_automatic_base_source(args[0], args[1])
+: name === "pkm_object_definitions"
                     ? swasm.pkm_object_definitions(args[0], args[1])
                     : name === "pkm_sync_template"
                       ? swasm.pkm_sync_template(args[0], args[1])

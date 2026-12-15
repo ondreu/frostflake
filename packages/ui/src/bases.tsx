@@ -210,12 +210,20 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   if (error) return <p className="notice" role="alert">{error}</p>;
   if (!result) return <p className="instruction">Loading…</p>;
   const grouped = result.groups.length > 1 || result.groups.some((group) => group.key !== null);
-  const layout = result.views[result.view]?.type;
+  const hint = result.render ?? result.views[result.view]?.type;
+  // A Gallery is a card layout with cover images; the core reports the
+  // gallery hint, the renderer uses the card branch it builds on.
+  const layout = hint === "gallery" ? "cards" : hint;
   const nameIndex = result.columns.findIndex((column) => column.id === "file.name" || column.id === "file.basename");
+  const statusIndex = result.columns.findIndex((column) => columnProperty(column.id) === "status" || column.name.toLowerCase() === "status");
+  const groupIndex = result.groupBy
+    ? result.columns.findIndex((column) => column.id === result.groupBy)
+    : statusIndex;
+  const groupColumn = groupIndex >= 0 ? result.columns[groupIndex] : undefined;
 
   /** The row's title: opens Markdown notes and bases; other files show their name. */
   function title(row: { path: string; cells: Json[] }) {
-    const name = String((nameIndex >= 0 ? row.cells[nameIndex] : null) ?? row.path);
+    const name = cardTitle(row.path, nameIndex >= 0 ? row.cells[nameIndex] : undefined);
     if (!/\.(md|base)$/i.test(row.path)) return <span className="base-item-title" title={row.path}>{name}</span>;
     return (
       <button type="button" className="link base-open base-item-title" title={row.path} onClick={() => onOpen(row.path)}>
@@ -254,6 +262,39 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     .map((column, index) => ({ column, index }))
     .filter(({ index }) => index !== nameIndex && row.cells[index] !== null && row.cells[index] !== "" &&
       !(Array.isArray(row.cells[index]) && (row.cells[index] as Json[]).length === 0));
+
+  /** Ordered [key, rows] board columns, manual order first when recorded. */
+  function orderedBoardColumns(rows: { path: string; cells: Json[] }[], index: number, order?: string[]) {
+    const byKey = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const raw = row.cells[index];
+      const key = raw === null || raw === "" ? "None" : String(raw);
+      const list = byKey.get(key) ?? [];
+      list.push(row);
+      byKey.set(key, list);
+    }
+    const keys = [...byKey.keys()];
+    if (order?.length) {
+      const rank = (key: string) => {
+        const at = order.indexOf(key === "None" ? "__UNGROUPED__" : key);
+        return at < 0 ? order.length + keys.indexOf(key) : at;
+      };
+      keys.sort((a, b) => rank(a) - rank(b));
+    }
+    return keys.map((key) => [key, byKey.get(key)!] as const);
+  }
+
+  /** A Gallery cover: the coverImage property's first value, when shaped like a path/link. */
+  function coverFor(row: { path: string; cells: Json[] }) {
+    const current = result!;
+    if (!current.coverImage) return null;
+    const index = current.columns.findIndex((column) => column.id === current.coverImage);
+    if (index < 0) return null;
+    const raw = row.cells[index];
+    const text = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof text !== "string" || !text.trim()) return null;
+    return text.replace(/^\[\[|\]\]$/g, "").split("|")[0].trim();
+  }
 
   function groupHeading(group: { key: Json; rows: unknown[] }) {
     return (
@@ -305,14 +346,22 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
             </button>}
           </div>
         </div>
-      </header>
-      {definitionOpen && host.planBaseViewEdit && <BaseDefinitionEditor host={host} path={target.base}
-        result={result} view={result.view} onCancel={() => setDefinitionOpen(false)}
-        onSaved={() => { setDefinitionOpen(false); setVersion((count) => count + 1); }} />}
-      {filterOpen && <input className="base-filter" aria-label={t("bases.filterRows", "Filter displayed rows")}
-        placeholder={t("bases.filterPlaceholder", "Find a row…")} autoFocus value={filter}
-        onChange={(event) => setFilter(event.currentTarget.value)}
-        onKeyDown={(event) => { if (event.key === "Escape") { setFilterOpen(false); setFilter(""); filterTrigger.current?.focus(); } }} />}
+      {definitionOpen && host.planBaseViewEdit && <div className="base-popover" role="dialog" aria-label={t("bases.definition", "Edit view definition")}
+        onKeyDown={(event) => { if (event.key === "Escape") setDefinitionOpen(false); }}>
+        <BaseDefinitionEditor host={host} path={target.base}
+          result={result} view={result.view} onCancel={() => setDefinitionOpen(false)}
+          onSaved={(savedPath) => {
+            setDefinitionOpen(false);
+            setVersion((count) => count + 1);
+            if (savedPath && savedPath !== target.base) onTarget({ base: savedPath, view: 0 });
+          }} />
+      </div>}
+      {filterOpen && <div className="base-popover base-popover-filter">
+        <input className="base-filter" aria-label={t("bases.filterRows", "Filter displayed rows")}
+          placeholder={t("bases.filterPlaceholder", "Find a row…")} autoFocus value={filter}
+          onChange={(event) => setFilter(event.currentTarget.value)}
+          onKeyDown={(event) => { if (event.key === "Escape") { setFilterOpen(false); setFilter(""); filterTrigger.current?.focus(); } }} />
+      </div>}
       {selectable && selected.size > 0 && (
         <p className="base-count" role="status">
           {t("bases.selectedCount", "{count} selected.", { count: selected.size })}
@@ -325,6 +374,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         <BulkEditForm columns={result.columns} disabled={bulkBusy} onApply={(property, value) => void applyBulk(property, value)}
           onCancel={() => setBulkOpen(false)} />
       )}
+      </header>
       {result.unsupported.length > 0 && (
         <p className="notice base-unsupported">
           Not supported yet, so left out: {result.unsupported.join("; ")}.
@@ -335,18 +385,27 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           {result.groups.map((group, groupIndex) => (
             <section key={groupIndex} className="base-group-block">
               {grouped && groupHeading(group)}
-              <ul className="base-list">
-                {group.rows.map((row) => (
-                  <li key={row.path} data-path={row.path}>
-                    {title(row)}
-                    {shown(row).map(({ column, index }) => (
-                      <span key={column.id} className="base-list-prop" title={column.name}>
-                        <span className="sr-only">{column.name}: </span>{value(row, index)}
-                      </span>
-                    ))}
-                  </li>
-                ))}
-              </ul>
+              <table className="base-list base-grid">
+                <thead>
+                  <tr>{result.columns.map((column) => <th key={column.id} scope="col" title={column.id}>{column.name}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {group.rows.map((row) => (
+                    <tr key={row.path} data-path={row.path}>
+                      {result.columns.map((column, index) => {
+                        if (index === nameIndex) return <th key={column.id} scope="row">{title(row)}</th>;
+                        return (
+                          <td key={column.id}>
+                            <span className="base-list-prop" title={column.name}>
+                              <span className="sr-only">{column.name}: </span>{value(row, index)}
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </section>
           ))}
           {result.total === 0 && <p className="instruction">No notes match this view.</p>}
@@ -360,6 +419,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
               <div className="base-cards">
                 {group.rows.map((row) => (
                   <article key={row.path} className="base-card" data-path={row.path}>
+                    {coverFor(row) && <GalleryCover host={host} src={coverFor(row)!} />}
                     <button type="button" className="link base-open base-item-title" title={row.path}
                       onClick={() => onOpen(row.path)}>{cardTitle(row.path, nameIndex >= 0 ? row.cells[nameIndex] : undefined)}</button>
                     {snippets[row.path] && <p className="base-card-snippet">{snippets[row.path]}</p>}
@@ -379,7 +439,49 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           {result.total === 0 && <p className="instruction">No notes match this view.</p>}
         </div>
       )}
-      {layout !== "list" && layout !== "cards" && <div className="base-scroll">
+      {layout === "board" && (
+        <div className="base-scroll">
+          {groupIndex < 0 || !groupColumn || columnProperty(groupColumn.id) === null
+            ? <p className="instruction">{t("bases.boardNeedsGroup", "Set “Group by” in the view definition to a property to use the Board layout.")}</p>
+            : <div className="base-board">
+              {orderedBoardColumns(result.groups.flatMap((group) => group.rows), groupIndex, result.boardColumnOrder).map(([key, rows]) => (
+                <section key={key} className="base-board-col" aria-label={key}
+                  onDragOver={(event) => { if (canWrite && event.dataTransfer.types.includes("application/x-frostflake-base-row")) event.preventDefault(); }}
+                  onDrop={(event) => {
+                    const path = event.dataTransfer.getData("application/x-frostflake-base-row");
+                    if (!path || !canWrite || groupIndex < 0) return;
+                    event.preventDefault();
+                    void commit(path, groupColumn.id, key === "None" ? null : key);
+                  }}>
+                  <h3>{key}<span className="base-group-count">{rows.length}</span></h3>
+                  {rows.map((row) => (
+                    <article key={row.path} className="base-card" data-path={row.path} draggable={canWrite}
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("application/x-frostflake-base-row", row.path);
+                      }}>
+                      {title(row)}
+                      <dl>{shown(row).map(({ column, index }) => (
+                        <div key={column.id}><dt>{column.name}</dt><dd>{value(row, index)}</dd></div>
+                      ))}</dl>
+                    </article>
+                  ))}
+                </section>
+              ))}
+            </div>}
+        </div>
+      )}
+      {(layout === "calendar" || layout === "timeline" || layout === "pinboard") && (
+        <div className="base-scroll">
+          <BaseTemporalView layout={layout} result={result} canWrite={canWrite}
+            dateField={result.dateField ?? null} endField={result.endField ?? null}
+            pinboardOrder={result.pinboardOrder} pinboardPinned={result.pinboardPinned}
+            title={title} value={value} shown={shown} onOpen={onOpen}
+            commit={(path, column, next) => void commit(path, column, next)} />
+          {result.total === 0 && <p className="instruction">No notes match this view.</p>}
+        </div>
+      )}
+      {layout !== "list" && layout !== "cards" && layout !== "board" && layout !== "calendar" && layout !== "timeline" && layout !== "pinboard" && <div className="base-scroll">
         <table className="base-grid">
           <thead>
             <tr>{result.columns.map((column) => <th key={column.id} scope="col" title={column.id}>{column.name}</th>)}</tr>
@@ -480,15 +582,11 @@ export function BasesNav({ host, current, refresh, onTarget }: {
   }, [host, refresh]);
   if (!views.length) return null;
   return (
-    <nav aria-labelledby="bases-heading" className="bases-nav">
-      <h2 id="bases-heading" className="cap">Views</h2>
-      {views.map((name, index) => (
-        <button key={index} type="button" className="row"
-          aria-current={current?.base === null && current.view === index}
-          onClick={() => onTarget({ base: null, view: index })}>
-          <Icon name="table" /><span>{name}</span>
-        </button>
-      ))}
+    <nav aria-label="Bases" className="bases-nav">
+      <button type="button" className="row" aria-current={current?.base === null}
+        onClick={() => onTarget({ base: null, view: 0 })}>
+        <Icon name="table" /><span>{t("bases.allNotes", "Bases")}</span>
+      </button>
     </nav>
   );
 }
@@ -547,5 +645,169 @@ function BulkEditForm({ columns, disabled, onApply, onCancel }: {
         <button type="button" className="secondary" disabled={disabled} onClick={onCancel}>{t("common.cancel", "Cancel")}</button>
       </div>
     </form>
+  );
+}
+
+/** A gallery cover image loaded through the host's attachment URL. */
+function GalleryCover({ host, src }: { host: NoteHost; src: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    let release: (() => void) | undefined;
+    const mime = src.toLowerCase().endsWith(".svg") ? "image/svg+xml"
+      : src.toLowerCase().endsWith(".png") ? "image/png"
+      : src.toLowerCase().endsWith(".webp") ? "image/webp" : "image/jpeg";
+    host.attachmentUrl(src, mime).then(
+      (next) => { if (live) { setUrl(next.url); release = next.release; } },
+      () => {},
+    );
+    return () => { live = false; release?.(); };
+  }, [host, src]);
+  if (!url) return null;
+  return <img className="base-card-cover" src={url} alt="" loading="lazy" />;
+}
+
+type TemporalRow = { path: string; cells: Json[] };
+
+function dayOf(value: Json): string | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : null;
+}
+
+function addDays(day: string, days: number): string {
+  const date = new Date(`${day}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function weekStart(day: string): string {
+  const dow = new Date(`${day}T12:00:00Z`).getUTCDay();
+  return addDays(day, -((dow + 6) % 7));
+}
+
+/** Calendar (month grid), Timeline (bars) and Pinboard (pinned first). */
+function BaseTemporalView({ layout, result, canWrite, dateField, endField, pinboardOrder, pinboardPinned, title, value, shown, onOpen, commit }: {
+  layout: string;
+  result: BaseResult;
+  canWrite: boolean;
+  dateField: string | null;
+  endField: string | null;
+  pinboardOrder?: string[];
+  pinboardPinned?: string[];
+  title: (row: TemporalRow) => ReactNode;
+  value: (row: TemporalRow, index: number) => ReactNode;
+  shown: (row: TemporalRow) => { column: { id: string; name: string }; index: number }[];
+  onOpen: (path: string) => void;
+  commit: (path: string, column: string, value: Json) => void;
+}) {
+  const rows = result.groups.flatMap((group) => group.rows);
+  const dateIndex = dateField ? result.columns.findIndex((column) => column.id === dateField) : -1;
+  const endIndex = endField ? result.columns.findIndex((column) => column.id === endField) : -1;
+  const [span, setSpan] = useState<"month" | "week" | "day">("month");
+  const [anchor, setAnchor] = useState(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (layout !== "calendar" || !dateField || dateIndex < 0) return today;
+    const starts = rows.map((row) => dayOf(row.cells[dateIndex])).filter((day): day is string => day !== null).sort();
+    if (!starts.length) return today;
+    // Open on the period holding the nearest item, so a view whose notes
+    // all sit outside this month still shows something.
+    const nearest = starts.reduce((best, day) =>
+      Math.abs(Date.parse(day) - Date.parse(today)) < Math.abs(Date.parse(best) - Date.parse(today)) ? day : best, starts[0]);
+    return nearest;
+  });
+  if (layout === "pinboard") {
+    const pinned = new Set(pinboardPinned ?? []);
+    const ordered = [...rows].sort((a, b) => {
+      const rank = (path: string) => {
+        const pin = (pinboardPinned ?? []).indexOf(path);
+        if (pin >= 0) return pin - (pinboardPinned!.length + 1);
+        const unpin = (pinboardOrder ?? []).indexOf(path);
+        return unpin >= 0 ? unpin : 1000;
+      };
+      return rank(a.path) - rank(b.path) || a.path.localeCompare(b.path);
+    });
+    return (
+      <div className="base-cards base-pinboard">
+        {ordered.map((row) => (
+          <article key={row.path} className="base-card" data-path={row.path}>
+            {title(row)}
+            <dl>
+              {shown(row).map(({ column, index }) => (
+                <div key={column.id}><dt>{column.name}</dt><dd>{value(row, index)}</dd></div>
+              ))}
+            </dl>
+            {pinned.has(row.path) && <span className="base-pinboard-pin" aria-label="Pinned">📌</span>}
+          </article>
+        ))}
+      </div>
+    );
+  }
+  if (!dateField || dateIndex < 0) {
+    return <p className="instruction">{t(layout === "calendar" ? "bases.calendarNeedsDate" : "bases.timelineNeedsDate", "Set a date field in the view definition to use this layout.")}</p>;
+  }
+  const placed = rows
+    .map((row) => ({ row, start: dayOf(row.cells[dateIndex]), end: endIndex >= 0 ? dayOf(row.cells[endIndex]) : null }))
+    .filter((item) => item.start !== null) as { row: TemporalRow; start: string; end: string | null }[];
+  if (layout === "timeline") {
+    const days = placed.map((item) => item.start).sort();
+    const first = days[0] ?? anchor;
+    const last = placed.map((item) => item.end ?? item.start).sort().at(-1) ?? first;
+    const total = Math.max(1, Math.round((Date.parse(last) - Date.parse(first)) / 86400000) + 1);
+    return (
+      <div className="base-timeline">
+        {placed.map(({ row, start, end }) => {
+          const left = Math.round((Date.parse(start) - Date.parse(first)) / 86400000) / total * 100;
+          const width = Math.max(2, (Math.round((Date.parse(end ?? start) - Date.parse(start)) / 86400000) + 1) / total * 100);
+          return (
+            <div key={row.path} className="base-timeline-row" data-path={row.path}>
+              <span className="base-timeline-title">{title(row)}</span>
+              <span className="base-timeline-track">
+                <button type="button" className="base-timeline-bar" style={{ left: `${left}%`, width: `${width}%` }}
+                  onClick={() => onOpen(row.path)} title={`${start}${end ? ` → ${end}` : ""}`}>{start}</button>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+  // Calendar: month/week/day grids over the anchored period.
+  const start = span === "month" ? (() => { const d = `${anchor.slice(0, 7)}-01`; return weekStart(d); })()
+    : span === "week" ? weekStart(anchor) : anchor;
+  const count = span === "month" ? 42 : span === "week" ? 7 : 1;
+  const days = Array.from({ length: count }, (_, index) => addDays(start, index));
+  const byDay = new Map<string, TemporalRow[]>();
+  for (const item of placed) {
+    const list = byDay.get(item.start) ?? [];
+    list.push(item.row);
+    byDay.set(item.start, list);
+  }
+  const label = span === "month" ? anchor.slice(0, 7) : span === "week" ? start : anchor;
+  return (
+    <div className="base-calendar">
+      <div className="base-calendar-head">
+        <button type="button" className="secondary" aria-label={t("bases.prevPeriod", "Previous")} onClick={() => setAnchor(addDays(anchor, span === "month" ? -28 : span === "week" ? -7 : -1))}>‹</button>
+        <span className="base-calendar-label">{label}</span>
+        <button type="button" className="secondary" aria-label={t("bases.nextPeriod", "Next")} onClick={() => setAnchor(addDays(anchor, span === "month" ? 28 : span === "week" ? 7 : 1))}>›</button>
+        <span className="grow" />
+        <div className="seg" role="group" aria-label={t("bases.calendarSpan", "Calendar span")}>
+          {(["month", "week", "day"] as const).map((option) => (
+            <button key={option} type="button" aria-pressed={span === option} onClick={() => setSpan(option)}>{option}</button>
+          ))}
+        </div>
+      </div>
+      <div className={`base-calendar-grid base-calendar-${span}`}>
+        {days.map((day) => (
+          <div key={day} className={day === anchor ? "base-calendar-day today" : "base-calendar-day"} data-day={day}>
+            <span className="base-calendar-num">{day.slice(8)}</span>
+            {(byDay.get(day) ?? []).map((row) => (
+              <button key={row.path} type="button" className="base-calendar-item" data-path={row.path}
+                onClick={() => onOpen(row.path)}>{String(row.path.split("/").pop()?.replace(/\.md$/i, "") ?? row.path)}</button>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

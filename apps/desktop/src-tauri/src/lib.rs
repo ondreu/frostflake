@@ -3736,6 +3736,25 @@ fn plan_base_view_edit(source: String, edit: serde_json::Value) -> String {
     }
 }
 
+/// Materialises one automatic-base view as a saved `.base` file at `path`
+/// and returns it as `read_note` shaped JSON (`{path, revision}`). The file
+/// must not exist; the definition editor then patches it like any saved base.
+#[tauri::command]
+async fn create_base_file(
+    session: tauri::State<'_, Session>,
+    path: String,
+    view: usize,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || vault.create_automatic_base(&path, view)).await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result.map(|receipt| serde_json::json!({ "path": receipt.path, "revision": receipt.revision }))
+}
+
 /// Plans one cell edit as a byte patch (JSON, `null` for no change, or
 /// `{"error"}`); the grid writes it with `edit_note`.
 #[tauri::command]
@@ -4857,6 +4876,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sheet_formulas,
         export_xlsx,
         plan_base_view_edit,
+        create_base_file,
         template_from_fields,
         plan_cell_edit,
         csv_block,

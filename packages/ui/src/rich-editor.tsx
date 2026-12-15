@@ -27,7 +27,7 @@ import { useIsMobile } from "./mobile";
 import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
-import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext } from "./preview-parts";
+import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, imageSizeFromAlt, type PartsContext } from "./preview-parts";
 import { CsvFenceView } from "./sheet";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
@@ -37,7 +37,7 @@ import {
 import { UndoStack } from "./history";
 import type { Anchor, PreviewProps } from "./preview";
 import { fenceKind } from "./fence-info";
-import SlashMenuView, { type SlashMenuState } from "./slash-menu-view";
+import SlashMenuView, { filterMentions, type SlashMenuState } from "./slash-menu-view";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
   SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
@@ -81,6 +81,16 @@ type SyncOptions = { restoreByte?: number; discard?: Set<Entry>; rebased?: Set<E
 
 /** The open slash card: `from`/`to` are document positions around "/query". */
 type MenuState = SlashMenuState & { from: number; to: number };
+
+/** The `@query` just before the caret, when it starts a word. */
+function mentionQuery(before: string): { from: number; query: string } | null {
+  const at = before.lastIndexOf("@");
+  if (at < 0) return null;
+  if (at > 0 && !/[\s(]/.test(before[at - 1])) return null;
+  const query = before.slice(at + 1);
+  if (/\s/.test(query)) return null;
+  return { from: at, query };
+}
 
 /** What the React shell passes in on every render. */
 type Env = {
@@ -460,6 +470,7 @@ type ViewState = {
   undo: () => void;
   redo: () => void;
   blockMounted: () => void;
+  resizeMedia: (unit: Unit, inline: Inline, width: number) => void;
 };
 
 const ViewContext = createContext<ViewState | null>(null);
@@ -507,14 +518,55 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   );
 }
 
+/** Corner handles that set an image embed's persisted width. */
+function ResizableMedia({ children, width, onResize }: { children: ReactNode; width?: number; onResize: (width: number) => void }) {
+  const [live, setLive] = useState<number | undefined>(width);
+  const drag = useRef<{ pointer: number; start: number; width: number; side: -1 | 1 } | null>(null);
+  useEffect(() => { setLive(width); }, [width]);
+  const start = (event: React.PointerEvent<HTMLButtonElement>, side: -1 | 1) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const box = event.currentTarget.parentElement?.getBoundingClientRect();
+    if (!box) return;
+    drag.current = { pointer: event.pointerId, start: event.clientX, width: box.width, side };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const move = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const state = drag.current;
+    if (state?.pointer !== event.pointerId) return;
+    const next = Math.max(96, Math.min(1400, state.width + (event.clientX - state.start) * state.side));
+    setLive(next);
+  };
+  const finish = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const state = drag.current;
+    if (state?.pointer !== event.pointerId) return;
+    drag.current = null;
+    if (live !== undefined) onResize(Math.round(live));
+  };
+  return <span className="media-resize" style={live ? { width: live } : undefined}>
+    {children}
+    <button type="button" className="media-handle nw" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, -1)} onPointerMove={move} onPointerUp={finish} />
+    <button type="button" className="media-handle ne" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, 1)} onPointerMove={move} onPointerUp={finish} />
+    <button type="button" className="media-handle sw" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, -1)} onPointerMove={move} onPointerUp={finish} />
+    <button type="button" className="media-handle se" aria-label={t("media.resize", "Resize image")} onPointerDown={(event) => start(event, 1)} onPointerMove={move} onPointerUp={finish} />
+  </span>;
+}
+
 /** Read-only inline atom: a wikilink, embed, image, tag, field, or break, or text that could not be aligned. */
-function InlineAtomNode({ node }: ReactNodeViewProps) {
+function InlineAtomNode({ node, getPos }: ReactNodeViewProps) {
   const view = useContext(ViewContext);
   const inline = node.attrs.node as Inline;
   let content: ReactNode;
   if (inline.t === "text") content = inline.text;
   else if (inline.t === "code") content = <code>{inline.text}</code>;
   else content = view ? <InlineAtomView node={inline} ctx={view.parts} /> : null;
+  const resizable = view?.canWrite && (inline.t === "image"
+    || (inline.t === "embed" && /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(inline.target)));
+  if (resizable) {
+    const unit = view?.unitAt(getPos());
+    const size = inline.t === "image" ? imageSizeFromAlt(inline.alt).width : (inline as { width?: number }).width;
+    content = <ResizableMedia width={size} onResize={(width) => { if (unit) view?.resizeMedia(unit, inline, width); }}>{content}</ResizableMedia>;
+  }
   return <NodeViewWrapper as="span">{content}</NodeViewWrapper>;
 }
 
@@ -553,6 +605,8 @@ class NoteController {
   readonly boxes = new Set<HTMLInputElement>();
   /** The slash card, open while the caret holds a "/query". */
   menu: MenuState | null = null;
+  /** Vault notes for the @ menu; null until the first read. */
+  private mentionPaths: string[] | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   /** Promises of saves queued or running right now; a flush joins them. */
   private saveInFlight: Promise<unknown> | null = null;
@@ -627,7 +681,7 @@ class NoteController {
         }
         this.updateMenu();
       },
-      onSelectionUpdate: () => { this.updateMenu(); },
+      onSelectionUpdate: () => { this.updateMenu(); this.env.changed(); },
       onBlur: ({ event }) => {
         // A touch tap may focus a menu button; that must not dismiss the card
         // before its click handler picks the item.
@@ -1208,6 +1262,59 @@ class NoteController {
     if (!selection.empty) void this.flush();
   }
 
+  /** Removes every inline mark from the selection, writing the plain text back. */
+  clearMarks(): void {
+    const { state, view } = this.editor;
+    const { selection, schema } = state;
+    if (!this.env.canWrite || selection.empty || !this.inOneBlock(selection)) return;
+    const tr = state.tr.setMeta("frostflake", "format");
+    for (const mark of Object.values(schema.marks)) tr.removeMark(selection.from, selection.to, mark);
+    view.dispatch(tr);
+    view.focus();
+    void this.flush();
+  }
+
+  /** The block kind under the caret, for the toolbar's block menu. */
+  currentBlockKind(): BlockKindTarget | null {
+    const { selection } = this.editor.state;
+    const node = selection.$from.parent;
+    if (node.type.name !== "textUnit") return null;
+    const kind = String(node.attrs.kind);
+    if (kind === "heading") return { heading: Number(node.attrs.level) || 1 };
+    if (kind === "list_item") {
+      if (node.attrs.checked !== null) return "task";
+      return node.attrs.ordered ? "numberedList" : "bulletList";
+    }
+    if (kind === "paragraph" || kind === "quote" || kind === "bulletList"
+      || kind === "numberedList" || kind === "task" || kind === "codeFence") return kind;
+    return "paragraph";
+  }
+
+  canUndo(): boolean { return this.history.canUndo(); }
+  canRedo(): boolean { return this.history.canRedo(); }
+
+  /** The inline marks active at the selection, for the toolbar's pressed states. */
+  marksAtSelection(): FormatMark[] {
+    const { state } = this.editor;
+    const { selection, schema, storedMarks } = state;
+    const types: FormatMark[] = ["strong", "em", "del", "code"];
+    return types.filter((type) => selection.empty
+      ? Boolean(schema.marks[type].isInSet(storedMarks ?? selection.$from.marks()))
+      : state.doc.rangeHasMark(selection.from, selection.to, schema.marks[type]));
+  }
+
+  /** Opens the slash card at the caret without typing a slash. */
+  openBlockMenu(): void {
+    const { state, view } = this.editor;
+    const sel = state.selection;
+    if (!this.editor.isEditable || !(sel instanceof TextSelection) || !sel.empty
+      || sel.$from.depth !== 1 || sel.$from.parent.type.name !== "textUnit") return;
+    const coords = view.coordsAtPos(sel.from);
+    this.menu = { kind: "items", query: "", selected: 0, x: coords.left, y: coords.bottom + 6,
+      from: sel.from, to: sel.from };
+    this.env.changed();
+  }
+
   commentSelection(): CommentSelection | null {
     const base = this.base;
     const selection = this.editor.state.selection;
@@ -1269,7 +1376,10 @@ class NoteController {
   formatBlock(kind: BlockKindTarget) {
     const { selection, doc } = this.editor.state;
     const unit = this.entries[selection.$from.index(0)]?.unit;
-    if (unit && selection.$from.pos <= doc.content.size) this.editBlockStructure({ op: "transform", unit, kind });
+    if (unit && selection.$from.pos <= doc.content.size) {
+      this.editBlockStructure({ op: "transform", unit, kind });
+      this.editor.view.focus();
+    }
   }
 
   insertFormatted(source: string, block = false) {
@@ -1288,6 +1398,24 @@ class NoteController {
     this.insertFormatted(embed ? `![[${address}]]` : `[${text || address}](${address})`);
   }
 
+  /** Persists a new width on an image or image embed, leaving the rest of its syntax alone. */
+  resizeMedia(unit: Unit, inline: Inline, width: number) {
+    const base = this.base;
+    if (!base) return;
+    const raw = visibleRaw(base.bytes, unit.start, unit.end);
+    let next = raw;
+    if (inline.t === "image") {
+      const alt = inline.alt.replace(/\|\s*\d+(?:x\d+)?\s*$/, "");
+      const src = inline.src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      next = raw.replace(new RegExp(`!\\[([^\\]]*)\\]\\(${src}(\\s+"[^"]*")?\\)`),
+        (_match, _old, title = "") => `![${alt}|${width}](${inline.src}${title})`);
+    } else if (inline.t === "embed") {
+      const target = inline.target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      next = raw.replace(new RegExp(`!\\[\\[${target}(?:\\|[^\\]]*)?\\]\\]`), `![[${inline.target}|${width}]]`);
+    }
+    if (next !== raw) void this.editBlockSource(unit, raw, next);
+  }
+
   attach(files: File[]) {
     if (!files.length || !this.env.canWrite) return;
     const { state, view } = this.editor;
@@ -1303,7 +1431,7 @@ class NoteController {
       await this.save();
       const base = this.base;
       if (!base || !this.env.canWrite) return false;
-      const current = base.units.find(({ start, end, hash }) => start === unit.start && end === unit.end && hash === unit.hash);
+      const current = this.tableAt(base.units, unit);
       if (!current || visibleRaw(base.bytes, current.start, current.end) !== raw) {
         this.env.onStatus(t("block.sourceConflict", "This block changed elsewhere. Your source draft is still open."));
         return false;
@@ -2546,8 +2674,13 @@ class NoteController {
    * is refused with a message instead.
    */
   private tableAt(units: Unit[], unit: Unit): Unit | null {
-    return findUnit(units, unit.hash, unit.start)
-      ?? units.find((candidate) => candidate.kind === "table" && candidate.start === unit.start) ?? null;
+    const found = findUnit(units, unit.hash, unit.start)
+      ?? units.find((candidate) => candidate.kind === "table" && candidate.start === unit.start);
+    if (found) return found;
+    // A node view can briefly carry the table's old offsets after an edit above
+    // it; with exactly one table in the note the table is unambiguous.
+    const tables = units.filter((candidate) => candidate.kind === "table");
+    return tables.length === 1 ? tables[0]! : null;
   }
 
   /** Applies a core-planned table operation against the captured table. */
@@ -2557,7 +2690,7 @@ class NoteController {
       await this.save();
       const base = this.base;
       if (!base || !this.env.canWrite) return;
-      const current = base.units.find(({ start, end, hash }) => start === unit.start && end === unit.end && hash === unit.hash);
+      const current = this.tableAt(base.units, unit);
       if (!current) {
         this.env.onStatus(t("grid.changed", "The table changed. Review the current cells and try again."));
         return;
@@ -3185,10 +3318,32 @@ class NoteController {
     }
     const before = sel.$from.parent.textBetween(0, sel.$from.parentOffset, "", ATOM);
     const found = slashQuery(before);
-    if (!found) {
+    const mention = found ? null : mentionQuery(before);
+    if (!found && !mention) {
       this.closeMenu();
       return;
     }
+    if (mention) {
+      if (!this.mentionPaths) {
+        this.mentionPaths = [];
+        void this.env.host.listPaths().then((paths) => {
+          this.mentionPaths = paths.filter((path) => /\.md$/i.test(path));
+          if (this.menu?.kind === "mentions") this.menu = { ...this.menu, paths: this.mentionPaths };
+          this.env.changed();
+        }, () => { /* leave the menu empty */ });
+      }
+      const from = sel.from - before.length + mention.from;
+      const coords = this.editor.view.coordsAtPos(sel.from);
+      const previous = this.menu;
+      const same = previous?.kind === "mentions" && previous.from === from && previous.query === mention.query;
+      this.menu = {
+        kind: "mentions", paths: this.mentionPaths, from, to: sel.from, query: mention.query,
+        selected: same ? previous.selected : 0, x: coords.left, y: coords.bottom + 6,
+      };
+      this.env.changed();
+      return;
+    }
+    if (!found) { this.closeMenu(); return; }
     const from = sel.from - before.length + found.from;
     const coords = this.editor.view.coordsAtPos(sel.from);
     const x = coords.left;
@@ -3218,7 +3373,8 @@ class NoteController {
     if (!menu) return false;
     const length = menu.kind === "items" ? filterItems(menu.query).length
       : menu.kind === "templates" ? (menu.templates ?? []).length
-      : filterLanguages(menu.query).length;
+      : menu.kind === "mentions" ? filterMentions(menu.paths ?? [], menu.query).length
+        : filterLanguages(menu.query).length;
     if (length > 0) {
       this.menu = { ...menu, selected: moveIndex(menu.selected, delta, length) };
       this.env.changed();
@@ -3268,6 +3424,18 @@ class NoteController {
       const code = SLASH_ITEMS.find((candidate) => candidate.id === "code");
       if (language && code) this.insertMarkdown(insertFor(code, language));
       else this.closeMenu();
+      return true;
+    }
+    if (menu.kind === "mentions") {
+      const path = filterMentions(menu.paths ?? [], menu.query)[menu.selected];
+      this.menu = null;
+      if (!path) { this.env.changed(); return true; }
+      const label = path.replace(/\.md$/i, "");
+      let tr = state.tr.insertText(`[[${label}]]`, menu.from, menu.to);
+      const at = tr.mapping.map(menu.to);
+      tr = tr.setSelection(Selection.near(tr.doc.resolve(at)));
+      this.editor.view.dispatch(tr);
+      void this.flush();
       return true;
     }
     const item = filterItems(menu.query)[menu.selected];
@@ -3429,6 +3597,42 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
 }
 
 /** The note editor: the Tiptap document, its writes, and the parts shared with the read-only views. */
+/** A quiet 2 px caret that glides between positions instead of blinking harshly. */
+function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<HTMLDivElement | null> }) {
+  const [at, setAt] = useState<{ left: number; top: number; height: number } | null>(null);
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const view = editor.view;
+      const box = root.current?.getBoundingClientRect();
+      if (!box || !view.hasFocus() || !editor.state.selection.empty) { setAt(null); return; }
+      const coords = view.coordsAtPos(editor.state.selection.head);
+      setAt({ left: coords.left - box.left, top: coords.top - box.top, height: Math.max(1, coords.bottom - coords.top) });
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+    editor.on("selectionUpdate", schedule);
+    editor.on("transaction", schedule);
+    editor.on("focus", schedule);
+    editor.on("blur", schedule);
+    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("resize", schedule);
+    schedule();
+    return () => {
+      cancelAnimationFrame(frame);
+      editor.off("selectionUpdate", schedule);
+      editor.off("transaction", schedule);
+      editor.off("focus", schedule);
+      editor.off("blur", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [editor, root]);
+  if (!at) return null;
+  return <span className="smooth-caret" aria-hidden="true"
+    style={{ transform: `translate(${at.left}px, ${at.top}px)`, height: at.height }} />;
+}
+
 export default function RichEditor(props: PreviewProps) {
   const { settings } = useSettings();
   const phone = useIsMobile();
@@ -3478,6 +3682,7 @@ export default function RichEditor(props: PreviewProps) {
   const sourceTrigger = useRef<HTMLElement | null>(null);
   const draggedBlock = useRef<Unit | null>(null);
   const [blockDropAt, setBlockDropAt] = useState<Unit | null>(null);
+  const [blockDropBefore, setBlockDropBefore] = useState(true);
   const root = useRef<HTMLDivElement>(null);
   /** The last jump shown, so later redraws (after edits) do not jump again. */
   const jumped = useRef<number | null>(null);
@@ -3743,6 +3948,7 @@ export default function RichEditor(props: PreviewProps) {
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },
     blockMounted,
+    resizeMedia: (unit, inline, width) => controller.resizeMedia(unit, inline, width),
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh]);
 
@@ -3831,6 +4037,10 @@ export default function RichEditor(props: PreviewProps) {
   const visibleLost = lost?.path === note.path ? lost.text : null;
   const formatting = canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
     insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
+    suggest={host.listPaths ? () => host.listPaths() : undefined}
+    current={controller.currentBlockKind()} active={controller.marksAtSelection()} canUndo={controller.canUndo()} canRedo={controller.canRedo()}
+    undo={() => controller.undo()} redo={() => controller.redo()} clearMarks={() => controller.clearMarks()}
+    openBlockMenu={() => controller.openBlockMenu()}
     attach={host.importAttachment ? (files) => controller.attach(files) : undefined}
     comment={canComment ? () => {
       const selection = controller.commentSelection();
@@ -3845,17 +4055,31 @@ export default function RichEditor(props: PreviewProps) {
   return (
     <div className="preview" ref={root} onPointerDown={(event) => controller.clickBelow(event)}
       onDragOver={(event) => {
-        if (!draggedBlock.current || !(event.target instanceof globalThis.Node)) return;
+        if (!draggedBlock.current) {
+          if (event.dataTransfer.types.includes("application/x-frostflake-path")) event.preventDefault();
+          return;
+        }
+        if (!(event.target instanceof globalThis.Node)) return;
         const target = blocks.find(({ element }) => element.contains(event.target as globalThis.Node));
         if (!target || target.unit === draggedBlock.current) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
+        const rect = target.element.getBoundingClientRect();
+        setBlockDropBefore(event.clientY < rect.top + rect.height / 2);
         setBlockDropAt(target.unit);
       }} onDrop={(event) => {
         const unit = draggedBlock.current;
         draggedBlock.current = null;
         setBlockDropAt(null);
-        if (!unit || !(event.target instanceof globalThis.Node)) return;
+        if (!unit) {
+          const path = event.dataTransfer.getData("application/x-frostflake-path");
+          if (path) {
+            event.preventDefault();
+            controller.insertFormatted(`![[${path}]]`, true);
+          }
+          return;
+        }
+        if (!(event.target instanceof globalThis.Node)) return;
         const target = blocks.find(({ element }) => element.contains(event.target as globalThis.Node));
         if (!target || target.unit === unit) return;
         event.preventDefault();
@@ -3899,11 +4123,12 @@ export default function RichEditor(props: PreviewProps) {
       {propertiesInSide ? (props.propertiesTarget && propertyCard ? createPortal(propertyCard, props.propertiesTarget) : null) : propertyCard}
       <ViewContext.Provider value={view}>
         <EditorContent editor={controller.editor} />
+        <SmoothCaret editor={controller.editor} root={root} />
       </ViewContext.Provider>
       {canWrite && blocks.map(({ element, unit, source }, index) => {
         const active = draftBlock?.element === element;
         return createPortal(<div className="block-controls" contentEditable={false}>
-          {unit === blockDropAt && <span className="block-drop-indicator" aria-hidden="true" />}
+          {unit === blockDropAt && <span className={blockDropBefore ? "block-drop-indicator" : "block-drop-indicator after"} aria-hidden="true" />}
           {active ? sourceInput : <BlockControls unit={unit} up={blocks[index - 1]?.unit}
             down={index + 1 < blocks.length ? blocks[index + 2]?.unit ?? null : undefined}
             canTransform={TEXT_KINDS.has(unit.kind) || unit.kind === "fence"}
