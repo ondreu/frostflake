@@ -429,9 +429,15 @@ try {
     bytesOnDisk += body.length;
     await writeFile(join(folder, `Note ${index}.md`), body);
   }
+  // A lazy attachment is present in the vault but must not be fetched during
+  // the bootstrap; the timing run measures that path.
+  const attachment = Buffer.from(Array.from({ length: 70_000 }, (_, index) => (index * 31) % 256));
+  await mkdir(join(laptop, "Attachments"), { recursive: true });
+  await writeFile(join(laptop, "Attachments", "large.bin"), attachment);
+  bytesOnDisk += attachment.length;
   const lastNote = `Notes/${(noteCount - 1) % 50}/Note ${noteCount - 1}.md`;
   const firstNote = "Notes/0/Note 0.md";
-  console.log(`generate: ${noteCount} notes, ${MiB(bytesOnDisk)} MiB`);
+  console.log(`generate: ${noteCount} notes plus one 70 KB attachment, ${MiB(bytesOnDisk)} MiB`);
 
   const upload = () => execFileSync(clientBinary, [laptop, "--state", nativeState, "--server", serverUrl,
     "--vault-id", vault, "--token-file", tokenFile, "--key-file", keyFile, "--device", "laptop"],
