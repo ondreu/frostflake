@@ -85,7 +85,7 @@ Only actionable, not-yet-done items are listed; completed work is in the history
 
 - Dana run 2 fixes and the import preview merged (`81fe2c6e`, six green jobs; windows timing flake rerun): Dana run 2 FIX items, "Create a notebook" welcome copy, and an "Import notes…" wizard with a read-only preview and an honest report (local sources need the desktop app).
 
-Running Iris tasks (December 15, late morning): `iris/novice-run3` (Dana run 3, report by 16:00 UTC); `iris/dev-dana2` follow-up commits after `75e0c9dc` need their own gate.
+Running Iris tasks (December 15, late morning): `iris/novice-run3` (Dana run 3, report by 16:00 UTC); `iris/branch-inventory` (docs-only handover inventory of all non-main branches, by 13:30 UTC).
 
 - Knap slice 2 merged December 15 (185/188 fixtures). Open: Knap slice 3 (remove the old template façade).
 
