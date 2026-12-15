@@ -1,3 +1,4 @@
+import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
 import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
@@ -2547,8 +2548,11 @@ export function browserHost(
       // Every file the browser stores outside hidden folders: notes read as
       // text, other files with file facts only; local wall-clock time.
       const offset = -new Date().getTimezoneOffset() * 60_000;
+      // Template files are shapes, not objects: a template must not appear
+      // as a card or row in Bases/Objects views on any host.
+      const templatesFolder = await host.detectConventions?.().then((found) => found.templates_folder ?? "Templates").catch(() => null);
       const paths = (await store.list()).filter((path) =>
-        !path.split("/").some((part) => part.startsWith(".")));
+        !path.split("/").some((part) => part.startsWith(".")) && !isTemplatePath(path, templatesFolder));
       const notes = [];
       for (const path of paths) {
         const { bytes } = await store.read(path);

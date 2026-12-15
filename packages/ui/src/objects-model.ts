@@ -559,3 +559,15 @@ export function adoptableCandidates(
   const declared = new Set(types.map((type) => type.name.toLowerCase()));
   return found.object_candidates.filter((candidate) => !declared.has(candidate.name.toLowerCase()));
 }
+/**
+ * True for a note directly inside the configured templates folder. Template
+ * files are shapes, not objects, so Bases and Objects views must not list them.
+ */
+export function isTemplatePath(path: string, templatesFolder: string | null | undefined): boolean {
+  const folder = templatesFolder?.replace(/^\/+|\/+$/g, "").trim();
+  if (!folder) return false;
+  const normalized = path.replace(/^\/+/, "");
+  const slash = normalized.lastIndexOf("/");
+  if (slash < 0) return false;
+  return normalized.slice(0, slash).toLowerCase() === folder.toLowerCase() && /\.md$/i.test(normalized);
+}

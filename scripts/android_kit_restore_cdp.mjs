@@ -150,7 +150,7 @@ async function clickText(text) {
 
 async function createVault(name) {
   if (!(await waitFor("document.querySelector('.welcome') !== null", "welcome", 90000))) return false;
-  if (!(await clickText("Create a vault"))) return false;
+  if (!(await clickText("Create a notebook"))) return false;
   if (!(await waitFor("document.querySelector('form.welcome-card') !== null", "create form"))) return false;
   await fill("form.welcome-card input", name, "vault name");
   const enabled = await waitFor(`(() => {

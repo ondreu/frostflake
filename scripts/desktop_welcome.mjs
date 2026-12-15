@@ -119,10 +119,10 @@ try {
     JSON.stringify({ folder: "Diary", format: "DD.MM.YYYY", template: "" }));
   const before = await files(obsidian);
 
-  // 1. Create a vault: its name, where, and how notes are organized.
+  // 1. Create a notebook: its name, where, and how notes are organized.
   let window = await launch(places);
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
   const name = await window.css("form.welcome-card input:not([type])");
   await window.clear(name);
   await window.type(name, "Field notes");
@@ -192,7 +192,7 @@ try {
   window = await launch(join(workspace));
   await window.until("return document.querySelector('.welcome-vaults')?.textContent.includes('Field notes')");
   await snap(window, "desktop-welcome");
-  await window.click(await window.css('button.welcome-choice[aria-label="Create a vault"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Create a notebook"]'));
   const again = await window.css("form.welcome-card input:not([type])");
   await window.clear(again);
   await window.type(again, "Obsidian vault");
@@ -210,7 +210,7 @@ try {
   // 4. A folder from another app opens read-only and stays as it was.
   window = await launch(obsidian);
   await window.until("return document.querySelector('.welcome h1') !== null");
-  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder…"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder of notes…"]'));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault' && document.querySelector('.brand small')?.textContent === 'Read-only'");
   await window.until("return document.querySelector('.brand small')?.textContent === 'Read-only'");
   assert.deepEqual(await files(obsidian), before);
@@ -327,7 +327,7 @@ try {
   // confirmation. Revoking makes it read-only again, byte for byte.
   window = await launch(obsidian);
   await window.until("return document.querySelector('.welcome h1') !== null");
-  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder…"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Open a folder of notes…"]'));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Obsidian vault'");
   assert.equal((await invoke("can_write")).ok, true, "the confirmation must survive a restart");
   const revoked = await invoke("set_vault_writable", { writable: false });
@@ -352,7 +352,7 @@ try {
   // 6. Join enters real sync setup with an empty folder for incoming files.
   window = await launch(places);
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
-  await window.click(await window.css('button.welcome-choice[aria-label="Join a synced vault"]'));
+  await window.click(await window.css('button.welcome-choice[aria-label="Join a synced notebook"]'));
   const localName = await window.css("form.welcome-card input:not([type])");
   await window.clear(localName);
   await window.type(localName, "Paired notes");

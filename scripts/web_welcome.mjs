@@ -53,7 +53,7 @@ try {
   const recent = page.getByRole("region", { name: "Vaults" });
 
   async function create(name, preset) {
-    await page.getByRole("button", { name: "Create a vault" }).click();
+    await page.getByRole("button", { name: "Create a notebook" }).click();
     await page.getByLabel("Name").fill(name);
     // No folder picker on the web: the vault lives in the browser's storage.
     assert.equal(await page.getByRole("button", { name: /Choose a folder/ }).count(), 0);
@@ -76,8 +76,8 @@ try {
   // through the File System Access API; other browsers say why they cannot.
   const canPick = options.browser === "chromium";
   await page.goto(url);
-  await page.getByRole("button", { name: "Create a vault" }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Open a folder…" }).count(), canPick ? 1 : 0);
+  await page.getByRole("button", { name: "Create a notebook" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Open a folder of notes…" }).count(), canPick ? 1 : 0);
   assert.deepEqual(await vaultList(), []);
   if (!canPick) {
     assert.equal(await page.getByRole("button", { name: "Open a folder · Planned" }).isDisabled(), true);
@@ -105,7 +105,7 @@ try {
       };
     });
     await page.goto(url);
-    await page.getByRole("button", { name: "Open a folder…" }).click();
+    await page.getByRole("button", { name: "Open a folder of notes…" }).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("dir"));
     await page.waitForFunction(() => typeof window.pkmSpike?.host?.capabilities === "function");
         assert.equal(await page.evaluate(async () => (await window.pkmSpike.host.capabilities()).write), false);
@@ -218,7 +218,7 @@ try {
 
   // 5. An unknown vault in the address shows the list instead.
   await page.goto(`${url}?vault=${"0".repeat(32)}`);
-  await page.getByRole("button", { name: "Create a vault" }).waitFor();
+  await page.getByRole("button", { name: "Create a notebook" }).waitFor();
 
   // 6. Deleting asks first; Keep changes nothing, Delete removes the entry
   // and the vault's notes, and leaves the other vault alone.
@@ -247,7 +247,7 @@ try {
 
   // 8. New note uses the host in an empty vault and can open a chosen Markdown template.
   await page.goto(url);
-  await page.getByRole("button", { name: "Create a vault" }).click();
+  await page.getByRole("button", { name: "Create a notebook" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Scratch");
   await page.getByRole("checkbox", { name: "Include starter notes, types, and templates" }).uncheck();
   await page.getByRole("button", { name: "Create vault" }).click();
@@ -286,7 +286,7 @@ try {
 
   // 9. Join makes a local copy only after confirmation and enters the real pairing form.
   await page.goto(url);
-  await page.getByRole("button", { name: "Join a synced vault", exact: true }).click();
+  await page.getByRole("button", { name: "Join a synced notebook", exact: true }).click();
   assert.deepEqual((await vaultList()).map(({ name }) => name).sort(), ["Garden", "Scratch"]);
   await page.getByLabel("Name", { exact: true }).fill("Paired notes");
   await page.getByRole("button", { name: "Create local copy" }).click();
@@ -307,7 +307,7 @@ try {
   ];
   for (const [label, preset, nesting, structure] of organization) {
     const name = `Org ${preset} ${nesting}${structure}`;
-    await page.getByRole("button", { name: "Create a vault" }).click();
+    await page.getByRole("button", { name: "Create a notebook" }).click();
     await page.getByLabel("Name").fill(name);
     await page.getByText("Customize organization", { exact: true }).click();
     await page.getByLabel("Start from").selectOption({ label });
@@ -348,7 +348,7 @@ try {
             localStorage.setItem("pkm-settings", JSON.stringify({ mode: theme, density }));
           }, { theme, density });
           await app.goto(url);
-          const createButton = app.getByRole("button", { name: "Create a vault", exact: true });
+          const createButton = app.getByRole("button", { name: "Create a notebook", exact: true });
           await createButton.waitFor();
           const v9 = await sample.newPage();
           await v9.goto(`${url}v9.html?page=welcome&surface=app&theme=${theme}&density=${density}`);
@@ -357,7 +357,7 @@ try {
           await app.screenshot({ path: join(evidence, `${name}-welcome-app.png`), animations: "disabled" });
           await v9.screenshot({ path: join(evidence, `${name}-welcome-v9.png`), animations: "disabled" });
           await createButton.click();
-          await v9.locator('[data-welcome="Create a vault"], [data-w-action="welcome:create"]').first().click();
+          await v9.locator('[data-welcome="Create a notebook"], [data-w-action="welcome:create"]').first().click();
           assert.ok(await app.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "create vault overflows horizontally");
           await app.screenshot({ path: join(evidence, `${name}-create-app.png`), animations: "disabled" });
           await v9.screenshot({ path: join(evidence, `${name}-create-v9.png`), animations: "disabled" });

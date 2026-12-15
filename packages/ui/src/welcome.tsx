@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import { errorMessage } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
+import { WELCOME_COPY, presetDescription } from "./welcome-copy.ts";
 import { useSettings } from "./settings";
 import hexafold from "../../../assets/brand/frostflake.svg?raw";
 
@@ -85,8 +86,8 @@ function Slider({ label, value, max, names, onChange }: {
   );
 }
 
-const createLabel = t("welcome.create", "Create a vault");
-const joinLabel = t("welcome.join", "Join a synced vault");
+const createLabel = WELCOME_COPY.create;
+const joinLabel = WELCOME_COPY.join;
 
 function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; intent: VaultIntent; onCancel: () => void; onDone: () => void }) {
   const joining = intent === "join";
@@ -168,17 +169,18 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
       )}
       {choices && profile && !joining && (
         <details className="welcome-options">
-          <summary>{t("welcome.customize", "Customize organization")}</summary>
+          <summary>{WELCOME_COPY.customize}</summary>
           <fieldset className="welcome-profile">
           <legend>{t("welcome.organization", "How do you organize notes?")}</legend>
           <label>
-            {t("welcome.startFrom", "Start from")}
+            {WELCOME_COPY.startFrom}
             <select value={profile.preset} onChange={(event) => {
               const chosen = choices.presets.find((choice) => choice.preset === event.target.value);
               if (chosen) setProfile({ preset: chosen.preset, nesting: chosen.nesting, structure: chosen.structure });
             }}>
               {choices.presets.map((choice) => <option key={choice.preset} value={choice.preset}>{choice.label}</option>)}
             </select>
+            <small className="welcome-preset-description">{presetDescription(profile.preset)}</small>
           </label>
           <Slider label={t("profile.folders", "Folders")} value={profile.nesting} max={choices.max} names={NESTING}
             onChange={(nesting) => setProfile({ ...profile, nesting })} />
@@ -203,11 +205,11 @@ function CreateVault({ host, intent, onCancel, onDone }: { host: VaultHost; inte
   );
 }
 
-function WelcomeChoice({ icon, label, description, onClick, disabled }: {
-  icon: IconName; label: string; description: string; onClick?: () => void; disabled?: boolean;
+function WelcomeChoice({ icon, label, description, hint, onClick, disabled }: {
+  icon: IconName; label: string; description: string; hint?: string; onClick?: () => void; disabled?: boolean;
 }) {
-  return <button type="button" className="welcome-choice" aria-label={label} disabled={disabled} onClick={onClick}>
-    <Icon name={icon} /><span><b>{label}</b><small>{description}</small></span><Icon name="chevron" />
+  return <button type="button" className="welcome-choice" aria-label={label} title={hint} disabled={disabled} onClick={onClick}>
+    <Icon name={icon} /><span><b>{label}</b><small>{description}</small>{hint && <small className="welcome-hint">{hint}</small>}</span><Icon name="chevron" />
   </button>;
 }
 
@@ -288,8 +290,8 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
             <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
             <div>
               <h2>{intent === "join" ? t("welcome.pairHeading", "Your knowledge, on your devices.")
-                : t("welcome.createHeading", "Make space for your thoughts.")}</h2>
-              <p>{t("welcome.localMarkdown", "Plain Markdown files. Local by default.")}</p>
+                : WELCOME_COPY.heading}</h2>
+              <p>{WELCOME_COPY.intro}</p>
             </div>
           </aside>
           <CreateVault host={host} intent={intent} onCancel={() => {
@@ -298,14 +300,15 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
         }} onDone={() => onOpened(intent)} />
         </div> : <>
           <div className="welcome-choices">
-            <WelcomeChoice icon="plus" label={createLabel} description={t("welcome.createDescription", "Start with a new Frostflake vault")}
-              disabled={working} onClick={() => setIntent("create")} />
-            <WelcomeChoice icon="folder" label={host.openExternalFolder || host.pickFolder ? t("welcome.openFolder", "Open a folder…") : t("welcome.externalPlanned", "Open a folder · Planned")}
-              description={host.openExternalFolder || host.pickFolder ? t("welcome.openDescription", "Open existing Markdown notes read-only")
+            <WelcomeChoice icon="plus" label={createLabel} description={WELCOME_COPY.createDescription}
+              hint={WELCOME_COPY.createHint} disabled={working} onClick={() => setIntent("create")} />
+            <WelcomeChoice icon="folder" label={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openFolder : t("welcome.externalPlanned", "Open a folder · Planned")}
+              hint={WELCOME_COPY.openHint}
+              description={host.openExternalFolder || host.pickFolder ? WELCOME_COPY.openDescription
                 : t("welcome.folderUnavailable", host.folderUnavailableReason?.() ?? "Local folders are unavailable in this app")}
               disabled={working || !(host.openExternalFolder || host.pickFolder)} onClick={() => void openOther()} />
-            <WelcomeChoice icon="sync" label={joinLabel} description={t("welcome.joinDescription", "Connect a copy of your synced vault")}
-              disabled={working} onClick={() => setIntent("join")} />
+            <WelcomeChoice icon="sync" label={joinLabel} description={WELCOME_COPY.joinDescription}
+              hint={WELCOME_COPY.joinHint} disabled={working} onClick={() => setIntent("join")} />
           </div>
           <section aria-label={t("welcome.vaults", "Vaults")} className="quiet-recent">
             {!vaults && !message && <p role="status">{t("vault.loading", "Loading vaults…")}</p>}
@@ -336,7 +339,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
             </>}
             {message && <p role="alert" className="notice">{message}</p>}
           </section>
-          <footer>{t("welcome.footer", "Markdown · Private · Open source")}</footer>
+          <footer>{WELCOME_COPY.footer}</footer>
         </>}
       </div>
       {!intent && <button type="button" className="secondary welcome-motion" aria-pressed={settings.welcomeSnow}

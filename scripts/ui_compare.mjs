@@ -138,7 +138,7 @@ async function captureApp(browser, screen, theme) {
     page.on("pageerror", (error) => errors.push(error.message));
     if (screen.app === "welcome") {
       await page.goto(`${appRoot}/`, { waitUntil: "load" });
-      await page.getByRole("button", { name: "Create a vault" }).waitFor({ timeout: 20000 });
+      await page.getByRole("button", { name: "Create a notebook" }).waitFor({ timeout: 20000 });
     } else {
       await page.goto(`${appRoot}/?store=opfs`, { waitUntil: "load" });
       await seedVault(page);

@@ -1,4 +1,5 @@
 import { newId } from "./id.ts";
+import { createStableHeartbeat } from "./heartbeat-timer.ts";
 import type { ArtifactDomNode } from "./artifact-vm-types";
 import { useEffect, useRef, useState } from "react";
 import { artifactDomElements, parseArtifactHtml, type ArtifactDomEvent } from "./artifact-dom";
@@ -69,8 +70,14 @@ export function ArtifactRunner({
   const [failure, setFailure] = useState(false);
   const vm = useRef<ReturnType<typeof startArtifactVm> | null>(null);
   const request = useRef(onRequest);
+  const heartbeatCallback = useRef(onHeartbeat);
+  const ticker = useRef(createStableHeartbeat(() => {}, 2_000));
   const authorizedEvent = useRef<{ id: string; expires: number } | null>(null);
   request.current = onRequest;
+  // Re-renders must only swap the callback, never re-arm the timer: a healthy
+  // card signals every 2 s while its watchdog waits 5 s for real silence.
+  heartbeatCallback.current = onHeartbeat;
+  ticker.current.update(() => onWatchdogTick?.());
   const tooLarge = (byteLen ?? artifactSourceBytes(source)) > ARTIFACT_INLINE_MAX_BYTES;
 
   useEffect(() => {
@@ -90,7 +97,7 @@ export function ArtifactRunner({
       if (!live) return;
       vm.current = startArtifactVm(parsed.scripts.join("\n;\n"), {
         initialDom: parsed.dom, profileSource,
-        onSnapshot: (tree) => { onHeartbeat?.(); if (live) setSnapshot(tree); },
+        onSnapshot: (tree) => { heartbeatCallback.current?.(); if (live) setSnapshot(tree); },
         onError: () => { if (live) setFailure(true); stop(); },
         onRequest: (message) => {
           if (!live) return;
@@ -136,9 +143,9 @@ export function ArtifactRunner({
 
   useEffect(() => {
     if (!running || !active || !onWatchdogTick) return;
-    const timer = setInterval(onWatchdogTick, 2_000);
-    return () => clearInterval(timer);
-  }, [running, active, onWatchdogTick]);
+    ticker.current.start();
+    return () => ticker.current.stop();
+  }, [running, active, Boolean(onWatchdogTick)]);
 
   return <section ref={container} className="artifact-runner" aria-label={title}>
     {tooLarge && <p role="status">{t("artifact.tooLarge", "Artifact source exceeds the 2 MB limit.")}</p>}

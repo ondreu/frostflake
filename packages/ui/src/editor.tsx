@@ -55,7 +55,7 @@ import { GraphView } from "./graph";
 import { TaskDetails, TaskSettingsSection, TasksView, useTasks } from "./tasks-view";
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
 import { TrashView } from "./trash-view";
-import { movedToTrashUndo } from "./display-copy";
+import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { openCount } from "./tasks-model";
 import type { SettingsSection } from "./settings";
 
@@ -441,6 +441,20 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return () => { live = false; };
   }, [hearthAvailable, host, homePreferences.desktop, homePreferences.phone, mobile, vaultKey]);
 
+  async function restoreMissingNote() {
+    if (!missingNote?.trashPath || !host.restoreFromTrash || busy) return;
+    const target = missingNote;
+    setBusy(true);
+    try {
+      const restored = await host.restoreFromTrash(target.trashPath);
+      setMissingNote(null);
+      setFilesVersion((version) => version + 1);
+      setStatus(t("trash.restored", "Restored {path}.", { path: restored.path }));
+      await openPath(restored.path);
+    } catch (error) { setStatus(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+
   async function loadNote(notePath: string, options?: { request: number; anchor?: Anchor }) {
     const id = options?.request ?? ++request.current;
     setBusy(true);
@@ -454,6 +468,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setNote(current);
       if (options) recordNoteOpen(vaultKey, current.path);
       setAttachment(null);
+      setMissingNote(null);
       setRecent((paths) => [current.path, ...paths.filter((path) => path !== current.path)].slice(0, RECENT));
       setSelection(undefined);
       setConflict(false);
@@ -527,7 +542,21 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         setAnchor(options.anchor ? { ...options.anchor, nonce: Date.now() } : undefined);
       }
     } catch (error) {
-      if (id === request.current) setStatus(errorMessage(error));
+      if (id === request.current) {
+        const text = errorMessage(error);
+        if (/NotFoundError|could not be read|not_found/i.test(text)) {
+          // A still-open tab must explain a delete made elsewhere without
+          // showing the host's raw storage error. Restore is offered only
+          // when the file really is in the vault trash.
+          void (async () => {
+            const entries = await host.listTrash?.().catch(() => []) ?? [];
+            const trashed = entries.find((entry) => entry.originalPath === notePath);
+            if (id !== request.current) return;
+            setMissingNote({ path: notePath, trashPath: trashed?.trashPath });
+            setStatus(missingNoteCopy(t, Boolean(trashed)));
+          })();
+        } else setStatus(text);
+      }
     } finally {
       if (id === request.current) setBusy(false);
     }
@@ -602,6 +631,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
 
   const [trashUndo, setTrashUndo] = useState<{ trashPath: string; path: string } | null>(null);
+  const [missingNote, setMissingNote] = useState<{ path: string; trashPath?: string } | null>(null);
 
   async function undoTrashDelete() {
     if (!trashUndo || !host.restoreFromTrash || busy) return;
@@ -1017,6 +1047,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               button inside reads poorly, and replacing its text must not
               strand a separate text node (the desktop sync check clears it). */}
           {!base && <p className="status" role="status">{status}</p>}
+          {!base && missingNote?.trashPath && host.restoreFromTrash && <button type="button" className="secondary trash-undo"
+            disabled={busy} onClick={() => void restoreMissingNote()}>{t("note.restore", "Restore")}</button>}
           {!base && trashUndo && host.restoreFromTrash && (
             <button type="button" className="secondary trash-undo" disabled={busy}
               onClick={() => void undoTrashDelete()}>{movedToTrashUndo(t)}</button>

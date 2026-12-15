@@ -324,3 +324,21 @@ fn a_base_definition_edit_is_a_revision_checked_note_edit() {
         source.replace("type: table", "type: cards"),
     );
 }
+#[test]
+fn template_notes_are_not_objects_in_bases() {
+    let root = fixture();
+    fs::create_dir_all(root.path().join("Templates")).unwrap();
+    fs::write(
+        root.path().join("Templates/Note.md"),
+        "---\ntype: project\nstatus: active\n---\n# Note\n",
+    )
+    .unwrap();
+    let vault = Vault::open(root.path()).unwrap();
+    let auto = vault.query_base(None, 0, NOW, 0).unwrap();
+    assert_eq!(auto.total, 3, "a template is a shape, not an object row");
+    let saved = vault.query_base(Some("Bases/Projects.base"), 0, NOW, 60).unwrap();
+    assert!(
+        !saved.groups.iter().flat_map(|group| group.rows.iter()).any(|row| row.path == "Templates/Note.md"),
+        "a saved base must not list the template note either"
+    );
+}

@@ -102,3 +102,14 @@ export function phoneSetupHint(translate: typeof t): string {
 export function lostPhoneGuidance(translate: typeof t): string {
   return translate("settings.lostPhone", "If you lose your phone, a recovery kit lets you restore your notes on a new device. Keep a printed or saved copy of your words private; anyone with them can read your notes.");
 }
+/** What a still-open tab says after its note was deleted elsewhere. */
+export function missingNoteCopy(translate: typeof t, inTrash: boolean): string {
+  return inTrash
+    ? translate("note.movedToTrash", "This note was moved to Trash.")
+    : translate("note.noLongerExists", "This note no longer exists.");
+}
+
+/** The Explorer's delete path uses the same notice as every other delete path. */
+export function explorerDeleteNotice(translate: typeof t): string {
+  return movedToTrashUndo(translate);
+}

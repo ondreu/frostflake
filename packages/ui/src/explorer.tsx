@@ -4,7 +4,7 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
 import { useSettings } from "./settings";
-import { planNewFolder } from "./display-copy";
+import { planNewFolder, explorerDeleteNotice } from "./display-copy";
 
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
@@ -496,6 +496,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
   onDeleted?: (path: string, trashPath?: string) => void;
 }) {
   const [stored, setMode] = useState<ExplorerMode>(loadMode);
+  const [trashUndo, setTrashUndo] = useState<{ path: string; trashPath: string } | null>(null);
   const mode = stored === "objects" && objects ? "objects" : stored === "tags" && host.tagTree ? "tags" : "files";
   function choose(next: ExplorerMode) {
     setMode(next);
@@ -513,8 +514,21 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, obje
         </div>
         {tools}
       </div>
+      {trashUndo && host.restoreFromTrash && <p className="explorer-trash-notice" role="status">
+        {t("trash.moved", "Moved to trash.")} <button type="button" className="secondary trash-undo" disabled={disabled}
+          onClick={() => {
+            const target = trashUndo;
+            void host.restoreFromTrash!(target.trashPath).then(() => {
+              setTrashUndo(null);
+              onImported?.(t("trash.restored", "Restored {path}.", { path: target.path }));
+            }, () => { /* The shell keeps the error text; the notice stays until restored. */ });
+          }}>{explorerDeleteNotice(t)}</button>
+      </p>}
       {mode === "files"
-        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} openBeside={openBeside} newDrawing={newDrawing} onImported={onImported} onDeleted={onDeleted} />
+        ? <Explorer host={host} current={current} refresh={refresh} disabled={disabled} open={open} openBeside={openBeside} newDrawing={newDrawing} onImported={onImported} onDeleted={(path, trashPath) => {
+          onDeleted?.(path, trashPath);
+          if (trashPath && host.restoreFromTrash) setTrashUndo({ path, trashPath });
+        }} />
         : mode === "tags" ? <TagExplorer host={host} refresh={refresh} open={open} />
           : <ObjectsList host={host} types={objects ?? []} current={current} open={open} refresh={refresh} />}
     </section>

@@ -1,5 +1,5 @@
 import { newId } from "./id.ts";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
@@ -518,6 +518,13 @@ export function Hearth(props: Props) {
     }
   }
 
+  const onLifecycle = useCallback((id: string, event: "show" | "hide" | "heartbeat" | "restart") => {
+    const wd = watchdog.current;
+    if (event === "show") { const state = wd.setVisible(id, true); setCardStates((previous) => new Map(previous).set(id, state)); }
+    else if (event === "hide") { const state = wd.setVisible(id, false); setCardStates((previous) => new Map(previous).set(id, state)); }
+    else if (event === "heartbeat") wd.heartbeat(id);
+    else if (event === "restart") { wd.restart(id); setCardStates((previous) => new Map(previous).set(id, "running")); setCardStopReasons((previous) => { const next = new Map(previous); next.delete(id); return next; }); }
+  }, []);
   const cards = phone ? phoneCards(layout.cards) : layout.cards;
   return <section className="hearth" data-dark={dark} data-glacier={settings.theme === "default"}
     data-phone={phone} data-empty={loaded && !layout.cards.length} data-ambient={settings.hearthAmbient}
@@ -590,13 +597,7 @@ export function Hearth(props: Props) {
             onCopyToVault={persistent && props.vaultSwitcher?.copyHearthArtifact ? () => pickVault(card) : undefined}
             onCopy={(source) => setCopy({ path: "", title: card.title, source, profile: typeof card.profile === "string" ? card.profile : undefined })} editing={editing}
             lifecycle={cardStates.get(card.id) ?? "running"} stopReason={cardStopReasons.get(card.id)}
-            onLifecycle={(id, event) => {
-              const wd = watchdog.current;
-              if (event === "show") { const state = wd.setVisible(id, true); setCardStates((previous) => new Map(previous).set(id, state)); }
-              else if (event === "hide") { const state = wd.setVisible(id, false); setCardStates((previous) => new Map(previous).set(id, state)); }
-              else if (event === "heartbeat") wd.heartbeat(id);
-              else if (event === "restart") { wd.restart(id); setCardStates((previous) => new Map(previous).set(id, "running")); setCardStopReasons((previous) => { const next = new Map(previous); next.delete(id); return next; }); }
-            }}
+            onLifecycle={onLifecycle}
             controls={!editing ? null : phone ? <div className="hearth-phone-order">
               <button type="button" disabled={!index || busy} aria-label={t("hearth.earlier", "Move {title} earlier", { title: card.title })}
                 onClick={() => updateLayout(movePhoneCard(layout, card.id, -1))}><Icon name="arrowUp" /></button>
