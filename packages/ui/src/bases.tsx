@@ -210,7 +210,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   if (error) return <p className="notice" role="alert">{error}</p>;
   if (!result) return <p className="instruction">Loading…</p>;
   const grouped = result.groups.length > 1 || result.groups.some((group) => group.key !== null);
-  const layout = result.render ?? result.views[result.view]?.type;
+  const hint = result.render ?? result.views[result.view]?.type;
+  // A Gallery is a card layout with cover images; the core reports the
+  // gallery hint, the renderer uses the card branch it builds on.
+  const layout = hint === "gallery" ? "cards" : hint;
   const nameIndex = result.columns.findIndex((column) => column.id === "file.name" || column.id === "file.basename");
   const statusIndex = result.columns.findIndex((column) => columnProperty(column.id) === "status" || column.name.toLowerCase() === "status");
   const groupIndex = result.groupBy
