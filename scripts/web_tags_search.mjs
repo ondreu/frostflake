@@ -86,7 +86,7 @@ try {
   await page.getByRole("tab", { name: "Knowledge", selected: true }).waitFor();
   const similar = page.getByRole("group", { name: "Similar notes" });
   await similar.waitFor();
-  assert.match(await similar.locator(".ctx-score").first().innerText(), /\d\.\d\d/,
+  assert.match(await similar.locator(".ctx-score").first().innerText(), /^\d+%$/,
     "similar notes are ranked by score");
 
   assert.equal(await tags.locator("[data-rename-tag]").count(), 0,

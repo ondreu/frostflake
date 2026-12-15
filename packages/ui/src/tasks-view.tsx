@@ -428,14 +428,16 @@ function Row({ task, today, canWrite, selected, busy, onSelect, onToggle, onOpen
   );
 }
 
-function Card({ task, today, selected, canWrite, busy, onSelect, onOpen, onStatus }: {
+function Card({ task, today, selected, canWrite, busy, onSelect, onOpen, onStatus, onDragStart, onDragEnd }: {
   task: VaultTask; today: string; selected: boolean; canWrite: boolean; busy: boolean;
   onSelect: () => void; onOpen: () => void;
   onStatus?: (task: VaultTask, status: string) => void;
+  onDragStart?: (event: React.DragEvent<HTMLDivElement>) => void; onDragEnd?: () => void;
 }) {
   const closed = isDone(task) || isCancelled(task);
   return (
     <div className="tcard" data-selected={selected} onClick={onSelect} onDoubleClick={onOpen}
+      draggable={!!onDragStart} onDragStart={onDragStart} onDragEnd={onDragEnd}
       title={`${task.path}, line ${task.line}. Double-click to open.`}>
       <b className={closed ? "done" : undefined}>{task.text}</b>
       <span className="tc-meta">
@@ -476,6 +478,8 @@ type BoardProps = {
   onOpen: (task: VaultTask) => void;
   /** Sets a card's status from Board/Matrix (same semantics as the toggle). */
   onCardStatus?: (task: VaultTask, status: string) => void;
+  /** Moves a task to a board column (Todo, In progress, Done, Cancelled). */
+  onMoveTask?: (task: VaultTask, column: string) => void;
   filter?: string;
   actions?: React.ReactNode;
   toolPanel?: React.ReactNode;
@@ -483,7 +487,7 @@ type BoardProps = {
 
 /** The view itself: head, filters, and List, Board, or Matrix. Presentational: it holds only which of them is shown. */
 export function TasksBoard({
-  tasks, today, canWrite, selected, pending, onSelect, onToggle, onOpen, onCardStatus,
+  tasks, today, canWrite, selected, pending, onSelect, onToggle, onOpen, onCardStatus, onMoveTask,
   filter = GLOBAL_FILTER, actions, toolPanel,
 }: BoardProps) {
   const onCardStatusOrToggle = onCardStatus ?? onToggle;
@@ -501,7 +505,11 @@ export function TasksBoard({
     <Card key={taskKey(task)} task={task} today={today} selected={taskKey(task) === selectedKey}
       canWrite={canWrite} busy={pending === taskKey(task)}
       onSelect={() => onSelect(task)} onOpen={() => onOpen(task)}
-      onStatus={(item, status) => onCardStatusOrToggle(item, status)} />
+      onStatus={(item, status) => onCardStatusOrToggle(item, status)}
+      onDragStart={onMoveTask && canWrite ? (event) => {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("application/x-frostflake-task", taskKey(task));
+      } : undefined} />
   );
 
   return (
@@ -573,7 +581,15 @@ export function TasksBoard({
         <div className="tasks-body">
           <div className="tboard" data-columns={showCancelled ? 4 : 3}>
             {boardColumns(tasks, showCancelled).map((column) => (
-              <section key={column.key} className="tcol" aria-label={column.title}>
+              <section key={column.key} className="tcol" aria-label={column.title}
+                onDragOver={(event) => { if (onMoveTask && event.dataTransfer.types.includes("application/x-frostflake-task")) event.preventDefault(); }}
+                onDrop={(event) => {
+                  const key = event.dataTransfer.getData("application/x-frostflake-task");
+                  const task = tasks.find((candidate) => taskKey(candidate) === key);
+                  if (!task || !onMoveTask) return;
+                  event.preventDefault();
+                  onMoveTask(task, column.key);
+                }}>
                 <h3 className="tcol-head"><i className={column.key} />{column.title}<span className="n">{column.tasks.length}</span></h3>
                 {column.tasks.map(card)}
                 {column.tasks.length === 0 && <p className="tcol-empty">Nothing here.</p>}
@@ -630,7 +646,8 @@ export function TasksView({ state, host, canWrite, onOpen, onCreated }: {
             onClick={() => openTaskDialog()}><Icon name="plus" />{t("tasks.new", "Add task")}</button> : undefined}
           onSelect={state.select} onOpen={onOpen}
           onCardStatus={(task, status) => void state.setStatus(task, status)}
-          onToggle={(task) => void state.setStatus(task, toggledStatus(task))} />
+          onToggle={(task) => void state.setStatus(task, toggledStatus(task))}
+          onMoveTask={(task, column) => void state.setStatus(task, column === "todo" ? "open" : column)} />
       )}
       {phone && state.selected && <span ref={(node) => {
         if (node) node.scrollIntoView({ block: "start" });

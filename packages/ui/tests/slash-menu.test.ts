@@ -9,7 +9,7 @@ const ids = (query) => filterItems(query).map((item) => item.id);
 
 test("every item belongs to a declared group and carries an icon and description", () => {
   assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Templates"]);
-  assert.equal(SLASH_ITEMS.length, 16);
+  assert.equal(SLASH_ITEMS.length, 17);
   for (const item of SLASH_ITEMS) {
     assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
     assert.ok(item.icon.length > 0, `${item.id} icon`);
@@ -21,7 +21,7 @@ test("every item belongs to a declared group and carries an icon and description
 test("items are ordered by group, then by their place in the group", () => {
   assert.deepEqual(SLASH_ITEMS.map((item) => item.id), [
     "h1", "h2", "h3", "quote", "divider",
-    "bulleted", "numbered", "task", "new-task",
+    "bulleted", "numbered", "task", "checkbox", "new-task",
     "code", "table", "mermaid", "math", "drawing", "canvas", "template",
   ]);
 });
@@ -37,7 +37,7 @@ test("filtering is case-insensitive and keeps the menu order", () => {
 test("filtering matches the label, the id and the keywords of an item", () => {
   assert.deepEqual(ids("h2"), ["h2"]);
   assert.deepEqual(ids("heading"), ["h1", "h2", "h3"]);
-  assert.deepEqual(ids("check"), ["task"]);
+  assert.deepEqual(ids("check"), ["checkbox"]);
   assert.deepEqual(ids("diagram"), ["mermaid", "drawing"]);
   assert.deepEqual(ids("formula"), ["math"]);
 });
@@ -46,7 +46,7 @@ test("every item inserts exactly its Markdown, and code takes its language", () 
   const expected = new Map([
     ["h1", "# "], ["h2", "## "], ["h3", "### "],
     ["quote", "> "], ["divider", "---"],
-    ["bulleted", "- "], ["numbered", "1. "], ["task", "- [ ] "], ["new-task", ""],
+    ["bulleted", "- "], ["numbered", "1. "], ["task", "- [ ] #task "], ["checkbox", "- [ ] "], ["new-task", ""],
     ["table", "| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n|  |  |  |"],
     ["mermaid", "```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```"], [ "math", "$$\n\n$$" ],
   ]);

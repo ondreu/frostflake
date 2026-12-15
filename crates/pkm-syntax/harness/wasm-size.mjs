@@ -69,15 +69,12 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 // (fetched by apps/web only when a Mermaid block is read or edited), so
 // 120,000 is accepted for its 4 diagram kinds.
 const MERMAID_BROTLI_CAP = 120_000;
-// The sheets module is lazily loaded like Mermaid. It was measured on the
-// Bazzite desktop with the CI lockfile regeneration (release wasm profile)
-// at 298,159 raw / 99,128 Brotli bytes with zero imports, giving the old
-// 104,000 cap. Two later additions share this lazy module: the CSV tables
-// ABI (CSV/TSV fence planner, conversion, row patches; 378,385 raw /
-// 115,658 Brotli bytes) and the compact object-definition ABI (CI: 562,031
-// raw / 156,760 Brotli bytes). Both are real code, and no new code went
-// into pkm_web.wasm. The cap is 185,000, above their combined footprint.
-const SHEETS_BROTLI_CAP = 185_000;
+// The sheets module is lazily loaded like Mermaid. Two additions share it:
+// the Bases evaluator (filters, grouping, view-definition planning, saving an
+// automatic view as a .base file) and the CSV-table plus compact
+// object-definition ABI. Measured separately: 283,410 and 156,760 Brotli
+// bytes; the cap covers their combined footprint in this merged module.
+const SHEETS_BROTLI_CAP = 420_000;
 // The tasks module is lazily loaded like Mermaid and Sheets (fetched by
 // apps/web only when a task is completed or a natural date is parsed).
 // It carries the completion planner and the natural-date/recurrence
