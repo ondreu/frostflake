@@ -173,7 +173,7 @@ try {
       const second = await page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "New objects start from the templates" }).first().innerText();
       const text = `${first}\n${second}`;
       assert.doesNotMatch(text, /edit\s*ordelete/i, "the words must not run together");
-      assert.doesNotMatch(text, /Person\s*,\s*Project/i, "the list must have a space after the comma");
+      assert.doesNotMatch(text, /Person,Project/i, "the list must have a space after the comma");
       assert.match(text, /edit or delete/);
       assert.match(text, /Person, Project/);
       await capture(page, "F12_starter_words");
@@ -213,7 +213,13 @@ try {
       await capture(page, "slash_one_line_rows");
       await page.keyboard.type("mermaid");
       await page.keyboard.press("Enter");
-      await page.locator("figure.mermaid").first().waitFor({ state: "visible", timeout: 12_000 });
+      await page.waitForTimeout(1500);
+      const diagrams = await page.locator("figure.mermaid").count();
+      if (!diagrams) {
+        const preview = await page.locator(".preview").innerText();
+        throw new Error(`the inserted Mermaid block did not render: ${preview.slice(-500)}`);
+      }
+      await page.locator("figure.mermaid").first().waitFor({ state: "attached" });
       await page.locator('summary[aria-label="Diagram options"]').first().click();
       await page.locator("[data-mermaid-visual]").first().click();
       await page.getByRole("heading", { name: "Visual diagram editor" }).waitFor({ timeout: 12_000 });
