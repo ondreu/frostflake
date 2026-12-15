@@ -3,6 +3,8 @@ import { errorMessage } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
 import { WELCOME_COPY, presetDescription } from "./welcome-copy.ts";
+import { getImportHost } from "./import-host";
+import { ImportWizard } from "./import-wizard";
 import { useSettings } from "./settings";
 import hexafold from "../../../assets/brand/frostflake.svg?raw";
 
@@ -223,6 +225,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   const { settings, update } = useSettings();
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
   const [intent, setIntent] = useState<VaultIntent | null>(null);
+  const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
   const [deleting, setDeleting] = useState<KnownVault | null>(null);
@@ -285,7 +288,10 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
           <h1>{t("app.name", "Frostflake")}</h1>
           <p>{t("welcome.slogan.first", "Preserve your thoughts.")}<br />{t("welcome.slogan.second", "Crystallize your knowledge.")}</p>
         </header>}
-        {intent ? <div className="welcome-onboarding">
+        {importing ? <ImportWizard host={getImportHost()} onClose={() => {
+          setImporting(false);
+          requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-choice")?.focus());
+        }} onDone={() => onOpened()} /> : intent ? <div className="welcome-onboarding">
           <aside className="welcome-art">
             <span className="welcome-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: hexafold }} />
             <div>
@@ -309,6 +315,9 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
               disabled={working || !(host.openExternalFolder || host.pickFolder)} onClick={() => void openOther()} />
             <WelcomeChoice icon="sync" label={joinLabel} description={WELCOME_COPY.joinDescription}
               hint={WELCOME_COPY.joinHint} disabled={working} onClick={() => setIntent("join")} />
+            <WelcomeChoice icon="folder" label={t("welcome.import", "Import notes…")}
+              description={t("welcome.importDescription", "Preview a folder or Notion export, then write into one new folder")}
+              disabled={working} onClick={() => setImporting(true)} />
           </div>
           <section aria-label={t("welcome.vaults", "Vaults")} className="quiet-recent">
             {!vaults && !message && <p role="status">{t("vault.loading", "Loading vaults…")}</p>}

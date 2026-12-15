@@ -11,6 +11,7 @@ use std::{
 use pkm_core::at_rest;
 use pkm_core::versions::NoteVersion;
 use pkm_core::{EditError, Note, Revision};
+use pkm_import as imports;
 use pkm_mesh::RecoveryKit;
 use pkm_mesh_native::{service::MeshService, state::MeshState};
 use pkm_retrieval::PassageEmbedder;
@@ -693,6 +694,33 @@ struct ImportAttachment {
     /// The note the file goes into, when imported inside one: a `./`
     /// attachment folder resolves against its folder.
     note_path: Option<String>,
+}
+
+/// Read-only import preview. The tool never runs an import: an agent shows
+/// the counts, exact destination and named limits to the user, and the user
+/// runs the import in the app.
+#[derive(Deserialize, JsonSchema)]
+struct PreviewImport {
+    /// A source folder or a Notion export .zip, read only.
+    source: String,
+    /// When given, also preview the exact destination and planned files.
+    /// An existing destination is refused; nothing is written.
+    destination: Option<String>,
+}
+
+/// The shared, testable core of `preview_import`: a probe and, optionally,
+/// a full plan. No write API of `pkm_import` is reachable from here.
+fn preview_import_json(
+    source: &str,
+    destination: Option<&str>,
+) -> Result<Value, imports::ImportError> {
+    let from = Path::new(source);
+    let detected = imports::probe(from)?;
+    let mut result = json!({ "probe": detected });
+    if let Some(target) = destination {
+        result["plan"] = json!(imports::plan_import(from, Path::new(target))?);
+    }
+    Ok(result)
 }
 
 /// A tool argument as parsed, with the JSON the client sent kept beside it,
@@ -6273,6 +6301,36 @@ impl Server {
         vault_result(result)
     }
 
+    /// Preview an import read-only: detect the source (Obsidian vault,
+    /// plain Markdown folder, Notion Markdown/CSV export folder or .zip,
+    /// Bear-style export), count notes, attachments, folders, frontmatter
+    /// and links that will resolve or break, and name the limits. With a
+    /// `destination`, also return the exact plan, its destination and every
+    /// file that will be skipped or changed. This tool NEVER runs an import
+    /// and never writes; the destination must not exist. Use the app to run
+    /// a previewed plan, then delete the one new destination folder to undo.
+    #[tool(
+        description = "Read-only import preview: probe a source (Obsidian vault, Markdown folder, Notion export zip/folder, Bear export) and optionally plan into an exact, non-existing destination. Returns counts, skipped files with reasons, named limits and every planned change. Never imports, never writes.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn preview_import(
+        &self,
+        Parameters(input): Parameters<PreviewImport>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let result = tokio::task::spawn_blocking(move || {
+            preview_import_json(&input.source, input.destination.as_deref())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Import preview task failed", None))?;
+        match result {
+            Ok(value) => Ok(CallToolResult::structured(value)),
+            Err(error) => Ok(CallToolResult::structured_error(json!({
+                "error": "preview_failed",
+                "message": error.to_string(),
+            }))),
+        }
+    }
+
     #[tool(
         description = "Suggest links for one note: unlinked mentions of other notes' titles and aliases in this note's text, and notes that mention this note without linking it. Each suggestion has the mentioning note (path), the candidate note, the mention as written, matched_on (title or alias), its byte range, and a score (exact title 1.0, file-name title 0.9, exact alias 0.8, case/diacritic-insensitive 0.6). Mentions inside links, code, comments, frontmatter, and the note's own title heading are skipped; a candidate this note already links to is not re-reported for this note. Read-only and bounded (limit 1-50, default 20); apply a suggestion with an apply_batch edit. Only notes in this client's read scope are candidates or mentioners.",
         annotations(read_only_hint = true, open_world_hint = false)
@@ -8120,6 +8178,25 @@ mod tests {
         let empty: Vec<i32> = Vec::new();
         assert!(only_item(&empty).is_err());
         assert_eq!(only_item(&[7]).unwrap(), &7);
+    }
+
+    #[test]
+    fn preview_import_is_read_only_and_refuses_an_existing_destination() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("Poznámka.md"), "# A\n").unwrap();
+        let free = root.path().join("free");
+        let value =
+            preview_import_json(source.to_str().unwrap(), Some(free.to_str().unwrap())).unwrap();
+        assert_eq!(value["probe"]["counts"]["notes"], 1);
+        assert_eq!(value["plan"]["destination"], free.to_str().unwrap());
+        assert!(!free.exists(), "a preview must never write");
+        std::fs::create_dir_all(&free).unwrap();
+        assert!(
+            preview_import_json(source.to_str().unwrap(), Some(free.to_str().unwrap()),).is_err()
+        );
+        assert_eq!(std::fs::read_dir(&free).unwrap().count(), 0);
     }
 
     /// The resource is the committed document, not a copy that can drift,

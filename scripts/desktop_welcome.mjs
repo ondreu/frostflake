@@ -17,7 +17,7 @@
 // read-only and stays byte for byte as it was; a non-empty folder is
 // refused for a new vault, with nothing written in it.
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
@@ -366,6 +366,51 @@ try {
   known = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
   assert.deepEqual(known.filter((vault) => vault.name === "Obsidian vault").map((vault) => [vault.kind, vault.writable]),
     [["external", false]]);
+
+  // 5b. Import: preview is read-only, the run writes only into the exact
+  // new destination, and the source stays byte for byte as it was.
+  const importSource = join(workspace, "import-source");
+  await mkdir(join(importSource, "Sub"), { recursive: true });
+  await writeFile(join(importSource, "Poznámka.md"), "---\r\ntitle: A\r\n---\r\n# A\r\n");
+  await writeFile(join(importSource, "Sub", "Page 0123456789abcdef0123456789abcdef.md"), "# Page\n");
+  await writeFile(join(importSource, "photo.png"), Buffer.from([1, 2, 3]));
+  const sourceBefore = await files(importSource);
+  const importDestination = join(places, "Imported notes");
+  const previewAnswer = await window.invoke("preview_import", { source: importSource, destination: importDestination });
+  assert.ok(previewAnswer.ok, `preview_import: ${JSON.stringify(previewAnswer.error)}`);
+  assert.equal(previewAnswer.ok.plan.destination, importDestination);
+  assert.equal(previewAnswer.ok.probe.counts.notes, 2);
+  assert.equal(await stat(importDestination).then(() => true, () => false), false, "a preview never writes");
+  window = await launch(places);
+  // The most recent vault opens at launch; use the same Switch vault path as
+  // the other welcome steps before opening the import wizard.
+  await window.until("return document.querySelector('header .subtitle') !== null");
+  await window.click(await window.css(".side-foot button[aria-label='Settings']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.click(await window.button("Switch vault…"));
+  await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
+  await window.click(await window.css('button.welcome-choice[aria-label="Import notes…"]'));
+  await window.until("return document.querySelector('[data-import-wizard]') !== null");
+  await window.run(`const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const inputs = document.querySelectorAll('[data-import-wizard] input');
+    set.call(inputs[0], ${JSON.stringify(importSource)}); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
+    set.call(inputs[1], ${JSON.stringify(importDestination)}); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));`);
+  await window.until("return document.querySelector('[data-import-wizard] button[type=submit]')?.disabled === false");
+  await window.click(await window.button("Preview import"));
+  await window.until("return document.querySelector('[data-import-counts]') !== null");
+  assert.match(await window.run("return document.querySelector('[data-import-destination]').textContent"), /Imported notes/);
+  await snap(window, "desktop-import-preview");
+  const runAnswer = await window.invoke("run_import", { source: importSource, destination: importDestination });
+  assert.ok(runAnswer.ok, `run_import: ${JSON.stringify(runAnswer.error)}`);
+  assert.deepEqual(await files(importSource), sourceBefore, "the source was never changed");
+  const written = await files(importDestination);
+  assert.equal(Buffer.from(written["Poznámka.md"], "hex").toString(), Buffer.from(sourceBefore["Poznámka.md"], "hex").toString(),
+    "a note that needs no change is copied byte for byte");
+  assert.ok(written["Sub/Page.md"], "the Notion ID suffix was stripped");
+  assert.ok(written["photo.png"], "the attachment was copied");
+  const report = Buffer.from(written["_Import report.md"], "hex").toString();
+  assert.match(report, /Poznámka\.md/);
+  assert.match(report, /Sub\/Page\.md/);
 
   // 6. Join enters real sync setup with an empty folder for incoming files.
   window = await launch(places);

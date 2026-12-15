@@ -334,8 +334,22 @@ try {
     await switchVault();
   }
 
+  // Import surface on web: the wizard opens, states that a local source
+  // needs the desktop host, and never offers a write it cannot make.
+  await page.goto(url);
+  await page.getByRole("button", { name: "Create a vault" }).waitFor();
+  await page.getByRole("button", { name: "Import notes…" }).click();
+  await page.getByRole("heading", { name: "Import notes…" }).waitFor();
+  assert.match(await page.locator("[data-import-wizard]").textContent(), /available in the desktop app/);
+  await page.getByLabel("Source folder or Notion export ZIP").fill("fixture");
+  await page.getByLabel("New destination folder").fill("Imported vault");
+  assert.equal(await page.getByRole("button", { name: "Preview import" }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Run import" }).isDisabled(), true);
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Create a vault" }).waitFor();
+
   assert.deepEqual(errors, []);
-  console.log(`web welcome: 10 scenarios passed (${options.browser})`);
+  console.log(`web welcome: 11 scenarios passed (${options.browser})`);
   if (options.screenshots) {
     const evidence = join(root, "test-results", "ui-b-welcome");
     await mkdir(evidence, { recursive: true });
@@ -356,6 +370,13 @@ try {
           const name = `${width}x${height}-${theme}-${density}`;
           await app.screenshot({ path: join(evidence, `${name}-welcome-app.png`), animations: "disabled" });
           await v9.screenshot({ path: join(evidence, `${name}-welcome-v9.png`), animations: "disabled" });
+          // The import wizard in both themes, both densities, desktop and phone.
+          await app.getByRole("button", { name: "Import notes…" }).click();
+          await app.locator("[data-import-wizard]").waitFor();
+          assert.ok(await app.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "import wizard overflows horizontally");
+          await app.screenshot({ path: join(evidence, `${name}-import-app.png`), animations: "disabled" });
+          await app.reload();
+          await createButton.waitFor();
           await createButton.click();
           await v9.locator('[data-welcome="Create a notebook"], [data-w-action="welcome:create"]').first().click();
           assert.ok(await app.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "create vault overflows horizontally");

@@ -4012,6 +4012,7 @@ dependencies = [
  "pkm-embed",
  "pkm-excalidraw",
  "pkm-image",
+ "pkm-import",
  "pkm-mermaid",
  "pkm-mesh",
  "pkm-mesh-native",
@@ -4063,6 +4064,17 @@ name = "pkm-image"
 version = "0.1.0"
 dependencies = [
  "image",
+]
+
+[[package]]
+name = "pkm-import"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "pkm-vault-fs",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
