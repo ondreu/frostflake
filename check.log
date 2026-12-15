@@ -1,0 +1,2536 @@
+
+== lock files
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded alloc-no-stdlib v3.0.0
+  Downloaded atk v0.19.0
+  Downloaded async-channel v2.5.0
+  Downloaded alloc-stdlib v0.3.0
+  Downloaded android_system_properties v0.1.7
+  Downloaded cargo_toml v1.0.1
+  Downloaded gdkwayland-sys v0.19.0
+  Downloaded ico v0.6.0
+  Downloaded cssparser v0.38.0
+  Downloaded dlopen2 v0.8.2
+  Downloaded core-foundation-sys v0.8.7
+  Downloaded core-graphics-types v0.2.0
+  Downloaded dirs v7.0.0
+  Downloaded cssparser-macros v0.7.1
+  Downloaded base64 v0.21.7
+  Downloaded dirs-sys v0.5.0
+  Downloaded crunchy v0.2.4
+  Downloaded cookie v0.18.3
+  Downloaded core-graphics v0.25.0
+  Downloaded dispatch2 v0.3.1
+  Downloaded icu_normalizer_data v2.4.0
+  Downloaded bumpalo v3.20.4
+  Downloaded derive_more v2.1.1
+  Downloaded idna v1.1.0
+  Downloaded block2 v0.6.2
+  Downloaded chrono v0.4.45
+  Downloaded core-foundation v0.10.1
+  Downloaded javascriptcore-rs-sys v2.1.0
+  Downloaded atk-sys v0.19.0
+  Downloaded bytemuck v1.25.2
+  Downloaded cairo-rs v0.22.11
+  Downloaded cfb v0.14.0
+  Downloaded cfg-expr v0.20.11
+  Downloaded deranged v0.5.9
+  Downloaded dtoa-short v0.3.5
+  Downloaded gtk3-macros v0.19.0
+  Downloaded indexmap v1.9.3
+  Downloaded bs58 v0.5.1
+  Downloaded cairo-sys-rs v0.22.9
+  Downloaded cargo-platform v0.3.3
+  Downloaded dtoa v1.0.11
+  Downloaded foreign-types v0.5.0
+  Downloaded glib-sys v0.22.11
+  Downloaded ctor v1.0.14
+  Downloaded windows-collections v0.3.2
+  Downloaded embed-resource v3.0.12
+  Downloaded foreign-types-shared v0.3.1
+  Downloaded hashbrown v0.12.3
+  Downloaded heck v0.5.0
+  Downloaded icu_provider v2.4.0
+  Downloaded windows-future v0.3.2
+  Downloaded embed_plist v1.2.2
+  Downloaded form_urlencoded v1.2.3
+  Downloaded gobject-sys v0.22.9
+  Downloaded infer v0.22.0
+  Downloaded cesu8 v1.1.0
+  Downloaded fastrand v2.5.0
+  Downloaded event-listener-strategy v0.5.4
+  Downloaded idna_adapter v1.2.2
+  Downloaded cargo_metadata v0.23.1
+  Downloaded foreign-types-macros v0.2.4
+  Downloaded iana-time-zone v0.1.65
+  Downloaded gdk-pixbuf-sys v0.22.9
+  Downloaded glob v0.3.4
+  Downloaded concurrent-queue v2.5.0
+  Downloaded gdk-pixbuf v0.22.11
+  Downloaded gdk-sys v0.19.0
+  Downloaded icu_collections v2.4.0
+  Downloaded gio-sys v0.22.11
+  Downloaded combine v4.6.9
+  Downloaded derive_more-impl v2.1.1
+  Downloaded html5ever v0.40.1
+  Downloaded gdk v0.19.0
+  Downloaded dom_query v0.30.0
+  Downloaded javascriptcore-rs v2.1.0
+  Downloaded glib-macros v0.22.11
+  Downloaded icu_properties_data v2.4.0
+  Downloaded windows-implement v0.60.2
+  Downloaded fiat-crypto v0.2.9
+  Downloaded gio v0.22.11
+  Downloaded jiff-core v0.1.8
+  Downloaded iana-time-zone-haiku v0.1.2
+  Downloaded glib v0.22.11
+  Downloaded field-offset v0.3.6
+  Downloaded brotli-decompressor v6.4.2
+  Downloaded windows-core v0.62.2
+  Downloaded displaydoc v0.2.7
+  Downloaded icu_normalizer v2.4.0
+  Downloaded windows-numerics v0.3.1
+  Downloaded crypto-bigint v0.7.12
+  Downloaded gtk-sys v0.19.0
+  Downloaded brotli v9.1.5
+  Downloaded gdkx11 v0.19.0
+  Downloaded hex v0.4.3
+  Downloaded windows-link v0.101.0
+  Downloaded windows-targets v0.52.6
+  Downloaded event-listener v5.4.2
+  Downloaded fdeflate v0.3.7
+  Downloaded camino v1.2.6
+  Downloaded icu_locale_core v2.4.0
+  Downloaded windows-version v0.1.7
+  Downloaded fiat-crypto v0.3.0
+  Downloaded crossbeam-channel v0.5.17
+  Downloaded gtk v0.19.0
+  Downloaded dpi v0.1.2
+  Downloaded gdkx11-sys v0.19.0
+  Downloaded dlopen2_derive v0.4.3
+  Downloaded tauri-runtime-wry v2.13.0
+  Downloaded icu_properties v2.4.0
+  Downloaded jiff v0.2.46
+  Downloaded tauri v2.13.0
+  Downloaded tendril v0.5.1
+  Downloaded tauri-plugin v2.8.0
+  Downloaded toml_writer v1.2.0+spec-1.1.0
+  Downloaded windows-result v0.4.1
+  Downloaded windows-targets v0.42.2
+  Downloaded windows-threading v0.2.1
+  Downloaded time-core v0.1.9
+  Downloaded url v2.5.9
+  Downloaded vswhom v0.1.0
+  Downloaded winreg v0.56.0
+  Downloaded wasip2 v1.0.4+wasi-0.2.12
+  Downloaded web-time v1.1.0
+  Downloaded windows-strings v0.5.1
+  Downloaded windows-link v0.2.1
+  Downloaded windows-interface v0.59.3
+  Downloaded zerofrom v0.1.8
+  Downloaded jiff-tzdb-platform v0.1.3
+  Downloaded webkit2gtk-sys v3.1.0
+  Downloaded objc2-exception-helper v0.1.1
+  Downloaded jni-sys-macros v0.4.1
+  Downloaded objc2-io-surface v0.3.2
+  Downloaded wasm-bindgen-macro-support v0.2.130
+  Downloaded winapi-i686-pc-windows-gnu v0.4.0
+  Downloaded jiff-static v0.2.46
+  Downloaded phf_codegen v0.14.0
+  Downloaded jiff-tzdb-platform v1.0.0
+  Downloaded png v0.18.1
+  Downloaded num-conv v0.2.2
+  Downloaded winx v0.36.5
+  Downloaded libredox v0.1.25
+  Downloaded ndk-context v0.1.1
+  Downloaded jni-sys v0.3.1
+  Downloaded memoffset v0.9.1
+  Downloaded new_debug_unreachable v1.0.6
+  Downloaded parking v2.2.1
+  Downloaded zerofrom-derive v0.1.8
+  Downloaded yoke-derive v0.8.4
+  Downloaded option-ext v0.2.0
+  Downloaded jni-sys v0.4.1
+  Downloaded writeable v0.6.4
+  Downloaded markup5ever v0.40.0
+  Downloaded objc2-encode v4.1.0
+  Downloaded objc2-uniform-type-identifiers v0.3.2
+  Downloaded phf v0.14.0
+  Downloaded objc2-core-location v0.3.2
+  Downloaded objc2-quartz-core v0.3.2
+  Downloaded num_enum_derive v0.7.6
+  Downloaded objc2-user-notifications v0.3.2
+  Downloaded pango-sys v0.22.11
+  Downloaded num_enum v0.7.6
+  Downloaded json-patch v5.0.0
+  Downloaded lock_api v0.4.14
+  Downloaded objc2-core-data v0.3.2
+  Downloaded litemap v0.8.3
+  Downloaded parking_lot v0.12.5
+  Downloaded parking_lot_core v0.9.12
+  Downloaded yoke v0.8.4
+  Downloaded zerovec-derive v0.11.7
+  Downloaded jiff-tzdb v1.0.0
+  Downloaded jsonptr v0.8.2
+  Downloaded windows v0.62.2
+  Downloaded powerfmt v0.2.1
+  Downloaded precomputed-hash v0.1.1
+  Downloaded schemars v0.9.0
+  Downloaded reqwest v0.13.5
+  Downloaded serde_derive_internals v0.29.1
+  Downloaded serde_with_macros v3.25.0
+  Downloaded siphasher v1.0.4
+  Downloaded static_vcruntime v3.0.0
+  Downloaded string_cache v0.11.0
+  Downloaded tao v0.38.0
+  Downloaded stable_deref_trait v1.2.1
+  Downloaded tauri-plugin-fs v2.8.0
+  Downloaded tauri-runtime v2.13.0
+  Downloaded thiserror-impl v1.0.69
+  Downloaded time v0.3.55
+  Downloaded phf_macros v0.14.0
+  Downloaded tauri-winres v0.3.7
+  Downloaded phf_generator v0.14.0
+  Downloaded tempfile v3.27.0
+  Downloaded time-macros v0.2.32
+  Downloaded tauri-utils v2.11.0
+  Downloaded thiserror v1.0.69
+  Downloaded wit-bindgen v0.57.1
+  Downloaded phf_shared v0.14.0
+  Downloaded plist v1.10.5
+  Downloaded pango v0.22.9
+  Downloaded portable-atomic-util v0.2.8
+  Downloaded x11-dl v2.21.0
+  Downloaded jiff-tzdb v0.1.10
+  Downloaded miniz_oxide v0.8.9
+  Downloaded portable-atomic v1.15.0
+  Downloaded softbuffer v0.4.8
+  Downloaded want v0.3.2
+  Downloaded wasi v0.11.1+wasi-snapshot-preview1
+  Downloaded string_cache_codegen v0.11.2
+  Downloaded synstructure v0.14.0
+  Downloaded rfd v0.18.0
+  Downloaded sync_wrapper v1.0.2
+  Downloaded system-deps v7.0.8
+  Downloaded vswhom-sys v0.1.3
+  Downloaded wasm-bindgen v0.2.130
+  Downloaded selectors v0.41.0
+  Downloaded swift-rs v1.0.9
+  Downloaded serde_with v3.25.0
+  Downloaded serialize-to-javascript v0.1.2
+  Downloaded tauri-build v2.8.0
+  Downloaded tinystr v0.8.5
+  Downloaded wasm-bindgen-macro v0.2.130
+  Downloaded urlpattern v0.6.0
+  Downloaded web_atoms v0.3.0
+  Downloaded wasm-bindgen-futures v0.4.80
+  Downloaded link-section v0.19.4
+  Downloaded objc2-core-graphics v0.3.2
+  Downloaded objc2-core-text v0.3.2
+  Downloaded zerotrie v0.2.5
+  Downloaded potential_utf v0.1.6
+  Downloaded ndk v0.9.0
+  Downloaded objc2-core-image v0.3.2
+  Downloaded window-vibrancy v0.8.1
+  Downloaded rustc-hash v2.1.3
+  Downloaded keyboard-types v0.8.3
+  Downloaded x11 v2.21.0
+  Downloaded objc2-cloud-kit v0.3.2
+  Downloaded jni v0.21.1
+  Downloaded zerovec v0.11.9
+  Downloaded system-deps v9.0.1
+  Downloaded js-sys v0.3.107
+  Downloaded soup3-sys v0.9.0
+  Downloaded webview2-com-sys v0.39.1
+  Downloaded muda v0.22.1
+  Downloaded objc2-web-kit v0.3.2
+  Downloaded serde_repr v0.1.21
+  Downloaded objc2-core-foundation v0.3.2
+  Downloaded soup3 v0.9.0
+  Downloaded tower-http v0.6.11
+  Downloaded version-compare v0.2.1
+  Downloaded webview2-com v0.39.1
+  Downloaded webkit2gtk v3.1.0
+  Downloaded r-efi v6.0.0
+  Downloaded schemars v0.8.22
+  Downloaded tauri-codegen v2.8.0
+  Downloaded serde-untagged v0.1.9
+  Downloaded serde_spanned v1.1.3
+  Downloaded tauri-macros v2.8.0
+  Downloaded winapi-util v0.1.11
+  Downloaded r-efi v5.3.0
+  Downloaded utf8_iter v1.1.0
+  Downloaded webview2-com-macros v0.8.1
+  Downloaded raw-window-handle v0.6.2
+  Downloaded tao-macros v0.1.4
+  Downloaded quick-xml v0.42.0
+  Downloaded schemars_derive v0.8.22
+  Downloaded redox_syscall v0.5.18
+  Downloaded target-lexicon v0.13.5
+  Downloaded try-lock v0.2.5
+  Downloaded redox_users v0.5.3
+  Downloaded winapi-x86_64-pc-windows-gnu v0.4.0
+  Downloaded web-sys v0.3.107
+  Downloaded wry v0.58.2
+  Downloaded winapi v0.3.9
+  Downloaded objc2 v0.6.5
+  Downloaded windows_aarch64_gnullvm v0.42.2
+  Downloaded windows_x86_64_gnullvm v0.42.2
+  Downloaded objc2-foundation v0.3.2
+  Downloaded ndk-sys v0.6.0+11769913
+  Downloaded windows_aarch64_gnullvm v0.52.6
+  Downloaded windows_x86_64_gnullvm v0.52.6
+  Downloaded windows_i686_gnu v0.52.6
+  Downloaded windows_i686_gnullvm v0.52.6
+  Downloaded objc2-app-kit v0.3.2
+  Downloaded objc2-ui-kit v0.3.2
+  Downloaded serialize-to-javascript-impl v0.1.2
+  Downloaded windows_x86_64_msvc v0.42.2
+  Downloaded windows_aarch64_msvc v0.42.2
+  Downloaded windows_i686_msvc v0.42.2
+  Downloaded windows_x86_64_gnu v0.42.2
+  Downloaded windows_i686_gnu v0.42.2
+  Downloaded windows_aarch64_msvc v0.52.6
+  Downloaded windows_x86_64_gnu v0.52.6
+  Downloaded windows_x86_64_msvc v0.52.6
+  Downloaded windows_i686_msvc v0.52.6
+  Downloaded wasm-bindgen-shared v0.2.130
+  Downloaded servo_arc v0.5.0
+  Downloaded utf_types v1.0.0
+  Downloaded wasm-streams v0.5.0
+  Downloaded toml v1.2.3+spec-1.1.0
+  Downloaded tauri-plugin-dialog v2.9.0
+  Downloaded windows-sys v0.52.0
+  Downloaded windows-sys v0.61.2
+  Downloaded windows-sys v0.101.0
+  Downloaded windows-sys v0.45.0
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded caseless v0.2.2
+  Downloaded fearless_simd_macros v0.1.0
+  Downloaded entities v1.0.1
+  Downloaded finl_unicode v1.5.1
+  Downloaded fearless_simd v1.3.0
+  Downloaded rustc-hash v2.1.4
+  Downloaded unicase v2.10.0
+  Downloaded typed-arena v2.0.2
+  Downloaded memchr v2.8.4
+  Downloaded pulldown-cmark v0.13.6
+  Downloaded memchr-n v0.1.10
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded arbitrary v1.5.0
+  Downloaded getrandom v0.4.4
+  Downloaded r-efi v7.2.0
+  Downloaded libfuzzer-sys v0.4.13
+    Updating crates.io index
+
+== format
+
+== clippy
+ Downloading crates ...
+  Downloaded aes-gcm v0.10.3
+  Downloaded anstyle v1.0.15
+  Downloaded aes v0.8.4
+  Downloaded anstream v1.0.1
+  Downloaded openssl-probe v0.2.2
+  Downloaded fallible-streaming-iterator v0.1.9
+  Downloaded ctr v0.9.2
+  Downloaded rand_pcg v0.10.3
+  Downloaded arc-swap v1.9.5
+  Downloaded futures-lite v2.7.0
+  Downloaded n0-future v0.3.2
+  Downloaded convert_case v0.10.0
+  Downloaded pem-rfc7468 v1.0.0
+  Downloaded diatomic-waker v0.2.3
+  Downloaded hashbrown v0.14.5
+  Downloaded clap_builder v4.6.10
+  Downloaded iroh v1.6.0
+  Downloaded noq v1.6.0
+  Downloaded mac-addr v0.3.0
+  Downloaded serde_path_to_error v0.1.20
+  Downloaded colorchoice v1.0.6
+  Downloaded postcard v1.2.0
+  Downloaded iroh-metrics-derive v1.0.1
+  Downloaded asn1-rs-derive v0.6.0
+  Downloaded identity-hash v0.1.0
+  Downloaded pem v4.0.0
+  Downloaded clap_lex v1.1.2
+  Downloaded embedded-io v0.6.1
+  Downloaded nu-ansi-term v0.50.3
+  Downloaded reloadable-state v0.1.0
+  Downloaded lru v0.19.2
+  Downloaded iroh-base v1.6.0
+  Downloaded ghash v0.5.1
+  Downloaded netlink-proto v0.13.0
+  Downloaded clap_derive v4.6.9
+  Downloaded enum-assoc v1.4.2
+  Downloaded reloadable-core v0.1.0
+  Downloaded matchers v0.2.0
+  Downloaded polyval v0.6.2
+  Downloaded fallible-iterator v0.3.0
+  Downloaded noq-udp v1.6.0
+  Downloaded pin-project v1.2.0
+  Downloaded der-parser v10.0.0
+  Downloaded anstyle-query v1.1.6
+  Downloaded rusticata-macros v4.1.0
+  Downloaded fixedbitset v0.5.9
+  Downloaded data-encoding v2.11.1
+  Downloaded ed25519 v3.0.0
+  Downloaded lru-slab v0.1.3
+  Downloaded asn1-rs v0.7.2
+  Downloaded cordyceps v0.3.5
+  Downloaded postcard-derive v0.2.3
+  Downloaded rustls-cert-read v0.3.0
+  Downloaded cobs v0.3.0
+  Downloaded embedded-io v0.4.0
+  Downloaded netlink-packet-core v0.9.0
+  Downloaded netlink-sys v0.9.0
+  Downloaded data-encoding-macro-internal v0.1.19
+  Downloaded sha1 v0.11.0
+  Downloaded rustls-cert-file-reader v0.4.2
+  Downloaded serde_bytes v0.11.19
+  Downloaded n0-watcher v1.0.1
+  Downloaded asn1-rs-impl v0.2.0
+  Downloaded rustls-cert-reloadable-resolver v0.7.1
+  Downloaded sha1_smol v1.0.1
+  Downloaded data-encoding-macro v0.1.21
+  Downloaded serde_urlencoded v0.7.1
+  Downloaded n0-error-macros v1.0.3
+  Downloaded seize v0.5.1
+  Downloaded simple-dns v0.13.1
+  Downloaded anstyle-parse v1.0.1
+  Downloaded hyper-rustls v0.27.10
+  Downloaded dashmap v6.2.1
+  Downloaded bit-vec v0.9.1
+  Downloaded n0-error v1.0.3
+  Downloaded pin-project-internal v1.2.0
+  Downloaded simdutf8 v0.1.5
+  Downloaded lru v0.18.5
+  Downloaded oid-registry v0.8.1
+  Downloaded netwatch v0.20.3
+  Downloaded backon v1.7.0
+  Downloaded rustls-native-certs v0.8.5
+  Downloaded iroh-dns v1.6.0
+  Downloaded sharded-slab v0.1.7
+  Downloaded rcgen v0.14.11
+  Downloaded base64 v0.22.1
+  Downloaded papaya v0.2.5
+  Downloaded rustls-platform-verifier v0.7.1
+  Downloaded clap v4.6.10
+  Downloaded futures-buffered v0.2.14
+  Downloaded n0-dns-resolver v0.1.2
+  Downloaded iroh-metrics v1.0.3
+  Downloaded netdev v0.48.1
+  Downloaded h2 v0.4.21
+  Downloaded ed25519-dalek v3.0.0
+  Downloaded spin v0.10.1
+  Downloaded iroh-relay v1.6.0
+  Downloaded rusqlite v0.43.0
+  Downloaded netlink-packet-route v0.33.0
+  Downloaded synstructure v0.13.2
+  Downloaded noq-proto v1.6.0
+  Downloaded thread_local v1.1.10
+  Downloaded strum v0.28.0
+  Downloaded utf8parse v0.2.2
+  Downloaded libsqlite3-sys v0.40.0
+  Downloaded is_terminal_polyfill v1.70.2
+  Downloaded slotmap v1.1.1
+  Downloaded tracing-log v0.2.0
+  Downloaded strum_macros v0.28.0
+  Downloaded yasna v0.6.0
+  Downloaded tokio-rustls-acme v0.11.0
+  Downloaded spez v0.1.2
+  Downloaded tracing-subscriber v0.3.23
+  Downloaded zeroize_derive v1.5.0
+  Downloaded tokio-rustls v0.26.6
+  Downloaded unicode-xid v0.2.6
+  Downloaded x509-parser v0.18.1
+  Downloaded vcpkg v0.2.15
+  Downloaded tokio-websockets v0.13.3
+    Checking cfg-if v1.0.5
+    Checking memchr v2.8.3
+    Checking typenum v1.20.1
+    Checking itoa v1.0.19
+    Checking subtle v2.6.1
+   Compiling serde_json v1.0.154
+    Checking libc v0.2.191
+    Checking serde_core v1.0.229
+    Checking zmij v1.0.23
+    Checking rand_core v0.10.1
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+    Checking foldhash v0.2.0
+    Checking once_cell v1.21.4
+    Checking cpufeatures v0.2.17
+    Checking tinyvec v1.13.3
+    Checking dyn-clone v1.0.20
+    Checking hashbrown v0.17.2
+    Checking bitflags v2.13.2
+    Checking linux-raw-sys v0.12.1
+    Checking similar v2.7.0
+    Checking pin-project-lite v0.2.19
+    Checking ipnet v2.12.3
+    Checking bytes v1.12.2
+    Checking unicode-normalization v0.1.26
+    Checking log v0.4.35
+    Checking smallvec v1.16.6
+    Checking futures-core v0.3.34
+    Checking rustix v1.1.6
+    Checking arraydeque v0.5.1
+    Checking hashlink v0.12.2
+    Checking opaque-debug v0.3.1
+    Checking slab v0.4.12
+    Checking futures-sink v0.3.34
+    Checking futures-io v0.3.34
+    Checking futures-task v0.3.34
+    Checking futures-channel v0.3.34
+    Checking fastrand v2.5.0
+    Checking cpufeatures v0.3.1
+    Checking yaml-rust2 v0.13.2
+    Checking io-lifetimes v2.0.4
+    Checking io-lifetimes v3.0.2
+    Checking generic-array v0.14.7
+    Checking hybrid-array v0.4.15
+    Checking io-extras v0.19.1
+    Checking ambient-authority v0.0.2
+    Checking maybe-owned v0.3.4
+    Checking jiff-core v1.1.0
+    Checking getrandom v0.4.3
+    Checking socket2 v0.6.5
+    Checking getrandom v0.3.4
+    Checking errno v0.3.15
+    Checking mio v1.2.5
+    Checking uuid v1.29.3
+    Checking signal-hook-registry v1.4.9
+    Checking http v1.6.0
+   Compiling jobserver v0.1.35
+    Checking libm v0.2.16
+    Checking base64 v0.23.1
+    Checking crypto-common v0.1.7
+    Checking block-buffer v0.10.4
+    Checking inout v0.1.4
+    Checking universal-hash v0.5.1
+    Checking digest v0.10.7
+   Compiling cc v1.13.0
+    Checking crypto-common v0.2.2
+    Checking aead v0.5.2
+    Checking sha2 v0.10.9
+    Checking block-buffer v0.12.1
+    Checking poly1305 v0.8.0
+    Checking inout v0.2.6
+    Checking rand_core v0.6.4
+    Checking jiff v1.1.0
+    Checking hmac v0.12.1
+    Checking cmov v0.5.4
+    Checking getrandom v0.2.17
+    Checking percent-encoding v2.3.2
+    Checking hkdf v0.12.4
+    Checking untrusted v0.9.0
+    Checking tracing-core v0.1.36
+   Compiling rustls v0.23.48
+    Checking const-oid v0.10.3
+    Checking ctutils v0.4.9
+    Checking httparse v1.10.1
+    Checking cipher v0.5.2
+    Checking arrayvec v0.7.9
+    Checking num-traits v0.2.19
+    Checking http-body v1.1.0
+    Checking hex-conservative v0.2.3
+    Checking digest v0.11.3
+   Compiling cfg_aliases v0.2.2
+    Checking equivalent v1.0.3
+    Checking chacha20 v0.10.2
+    Checking signature v2.2.0
+    Checking tower-service v0.3.3
+    Checking ed25519 v2.2.3
+    Checking indexmap v2.14.2
+    Checking atomic-waker v1.1.2
+    Checking bitcoin_hashes v0.14.101
+    Checking stable_deref_trait v1.2.1
+    Checking form_urlencoded v1.2.3
+   Compiling curve25519-dalek v5.1.0
+    Checking fnv v1.0.7
+    Checking lazy_static v1.5.1
+    Checking scopeguard v1.2.0
+    Checking try-lock v0.2.5
+    Checking want v0.3.2
+    Checking sha2 v0.11.3
+   Compiling cmake v0.1.58
+    Checking http-body-util v0.1.5
+    Checking num-integer v0.1.47
+    Checking sync_wrapper v1.0.3
+    Checking tower-layer v0.3.3
+    Checking ryu v1.0.23
+    Checking httpdate v1.0.3
+    Checking universal-hash v0.6.1
+    Checking rand v0.10.4
+    Checking cpubits v0.1.1
+    Checking crossbeam-utils v0.8.23
+    Checking rustc-hash v2.1.4
+    Checking simd-adler32 v0.3.10
+    Checking minimal-lexical v0.2.1
+    Checking polyval v0.7.3
+    Checking aead v0.6.1
+    Checking writeable v0.6.4
+    Checking utf_types v1.0.0
+    Checking litemap v0.8.3
+    Checking ghash v0.6.0
+    Checking nom v7.1.3
+    Checking fs-set-times v0.20.4
+    Checking rustix-linux-procfs v0.1.1
+    Checking tempfile v3.27.0
+    Checking aes v0.9.4
+    Checking poly1305 v0.9.1
+    Checking cap-primitives v4.0.3
+    Checking utf8_iter v1.1.0
+    Checking ctr v0.10.1
+   Compiling aws-lc-sys v0.47.0
+   Compiling ring v0.17.14
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_properties_data v2.4.0
+    Checking blake2 v0.11.0
+    Checking chacha20poly1305 v0.11.0
+    Checking aho-corasick v1.1.5
+    Checking regex-syntax v0.8.12
+   Compiling unicode-segmentation v1.13.3
+    Checking cap-std v4.0.3
+    Checking aes-gcm v0.11.1
+   Compiling serde_derive_internals v0.30.0
+    Checking cap-tempfile v4.0.3
+    Checking cap-fs-ext v4.0.3
+   Compiling synstructure v0.14.0
+    Checking num-bigint v0.4.8
+   Compiling convert_case v0.10.0
+    Checking either v1.19.0
+   Compiling unicode-xid v0.2.6
+   Compiling time-core v0.1.9
+   Compiling num-conv v0.2.2
+    Checking openssl-probe v0.2.2
+    Checking num-complex v0.4.6
+   Compiling same-file v1.0.6
+   Compiling time-macros v0.2.32
+    Checking powerfmt v0.2.1
+    Checking deranged v0.5.9
+    Checking base64ct v1.8.3
+    Checking rawpointer v0.2.1
+   Compiling walkdir v2.5.1
+    Checking matrixmultiply v0.3.11
+    Checking pem-rfc7468 v1.0.0
+    Checking lock_api v0.5.0
+   Compiling n0-future v0.3.2
+    Checking parking_lot_core v0.10.0
+    Checking regex-automata v0.4.19
+    Checking nom v8.0.0
+   Compiling zeroize_derive v1.5.0
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling zerocopy-derive v0.8.66
+   Compiling tracing-attributes v0.1.31
+   Compiling serde_derive v1.0.229
+   Compiling ref-cast-impl v1.0.27
+    Checking zeroize v1.9.2
+   Compiling schemars_derive v1.2.3
+    Checking cipher v0.4.4
+   Compiling futures-macro v0.3.34
+    Checking chacha20 v0.9.1
+    Checking ref-cast v1.0.27
+   Compiling tokio-macros v2.7.2
+    Checking chacha20poly1305 v0.10.1
+    Checking rustls-pki-types v1.16.0
+    Checking curve25519-dalek v4.1.3
+   Compiling thiserror-impl v2.0.21
+    Checking tracing v0.1.44
+    Checking tokio v1.54.1
+    Checking futures-util v0.3.34
+   Compiling displaydoc v0.2.7
+    Checking spake2 v0.4.0
+    Checking zerocopy v0.8.66
+   Compiling zerofrom-derive v0.1.8
+    Checking ed25519-dalek v2.2.0
+   Compiling yoke-derive v0.8.4
+   Compiling zerovec-derive v0.11.7
+    Checking webpki-roots v1.0.12
+    Checking thiserror v2.0.21
+   Compiling derive_more-impl v2.1.1
+    Checking rustls-native-certs v0.8.5
+    Checking time v0.3.55
+   Compiling pin-project-internal v1.2.0
+    Checking zerofrom v0.1.8
+    Checking yoke v0.8.4
+   Compiling spez v0.1.2
+    Checking zerovec v0.11.9
+    Checking zerotrie v0.2.5
+    Checking serde v1.0.229
+   Compiling n0-error-macros v1.0.3
+    Checking hashbrown v0.16.1
+    Checking tinystr v0.8.5
+    Checking potential_utf v0.1.6
+    Checking icu_collections v2.4.0
+    Checking schemars v1.2.3
+    Checking pkm-retrieval v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-retrieval)
+    Checking pkm-profile v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-profile)
+    Checking pkm-pairing v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-pairing)
+    Checking bip39 v2.2.2
+    Checking icu_locale_core v2.4.0
+   Compiling siphasher v1.0.4
+   Compiling heck v0.5.0
+    Checking spin v0.10.1
+    Checking diatomic-waker v0.2.3
+    Checking fixedbitset v0.5.9
+    Checking parking v2.2.1
+    Checking cordyceps v0.3.5
+    Checking pkm-core v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-core)
+    Checking futures-lite v2.7.0
+   Compiling phf_shared v0.14.0
+    Checking n0-error v1.0.3
+    Checking futures-buffered v0.2.14
+    Checking string-interner v0.20.0
+    Checking icu_provider v2.4.0
+    Checking pin-project v1.2.0
+    Checking nom-language v0.1.0
+    Checking der v0.8.3
+    Checking tokio-util v0.7.20
+    Checking tower v0.5.3
+    Checking parking_lot v0.13.0
+    Checking icu_normalizer v2.4.0
+    Checking snow v0.10.3
+    Checking icu_properties v2.4.0
+    Checking ndarray v0.17.2
+    Checking itertools v0.15.0
+    Checking anyhow v1.0.105
+   Compiling synstructure v0.13.2
+    Checking pkm-vault-fs v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-vault-fs)
+    Checking h2 v0.4.21
+    Checking pkm-mesh v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mesh)
+    Checking pkm-sync v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync)
+    Checking derive_more v2.1.1
+    Checking half v2.7.1
+    Checking inventory v0.3.25
+    Checking strength_reduce v0.2.4
+    Checking downcast-rs v2.0.2
+    Checking adler2 v2.0.1
+    Checking maplit v1.0.2
+    Checking dyn-hash v1.0.0
+   Compiling phf_generator v0.14.0
+    Checking miniz_oxide v0.9.1
+    Checking transpose v0.2.3
+   Compiling asn1-rs-derive v0.6.0
+    Checking spki v0.8.1
+    Checking idna_adapter v1.2.2
+    Checking idna v1.1.0
+    Checking crc32fast v1.5.6
+    Checking typeid v1.0.3
+    Checking futures-executor v0.3.34
+   Compiling asn1-rs-impl v0.2.0
+   Compiling derive-new v0.7.0
+    Checking url v2.5.9
+   Compiling tract-linalg v0.23.11
+    Checking rusticata-macros v4.1.0
+    Checking primal-check v0.3.4
+    Checking rapidhash v4.5.1
+    Checking base16ct v1.0.0
+    Checking data-encoding v2.11.1
+   Compiling winnow v1.0.5
+    Checking bit-vec v0.10.2
+    Checking byteorder v1.5.1
+    Checking bit-set v0.11.1
+    Checking metrics v0.24.6
+    Checking asn1-rs v0.7.2
+    Checking tower-http v0.6.11
+    Checking serdect v0.4.3
+    Checking rustfft v6.4.1
+    Checking flate2 v1.1.11
+    Checking erased-serde v0.4.11
+    Checking pkcs8 v0.11.0
+   Compiling phf_codegen v0.14.0
+    Checking crossbeam-epoch v0.9.21
+    Checking tokio-stream v0.1.19
+   Compiling async-trait v0.1.92
+   Compiling noq-udp v1.6.0
+    Checking pkm-mesh-native v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mesh-native)
+    Checking ureq-proto v0.7.2
+   Compiling toml_parser v1.1.7+spec-1.1.0
+    Checking polyval v0.6.2
+    Checking signature v3.0.0
+    Checking utf8-zero v0.8.1
+   Compiling entities v1.0.1
+    Checking utf8parse v0.2.2
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+    Checking anymap3 v1.1.0
+   Compiling oid-registry v0.8.1
+   Compiling portable-atomic v1.15.0
+   Compiling toml_edit v0.25.21+spec-1.1.0
+   Compiling comrak v1.3.0 (/var/home/ondreu/rust-pkm-dev/third_party/comrak)
+   Compiling darling_core v0.20.11
+    Checking anstyle-parse v1.0.1
+    Checking ed25519 v3.0.0
+    Checking ghash v0.5.1
+    Checking tract-data v0.23.11
+    Checking crossbeam-deque v0.8.8
+    Checking filetime v0.2.30
+    Checking aes v0.8.4
+    Checking ctr v0.9.2
+   Compiling data-encoding-macro-internal v0.1.19
+   Compiling fearless_simd_macros v0.1.0
+    Checking xattr v1.7.0
+   Compiling constant_time_eq v0.6.2
+    Checking arc-swap v1.9.5
+   Compiling slotmap v1.1.1
+   Compiling n0-dns-resolver v0.1.2
+    Checking fearless_simd v1.3.0
+    Checking is_terminal_polyfill v1.70.2
+    Checking anstyle v1.0.15
+    Checking anstyle-query v1.1.6
+    Checking colorchoice v1.0.6
+   Compiling parking_lot_core v0.9.12
+    Checking netlink-packet-core v0.9.0
+    Checking anstream v1.0.1
+    Checking hyper v1.13.0
+    Checking aes-gcm v0.10.3
+    Checking data-encoding-macro v0.1.21
+   Compiling proc-macro-crate v3.5.0
+    Checking tar v0.4.46
+    Checking rayon-core v1.13.0
+    Checking ed25519-dalek v3.0.0
+    Checking phf v0.14.0
+    Checking der-parser v10.0.0
+    Checking netlink-sys v0.9.0
+   Compiling strum_macros v0.28.0
+    Checking yasna v0.6.0
+    Checking rustls-cert-read v0.3.0
+   Compiling enum-assoc v1.4.2
+   Compiling blake3 v1.8.9
+   Compiling iroh-dns v1.6.0
+   Compiling noq v1.6.0
+    Checking pem v4.0.0
+    Checking hyper-util v0.1.21
+    Checking caseless v0.2.2
+    Checking lru v0.18.5
+    Checking simple-dns v0.13.1
+    Checking rand_pcg v0.10.3
+    Checking clap_lex v1.1.2
+   Compiling wasm-bindgen-shared v0.2.130
+    Checking strsim v0.11.1
+   Compiling netdev v0.48.1
+    Checking typed-arena v2.0.2
+    Checking reloadable-core v0.1.0
+    Checking finl_unicode v1.5.1
+    Checking identity-hash v0.1.0
+    Checking lru-slab v0.1.3
+    Checking mime v0.3.18
+   Compiling vcpkg v0.2.15
+    Checking axum-core v0.5.6
+   Compiling darling_macro v0.20.11
+    Checking reloadable-state v0.1.0
+    Checking clap_builder v4.6.10
+    Checking rcgen v0.14.11
+   Compiling darling v0.20.11
+    Checking x509-parser v0.18.1
+   Compiling num_enum_derive v0.7.6
+   Compiling libsqlite3-sys v0.40.0
+    Checking rayon v1.12.0
+    Checking iroh-base v1.6.0
+    Checking netlink-packet-route v0.33.0
+    Checking strum v0.28.0
+   Compiling iroh-metrics-derive v1.0.1
+   Compiling clap_derive v4.6.9
+    Checking serde_urlencoded v0.7.1
+    Checking cobs v0.3.0
+    Checking matchers v0.2.0
+   Compiling postcard-derive v0.2.3
+    Checking lock_api v0.4.14
+    Checking sharded-slab v0.1.7
+   Compiling iroh-relay v1.6.0
+   Compiling netwatch v0.20.3
+    Checking tracing-log v0.2.0
+    Checking serde_path_to_error v0.1.20
+    Checking serde_spanned v1.1.3
+    Checking thread_local v1.1.10
+    Checking sha1_smol v1.0.1
+    Checking toml_writer v1.2.0+spec-1.1.0
+    Checking simdutf8 v0.1.5
+    Checking matchit v0.8.4
+    Checking hashbrown v0.14.5
+    Checking mac-addr v0.3.0
+    Checking base64 v0.22.1
+    Checking nu-ansi-term v0.50.3
+    Checking toml v1.2.3+spec-1.1.0
+    Checking axum v0.8.9
+    Checking tracing-subscriber v0.3.23
+    Checking postcard v1.2.0
+    Checking dashmap v6.2.1
+    Checking num_enum v0.7.6
+    Checking n0-watcher v1.0.1
+   Compiling derive_builder_core v0.20.2
+    Checking rustls-cert-file-reader v0.4.2
+    Checking netlink-proto v0.13.0
+    Checking ppv-lite86 v0.2.21
+    Checking clap v4.6.10
+    Checking sha1 v0.11.0
+   Compiling iroh v1.6.0
+    Checking serde_bytes v0.11.19
+    Checking rand_core v0.9.5
+    Checking lru v0.19.2
+    Checking seize v0.5.1
+    Checking bit-vec v0.8.0
+    Checking rand_chacha v0.9.0
+    Checking backon v1.7.0
+    Checking papaya v0.2.5
+    Checking bit-set v0.8.0
+   Compiling monostate-impl v0.1.18
+    Checking itertools v0.14.0
+    Checking rand_distr v0.6.0
+   Compiling prost-derive v0.14.6
+   Compiling derive_builder_macro v0.20.2
+    Checking castaway v0.2.4
+    Checking float-ord v0.3.2
+    Checking base64 v0.13.1
+    Checking fallible-iterator v0.3.0
+    Checking static_assertions v1.1.0
+    Checking fallible-streaming-iterator v0.1.9
+    Checking compact_str v0.9.1
+    Checking macro_rules_attribute v0.2.3
+    Checking derive_builder v0.20.2
+    Checking monostate v0.1.18
+    Checking fancy-regex v0.14.0
+    Checking spm_precompiled v0.1.4
+    Checking rand v0.9.5
+    Checking ahash v0.8.16
+    Checking esaxx-rs v0.1.10
+    Checking dary_heap v0.3.9
+    Checking regex v1.13.2
+    Checking num-rational v0.4.2
+    Checking memmap2 v0.9.12
+    Checking unicode-normalization-alignments v0.1.12
+    Checking rayon-cond v0.4.0
+    Checking unicode_categories v0.1.1
+   Compiling bumpalo v3.20.4
+   Compiling darling_core v0.24.1
+   Compiling wasm-bindgen v0.2.130
+    Checking unicode-ident v1.0.27
+   Compiling wasm-bindgen-macro-support v0.2.130
+    Checking prost v0.14.6
+    Checking unicode-general-category v1.1.0
+    Checking futures v0.3.34
+    Checking tokenizers v0.22.2
+    Checking sse-stream v0.2.6
+    Checking tract-core v0.23.11
+    Checking memchr-n v0.1.10
+   Compiling darling_macro v0.24.1
+   Compiling darling v0.24.1
+   Compiling rmcp-macros v3.12.1
+    Checking pkm-syntax v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-syntax)
+    Checking pkm-web v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-web)
+    Checking rmcp v3.12.1
+   Compiling wasm-bindgen-macro v0.2.130
+    Checking rusqlite v0.43.0
+    Checking js-sys v0.3.107
+    Checking pkm-sync-server v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync-server)
+   Compiling aws-lc-rs v1.19.0
+    Checking rustls-webpki v0.103.17
+    Checking tokio-rustls v0.26.6
+    Checking rustls-platform-verifier v0.7.1
+    Checking ureq v3.6.0
+    Checking rustls-cert-reloadable-resolver v0.7.1
+    Checking noq-proto v1.6.0
+    Checking hyper-rustls v0.27.10
+    Checking tokio-websockets v0.13.3
+    Checking reqwest v0.13.5
+    Checking wasm-bindgen-futures v0.4.80
+    Checking pkm-sync-web v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync-web)
+    Checking pkm-sync-native v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync-native)
+    Checking iroh-metrics v1.0.3
+    Checking tokio-rustls-acme v0.11.0
+    Checking tract-nnef v0.23.11
+    Checking tract-hir v0.23.11
+    Checking tract-extra v0.23.11
+    Checking tract-transformers v0.23.11
+    Checking tract-onnx-opl v0.23.11
+    Checking tract-onnx v0.23.11
+    Checking pkm-embed v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-embed)
+    Checking pkm-mcp v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mcp)
+    Checking pkm-mesh-iroh v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mesh-iroh)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 49.54s
+
+== tests
+   Compiling unicode-ident v1.0.27
+   Compiling hashbrown v0.17.2
+   Compiling serde_json v1.0.154
+   Compiling log v0.4.35
+   Compiling fastrand v2.5.0
+   Compiling futures-io v0.3.34
+   Compiling slab v0.4.12
+   Compiling crypto-common v0.2.2
+   Compiling futures-channel v0.3.34
+   Compiling proc-macro2 v1.0.107
+   Compiling ring v0.17.14
+   Compiling fnv v1.0.7
+   Compiling getrandom v0.2.17
+   Compiling tracing-core v0.1.36
+   Compiling strsim v0.11.1
+   Compiling stable_deref_trait v1.2.1
+   Compiling tempfile v3.27.0
+   Compiling form_urlencoded v1.2.3
+   Compiling try-lock v0.2.5
+   Compiling sync_wrapper v1.0.3
+   Compiling rustc-hash v2.1.4
+   Compiling want v0.3.2
+   Compiling writeable v0.6.4
+   Compiling utf_types v1.0.0
+   Compiling litemap v0.8.3
+   Compiling icu_normalizer_data v2.4.0
+   Compiling quote v1.0.47
+   Compiling utf8_iter v1.1.0
+   Compiling icu_properties_data v2.4.0
+   Compiling convert_case v0.10.0
+   Compiling num-bigint v0.4.8
+   Compiling hashlink v0.12.2
+   Compiling indexmap v2.14.2
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling siphasher v1.0.4
+   Compiling num-conv v0.2.2
+   Compiling time-core v0.1.9
+   Compiling cipher v0.5.2
+   Compiling digest v0.11.3
+   Compiling universal-hash v0.6.1
+   Compiling yaml-rust2 v0.13.2
+   Compiling polyval v0.7.3
+   Compiling aead v0.6.1
+   Compiling sha2 v0.11.3
+   Compiling poly1305 v0.9.1
+   Compiling chacha20 v0.10.2
+   Compiling aes v0.9.4
+   Compiling ctr v0.10.1
+   Compiling ghash v0.6.0
+   Compiling rand v0.10.4
+   Compiling chacha20poly1305 v0.11.0
+   Compiling blake2 v0.11.0
+   Compiling openssl-probe v0.2.2
+   Compiling aes-gcm v0.11.1
+   Compiling time-macros v0.2.32
+   Compiling base64ct v1.8.3
+   Compiling powerfmt v0.2.1
+   Compiling deranged v0.5.9
+   Compiling pem-rfc7468 v1.0.0
+   Compiling phf_shared v0.14.0
+   Compiling spin v0.10.1
+   Compiling diatomic-waker v0.2.3
+   Compiling fixedbitset v0.5.9
+   Compiling parking v2.2.1
+   Compiling cordyceps v0.3.5
+   Compiling futures-lite v2.7.0
+   Compiling phf_generator v0.14.0
+   Compiling rusticata-macros v4.1.0
+   Compiling base16ct v1.0.0
+   Compiling phf_codegen v0.14.0
+   Compiling data-encoding v2.11.1
+   Compiling futures-buffered v0.2.14
+   Compiling comrak v1.3.0 (/var/home/ondreu/rust-pkm-dev/third_party/comrak)
+   Compiling ureq-proto v0.7.2
+   Compiling polyval v0.6.2
+   Compiling signature v3.0.0
+   Compiling fearless_simd v1.3.0
+   Compiling time v0.3.55
+   Compiling rustls v0.23.48
+   Compiling utf8parse v0.2.2
+   Compiling ghash v0.5.1
+   Compiling toml_edit v0.25.21+spec-1.1.0
+   Compiling anstyle-parse v1.0.1
+   Compiling phf v0.14.0
+   Compiling arc-swap v1.9.5
+   Compiling caseless v0.2.2
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle v1.0.15
+   Compiling anstyle-query v1.1.6
+   Compiling colorchoice v1.0.6
+   Compiling netlink-packet-core v0.9.0
+   Compiling finl_unicode v1.5.1
+   Compiling typed-arena v2.0.2
+   Compiling anstream v1.0.1
+   Compiling lru v0.18.5
+   Compiling pem v4.0.0
+   Compiling blake3 v1.8.9
+   Compiling rand_pcg v0.10.3
+   Compiling simple-dns v0.13.1
+   Compiling winnow v1.0.5
+   Compiling proc-macro-crate v3.5.0
+   Compiling identity-hash v0.1.0
+   Compiling lru-slab v0.1.3
+   Compiling clap_lex v1.1.2
+   Compiling reloadable-core v0.1.0
+   Compiling libsqlite3-sys v0.40.0
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling clap_builder v4.6.10
+   Compiling constant_time_eq v0.6.2
+   Compiling synstructure v0.13.2
+   Compiling darling_core v0.20.11
+   Compiling slotmap v1.1.1
+   Compiling parking_lot_core v0.9.12
+   Compiling serde_derive_internals v0.30.0
+   Compiling synstructure v0.14.0
+   Compiling tracing-log v0.2.0
+   Compiling matchers v0.2.0
+   Compiling sharded-slab v0.1.7
+   Compiling lock_api v0.4.14
+   Compiling yasna v0.6.0
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling thread_local v1.1.10
+   Compiling nu-ansi-term v0.50.3
+   Compiling sha1_smol v1.0.1
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling simdutf8 v0.1.5
+   Compiling mac-addr v0.3.0
+   Compiling hashbrown v0.14.5
+   Compiling base64 v0.22.1
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling axum-core v0.5.6
+   Compiling zeroize_derive v1.5.0
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling zerocopy-derive v0.8.66
+   Compiling serde_derive v1.0.229
+   Compiling ref-cast-impl v1.0.27
+   Compiling zeroize v1.9.2
+   Compiling schemars_derive v1.2.3
+   Compiling futures-macro v0.3.34
+   Compiling cipher v0.4.4
+   Compiling tokio-macros v2.7.2
+   Compiling ref-cast v1.0.27
+   Compiling chacha20 v0.9.1
+   Compiling curve25519-dalek v4.1.3
+   Compiling chacha20poly1305 v0.10.1
+   Compiling rustls-pki-types v1.16.0
+   Compiling aws-lc-rs v1.19.0
+   Compiling tokio v1.54.1
+   Compiling futures-util v0.3.34
+   Compiling tracing-attributes v0.1.31
+   Compiling thiserror-impl v2.0.21
+   Compiling displaydoc v0.2.7
+   Compiling spake2 v0.4.0
+   Compiling zerocopy v0.8.66
+   Compiling rustls-webpki v0.103.17
+   Compiling ed25519-dalek v2.2.0
+   Compiling tracing v0.1.44
+   Compiling zerofrom-derive v0.1.8
+   Compiling thiserror v2.0.21
+   Compiling yoke-derive v0.8.4
+   Compiling zerovec-derive v0.11.7
+   Compiling webpki-roots v1.0.12
+   Compiling derive_more-impl v2.1.1
+   Compiling serde v1.0.229
+   Compiling rustls-native-certs v0.8.5
+   Compiling zerofrom v0.1.8
+   Compiling pin-project-internal v1.2.0
+   Compiling yoke v0.8.4
+   Compiling spez v0.1.2
+   Compiling n0-error-macros v1.0.3
+   Compiling der v0.8.3
+   Compiling schemars v1.2.3
+   Compiling pkm-retrieval v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-retrieval)
+   Compiling pkm-profile v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-profile)
+   Compiling pkm-pairing v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-pairing)
+   Compiling bip39 v2.2.2
+   Compiling pkm-core v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-core)
+   Compiling zerovec v0.11.9
+   Compiling curve25519-dalek v5.1.0
+   Compiling zerotrie v0.2.5
+   Compiling pin-project v1.2.0
+   Compiling n0-error v1.0.3
+   Compiling tinystr v0.8.5
+   Compiling tokio-util v0.7.20
+   Compiling tower v0.5.3
+   Compiling icu_locale_core v2.4.0
+   Compiling potential_utf v0.1.6
+   Compiling icu_collections v2.4.0
+   Compiling spki v0.8.1
+   Compiling derive_more v2.1.1
+   Compiling half v2.7.1
+   Compiling string-interner v0.20.0
+   Compiling futures-executor v0.3.34
+   Compiling pkm-vault-fs v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-vault-fs)
+   Compiling pkm-mesh v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mesh)
+   Compiling h2 v0.4.21
+   Compiling icu_provider v2.4.0
+   Compiling snow v0.10.3
+   Compiling icu_normalizer v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling pkm-sync v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync)
+   Compiling tokio-rustls v0.26.6
+   Compiling rustls-platform-verifier v0.7.1
+   Compiling tract-linalg v0.23.11
+   Compiling n0-future v0.3.2
+   Compiling asn1-rs-impl v0.2.0
+   Compiling idna_adapter v1.2.2
+   Compiling asn1-rs-derive v0.6.0
+   Compiling idna v1.1.0
+   Compiling tract-data v0.23.11
+   Compiling pkcs8 v0.11.0
+   Compiling url v2.5.9
+   Compiling asn1-rs v0.7.2
+   Compiling serdect v0.4.3
+   Compiling fearless_simd_macros v0.1.0
+   Compiling derive-new v0.7.0
+   Compiling tower-http v0.6.11
+   Compiling ed25519 v3.0.0
+   Compiling pkm-mesh-native v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mesh-native)
+   Compiling memchr-n v0.1.10
+   Compiling ureq v3.6.0
+   Compiling tokio-stream v0.1.19
+   Compiling ctr v0.9.2
+   Compiling aes v0.8.4
+   Compiling async-trait v0.1.92
+   Compiling data-encoding-macro-internal v0.1.19
+   Compiling hyper v1.13.0
+   Compiling aes-gcm v0.10.3
+   Compiling data-encoding-macro v0.1.21
+   Compiling der-parser v10.0.0
+   Compiling oid-registry v0.8.1
+   Compiling ed25519-dalek v3.0.0
+   Compiling netlink-sys v0.9.0
+   Compiling portable-atomic v1.15.0
+   Compiling noq-udp v1.6.0
+   Compiling hyper-util v0.1.21
+   Compiling rustls-cert-read v0.3.0
+   Compiling enum-assoc v1.4.2
+   Compiling strum_macros v0.28.0
+   Compiling iroh-base v1.6.0
+   Compiling x509-parser v0.18.1
+   Compiling netlink-packet-route v0.33.0
+   Compiling reloadable-state v0.1.0
+   Compiling noq-proto v1.6.0
+   Compiling cobs v0.3.0
+   Compiling rcgen v0.14.11
+   Compiling darling_macro v0.20.11
+   Compiling clap_derive v4.6.9
+   Compiling hyper-rustls v0.27.10
+   Compiling num_enum_derive v0.7.6
+   Compiling reqwest v0.13.5
+   Compiling strum v0.28.0
+   Compiling iroh-metrics-derive v1.0.1
+   Compiling postcard-derive v0.2.3
+   Compiling pkm-syntax v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-syntax)
+   Compiling num_enum v0.7.6
+   Compiling darling v0.20.11
+   Compiling rustls-cert-reloadable-resolver v0.7.1
+   Compiling clap v4.6.10
+   Compiling rustls-cert-file-reader v0.4.2
+   Compiling netlink-proto v0.13.0
+   Compiling postcard v1.2.0
+   Compiling n0-watcher v1.0.1
+   Compiling tokio-websockets v0.13.3
+   Compiling serde_urlencoded v0.7.1
+   Compiling tracing-subscriber v0.3.23
+   Compiling dashmap v6.2.1
+   Compiling sha1 v0.11.0
+   Compiling lru v0.19.2
+   Compiling serde_path_to_error v0.1.20
+   Compiling n0-dns-resolver v0.1.2
+   Compiling iroh-metrics v1.0.3
+   Compiling tokio-rustls-acme v0.11.0
+   Compiling serde_bytes v0.11.19
+   Compiling seize v0.5.1
+   Compiling papaya v0.2.5
+   Compiling axum v0.8.9
+   Compiling iroh-dns v1.6.0
+   Compiling derive_builder_core v0.20.2
+   Compiling ppv-lite86 v0.2.21
+   Compiling backon v1.7.0
+   Compiling noq v1.6.0
+   Compiling fallible-iterator v0.3.0
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling tract-core v0.23.11
+   Compiling rand_chacha v0.9.0
+   Compiling derive_builder_macro v0.20.2
+   Compiling prost-derive v0.14.6
+   Compiling monostate-impl v0.1.18
+   Compiling wasm-bindgen-shared v0.2.130
+   Compiling rand_distr v0.6.0
+   Compiling wasm-bindgen-macro-support v0.2.130
+   Compiling spm_precompiled v0.1.4
+   Compiling compact_str v0.9.1
+   Compiling prost v0.14.6
+   Compiling monostate v0.1.18
+   Compiling derive_builder v0.20.2
+   Compiling rand v0.9.5
+   Compiling ahash v0.8.16
+   Compiling dary_heap v0.3.9
+   Compiling num-rational v0.4.2
+   Compiling pkm-sync-native v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync-native)
+   Compiling darling_core v0.24.1
+   Compiling netdev v0.48.1
+   Compiling tokenizers v0.22.2
+   Compiling netwatch v0.20.3
+   Compiling iroh-relay v1.6.0
+   Compiling rusqlite v0.43.0
+   Compiling darling_macro v0.24.1
+   Compiling darling v0.24.1
+   Compiling futures v0.3.34
+   Compiling rmcp-macros v3.12.1
+   Compiling sse-stream v0.2.6
+   Compiling pkm-sync-server v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync-server)
+   Compiling rmcp v3.12.1
+   Compiling wasm-bindgen-macro v0.2.130
+   Compiling wasm-bindgen v0.2.130
+   Compiling js-sys v0.3.107
+   Compiling pkm-web v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-web)
+   Compiling iroh v1.6.0
+   Compiling wasm-bindgen-futures v0.4.80
+   Compiling pkm-sync-web v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync-web)
+   Compiling tract-nnef v0.23.11
+   Compiling tract-hir v0.23.11
+   Compiling tract-extra v0.23.11
+   Compiling tract-onnx-opl v0.23.11
+   Compiling tract-transformers v0.23.11
+   Compiling pkm-mesh-iroh v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mesh-iroh)
+   Compiling tract-onnx v0.23.11
+   Compiling pkm-embed v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-embed)
+   Compiling pkm-mcp v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mcp)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 04s
+     Running unittests src/lib.rs (target/debug/build/pkm-core/852c3ce13c5f8559/out/pkm_core-852c3ce13c5f8559)
+
+running 50 tests
+test canvas::tests::a_color_removed_from_a_card_with_tab_layout_keeps_the_other_bytes ... ok
+test canvas::tests::a_move_changes_only_the_position_values ... ok
+test canvas::tests::a_patch_never_splits_a_character ... ok
+test canvas::tests::an_added_node_copies_spaced_and_multiline_entries ... ok
+test canvas::tests::a_missing_edge_list_is_added_after_the_nodes ... ok
+test canvas::tests::a_missing_field_is_added_and_errors_are_named ... ok
+test canvas::tests::an_empty_node_list_takes_a_compact_entry ... ok
+test canvas::tests::duplicate_ids_are_refused_across_nodes_and_edges ... ok
+test canvas::tests::file_references_span_the_file_literal_of_file_cards_only ... ok
+test canvas::tests::a_card_color_is_set_changed_and_removed_in_both_layouts ... ok
+test canvas::tests::bytes_outside_the_changes_stay ... ok
+test canvas::tests::an_added_node_is_written_in_the_files_layout ... ok
+test canvas::tests::ids_with_escapes_are_found ... ok
+test canvas::tests::every_error_is_named ... ok
+test canvas::tests::an_edge_label_and_color_are_set_changed_and_removed_in_both_layouts ... ok
+test canvas::tests::a_group_moves_with_nested_groups_and_nodes_entirely_inside ... ok
+test canvas::tests::text_is_escaped_and_only_text_cards_take_it ... ok
+test canvas::tests::edits_and_moves_change_only_values_in_compact_and_indented_files ... ok
+test canvas::tests::changes_read_from_json ... ok
+test canvas::tests::nothing_changed_is_none ... ok
+test canvas::tests::later_operations_see_earlier_ones ... ok
+test merge::tests::a_checkbox_toggle_merges_with_a_text_edit_on_the_same_line ... ok
+test compare::tests::kinship_tells_versions_of_a_note_from_other_notes ... ok
+test merge::tests::a_word_change_touching_markdown_syntax_is_a_conflict ... ok
+test canvas::tests::the_json_form_tells_null_from_absent ... ok
+test canvas::tests::edges_are_connected_and_disconnected_in_the_files_layout ... ok
+test merge::tests::decomposed_accents_stay_intact ... ok
+test merge::tests::keeps_one_sided_and_identical_changes ... ok
+test merge::tests::handles_empty_texts_and_missing_final_newline ... ok
+test merge::tests::keeps_both_line_insertions_at_one_place_theirs_first ... ok
+test merge::tests::an_insertion_that_extends_the_other_is_kept_once ... ok
+test merge::tests::frontmatter_merges_by_key ... ok
+test canvas::tests::removal_takes_the_node_its_edges_and_one_separator ... ok
+test merge::tests::math_quoted_fences_and_inline_code_never_merge_by_words ... ok
+test merge::tests::quoted_tags_take_both_sides_additions ... ok
+test merge::tests::merges_different_lines_and_sentences_and_preserves_bytes ... ok
+test merge::tests::no_word_merges_outside_prose ... ok
+test merge::tests::overlapping_edits_conflict ... ok
+test merge::tests::set_valued_keys_take_both_sides_changes ... ok
+test sheet::tests::json_for_the_apps ... ok
+test sheet::tests::parses_quotes_delimiters_and_line_endings ... ok
+test sheet::tests::a_cell_edit_is_one_patch_that_keeps_every_other_byte ... ok
+test table::tests::a_cell_edit_keeps_padding_alignment_and_line_endings ... ok
+test table::tests::pipes_are_escaped_and_rows_without_outer_pipes_work ... ok
+test table::tests::short_rows_and_tight_cells_grow ... ok
+test merge::tests::separate_adjacent_lines_merge_in_any_block ... ok
+test paths::tests::conflict_copies_of_both_kinds_name_their_note ... ok
+test compare::tests::changed_lines_are_marked_by_version ... ok
+test merge::tests::random_edits_on_different_lines_merge_to_both ... ok
+test canvas::tests::generated::generated_canvases_and_changes_match_the_model ... ok
+
+test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+     Running tests/blocks.rs (target/debug/build/pkm-core/bd4ab4178a9598d5/out/blocks-bd4ab4178a9598d5)
+
+running 7 tests
+test a_note_splits_into_units_that_keep_every_byte ... ok
+test a_task_toggles_with_one_byte ... ok
+test lists_keep_loose_items_lazy_lines_and_item_paragraphs_apart ... ok
+test edge_cases_stay_conservative ... ok
+test the_json_form_names_every_unit_with_its_hash ... ok
+test the_golden_corpus_matches_its_json ... ok
+test random_notes_always_tile ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/source_edit.rs (target/debug/build/pkm-core/212d3ec62e444ffb/out/source_edit-212d3ec62e444ffb)
+
+running 3 tests
+test edit_preserves_surrounding_markdown_bytes ... ok
+test refuses_byte_range_inside_a_multibyte_character ... ok
+test refuses_edit_based_on_an_older_revision ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-embed/b2a0e0c59db1e298/out/pkm_embed-b2a0e0c59db1e298)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/pkm-mcp/e8e6a7a21917a788/out/pkm_mcp-e8e6a7a21917a788)
+
+running 6 tests
+test http::tests::tokens_compare_exactly ... ok
+test http::tests::hosts_match_by_name_and_optional_port ... ok
+test http::tests::token_files_must_be_private_and_long ... ok
+test http::tests::clients_files_are_validated ... ok
+test tests::change_canvas_is_offered_only_with_writes_and_describes_its_operations ... ok
+test tests::change_canvas_writes_one_patch_and_reports_errors_by_code ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-mesh/81fc7ba7b5667c3b/out/pkm_mesh-81fc7ba7b5667c3b)
+
+running 1 test
+test store::tests::random_and_truncated_bytes_never_panic ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/disk.rs (target/debug/build/pkm-mesh/4910fe49e0a7444c/out/disk-4910fe49e0a7444c)
+
+running 9 tests
+test applied_survives_a_round_trip ... ok
+test deletions_and_concurrent_edits_reach_every_folder ... ok
+test a_device_that_crashes_after_reconciling_finds_its_folder_in_step ... ok
+test folder_and_case_spellings_follow_what_each_disk_holds ... ok
+test two_files_with_one_identity_on_linux_sync_one_and_report_the_other ... ok
+test an_edit_in_one_folder_reaches_the_others_byte_for_byte ... ok
+test a_crash_before_saving_what_was_applied_records_nothing_new ... ok
+test an_edit_made_while_writing_is_never_overwritten ... ok
+test random_folder_edits_end_with_every_folder_in_step ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.39s
+
+     Running tests/durability.rs (target/debug/build/pkm-mesh/92c1916a8dc35542/out/durability-92c1916a8dc35542)
+
+running 5 tests
+test bytes_that_are_not_a_vault_are_refused ... ok
+test sending_unsaved_entries_then_crashing_forks_the_log ... ok
+test damaged_bytes_keep_the_prefix_and_start_a_new_incarnation ... ok
+test a_device_reads_back_what_it_saved ... ok
+test crashes_at_random_points_never_fork_and_devices_converge ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
+
+     Running tests/key_vectors.rs (target/debug/build/pkm-mesh/6be39a5cdba075f9/out/key_vectors-6be39a5cdba075f9)
+
+running 1 test
+test the_kit_derives_the_existing_mesh_root_and_the_server_content_key ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/membership.rs (target/debug/build/pkm-mesh/c20d05c5d0c1e029/out/membership-c20d05c5d0c1e029)
+
+running 19 tests
+test a_device_cannot_sign_for_a_vault_it_does_not_belong_to ... ok
+test a_forged_entry_is_refused ... ok
+test a_removed_device_cannot_remove_and_the_kit_can ... ok
+test an_approval_after_the_removal_brings_a_device_back ... ok
+test an_attacker_admitted_in_a_dispute_cannot_remove_the_owner_devices ... ok
+test a_stolen_device_cannot_admit_an_attacker_while_it_is_being_removed ... ok
+test a_removal_wins_over_a_concurrent_re_approval_of_the_same_device ... ok
+test an_approved_device_syncs_and_an_unknown_one_is_refused ... ok
+test a_stolen_device_cannot_keep_itself_by_re_adding_itself ... ok
+test a_stolen_device_writes_after_its_removal_reach_no_one ... ok
+test devices_that_remove_each_other_are_both_removed_and_the_kit_restores_the_owner ... ok
+test any_device_can_remove_a_stolen_one_and_the_removal_spreads ... ok
+test a_tampered_or_foreign_operation_is_refused ... ok
+test an_edit_built_on_a_hidden_entry_still_syncs ... ok
+test remove_stolen_takes_the_devices_it_admitted_too ... ok
+test members_do_not_depend_on_arrival_order ... ok
+test removing_a_stolen_device_can_also_remove_the_devices_it_admitted ... ok
+test the_kit_words_give_the_same_root_key_and_a_wrong_passphrase_does_not ... ok
+test a_removed_device_never_receives_what_is_written_after_its_removal ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+
+     Running tests/pairing.rs (target/debug/build/pkm-mesh/e4fa56a9f23b4250/out/pairing-e4fa56a9f23b4250)
+
+running 7 tests
+test codes_are_six_digits_and_vary ... ok
+test a_relay_between_two_connections_cannot_complete_a_pairing ... ok
+test a_removed_device_cannot_approve_a_new_one ... ok
+test a_wrong_code_is_refused_before_anyone_is_asked ... ok
+test a_declined_device_learns_nothing_of_the_vault ... ok
+test names_with_control_characters_are_never_shown ... ok
+test the_right_code_and_an_approval_bring_the_new_device_in_with_the_vault ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/session.rs (target/debug/build/pkm-mesh/fe979f30dda0c676/out/session-fe979f30dda0c676)
+
+running 5 tests
+test a_removed_device_learns_of_its_removal_and_receives_nothing ... ok
+test two_devices_sync_over_a_connection ... ok
+test a_relay_that_joins_two_connections_cannot_pose_as_either_device ... ok
+test a_device_of_another_vault_is_refused ... ok
+test dropped_sessions_never_leak_to_a_removed_device_and_members_converge ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+
+     Running tests/simulation.rs (target/debug/build/pkm-mesh/c474991e76788016/out/simulation-c474991e76788016)
+
+running 24 tests
+test a_conflict_copy_name_gives_its_note ... ok
+test a_change_travels_through_a_device_in_between ... ok
+test a_new_note_at_a_deleted_path_replaces_the_deletion ... ok
+test an_edit_concurrent_with_a_delete_survives ... ok
+test a_restore_that_reuses_the_old_log_is_refused_not_merged ... ok
+test a_rename_by_case_only_is_one_file_with_the_new_spelling ... ok
+test copy_names_keep_the_folder_and_extension ... ok
+test a_restored_device_loses_nothing_with_a_new_incarnation ... ok
+test a_rename_concurrent_with_an_edit_keeps_both ... ok
+test a_note_added_to_a_folder_deleted_concurrently_survives ... ok
+test binary_files_never_merge ... ok
+test concurrent_edits_to_different_lines_merge_the_same_way_everywhere ... ok
+test heads_with_the_same_bytes_are_one_file_not_a_conflict ... ok
+test a_copy_name_taken_by_a_real_note_is_lengthened_the_same_way_everywhere ... ok
+test identical_writes_on_two_devices_are_one_version ... ok
+test two_renames_of_one_note_keep_both_targets ... ok
+test overlapping_edits_keep_both_with_the_same_copy_name_everywhere ... ok
+test keeping_a_conflict_copy_makes_it_a_note_of_its_own ... ok
+test names_differing_only_in_case_or_unicode_form_are_one_file ... ok
+test a_case_rename_concurrent_with_an_edit_keeps_both ... ok
+test an_interrupted_transfer_resumes_without_holes ... ok
+test a_long_offline_device_does_not_resurrect_a_deleted_note ... ok
+test random_schedules_converge_to_identical_files ... ok
+test many_files_and_devices_stay_fast ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.01s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-mesh-iroh/772e4231c59c2158/out/pkm_mesh_iroh-772e4231c59c2158)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/pkm-mesh-net.rs (target/debug/build/pkm-mesh-iroh/62886c0f570cdc5b/out/pkm_mesh_net-62886c0f570cdc5b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/iroh.rs (target/debug/build/pkm-mesh-iroh/63974777570699d0/out/iroh-63974777570699d0)
+
+running 4 tests
+test dialing_a_key_that_is_not_at_the_address_fails ... ok
+test two_devices_sync_over_iroh_dialed_by_their_device_keys ... ok
+test the_channel_binding_is_shared_by_both_ends_and_new_for_each_connection ... ok
+test a_device_of_another_vault_is_refused_over_iroh ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/processes.rs (target/debug/build/pkm-mesh-iroh/64503f2755283cbb/out/processes-64503f2755283cbb)
+
+running 2 tests
+test two_processes_sync_directly_at_a_given_address_without_a_relay ... ok
+test two_processes_sync_through_the_users_own_relay_knowing_only_the_members ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+
+     Running tests/relay.rs (target/debug/build/pkm-mesh-iroh/e1b2af614fe8648c/out/relay-e1b2af614fe8648c)
+
+running 3 tests
+test a_session_knows_whether_it_runs_through_the_relay ... ok
+test devices_that_know_only_keys_and_their_own_relay_sync ... ok
+test a_relay_with_a_certificate_from_another_ca_is_not_used ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.05s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-mesh-native/3dc7d8b33c8d2db9/out/pkm_mesh_native-3dc7d8b33c8d2db9)
+
+running 2 tests
+test setup::tests::a_concrete_host_is_shown_as_written ... ok
+test config::tests::the_state_folder_is_found_from_the_settings_file ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/pkm-mesh.rs (target/debug/build/pkm-mesh-native/e1313ec4cac927d1/out/pkm_mesh-e1313ec4cac927d1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/agent_races.rs (target/debug/build/pkm-mesh-native/bf01cfc856692aff/out/agent_races-bf01cfc856692aff)
+
+running 3 tests
+test an_agent_write_first_goes_out_in_the_next_session ... ok
+test a_mesh_write_first_makes_the_agents_stale_edit_a_conflict ... ok
+test a_batch_planned_before_a_mesh_write_applies_only_what_is_still_current ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/discovery.rs (target/debug/build/pkm-mesh-native/3e505750555f91ca/out/discovery-3e505750555f91ca)
+
+running 3 tests
+test another_process_of_the_same_vault_is_heard_with_its_port ... ok
+test own_datagrams_other_vaults_old_tags_and_noise_are_ignored ... ok
+test the_tag_changes_every_hour_and_differs_between_vaults ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/ea026c1ba3dcb53b/out/processes-ea026c1ba3dcb53b)
+
+running 5 tests
+test syncing_without_allow_write_is_refused ... ok
+test a_wrong_code_or_a_refusal_leaves_the_new_device_outside ... ok
+test two_processes_pair_sync_and_a_removed_device_gets_nothing_new ... ok
+test running_devices_find_each_other_on_the_local_network ... ok
+test two_running_devices_pass_an_edit_made_while_they_run ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.42s
+
+     Running tests/service.rs (target/debug/build/pkm-mesh-native/4a1a10dd7ce1489d/out/service-4a1a10dd7ce1489d)
+
+running 3 tests
+test a_service_syncs_logs_through_its_callback_and_reports_status ... ok
+test a_stopped_service_closes_its_port_and_releases_the_device ... ok
+test round_soon_ends_the_pause_between_rounds ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s
+
+     Running tests/setup.rs (target/debug/build/pkm-mesh-native/7f038100b318a6a4/out/setup-7f038100b318a6a4)
+
+running 10 tests
+test a_device_name_is_short_and_safe_to_show ... ok
+test the_app_settings_round_trip_with_a_private_file_and_relative_state ... ok
+test the_recovery_kit_is_shown_challenged_and_saved_privately ... ok
+test the_pairing_window_expires ... ok
+test cancelling_closes_the_listener_and_releases_the_host ... ok
+test pairing_does_not_put_secrets_in_status_errors_logs_or_settings ... ok
+test a_wrong_code_uses_the_window_up_and_creates_nothing ... ok
+test declining_leaves_the_new_device_out ... ok
+test a_new_device_pairs_and_receives_the_vault ... ok
+test an_existing_device_is_refused_before_connecting ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.30s
+
+     Running tests/state.rs (target/debug/build/pkm-mesh-native/316bd8aa401ba4b6/out/state-316bd8aa401ba4b6)
+
+running 6 tests
+test the_map_names_who_added_each_device_and_which_are_active ... ok
+test the_device_map_lists_this_device_members_and_removed_ones_with_their_contacts ... ok
+test the_state_folder_and_key_are_private_and_the_secret_stays_out_of_the_log ... ok
+test a_record_torn_by_a_crash_is_cut_off_when_opening ... ok
+test two_devices_sync_restart_and_keep_syncing ... ok
+test a_device_restarts_from_its_state_folder ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/vaults.rs (target/debug/build/pkm-mesh-native/88d01b1ad29d6d6c/out/vaults-88d01b1ad29d6d6c)
+
+running 3 tests
+test hidden_folders_are_left_alone ... ok
+test notes_and_attachments_reach_the_other_vault_byte_for_byte ... ok
+test deletions_and_concurrent_edits_on_disk_reach_both_vaults ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-pairing/7d372b532e591af7/out/pkm_pairing-7d372b532e591af7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/envelope.rs (target/debug/build/pkm-pairing/df3f61dbb6f6d959/out/envelope-df3f61dbb6f6d959)
+
+running 3 tests
+test a_wrong_code_is_detected_at_the_tag_not_at_spake2 ... ok
+test the_envelope_is_bound_to_the_channel ... ok
+test the_envelope_opens_only_for_the_other_side ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-profile/2bd68c3aea61a043/out/pkm_profile-2bd68c3aea61a043)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/profile.rs (target/debug/build/pkm-profile/ecbea50d38c14ff4/out/profile-ecbea50d38c14ff4)
+
+running 16 tests
+test a_flat_vault_puts_every_note_at_the_root ... ok
+test a_template_with_its_own_title_heading_gets_no_second_one ... ok
+test a_title_cannot_leave_its_folder ... ok
+test missing_required_properties_are_reported ... ok
+test custom_types_replace_or_extend_the_generated_ones ... ok
+test navigation_follows_folder_nesting ... ok
+test callers_fill_declared_properties_and_add_a_body ... ok
+test presets_only_set_the_sliders ... ok
+test para_and_johnny_decimal_use_their_folders ... ok
+test profiles_round_trip_as_app_config ... ok
+test required_metadata_is_reported ... ok
+test folders_and_dates_follow_nesting ... ok
+test titles_become_safe_file_names_and_stay_in_the_heading ... ok
+test unknown_variables_and_types_are_errors ... ok
+test values_that_yaml_would_misread_are_quoted ... ok
+test undeclared_and_reserved_properties_are_refused ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-retrieval/458072e4efbbda81/out/pkm_retrieval-458072e4efbbda81)
+
+running 16 tests
+test metadata::tests::frontmatter_parses_yaml_and_keeps_raw_text_and_range ... ok
+test metadata::tests::invalid_yaml_is_returned_raw_with_an_error ... ok
+test links::wikilink_tests::wikilinks_resolve_by_name_path_and_anchor ... ok
+test metadata::tests::links_cover_wikilinks_embeds_and_relative_markdown ... ok
+test metadata::tests::tasks_cover_states_due_dates_and_tags_outside_code ... ok
+test metadata::tests::frontmatter_edits_create_blocks_quote_values_and_refuse_unsafe_input ... ok
+test tests::passages_skip_frontmatter_and_headings_and_keep_byte_offsets ... ok
+test tests::title_falls_back_to_the_file_name_and_bad_frontmatter_stays_text ... ok
+test tests::bm25_prefers_the_shorter_matching_passage_and_zscore_mixes_both ... ok
+test metadata::tests::tags_merge_frontmatter_and_prose_outside_code ... ok
+test metadata::tests::frontmatter_edits_keep_comments_and_untouched_keys ... ok
+test tests::tokens_fold_accents_keep_identifiers_and_stem ... ok
+test vector_codec::tests::crc32_matches_the_standard_check_value ... ok
+test vector_codec::tests::rejects_other_models_versions_and_damaged_headers ... ok
+test vector_codec::tests::round_trips_and_skips_damaged_and_torn_records ... ok
+test metadata::tests::properties_for_an_editor_keep_source_order_and_types ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bases.rs (target/debug/build/pkm-retrieval/b9834b9432045fed/out/bases-b9834b9432045fed)
+
+running 34 tests
+test date_format_without_a_time_is_midnight ... ok
+test date_format_and_to_fixed_are_not_unsupported ... ok
+test a_property_on_this_is_null ... ok
+test formulas_and_display_names ... ok
+test filters_combine_and_or_not ... ok
+test date_format_wrong_or_missing_argument_is_text ... ok
+test lambda_methods_are_not_unsupported ... ok
+test lambda_methods_on_a_non_list_are_unsupported ... ok
+test lambda_methods_on_a_missing_value_are_null ... ok
+test date_format_literals_and_other_characters ... ok
+test lambda_value_shadows_a_property_only_inside_the_lambda ... ok
+test in_folder_of_null_matches_nothing_and_the_empty_string_is_the_root ... ok
+test json_requests_for_the_apps ... ok
+test dates_compare_and_add_durations ... ok
+test lambda_methods_on_an_empty_list ... ok
+test list_filter_and_map_have_the_index ... ok
+test lambda_methods_with_a_missing_argument ... ok
+test list_filter_keeps_truthy_elements ... ok
+test list_map_returns_each_result ... ok
+test list_lambdas_nest_and_the_inner_value_shadows_the_outer ... ok
+test list_reduce_sums_and_joins_text ... ok
+test this_is_null_without_a_base_file ... ok
+test this_is_the_base_file_for_a_saved_base ... ok
+test number_to_fixed_wrong_or_missing_digits_is_zero ... ok
+test number_to_fixed_has_digits_zero_to_twenty ... ok
+test unsupported_parts_are_named_not_guessed ... ok
+test the_automatic_base_has_a_view_per_type ... ok
+test file_fields_tags_folders_and_links ... ok
+test date_format_every_token ... ok
+test golden_requests_match_their_json ... ok
+test typed_sort_groups_and_limit ... ok
+test number_to_fixed_rounds_half_away_from_zero ... ok
+test date_format_all_weekdays_and_months ... ok
+test review_mismatches_with_obsidian_are_fixed ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/golden.rs (target/debug/build/pkm-retrieval/ff96bbbfb86bbb1e/out/golden-ff96bbbfb86bbb1e)
+
+running 1 test
+test passages_bm25_and_hybrid_match_the_python_evaluation ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/graph.rs (target/debug/build/pkm-retrieval/ea83cae2a34140c5/out/graph-ea83cae2a34140c5)
+
+running 2 tests
+test links_become_edges_once_and_missing_notes_are_ghosts ... ok
+test a_local_graph_keeps_the_neighbourhood_and_the_limit_keeps_hubs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-sync/a5356f759ceb643c/out/pkm_sync-a5356f759ceb643c)
+
+running 14 tests
+test engine::tests::formats_display_times ... ok
+test api::tests::errors_carry_only_the_status_and_a_plain_code ... ok
+test envelope::tests::buckets_sizes ... ok
+test ids::tests::round_trips_and_refuses_malformed_ids ... ok
+test naming::tests::keys_fold_case_and_normalization ... ok
+test naming::tests::a_conflict_copy_names_its_origin ... ok
+test protocol::tests::validates_pushes ... ok
+test naming::tests::names_numbered_and_conflict_copies ... ok
+test naming::tests::collisions_resolve_the_same_way_in_any_order ... ok
+test envelope::tests::refuses_other_keys_bindings_and_tampering ... ok
+test protocol::tests::seals_and_opens_a_version ... ok
+test envelope::tests::refuses_non_canonical_padding ... ok
+test envelope::tests::round_trips_every_bucket_edge ... ok
+test protocol::tests::splits_large_files_into_ordered_full_chunks ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-sync-native/7449af9f78230443/out/pkm_sync_native-7449af9f78230443)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/pkm-sync-client.rs (target/debug/build/pkm-sync-native/6b6c1d0db602a6ba/out/pkm_sync_client-6b6c1d0db602a6ba)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/config.rs (target/debug/build/pkm-sync-native/713c301f93d89a8c/out/config-713c301f93d89a8c)
+
+running 7 tests
+test a_replica_has_one_owner ... ok
+test settings_and_secrets_must_be_private ... ok
+test unknown_settings_are_refused ... ok
+test settings_resolve_relative_paths_and_hide_secrets_in_errors ... ok
+test the_size_limit_is_in_mebibytes_and_zero_turns_it_off ... ok
+test a_ca_file_is_optional_and_checked ... ok
+test a_stopped_service_releases_the_replica ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-sync-server/7a67027191c76bd5/out/pkm_sync_server-7a67027191c76bd5)
+
+running 1 test
+test api::tests::strips_ports ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/pkm-sync-server/340d144c5d39e774/out/pkm_sync_server-340d144c5d39e774)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/engine.rs (target/debug/build/pkm-sync-server/267147813248bffa/out/engine-267147813248bffa)
+
+running 13 tests
+test another_key_cannot_read_the_vault ... ok
+test a_lost_reply_is_replayed_without_duplicates ... ok
+test a_new_device_receives_the_vault ... ok
+test edits_to_different_parts_merge_on_both_devices ... ok
+test hidden_folders_stay_on_each_device ... ok
+test overlapping_edits_keep_a_conflict_copy ... ok
+test path_collisions_resolve_the_same_way_everywhere ... ok
+test a_lost_acknowledged_push_is_sent_again ... ok
+test files_over_the_size_limit_stay_on_their_device ... ok
+test renames_and_deletes_follow_the_file ... ok
+test a_server_restored_from_an_older_backup_gets_back_what_it_lost ... ok
+test after_a_rewind_appended_lines_are_neither_lost_nor_doubled ... ok
+test attachments_sync_as_bytes_and_conflict_without_merging ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.33s
+
+     Running tests/pairing.rs (target/debug/build/pkm-sync-server/cb9696eb6d8f5ebe/out/pairing-cb9696eb6d8f5ebe)
+
+running 20 tests
+test database_files_are_owner_only_even_under_a_permissive_umask ... ok
+test a_forwarded_for_from_an_untrusted_peer_is_ignored ... ok
+test a_spoofed_forwarded_for_is_ignored_without_a_trusted_proxy ... ok
+test a_trusted_proxy_gives_each_forwarded_client_its_own_bucket ... ok
+test approval_is_required_before_a_token_exists ... ok
+test only_one_slot_is_active_per_vault ... ok
+test revoke_device_says_when_the_device_is_unknown_and_exits_nonzero ... ok
+test setup_code_after_a_vault_exists_says_the_server_is_already_set_up ... ok
+test setup_code_command_prints_the_code_to_stdout_only_once_per_store ... ok
+test pairing_message_size_is_capped_and_either_side_can_cancel ... ok
+test join_url_takes_its_scheme_from_forwarded_proto_only_from_a_trusted_proxy ... ok
+test a_second_unauthenticated_poster_is_refused_and_cannot_read ... ok
+test pairing_messages_are_capped ... ok
+test a_wrong_code_consumes_the_slot ... ok
+test slot_creation_and_setup_are_rate_limited ... ok
+test a_browser_pairs_through_the_server_and_receives_the_envelope ... ok
+test a_replayed_joiner_pake_frame_ends_the_slot ... ok
+test setup_code_is_single_use_and_leaves_no_code_or_key ... ok
+test a_revoked_token_gets_404_and_its_long_poll_closes ... ok
+test a_slot_expires_and_can_be_cancelled ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.24s
+
+     Running tests/store.rs (target/debug/build/pkm-sync-server/c2c6ad69bbe0d246/out/store-c2c6ad69bbe0d246)
+
+running 4 tests
+test tokens_vaults_and_restart ... ok
+test compare_and_swap_conflicts_and_replays ... ok
+test groups_apply_whole_and_pages_never_split_them ... ok
+test versions_wait_for_their_blobs ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-sync-web/d3ec740ac42787cc/out/pkm_sync_web-d3ec740ac42787cc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-syntax/2086f3259a5a290f/out/pkm_syntax-2086f3259a5a290f)
+
+running 4 tests
+test frontmatter::tests::keeps_yaml_comments_disjoint_from_ranges_for_opaque_values ... ok
+test frontmatter::tests::respects_quoted_colons_and_comment_markers ... ok
+test references::tests::recovers_omitted_definitions_in_order_with_their_source_bytes ... ok
+test references::tests::does_not_invent_invalid_definitions ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-vault-fs/4d59e0a512a7e38c/out/pkm_vault_fs-4d59e0a512a7e38c)
+
+running 48 tests
+test access::tests::scopes_match_whole_normalized_components ... ok
+test link_update::tests::a_ghost_link_that_would_start_resolving_is_reported ... ok
+test link_update::tests::attachments_of_the_moved_note_follow_it ... ok
+test link_update::tests::canvas_cards_follow_the_file_they_show ... ok
+test link_update::tests::relative_paths ... ok
+test link_update::tests::moving_a_note_fixes_its_own_relative_links_and_ambiguous_names ... ok
+test batch::tests::preview_plans_items_in_order_without_writing ... ok
+test link_update::tests::rename_keeps_every_link_style ... ok
+test link_update::tests::links_to_a_moved_sheet_keep_their_style_and_extension ... ok
+test note_info::tests::ranges_are_line_aligned_with_context ... ok
+test listing::tests::lists_direct_children_in_pages_without_touching_the_vault ... ok
+test note_info::tests::links_resolve_and_backlinks_find_every_kind ... ok
+test batch::tests::a_resent_typed_batch_keeps_the_time_of_its_first_attempt ... ok
+test check::tests::reports_leftovers_without_changing_anything ... ok
+test recovery::tests::deleting_the_live_note_after_target_check_does_not_recreate_it ... ok
+test recovery::tests::finish_returns_the_recovery_id_after_a_competing_write ... ok
+test recovery::tests::a_later_successful_edit_does_not_invalidate_a_completed_record ... ok
+test batch::tests::a_replay_finishes_the_link_updates_of_an_interrupted_move ... ok
+test batch::tests::set_frontmatter_edits_keys_replays_and_refuses_unsafe_notes ... ok
+test batch::tests::interrupted_batch_uses_the_durable_recovery_id_even_when_live_matches_proposal ... ok
+test recovery::tests::hard_linked_note_is_rejected_without_writing_a_recovery_record ... ok
+test recovery::tests::an_exchange_found_after_a_crash_stays_applied_through_later_edits ... ok
+test recovery::tests::reopening_after_exchange_keeps_a_last_instant_external_rename_and_a_second_replacement ... ok
+test rename::tests::refuses_to_replace_and_keeps_bytes ... ok
+test batch::tests::a_replay_finishes_interrupted_moves_of_bases ... ok
+test recovery::tests::normal_edit_retains_the_displaced_inode_for_a_later_open_handle_write ... ok
+test recovery::tests::reopening_before_exchange_reports_prepared_and_leaves_the_live_path_alone ... ok
+test sealed::tests::seals_reads_legacy_and_refuses_damage ... ok
+test staging::tests::dropped_named_staging_is_removed_and_the_target_kept ... ok
+test staging::tests::named_staging_replaces_the_target_and_leaves_nothing_else ... ok
+test tests::notices_external_save_after_staging ... ok
+test search::tests::utf8_citations_and_cursors_survive_only_their_original_results ... ok
+test tests::refuses_to_overwrite_an_attribute_changed_after_staging ... ok
+test typed::config_dir_tests::pkm_config_dir_comes_before_the_platform_folders ... ok
+test tasks::tests::filters_sort_and_paginate_tasks ... ok
+test check::tests::damaged_state_is_reported_and_refused ... ok
+test recovery::tests::acknowledging_a_prepared_record_abandons_its_proposal ... ok
+test vector_store::tests::another_identity_starts_empty_and_compaction_keeps_given_entries ... ok
+test vector_store::tests::the_cache_is_private ... ok
+test vector_store::tests::appends_reloads_and_ignores_a_torn_tail ... ok
+test recovery::tests::recovery_survives_abrupt_process_exit_on_either_side_of_exchange ... ok
+test batch::tests::recovers_a_pending_write_after_reopening_the_journal ... ok
+test tests::named_staging_saves_and_cleans_up_like_android ... ok
+test recovery::tests::recovery_records_and_pruning_follow_scopes_and_are_audited ... ok
+test recovery::tests::acknowledgment_is_bound_to_versions_and_releases_a_blocked_note ... ok
+test recovery::tests::pruning_keeps_new_quiet_and_unreviewed_records ... ok
+test recovery::tests::pruning_refuses_future_times_and_restores_changed_or_interrupted_records ... ok
+test vector_store::tests::a_held_lock_skips_persistence_without_blocking ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/bases.rs (target/debug/build/pkm-vault-fs/8a54de2690ff224f/out/bases-8a54de2690ff224f)
+
+running 7 tests
+test listings_show_saved_bases_only_with_all_kinds ... ok
+test base_files_are_checked ... ok
+test this_is_the_saved_base_file_through_the_vault ... ok
+test the_graph_covers_readable_notes_only ... ok
+test folder_scopes_apply_to_rows_and_counts ... ok
+test other_files_are_rows_with_file_facts ... ok
+test a_saved_base_and_the_automatic_base_over_the_vault ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/conflicts.rs (target/debug/build/pkm-vault-fs/c0ec306b58bc6f01/out/conflicts-c0ec306b58bc6f01)
+
+running 8 tests
+test a_binary_copy_is_resolved_as_bytes ... ok
+test a_client_without_write_scope_there_cannot_resolve ... ok
+test copies_of_both_kinds_are_listed_with_revisions ... ok
+test using_the_copy_keeps_the_notes_old_version_in_the_resolved_folder ... ok
+test an_orphan_copy_is_restored_as_its_note ... ok
+test keeping_the_note_moves_the_copy_to_the_resolved_folder ... ok
+test stale_revisions_and_other_names_change_nothing ... ok
+test a_renamed_or_replaced_note_is_not_restored_or_replaced ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/linux_exchange.rs (target/debug/build/pkm-vault-fs/d6d5cf8601e0ad1c/out/linux_exchange-d6d5cf8601e0ad1c)
+
+running 6 tests
+test exchange_keeps_metadata_on_the_displaced_inode ... ok
+test displaced_inode_captures_writes_from_an_editor_with_an_existing_handle ... ok
+test exchange_preserves_external_rename_after_last_revision_check ... ok
+test exchange_refuses_to_recreate_a_concurrently_deleted_note ... ok
+test vault_edit_rejects_set_id_permissions ... ok
+test vault_edit_keeps_ownership_mode_and_extended_attributes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/move_files.rs (target/debug/build/pkm-vault-fs/ba2626ce362826dd/out/move_files-ba2626ce362826dd)
+
+running 8 tests
+test a_card_that_would_start_showing_the_moved_file_is_a_problem ... ok
+test canvases_outside_the_scopes_are_problems ... ok
+test an_invalid_canvas_is_skipped_and_kept ... ok
+test canvas_cards_follow_a_moved_note_and_keep_their_subpath ... ok
+test a_sheet_moves_with_every_link_and_card_and_nothing_else ... ok
+test a_canvas_changed_after_the_preview_refuses_the_move ... ok
+test a_canvas_and_a_base_move_byte_for_byte ... ok
+test moves_of_sheets_canvases_and_bases_are_checked ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/moves.rs (target/debug/build/pkm-vault-fs/e73281a0ba9f4588/out/moves-e73281a0ba9f4588)
+
+running 5 tests
+test a_bare_name_that_becomes_ambiguous_gets_a_path ... ok
+test targets_scopes_and_batch_shape_are_checked ... ok
+test a_moved_note_keeps_its_relative_links_working ... ok
+test an_external_edit_after_preview_refuses_the_move ... ok
+test a_previewed_move_updates_every_link_and_nothing_else ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/scope_audit.rs (target/debug/build/pkm-vault-fs/5db70c36b9490bc3/out/scope_audit-5db70c36b9490bc3)
+
+running 8 tests
+test scopes_and_logs_are_validated ... ok
+test external_changes_and_bad_reasons_write_nothing ... ok
+test reads_stay_inside_the_read_scope ... ok
+test writes_outside_the_write_scope_are_refused_without_audit_records ... ok
+test a_write_that_cannot_be_audited_is_not_made ... ok
+test applied_writes_leave_paired_records_without_note_text ... ok
+test views_share_the_vault_with_their_own_scopes_and_client ... ok
+test batch_journals_are_kept_per_client ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/sheets.rs (target/debug/build/pkm-vault-fs/759731c49b419ef1/out/sheets-759731c49b419ef1)
+
+running 5 tests
+test a_sheet_reads_in_pages_and_sets_one_cell ... ok
+test a_list_of_canvas_changes_is_one_revision_checked_write ... ok
+test a_sheet_is_listed_read_and_edited_cell_by_cell ... ok
+test a_canvas_is_listed_and_read_but_not_changed_by_note_operations ... ok
+test note_operations_on_a_sheet_are_rejected_and_change_nothing ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sync_replica.rs (target/debug/build/pkm-vault-fs/c1d68ac7a31ac831/out/sync_replica-c1d68ac7a31ac831)
+
+running 4 tests
+test scopes_limit_what_sync_sees_and_writes ... ok
+test later_scans_see_edits_that_keep_size_and_modification_time ... ok
+test a_size_limited_scan_lists_large_files_apart_without_reading_them ... ok
+test whole_file_operations_check_revisions_and_preserve_other_bytes ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/typed_notes.rs (target/debug/build/pkm-vault-fs/fdfc5f15c71ac826/out/typed_notes-fdfc5f15c71ac826)
+
+running 6 tests
+test a_typed_create_does_not_follow_a_symlinked_folder ... ok
+test a_note_of_the_same_name_elsewhere_is_never_duplicated ... ok
+test a_folder_named_like_a_missing_one_is_not_duplicated ... ok
+test a_meeting_lands_in_new_dated_folders_and_nothing_else_changes ... ok
+test an_unknown_type_or_bad_time_is_refused ... ok
+test a_missing_required_property_rejects_the_batch_before_any_folder_exists ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vault.rs (target/debug/build/pkm-vault-fs/42ebda261d1b9848/out/vault-42ebda261d1b9848)
+
+running 7 tests
+test rejects_paths_outside_the_vault_and_non_markdown_files ... ok
+test opening_and_reading_preserve_the_entire_vault ... ok
+test replacement_preserves_note_permissions ... ok
+test refuses_symbolic_links_to_files_and_directories ... ok
+test concurrent_application_saves_from_one_revision_accept_one_edit ... ok
+test saves_only_the_requested_range_and_detects_a_stale_editor ... ok
+test search_tag_filter_applies_before_ranking_and_pagination ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vector_store.rs (target/debug/build/pkm-vault-fs/00f7cfe77080ed10/out/vector_store-00f7cfe77080ed10)
+
+running 3 tests
+test index_status_reports_pending_passages_until_they_are_embedded ... ok
+test a_damaged_store_only_costs_re_embedding ... ok
+test restart_reuses_vectors_and_edits_embed_only_changed_passages ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/pkm-web/dace23cde396b987/out/pkm_web-dace23cde396b987)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/bases.rs (target/debug/build/pkm-web/6d5c00ff98f50256/out/bases-6d5c00ff98f50256)
+
+running 2 tests
+test without_a_path_this_is_null ... ok
+test the_path_gives_this_its_folder ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/boundary.rs (target/debug/build/pkm-web/91c63587acef87c1/out/boundary-91c63587acef87c1)
+
+running 3 tests
+test rejects_invalid_input ... ok
+test revision_matches_core_and_is_lowercase_hex ... ok
+test edit_preserves_other_bytes_and_reports_conflicts ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/canvas.rs (target/debug/build/pkm-web/54057d15794a1390/out/canvas-54057d15794a1390)
+
+running 3 tests
+test the_c_abi_returns_the_plan_in_the_result_buffer ... ok
+test a_list_of_changes_is_one_patch_in_the_files_layout ... ok
+test errors_carry_the_codes_of_mcp ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/typed.rs (target/debug/build/pkm-web/84663605c3ddef23/out/typed-84663605c3ddef23)
+
+running 4 tests
+test the_web_offers_the_desktops_presets ... ok
+test errors_carry_the_same_codes_as_mcp ... ok
+test the_plain_default_and_the_type_list ... ok
+test the_web_makes_the_same_note_as_desktop_and_mcp ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_embed
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_mesh
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_mesh_iroh
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_mesh_native
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_pairing
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_profile
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_retrieval
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_sync
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_sync_native
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_sync_server
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_sync_web
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_syntax
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_vault_fs
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests pkm_web
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+== wasm (pkm-sync, pkm-web, pkm-sync-web, pkm-profile, pkm-mesh)
+   Compiling version_check v0.9.5
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+    Checking typenum v1.20.1
+    Checking subtle v2.6.1
+    Checking cfg-if v1.0.5
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.23
+   Compiling serde v1.0.229
+    Checking tinyvec v1.13.3
+   Compiling wasm-bindgen-shared v0.2.130
+   Compiling serde_json v1.0.154
+    Checking itoa v1.0.19
+    Checking memchr v2.8.3
+    Checking zeroize v1.9.2
+   Compiling semver v1.0.28
+   Compiling rustversion v1.0.23
+   Compiling phf_shared v0.14.0
+   Compiling fastrand v2.5.0
+    Checking unicode-normalization v0.1.26
+   Compiling generic-array v0.14.7
+   Compiling rustc_version v0.4.1
+    Checking foldhash v0.2.0
+   Compiling phf_generator v0.14.0
+    Checking opaque-debug v0.3.1
+   Compiling bumpalo v3.20.4
+   Compiling getrandom v0.3.4
+    Checking hashbrown v0.17.2
+    Checking unicode-ident v1.0.27
+   Compiling phf_codegen v0.14.0
+    Checking rand_core v0.6.4
+   Compiling entities v1.0.1
+    Checking siphasher v1.0.4
+    Checking similar v2.7.0
+    Checking futures-core v0.3.34
+   Compiling curve25519-dalek v4.1.3
+    Checking arraydeque v0.5.1
+   Compiling comrak v1.3.0 (/var/home/ondreu/rust-pkm-dev/third_party/comrak)
+    Checking futures-task v0.3.34
+    Checking arrayvec v0.7.9
+   Compiling syn v3.0.10
+    Checking pin-project-lite v0.2.19
+    Checking slab v0.4.12
+    Checking fearless_simd v1.3.0
+    Checking phf v0.14.0
+    Checking hashlink v0.12.2
+    Checking caseless v0.2.2
+    Checking hex-conservative v0.2.3
+    Checking futures-util v0.3.34
+    Checking smallvec v1.16.6
+   Compiling wasm-bindgen v0.2.130
+    Checking finl_unicode v1.5.1
+    Checking signature v2.2.0
+    Checking typed-arena v2.0.2
+    Checking crypto-common v0.1.7
+    Checking block-buffer v0.10.4
+    Checking inout v0.1.4
+    Checking universal-hash v0.5.1
+    Checking aead v0.5.2
+    Checking yaml-rust2 v0.13.2
+    Checking digest v0.10.7
+    Checking rustc-hash v2.1.4
+    Checking poly1305 v0.8.0
+    Checking cipher v0.4.4
+    Checking ed25519 v2.2.3
+    Checking bitcoin_hashes v0.14.101
+    Checking base64 v0.23.1
+    Checking sha2 v0.10.9
+    Checking hmac v0.12.1
+    Checking chacha20 v0.9.1
+    Checking hkdf v0.12.4
+    Checking chacha20poly1305 v0.10.1
+    Checking spake2 v0.4.0
+    Checking ed25519-dalek v2.2.0
+   Compiling wasm-bindgen-macro-support v0.2.130
+   Compiling serde_derive v1.0.229
+   Compiling fearless_simd_macros v0.1.0
+    Checking memchr-n v0.1.10
+    Checking pkm-core v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-core)
+    Checking pkm-pairing v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-pairing)
+    Checking pkm-retrieval v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-retrieval)
+    Checking bip39 v2.2.2
+    Checking pkm-profile v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-profile)
+    Checking pkm-syntax v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-syntax)
+    Checking pkm-sync v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync)
+    Checking pkm-mesh v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mesh)
+    Checking pkm-web v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-web)
+   Compiling wasm-bindgen-macro v0.2.130
+    Checking js-sys v0.3.107
+    Checking wasm-bindgen-futures v0.4.80
+    Checking pkm-sync-web v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync-web)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.61s
+
+== build
+   Compiling schemars v1.2.3
+   Compiling tokio v1.54.1
+   Compiling pkm-retrieval v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-retrieval)
+   Compiling tract-nnef v0.23.11
+   Compiling pkm-profile v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-profile)
+   Compiling serde_urlencoded v0.7.1
+   Compiling pkm-pairing v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-pairing)
+   Compiling rusqlite v0.43.0
+   Compiling tokenizers v0.22.2
+   Compiling pkm-core v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-core)
+   Compiling pkm-vault-fs v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-vault-fs)
+   Compiling pkm-sync v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync)
+   Compiling pkm-mesh v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mesh)
+   Compiling tract-extra v0.23.11
+   Compiling tract-transformers v0.23.11
+   Compiling hyper v1.13.0
+   Compiling tower v0.5.3
+   Compiling tract-onnx-opl v0.23.11
+   Compiling tokio-stream v0.1.19
+   Compiling tokio-util v0.7.20
+   Compiling rmcp v3.12.1
+   Compiling hyper-util v0.1.21
+   Compiling axum v0.8.9
+   Compiling pkm-mesh-native v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mesh-native)
+   Compiling pkm-sync-native v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync-native)
+   Compiling tract-onnx v0.23.11
+   Compiling pkm-sync-server v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync-server)
+   Compiling pkm-embed v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-embed)
+   Compiling pkm-mcp v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-mcp)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 31.67s
+
+== MCP smoke (plain, batch state, recovery state)
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+MCP smoke test passed: read-only, save, read-back, external edit conflict
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: recording writes in /tmp/pkm-mcp-state-6brqdsxm/audit.jsonl
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: vault profile 33c45b26b67a87f55839e940d19b96854728e49432b753feed93501594802e74
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: vault profile 33c45b26b67a87f55839e940d19b96854728e49432b753feed93501594802e74
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: vault profile 33c45b26b67a87f55839e940d19b96854728e49432b753feed93501594802e74
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+MCP batch smoke passed: partial outcomes, restart and replay, deduplication, cursor and citations
+MCP move smoke passed: preview, link updates, stale preview refused, sheet with link and canvas card, base, bytes
+MCP scope smoke passed: read and write scopes, hidden notes, audit records, external edit
+MCP typed note smoke passed: note types, dry run, dated folder, idempotent resend, duplicate name, undeclared property
+MCP smoke test passed: read-only, save, read-back, external edit conflict
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+MCP batch smoke passed: partial outcomes, restart and replay, deduplication, cursor and citations
+MCP recovery smoke passed: receipts, restart, late write, acknowledgment across edits, pruning
+MCP smoke test passed: read-only, save, read-back, external edit conflict
+
+== MCP over HTTP
+MCP HTTP smoke passed: token file, bearer auth, Host and Origin checks, sessions, edit, conflict, per-token clients with scopes and audit
+
+== crash points
+crash point staged: passed
+crash point audit_intent: passed
+crash point audit_written: passed
+crash point batch_pending: passed
+crash point batch_applied: passed
+crash point recovery_prepared: passed
+crash point recovery_exchanged: passed
+crash point move_renamed: passed
+crash point move_link_updated: passed
+MCP crash harness passed: 9 crash points
+
+== sync failures
+sync point staged_file: passed
+sync point note_directory: passed
+sync point note_directory_batch: passed
+sync point created_file: passed
+sync point created_directory: passed
+sync point journal_file: passed
+sync point journal_directory: passed
+sync point move_directories: passed
+MCP sync fault harness passed: 8 scenarios
+
+== sync server
+Sync server smoke passed: auth, Host, blobs, push, replay, conflict, groups, paging, rewound history, long poll, SSE, prompt shutdown, restart, CORS origins
+
+== two vaults
+Two-vault sync passed: bytes, attachments, hidden files untouched, merge, conflict copies for a note and an attachment, rename, delete, latency 0.07 s
+
+== MCP with sync
+sync_mcp passed: long-poll latency 0.308 s
+
+== MCP with serverless sync
+mesh_mcp passed: edit out 1.10 s, edit in 1.41 s
+
+== power cut (process kills only)
+power cut harness: cut kill, seed 3309630026
+vault round 1: passed: sent 1568, acknowledged 1567 before the cut and 1567 in all, on disk 1567, resent tasks 1568 to 1568; --check findings none
+vault round 2: passed: sent 1519, acknowledged 1518 before the cut and 1518 in all, on disk 1518, resent tasks 1519 to 1519; --check findings ['pending_batch_items', 'unpaired_audit_intents']
+server round 1: passed: Laptop wrote 216 (acknowledged 215), Desktop wrote 215 (acknowledged 214); 429 versions accepted before the cut, 429 on disk; 0 rewound syncs; converged
+server round 2: passed: Laptop wrote 258 (acknowledged 257), Desktop wrote 259 (acknowledged 258); 515 versions accepted before the cut, 515 on disk; 0 rewound syncs; converged
+client round 1: passed: saved 325 before the cut, 325 in all, 325 on disk, 325 after converging (pushed 324)
+client round 2: passed: saved 167 before the cut, 167 in all, 167 on disk, 167 after converging (pushed 166)
+Power cut harness passed: 6 rounds (vault, server, client), cut kill, seed 3309630026
+
+== frontend type checks
+
+> pkm-web-spike@0.1.0 sync-wasm
+> cargo build --locked --release --target wasm32-unknown-unknown -p pkm-sync-web && wasm-bindgen --target web --out-dir src/generated ../../target/wasm32-unknown-unknown/release/pkm_sync_web.wasm
+
+   Compiling version_check v0.9.5
+   Compiling typenum v1.20.1
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling wasm-bindgen-shared v0.2.130
+   Compiling cfg-if v1.0.5
+   Compiling rustversion v1.0.23
+   Compiling serde_core v1.0.229
+   Compiling bumpalo v3.20.4
+   Compiling zmij v1.0.23
+   Compiling subtle v2.6.1
+   Compiling serde_json v1.0.154
+   Compiling zeroize v1.9.2
+   Compiling serde v1.0.229
+   Compiling opaque-debug v0.3.1
+   Compiling generic-array v0.14.7
+   Compiling memchr v2.8.3
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-core v0.3.34
+   Compiling itoa v1.0.19
+   Compiling tinyvec v1.13.3
+   Compiling futures-task v0.3.34
+   Compiling getrandom v0.3.4
+   Compiling slab v0.4.12
+   Compiling similar v2.7.0
+   Compiling base64 v0.23.1
+   Compiling futures-util v0.3.34
+   Compiling wasm-bindgen v0.2.130
+   Compiling unicode-normalization v0.1.26
+   Compiling syn v3.0.10
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling inout v0.1.4
+   Compiling universal-hash v0.5.1
+   Compiling aead v0.5.2
+   Compiling cipher v0.4.4
+   Compiling digest v0.10.7
+   Compiling poly1305 v0.8.0
+   Compiling sha2 v0.10.9
+   Compiling chacha20 v0.9.1
+   Compiling chacha20poly1305 v0.10.1
+   Compiling wasm-bindgen-macro-support v0.2.130
+   Compiling serde_derive v1.0.229
+   Compiling pkm-core v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-core)
+   Compiling wasm-bindgen-macro v0.2.130
+   Compiling pkm-sync v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync)
+   Compiling js-sys v0.3.107
+   Compiling wasm-bindgen-futures v0.4.80
+   Compiling pkm-sync-web v0.1.0 (/var/home/ondreu/rust-pkm-dev/crates/pkm-sync-web)
+    Finished `release` profile [optimized] target(s) in 13.13s
+npm notice
+npm notice New major version of npm available! 11.17.0 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+
+added 24 packages in 4s
+npm warn allow-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn allow-scripts   esbuild@0.28.2 (postinstall: node install.js)
+npm warn allow-scripts
+npm warn allow-scripts Run `npm approve-scripts --allow-scripts-pending` to review, or `npm approve-scripts <pkg>` to allow.
+
+added 22 packages in 2s
+npm warn allow-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn allow-scripts   esbuild@0.28.2 (postinstall: node install.js)
+npm warn allow-scripts
+npm warn allow-scripts Run `npm approve-scripts --allow-scripts-pending` to review, or `npm approve-scripts <pkg>` to allow.
+
+== shared UI tests
+✔ an empty or damaged list reads as none (2.137124ms)
+✔ create() returns a new app vault with its own storage name and adds it to the list (4.367691ms)
+✔ create() refuses an empty name and a duplicate name, adding nothing (0.641452ms)
+✔ list() puts the most recently opened vault first, and touch() moves a vault up (0.403434ms)
+✔ get() returns the vault with that id, or null (0.24739ms)
+✔ forget() removes only the given vault from the list (0.361538ms)
+✔ damaged entries are skipped and valid entries are kept (0.234241ms)
+✔ newId() fills 16 bytes as hex, and by default gives 32 random hex characters (0.266904ms)
+✔ vaults opened in the same second are listed the most recently opened first (0.471279ms)
+✔ a card moves alone (3.492488ms)
+✔ a group takes nodes entirely inside it, through nested groups, and leaves a node partly inside (0.339645ms)
+✔ unknown ids are skipped and each node counts once (0.247879ms)
+✔ new ids are 16 hex digits and avoid taken ones (0.38392ms)
+✔ long unchanged runs fold to a count, keeping context around changes (2.554196ms)
+✔ the review label counts copies (0.32104ms)
+✔ the conflict store shares one load and keeps the last list on failure (0.624036ms)
+✔ the device map says how each device is reached and who added it (1.697458ms)
+✔ the pill is ok only when sync works and another device synced recently (0.43365ms)
+✔ this device sits in the middle and the others around it; removed ones are not placed (0.467642ms)
+✔ maps a browser selection to exact source bytes across mixed line endings (1.938414ms)
+✔ maps a selected newline to the entire CRLF and rejects split surrogate pairs (0.495969ms)
+✔ a session patch touches only the changed bytes and keeps other line endings (1.970867ms)
+✔ no change, or retyping the same text, sends nothing (0.155694ms)
+✔ duplicate lines with different endings keep their own endings (Iris's case) (0.242075ms)
+✔ hunks are exact and keep surrogate pairs whole (0.829879ms)
+✔ deleting across a CRLF removes both bytes (0.196681ms)
+✔ the diff never splits a surrogate pair (0.142965ms)
+✔ a task toggle is one byte, and a unit is found again by its hash (0.265086ms)
+✔ inline Markdown renders for display only (2.049344ms)
+✔ comments and inline fields (0.503873ms)
+✔ table cells and properties (0.712934ms)
+✔ random edits: the patched note reads as typed, and kept lines keep their endings (23.091914ms)
+✔ date links read as relative dates (18.515301ms)
+✔ folder pages from flat paths: folders first, hidden skipped, only notes and bases (2.254908ms)
+✔ sheet columns are named like a spreadsheet's (0.793718ms)
+✔ the quick switcher ranks names before paths and finds accents (2.14139ms)
+✔ the graph layout is deterministic, inside the frame, and keeps links short (4.237876ms)
+✔ color schemes set the base colors and derive the rest (1.958697ms)
+✔ a canvas file is read into nodes and edges, skipping what cannot be drawn (4.194581ms)
+✔ an Excalidraw note is unpacked and read; what is not drawn is named (4.495548ms)
+ℹ tests 40
+ℹ suites 0
+ℹ pass 40
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 250.878631
+
+All checks passed.
