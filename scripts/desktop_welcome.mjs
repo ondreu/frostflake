@@ -371,6 +371,7 @@ try {
     const inputs = document.querySelectorAll('[data-import-wizard] input');
     set.call(inputs[0], ${JSON.stringify(importSource)}); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
     set.call(inputs[1], ${JSON.stringify(importDestination)}); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));`);
+  await window.until("return document.querySelector('[data-import-wizard] button[type=submit]')?.disabled === false");
   await window.click(await window.button("Preview import"));
   await window.until("return document.querySelector('[data-import-counts]') !== null");
   assert.match(await window.run("return document.querySelector('[data-import-destination]').textContent"), /Imported notes/);

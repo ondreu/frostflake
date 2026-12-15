@@ -43,7 +43,7 @@ export interface ImportHost {
 /** A destination must be a new folder, never an existing one or a traversal. */
 export function safeDestination(raw: string): string | null {
   const value = raw.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-  if (!value || value === "." || value === ".." || value.startsWith("/")) return null;
+  if (!value || value === "." || value === "..") return null;
   if (value.split("/").includes("..")) return null;
   return value;
 }

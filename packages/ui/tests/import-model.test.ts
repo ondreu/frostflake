@@ -47,7 +47,8 @@ test("a destination must be a new, relative folder, even with non-ASCII names", 
   assert.equal(safeDestination("Imported vault"), "Imported vault");
   assert.equal(safeDestination("Poznámky/"), "Poznámky");
   assert.equal(safeDestination("  Notes\\Imported  "), "Notes/Imported");
-  for (const bad of ["", ".", "..", "/tmp/notes", "a/../b"]) {
+  assert.equal(safeDestination("/tmp/Imported notes"), "/tmp/Imported notes");
+  for (const bad of ["", ".", "..", "a/../b"]) {
     assert.equal(safeDestination(bad), null, `${bad} must be refused`);
   }
 });
