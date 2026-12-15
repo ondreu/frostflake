@@ -10,7 +10,7 @@ use pkm_vault_fs::{
 };
 
 /// Fixed timestamp: 2026-12-15 12:00:00 UTC.
-const NOW: i64 = 1_765_798_800_000;
+const NOW: i64 = 1_797_336_000_000;
 
 fn put(path: &Path, bytes: &[u8]) {
     if let Some(parent) = path.parent() {

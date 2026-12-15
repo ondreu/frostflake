@@ -27,7 +27,6 @@ pub const MANIFEST_NAME: &str = "frostflake-manifest.json";
 pub const BACKUP_SCHEMA: u32 = 1;
 /// No single vault file larger than this goes into a backup.
 const MAX_FILE_BYTES: u64 = 512 * 1_000_000;
-const COPY_BUFFER: usize = 64 * 1024;
 
 /// One file recorded in a backup manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
