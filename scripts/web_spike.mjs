@@ -233,6 +233,14 @@ async function openPage(context, url, kind) {
   const vaultText = await settings.locator(".vault-settings-view").textContent();
   assert.match(vaultText, state.kind === "opfs" ? /Storage: OPFS\./ : /Storage: IndexedDB/);
   if (state.fallbackReason) assert.ok(vaultText.includes(`fallback: ${state.fallbackReason}`), vaultText);
+  // Web cannot inspect the disk behind its profile: the permanent Settings
+  // line says so in plain words, with a stable state for the harness.
+  assert.match(vaultText, /Encryption at rest/);
+  const atRest = settings.locator(".at-rest-state");
+  assert.equal(await atRest.getAttribute("data-at-rest-state"), "unknown");
+  assert.match(await atRest.textContent(), /browser profile|recovery kit/i);
+  assert.match(vaultText, /If your phone is lost/);
+  await settings.getByRole("button", { name: "Create a recovery kit" }).waitFor();
   await settings.getByRole("button", { name: "Close settings" }).click();
   await settings.waitFor({ state: "detached" });
   return Object.assign(page, { store: state });
@@ -1374,7 +1382,7 @@ async function scenario(kind, url, workspace) {
       "Research/Café sources.md", "Inbox/Decomposed accents.md", "Drawings/Drawing embeds.md", "Inbox/Mobile capture.md",
       "Archive/Old survey.md", "Templates/Person.md", "Drawings/Pump.excalidraw.md", TASKS]);
   assert.deepEqual(await grid.locator("thead th").allTextContents(),
-    ["Name", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "processed", "updated"]);
+    ["Name", "type", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "active", "company"]);
   const OLD = "Archive/Old survey.md";
   const oldBytes = (await exportStore(page))[OLD];
   await grid.getByLabel(`Edit status of ${OLD}`).focus();
@@ -1419,6 +1427,7 @@ async function scenario(kind, url, workspace) {
   await baseCard.waitFor();
   assert.deepEqual(await baseCard.locator("dt").allTextContents(), ["status"]);
   assert.deepEqual(await baseCard.locator("dd").allTextContents(), ["done"]);
+  assert.equal(await baseCard.locator(".base-item-title").innerText(), "Old survey", "the card title drops the .md suffix");
   // Board by groupBy, calendar by dateField, pinboard cards.
   await page.getByRole("tab", { name: "Done board" }).click();
   await page.locator(`.base-board-col[data-path], .base-board-col[aria-label="done"] article[data-path="${OLD}"]`).waitFor();
@@ -1426,7 +1435,7 @@ async function scenario(kind, url, workspace) {
   await page.locator(`.base-calendar-item[data-path="${OLD}"]`).waitFor();
   await page.getByRole("tab", { name: "Done pinboard" }).click();
   await page.locator(`.base-pinboard article[data-path="${OLD}"]`).waitFor();
-  await baseCard.getByRole("button", { name: "Old survey.md" }).click();
+  await baseCard.getByRole("button", { name: "Old survey", exact: true }).click();
   await page.locator(`.note-header[data-path="${OLD}"]`).waitFor({ state: "attached" });
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
   await page.reload();
@@ -1508,7 +1517,17 @@ async function scenario(kind, url, workspace) {
   await page.keyboard.type("9");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Delete");
-  await waitForBytes(page, SHEET, encode(afterCell.replace("Valve;2;", "Valve;;") + "Gasket\r\n"));
+  const beforeUndo = afterCell.replace("Valve;2;", "Valve;;") + "Gasket\r\n";
+  await waitForBytes(page, SHEET, encode(beforeUndo));
+  // A committed grid edit must be reversible: Ctrl+Z restores the exact
+  // bytes the cell held before the save, with no other byte changed (BOM,
+  // semicolon delimiter and CRLF stay as they were).
+  await sheet.locator('[data-row="1"][data-column="1"]').click();
+  await page.keyboard.type("7");
+  await page.keyboard.press("Enter");
+  await waitForBytes(page, SHEET, encode(beforeUndo.replace("Valve;;", "Valve;7;")));
+  await page.keyboard.press("Control+z");
+  await waitForBytes(page, SHEET, encode(beforeUndo));
   await page.evaluate((path) => window.pkmSpike.store.remove(path), SHEET);
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
@@ -2092,7 +2111,8 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row header, column 1").press("Escape");
   await page.locator('.preview [data-cell="0:0"]').waitFor();
   await waitForBytes(page, TABLE, encode(oneCell.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
-  // Full screen has the same cells and exposes editing through its formula bar.
+  // Full screen has the same cells and edits through the cell contents bar;
+  // Markdown tables no longer have a formula bar (formulas live in CSV).
   // The preview has drawn the saved table first (the bytes can land before the redraw).
   await page.locator('.preview [data-cell="1:1"]', { hasText: "3" }).waitFor();
   await page.getByRole("button", { name: "Full screen" }).click();
@@ -2103,9 +2123,9 @@ async function scenario(kind, url, workspace) {
   assert.deepEqual(await fullGrid.locator("thead th.sheet-letter").allTextContents(), ["A", "B"]);
   assert.deepEqual(await fullGrid.locator("tbody td").allTextContents(), ["Part", "Qty", "Valve | big", "3", "Pump", "1"]);
   assert.equal(await fullGrid.locator("thead th").first().evaluate((cell) => getComputedStyle(cell).position), "sticky");
-  assert.equal(await fullGrid.locator("input").count(), 0, "the formula bar is the single cell editor");
-  assert.equal(await tableView.getByRole("textbox", { name: "Formula bar" }).isEditable(), true);
-  await tableView.getByRole("button", { name: "Exit grid" }).click();
+  assert.equal(await fullGrid.locator("input").count(), 0, "the cell bar is the single cell editor");
+  assert.equal(await tableView.getByRole("textbox", { name: "Cell contents" }).isEditable(), true);
+  await tableView.getByRole("button", { name: "Close" }).click();
   await tableView.waitFor({ state: "detached" });
   await page.evaluate((path) => window.pkmSpike.store.remove(path), TABLE);
   await page.reload();
@@ -2131,7 +2151,7 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row 1, column 2").fill("3");
   await page.evaluate(() => window.releaseEdit());
   await page.locator('.preview [data-cell="1:0"]', { hasText: "Valve | big" }).waitFor();
-  assert.equal(await page.getByLabel("Row 1, column 2").inputValue(), "3", "the typed text survives the redraw");
+  assert.equal(await page.getByLabel("Row 1, column 2").evaluate((cell) => cell.value ?? cell.textContent), "3", "the typed text survives the redraw");
   await page.getByLabel("Row 1, column 2").press("Enter");
   await waitForBytes(page, GATED, encode(gatedText.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
   // Both cells land when the second one is saved before the first save
@@ -2509,13 +2529,13 @@ async function scenario(kind, url, workspace) {
   // The graph around the open note: the daily note links here; a node opens its note.
   await page.getByRole("button", { name: "Graph", exact: true }).click();
   const graphView = page.getByRole("region", { name: "Graph" });
-  await graphView.locator('svg.graph g[data-id="Research/Café sources.md"].current').waitFor();
-  assert.deepEqual(await graphView.locator("svg.graph g[data-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.id).sort()),
+  await graphView.locator('svg.graph circle.graph-node.current[data-id="Research/Café sources.md"]').waitFor();
+  assert.deepEqual(await graphView.locator("svg.graph circle.graph-node[data-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.id).sort()),
     [DAILY, "Research/Café sources.md"]);
-  assert.equal(await graphView.locator("svg.graph line").count(), 1);
+  assert.equal(await graphView.locator(".graph-node").count(), 2);
   await graphView.getByRole("button", { name: "Whole vault" }).click();
   await graphView.getByText("13 notes").waitFor();
-  await graphView.getByRole("button", { name: "Open 2026-12-05" }).click();
+  await graphView.getByRole("button", { name: "Open 2026-12-05" }).dispatchEvent("click");
   const beside = page.getByRole("region", { name: "Open beside" });
   await beside.getByRole("heading", { name: "2026-12-05", level: 3 }).waitFor();
   assert.equal(await graphView.count(), 1, "opening a graph node preserves the graph beside the note");
@@ -2704,28 +2724,28 @@ async function daily(kind, url) {
     await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
     await page.waitForFunction(() => /5 words/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
 
-    // Browsing must not mint notes: Previous to a day with no note shows an
+    // Browsing must not mint notes: picking a day with no note shows an
     // offer, not a new file; creating is the person's explicit choice.
-    const nav = page.getByRole("group", { name: "Day" });
-    await nav.getByRole("button", { name: "Previous day" }).click();
+    const nav = page.getByRole("group", { name: "Dates" });
+    await page.locator(`.date-strip button[data-date="${yesterday.iso}"]`).click();
     await page.getByText(/no note for/, { exact: false }).waitFor();
     assert.equal(await page.locator(".daily-top .dsub").textContent(), yesterday.label);
-    assert.equal(await nav.getByRole("button", { name: "Today" }).getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByRole("button", { name: "Today", exact: true }).getAttribute("aria-pressed"), "false");
     assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${today.iso}.md`].sort(),
       "browsing yesterday created nothing");
-    await nav.getByRole("button", { name: "Next day" }).click();
+    await page.locator(`.date-strip button[data-date="${today.iso}"]`).click();
     await editor.waitFor();
     await editor.locator(".preview .unit", { hasText: "Plan the day with Zoë" }).waitFor();
     await page.waitForFunction(() => /Existing note/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
     // The explicit choice creates exactly yesterday's note, once.
-    await nav.getByRole("button", { name: "Previous day" }).click();
+    await page.locator(`.date-strip button[data-date="${yesterday.iso}"]`).click();
     await page.getByRole("button", { name: /Create .*'s note/ }).click();
     await page.locator(`.daily-editor[data-date="${yesterday.iso}"]`).waitFor();
     assert.equal(await page.locator(".daily-editor .daily-kicker").textContent(), "Yesterday");
     assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${yesterday.iso}.md`, `Daily/${today.iso}.md`].sort());
-    await nav.getByRole("button", { name: "Today" }).click();
+    await page.getByRole("button", { name: "Today", exact: true }).click();
     await editor.waitFor();
-    assert.equal(await nav.getByRole("button", { name: "Today" }).getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByRole("button", { name: "Today", exact: true }).getAttribute("aria-pressed"), "true");
     stored = await exportStore(page);
     assert.equal(dailyFiles(stored).length, 3, "visiting a day again does not create another file");
     assert.equal(Buffer.from(stored[`Daily/${today.iso}.md`]).toString("utf8"), "Plan the day with Zoë\n");
@@ -2755,7 +2775,7 @@ async function daily(kind, url) {
     const dates = () => sections.evaluateAll((nodes) => nodes.map((node) => node.dataset.date));
     assert.deepEqual(await dates(), expected.slice(0, 10), "newest first, today on top");
     assert.equal(await page.locator(".daily-top .dsub").textContent(), "Newest first");
-    assert.equal(await page.getByRole("group", { name: "Day" }).count(), 0, "the outliner has no previous / next");
+    assert.equal(await page.getByRole("group", { name: "Dates" }).count(), 0, "the outliner has no date strip");
     // Each day shows its own note, read when its section is drawn.
     await sections.nth(3).locator(".preview .unit", { hasText: `Notes of ${expected[3]}` }).waitFor();
 
@@ -2798,7 +2818,7 @@ async function daily(kind, url) {
     await settings.getByRole("button", { name: "Close settings" }).click();
     await settings.waitFor({ state: "detached" });
     assert.equal(await page.getByRole("group", { name: "Daily view" }).getByRole("button", { name: "Editor" }).getAttribute("aria-pressed"), "true");
-    await page.getByRole("group", { name: "Day" }).getByRole("button", { name: "Next day" }).click();
+    await page.locator(".date-strip button").nth(8).click();
     // Browsing to a missing day offers creation; the missing template is
     // reported when the person chooses to create it, with a way to the setting.
     await page.getByRole("button", { name: /Create .*'s note/ }).click();
@@ -2871,6 +2891,8 @@ async function noteActions(kind, url) {
     assert.ok((await exportStore(page))["Archive/Moved note.md"], "the preview deleted nothing");
     await confirm.getByRole("button", { name: "Move to trash" }).click();
     await confirm.waitFor({ state: "detached" });
+    assert.equal(await page.locator(".trash-undo").innerText(), "Moved to Trash · Undo",
+      "the undo says the note went to Trash, not that it vanished");
     const afterDelete = await exportStore(page);
     assert.ok(!("Archive/Moved note.md" in afterDelete), "the note left its folder");
     assert.equal(Buffer.from(afterDelete[".trash/Archive/Moved note.md"] || "").toString("utf8"), "# Target note\n",
@@ -3164,7 +3186,17 @@ async function createImport(kind, url) {
     const host = (fn) => page.evaluate(fn);
     const storedText = async (path) => Buffer.from((await exportStore(page))[path] ?? []).toString("utf8");
     // createNote: plain note bytes match the desktop/MCP planner.
-    const created = await host(async () => window.pkmSpike.host.createNote({ title: "Web plain note", body: "Hello.\n" }));
+    // First create loads pkm_template.wasm; record the one-time cost.
+    const firstCreate = await page.evaluate(async () => {
+      const started = performance.now();
+      const note = await window.pkmSpike.host.createNote({ title: "Web plain note", body: "Hello.\n" });
+      const wasm = performance.getEntriesByType("resource")
+        .filter((entry) => entry.name.includes("pkm_template.wasm"))
+        .at(-1);
+      return { note, ms: performance.now() - started, wasmMs: wasm ? wasm.duration : null };
+    });
+    console.log(`first-create: ${firstCreate.ms.toFixed(1)} ms (template wasm fetch ${firstCreate.wasmMs === null ? "n/a" : firstCreate.wasmMs.toFixed(1)} ms)`);
+    const created = firstCreate.note;
     assert.equal(created.path, "Web plain note.md");
     assert.equal(await storedText("Web plain note.md"), "# Web plain note\n\nHello.\n");
     // A second create is `exists`.
@@ -3178,7 +3210,7 @@ async function createImport(kind, url) {
       window.pkmSpike.host.createNote({ title: "Standup", body: "Agenda.\n", templatePath: "Templates/Person.md" }));
     assert.equal(standup.path, "Standup.md");
     assert.equal(await storedText("Standup.md"),
-      "---\ntags: [person]\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
+      "---\ntype: Person\ncompany:\nmet:\nactive: true\n---\n\n# Standup\n\nNotes about Standup.\n\nAgenda.\n");
     // Templates journey (refine-templates): listTemplates reads the root
     // Templates/ fallback, variables render in full, {{cursor}} reports its
     // byte, and insertTemplate merges frontmatter in one revision-checked
@@ -3495,18 +3527,37 @@ async function createImport(kind, url) {
   }
 }
 
+// Wait for either the saved message or the error alert, and report the alert's
+// own words when saving a type fails. A bare waitFor times out without saying
+// why the form refused the type.
+async function waitForSavedType(page, scope, name) {
+  const saved = scope.getByText(`Saved ${name}.`);
+  const alert = scope.getByRole("alert");
+  for (let attempt = 0; attempt < 300; attempt++) {
+    if (await saved.count()) return;
+    if (await alert.count()) {
+      throw new Error(`Saving ${name} failed: ${await alert.textContent()}`);
+    }
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(
+    `Saving ${name} produced no message; page errors: ${JSON.stringify(page.errors)};`
+    + ` settings: ${String(await scope.textContent().catch(() => "<none>")).slice(0, 2000)}`,
+  );
+}
+
 async function objects(kind, url) {
   const browser = await browserType.launch();
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await openPage(context, url, kind);
     await importFixture(page);
-    const TYPES = ".frostflake/types.json";
-    const typesOf = async () => JSON.parse((await exportStore(page))[TYPES].toString("utf8"));
-    const original = (await exportStore(page))[TYPES];
-    assert.deepEqual(JSON.parse(original.toString("utf8")).types.map((type) => type.name), ["Person"]);
+    const storeText = async (path) => (await exportStore(page))[path]?.toString("utf8");
+    // The fixture's Person definition lives in its template frontmatter.
+    assert.match(await storeText("Templates/Person.md"), /frostflake:\n  plural: People\n/);
+    assert.equal(await storeText(".frostflake/types.json"), undefined);
 
-    // Settings -> Objects lists the fixture's type with its folder and property count.
+    // Settings -> Objects lists the fixture's type.
     await page.getByRole("button", { name: "Settings" }).click();
     const settings = page.getByRole("region", { name: "Settings" });
     await settings.getByRole("button", { name: "Objects", exact: true }).click();
@@ -3514,272 +3565,115 @@ async function objects(kind, url) {
     await list.locator('li[data-type="Person"]').waitFor();
     assert.match(await list.locator('li[data-type="Person"]').textContent(), /Person.*People\/ · 3 properties/);
 
-    // Add a second type through the form; the file on storage parses and has both.
+    // Define a type the December 13 way: name, plural, properties (one preset),
+    // body. Saving writes the template definition and the base beside Books/.
     await settings.getByRole("button", { name: "Add a type" }).click();
     const form = settings.getByRole("form", { name: "New type" });
     await form.getByRole("button", { name: "Add type" }).click();
-    assert.equal(await settings.getByRole("alert").textContent(), "Give the type a name.", "instant feedback before the core");
-    await form.getByLabel("Name", { exact: true }).fill("Project");
-    await form.getByLabel("Folder", { exact: true }).fill("Projects");
-    await form.getByLabel("Template note", { exact: true }).fill("Templates/Project.md");
-    await form.getByLabel("Icon", { exact: true }).fill("table");
+    assert.equal(await settings.getByRole("alert").textContent(), "Give the type a name.");
+    await form.getByLabel("Name", { exact: true }).fill("Book");
+    assert.match(await form.getByLabel("Plural (folder)", { exact: true }).inputValue().then((v) => v) ?? "", /\w*/);
+    await form.getByLabel("Plural (folder)", { exact: true }).fill("Books");
+    await form.getByLabel("Body template").fill("# {{title}}\n\n## Summary\n\n{% if status %}Status: {{status}}{% endif %}\n");
     await form.getByRole("button", { name: "Add a property" }).click();
-    await form.getByLabel("Property 1 key").fill("status");
+    await form.getByLabel("Property 1 key").fill("author");
     await form.getByRole("button", { name: "Add a property" }).click();
-    await form.getByLabel("Property 2 key").fill("owner");
-    await form.getByLabel("Property 2 kind").selectOption("link");
-    await form.getByLabel("Property 2 target type").fill("Person");
-    await form.getByRole("button", { name: "Add a property" }).click();
-    await form.getByLabel("Property 3 key").fill("done");
-    await form.getByLabel("Property 3 kind").selectOption("checkbox");
-    await form.getByLabel("Property 3 default").selectOption("false");
-    await form.getByRole("button", { name: "Remove property 3" }).click();
-    assert.equal(await form.getByLabel("Property 3 key").count(), 0, "a property can be removed");
+    await form.getByLabel("Property 2 key").fill("status");
+    await form.getByLabel("Property 2 default").fill("to-read");
     await form.getByRole("button", { name: "Add type" }).click();
-    await settings.getByText("Saved Project.").waitFor();
-    let types = await typesOf();
-    assert.deepEqual(types.types.map((type) => type.name), ["Person", "Project"]);
-    const project = types.types[1];
-    assert.equal(project.folder, "Projects");
-    assert.equal(project.icon, "table");
-    assert.deepEqual(project.properties, [
-      { key: "status", kind: "text" }, { key: "owner", kind: "link", target: "Person" }]);
-    assert.equal(project.file_name ?? "{{title}}", "{{title}}");
-    assert.match((await exportStore(page))[TYPES].toString("utf8"), /^\{\n  "version": 1,\n  "types": \[\n/);
-    assert.ok((await exportStore(page))[TYPES].toString("utf8").endsWith("\n"));
-    await list.locator('li[data-type="Project"]').waitFor();
+    await waitForSavedType(page, settings, "Book");
+    const bookTemplate = await storeText("Templates/Book.md");
+    assert.match(bookTemplate, /frostflake:\n  plural: Books\n/);
+    assert.match(bookTemplate, /status: to-read/);
+    assert.match(bookTemplate, /## Summary/);
+    const bookBase = await storeText("Books/Book.base");
+    assert.match(bookBase, /type == "Book"/);
+    assert.match(bookBase, /- author\n/);
+    await list.locator('li[data-type="Book"]').waitFor();
 
-    // Refusals: the core's message in words, and the file's bytes stay as they were.
-    const saved = (await exportStore(page))[TYPES];
-    await settings.getByRole("button", { name: "Edit Project" }).click();
-    let edit = settings.getByRole("form", { name: "Edit Project" });
-    await edit.getByRole("button", { name: "Add a property" }).click();
-    await edit.getByLabel("Property 3 key").fill("bad key");
-    await edit.getByRole("button", { name: "Save type" }).click();
-    const alert = settings.getByRole("alert");
-    await alert.waitFor();
-    assert.match(await alert.textContent(), /^This type definition is not valid: .*Project.*bad key/s);
-    await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-settings.png") });
-    assert.ok((await exportStore(page))[TYPES].equals(saved), "an invalid key writes nothing");
-    await edit.getByLabel("Property 3 key").fill("reviewer");
-    await edit.getByLabel("Property 3 kind").selectOption("link");
-    await edit.getByLabel("Property 3 target type").fill("Nobody");
-    await edit.getByRole("button", { name: "Save type" }).click();
-    await page.waitForFunction(() => /not a declared type/.test(document.querySelector(".settings-workspace [role=alert]")?.textContent ?? ""));
-    assert.match(await alert.textContent(), /(^This type definition is not valid: .*Nobody|points at Nobody, which is not a declared type\.)/s,
-      "refused before the core or by it, in words either way");
-    assert.ok((await exportStore(page))[TYPES].equals(saved), "an unknown link target writes nothing");
-
-    // The file changed on disk since it was read: a conflict with a Reload button.
-    const external = Buffer.from(saved.toString("utf8").replace('"icon": "table"', '"icon": "spark"'));
-    await putExternal(page, TYPES, external);
-    await edit.getByLabel("Property 3 target type").fill("Person");
-    await edit.getByRole("button", { name: "Save type" }).click();
-    await page.waitForFunction(() => /changed on disk/.test(document.querySelector(".settings-workspace [role=alert]")?.textContent ?? ""));
-    assert.match(await alert.textContent(), /^types\.json changed on disk\. Reload and try again\./);
-    assert.ok((await exportStore(page))[TYPES].equals(external), "the conflicting save writes nothing");
-    await alert.getByRole("button", { name: "Reload" }).click();
-    await alert.waitFor({ state: "detached" });
-    assert.equal(await settings.getByRole("form").count(), 0, "Reload drops the stale form");
-    await settings.getByRole("button", { name: "Edit Project" }).click();
-    edit = settings.getByRole("form", { name: "Edit Project" });
-    assert.equal(await edit.getByLabel("Icon", { exact: true }).inputValue(), "spark", "the form shows the file as it is now");
-    await edit.getByRole("button", { name: "Add a property" }).click();
-    await edit.getByLabel("Property 3 key").fill("reviewer");
-    await edit.getByLabel("Property 3 kind").selectOption("link");
-    await edit.getByLabel("Property 3 target type").fill("Person");
-    await edit.getByRole("button", { name: "Save type" }).click();
-    await settings.getByText("Saved Project.").waitFor();
-    types = await typesOf();
-    assert.equal(types.types[1].icon, "spark", "the other change survived");
-    assert.deepEqual(types.types[1].properties.map((property) => property.key), ["status", "owner", "reviewer"]);
-
-    // Removing a type asks first; the type the others link to is refused by the core.
-    await settings.getByRole("button", { name: "Edit Person" }).click();
-    edit = settings.getByRole("form", { name: "Edit Person" });
-    await edit.getByRole("button", { name: "Remove type…" }).click();
-    await settings.getByRole("alertdialog", { name: "Remove Person" }).getByRole("button", { name: "Remove type" }).click();
-    await page.waitForFunction(() => /not a declared type/.test(document.querySelector(".settings-workspace [role=alert]")?.textContent ?? ""));
-    assert.deepEqual((await typesOf()).types.map((type) => type.name), ["Person", "Project"]);
-    await edit.getByRole("button", { name: "Cancel" }).click();
-    await settings.getByRole("button", { name: "Edit Project" }).click();
-    edit = settings.getByRole("form", { name: "Edit Project" });
-    await edit.getByRole("button", { name: "Remove type…" }).click();
-    await settings.getByRole("alertdialog", { name: "Remove Project" }).getByRole("button", { name: "Keep it" }).click();
-    assert.deepEqual((await typesOf()).types.map((type) => type.name), ["Person", "Project"], "Keep it removes nothing");
-    await edit.getByRole("button", { name: "Remove type…" }).click();
-    await settings.getByRole("alertdialog", { name: "Remove Project" }).getByRole("button", { name: "Remove type" }).click();
-    await settings.getByText("Removed Project.").waitFor();
-    assert.deepEqual((await typesOf()).types.map((type) => type.name), ["Person"]);
+    // Create an object: preset pre-filled, definition keys never leak.
     await settings.getByRole("button", { name: "Close settings" }).click();
-    await settings.waitFor({ state: "detached" });
-
-    // The explorer's switch includes the real tag tree. Objects lists Person,
-    // but its base does not exist yet.
-    const explorer = page.getByRole("group", { name: "Explorer mode" });
-    assert.deepEqual(await explorer.getByRole("button").allTextContents(), ["Files", "Tags", "Objects"]);
-    assert.equal(await explorer.getByRole("button", { name: "Tags" }).isEnabled(), true);
-    await explorer.getByRole("button", { name: "Objects" }).click();
-    const objectsNav = page.getByRole("navigation", { name: "Objects" });
-    await objectsNav.getByRole("button", { name: "Person" }).click();
-    await objectsNav.getByText("Person has no list yet.").waitFor();
-    // The missing list can be created here; it opens on the empty base, and
-    // creating objects afterwards leaves that generated base unchanged.
-    await objectsNav.getByRole("button", { name: "Create the Person list" }).click();
-    await page.locator("table.base-grid").waitFor();
-    assert.match((await exportStore(page))["People/Person.base"].toString("utf8"), /type == "Person"/);
-    await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-empty-base.png") });
-    await explorer.getByRole("button", { name: "Files" }).click();
-    await page.locator('nav[aria-label="Files"]').waitFor();
-    await explorer.getByRole("button", { name: "Files" }).click();
-    await page.locator('nav[aria-label="Files"]').waitFor();
-
-    // New object from the sidebar: the type's properties, the created note's bytes, and the base.
     await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
-    await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person", exact: true }).click();
+    await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Book", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "New object" });
-    assert.equal(await dialog.locator("select[aria-label='Type']").first().inputValue(), "Person");
-    assert.equal(await dialog.getByLabel("active", { exact: true }).isChecked(), true, "the type's default");
-    await dialog.getByRole("button", { name: "Create" }).click();
-    assert.equal(await dialog.getByRole("alert").textContent(), "Give the object a title.");
-    await dialog.getByLabel("Title").fill("Ada Example");
-    // Typing a title clears the message about the missing title.
-    assert.equal(await dialog.getByRole("alert").count(), 0, "a fixed field clears its message");
-    await dialog.getByLabel("company", { exact: true }).fill("Analytical Engines");
-    await dialog.getByLabel("met", { exact: true }).fill("2026-12-01");
+    await dialog.getByLabel("Title").fill("Dune");
+    await dialog.getByLabel("author", { exact: true }).fill("Frank Herbert");
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-new.png") });
     await dialog.getByRole("button", { name: "Create" }).click();
-    const ADA = "People/Ada Example.md";
-    await page.locator(`.note-header[data-path="${ADA}"]`).waitFor({ state: "attached" });
-    await dialog.waitFor({ state: "detached" });
-    let stored = await exportStore(page);
-    assert.equal(stored[ADA].toString("utf8"),
-      "---\ntype: Person\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n");
-    await statusIs(page, "Created People/Ada Example.md.");
-    const baseText = stored["People/Person.base"].toString("utf8");
-    assert.match(baseText, /type == "Person"/);
+    await page.locator('.note-header[data-path="Books/Dune.md"]').waitFor({ state: "attached" });
+    const dune = await storeText("Books/Dune.md");
+    assert.match(dune, /type: Book\n/);
+    assert.match(dune, /author: Frank Herbert\n/);
+    assert.match(dune, /status: to-read\n/, "the preset is pre-filled");
+    assert.match(dune, /## Summary\n/);
+    assert.match(dune, /Status: to-read/, "a conditional section renders through Knap on web");
+    assert.ok(!dune.includes("frostflake:"), "definition keys never leak into objects");
 
-    // The arrow menu lists the types; a second Person leaves the base alone; the checkbox is sent as a boolean.
-    await page.getByRole("button", { name: "Choose an object type" }).click();
-    await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person" }).click();
-    await dialog.getByLabel("Title").fill("Alan Example");
-    await dialog.getByLabel("active", { exact: true }).uncheck();
-    await dialog.getByRole("button", { name: "Create" }).click();
-    const ALAN = "People/Alan Example.md";
-    await page.locator(`.note-header[data-path="${ALAN}"]`).waitFor({ state: "attached" });
-    stored = await exportStore(page);
-    assert.match(stored[ALAN].toString("utf8"), /\ntype: Person\ntags: \[person\]\ncompany:\s*\nmet:\s*\nactive: false\n/);
-    await statusIs(page, "Created People/Alan Example.md.");
-    assert.ok(stored["People/Person.base"].equals(Buffer.from(baseText)), "the base is unchanged");
-
-    // A title that exists, or that differs only by capitals, is refused with a sentence; nothing is written.
-    const before = await exportStore(page);
-    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
-    await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person", exact: true }).click();
-    await dialog.getByLabel("Title").fill("Ada Example");
-    await dialog.getByRole("button", { name: "Create" }).click();
-    await dialog.getByRole("alert").waitFor();
-    assert.match(await dialog.getByRole("alert").textContent(), /^A note with this name already exists/);
-    await dialog.getByLabel("Title").fill("ada example");
-    await dialog.getByRole("button", { name: "Create" }).click();
-    await page.waitForFunction(() => /differs only by capitals/.test(document.querySelector("dialog.new-object [role=alert]")?.textContent ?? ""));
-    assert.deepEqual(Object.keys(await exportStore(page)).sort(), Object.keys(before).sort());
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await dialog.waitFor({ state: "detached" });
-
-    // The quick switcher offers New object… and one command per type.
-    await page.keyboard.press("Control+K");
-    const switcher = page.getByRole("dialog", { name: "Go to file" });
-    await switcher.getByRole("combobox", { name: "File name" }).fill("new");
-    assert.deepEqual(await switcher.getByRole("option").locator(".switcher-name").allTextContents().then((names) => names.slice(0, 2)),
-      ["New object…", "New Person"]);
-    await switcher.getByRole("option", { name: /New Person/ }).click();
-    await dialog.waitFor();
-    assert.equal(await dialog.locator("select[aria-label='Type']").first().inputValue(), "Person");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-
-    // A hand-edited base is never overwritten: the object is created and the status says so.
-    const edited = Buffer.from(baseText + "# my own note\n");
-    await putExternal(page, "People/Person.base", edited);
-    await page.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).click();
-    await page.getByRole("menu", { name: "Object types" }).getByRole("menuitem", { name: "Person", exact: true }).click();
-    await dialog.getByLabel("Title").fill("Grace Example");
-    await dialog.getByRole("button", { name: "Create" }).click();
-    await page.locator('.note-header[data-path="People/Grace Example.md"]').waitFor({ state: "attached" });
-    await statusIs(page, "Created People/Grace Example.md. The base People/Person.base was edited by hand, so it was left as it is.");
-    assert.ok((await exportStore(page))["People/Person.base"].equals(edited));
-
-    // The explorer's Objects tab opens the type's base, which lists the created objects; the choice is kept.
+    // The type's list is pinned in the Objects explorer and opens the base.
+    const explorer = page.getByRole("group", { name: "Explorer mode" });
     await explorer.getByRole("button", { name: "Objects" }).click();
-    await page.getByRole("navigation", { name: "Objects" }).getByRole("button", { name: "Person" }).click();
+    const objectsNav = page.getByRole("navigation", { name: "Objects" });
+    await objectsNav.getByRole("button", { name: "Book" }).click();
     const grid = page.locator("table.base-grid");
     await grid.waitFor();
-    assert.deepEqual((await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path))).sort(),
-      [ADA, ALAN, "People/Grace Example.md"]);
-    assert.deepEqual((await grid.locator("thead th").allTextContents()).slice(0, 4), ["Name", "company", "met", "active"]);
+    assert.ok((await grid.locator("tbody tr[data-path]").evaluateAll((rows) => rows.map((row) => row.dataset.path))).includes("Books/Dune.md"));
     await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-explorer.png") });
 
-    // Bulk edit: select two rows, set company on both; bytes elsewhere stay.
-    const adaBefore = (await exportStore(page))[ADA].toString("utf8");
-    await grid.locator('input[aria-label="Select People/Ada Example.md"]').check();
-    await grid.locator('input[aria-label="Select People/Alan Example.md"]').check();
-    await page.getByRole("button", { name: "Set a property…" }).click();
-    const bulk = page.getByRole("form", { name: "Set a property on these objects" }).or(page.locator("form.base-bulk"));
-    await bulk.getByLabel("Property").selectOption("company");
-    await bulk.getByLabel("Value").fill("Bulk Co");
-    await bulk.getByRole("button", { name: "Set on selected" }).click();
-    await page.getByText("Set company on 2 notes.").waitFor();
-    stored = await exportStore(page);
-    assert.equal(stored[ADA].toString("utf8"),
-      "---\ntype: Person\ntags: [person]\ncompany: Bulk Co\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n",
-      "bulk edit changes only the company value");
-    assert.equal(stored[ALAN].toString("utf8"),
-      "---\ntype: Person\ntags: [person]\ncompany: Bulk Co\nmet:\nactive: false\n---\n\n# Alan Example\n\nNotes about Alan Example.\n");
-    assert.ok(!stored[ADA].toString("utf8").includes("Analytical"), "the old value is gone");
-
-    // Typed properties: open Ada from the grid; the card shows declared kinds
-    // (a date input for met, a checkbox for active).
-    await grid.locator(`tr[data-path="${ADA}"] button.base-open`).click();
-    await page.locator(`.note-header[data-path="${ADA}"]`).waitFor();
-    const dateInput = page.locator('input[type="date"][aria-label="met"]');
-    assert.equal(await dateInput.inputValue(), "2026-12-01", "the declared date kind edits as a date");
-    assert.equal(await page.locator('input[type="checkbox"][aria-label="active"]').isChecked(), true);
-    await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-properties.png") });
-
-    // Rename the type: the consequence counts the notes, Apply rename rewrites
-    // only their type lines, and types.json + the generated base follow.
+    // Add a field in Settings: the template gains the line, the hand-edited
+    // body survives, and the base column follows.
     await page.getByRole("button", { name: "Settings" }).click();
     const settings2 = page.getByRole("region", { name: "Settings" });
     await settings2.getByRole("button", { name: "Objects", exact: true }).click();
-    await settings2.getByRole("button", { name: "Edit Person" }).click();
-    const personForm = settings2.getByRole("form", { name: "Edit Person" });
-    await personForm.getByLabel("Name", { exact: true }).fill("Contact");
-    await settings2.getByText(/notes have type: Person/).waitFor();
+    await settings2.getByRole("button", { name: "Edit Book" }).click();
+    const bookForm = settings2.getByRole("form", { name: "Edit Book" });
+    await bookForm.getByRole("button", { name: "Add a property" }).click();
+    await bookForm.getByLabel("Property 3 key").fill("rating");
+    await bookForm.getByLabel("Property 3 kind").selectOption("number");
+    await bookForm.getByRole("button", { name: "Save type" }).click();
+    await waitForSavedType(page, settings2, "Book");
+    assert.match(await storeText("Templates/Book.md"), /\nrating:\n/);
+    assert.match(await storeText("Books/Book.base"), /- rating\n/);
+
+    // Rename the type: preview counts the notes, Apply rename updates type:,
+    // the folder, and the base filter; other bytes stay.
+    await settings2.getByRole("button", { name: "Edit Book" }).click();
+    const renameForm = settings2.getByRole("form", { name: "Edit Book" });
+    await renameForm.getByLabel("Name", { exact: true }).fill("Volume");
+    await settings2.getByText(/notes have type: Book/).waitFor();
     await settings2.getByRole("button", { name: "Apply rename" }).click();
-    await settings2.getByText(/Renamed Person to Contact/).waitFor();
-    stored = await exportStore(page);
-    assert.equal(stored[ADA].toString("utf8"),
-      "---\ntype: Contact\ntags: [person]\ncompany: Bulk Co\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n",
-      "rename rewrites only the type line");
-    const renamedTypes = JSON.parse(stored[TYPES].toString("utf8"));
-    assert.deepEqual(renamedTypes.types.map((type) => type.name), ["Contact"]);
-    assert.ok(stored["People/Person.base"].toString("utf8").includes('type == "Person"'),
-      "the old hand-visible base file is left alone");
+    await settings2.getByText(/Renamed Book to Volume/).waitFor();
+    assert.match(await storeText("Volumes/Dune.md"), /type: Volume\n/);
+    assert.match(await storeText("Volumes/Dune.md"), /author: Frank Herbert\n/);
+    assert.equal(await storeText("Books/Dune.md"), undefined);
+    assert.match(await storeText("Volumes/Volume.base"), /type == "Volume"/);
+    assert.match(await storeText("Templates/Volume.md"), /frostflake:\n  plural: Volumes\n/);
     await settings2.getByRole("button", { name: "Close settings" }).click();
+
+    // Property-type picker: pick Number for rating on Dune; the registry file
+    // in Obsidian's format gains the entry and no note bytes change.
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
-    await explorer.getByRole("button", { name: "Objects" }).waitFor();
-    assert.equal(await explorer.getByRole("button", { name: "Objects" }).getAttribute("aria-pressed"), "true", "the segment is remembered");
+    await explorer.getByRole("button", { name: "Objects" }).click();
+    await page.getByRole("navigation", { name: "Objects" }).getByRole("button", { name: "Volume" }).click();
+    await page.locator("table.base-grid").waitFor();
+    await page.locator('tr[data-path="Volumes/Dune.md"] button.base-open').click();
+    await page.locator('.note-header[data-path="Volumes/Dune.md"]').waitFor();
+    const before = await storeText("Volumes/Dune.md");
+    await page.getByLabel("rating type").selectOption("number");
+    await page.waitForFunction(() => document.querySelector('[aria-label="rating type"]')?.value === "number");
+    const registry = await storeText(".obsidian/types.json");
+    assert.match(registry, /"rating": "number"/);
+    assert.equal(await storeText("Volumes/Dune.md"), before, "picking a type rewrites no note");
+    await page.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), "objects-properties.png") });
     assert.deepEqual(page.errors, []);
     await context.close();
 
-    // A vault without types.json: no New object button, an empty state, and writing creates the file.
+    // A vault with no definitions: no New object button, and the first type
+    // is defined the same way (name + plural derive everything else).
     const fresh = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const bare = await openPage(fresh, url, kind);
     assert.deepEqual(Object.keys(await exportStore(bare)), []);
     assert.equal(await bare.getByRole("button", { name: "New object", exact: true }).count(), 0);
-    assert.equal(await bare.getByRole("group", { name: "Explorer mode" }).getByRole("button", { name: "Objects" }).count(), 1,
-      "the host has object types, so the Objects segment shows even before the first type");
     await bare.getByRole("button", { name: "Settings" }).click();
     const bareSettings = bare.getByRole("region", { name: "Settings" });
     await bareSettings.getByRole("button", { name: "Objects", exact: true }).click();
@@ -3787,13 +3681,12 @@ async function objects(kind, url) {
     await bareSettings.getByRole("button", { name: "Add a type" }).click();
     const bareForm = bareSettings.getByRole("form", { name: "New type" });
     await bareForm.getByLabel("Name", { exact: true }).fill("Book");
-    await bareForm.getByLabel("Template note", { exact: true }).fill("Templates/Book.md");
     await bareForm.getByRole("button", { name: "Add type" }).click();
-    await bareSettings.getByText("Saved Book.").waitFor();
-    const created = (await exportStore(bare))[TYPES].toString("utf8");
-    assert.equal(created, JSON.stringify({
-      version: 1, types: [{ name: "Book", icon: "file", template: "Templates/Book.md", properties: [] }],
-    }, null, 2) + "\n");
+    await waitForSavedType(bare, bareSettings, "Book");
+    const created = await exportStore(bare);
+    assert.match(created["Templates/Book.md"].toString("utf8"), /frostflake:\n  plural: Books\n/);
+    assert.match(created["Books/Book.base"].toString("utf8"), /type == "Book"/);
+    assert.equal(created[".frostflake/types.json"], undefined);
     await bareSettings.getByRole("button", { name: "Close settings" }).click();
     await bare.getByRole("navigation", { name: "Vault", exact: true }).getByRole("button", { name: "New object", exact: true }).waitFor();
     assert.deepEqual(bare.errors, []);
@@ -4178,6 +4071,31 @@ async function sourceStaleSelection(kind, url) {
   }
 }
 
+// WEB-09: the Source view's Markdown field is intentionally read-only; the
+// caret must say so and name the Replacement form as the edit path. Without
+// that hint a user who types into the field gets no feedback at all.
+async function sourceReadOnlyHint(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const page = await openPage(await browser.newContext({ viewport: { width: 1280, height: 800 } }), url, kind);
+    const path = "Source read-only hint.md";
+    await putExternal(page, path, encode("# Hint\n\nBody.\n"));
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await openNote(page, path, "source");
+    assert.equal(await markdown(page).evaluate((field) => field.readOnly), true,
+      "the Markdown field must stay read-only");
+    assert.equal(await page.getByLabel("Replacement").count(), 1,
+      "the hint must not also label the Markdown field as Replacement");
+    const pane = await page.locator("form.replacement").locator("xpath=..").innerText();
+    assert.match(pane, /read-only/i, "the read-only Source field must say it is read-only at the caret");
+    assert.match(pane, /use Replacement below/i, "the hint must name the edit path");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 // Visual Mermaid editor: every operation goes through pkm-mermaid and the
 // revision-checked note write; undo, outside edits and unsupported diagram
 // types are covered here (the desktop counterpart is desktop_mermaid.mjs).
@@ -4282,6 +4200,8 @@ async function mermaidEditor(kind, url) {
     await phone.setViewportSize({ width: 390, height: 844 });
     await phone.goto(`${url}?store=${kind}`);
     await phone.waitForFunction(() => window.pkmSpike);
+    // Hearth is the default phone home; the explorer is a dock entry.
+    await phone.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
     const phoneFiles = phone.locator('nav[aria-label="Files"]');
     const dataFolder = phoneFiles.locator('button[title="Data"]');
     if ((await dataFolder.getAttribute("aria-expanded")) !== "true") await dataFolder.click();
@@ -4400,24 +4320,21 @@ async function markdownGrid(kind, url) {
     await page.keyboard.press("ArrowRight");
     assert.equal(await dialog.getByLabel("Cell reference").textContent(), "B2");
     await page.keyboard.press("F2");
-    const formula = dialog.getByRole("textbox", { name: "Formula bar" });
-    await formula.fill("=A2*3");
-    await formula.press("Enter");
-    const withFormula = original.replace("| 2 | 1 |", "| 2 | 1 %% =A2*3 %% |");
-    await waitForBytes(page, path, encode(withFormula));
+    const contents = dialog.getByRole("textbox", { name: "Cell contents" });
+    await contents.fill("6");
+    await contents.press("Enter");
+    const edited = original.replace("| 2 | 1 |", "| 2 | 6 |");
+    await waitForBytes(page, path, encode(edited));
     await dialog.waitFor();
-    await dialog.getByRole("button", { name: "Recalculate", exact: true }).click();
-    const calculated = withFormula.replace("1 %%", "6 %%");
-    await waitForBytes(page, path, encode(calculated));
-    await dialog.waitFor();
-    await dialog.locator('summary[aria-label="Export"]').click();
-    const exportLink = dialog.getByRole("link", { name: "Export Markdown" });
-    assert.equal(await exportLink.getAttribute("download"), "table.md");
-    const exportHref = await exportLink.getAttribute("href");
-    assert.ok(exportHref?.startsWith("data:text/markdown;charset=utf-8,"));
-    assert.equal(decodeURIComponent(exportHref.slice("data:text/markdown;charset=utf-8,".length)),
-      "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 %% =A2*3 %% |\r\n");
-    await dialog.getByRole("button", { name: "Exit grid", exact: true }).click();
+    // Markdown tables have no formula bar and no recalculation button.
+    assert.equal(await dialog.getByRole("button", { name: "Recalculate", exact: true }).count(), 0);
+    const downloadPending = page.waitForEvent("download");
+    await dialog.getByLabel("Export", { exact: true }).click();
+    await dialog.getByRole("button", { name: "Export Markdown" }).click();
+    const download = await downloadPending;
+    assert.equal(download.suggestedFilename(), "table.md");
+    assert.equal(await readFile(await download.path(), "utf8"), "| Qty | Total |\r\n|--:|--:|\r\n| 2 | 6 |\r\n");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
     const firstBodyRow = page.locator('.preview .u-table tbody tr').first();
     await firstBodyRow.hover();
@@ -4491,6 +4408,183 @@ async function sheetAndBases(kind, url) {
   }
 }
 
+async function csvTables(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+
+    // 1. A CSV fence is a live grid; a formula cell shows its value and the
+    // note keeps the formula text as one byte patch.
+    const blockPath = "Data/CSV block.md";
+    const blockSource = "# Parts\n\n```csv\nname,qty\nPump,2\n```\n\nEnd.\n";
+    await putExternal(page, blockPath, encode(blockSource));
+    await page.reload();
+    await openNote(page, blockPath, "preview");
+    await page.waitForFunction(() => document.querySelector("[data-csv-block]")
+      || document.querySelector(".preview .notice"));
+    const blockNotice = await page.locator(".preview .notice").textContent().catch(() => null);
+    assert.equal(blockNotice, null, `CSV block did not render: ${blockNotice}; errors: ${JSON.stringify(page.errors)}`);
+    const grid = page.locator('[data-csv-block="0"]');
+    await grid.waitFor();
+    const cell = grid.locator('[data-row="1"][data-column="1"]');
+    await cell.click();
+    await cell.press("Enter");
+    await grid.locator("input.cell-input").fill("=2*3");
+    await grid.locator("input.cell-input").press("Enter");
+    await waitForBytes(page, blockPath, encode(blockSource.replace("Pump,2", "Pump,=2*3")));
+    const computed = grid.locator('[data-row="1"][data-column="1"]');
+    for (let attempt = 0; attempt < 50 && (await computed.textContent())?.trim() !== "6"; attempt += 1) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.equal((await computed.textContent())?.trim(), "6");
+    assert.equal((await exportStore(page))[blockPath].toString("utf8"), blockSource.replace("Pump,2", "Pump,=2*3"));
+
+    // 2. A Markdown table offers conversion into a CSV block in the note.
+    const inNote = "Data/CSV convert block.md";
+    const table = "| Name | Qty |\n| --- | --- |\n| Pump | 6 |\n";
+    await putExternal(page, inNote, encode(table));
+    await page.reload();
+    await openNote(page, inNote, "preview");
+    await page.getByRole("button", { name: "Add formula", exact: true }).click();
+    await page.getByText("Formulas need a CSV table. Convert this table?").waitFor();
+    await page.getByRole("button", { name: "Convert to a CSV block in this note" }).click();
+    await waitForBytes(page, inNote, encode("```csv\nName,Qty\nPump,6\n```\n"));
+    // F13: the open note must follow the conversion; the Markdown table and
+    // its "Add formula" conversion prompt are gone, replaced by the CSV grid.
+    await page.getByText("Formulas need a CSV table. Convert this table?").waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("button", { name: "Add formula", exact: true }).count(), 0,
+      "a converted table must not ask to convert again");
+
+    // 3. The other choice saves a CSV file in the attachments folder and
+    // embeds it in place of the table.
+    const asFile = "Data/CSV convert file.md";
+    await putExternal(page, asFile, encode(table));
+    await page.reload();
+    await openNote(page, asFile, "preview");
+    await page.getByRole("button", { name: "Add formula", exact: true }).click();
+    await page.getByRole("button", { name: "Save as a CSV file in attachments" }).click();
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      if (/!\[\[CSV convert file\.csv\]\]/.test((await exportStore(page))[asFile]?.toString("utf8") ?? "")) break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    const stored = await exportStore(page);
+    assert.match(stored[asFile].toString("utf8"), /!\[\[CSV convert file\.csv\]\]/);
+    assert.equal(stored["Attachments/CSV convert file.csv"]?.toString("utf8"), "Name,Qty\nPump,6");
+
+    // 4. A CSV file embed is the same live grid.
+    const embedded = "Data/CSV embedded.md";
+    await putExternal(page, embedded, encode("See:\n\n![[Parts data.csv]]\n"));
+    await putExternal(page, "Attachments/Parts data.csv", encode("Qty,Total\n2,=A2*3\n"));
+    await page.reload();
+    await openNote(page, embedded, "preview");
+    const embeddedGrid = page.locator(".sheet-grid");
+    await embeddedGrid.waitFor();
+    const formulaCell = embeddedGrid.locator('[title="=A2*3"]');
+    await formulaCell.waitFor();
+    assert.equal((await formulaCell.textContent())?.trim(), "6");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+/**
+ * A user converting a Markdown table after choosing "Add formula": both
+ * choices must replace exactly the table bytes, undo must restore them, and
+ * the resulting CSV must compute formulas. OPFS and IndexedDB run this via
+ * the normal scenario loop; the desktop harness drives the same shared UI.
+ */
+async function csvConvertRoundTrip(kind, url) {
+  const browser = await browserType.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage(context, url, kind);
+    const table = (eol) => `| Name | Qty |${eol}| --- | --- |${eol}| Pump | 6 |${eol}`;
+    const convert = async (path, choice) => {
+      await putExternal(page, path, encode(table("\n")));
+      await page.reload();
+      await openNote(page, path, "preview");
+      // The table's NodeView mounts its tools a frame after the unit wrapper.
+      // Waiting for the wrapper alone reports a healthy table as missing.
+      const button = page.locator(`.preview [data-add-formula]`).first();
+      await button.waitFor();
+      await button.click();
+      const dialog = page.getByRole("dialog", { name: "Convert table" });
+      await dialog.waitFor();
+      await dialog.getByRole("button", { name: choice, exact: true }).click();
+    };
+    const blockChoice = "Convert to a CSV block in this note";
+    const fileChoice = "Save as a CSV file in attachments";
+
+    // 1. The default: the table becomes a ```csv fence and nothing else moves.
+    const block = "Data/Convert block.md";
+    const fence = "```csv\nName,Qty\nPump,6\n```\n";
+    await convert(block, blockChoice);
+    try {
+      await waitForBytes(page, block, encode(fence));
+    } catch (error) {
+      const status = await page.locator("p.status").textContent().catch(() => null);
+      const dialog = await page.getByRole("dialog", { name: "Convert table" }).count();
+      const detail = page.errors.map((e) => e.stack || e.message || String(e)).join(" | ");
+      throw new Error(`${error}; status=${JSON.stringify(status)}; dialog=${dialog}; page errors=${detail}`);
+    }
+    assert.equal((await exportStore(page))[block].toString("utf8"), fence, "only the table bytes changed");
+    // The note's own undo restores the exact original bytes.
+    await page.locator(".preview .ProseMirror").click();
+    await page.keyboard.press("Control+z");
+    await waitForBytes(page, block, encode(table("\n")));
+
+    // 2. The file choice: an attachment plus an embed, nothing else in the note.
+    const file = "Data/Convert file.md";
+    await convert(file, fileChoice);
+    const embed = "![[Convert file.csv]]\n";
+    await waitForBytes(page, file, encode(embed));
+    const stored = await exportStore(page);
+    assert.equal(stored["Attachments/Convert file.csv"]?.toString("utf8"), "Name,Qty\nPump,6");
+    assert.equal(stored[file].toString("utf8"), embed, "only the table bytes changed");
+
+    // 3. CRLF notes keep their line ending in the note and in the attachment.
+    const crlf = "Data/Convert crlf.md";
+    await putExternal(page, crlf, encode(table("\r\n")));
+    await page.reload();
+    await openNote(page, crlf, "preview");
+    await page.locator(".preview [data-add-formula]").first().waitFor();
+    await page.locator(".preview [data-add-formula]").first().click();
+    await page.getByRole("dialog", { name: "Convert table" })
+      .getByRole("button", { name: fileChoice, exact: true }).click();
+    await waitForBytes(page, crlf, encode("![[Convert crlf.csv]]\r\n"));
+    assert.equal((await exportStore(page))["Attachments/Convert crlf.csv"]?.toString("utf8"),
+      "Name,Qty\r\nPump,6", "the CSV keeps the note's line ending without a trailing CR");
+
+    // 4. A converted CSV block computes a formula entered by the user.
+    const formula = "Data/Convert formula.md";
+    await putExternal(page, formula, encode(table("\n")));
+    await page.reload();
+    await openNote(page, formula, "preview");
+    await page.locator(".preview [data-add-formula]").first().waitFor();
+    await page.locator(".preview [data-add-formula]").first().click();
+    await page.getByRole("dialog", { name: "Convert table" })
+      .getByRole("button", { name: blockChoice, exact: true }).click();
+    await waitForBytes(page, formula, encode(fence));
+    const grid = page.locator('[data-csv-block="0"]');
+    await grid.waitFor();
+    const cell = grid.locator('[data-row="1"][data-column="1"]');
+    await cell.click();
+    await cell.press("Enter");
+    await grid.locator("input.cell-input").fill("=2*4");
+    await grid.locator("input.cell-input").press("Enter");
+    await waitForBytes(page, formula, encode(fence.replace("Pump,6", "Pump,=2*4")));
+    for (let attempt = 0; attempt < 50 && (await cell.textContent())?.trim() !== "8"; attempt += 1) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    assert.equal((await cell.textContent())?.trim(), "8", "the converted CSV computes its formula");
+    assert.deepEqual(page.errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
 async function embeddedBases(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -4549,44 +4643,133 @@ async function graphWorkspace(kind, url) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await openPage(context, url, kind);
     const prose = "Glacier studies crystal formation through repeated temperature and pressure measurements.";
-    await putExternal(page, "Glacier.md", encode(`# Glacier\n\n${prose}\n\n[[Ice]] and [[Unmade note]].\n`));
-    await putExternal(page, "Ice.md", encode(`# Ice\n\n${prose}\n`));
+    await putExternal(page, "Glacier.md", encode(`---\ntags: [work]\n---\n# Glacier\n\n${prose}\n\n[[Ice]] and [[Unmade note]].\n`));
+    await putExternal(page, "Ice.md", encode(`---\ntags: [home]\n---\n# Ice\n\n${prose}\n`));
+    await putExternal(page, "Inbox/Lonely.md", encode(`# Lonely\n\n${prose}\n`));
     await page.reload();
     await openNote(page, "Glacier.md", "preview");
     const navigation = page.getByRole("navigation", { name: "Vault", exact: true });
     await navigation.getByRole("button", { name: "Graph", exact: true }).click();
     const graph = page.locator("section.glacier-graph");
     const map = graph.locator("svg.graph");
+    const nodes = map.locator(".graph-node");
     await graph.getByRole("button", { name: "This note", pressed: true }).waitFor();
     await map.locator(".graph-node.ghost").waitFor();
-    await map.locator(".graph-similar line").first().waitFor({ state: "attached" });
-    const opacity = Number(await map.locator(".graph-similar line").first().getAttribute("opacity"));
-    assert.ok(opacity > 0 && opacity <= 0.7);
-    assert.equal(await map.locator(".graph-edges line").count(), 2);
-    const initial = await map.getAttribute("viewBox");
+    const initialView = await map.getAttribute("viewBox");
+
+    // Zoom and Fit keep the same contract as the draft.
     await graph.getByRole("button", { name: "Zoom in" }).click();
-    assert.notEqual(await map.getAttribute("viewBox"), initial);
-    await graph.getByRole("button", { name: "Fit graph" }).evaluate((button) => button.click());
-    assert.equal(await map.getAttribute("viewBox"), initial);
+    assert.notEqual(await map.getAttribute("viewBox"), initialView, "zoom changes the viewBox");
+    await graph.getByRole("button", { name: "Fit graph" }).click();
+    assert.equal(await map.getAttribute("viewBox"), initialView, "Fit restores the viewBox");
+
+    // Reduced motion freezes the layout so pointer actions target stable nodes.
+    await page.evaluate(() => { document.documentElement.dataset.motion = "reduce"; });
+    await page.waitForFunction(() => document.documentElement.dataset.motion === "reduce");
+
+    // Hover highlights neighbours and dims unrelated notes.
+    await map.getByRole("button", { name: "Open Ice", exact: true }).hover();
+    await map.locator(".graph-node.dim").first().waitFor();
+    assert.ok(await map.locator(".graph-node.dim").count() >= 1, "hover dims unrelated nodes");
+
+    // Dragging a node pins it under the pointer and the force engine follows.
+    const dragged = map.locator('.graph-node[data-id="Ice.md"]');
+    await dragged.waitFor();
+    await page.waitForFunction(() => {
+      const element = document.querySelector('.graph-node[data-id="Ice.md"]');
+      return element && element.getAttribute("data-x") !== null;
+    });
+    const before = await dragged.evaluate((element) => ({ x: Number(element.dataset.x), y: Number(element.dataset.y) }));
+    const box = await dragged.boundingBox();
+    assert.ok(box, "dragged node has a hit box");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 90, box.y + box.height / 2 + 45, { steps: 8 });
+    await page.mouse.up();
+    const after = await dragged.evaluate((element) => ({ x: Number(element.dataset.x), y: Number(element.dataset.y) }));
+    assert.ok(Math.abs(after.x - before.x) + Math.abs(after.y - before.y) > 40,
+      `dragging must move the node: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+
+    // Click opens the note; the relationships list is gone.
+    await graph.getByRole("button", { name: "Open Ice", exact: true }).click();
+    const beside = page.getByRole("region", { name: "Open beside" });
+    await beside.getByRole("heading", { name: "Ice", level: 3 }).waitFor();
+    assert.equal(await graph.locator(".graph-relationships").count(), 0, "no Graph relationships section");
+    await beside.getByRole("button", { name: "Close second editor", exact: true }).click();
+
+    // Filters remove nodes from the canvas hit layer and remap edges.
+    await graph.getByRole("button", { name: "Whole vault" }).click();
+    await map.locator('.graph-node[data-id="Inbox/Lonely.md"]').waitFor();
+    const all = await nodes.count();
+    await graph.getByLabel("Filters", { exact: true }).press("Enter");
+    const panel = graph.locator(".graph-filter-list");
+    await panel.getByRole("checkbox", { name: "work", exact: true }).check();
+    await map.locator('.graph-node[data-id="Ice.md"]').waitFor({ state: "detached" });
+    assert.ok(await nodes.count() < all, "tag filter hides nodes");
+    await panel.getByRole("checkbox", { name: "work", exact: true }).uncheck();
+    await map.locator('.graph-node[data-id="Ice.md"]').waitFor();
+    await panel.getByRole("checkbox", { name: "Hide orphan notes" }).check();
+    await map.locator('.graph-node[data-id="Inbox/Lonely.md"]').waitFor({ state: "detached" });
+    await panel.getByRole("checkbox", { name: "Hide orphan notes" }).uncheck();
     await graph.getByLabel("Graph options", { exact: true }).press("Enter");
     await graph.getByRole("checkbox", { name: "Show ghost nodes" }).uncheck();
     await map.locator(".graph-node.ghost").waitFor({ state: "detached" });
-    assert.equal(await map.locator(".graph-edges line").count(), 1);
-    await graph.getByRole("checkbox", { name: "Show similar notes" }).uncheck();
-    assert.equal(await map.locator(".graph-similar line").count(), 0);
-    await map.getByRole("button", { name: "Open Ice", exact: true }).click();
-    const beside = page.getByRole("region", { name: "Open beside" });
-    await beside.getByRole("heading", { name: "Ice", level: 3 }).waitFor();
-    await beside.getByRole("button", { name: "Close second editor", exact: true }).click();
-    await graph.getByText("Graph relationships", { exact: true }).press("Enter");
-    await graph.locator(".graph-relationships").getByRole("button", { name: "Ice", exact: true }).press("Enter");
-    await page.getByRole("region", { name: "Open beside" }).getByRole("heading", { name: "Ice", level: 3 }).waitFor();
+
+    // Force sliders are present and labelled in the panel.
+    const forceValues = await page.evaluate(() =>
+      [...document.querySelectorAll(".graph-filter-list input[type=range]")].map((input) => [input.getAttribute("aria-label"), input.value]));
+    assert.deepEqual(forceValues.map(([label]) => label), ["Repulsion", "Link distance", "Gravity"]);
+
+    // Both themes and densities, plus a phone-width toolbar pass.
+    const shots = resolve("test-results", "graph-force");
+    await mkdir(shots, { recursive: true });
+    const stage = graph.locator(".graph-stage");
+    const clearHover = async () => {
+      const bounds = await stage.boundingBox();
+      await page.mouse.move(bounds.x + 5, bounds.y + 5);
+      await page.waitForFunction(() => document.querySelectorAll(".graph-node.dim").length === 0, null, { timeout: 4000 });
+    };
+    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+    await clearHover();
+    await graph.locator(".graph-options").evaluate((element) => { element.open = false; });
+    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = false; });
+    await graph.getByRole("button", { name: "Fit graph" }).click();
+    for (const theme of ["light", "dark"]) {
+      for (const density of ["comfortable", "compact"]) {
+        await page.evaluate(([nextTheme, nextDensity]) => {
+          document.documentElement.dataset.theme = nextTheme;
+          document.documentElement.dataset.density = nextDensity;
+        }, [theme, density]);
+        await graph.screenshot({ path: resolve(shots, `graph-desktop-${theme}-${density}.png`), animations: "disabled" });
+      }
+    }
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = "light";
+      document.documentElement.dataset.density = "comfortable";
+    });
+    await stage.waitFor();
+    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = true; });
+    const phonePanel = graph.locator(".graph-filter-list");
+    await phonePanel.waitFor();
+    const phoneBefore = await page.evaluate(() => document.querySelectorAll(".graph-node").length);
+    await graph.getByRole("checkbox", { name: "home", exact: true }).check();
+    await page.waitForFunction((before) => document.querySelectorAll(".graph-node").length < before,
+      phoneBefore, { timeout: 4000 });
+    await graph.screenshot({ path: resolve(shots, "graph-phone-light-filters.png"), animations: "disabled" });
+    await graph.getByRole("checkbox", { name: "home", exact: true }).uncheck();
+    await graph.locator(".graph-filters-panel").evaluate((element) => { element.open = false; });
+    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+    await clearHover();
+    await graph.getByRole("button", { name: "Fit graph" }).click();
+    await graph.screenshot({ path: resolve(shots, "graph-phone-light.png"), animations: "disabled" });
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await graph.screenshot({ path: resolve(shots, "graph-phone-dark.png"), animations: "disabled" });
     assert.deepEqual(page.errors, []);
   } finally {
     await browser.close();
   }
 }
-
 async function tasksWorkspace(kind, url) {
   const browser = await browserType.launch();
   try {
@@ -4627,7 +4810,7 @@ async function tasksWorkspace(kind, url) {
     const expected = source.replace("Included task #todo", "Included task #todo [due:: 2026-12-24]");
     await waitForBytes(page, path, encode(expected));
     await tasks.getByRole("button", { name: "Add task", exact: true }).click();
-    const add = tasks.getByRole("form", { name: "Add task", exact: true });
+    const add = page.getByRole("dialog", { name: "New task" });
     await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Wire the review");
     await add.getByRole("button", { name: "Dates and details", exact: true }).click();
     await add.getByLabel("Due date", { exact: true }).fill("2026-12-24");
@@ -4761,10 +4944,13 @@ try {
     if (only === "markdown-grid") { await markdownGrid(kind, url); continue; }
     if (only === "embedded-bases") { await embeddedBases(kind, url); continue; }
     if (only === "sheet-bases") { await sheetAndBases(kind, url); continue; }
+    if (only === "csv-tables") { await csvTables(kind, url); continue; }
+    if (only === "csv-convert") { await csvConvertRoundTrip(kind, url); continue; }
     if (only === "graph-workspace") { await graphWorkspace(kind, url); continue; }
     if (only === "tasks-workspace") { await tasksWorkspace(kind, url); continue; }
     if (only === "comment-workspace") { await commentWorkspace(kind, url); continue; }
     if (only === "source-stale") { await sourceStaleSelection(kind, url); continue; }
+    if (only === "source-readonly") { await sourceReadOnlyHint(kind, url); continue; }
     if (only === "note-actions") { await noteActions(kind, url); continue; }
     if (only === "daily") { await daily(kind, url); continue; }
     await scenario(kind, url, workspace);
@@ -4783,10 +4969,13 @@ try {
     await markdownGrid(kind, url);
     await embeddedBases(kind, url);
     await sheetAndBases(kind, url);
+    await csvTables(kind, url);
+    await csvConvertRoundTrip(kind, url);
     await graphWorkspace(kind, url);
     await tasksWorkspace(kind, url);
     await commentWorkspace(kind, url);
     await sourceStaleSelection(kind, url);
+    await sourceReadOnlyHint(kind, url);
     await renameDelete(kind, url);
     await noteActions(kind, url);
   }

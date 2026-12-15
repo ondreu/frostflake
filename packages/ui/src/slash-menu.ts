@@ -38,6 +38,8 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "A task for the Tasks view, with dates and priority", keywords: ["todo", "done", "task"], insert: "- [ ] #task " },
   { id: "checkbox", label: "Checkbox", group: "Lists", icon: "checkbox",
     description: "A plain checkbox in this note", keywords: ["check", "tick", "todo"], insert: "- [ ] " },
+  { id: "new-task", label: "New task", group: "Lists", icon: "check",
+    description: "Open the task dialog with dates and recurrence", keywords: ["create", "new", "task", "modal"], insert: "" },
   { id: "code", label: "Code block", group: "Blocks", icon: "file",
     description: "Fenced code with a language", keywords: ["fence", "snippet", "programming"],
     insert: "```\n\n```" },

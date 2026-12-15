@@ -24,10 +24,6 @@ type Exports = {
   pkm_artifact_state_patch(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_daily_append_line(sourcePtr: number, sourceLen: number, linePtr: number, lineLen: number): number;
   pkm_plan_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
-  pkm_new_note(ptr: number, len: number): number;
-  pkm_plan_note(ptr: number, len: number): number;
-  pkm_note_types(ptr: number, len: number): number;
-  pkm_profile_presets(): number;
   pkm_blocks(ptr: number, len: number): number;
   pkm_syntax_range(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_properties(ptr: number, len: number): number;
@@ -131,7 +127,7 @@ export type TemplateInsertRequest = {
 export type TemplateInsertPlan = { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
 
 import type { PresetChoice } from "../../../packages/ui/src/welcome.tsx";
-import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
+import type { Comment, Conventions, DailySettings, DrawingData, FileKind, BaseResult, CanvasCardEdit, CanvasChange, MermaidModelResult, MermaidOperation, ComparedLine, ConflictCopy, CreateObjectRequest, GraphData, LinkTarget, SimilarPair, BlockPlan, ObjectReceipt, ObjectType, ObjectTypes, Patch, Properties, PropertyEdit, SearchCriteria, SearchPage, TableEdit, Step, SyntaxResult, TaskEdit, Unit, VaultTask, BrokenLink } from "../../../packages/ui/src/host.ts";
 
 /** Files the browser store read, passed to the shared detection rules. */
 export type DetectionRequest = {
@@ -170,14 +166,16 @@ export type Core = {
   planTransaction(source: string, steps: Step[]): Patch[];
   /** Block-handle steps for `planTransaction`; throws `{code}`. */
   planBlock(source: string, plan: BlockPlan): Step[];
-  newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
-  /** Renders one vault template into a plain note; throws `{code, message}`. */
-  planNote(request: TemplateNoteRequest): TemplateNote;
+  /** Typed create from the lazily loaded template module. */
+  newNote(request: NewNoteRequest): Promise<{ ok: true; note: NewNote } | { ok: false; error: NoteTypeError }>;
+  /** Renders one vault template into a plain note (lazy module); throws `{code, message}`. */
+  planNote(request: TemplateNoteRequest): Promise<TemplateNote>;
   /** Plans inserting a template into a note (lazy module); throws `{code, message}`. */
   planTemplateInsert(request: TemplateInsertRequest): Promise<TemplateInsertPlan>;
-  noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
+  /** The note-type list from the lazily loaded template module. */
+  noteTypes(profile: unknown | null): Promise<{ ok: true; types: unknown } | { ok: false; error: NoteTypeError }>;
   /** The presets a new vault can start from, and the sliders' highest value (as the desktop offers). */
-  presets(): { presets: PresetChoice[]; max: number };
+  presets(): Promise<{ presets: PresetChoice[]; max: number }>;
   /** The note's edit units, with UTF-8 byte offsets. */
   blocks(source: string): Unit[];
   /**
@@ -248,8 +246,6 @@ export type Core = {
   planTableCellEdit(source: string, start: number, end: number, row: number, column: number, value: string): Patch | null;
   /** One byte patch for a structural Markdown table edit in the unit at `start..end`; throws `{message}`. */
   planTableEdit(source: string, start: number, end: number, edit: TableEdit): Patch | null;
-  /** The byte patches that recalculate the table unit at `start..end`; throws `{message}`. */
-  recalculateTable(source: string, start: number, end: number): Promise<Patch[]>;
   planCanvasEdit(source: string, edit: CanvasCardEdit): Patch | null;
   /** One byte patch for a list of canvas changes, or null when nothing changes; throws `{message}`. */
   planCanvasChanges(source: string, changes: CanvasChange[]): Patch | null;
@@ -328,6 +324,16 @@ export type Core = {
    * unsupported_version, invalid_type.
    */
   objectTypes(typesJson: string | null): Promise<ObjectTypes>;
+  /** Parses template definitions into types (lazy sheets module). */
+  objectDefinitions(templates: [string, string][]): Promise<ObjectTypes>;
+  /** Brings a template in step with a new definition (lazy sheets module). */
+  syncTemplate(current: string, before: ObjectType, next: ObjectType): Promise<string>;
+  /** The generated template text for a type (lazy sheets module). */
+  generatedTemplate(kind: ObjectType): Promise<string>;
+  /** The planned base text for a type (lazy sheets module). */
+  plannedBase(kind: ObjectType): Promise<string>;
+  /** Whether a template source carries a definition (lazy sheets module). */
+  hasDefinition(source: string): Promise<boolean>;
   /**
    * The object to write: its path and source, and the type's base path and
    * source, planned from the types text, the template note's source, and the
@@ -436,10 +442,20 @@ type SheetsExports = {
   pkm_sheet(ptr: number, len: number): number;
   pkm_cell_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_sheet_formulas(ptr: number, len: number): number;
+  pkm_csv_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_csv_block_edit(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_table_to_csv_block(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_csv_block_to_table(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
+  pkm_csv_to_markdown_table(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_xlsx_export(ptr: number, len: number): number;
   pkm_template_from_fields(ptr: number, len: number): number;
   pkm_base_view_edit(ptr: number, len: number): number;
   pkm_automatic_base_source(ptr: number, len: number): number;
+  pkm_object_definitions(ptr: number, len: number): number;
+  pkm_sync_template(ptr: number, len: number): number;
+  pkm_generated_template(ptr: number, len: number): number;
+  pkm_planned_base(ptr: number, len: number): number;
+  pkm_has_definition(ptr: number, len: number): number;
 };
 
 let sheetsModule: Promise<SheetsExports> | null = null;
@@ -450,7 +466,7 @@ let sheetsModule: Promise<SheetsExports> | null = null;
  * except the result stays bytes so an XLSX workbook is not decoded as text.
  */
 export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): Promise<{
-  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_automatic_base_source", inputs: Uint8Array[]): [number, Uint8Array];
+  call(name: "pkm_sheet" | "pkm_cell_edit" | "pkm_sheet_formulas" | "pkm_xlsx_export" | "pkm_template_from_fields" | "pkm_base_view_edit" | "pkm_automatic_base_source" | "pkm_object_definitions" | "pkm_sync_template" | "pkm_generated_template" | "pkm_planned_base" | "pkm_has_definition" | "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", inputs: Uint8Array[]): [number, Uint8Array];
 }> {
   sheetsModule ??= (async () => {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
@@ -476,9 +492,29 @@ export function loadSheets(url = `${import.meta.env.BASE_URL}pkm_sheets.wasm`): 
                 ? swasm.pkm_xlsx_export(args[0], args[1])
                 : name === "pkm_template_from_fields"
                   ? swasm.pkm_template_from_fields(args[0], args[1])
-                  : name === "pkm_automatic_base_source"
+                                    : name === "pkm_automatic_base_source"
                     ? swasm.pkm_automatic_base_source(args[0], args[1])
-                    : swasm.pkm_base_view_edit(args[0], args[1]);
+: name === "pkm_object_definitions"
+                    ? swasm.pkm_object_definitions(args[0], args[1])
+                    : name === "pkm_sync_template"
+                      ? swasm.pkm_sync_template(args[0], args[1])
+                      : name === "pkm_generated_template"
+                        ? swasm.pkm_generated_template(args[0], args[1])
+                        : name === "pkm_planned_base"
+                          ? swasm.pkm_planned_base(args[0], args[1])
+                          : name === "pkm_has_definition"
+                            ? swasm.pkm_has_definition(args[0], args[1])
+                            : name === "pkm_csv_block"
+                              ? swasm.pkm_csv_block(args[0], args[1], args[2], args[3])
+                              : name === "pkm_csv_block_edit"
+                                ? swasm.pkm_csv_block_edit(args[0], args[1], args[2], args[3])
+                                : name === "pkm_table_to_csv_block"
+                                  ? swasm.pkm_table_to_csv_block(args[0], args[1], args[2], args[3])
+                                  : name === "pkm_csv_block_to_table"
+                                    ? swasm.pkm_csv_block_to_table(args[0], args[1], args[2], args[3])
+                                    : name === "pkm_csv_to_markdown_table"
+                                      ? swasm.pkm_csv_to_markdown_table(args[0], args[1], args[2], args[3])
+                            : swasm.pkm_base_view_edit(args[0], args[1]);
       } finally {
         for (const [ptr, len] of allocations) swasm.pkm_free(ptr, len);
       }
@@ -539,7 +575,7 @@ export function loadTasks(url = `${import.meta.env.BASE_URL}pkm_tasks.wasm`): Pr
   }));
 }
 
-/** The lazily loaded template-insert module: the planner kept out of the size-capped main module. */
+/** The lazily loaded template module: typed creates and both template planners. */
 type TemplateExports = {
   memory: WebAssembly.Memory;
   pkm_alloc(len: number): number;
@@ -547,44 +583,103 @@ type TemplateExports = {
   pkm_result_ptr(): number;
   pkm_result_len(): number;
   pkm_plan_template_insert(ptr: number, len: number): number;
+  pkm_new_note(ptr: number, len: number): number;
+  pkm_plan_note(ptr: number, len: number): number;
+  pkm_note_types(ptr: number, len: number): number;
+  pkm_profile_presets(): number;
 };
+
+export type TemplateLoadError = { code: "template_unavailable"; message: string };
 
 let templateModule: Promise<TemplateExports> | null = null;
 
 /**
- * Loads `pkm_template.wasm` on first insert (see `loadSheets`). The result
- * is text JSON, like the main module.
+ * Loads `pkm_template.wasm` on first create or template use (see `loadSheets`).
+ * A failed load clears the cache and rejects typed so the next call retries.
  */
-export function loadTemplateInsert(url = `${import.meta.env.BASE_URL}pkm_template.wasm`): Promise<{
+export function loadTemplate(url = `${import.meta.env.BASE_URL}pkm_template.wasm`): Promise<{
   plan(request: TemplateInsertRequest): TemplateInsertPlan;
+  planNote(request: TemplateNoteRequest): TemplateNote;
+  newNote(request: NewNoteRequest): { ok: true; note: NewNote } | { ok: false; error: NoteTypeError };
+  noteTypes(profile: unknown | null): { ok: true; types: unknown } | { ok: false; error: NoteTypeError };
+  presets(): { presets: PresetChoice[]; max: number };
 }> {
-  templateModule ??= (async () => {
-    const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
-    return instance.exports as unknown as TemplateExports;
-  })();
-  return templateModule.then((twasm) => ({
-    plan(request) {
-      const input = new TextEncoder().encode(JSON.stringify({
-        target: request.target, template: request.template, title: request.title,
-        kind: request.kind ?? "", date: request.date, time: request.time,
-        at_byte: request.at_byte, replace_len: request.replace_len ?? 0,
-      }));
+  if (!templateModule) {
+    templateModule = (async () => {
+      try {
+        const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
+        return instance.exports as unknown as TemplateExports;
+      } catch (error) {
+        templateModule = null;
+        throw {
+          code: "template_unavailable",
+          message: `Could not load the template module: ${String(error)}`,
+        } as TemplateLoadError;
+      }
+    })();
+  }
+  return templateModule.then((twasm) => {
+    const call = (
+      name: "pkm_plan_template_insert" | "pkm_plan_note" | "pkm_new_note" | "pkm_note_types",
+      request: unknown,
+    ): [number, unknown] => {
+      const input = new TextEncoder().encode(JSON.stringify(request));
       const ptr = twasm.pkm_alloc(input.length);
       new Uint8Array(twasm.memory.buffer, ptr, input.length).set(input);
       let status: number;
       try {
-        status = twasm.pkm_plan_template_insert(ptr, input.length);
+        status = twasm[name](ptr, input.length);
       } finally {
         twasm.pkm_free(ptr, input.length);
       }
-      const output = JSON.parse(new TextDecoder().decode(
+      const output = new TextDecoder().decode(
         new Uint8Array(twasm.memory.buffer, twasm.pkm_result_ptr(), twasm.pkm_result_len()).slice(),
-      )) as TemplateInsertPlan | NoteTypeError;
-      if (status !== 0) throw output as NoteTypeError;
-      return output as TemplateInsertPlan;
-    },
-  }));
+      );
+      return [status, JSON.parse(output)];
+    };
+    return {
+      plan(request) {
+        const [status, output] = call("pkm_plan_template_insert", {
+          target: request.target, template: request.template, title: request.title,
+          kind: request.kind ?? "", date: request.date, time: request.time,
+          at_byte: request.at_byte, replace_len: request.replace_len ?? 0,
+        });
+        if (status !== 0) throw output as NoteTypeError;
+        return output as TemplateInsertPlan;
+      },
+      planNote(request) {
+        const [status, output] = call("pkm_plan_note", {
+          title: request.title, folder: request.folder ?? null, body: request.body ?? "",
+          template: request.template, now: request.now, kind: request.kind ?? "",
+        });
+        if (status !== 0) throw output as NoteTypeError;
+        return output as TemplateNote;
+      },
+      newNote(request) {
+        const [status, output] = call("pkm_new_note", request);
+        return status === 0
+          ? { ok: true, note: output as NewNote }
+          : { ok: false, error: output as NoteTypeError };
+      },
+      noteTypes(profile) {
+        const [status, output] = call("pkm_note_types", profile);
+        return status === 0
+          ? { ok: true, types: output }
+          : { ok: false, error: output as NoteTypeError };
+      },
+      presets() {
+        twasm.pkm_profile_presets();
+        const out = new TextDecoder().decode(
+          new Uint8Array(twasm.memory.buffer, twasm.pkm_result_ptr(), twasm.pkm_result_len()).slice(),
+        );
+        return JSON.parse(out) as { presets: PresetChoice[]; max: number };
+      },
+    };
+  });
 }
+
+/** The insert path keeps its original name. */
+export const loadTemplateInsert = loadTemplate;
 
 /** The lazily loaded workflows module: Bases, daily notes, object types,
  * conventions, the seed plan, tags, the graph, similar pairs, conflicts,
@@ -598,7 +693,6 @@ type WorkflowsExports = {
   pkm_result_ptr(): number;
   pkm_result_len(): number;
   pkm_query_base(ptr: number, len: number): number;
-  pkm_table_recalculate(sourcePtr: number, sourceLen: number, requestPtr: number, requestLen: number): number;
   pkm_graph(ptr: number, len: number): number;
   pkm_similar_pairs(ptr: number, len: number): number;
   pkm_tag_tree(ptr: number, len: number): number;
@@ -925,34 +1019,20 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (output.error !== undefined) throw { code: output.error };
       return output.steps ?? [];
     },
-    planNote(request) {
-      const input = new TextEncoder().encode(JSON.stringify({
-        title: request.title, folder: request.folder ?? null, body: request.body ?? "",
-        template: request.template, now: request.now, kind: request.kind ?? "",
-      }));
-      const status = withInputs([input], ([ptr, len]) => wasm.pkm_plan_note(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result())) as TemplateNote | NoteTypeError;
-      if (status !== 0) throw output as NoteTypeError;
-      return output as TemplateNote;
+    async planNote(request) {
+      return (await loadTemplate()).planNote(request);
     },
     async planTemplateInsert(request) {
-      return (await loadTemplateInsert()).plan(request);
+      return (await loadTemplate()).plan(request);
     },
-    newNote(request) {
-      const input = new TextEncoder().encode(JSON.stringify(request));
-      const status = withInputs([input], ([ptr, len]) => wasm.pkm_new_note(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
-      return status === 0 ? { ok: true, note: output as NewNote } : { ok: false, error: output as NoteTypeError };
+    async newNote(request) {
+      return (await loadTemplate()).newNote(request);
     },
-    noteTypes(profile) {
-      const input = new TextEncoder().encode(JSON.stringify(profile));
-      const status = withInputs([input], ([ptr, len]) => wasm.pkm_note_types(ptr, len));
-      const output = JSON.parse(new TextDecoder().decode(result()));
-      return status === 0 ? { ok: true, types: output } : { ok: false, error: output as NoteTypeError };
+    async noteTypes(profile) {
+      return (await loadTemplate()).noteTypes(profile);
     },
-    presets() {
-      wasm.pkm_profile_presets();
-      return JSON.parse(new TextDecoder().decode(result())) as { presets: PresetChoice[]; max: number };
+    async presets() {
+      return (await loadTemplate()).presets();
     },
     blocks(source) {
       const status = withInputs([new TextEncoder().encode(source)], ([ptr, len]) => wasm.pkm_blocks(ptr, len));
@@ -1228,18 +1308,6 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       if (status !== 0 || output?.error) throw { message: output?.error ?? "The table could not be changed." };
       return output ? { startByte: output.start_byte, endByte: output.end_byte, replacement: output.replacement } : null;
     },
-    async recalculateTable(source, start, end) {
-      const request = JSON.stringify({ start, end });
-      const inputs = [new TextEncoder().encode(source), new TextEncoder().encode(request)];
-      const { call } = await loadWorkflows();
-      const [status, text] = call("pkm_table_recalculate", inputs);
-      const output = JSON.parse(text);
-      if (status !== 0) throw { message: output?.message ?? output?.error ?? "The table could not be recalculated." };
-      if (output?.error) throw { message: output.error };
-      return (output?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
-        startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
-      }));
-    },
     resolveLink(paths, source, target) {
       const request = new TextEncoder().encode(JSON.stringify({ paths, source, target }));
       const status = withInputs([request], ([ptr, len]) => wasm.pkm_resolve_link(ptr, len));
@@ -1424,6 +1492,46 @@ export async function loadCore(url = `${import.meta.env.BASE_URL}pkm_web.wasm`):
       const output = JSON.parse(text);
       if (status !== 0) throw { code: output?.code ?? "invalid_json", message: output?.message ?? "The object types could not be read." };
       return output as ObjectTypes;
+    },
+    async objectDefinitions(templates) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify({ templates }));
+      const [status, bytes] = sheets.call("pkm_object_definitions", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The object types could not be read." };
+      return output as ObjectTypes;
+    },
+    async syncTemplate(current, before, next) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify({ current, before, next }));
+      const [status, bytes] = sheets.call("pkm_sync_template", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The template could not be synced." };
+      return output.text as string;
+    },
+    async generatedTemplate(kind) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify(kind));
+      const [status, bytes] = sheets.call("pkm_generated_template", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The template could not be generated." };
+      return output.text as string;
+    },
+    async plannedBase(kind) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify(kind));
+      const [status, bytes] = sheets.call("pkm_planned_base", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The base could not be planned." };
+      return output.text as string;
+    },
+    async hasDefinition(source) {
+      const sheets = await loadSheets();
+      const request = new TextEncoder().encode(JSON.stringify({ source }));
+      const [status, bytes] = sheets.call("pkm_has_definition", [request]);
+      const output = JSON.parse(new TextDecoder().decode(bytes));
+      if (status !== 0) throw { code: output?.code ?? "invalid_type", message: output?.error ?? "The template could not be read." };
+      return output.has === true;
     },
     async createObject(request) {
       const input = new TextEncoder().encode(JSON.stringify(request));

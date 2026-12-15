@@ -1,0 +1,150 @@
+// Web safety-net store under check.sh's node --test step: dedupe, byte-exact
+// restore, deleted-file recovery and the write hook, without a browser.
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { NoteStore } from "../src/storage.ts";
+import {
+  DEFAULT_RETENTION,
+  MemoryBackend,
+  WebSnapshotStore,
+  withSnapshots,
+  sha256Hex,
+} from "../src/snapshots.ts";
+
+const v1 = new TextEncoder().encode("\uFEFF# Plan\r\nfirst\r\n");
+const v2 = new TextEncoder().encode("\uFEFF# Plan\r\nsecond\r\n");
+const v3 = new TextEncoder().encode("\uFEFF# Plan\r\nthird\r\n");
+
+function fakeStore(initial: Uint8Array) {
+  const files = new Map([["Plan.md", initial.slice()]]);
+  return {
+    files,
+    kind: "memory" as const,
+    name: "fake",
+    list: async () => [...files.keys()],
+    read: async (path: string) => {
+      const bytes = files.get(path);
+      if (!bytes) throw new Error("missing");
+      return { path, bytes, revision: await sha256Hex(bytes) };
+    },
+    put: async (path: string, bytes: Uint8Array) => void files.set(path, bytes.slice()),
+    remove: async (path: string) => void files.delete(path),
+    renameIf: async () => undefined,
+    writeIf: async (path: string, bytes: Uint8Array) => void files.set(path, bytes.slice()),
+    removeIf: async (path: string) => void files.delete(path),
+    edit: async () => ({ note: { path: "Plan.md" }, conflict: null }) as never,
+    filesMeta: async () => [],
+    readBytes: async (path: string) => files.get(path)?.slice() ?? null,
+  };
+}
+
+test("three writes restore byte for byte and identical bytes dedupe", async () => {
+  const store = new WebSnapshotStore(new MemoryBackend());
+  let at = 1_000;
+  for (const bytes of [v1, v2, v2, v3]) {
+    await store.record("Plan.md", bytes, "edit", at++, "t", false);
+  }
+  const rows = await store.list("Plan.md");
+  assert.equal(rows.length, 3);
+  assert.deepEqual(await store.bytes(rows.at(-1)!), v1);
+  assert.deepEqual(await store.bytes(rows[0]), v3);
+  assert.equal(await store.storageUsed(), v1.length + v2.length + v3.length);
+});
+
+test("a file deleted outside the app is recoverable from its tombstone", async () => {
+  const store = new WebSnapshotStore(new MemoryBackend());
+  await store.record("Outside/Note.md", v1, "external", 5_000, "t", true);
+  const deleted = await store.recentlyDeleted();
+  assert.equal(deleted.length, 1);
+  assert.equal(deleted[0].path, "Outside/Note.md");
+  assert.equal(deleted[0].hash, await sha256Hex(v1));
+});
+
+test("pruning keeps the last copy of a recently deleted file under a tiny cap", async () => {
+  const store = new WebSnapshotStore(new MemoryBackend());
+  const now = 1_000_000_000_000;
+  const day = 86_400_000;
+  await store.record("Gone.md", v1, "edit", now - 20 * day, "old", false);
+  await store.record("Gone.md", v1, "external", now - 2 * day, "deleted", true);
+  await store.prune({ ...DEFAULT_RETENTION, maxBytes: 1 }, now);
+  const rows = await store.list("Gone.md");
+  assert.ok(rows.length > 0);
+  assert.deepEqual(await store.bytes(rows[0]), v1);
+});
+
+test("the note-store hook snapshots the old bytes before each write", async () => {
+  const fake = fakeStore(v1);
+  const snapshots = new WebSnapshotStore(new MemoryBackend());
+  let at = 0;
+  const hooked = withSnapshots(fake as never, snapshots, () => ({ at: at++, time: "t" }));
+  await hooked.put("Plan.md", v2);
+  await hooked.remove("Plan.md");
+  const rows = await snapshots.list("Plan.md");
+  assert.equal(rows.length, 2);
+  assert.deepEqual(await snapshots.bytes(rows[1]), v1);
+  assert.equal(rows[0].deleted, true);
+  assert.deepEqual(await snapshots.bytes(rows[0]), v2);
+  assert.equal((await snapshots.recentlyDeleted()).length, 1);
+});
+
+
+// A browser note store is a class. Spreading one loses its prototype
+// methods, so the hook must preserve them and their `this` binding.
+class ClassStore {
+  readonly kind = "memory" as const;
+  readonly name = "class-store";
+  private inner = fakeStore(v1);
+  files() {
+    return Promise.resolve([{ path: "Plan.md", size: v1.length, modified: null }]);
+  }
+  readBytes(path: string) { return this.inner.readBytes(path); }
+  put(path: string, bytes: Uint8Array) { return this.inner.put(path, bytes); }
+  writeIf(path: string, bytes: Uint8Array, expected: string | null) {
+    return this.inner.writeIf(path, bytes, expected);
+  }
+  remove(path: string) { return this.inner.remove(path); }
+  removeIf(path: string, expected: string) { return this.inner.removeIf(path, expected); }
+  renameIf(from: string, to: string, expected: string) {
+    return this.inner.renameIf(from, to, expected);
+  }
+  edit(request: Parameters<NoteStore["edit"]>[0]) { return this.inner.edit(request); }
+}
+
+test("the write hook keeps a class store's prototype methods bound", async () => {
+  const snapshots = new WebSnapshotStore(new MemoryBackend());
+  const hooked = withSnapshots(new ClassStore() as never, snapshots) as unknown as ClassStore;
+  assert.deepEqual(await hooked.files(), [{ path: "Plan.md", size: v1.length, modified: null }]);
+  await hooked.put("Plan.md", v2);
+  assert.deepEqual(await hooked.readBytes("Plan.md"), v2);
+  const rows = await snapshots.list("Plan.md");
+  assert.deepEqual(await snapshots.bytes(rows[0]), v1);
+});
+
+
+test("the write hook honours a monkey-patched store method", async () => {
+  const snapshots = new WebSnapshotStore(new MemoryBackend());
+  const hooked = withSnapshots(new ClassStore() as never, snapshots) as unknown as ClassStore & {
+    put: (path: string, bytes: Uint8Array) => Promise<void>;
+  };
+  let calls = 0;
+  hooked.put = async () => { calls += 1; };
+  await hooked.put("Plan.md", v2);
+  assert.equal(calls, 1, "an override installed on the wrapper must be used");
+});
+
+test("a patched edit runs once and can delegate to the original", async () => {
+  const snapshots = new WebSnapshotStore(new MemoryBackend());
+  const hooked = withSnapshots(new ClassStore() as never, snapshots) as unknown as ClassStore & {
+    edit: NoteStore["edit"];
+  };
+  const original = hooked.edit.bind(hooked);
+  let calls = 0;
+  hooked.edit = async (request) => {
+    calls += 1;
+    if (calls > 2) throw new Error("the hook recursed through the patched edit");
+    return original(request);
+  };
+  await hooked.edit({ path: "Plan.md", revision: "r0", patches: [] });
+  assert.equal(calls, 1, "the patched edit must not recurse through the hook");
+});

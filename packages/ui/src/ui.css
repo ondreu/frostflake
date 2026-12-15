@@ -408,11 +408,14 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .wikilink:focus-visible { outline: 2px solid var(--color-focus); border-radius: 3px; }
 .link-local { color: var(--accent-ink); }
 .unit hr { border: none; border-top: 1px solid var(--line-2); margin: 12px 0; }
-::selection { background: color-mix(in srgb, var(--color-accent) 26%, transparent); }
-.u-table { overflow-x: auto; }
-.u-table table { border-collapse: collapse; font-size: 14px; line-height: 1.5; }
-.u-table th, .u-table td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
-.u-table th { color: var(--ink); font-weight: 600; border-bottom-color: var(--line-2); }
+::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+/* Markdown tables: an 8px outer outline, hairline rules and one-line empty rows. */
+.u-table { overflow-x: auto; border: 1px solid var(--color-border); border-radius: 8px; background: var(--panel); }
+.u-table table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.5; }
+.u-table :is(th, td) { height: var(--row-height); min-width: 6em; padding: 6px 12px;
+  border-bottom: 1px solid var(--color-border); text-align: left; vertical-align: middle; }
+.u-table th { color: var(--ink); font-weight: 600; }
+.u-table :is(th, td):empty::after { content: "\00a0"; }
 .u-props { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; padding: 10px 14px; border-radius: var(--r-card); background: var(--panel-2); font-size: 12.5px; line-height: 1.5; }
 .u-props > div { display: contents; }
 .u-props dt { color: var(--faint); }
@@ -457,6 +460,12 @@ dialog.settings::backdrop { background: rgba(26, 25, 22, .22); }
 .artifact-permission-group h3 { margin: 0 0 8px; overflow-wrap: anywhere; font-size: 12px; font-weight: 600; }
 .artifact-permission-group ul { list-style: none; margin: 0; padding: 0; }
 .artifact-permission-group li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 12px; }
+.artifact-grant-options { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.artifact-grant-options h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; }
+.artifact-grant-options ul { display: grid; gap: 8px; list-style: none; margin: 8px 0 0; padding: 0; }
+.artifact-grant-options li { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); }
+.artifact-grant-options li strong { font-size: 12px; overflow-wrap: anywhere; }
+.artifact-grant-options li p { margin: 0; }
 .set-row .txt { min-width: 0; }
 .set-row .txt b { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
 .set-row .txt span { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.45; }
@@ -564,6 +573,8 @@ button.pill-status:hover:not(:disabled) { background: var(--panel-3); filter: no
 .base-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .base-card { display: grid; gap: 8px; align-content: start; padding: 12px; border: 1px solid var(--line-2); border-radius: var(--r-card); background: var(--panel); }
 .base-card dl { display: grid; gap: 4px; margin: 0; font-size: .92em; }
+.base-card-snippet { margin: 0; color: var(--muted); font-size: .92em; overflow-wrap: anywhere; }
+.base-wikilink { padding: 0; text-align: left; }
 .base-card dl > div { display: flex; gap: 8px; }
 .base-card dt { color: var(--muted); min-width: 6em; }
 .base-card dd { margin: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1122,3 +1133,79 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
    only, on the shared tokens; the rows reuse .slash-item. */
 .template-list { display: flex; flex-direction: column; max-height: 40vh; overflow-y: auto; }
 .template-empty { display: flex; flex-direction: column; gap: 8px; }
+
+/* Offline shell: a new build is announced, never applied behind the user. */
+.update-notice {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; z-index: 1000;
+  padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-ctrl);
+  background: var(--panel); color: var(--ink); box-shadow: var(--shadow);
+}
+.update-notice button { min-height: var(--control-height); }
+
+/* ---------- task dialog, daily compass and block outliner ---------- */
+/* Daily notes use the editor's own type, not the shell's compact UI font. */
+.daily-view { font: var(--type-editor)/var(--leading-editor) var(--font-editor); color: var(--ink); }
+.daily-editor .preview, .daily-day .preview {
+  font-family: var(--font-editor); font-size: var(--type-editor); line-height: var(--leading-editor);
+}
+.date-strip-wrap { flex: 1 1 340px; min-width: 160px; max-width: 560px; }
+.date-strip {
+  display: flex; gap: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain;
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius-pill);
+  background: var(--panel-2); touch-action: pan-x; scroll-snap-type: x proximity; scrollbar-width: none;
+}
+.date-strip::-webkit-scrollbar { display: none; }
+.date-strip-day {
+  flex: none; scroll-snap-align: center; display: grid; gap: var(--space-1); place-items: center;
+  min-width: var(--target-touch); height: 52px; padding: var(--space-2); border: 0;
+  border-radius: var(--radius-control); background: transparent; color: var(--muted); cursor: pointer;
+}
+.date-strip-day .ds-weekday { font-size: var(--type-label); text-transform: uppercase; letter-spacing: .06em; }
+.date-strip-day .ds-day { font-size: var(--type-ui); font-weight: 600; color: var(--ink); }
+.date-strip-day .ds-mark { min-height: 10px; font-size: 10px; line-height: 10px; color: var(--accent-ink); }
+.date-strip-day[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.date-strip-day[aria-current="date"] .ds-day { text-decoration: underline; text-underline-offset: 3px; }
+.today-pill { flex: none; padding: var(--space-2) var(--space-4); border-radius: var(--radius-pill);
+  background: var(--panel-2); color: var(--ink); font-size: var(--type-ui); }
+.today-pill[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-soft); }
+.daily-new-task { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-height);
+  padding: var(--space-2) var(--space-4); border-radius: var(--radius-control); background: var(--panel-2); color: var(--ink); }
+.daily-new-task svg { width: var(--icon-inline); height: var(--icon-inline); }
+
+dialog.task-dialog { width: 520px; max-width: calc(100vw - 24px); max-height: 86dvh; padding: 0; border: 0;
+  border-radius: var(--radius-panel); background: var(--panel); color: var(--ink); box-shadow: var(--shadow-lg); }
+dialog.task-dialog::backdrop { background: rgba(26, 25, 22, .22); }
+.task-dialog .new-object-box { display: grid; gap: var(--space-3); padding: var(--space-5); }
+.task-dialog-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.task-dialog label { display: grid; gap: var(--space-1); font-size: var(--type-ui); color: var(--muted); }
+.task-dialog input, .task-dialog select, .task-dialog textarea {
+  min-height: var(--control-height); padding: var(--control-pad); border: 1px solid var(--line);
+  border-radius: var(--r-ctrl); background: var(--panel-2); color: var(--ink); font: inherit;
+}
+.task-dialog textarea { resize: vertical; }
+.task-dialog-error { margin: 0; color: var(--clay); font-size: var(--type-ui); }
+
+.outliner { display: grid; gap: var(--space-3); min-width: 0; }
+.outline-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.outline-row {
+  display: flex; align-items: center; gap: var(--space-2); min-height: var(--row-height);
+  padding-block: var(--space-1); border-radius: var(--radius-subtle); background: var(--panel-2);
+}
+.outline-actions { display: flex; flex: none; gap: var(--space-1); }
+.outline-actions button { width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-subtle);
+  background: transparent; color: var(--muted); }
+.outline-actions button:disabled { opacity: .4; }
+.outline-text { flex: 1; min-width: 0; text-align: left; padding: var(--space-2); border: 0;
+  background: transparent; color: var(--ink); font: inherit; }
+.outline-edit { flex: 1; min-width: 0; min-height: var(--control-height); padding: var(--space-2);
+  border: 1px solid var(--line); border-radius: var(--r-ctrl); background: var(--panel); color: var(--ink); font: inherit; }
+.outline-empty, .outline-error { margin: 0; color: var(--muted); font-size: var(--type-ui); }
+.outline-error { color: var(--clay); }
+.outline-zoom-out { justify-self: start; }
+
+@media (max-width: 820px) {
+  .task-dialog-grid { grid-template-columns: 1fr; }
+  .date-strip-wrap { order: 3; max-width: none; flex-basis: 100%; }
+  .daily-top { gap: var(--space-2); }
+}

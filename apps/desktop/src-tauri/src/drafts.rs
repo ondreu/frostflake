@@ -11,6 +11,16 @@
 
 use std::path::PathBuf;
 
+/// A Source-view replacement carried on the same draft record (AND-02).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct SourceDraftRecord {
+    pub start: i64,
+    pub end: i64,
+    pub replacement: String,
+    #[serde(rename = "baseRevision")]
+    pub base_revision: String,
+}
+
 /// One unsaved editor draft, as the shared UI stores it (host.ts `NoteDraft`).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct DraftRecord {
@@ -21,6 +31,9 @@ pub struct DraftRecord {
     pub base_text: String,
     pub text: String,
     pub time: i64,
+    /// Absent on records written before Source-view drafts existed.
+    #[serde(default)]
+    pub source: Option<SourceDraftRecord>,
 }
 
 /// The drafts folder for one vault under the app data folder.

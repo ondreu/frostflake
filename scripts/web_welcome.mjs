@@ -160,7 +160,7 @@ try {
     (() => { const d = new Date(); const pad = (v) => String(v).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; })()));
   const expected = [...planNow.map((file) => file.path), "Inbox/Synthetic.md"].sort();
   assert.deepEqual((await page.evaluate(() => window.pkmSpike.store.list())).sort(), expected);
-  assert.ok(expected.includes("Start here.md") && expected.includes(".frostflake/types.json"));
+  assert.ok(expected.includes("Start here.md") && expected.includes("Templates/Person.md") && !expected.includes(".frostflake/types.json"));
   // The sidebar header carries the vault's name, not its storage.
   assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 
@@ -170,7 +170,7 @@ try {
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
   await page.locator(".sync-setup-note").waitFor();
   assert.equal(await page.locator(".sync-setup-note").textContent(),
-    "Local network sync works in the desktop app. Use the desktop app on both devices.");
+    "To use your notes on your phone, set up a sync server here, then open the join link on your phone.");
   assert.equal(await page.getByRole("button", { name: "Set up local network sync" }).count(), 0);
   await page.locator('.settings-workspace button[aria-label="Close settings"]').click();
 
@@ -222,7 +222,11 @@ try {
 
   // 6. Deleting asks first; Keep changes nothing, Delete removes the entry
   // and the vault's notes, and leaves the other vault alone.
-  assert.deepEqual(await storeNames(), [`notes-${first}`, `notes-${second}`].sort());
+  // Each vault has a private snapshot directory beside it. Deleting a vault
+  // keeps its snapshots: the safety net never discards held user bytes.
+  assert.deepEqual(await storeNames(), [
+    `notes-${first}`, `notes-${first}-snapshots`, `notes-${second}`, `notes-${second}-snapshots`,
+  ].sort());
   await recent.getByRole("button", { name: "Delete Field notes" }).click();
   const confirm = page.getByRole("group", { name: "Delete Field notes" });
   await confirm.getByRole("button", { name: "Keep" }).click();
@@ -231,7 +235,9 @@ try {
   await confirm.getByRole("button", { name: "Delete" }).click();
   await confirm.waitFor({ state: "detached" });
   assert.deepEqual((await vaultList()).map((vault) => vault.name), ["Garden"]);
-  assert.deepEqual(await storeNames(), [`notes-${second}`]);
+  assert.deepEqual(await storeNames(), [
+    `notes-${first}-snapshots`, `notes-${second}`, `notes-${second}-snapshots`,
+  ].sort());
 
   // 7. The spike's store is still reachable by `?store=` for the other checks.
   await page.goto(`${url}?store=opfs`);

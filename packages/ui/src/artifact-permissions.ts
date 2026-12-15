@@ -2,17 +2,24 @@
 
 export type ArtifactQuery =
   | "tasks" | "search" | "recent-notes" | "frequent-notes" | "pinned-notes" | "selected-note"
-  | "daily-note" | "frontmatter" | "base";
+  | "daily-note" | "frontmatter" | "base" | "daily-properties" | "csv-rows";
 export type ArtifactAction =
   | "append-daily" | "toggle-task" | "create-from-template" | "open-note" | "open-daily"
-  | "create-daily" | "capture-inbox" | "open-tasks";
-export type ArtifactCapability = "run" | `network:${string}` | `vault:query:${ArtifactQuery}` | `vault:action:${ArtifactAction}`;
+  | "create-daily" | "capture-inbox" | "open-tasks" | "set-daily-property" | "upsert-csv-row";
+export type VaultCapability = "vault:query:daily-properties" | "vault:action:set-daily-property"
+  | "vault:query:csv-rows" | "vault:action:upsert-csv-row";
+export type ArtifactCapability = "run" | `network:${string}` | `vault:query:${ArtifactQuery}` | `vault:action:${ArtifactAction}`
+  | VaultCapability;
 
 export type ArtifactPermissionGrant = {
   artifactId: string;
   capability: ArtifactCapability;
   /** SHA-256 of canonical executable content (the host excludes the data section). */
   contentHash: string;
+  /** For vault capabilities: SHA-256 of the declared scopes. Never optional on a new vault grant. */
+  scopeDigest?: string;
+  /** Plain-language scope shown in Settings; host-computed from the manifest. */
+  scopeLabel?: string;
   grantedAt: number;
 };
 
@@ -31,7 +38,10 @@ function read(vaultKey: string): PermissionData {
     if (value.version !== 1 || typeof value.askAgainOnChange !== "boolean" || !Array.isArray(value.grants)) return EMPTY;
     const grants = value.grants.filter((grant): grant is ArtifactPermissionGrant =>
       !!grant && typeof grant.artifactId === "string" && typeof grant.capability === "string" &&
-      validCapability(grant.capability) && typeof grant.contentHash === "string" && validContentHash(grant.contentHash) && typeof grant.grantedAt === "number");
+      validCapability(grant.capability) && typeof grant.contentHash === "string" && validContentHash(grant.contentHash) &&
+      (grant.scopeDigest === undefined || validContentHash(grant.scopeDigest)) &&
+      (grant.scopeLabel === undefined || typeof grant.scopeLabel === "string" && grant.scopeLabel.length <= 400) &&
+      typeof grant.grantedAt === "number");
     return { version: 1, askAgainOnChange: value.askAgainOnChange, grants };
   } catch { return EMPTY; }
 }
@@ -52,8 +62,8 @@ function validCapability(capability: string): capability is ArtifactCapability {
       return !parsed.username && !parsed.password && parsed.host === host && parsed.pathname === "/" && !parsed.search && !parsed.hash;
     } catch { return false; }
   }
-  return /^vault:query:(tasks|search|recent-notes|frequent-notes|pinned-notes|selected-note|daily-note|frontmatter|base)$/.test(capability) ||
-    /^vault:action:(append-daily|toggle-task|create-from-template|open-note|open-daily|create-daily|capture-inbox|open-tasks)$/.test(capability);
+  return /^vault:query:(tasks|search|recent-notes|frequent-notes|pinned-notes|selected-note|daily-note|frontmatter|base|daily-properties|csv-rows)$/.test(capability) ||
+    /^vault:action:(append-daily|toggle-task|create-from-template|open-note|open-daily|create-daily|capture-inbox|open-tasks|set-daily-property|upsert-csv-row)$/.test(capability);
 }
 function validContentHash(contentHash: string): boolean { return /^[0-9a-f]{64}$/i.test(contentHash); }
 
@@ -80,12 +90,26 @@ export function hasArtifactPermission(vaultKey: string, artifactId: string, capa
 }
 
 /** Store only normalized named capabilities; callers must supply the host-computed trust hash. */
-export function grantArtifactPermission(vaultKey: string, artifactId: string, capability: ArtifactCapability, contentHash: string): boolean {
+export function grantArtifactPermission(vaultKey: string, artifactId: string, capability: ArtifactCapability, contentHash: string, scopeDigest?: string, scopeLabel?: string): boolean {
   if (!artifactId || !validCapability(capability) || !validContentHash(contentHash)) return false;
+  if (scopeDigest !== undefined && !validContentHash(scopeDigest)) return false;
+  if (scopeLabel !== undefined && (scopeLabel.length > 400 || /[\r\n]/.test(scopeLabel))) return false;
   const data = read(vaultKey);
   const grants = data.grants.filter((item) => !(item.artifactId === artifactId && item.capability === capability));
-  grants.push({ artifactId, capability, contentHash, grantedAt: Date.now() });
+  grants.push({ artifactId, capability, contentHash, ...(scopeDigest === undefined ? {} : { scopeDigest }),
+    ...(scopeLabel === undefined ? {} : { scopeLabel }), grantedAt: Date.now() });
   return write(vaultKey, { ...data, grants });
+}
+
+/** Vault capabilities are always bound to both the code hash and the declared scope. */
+export function hasVaultArtifactPermission(vaultKey: string, artifactId: string, capability: string, contentHash: string, scopeDigest: string): boolean {
+  if (!isVaultCapability(capability) || !validContentHash(contentHash) || !validContentHash(scopeDigest)) return false;
+  const grant = read(vaultKey).grants.find((item) => item.artifactId === artifactId && item.capability === capability);
+  return !!grant && grant.contentHash === contentHash && grant.scopeDigest === scopeDigest;
+}
+function isVaultCapability(capability: string): capability is VaultCapability {
+  return capability === "vault:query:daily-properties" || capability === "vault:action:set-daily-property"
+    || capability === "vault:query:csv-rows" || capability === "vault:action:upsert-csv-row";
 }
 export function revokeArtifactPermission(vaultKey: string, artifactId: string, capability: ArtifactCapability): boolean {
   const data = read(vaultKey);

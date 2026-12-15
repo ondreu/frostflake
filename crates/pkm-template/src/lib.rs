@@ -13,6 +13,7 @@ pub use crate::date::{
 use serde::{Deserialize, Serialize};
 
 mod date;
+mod engine;
 
 /// The variables every pattern may use.
 pub const VARIABLES: [&str; 8] = [
@@ -135,6 +136,13 @@ impl<'a> Vars<'a> {
         Ok(self)
     }
 
+    pub(crate) fn extra_pairs(&self) -> Vec<(&str, &str)> {
+        self.extra
+            .iter()
+            .map(|(name, value)| (*name, *value))
+            .collect()
+    }
+
     /// The variable's value, or `None` when it does not exist.
     pub fn get(&self, name: &str) -> Option<String> {
         let LocalTime {
@@ -166,23 +174,12 @@ pub fn render(
     vars: &Vars<'_>,
     escape: impl Fn(&str) -> String,
 ) -> Result<String, TemplateError> {
-    let mut output = String::with_capacity(pattern.len());
-    let mut rest = pattern;
-    while let Some(start) = rest.find("{{") {
-        output.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let end = after
-            .find("}}")
-            .ok_or_else(|| TemplateError::Unclosed(pattern.into()))?;
-        let name = after[..end].trim();
-        let value = vars
-            .get(name)
-            .ok_or_else(|| TemplateError::UnknownVariable(name.into()))?;
-        output.push_str(&escape(&value));
-        rest = &after[end + 2..];
-    }
-    output.push_str(rest);
-    Ok(output)
+    let registry = engine::registry();
+    let options = engine::options(pkm_knap::UnknownPolicy::Error, Some(&escape), false);
+    engine::result(
+        pkm_knap::render(pattern, &engine::vars_value(vars), &registry, &options),
+        pattern,
+    )
 }
 
 /// Like [`render`], for templates that keep unknown variables as written and
@@ -196,48 +193,13 @@ pub fn render_keeping_unknown(
     recognized: &[&str],
     escape: impl Fn(&str) -> String,
 ) -> Result<String, TemplateError> {
-    let mut output = String::with_capacity(pattern.len());
-    let mut rest = pattern;
-    while let Some(start) = rest.find("{{") {
-        output.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            output.push_str(&rest[start..]);
-            return Ok(output);
-        };
-        let inner = &after[..end];
-        let name = inner.trim();
-        let known = recognized.contains(&"date");
-        if name == "date" && known {
-            output.push_str(&escape(&vars.date()));
-        } else if let Some(format) = name.strip_prefix("date:") {
-            if format.is_empty() || !known {
-                output.push_str("{{");
-                output.push_str(inner);
-                output.push_str("}}");
-            } else {
-                let value = format_date(&vars.date(), format)
-                    .map_err(|error| TemplateError::InvalidFormat(error.to_string()))?;
-                output.push_str(&escape(&value));
-            }
-        } else if recognized.contains(&name) {
-            match vars.get(name) {
-                Some(value) => output.push_str(&escape(&value)),
-                None => {
-                    output.push_str("{{");
-                    output.push_str(inner);
-                    output.push_str("}}");
-                }
-            }
-        } else {
-            output.push_str("{{");
-            output.push_str(inner);
-            output.push_str("}}");
-        }
-        rest = &after[end + 2..];
-    }
-    output.push_str(rest);
-    Ok(output)
+    let recognized_value = engine::recognized_vars(vars, recognized);
+    let registry = engine::minimal_registry();
+    let options = engine::options(pkm_knap::UnknownPolicy::Keep, Some(&escape), true);
+    engine::result(
+        pkm_knap::render(pattern, &recognized_value, &registry, &options),
+        pattern,
+    )
 }
 
 /// A rendered note template: its text (cursor markers removed) and the
@@ -259,51 +221,12 @@ pub fn render_note_template(
     pattern: &str,
     vars: &Vars<'_>,
 ) -> Result<RenderedTemplate, TemplateError> {
-    let mut output = String::with_capacity(pattern.len());
-    let mut cursor_byte = None;
-    let mut rest = pattern;
-    while let Some(start) = rest.find("{{") {
-        output.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            // An unclosed `{{` stays as text, as in daily templates.
-            output.push_str(&rest[start..]);
-            return Ok(RenderedTemplate {
-                text: output,
-                cursor_byte,
-            });
-        };
-        let inner = &after[..end];
-        let name = inner.trim();
-        if name == "cursor" {
-            if cursor_byte.is_none() {
-                cursor_byte = Some(output.len());
-            }
-        } else if let Some(format) = name.strip_prefix("date:") {
-            if format.is_empty() {
-                output.push_str("{{");
-                output.push_str(inner);
-                output.push_str("}}");
-            } else {
-                let value = format_date(&vars.date(), format)
-                    .map_err(|error| TemplateError::InvalidFormat(error.to_string()))?;
-                output.push_str(&value);
-            }
-        } else {
-            match vars.get(name) {
-                Some(value) => output.push_str(&value),
-                None => {
-                    output.push_str("{{");
-                    output.push_str(inner);
-                    output.push_str("}}");
-                }
-            }
-        }
-        rest = &after[end + 2..];
-    }
-    output.push_str(rest);
+    let registry = engine::minimal_registry();
+    let options = engine::options(pkm_knap::UnknownPolicy::Keep, None, true);
+    let rendered = pkm_knap::render(pattern, &engine::vars_value(vars), &registry, &options);
+    let cursor_byte = rendered.cursor_byte;
     Ok(RenderedTemplate {
-        text: output,
+        text: engine::result(rendered, pattern)?,
         cursor_byte,
     })
 }

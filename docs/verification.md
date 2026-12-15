@@ -1,5 +1,68 @@
 # Verification
 
+## Local safety net, slice 2 (December 14, 2026, `iris/safety-net-2`)
+
+Branch `iris/safety-net-2` from `origin/main` `561400deca` (slice 1 merged).
+The shared UI now owns one per-note timeline (local snapshots plus sync
+versions, source labels, diff against current, revision-checked restore that
+is itself snapshotted) and a vault-level Recently deleted view (snapshot
+tombstones plus `.trash`, including files deleted outside the app; restore to
+the original or next free path, additive). Snapshot hooks cover sync apply and
+scan-detected external changes in `pkm-vault-fs`; the web host wraps host and
+sync writes over OPFS/IndexedDB; desktop and Android share the Tauri host
+wiring. `pkm_web.wasm` is unchanged: no new WASM export.
+
+- RED at `4b7ef7370e`: `packages/ui/tests/safety-net-model.test.ts` pinned the
+  merged timeline and deleted union (3 assertion failures against the stubs),
+  and `crates/pkm-vault-fs/tests/snapshots.rs` pinned the sync-apply and
+  scan-detected external-change hooks.
+- GREEN at `419e91233a`: `node --experimental-strip-types --test
+  packages/ui/tests/safety-net-model.test.ts` 3/3; `cargo test --locked
+  -p pkm-vault-fs --test snapshots` 10/10 through `scripts/run_heavy.sh` on
+  Bazzite. Browser journey `scripts/web_safety_net.mjs` adds byte-exact
+  restore and undo of the restore on both stores; `scripts/desktop_window.mjs`
+  opens the timeline from the note's More menu and checks a local row and its
+  comparison.
+- Full gates (`check.sh`, `web_checks.sh`, `desktop_checks.sh`) and the six
+  `check.yml` jobs are reported with their exact SHA and run id in the task
+  report. Settings → Safety and the daily ZIP backup stay slice 2.
+
+## Local safety net, slice 1 (December 14, 2026, `iris/safety-net`)
+
+Branch `iris/safety-net` from `origin/main` `39b6fa4302`. Private
+content-addressed snapshots before core writes, merged local/sync timeline,
+deleted-file recovery, web store and MCP tools. `pkm_web.wasm` unchanged
+(no new WASM module; the web code is TypeScript in a separate module).
+
+- RED at `a153962c39`: `crates/pkm-vault-fs/tests/snapshots.rs` on the stub
+  store, `cargo test --locked -p pkm-vault-fs --test snapshots`:
+  `test result: FAILED. 0 passed; 6 failed`, all six assertions failing on
+  missing records (`left: 0, right: 2` etc.) through
+  `scripts/run_heavy.sh` on Bazzite.
+- GREEN at the final code SHA: the same suite `8 passed; 0 failed`
+  (dedupe, byte exactness with BOM/CRLF/NUL, retention keeping the last copy
+  of a deleted file, crash before the write, torn index line, external
+  delete, three edits with byte-exact restore of the first version,
+  deleted-file recovery outside the trash path).
+- MCP: `cargo test --locked -p pkm-mcp local_timeline` and
+  `restore_version_is_removed`: `1 passed` each; the merged timeline reads a
+  local version, restores it as a revision-checked write, lists a file
+  deleted outside the app, and `restore_version` is gated by `--allow-write`.
+- Web: `node --experimental-strip-types --test apps/web/tests/snapshots.test.ts`:
+  4/4 (dedupe, byte-exact restore, last-copy retention, write hook).
+  Browser journey `scripts/web_safety_net.mjs` runs the production module on
+  OPFS and IndexedDB (three edits, byte-exact restore, external delete).
+- Full gates (`check.sh`, `web_checks.sh`, `desktop_checks.sh`) and the six
+  `check.yml` jobs must pass on the single final SHA containing `origin/main`;
+  the CI run id and each job's result are in the task report.
+
+## Encryption at rest, OS level (December 14, 2026, iris/at-rest)
+
+- `pkm-core::at_rest` parses `/proc/self/mountinfo` and sysfs dm data; 9 tests (LUKS, plain, btrfs on dm-crypt, overlay, tmpfs, fuse, fscrypt). RED at test-only `6e03ed19` (unresolved import), GREEN at `0794b135`.
+- Read-only run on the Bazzite desktop: `/var/home` is LUKS2 (encrypted); the Data disk is plain ext4 (not encrypted); root overlay and fuse mounts report unknown.
+- `web_spike.mjs` reads Settings → Vault's at-rest line; `desktop_window.mjs` checks the native answer.
+- Merged with the Android secret-store fix in gate `claude/gate-aa` `4b24c520`, run 49253583631: all six jobs green.
+
 ## Recovery-kit restore rejoins its vault (December 13, 2026, iris/android-kit-restore)
 
 Bug: Restore from recovery kit claimed a brand-new vault on a fresh
@@ -2435,3 +2498,68 @@ Gate 49053066723 on `e13a326`: all five other jobs green; desktop reached the tw
   324/324 pass on the audit tree (SHA recorded in the task report).
 
 Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop apps paired over loopback and synced a note byte for byte") but the Node process stayed alive because the second tauri-driver's WebKit child kept a stdio pipe open; CI cancelled the job at its timeout. The harness now kills the driver's process group and exits cleanly. Final gate is dispatched on the exact fix SHA; no further commit follows a green run.
+
+## CSV tables (branch `iris/csv-tables`)
+
+- Formulas live only in CSV. Markdown `value %% =FORMULA %%` cell storage, `pkm_core::table_recalc`, the `recalculateTable` host methods and MCP tool, the Markdown grid formula bar and their tests/fixtures were removed. A `%% … %%` Markdown cell is plain text; Markdown tables keep cell/row/column edits, sort, alignment and export.
+- New `pkm_core::csv_block` locates `csv`/`tsv` fences and plans cell and row byte patches inside them; `table_to_block`/`block_to_table` convert both ways. `pkm_core::sheet` gained row insert/delete patches. Display values come from `pkm-formula` and are never written.
+- Hosts: lazy `pkm_sheets.wasm` exports (`pkm_csv_block`, `pkm_csv_block_edit`, `pkm_table_to_csv_block`, `pkm_csv_block_to_table`, `pkm_csv_to_markdown_table`), desktop Tauri commands, and MCP `read_csv_block`, `edit_csv_block`, `convert_table_to_csv` (block/file with `dry_run`) and `convert_csv_block_to_table`.
+- UI: a fence renders as the CSV grid; `![[name.csv]]` embeds as the same grid; a Markdown table's Add formula / leading `=` offers conversion to a CSV block (default) or a CSV attachment. Web (OPFS and IndexedDB), Linux desktop and the phone layout share the components; `web_spike` and `desktop_window` exercise the four journeys.
+
+## Android secret store and recovery-kit restore (iris/android-secret-store)
+
+- Root cause: R8 stripped every member of the JNI-only Kotlin helper from the
+  nightly release APK (`FrostflakeSecretStore` dexdumped as an empty class),
+  so the first `secret_get` raised a Java error that the Rust JNI glue mapped
+  to the typed unavailable error. Bounded logcat on the failing claim printed
+  `secret store: get failed` and `secret store: pending exception failed` only.
+- RED: `scripts/android_secret_store_test.sh` exit 1 with 3 ok / 2 FAIL before
+  the fix (no keep rule, not idempotent). GREEN: exit 0 with 5 ok after
+  `scripts/android_secret_store.sh` began writing the keep rule; added to
+  `scripts/check.sh`. Sibling asserts stayed exit 0.
+- Rebuild through `scripts/run_heavy.sh --exclusive --wait`: debug x86_64 APK
+  SHA-256 `88fc802a3b9689804094e54ed898f5d99b9c4efdc84e4900d6e6758a3ff7efb9`;
+  release x86_64 APK SHA-256
+  `1b4ccec3168e0565bb008763dd810927160c82f5fc7c66ecf664bbe31f00377d`, whose
+  dexdump now shows the helper's fields (R8 keep rule effective).
+- `scripts/android_kit_restore.sh` on the rebuilt debug APK exit 0: claim,
+  synthetic note pushed (new head over baseline), fresh install, wrong
+  passphrase refused with an identical vault-tree hash, right passphrase
+  restored, note byte for byte, and no passphrase/setup code in touched logs.
+  Full verdict list in `docs/bugs/2026-12-13-android-hunt.md`.
+- Gate 49237805669 on `f9cf9b3a7`: `check` failed only because the new test
+  script lacked the executable bit; windows, docker, desktop, web and
+  supply-chain passed. The mode is recorded as 100755 in the following commit.
+- Gate 49242575351 on `d9b223a3c`: `check`, docker, windows, desktop and
+  supply-chain passed; `web` failed in `web_hearth.mjs` at `search.fill("")`
+  after the IME Enter: navigation unmounted Hearth after the old 5 s probe,
+  leaving a stale combobox locator. The scenario now waits for the surface to
+  settle and re-enters Hearth whenever the search field is gone.
+- Final six-job gate: see the task report for the final SHA and run number; no
+  success is claimed here without its result.
+
+- Size gate: `pkm_web.wasm` unchanged at 466,275 Brotli bytes (cap 570,000). The lazy `pkm_sheets_web.wasm` measured 115,658 Brotli bytes after the CSV block ABI, up from 98,920 on `origin/main`; its module cap moved 104,000 -> 120,000 with the measurement recorded in `crates/pkm-syntax/harness/wasm-size.mjs` (the same precedent as Mermaid). No WASM imports.
+
+## Misc, F15-F18, F22 and jargon pass (branch `iris/fix-misc-1214`)
+
+- Local contract tests: `node --experimental-strip-types --test packages/ui/tests/display-copy.test.ts` RED exit 1 (assertions on empty helper returns) before the implementation, GREEN exit 0 (7/7) after; full shared UI suite 443 passed / 0 failed after each pushed fix.
+- RED evidence by item: wikilink/card/date/folder/undo/setup helpers failed on the stub; `web_tags_search.mjs` and `desktop_tags_search.mjs` pinned the Rename button inside the Tags view before it moved; `web_spike.mjs` pinned the `.md` card title and the bare `Undo` label before they changed; `web_shell.mjs` pinned the missing New folder action; `web_server_setup.mjs` pinned the non-clickable join link.
+- Tags: Rename removed from the Tags view; Settings → Vault → Vault maintenance has the preview/apply Rename tag tool; both tag harnesses now drive the Settings tool.
+- Cards: Base cards show the note name without `.md` and a frontmatter-stripped plain snippet; Bases cells render `[[links]]` as note-opening links and keep raw text while editing.
+- New folder: the Files view creates a folder with its first note from a plain name; dates use the app language (`en`) through `formatTimestamp`; the web setup copy points to a sync server and the join URL is a real link; Vault settings explain a lost phone, offer Create a recovery kit and state at-rest limits plainly; delete keeps instant delete, Undo and Trash with the label `Moved to Trash · Undo`.
+- No Rust or WASM source changed, so `pkm_web.wasm` is unchanged.
+- GitHub CI `check.yml` on the final branch SHA: pending in this document; the task report records the run id and all six job results once available.
+## Combined gate December 14, 2026 (`claude/gate-c4`, `225735c9`)
+Contents: `iris/safety-net-2` (timeline, Recently deleted, write hooks), `iris/offline-flake` (service-worker update checks serialized; table-to-CSV round trip verified on web and desktop), `iris/websync-flake`, `iris/fix-graph-1214` (interactive force graph). Each branch was 6/6 on its own. Run 49409598896: first attempt web failed in `scripts/web_drafts.mjs` `twoTabsMerge` (`page.reload` 30 s timeout); rerun of the failed job on the same SHA green, so all six jobs passed (check, web, desktop, docker, windows, supply-chain). The `twoTabsMerge` reload timeout is a flake candidate to watch.
+
+## Bug hunt 1214b (`claude/gate-bh2`, `a3cf6ebc`, December 15, 2026)
+Run 49420295947: all six jobs green after one rerun. First desktop attempt failed `scripts/desktop_window.mjs:867` (draft lost across an app restart: file held only the base text); the rerun on the same SHA passed. Intermittent data-safety check failure under investigation (`frostflake-draft-restart-flake`).
+
+## Fix task F, misc (`claude/gate-mi`, `8ffa2bc9`, December 15, 2026)
+Run 49431312439: check, web, desktop, docker, windows, supply-chain all green. Harness coverage: web/desktop tags search (rename absent in Tags view, present in Settings), web_spike (Cards title, Trash label, recovery-kit entry), web_shell (New folder), web_server_setup (phone join link); unit tests for cardTitle, plainSnippet, cellParts, planNewFolder, formatTimestamp, phoneSetupHint, lostPhoneGuidance, movedToTrashUndo.
+
+## Fix task C, Hearth/Quick access/artifacts (`claude/gate-he2`, `323dc6f4`, December 15, 2026)
+Run 49436195960: all six jobs green after one web rerun (first attempt: `web_drafts.mjs` twoTabsMerge `page.reload` timeout, second occurrence since gate c4). Branch harness `web_fix_hearth_1214` 9/9; unit suite 474/474 on the branch.
+
+## Fix task B, tables and grid (`claude/gate-gr`, `496b111a`, December 15, 2026)
+Run 49445139989: check, web, desktop, docker, windows, supply-chain all green. Grid contract tests RED at `0bdef9a6` then green; unit suite 486/486 on the branch; Chromium measurements of row heights, column widths and toolbar width in both themes and densities, desktop and phone.

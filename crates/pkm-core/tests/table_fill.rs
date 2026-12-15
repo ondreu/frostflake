@@ -10,7 +10,6 @@
 use std::ops::Range;
 
 use pkm_core::table::{TableEdit, plan_table_edit};
-use pkm_core::table_recalc::recalculate_table;
 
 fn apply(source: &str, patch: &pkm_core::sheet::Patch) -> String {
     let mut out = source.to_owned();
@@ -26,19 +25,6 @@ fn edited(source: &str, edit: &TableEdit) -> String {
         Ok(None) => source.to_owned(),
         Err(error) => panic!("edit refused: {error:?}"),
     }
-}
-
-fn edited_and_recalculated(source: &str, edit: &TableEdit) -> String {
-    recalculated(&edited(source, edit))
-}
-
-fn recalculated(source: &str) -> String {
-    let patches = recalculate_table(source, range_of(source)).unwrap();
-    let mut out = source.to_owned();
-    for patch in patches.iter().rev() {
-        out.replace_range(patch.start..patch.end, &patch.replacement);
-    }
-    out
 }
 
 fn table_value_range(source: &str) -> Range<usize> {
@@ -84,78 +70,6 @@ fn fill_down_copies_a_plain_value_over_existing_rows() {
     assert_eq!(
         out,
         "| Item | Qty |\n|---|---|\n| Pump | 2 |\n| Valve | 2 |\n| Bolt | 2 |\n"
-    );
-}
-
-#[test]
-fn fill_down_over_a_named_row_formula_recomputes_per_row() {
-    // [@Qty] follows the formula's own row, so each filled cell reads
-    // its own row's quantity after the copy.
-    let note = "| Item | Qty | Total |\n|---|---|---|\n\
-                | Pump | 2 | 0 %% =[@Qty]*10 %% |\n\
-                | Valve | 3 | 0 |\n\
-                | Bolt | 4 | 0 |\n";
-    let out = edited_and_recalculated(
-        note,
-        &TableEdit::FillDown {
-            column: 2,
-            from_row: 1,
-            to_row: 3,
-        },
-    );
-    assert_eq!(
-        out,
-        "| Item | Qty | Total |\n|---|---|---|\n\
-         | Pump | 2 | 20 %% =[@Qty]*10 %% |\n\
-         | Valve | 3 | 30 %% =[@Qty]*10 %% |\n\
-         | Bolt | 4 | 40 %% =[@Qty]*10 %% |\n"
-    );
-}
-
-#[test]
-fn fill_down_copies_relative_a1_references_verbatim() {
-    // Decision (documented in docs/table-formulas.md): a relative A1
-    // reference copies character for character, so every filled row
-    // reads the same source cell -- unlike a structural insert, fill
-    // down performs no reference rewriting at all.
-    let note = "| Item | Qty | Total |\n|---|---|---|\n\
-                | Pump | 2 | 0 %% =B2*10 %% |\n\
-                | Valve | 3 | 0 |\n\
-                | Bolt | 4 | 0 |\n";
-    let out = edited_and_recalculated(
-        note,
-        &TableEdit::FillDown {
-            column: 2,
-            from_row: 1,
-            to_row: 3,
-        },
-    );
-    assert_eq!(
-        out,
-        "| Item | Qty | Total |\n|---|---|---|\n\
-         | Pump | 2 | 20 %% =B2*10 %% |\n\
-         | Valve | 3 | 20 %% =B2*10 %% |\n\
-         | Bolt | 4 | 20 %% =B2*10 %% |\n"
-    );
-}
-
-#[test]
-fn fill_down_carries_the_source_value_part_with_the_formula() {
-    // The copied text is the source cell's whole shown content (value
-    // part plus trailing formula comment); recalculation then refreshes
-    // each row's value part.
-    let note = "| A | B |\n|---|---|\n| 1 | 9 %% =A2+1 %% |\n| 5 | 0 |\n| 6 | 0 |\n";
-    let out = edited_and_recalculated(
-        note,
-        &TableEdit::FillDown {
-            column: 1,
-            from_row: 1,
-            to_row: 3,
-        },
-    );
-    assert_eq!(
-        out,
-        "| A | B |\n|---|---|\n| 1 | 2 %% =A2+1 %% |\n| 5 | 2 %% =A2+1 %% |\n| 6 | 2 %% =A2+1 %% |\n"
     );
 }
 
@@ -331,8 +245,6 @@ fn fill_down_on_crlf_keeps_crlf_and_other_lines_byte_for_byte() {
         out,
         "Before\r\n| A | B |\r\n|---|---|\r\n| 1 | x |\r\n| 2 | x |\r\nAfter\r\n"
     );
-    // Idempotent recalc: nothing left to patch after the fill.
-    assert!(recalculate_table(&out, range_of(&out)).unwrap().is_empty());
 }
 
 // ---------------------------------------------------------------------
@@ -359,28 +271,6 @@ fn duplicate_row_of_the_last_row_and_of_a_short_row() {
     let eof = "| A | B |\n|---|---|\n| 1 | x |";
     let out = edited(eof, &TableEdit::DuplicateRow { row: 1 });
     assert_eq!(out, "| A | B |\n|---|---|\n| 1 | x |\n| 1 | x |");
-}
-
-#[test]
-fn duplicate_row_rewrites_references_like_an_insert_then_keeps_the_formula_text() {
-    // The copy lands in a new row, so the T1 insert rewrite shifts the
-    // references of cells at and below the copy (and of formulas above
-    // that read them); the copy itself keeps the original's formula
-    // text verbatim, so a relative A1 reference reads the same cell
-    // from both rows, while [@Name] follows each copy's own row.
-    let note = "| A | B | C |\n|---|---|---|\n\
-                | 1 | 2 | 0 %% =A2 %% |\n\
-                | 3 | 4 | 0 %% =[@A] %% |\n";
-    let out = edited_and_recalculated(note, &TableEdit::DuplicateRow { row: 1 });
-    assert_eq!(
-        out,
-        "| A | B | C |\n|---|---|---|\n\
-         | 1 | 2 | 1 %% =A2 %% |\n\
-         | 1 | 2 | 1 %% =A2 %% |\n\
-         | 3 | 4 | 3 %% =[@A] %% |\n"
-    );
-    // Idempotent recalc after the edit.
-    assert!(recalculate_table(&out, range_of(&out)).unwrap().is_empty());
 }
 
 #[test]
@@ -444,31 +334,6 @@ fn duplicate_column_copies_the_delimiter_segment_verbatim() {
     let note = "| A | B |\n|---| :-: |\n| 1 | x |\n";
     let out = edited(note, &TableEdit::DuplicateColumn { column: 1 });
     assert_eq!(out, "| A | B | B 2 |\n|---| :-: | :-: |\n| 1 | x | x |\n");
-}
-
-#[test]
-fn duplicate_column_rewrites_references_like_an_insert() {
-    // The copy is inserted to the right; references at and right of the
-    // insertion shift (T1), and the copy keeps the original's formula
-    // text, so [Name] now resolves by header name: the copy's header is
-    // unique ("B 2"), formulas naming [B] still read the original.
-    let note = "| A | B | C |\n|---|---|---|\n| 2 | 3 | 0 %% =B2 %% |\n";
-    let out = edited_and_recalculated(note, &TableEdit::DuplicateColumn { column: 1 });
-    assert_eq!(
-        out,
-        "| A | B | B 2 | C |\n|---|---|---|---|\n| 2 | 3 | 3 | 3 %% =B2 %% |\n"
-    );
-    assert!(recalculate_table(&out, range_of(&out)).unwrap().is_empty());
-}
-
-#[test]
-fn duplicate_column_of_a_formula_column_keeps_the_formula_in_the_copy() {
-    let note = "| A | F |\n|---|---|\n| 5 | 0 %% =A2*2 %% |\n";
-    let out = edited_and_recalculated(note, &TableEdit::DuplicateColumn { column: 1 });
-    assert_eq!(
-        out,
-        "| A | F | F 2 |\n|---|---|---|\n| 5 | 10 %% =A2*2 %% | 10 %% =A2*2 %% |\n"
-    );
 }
 
 #[test]
@@ -687,7 +552,6 @@ fn set_alignment_on_crlf_keeps_every_other_byte() {
         out,
         "Before\r\n| A | B |\r\n|---|:---:|\r\n| 1 | 2 |\r\nAfter\r\n"
     );
-    assert!(recalculate_table(&out, range_of(&out)).unwrap().is_empty());
 }
 
 #[test]

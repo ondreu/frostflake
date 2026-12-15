@@ -54,6 +54,7 @@ mod sealed;
 mod search;
 mod seed;
 mod sheets;
+pub mod snapshots;
 mod staging;
 mod sync_replica;
 mod tag_rename;
@@ -73,8 +74,8 @@ mod windows;
 pub use access::FolderScope;
 pub use app_vaults::{
     VaultLocation, batch_state_dir, default_folder, load_vault_location, open_app_vault,
-    remove_vault, save_vault_location, validate_vault_folder, vault_location, vault_name,
-    vault_path, vaults_root,
+    remove_vault, save_vault_location, snapshot_root, validate_vault_folder, vault_location,
+    vault_name, vault_path, vaults_root,
 };
 pub use attachments::{AttachmentInfo, AttachmentReceipt, FolderImportReport};
 pub use audit::{
@@ -101,7 +102,7 @@ pub use listing::{ListEntry, ListKind, ListPage, MAX_LIST_LIMIT};
 pub use mermaids::MermaidReceipt;
 pub use moves::LinkUpdate;
 pub use note_info::{Backlink, NoteMetadata, NoteRange, ResolvedLink};
-pub use objects::{BaseOutcome, ObjectCreate, TYPES_PATH};
+pub use objects::{BaseOutcome, ObjectCreate, PROPERTY_TYPES_PATH, RenamePreview, TypeReceipt};
 pub use pinned::{PinnedEntry, PinnedReceipt};
 pub use pkm_core::conventions::{
     Confidence, Conventions, DailyConventions, ObjectCandidate, PropertyHint, PropertyKind,
@@ -120,6 +121,10 @@ pub use search::{
 };
 pub use seed::{SeedFile, seed_plan};
 pub use sheets::{CellReceipt, SheetPage, is_not_markdown_path, is_sheet_path};
+pub use snapshots::{
+    DeletedFile, LocalHistory, Retention, Snapshot, SnapshotPruneReport, SnapshotStore,
+    merge_versions,
+};
 pub use tasks::{
     AddTaskFields, AddTaskReceipt, DEFAULT_GLOBAL_FILTER, MAX_TASK_LIMIT, QueryTaskGroup,
     QueryTaskHit, TASKS_SETTINGS_PATH, TaskHit, TaskPage, TaskQuery, TaskQueryResult,
@@ -591,6 +596,8 @@ pub struct Vault {
     /// The vault's ambient path, for handing a file to the operating system.
     root_path: PathBuf,
     batch_store: Option<batch::BatchStore>,
+    /// Private local snapshots of replaced bytes, outside the vault.
+    snapshots: Option<Arc<snapshots::SnapshotStore>>,
     /// Shared with views of this vault, so each client ranks from one cache.
     dense: Option<Arc<search::DenseIndex>>,
     terms: Arc<search::TermCache>,
@@ -612,6 +619,12 @@ pub struct Vault {
 }
 
 impl Vault {
+    /// The vault's folder on this device, for read-only host information
+    /// such as encryption-at-rest detection.
+    pub fn root_path(&self) -> &Path {
+        &self.root_path
+    }
+
     /// Another handle on the same vault for a different client. It shares
     /// the search caches, batch journal, recovery state, and write locks, and
     /// starts with this vault's scopes and audit; narrow them with
@@ -625,6 +638,7 @@ impl Vault {
                 .as_ref()
                 .map(batch::BatchStore::try_clone)
                 .transpose()?,
+            snapshots: self.snapshots.clone(),
             dense: self.dense.clone(),
             terms: Arc::clone(&self.terms),
             access: self.access.clone(),
@@ -672,6 +686,7 @@ impl Vault {
             root: Dir::open_ambient_dir(root, ambient_authority())?,
             root_path: root.to_path_buf(),
             batch_store: None,
+            snapshots: None,
             dense: None,
             terms: Arc::default(),
             access: access::Access::default(),
@@ -999,6 +1014,17 @@ impl Vault {
         let path = path.as_ref();
         self.check_write(path)?;
         audit::valid_reason(reason)?;
+        // Snapshot the exact bytes being replaced before any write path,
+        // including the recovery and audited paths below. Identical bytes
+        // dedupe, so a second hook elsewhere cannot add a duplicate row.
+        if let Ok(current) = self.read_note(path) {
+            self.snapshot_before_write(
+                path.to_str().ok_or(VaultError::InvalidNotePath)?,
+                current.source().as_bytes(),
+                "edit",
+                false,
+            );
+        }
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;

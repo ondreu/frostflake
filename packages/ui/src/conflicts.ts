@@ -48,9 +48,49 @@ function splitLines(text: string): string[] {
 }
 
 /**
+ * LCS rows with one row of memory per checkpoint. `suffix[i][j]` is the
+ * longest common subsequence of `ours[i..]` and `theirs[j..]`. Keeping a
+ * row every `block` indices lets the walk below rebuild the rows it needs
+ * one block at a time: O(m·√n) integers instead of the old (n+1)*(m+1)
+ * table, with the exact same backtrack decisions.
+ */
+function suffixRows(ours: string[], theirs: string[]): { checkpoints: Int32Array[]; bounds: number[] } {
+  const n = ours.length;
+  const m = theirs.length;
+  const block = Math.max(1, Math.ceil(Math.sqrt(n)));
+  const bounds: number[] = [];
+  for (let at = 0; at < n; at += block) bounds.push(at);
+  bounds.push(n);
+  const checkpoints: Int32Array[] = new Array(bounds.length);
+  let row = new Int32Array(m + 1);
+  checkpoints[bounds.length - 1] = row;
+  let checkpointAt = bounds.length - 2;
+  for (let i = n - 1; i >= 0; i -= 1) {
+    const next = row;
+    const current = new Int32Array(m + 1);
+    for (let j = m - 1; j >= 0; j -= 1) {
+      current[j] = ours[i] === theirs[j]
+        ? next[j + 1] + 1
+        : Math.max(next[j], current[j + 1]);
+    }
+    row = current;
+    if (i === bounds[checkpointAt]) {
+      checkpoints[checkpointAt] = current;
+      checkpointAt -= 1;
+    }
+  }
+  return { checkpoints, bounds };
+}
+
+/**
  * Line-by-line diff of two texts: each line as same/note/copy, like the
  * core's compare. `note` is the first text (current/shown), `copy` the
  * second (selected/other). Returns null when there are too many lines.
+ *
+ * The LCS rows are rebuilt one block at a time, so a 10,000-by-10,000
+ * compare holds a few megabytes instead of a 100-million-cell table. The
+ * forward walk uses the same decisions as the old full-table backtrack:
+ * a matching line is common, and on a mismatch the note side wins ties.
  */
 export function diffLines(note: string, copy: string): ComparedLine[] | null {
   const ours = splitLines(note);
@@ -58,27 +98,45 @@ export function diffLines(note: string, copy: string): ComparedLine[] | null {
   if (ours.length + theirs.length > MAX_DIFF_LINES) return null;
   const n = ours.length;
   const m = theirs.length;
-  // LCS lengths over suffixes, then walk the table.
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i -= 1) {
-    for (let j = m - 1; j >= 0; j -= 1) {
-      dp[i][j] = ours[i] === theirs[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    }
-  }
   const lines: ComparedLine[] = [];
+  if (n === 0) {
+    for (const text of theirs) lines.push({ side: "copy", text });
+    return lines;
+  }
+  if (m === 0) {
+    for (const text of ours) lines.push({ side: "note", text });
+    return lines;
+  }
+  const { checkpoints, bounds } = suffixRows(ours, theirs);
   let i = 0;
   let j = 0;
-  while (i < n && j < m) {
-    if (ours[i] === theirs[j]) {
-      lines.push({ side: "same", text: ours[i] });
-      i += 1;
-      j += 1;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      lines.push({ side: "note", text: ours[i] });
-      i += 1;
-    } else {
-      lines.push({ side: "copy", text: theirs[j] });
-      j += 1;
+  for (let block = 0; block < bounds.length - 1 && i < n && j < m; block += 1) {
+    const start = bounds[block];
+    const end = bounds[block + 1];
+    const rows: Int32Array[] = new Array(end - start + 1);
+    rows[end - start] = checkpoints[block + 1];
+    for (let at = end - 1; at >= start; at -= 1) {
+      const next = rows[at + 1 - start];
+      const current = new Int32Array(m + 1);
+      for (let atJ = m - 1; atJ >= 0; atJ -= 1) {
+        current[atJ] = ours[at] === theirs[atJ]
+          ? next[atJ + 1] + 1
+          : Math.max(next[atJ], current[atJ + 1]);
+      }
+      rows[at - start] = current;
+    }
+    while (i < end && i < n && j < m) {
+      if (ours[i] === theirs[j]) {
+        lines.push({ side: "same", text: ours[i] });
+        i += 1;
+        j += 1;
+      } else if (rows[i + 1 - start][j] >= rows[i - start][j + 1]) {
+        lines.push({ side: "note", text: ours[i] });
+        i += 1;
+      } else {
+        lines.push({ side: "copy", text: theirs[j] });
+        j += 1;
+      }
     }
   }
   while (i < n) {

@@ -1,3 +1,4 @@
+import { newId } from "./id.ts";
 import type { ArtifactDomNode } from "./artifact-vm-types";
 import { useEffect, useRef, useState } from "react";
 import { artifactDomElements, parseArtifactHtml, type ArtifactDomEvent } from "./artifact-dom";
@@ -22,6 +23,10 @@ export type ArtifactRunnerProps = {
   stateVersion?: string | null;
   /** Visibility gate used by Hearth to terminate workers outside the viewport. */
   active?: boolean;
+  /** Called on worker activity so the per-card watchdog can tell a live card. */
+  onHeartbeat?: () => void;
+  /** Called every 2 s while running so a silent busy loop is still a heartbeat. */
+  onWatchdogTick?: () => void;
   onRequest?: (message: ArtifactBridgeRequest) => Promise<unknown>;
   onRun?: () => Promise<boolean> | boolean;
   autoRun?: boolean;
@@ -29,7 +34,7 @@ export type ArtifactRunnerProps = {
 
 export function ArtifactRunner({
   source, byteLen, profile, title = t("artifact.html", "HTML artifact"), className = "", height, stateVersion, active = true, onRun,
-  onRequest, autoRun,
+  onRequest, autoRun, onHeartbeat, onWatchdogTick,
 }: ArtifactRunnerProps) {
   const [running, setRunning] = useState(Boolean(autoRun));
   // Auto-run is permission-derived by the host and may become true after the
@@ -85,7 +90,7 @@ export function ArtifactRunner({
       if (!live) return;
       vm.current = startArtifactVm(parsed.scripts.join("\n;\n"), {
         initialDom: parsed.dom, profileSource,
-        onSnapshot: (tree) => { if (live) setSnapshot(tree); },
+        onSnapshot: (tree) => { onHeartbeat?.(); if (live) setSnapshot(tree); },
         onError: () => { if (live) setFailure(true); stop(); },
         onRequest: (message) => {
           if (!live) return;
@@ -124,10 +129,16 @@ export function ArtifactRunner({
 
   const send = (event: ArtifactDomEvent) => {
     if (!vm.current) return;
-    const id = crypto.randomUUID();
+    const id = newId();
     authorizedEvent.current = { id, expires: performance.now() + 1500 };
     vm.current.dispatch({ ...event, eventId: id, gesture: true });
   };
+
+  useEffect(() => {
+    if (!running || !active || !onWatchdogTick) return;
+    const timer = setInterval(onWatchdogTick, 2_000);
+    return () => clearInterval(timer);
+  }, [running, active, onWatchdogTick]);
 
   return <section ref={container} className="artifact-runner" aria-label={title}>
     {tooLarge && <p role="status">{t("artifact.tooLarge", "Artifact source exceeds the 2 MB limit.")}</p>}
@@ -143,7 +154,7 @@ export function ArtifactRunner({
       {snapshot ? artifactDomElements(snapshot, send) : <p role="status">{t("artifact.starting", "Starting artifact…")}</p>}
     </div>}
     <details>
-      <summary>{t("artifact.source", "Show source")}</summary>
+      <summary title={t("artifact.sourcePrecise", "Show source (Markdown)")}>{t("artifact.source", "See raw text")}</summary>
       <pre><code>{source}</code></pre>
     </details>
   </section>;

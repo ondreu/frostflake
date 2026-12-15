@@ -176,7 +176,12 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     settings,
     lineMode,
     setLineMode,
-    update: (change) => setSettings((current) => ({ ...current, ...change })),
+    update: (change) => {
+      setSettings((current) => ({ ...current, ...change }));
+      // Same-document localStorage writes do not fire `storage`; the shell
+      // listens for this event so a home choice takes effect without reload.
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("pkm-settings-changed"));
+    },
     shown,
     open: (section) => setShown(section ?? "categories"),
     close: () => setShown(null),
@@ -357,12 +362,12 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
                   <Swatches label="Accent" value={settings.accent} options={ACCENTS} dark={dark}
                     onChange={(accent) => update({ accent })} />
                 </Row>
-                <Row title="Canvas" hint="The color behind the panels; the panels are tinted from it.">
-                  <Swatches label="Canvas" value={settings.canvas} options={CANVASES} dark={dark}
+                <Row title={t("settings.background", "Background")} hint={t("settings.backgroundHint", "The color behind the panels (canvas); the panels are tinted from it.")}>
+                  <Swatches label={t("settings.background", "Background")} value={settings.canvas} options={CANVASES} dark={dark}
                     onChange={(canvas) => update({ canvas })} />
                 </Row>
-                <Row title={t("settings.density", "Density")} hint={t("settings.densityHint", "Spacing between controls and rows.")}>
-                  <Choice label={t("settings.density", "Density")} value={settings.density} onChange={(density) => update({ density })} options={[
+                <Row title={t("settings.spacing", "Spacing")} hint={t("settings.densityHint", "How much room is between controls and rows (density).")}>
+                  <Choice label={t("settings.spacing", "Spacing")} value={settings.density} onChange={(density) => update({ density })} options={[
                     { value: "comfortable", label: t("settings.density.comfortable", "Comfortable") },
                     { value: "compact", label: t("settings.density.compact", "Compact") },
                   ]} />

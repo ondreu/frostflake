@@ -3,6 +3,7 @@
 import type { Core } from "./core.ts";
 import { IndexedDbStore, OpfsStore } from "./storage.ts";
 import { IndexedDbSyncState, OpfsSyncState, localRunner, syncHost, type SyncLocation, type SyncRunner } from "./sync.ts";
+import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
 
 // Sync reads and writes exact bytes; it never edits through the core.
 const noCore: Core = {
@@ -50,6 +51,21 @@ const noCore: Core = {
   },
   async createObject() {
     throw new Error("the sync worker does not create objects");
+  },
+  objectDefinitions() {
+    throw new Error("the sync worker does not read object types");
+  },
+  syncTemplate() {
+    throw new Error("the sync worker does not edit templates");
+  },
+  generatedTemplate() {
+    throw new Error("the sync worker does not create objects");
+  },
+  plannedBase() {
+    throw new Error("the sync worker does not create objects");
+  },
+  hasDefinition() {
+    throw new Error("the sync worker does not read object types");
   },
   configPath() {
     throw new Error("the sync worker does not write config files");
@@ -156,9 +172,6 @@ const noCore: Core = {
   planTableEdit() {
     throw new Error("the sync worker does not edit notes");
   },
-  async recalculateTable() {
-    throw new Error("the sync worker does not edit notes");
-  },
   resolveLink() {
     throw new Error("the sync worker does not follow links");
   },
@@ -231,7 +244,11 @@ function open(location: SyncLocation): Promise<SyncRunner> {
     const state = location.kind === "opfs"
       ? await OpfsSyncState.open(location.state)
       : await IndexedDbSyncState.open(location.state);
-    return localRunner(syncHost(vault, state, location.maxFileBytes, location.secrets));
+    // Sync applies remote bytes through this store; wrapping it snapshots
+    // the replaced bytes before every apply, exactly like an app write.
+    const snapshots = await openWebSnapshots(location.vault, location.kind);
+    const history = snapshots ? withSnapshots(vault, snapshots) : vault;
+    return localRunner(syncHost(history, state, location.maxFileBytes, location.secrets));
   })();
   return runner;
 }

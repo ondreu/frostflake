@@ -17,6 +17,7 @@ import "../../../packages/ui/src/workspace.css";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 import { browserHost } from "./browser-host.ts";
+import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
 import { loadCore } from "./core.ts";
 import { openStore, type NoteStore } from "./storage.ts";
 import { webVaultHost } from "./vault-host.ts";
@@ -25,6 +26,9 @@ import {
 } from "./directory-fs.ts";
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel.tsx";
 import { DefaultFolderSection } from "../../../packages/ui/src/vault-location.tsx";
+import { AtRestSection, webAtRest } from "../../../packages/ui/src/at-rest.tsx";
+import { TagRenameTool } from "../../../packages/ui/src/tag-rename-tool.tsx";
+import { BackupGuidance } from "../../../packages/ui/src/backup-guidance.tsx";
 import { VaultList, type BrowserVault } from "./vaults.ts";
 import { WebSync, workerRunner, DEFAULT_MAX_FILE_BYTES, rotationTiming, type SyncSettings, type SyncStatus } from "./sync.ts";
 import { loadSyncConfig, loadSyncPublicConfig, saveSyncConfig } from "./server-config.ts";
@@ -135,10 +139,14 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
   vault: BrowserVault | null; detail: string; host: NoteHost;
   directory: PickedDirectory | null; canWrite: boolean;
 }) {
+  const { open } = useSettings();
   return (
     <section className="vault-settings-view" aria-label="Vault">
       <h3>{directory?.name ?? vault?.name ?? "Browser vault"}</h3>
       <p className="instruction">{detail}</p>
+      <AtRestSection status={webAtRest()} vaultKey={vault?.id ?? directory?.id ?? "browser"} />
+      <TagRenameTool host={host} />
+      <BackupGuidance onOpenKit={() => open("sync")} />
       {directory && (
         <>
           <p className="instruction">{canWrite ? "Frostflake can edit files in this folder."
@@ -150,7 +158,7 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
         </>
       )}
       {directory && <ConventionsPanel host={host} canWrite={canWrite} />}
-      <DefaultFolderSection host={vault ? webVaultHost(new VaultList(localStorage), () => ({ presets: [], max: 0 })) : vaultHostStub} />
+      <DefaultFolderSection host={vault ? webVaultHost(new VaultList(localStorage), async () => ({ presets: [], max: 0 })) : vaultHostStub} />
       {vault && (
         <button type="button" className="secondary" onClick={() => location.assign(location.pathname)}>
           Switch vault…
@@ -343,10 +351,16 @@ async function start() {
     return;
   }
   const openedDirectory = directory ? await directoryStore(directory, core) : null;
-  const { store, fallbackReason } = directory
+  const { store: rawStore, fallbackReason } = directory
     ? { store: canWriteDirectory ? openedDirectory! : readOnlyStore(openedDirectory!), fallbackReason: null }
     : vault ? await openStore(core, vault.store, vault.location)
       : await openStore(core, legacy);
+  // Private history beside the vault, never inside it. Wrapping the store
+  // means every host write, including a restore, snapshots what it replaced.
+  const snapshots = !directory
+    ? await openWebSnapshots(rawStore.name, rawStore.kind)
+    : null;
+  const store = snapshots ? withSnapshots(rawStore, snapshots) : rawStore;
   if (vault) document.title = `${vault.name} – Frostflake`;
   const persisted = (await navigator.storage?.persisted?.()) ?? false;
   const name = store.kind === "opfs" ? "OPFS" : "IndexedDB";
@@ -358,7 +372,7 @@ async function start() {
   const spike: { core: typeof core; store: NoteStore; fallbackReason: string | null; persisted: boolean; sync?: WebSync } =
     { core, store, fallbackReason, persisted };
   const host = browserHost(core, store, () => syncStore.sync()?.notifyWrite(), {}, () => syncStore.sync(),
-    directory?.id ?? vault?.id ?? store.name, !!directory && !canWriteDirectory);
+    directory?.id ?? vault?.id ?? store.name, !!directory && !canWriteDirectory, snapshots);
   const conflicts = conflictStore(() => host.listConflicts());
   void conflicts.refresh();
   Object.defineProperty(spike, "sync", { get: () => syncStore.sync() ?? undefined, enumerable: true });

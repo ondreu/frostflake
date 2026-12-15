@@ -127,7 +127,7 @@ fn hearth_vault_helpers_are_id_scoped_revision_checked_and_keep_removed_cards() 
 }
 
 #[test]
-fn every_seeded_note_parses_its_links_resolve_and_its_table_is_current() {
+fn every_seeded_note_parses_and_its_links_resolve() {
     let plan = seed_plan(TODAY);
     let paths: Vec<&str> = plan.iter().map(|file| file.path.as_str()).collect();
     for file in &plan {
@@ -141,20 +141,6 @@ fn every_seeded_note_parses_its_links_resolve_and_its_table_is_current() {
             }
         }
     }
-    let table = plan
-        .iter()
-        .find(|file| file.path == "Projects/Atlas.md")
-        .unwrap();
-    let text = std::str::from_utf8(&table.bytes).unwrap();
-    let range = pkm_core::table_recalc::table_ranges(text)
-        .into_iter()
-        .next()
-        .expect("the sample project holds a table");
-    let patches = pkm_core::table_recalc::recalculate_table(text, range).unwrap();
-    assert!(
-        patches.is_empty(),
-        "stored table values are current: {patches:?}"
-    );
 }
 
 fn markdown_links(text: &str) -> Vec<String> {
@@ -221,24 +207,36 @@ fn create_vault(root: &std::path::Path) -> Vault {
 
 #[test]
 fn create_object_uses_the_shipped_template_when_the_file_is_missing() {
+    // The seed plan ships each default type's definition template, so a
+    // seeded vault creates objects from those files.
+    let plan = seed_plan(TODAY);
+    let person = plan
+        .iter()
+        .find(|file| file.path == "Templates/Person.md")
+        .expect("the seed ships the Person definition");
+    let text = std::str::from_utf8(&person.bytes).unwrap();
+    assert!(
+        text.contains("frostflake:\n") && text.contains("plural: People"),
+        "{text}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|file| file.path == ".frostflake/types.json"),
+        "definitions live in templates, not types.json"
+    );
     let fixture = tempfile::tempdir().unwrap();
-    fs::create_dir_all(fixture.path().join(".frostflake")).unwrap();
-    fs::write(
-        fixture.path().join(".frostflake/types.json"),
-        pkm_objects::default_types_json(),
-    )
-    .unwrap();
     let vault = create_vault(fixture.path());
+    vault.seed_with(TODAY, &seed_plan(TODAY)).unwrap();
     let created = vault
         .create_object(
             "seed-fallback-1",
             "Person",
-            "Ada Example",
+            "Bea Example",
             "2026-12-11T09:00:00+01:00",
             &BTreeMap::new(),
         )
         .unwrap();
     let text = fs::read_to_string(fixture.path().join(&created.path)).unwrap();
     assert!(text.contains("type: Person"), "{text}");
-    assert!(!fixture.path().join("Templates/Person.md").exists());
 }

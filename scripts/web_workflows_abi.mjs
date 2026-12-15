@@ -11,7 +11,7 @@ const bytes = readFileSync(process.argv[2] ?? "apps/web/public/pkm_workflows.was
 const module = await WebAssembly.compile(bytes);
 assert.equal(WebAssembly.Module.imports(module).length, 0, "the workflows module must have no imports");
 const { exports: wasm } = await WebAssembly.instantiate(module, {});
-for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_query_base", "pkm_table_recalculate", "pkm_graph", "pkm_similar_pairs", "pkm_tag_tree", "pkm_tag_notes", "pkm_tag_rename_plan", "pkm_conflicts", "pkm_compare", "pkm_kinship", "pkm_moved_note", "pkm_daily_path", "pkm_daily_plan", "pkm_daily_dates", "pkm_object_types", "pkm_create_object", "pkm_detect_conventions", "pkm_seed_plan"]) {
+for (const name of ["pkm_alloc", "pkm_free", "pkm_result_ptr", "pkm_result_len", "pkm_query_base", "pkm_graph", "pkm_similar_pairs", "pkm_tag_tree", "pkm_tag_notes", "pkm_tag_rename_plan", "pkm_conflicts", "pkm_compare", "pkm_kinship", "pkm_moved_note", "pkm_daily_path", "pkm_daily_plan", "pkm_daily_dates", "pkm_object_types", "pkm_create_object", "pkm_detect_conventions", "pkm_seed_plan"]) {
   assert.equal(typeof wasm[name], "function", `the module must export ${name}`);
 }
 
@@ -49,20 +49,6 @@ function callText(name, ...inputs) {
   return [code, new TextDecoder().decode(out)];
 }
 
-// Table formulas: the golden fixture gives the native patches byte for byte.
-const recalcGolden = JSON.parse(readFileSync(new URL("../crates/pkm-core/tests/fixtures/table_recalc.json", import.meta.url), "utf8"));
-const recalcNote = readFileSync(new URL("../crates/pkm-core/tests/fixtures/table_recalc.md", import.meta.url), "utf8");
-const recalcRequest = JSON.stringify({ start: recalcGolden.start, end: recalcGolden.end });
-assert.deepEqual(callText("pkm_table_recalculate", recalcNote, recalcRequest), [0, recalcGolden.result],
-  "WASM table recalculation differs from the native golden JSON");
-// An inline LF table: one stale formula cell, one patch on its value only.
-const inlineTable = "| A | B |\n|---|---|\n| 2 | 0 %% =A2*2 %% |\n";
-assert.deepEqual(callRaw("pkm_table_recalculate", inlineTable, JSON.stringify({ start: 0, end: inlineTable.length })),
-  [0, { patches: [{ start_byte: 26, end_byte: 27, replacement: "4" }] }]);
-const [recalcErrorCode, recalcError] = callRaw("pkm_table_recalculate", "just text\n", JSON.stringify({ start: 0, end: 10 }));
-assert.equal(recalcErrorCode, 0);
-assert.equal(typeof recalcError.error, "string");
-assert.deepEqual(callRaw("pkm_table_recalculate", recalcNote, "{}"), [5, { code: "invalid_request" }]);
 // Conflict copies by name (server sync and mesh), never in hidden folders.
 assert.deepEqual(callRaw("pkm_conflicts", JSON.stringify([
   "Daily/Plan.md", "Daily/Plan (conflict, X13 2026-12-06 14.03).md", "Gone (conflict 3f9edc47).md",
@@ -250,7 +236,7 @@ const TYPES = JSON.stringify({ version: 1, types: [{ name: "Person", folder: "Pe
   assert.equal(value.types[0].name, "Person");
   assert.equal(value.types[0].icon, "file");
   assert.equal(value.types[0].file_name, "{{title}}");
-  assert.equal(value.types[0].base, "Person.base");
+  assert.equal(value.types[0].base, "People/Person.base");
   assert.equal(value.types[0].view.kind, "table");
   assert.equal(call("pkm_object_types", { json: null })[0], 0);
   const [badCode, bad] = call("pkm_object_types", { json: "{oops" });
@@ -269,7 +255,7 @@ const TYPES = JSON.stringify({ version: 1, types: [{ name: "Person", folder: "Pe
   assert.equal(value.path, "People/Ada Lovelace.md");
   assert.ok(value.source.includes("type: Person"), value.source);
   assert.ok(value.source.includes("# Ada Lovelace"), value.source);
-  assert.equal(value.base.path, "Person.base");
+  assert.equal(value.base.path, "People/Person.base");
   assert.ok(value.base.source.startsWith("filters: 'type == \"Person\""), value.base.source);
   const [missCode, miss] = call("pkm_create_object", {
     types: TYPES, type: "Project", title: "Apollo", template: "x",
@@ -283,8 +269,9 @@ const TYPES = JSON.stringify({ version: 1, types: [{ name: "Person", folder: "Pe
   const [code, plan] = call("pkm_seed_plan", { today: "2026-12-11" });
   assert.equal(code, 0, JSON.stringify(plan));
   assert.ok(Array.isArray(plan.files) && plan.files.length > 0, JSON.stringify(plan).slice(0, 200));
-  assert.ok(plan.files.some((f) => f.path === ".frostflake/types.json"), JSON.stringify(plan.files.map((f) => f.path)));
+  assert.ok(!plan.files.some((f) => f.path === ".frostflake/types.json"), JSON.stringify(plan.files.map((f) => f.path)));
+  assert.ok(plan.files.some((f) => f.path === "Templates/Person.md"), JSON.stringify(plan.files.map((f) => f.path)));
   assert.ok(plan.files.some((f) => f.path === "Daily/2026-12-11.md"), JSON.stringify(plan.files.map((f) => f.path)));
   assert.equal(call("pkm_seed_plan", {})[0], 5);
 }
-console.log("Web workflows ABI passed: Bases as native, daily notes, object types and creation, conventions, tags, graph, similar pairs, conflicts, table recalculation, seed plan; no imports");
+console.log("Web workflows ABI passed: Bases as native, daily notes, object types and creation, conventions, tags, graph, similar pairs, conflicts, seed plan; no Markdown recalculation; no imports");

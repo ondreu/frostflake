@@ -4,6 +4,19 @@ import { declaredRows, linkSuggestions, type DeclaredRow } from "./objects-model
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { dateLink, relativeDate } from "./units";
+import {
+  PROPERTY_TYPE_CHOICES,
+  conflictLines,
+  valueFitsKind,
+  type PropertyTypeKind,
+} from "./property-types";
+
+export {
+  PROPERTY_TYPE_CHOICES,
+  conflictLines,
+  valueFitsKind,
+  type PropertyTypeKind,
+} from "./property-types";
 
 // The properties card: typed fields instead of YAML. Every change is a
 // property edit the shared core plans as one byte patch (the same rules as
@@ -25,6 +38,12 @@ type Props = {
   loadPaths?: () => Promise<string[]>;
   /** The note's `type:` value when the vault does not declare it, so the card can say so. */
   unknownType?: string | null;
+  /** The vault-wide property types (`.obsidian/types.json`), by key. */
+  propertyTypes?: Record<string, string>;
+  /** Sets one vault-wide property type; null clears it. */
+  onSetPropertyType?: (property: string, kind: string | null) => Promise<boolean>;
+  /** Registry conflicts naming this note's declared type, if any. */
+  typeConflicts?: string[];
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -148,9 +167,9 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
 }
 
 /** How a value shows and edits, by its type. */
-function Value({ name, value, canWrite, relativeDates, set, declared, suggestions }: {
+function Value({ name, value, canWrite, relativeDates, set, declared, suggestions, registered }: {
   name: string; value: Json; canWrite: boolean; relativeDates: boolean; set: (value: Json) => Promise<boolean>;
-  declared?: DeclaredRow["declared"]; suggestions?: string[];
+  declared?: DeclaredRow["declared"]; suggestions?: string[]; registered?: string;
 }): ReactNode {
   const tags = /^tags?$/i.test(name);
   // A declared property edits by its declared kind, whatever shape the file
@@ -196,6 +215,34 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
     }
     return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
   }
+  if (registered && canWrite) {
+    if (registered === "checkbox") {
+      return <input type="checkbox" className="prop-check" aria-label={name} checked={value === true}
+        onChange={(event) => void set(event.currentTarget.checked)} />;
+    }
+    if (registered === "number") {
+      return <TextField label={name} type="number" value={value === null ? "" : String(value)}
+        onCommit={(next) => set(next.trim() === "" ? null : Number(next))} />;
+    }
+    if (registered === "date") {
+      const current = typeof value === "string" ? value : "";
+      const iso = ISO_DATE.test(current) ? dateLink(current) : null;
+      return (
+        <span className="prop-date">
+          <TextField label={name} type="date" value={current} onCommit={(next) => set(next)} />
+          {relativeDates && iso && <span className="prop-relative">{relativeDate(iso, new Date())}</span>}
+        </span>
+      );
+    }
+    if (registered === "datetime") {
+      return <TextField label={name} value={value === null ? "" : String(value)} onCommit={(next) => set(next)} />;
+    }
+    if (registered === "list" || registered === "tags" || registered === "aliases") {
+      const items = Array.isArray(value) ? value.map((item) => String(item)) : value === null || value === "" ? [] : [String(value)];
+      return <ListField label={name} items={items} tags={registered === "tags"} canWrite={canWrite} onCommit={set} />;
+    }
+    return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
+  }
   if (Array.isArray(value) && value.every(isScalar)) {
     return <ListField label={name} items={value.map(text)} tags={tags} canWrite={canWrite} onCommit={set} />;
   }
@@ -233,7 +280,7 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
 
 type PropKind = "text" | "number" | "date" | "checkbox" | "list";
 
-export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType }: Props) {
+export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts }: Props) {
   const [adding, setAdding] = useState(false);
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
@@ -286,6 +333,11 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
   const rows = declaredRows(declaredType, list);
   return (
     <div className="u-props-card">
+      {typeConflicts && typeConflicts.length > 0 && (
+        <p className="prop-relative" role="status">
+          {t("properties.typeConflicts", "Type conflict: {conflicts}", { conflicts: typeConflicts.join("; ") })}
+        </p>
+      )}
       {unknownType && (
         <p className="prop-relative" role="status">
           {t("properties.unknownType", "Unknown type: {type}. Its properties edit as plain values.", { type: unknownType })}
@@ -298,13 +350,30 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
             const current = row.value;
             const suggestions = row.declared?.kind === "link" && loadedPaths
               ? linkSuggestions(loadedPaths, types, row.declared) : undefined;
+            const registered = propertyTypes?.[name];
+            const mismatch = registered !== undefined && current !== null && current !== undefined && !valueFitsKind(current, registered);
             return (
             <div key={name} className="prop-row">
-              <dt>{name}</dt>
+              <dt>{name}
+                {canWrite && onSetPropertyType && (
+                  <select aria-label={`${name} type`} value={registered ?? ""}
+                    onChange={(event) => { void onSetPropertyType(name, event.currentTarget.value || null); }}>
+                    <option value="">{t("properties.typeAuto", "Type: auto")}</option>
+                    {PROPERTY_TYPE_CHOICES.map((choice) => (
+                      <option key={choice.value} value={choice.value}>{choice.label}</option>
+                    ))}
+                  </select>
+                )}
+              </dt>
               <dd>
                 <Value name={name} value={current} canWrite={canWrite} relativeDates={relativeDates}
-                  declared={row.declared} suggestions={suggestions}
+                  declared={row.declared} suggestions={suggestions} registered={registered}
                   set={(next) => onEdit({ set: { [name]: next } })} />
+                {mismatch && (
+                  <span className="prop-relative" role="status">
+                    {t("properties.typeMismatch", "This value is not a {kind} yet; it was left as stored.", { kind: registered ?? "" })}
+                  </span>
+                )}
               </dd>
               {canWrite && !row.missing && (
                 <button type="button" className="icobtn prop-remove" aria-label={`Remove property ${name}`}

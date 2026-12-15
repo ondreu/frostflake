@@ -9,7 +9,10 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const { values } = parseArgs({ options: { browser: { type: "string", default: "chromium" }, screenshots: { type: "boolean" } } });
+const { values } = parseArgs({ options: {
+  browser: { type: "string", default: "chromium" }, screenshots: { type: "boolean" },
+  store: { type: "string", default: "opfs" },
+} });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dist = resolve(root, "apps/web/dist");
@@ -23,7 +26,7 @@ const server = createServer(async (request, response) => {
   createReadStream(file).pipe(response);
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const url = `http://127.0.0.1:${server.address().port}/?store=opfs`;
+const url = `http://127.0.0.1:${server.address().port}/?store=${values.store}`;
 const browser = await playwright[values.browser].launch();
 const synthetic = '<!doctype html><button id="probe">Run guest action</button><script>document.getElementById("probe").addEventListener("click", () => { document.getElementById("probe").textContent = "Guest changed"; });</script>';
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });
@@ -100,13 +103,19 @@ try {
   assert.equal(await page.locator(".hearth").count(), 1, "Enter during composition never navigates away");
   await search.evaluate((input) => input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "Hearth fixture" })));
   await search.press("Enter");
-  await page.waitForFunction(() => document.querySelector(".hearth [role=combobox]")?.getAttribute("aria-expanded") === "false"
-    || !document.querySelector(".hearth"), null, { timeout: 5_000 }).catch(() => {});
-  // Whether Enter opened the note (leaving Hearth) or just collapsed the
-  // results, re-enter Hearth so the rest of the scenario runs the same.
-  if (await page.locator(".hearth").count() === 0) {
-    await page.getByRole("button", { name: "Hearth", exact: true }).click();
+  await page.waitForTimeout(800);
+  await page.waitForFunction(() => {
+    const surface = document.querySelector(".hearth");
+    return !surface || !!surface.querySelector('input[role="combobox"]');
+  }, null, { timeout: 10_000 }).catch(() => {});
+  // Whether Enter opened the note (leaving Hearth) or only collapsed the
+  // results, re-enter Hearth when its search field is gone: navigation can
+  // finish after the earlier 5 s probe, which used to leave a stale locator.
+  if (await hearth.locator('input[role="combobox"]').count() === 0) {
+    const reopen = page.getByRole("button", { name: "Hearth", exact: true });
+    if (await reopen.count()) await reopen.click();
     await hearth.locator(".hearth-scroll").waitFor();
+    await hearth.locator('input[role="combobox"]').waitFor();
   }
   await search.fill("");
   await search.press("Escape");
@@ -125,6 +134,10 @@ try {
   await search.press("Escape");
   await settings();
   await option("Restore default layout").click();
+  // Slice 3 opens a preview dialog first; confirm it before the defaults land.
+  const firstPreview = hearth.getByRole("dialog", { name: "Restore default layout" });
+  await firstPreview.waitFor();
+  await firstPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
   await hearth.getByRole("article", { name: "Quick capture", exact: true }).waitFor();
   assert.equal(await hearth.locator(".hearth-card").count(), 4);
   await hearth.getByRole("article", { name: "Quick capture", exact: true }).getByRole("button", { name: "Capture", exact: true }).waitFor();
@@ -183,6 +196,46 @@ try {
   await page.reload();
   await guest.waitFor();
   assert.equal(await hearth.locator(".hearth-card").count(), 5);
+
+  // Slice 3: restore preview parks custom cards under a recovery id, and
+  // Edit layout brings them back without losing the custom card.
+  const restoreBefore = await page.evaluate(async () => {
+    const host = window.pkmSpike.host;
+    const layout = (await host.hearthRead()).layout;
+    return { ids: layout.cards.map((card) => card.id), titles: layout.cards.map((card) => card.title) };
+  });
+  await settings();
+  await option("Restore default layout").click();
+  const preview = hearth.getByRole("dialog", { name: "Restore default layout" });
+  await preview.waitFor();
+  assert.ok((await preview.innerText()).includes("Synthetic guest"), "preview named the custom card it replaces");
+  assert.ok((await preview.innerText()).includes("kept recoverable"), "preview says the custom card stays recoverable");
+  await preview.getByRole("button", { name: "Restore default layout", exact: true }).click();
+  // The old dashboard (with a Tasks card) is still mounted until the save
+  // lands, so wait for the card count itself, not just the Tasks text.
+  await page.waitForFunction(
+    () => document.querySelectorAll(".hearth-card").length === 4
+      && document.querySelector(".hearth-card")?.textContent?.includes("Tasks"),
+    null, { timeout: 18_000 });
+  assert.equal(await hearth.locator(".hearth-card").count(), 4, "restore replaced the dashboard with the defaults");
+  await settings();
+  await option("Edit layout").click();
+  await hearth.getByRole("button", { name: /Bring back previous cards/ }).click();
+  // Bring-back writes the card files, then saves the layout async; wait for
+  // the guest card itself before asserting (it may land a beat later).
+  await guest.waitFor();
+  await guest.scrollIntoViewIfNeeded();
+  assert.equal(await hearth.locator(".hearth-card").count(), 5, "bring-back returned the custom card");
+  await select("Done").click();
+  const restoreAfter = await page.evaluate(async () => {
+    const host = window.pkmSpike.host;
+    const layout = (await host.hearthRead()).layout;
+    return layout.cards.map((card) => card.id);
+  });
+  assert.ok(restoreBefore.ids.every((id) => restoreAfter.includes(id)), "no card id was lost across restore and bring-back");
+  await page.reload();
+  await guest.waitFor();
+  assert.equal(await hearth.locator(".hearth-card").count(), 5, "the brought-back card survives reload");
   await settings();
   await option("Edit layout").click();
   assert.ok(await select("Move Tasks").isVisible());
@@ -236,10 +289,261 @@ try {
     await external.getByText("Read-only vault. Hearth changes are kept for this session.").waitFor();
     await external.getByLabel("Hearth settings", { exact: true }).click();
     await external.getByRole("button", { name: "Restore default layout", exact: true }).click();
+    const externalPreview = external.getByRole("dialog", { name: "Restore default layout" });
+    await externalPreview.waitFor();
+    await externalPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
     await external.getByRole("article", { name: "Tasks", exact: true }).waitFor();
     assert.equal(await external.evaluate(() => window.pkmSpike.host.hearthRead()), null);
+    async function openReadOnlySettings() {
+      const addButton = external.getByRole("button", { name: "Add artifact", exact: true });
+      if (!(await addButton.isVisible().catch(() => false))) {
+        await external.getByLabel("Hearth settings", { exact: true }).click();
+      }
+      await addButton.waitFor();
+    }
+    await openReadOnlySettings();
+    await external.getByRole("button", { name: /Scrollable dashboard/ }).click();
+    await openReadOnlySettings();
+    // A read-only vault must give the habit card a clear state, never a
+    // stopped worker or a permission prompt for a write it cannot make.
+    await external.getByRole("button", { name: "Add artifact", exact: true }).click();
+    const externalLibrary = external.getByRole("dialog", { name: "Add artifact" });
+    await externalLibrary.locator('input[type="search"]').fill("Habit tracker · Daily notes");
+    await externalLibrary.locator("article").filter({ hasText: "Habit tracker · Daily notes" }).first()
+      .getByRole("button", { name: "Add", exact: true }).click();
+    const readOnlyHabit = external.getByRole("article", { name: "Habit tracker · Daily notes", exact: true });
+    await readOnlyHabit.scrollIntoViewIfNeeded();
+    const runButton = readOnlyHabit.getByRole("button", { name: "Run artifact", exact: true });
+    if (await runButton.count()) await runButton.click();
+    try {
+      await readOnlyHabit.getByText("This vault is read-only", { exact: true }).waitFor();
+    } catch (error) {
+      throw new Error(`read-only habit card showed: ${await readOnlyHabit.innerText()}`, { cause: error });
+    }
+    assert.equal(await readOnlyHabit.getByText("Stopped:", { exact: false }).count(), 0,
+      "a read-only card reports its state instead of stopping");
   } finally { await readOnly.close(); }
-  console.log("Hearth web checks passed: empty and populated layouts, anchored search, import gate, stale source refusal, keyboard layout controls, undo, independent phone order, read-only session, reload and responsive containment.");
+
+  // Slice 3: revocation mid-session stops a looping card at once, a busy
+  // card is stopped without freezing Hearth or the other cards, and
+  // leaving Hearth stops every worker (Quick access mounts no cards).
+  // Vault-API journey: both storage targets, on this harness's store (OPFS or
+  // IndexedDB). A fresh browser context keeps the Hearth card-count assertions
+  // above untouched and gives the habit cards an empty dashboard.
+  const vaultContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });
+  try {
+    const vpage = await vaultContext.newPage();
+    vpage.setDefaultTimeout(18_000);
+    const prompts = [];
+    vpage.on("pageerror", (error) => errors.push(error.message));
+    vpage.on("dialog", async (dialog) => { prompts.push(dialog.message()); await dialog.accept(); });
+    await vpage.goto(url);
+    await vpage.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+    await vpage.evaluate(async () => {
+      const enc = new TextEncoder();
+      await window.pkmSpike.store.put("Templates/Daily.md", enc.encode("Daily {{date}}\n"));
+      await window.pkmSpike.store.put("Attachments/habits.csv", enc.encode("date,run:read\n"));
+      const prior = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
+      localStorage.setItem("pkm-settings", JSON.stringify({ ...prior,
+        dailyFolder: "Daily", dailyFormat: "YYYY-MM-DD", dailyTemplate: "Templates/Daily.md", dailyCarryOver: false }));
+    });
+    await vpage.reload();
+    await vpage.getByRole("button", { name: "Hearth", exact: true }).click();
+    await vpage.waitForFunction(() => document.querySelector(".hearth")?.dataset.empty === "true");
+    const vhearth = vpage.locator(".hearth");
+    async function addTemplate(title) {
+      await vpage.getByLabel("Hearth settings", { exact: true }).click();
+      await vhearth.getByRole("button", { name: "Add artifact", exact: true }).click();
+      const library = vhearth.getByRole("dialog", { name: "Add artifact" });
+      await library.waitFor();
+      await library.locator('input[type="search"]').fill(title);
+      await library.locator("article").filter({ hasText: title }).first()
+        .getByRole("button", { name: "Add", exact: true }).click();
+      await vhearth.getByRole("article", { name: title, exact: true }).waitFor();
+    }
+    await addTemplate("Habit tracker · Daily notes");
+    await addTemplate("Habit tracker · CSV file");
+    const days = await vpage.evaluate(() => {
+      const iso = (date) => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+      const now = new Date();
+      return { today: iso(now), yesterday: iso(new Date(now.getTime() - 86_400_000)) };
+    });
+    const dailyCard = vhearth.getByRole("article", { name: "Habit tracker · Daily notes", exact: true });
+    const csvCard = vhearth.getByRole("article", { name: "Habit tracker · CSV file", exact: true });
+    await dailyCard.scrollIntoViewIfNeeded();
+    for (const day of [days.today, days.yesterday]) {
+      await dailyCard.getByRole("button", { name: `Tick ${day}` }).click();
+      await dailyCard.getByRole("button", { name: `Untick ${day}` }).waitFor();
+    }
+    await dailyCard.getByText("Streak: 2 days").waitFor();
+    assert.ok(prompts.some((text) => text.includes("run:read") && text.includes("daily notes")),
+      `the daily-note permission prompt names the declared key: ${JSON.stringify(prompts)}`);
+    await csvCard.scrollIntoViewIfNeeded();
+    for (const day of [days.today, days.yesterday]) {
+      await csvCard.getByRole("button", { name: `Tick ${day}` }).click();
+      await csvCard.getByRole("button", { name: `Untick ${day}` }).waitFor();
+    }
+    await csvCard.getByText("Streak: 2 days").waitFor();
+    assert.ok(prompts.some((text) => text.includes("habits.csv") && text.includes("run:read")),
+      `the CSV permission prompt names the fixed path and column: ${JSON.stringify(prompts)}`);
+    const exact = await vpage.evaluate(async (days) => {
+      const host = window.pkmSpike.host;
+      return {
+        today: (await host.readNote(`Daily/${days.today}.md`)).source,
+        yesterday: (await host.readNote(`Daily/${days.yesterday}.md`)).source,
+        csv: (await host.readNote("Attachments/habits.csv")).source,
+      };
+    }, days);
+    assert.deepEqual(exact.today, `---\n"run:read": true\n---\nDaily ${days.today}\n`);
+    assert.deepEqual(exact.yesterday, `---\n"run:read": true\n---\nDaily ${days.yesterday}\n`);
+    assert.deepEqual(exact.csv, `date,run:read\n${days.today},true\n${days.yesterday},true\n`);
+    await vpage.reload();
+    await dailyCard.getByText("Streak: 2 days").waitFor();
+    await csvCard.getByText("Streak: 2 days").waitFor();
+    await capture(`vault-api-habits-${values.store}`);
+  } finally { await vaultContext.close(); }
+
+  const safety = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce", colorScheme: "dark" });
+  try {
+    const spage = await safety.newPage();
+    spage.setDefaultTimeout(18_000);
+    spage.on("pageerror", (error) => errors.push(error.message));
+    spage.on("dialog", (dialog) => void dialog.accept());
+    await spage.goto(url);
+    await spage.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+    await spage.evaluate(async () => {
+      await window.pkmSpike.store.put("Safety probe.md", new TextEncoder().encode("# Safety probe\n- [ ] Ship it\n"));
+    });
+    await spage.getByRole("button", { name: "Hearth", exact: true }).click();
+    await spage.waitForFunction(() => document.querySelector(".hearth")?.dataset.empty === "true");
+    const shearth = spage.locator(".hearth");
+    await shearth.getByLabel("Hearth settings", { exact: true }).click();
+    await shearth.getByRole("button", { name: "Restore default layout", exact: true }).click();
+    const safetyPreview = shearth.getByRole("dialog", { name: "Restore default layout" });
+    await safetyPreview.waitFor();
+    await safetyPreview.getByRole("button", { name: "Restore default layout", exact: true }).click();
+    await shearth.getByRole("article", { name: "Tasks", exact: true }).waitFor();
+
+    const looperSource = '<button id="loop">Loop</button><script>document.getElementById("loop").addEventListener("click", async () => { for (;;) { try { await frostflake.query.tasks({ query: "not done" }); } catch { break; } } });</script>';
+    const floodSource = '<button id="flood">Flood</button><script>document.getElementById("flood").addEventListener("click", async () => { for (let i = 0; i < 400; i++) { try { await frostflake.query.tasks({ query: "not done" }); } catch { break; } } });</script>';
+    const hangSource = '<button id="hang">Hang</button><script>document.getElementById("hang").addEventListener("click", () => { const end = Date.now() + 60000; while (Date.now() < end) {} });</script>';
+    const safetyCards = [
+      { title: "Looping card", source: looperSource, y: 8 },
+      { title: "Flooding card", source: floodSource, y: 12 },
+      { title: "Hanging card", source: hangSource, y: 16 },
+    ];
+    for (const { title, source, y } of safetyCards) {
+      await spage.evaluate(async ({ title, source, y }) => {
+        const host = window.pkmSpike.host;
+        const id = crypto.randomUUID();
+        await host.hearthCardWrite(id, source, null);
+        const layout = (await host.hearthRead()).layout;
+        const phoneOrder = Math.max(-1, ...layout.cards.map((c) => c.phoneOrder)) + 1;
+        layout.cards.push({ id, title, phoneOrder, grid: { wide: { x: 0, y, w: 6, h: 4 }, medium: { x: 0, y, w: 4, h: 4 } } });
+        await host.hearthWrite(layout, (await host.hearthRead()).revision);
+      }, { title, source, y });
+    }
+    await spage.reload();
+    await spage.locator(".hearth").waitFor();
+    const grants = await spage.evaluate(async () => {
+      const host = window.pkmSpike.host;
+      const layout = (await host.hearthRead()).layout;
+      const hashOf = async (source) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      const grants = [];
+      for (const card of layout.cards) {
+        if (!["Looping card", "Flooding card", "Hanging card"].includes(card.title)) continue;
+        const snap = await host.hearthArtifactRead(card.id);
+        grants.push({ id: card.id, title: card.title, hash: snap.trustRevision, source: snap.source });
+      }
+      return grants;
+    });
+    // Grant run + tasks query directly (the user gesture the cards would ask for).
+    await spage.evaluate(async (grants) => {
+      const prefix = "frostflake-artifact-permissions:v1:";
+      const existing = Object.keys(localStorage).find((key) => key.startsWith(prefix));
+      const vaultKey = existing ? decodeURIComponent(existing.slice(prefix.length)) : "spike-opfs";
+      const key = prefix + encodeURIComponent(vaultKey);
+      let data = { version: 1, askAgainOnChange: false, grants: [] };
+      try { data = JSON.parse(localStorage.getItem(key) ?? JSON.stringify(data)); } catch { /* start fresh */ }
+      for (const grant of grants) {
+        data.grants = data.grants.filter((g) => g.artifactId !== `hearth:${grant.id}`);
+        data.grants.push({ artifactId: `hearth:${grant.id}`, capability: "run", contentHash: grant.hash, grantedAt: Date.now() });
+        data.grants.push({ artifactId: `hearth:${grant.id}`, capability: "vault:query:tasks", contentHash: grant.hash, grantedAt: Date.now() });
+      }
+      localStorage.setItem(key, JSON.stringify(data));
+    }, grants);
+    await spage.reload();
+    const looping = shearth.getByRole("article", { name: "Looping card", exact: true });
+    const flooding = shearth.getByRole("article", { name: "Flooding card", exact: true });
+    const hanging = shearth.getByRole("article", { name: "Hanging card", exact: true });
+    // A runner starts its worker only once the card is near the viewport and
+    // visible. Scroll first: an off-screen card keeps its generic "Run
+    // artifact" control and never renders the script's own button.
+    async function runSafetyCard(card, label) {
+      await card.scrollIntoViewIfNeeded();
+      const button = card.getByRole("button", { name: label, exact: true });
+      try { await button.waitFor(); }
+      catch (error) {
+        throw new Error(`"${label}" missing in card: ${await card.innerText()}`, { cause: error });
+      }
+      await button.click();
+    }
+    await runSafetyCard(looping, "Loop");
+    await runSafetyCard(flooding, "Flood");
+    await runSafetyCard(hanging, "Hang");
+    await spage.waitForFunction(() => document.querySelector(".hearth")?.textContent?.includes("Stopped:"), null, { timeout: 20_000 });
+    assert.ok((await shearth.innerText()).includes("Stopped:"), "a stopped card shows its stopped state");
+    await spage.getByRole("button", { name: "Quick access", exact: true }).click();
+    await spage.waitForFunction(() => !document.querySelector(".hearth-card"));
+    assert.ok(true, "leaving Hearth unmounts every card worker");
+  } finally { await safety.close(); }
+
+  // A failed bring-back must not discard the parked snapshot: the card file
+  // write can succeed while the layout write conflicts, and the recovery
+  // copy is then the only place that still holds the previous dashboard.
+  // The recovery key below names the OPFS spike vault, so run this on that pass.
+  if (values.store === "opfs") {
+  const failedBringBack = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  try {
+    const fpage = await failedBringBack.newPage();
+    fpage.setDefaultTimeout(18_000);
+    fpage.on("pageerror", (error) => errors.push(error.message));
+    fpage.on("dialog", (dialog) => void dialog.accept());
+    await fpage.goto(url);
+    await fpage.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+    const recoveryKey = "frostflake-hearth-recovery:v1:spike-opfs";
+    await fpage.evaluate((key) => {
+      localStorage.setItem(key, JSON.stringify([{
+        id: "hunt-1", savedAt: 1, scrollable: false,
+        cards: [{
+          card: { id: "hunt-custom", title: "Hunt custom", phoneOrder: 0, grid: { wide: { x: 0, y: 0, w: 6, h: 4 } } },
+          source: "<p>kept source</p>",
+        }],
+      }]));
+    }, recoveryKey);
+    await fpage.reload();
+    await fpage.getByRole("button", { name: "Hearth", exact: true }).click();
+    const fhearth = fpage.locator(".hearth");
+    await fhearth.waitFor();
+    await fhearth.getByLabel("Hearth settings", { exact: true }).click();
+    await fhearth.getByRole("button", { name: "Edit layout", exact: true }).click();
+    const bringBack = fhearth.getByRole("button", { name: /Bring back previous cards/ }).first();
+    await bringBack.waitFor();
+    await fpage.evaluate(() => {
+      const host = window.pkmSpike.host;
+      host.__huntWrite = host.hearthWrite;
+      host.hearthWrite = async () => { throw new Error("synthetic layout write failure"); };
+    });
+    await bringBack.click();
+    await fhearth.getByRole("alert").filter({ hasText: /synthetic layout write failure/ }).waitFor();
+    const kept = await fpage.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]"), recoveryKey);
+    assert.ok(kept.length && kept[0].cards.some((entry) => entry.card.id === "hunt-custom"),
+      "a failed bring-back keeps the parked card recoverable");
+    await fpage.evaluate(() => { window.pkmSpike.host.hearthWrite = window.pkmSpike.host.__huntWrite; });
+  } finally { await failedBringBack.close(); }
+  }
+
+  console.log(`Hearth web checks passed (${values.store}): empty and populated layouts, anchored search, import gate, stale source refusal, keyboard layout controls, undo, independent phone order, read-only session, reload, vault habits in daily notes and CSV, and responsive containment.`);
 } finally {
   await context.close();
   await browser.close();

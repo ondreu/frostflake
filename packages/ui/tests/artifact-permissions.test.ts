@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  grantArtifactPermission, hasArtifactPermission, isArtifactAskAgainOnChange,
+  grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission, isArtifactAskAgainOnChange,
   listArtifactPermissions, revokeArtifactPermission, setArtifactAskAgainOnChange,
   subscribeArtifactPermissions,
 } from "../src/artifact-permissions.ts";
@@ -84,6 +84,32 @@ test("Hearth bridge permissions are individually named and revocable", () => {
     assert.equal(listArtifactPermissions(vault).length, grants.length);
     assert.equal(revokeArtifactPermission(vault, "home:card-1", "vault:action:capture-inbox"), true);
     assert.equal(hasArtifactPermission(vault, "home:card-1", "vault:action:capture-inbox", hash), false);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete (globalThis as { localStorage?: Storage }).localStorage;
+  }
+});
+test("vault capability grants are bound to code hash and scope digest", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  } });
+  try {
+    const vault = `vault-scope-test-${Date.now()}`;
+    const artifact = "hearth:habit-1";
+    const capability = "vault:action:set-daily-property" as const;
+    const hash = "e".repeat(64), otherHash = "f".repeat(64);
+    const digest = "1".repeat(64), otherDigest = "2".repeat(64);
+    assert.equal(grantArtifactPermission(vault, artifact, capability, hash, digest), true);
+    assert.equal(grantArtifactPermission(vault, artifact, "vault:action:set-daily-property/../../", hash, digest), false);
+    assert.equal(hasVaultArtifactPermission(vault, artifact, capability, hash, digest), true);
+    assert.equal(hasVaultArtifactPermission(vault, artifact, capability, otherHash, digest), false);
+    assert.equal(hasVaultArtifactPermission(vault, artifact, capability, hash, otherDigest), false);
+    assert.equal(hasVaultArtifactPermission(vault, artifact, "vault:query:tasks", hash, digest), false);
+    // Legacy grants keep their previous ask-again behavior.
+    assert.equal(hasArtifactPermission(vault, artifact, capability, otherHash), true);
   } finally {
     if (previous) Object.defineProperty(globalThis, "localStorage", previous);
     else delete (globalThis as { localStorage?: Storage }).localStorage;

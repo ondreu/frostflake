@@ -1,5 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
-import { errorMessage, type Capabilities, type FileKind, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
+import { newId } from "./id.ts";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
+import { errorMessage, type Capabilities, type FileKind, type NoteDraft, type NoteHost, type PinnedEntry, type Snapshot } from "./host";
 import { byteRange, visibleSource, type Selection } from "./selection";
 import { item, type DraftItem } from "./batch-item";
 import { BaseView, BasesNav, type BaseTarget } from "./bases";
@@ -29,7 +30,7 @@ import { Preview, type Anchor } from "./preview";
 import { firstBlockIsTitleHeading } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
-import { decideDraftAsync } from "./draft-store";
+import { decideDraftAsync, DraftQueue, makeSourceDraft, sourceDraftForOpen, sourceDraftKey } from "./draft-store";
 import { wholeNotePatches } from "./units";
 import { AgentWorkspace } from "./agent-dock";
 import { DeepSearch } from "./deep-search";
@@ -37,6 +38,7 @@ import { VaultSwitcher } from "./vault-switcher";
 import { activateTab, AI, closeTab, QUICK, readWorkspace, SEARCH, WorkspaceTabs, type Tab } from "./workspace-tabs";
 import { t } from "./i18n";
 import { readHomeStart, useSettings } from "./settings";
+import { resolveHomeView } from "./home-choice";
 import { Hearth, hearthLabel, hearthSymbol, type HearthSession } from "./hearth";
 import { hearthUsage, recordNoteOpen, startsInHearth } from "./hearth-history";
 import type { VaultHost } from "./welcome";
@@ -45,7 +47,9 @@ import { SheetView } from "./sheet";
 import { QuickSwitcher, QUICK_SWITCHER_SHORTCUT, isQuickSwitcherShortcut, quickSwitcherShortcutLabel, type SwitcherCommand } from "./switcher";
 import { GraphView } from "./graph";
 import { TaskDetails, TaskSettingsSection, TasksView, useTasks } from "./tasks-view";
+import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
 import { TrashView } from "./trash-view";
+import { movedToTrashUndo } from "./display-copy";
 import { openCount } from "./tasks-model";
 import type { SettingsSection } from "./settings";
 
@@ -197,7 +201,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });
   if (hearthSession.current.key !== vaultKey) hearthSession.current = { key: vaultKey, state: { cards: new Map() } };
   const hearthAvailable = Boolean(vaultKey && host.hearthRead);
-  const [phoneHome, setPhoneHome] = useState<"hearth" | "quick" | null>(null);
+  const [homePreferences, setHomePreferences] = useState(() => ({ desktop: readHomeStart(false), phone: readHomeStart(true) }));
+  useEffect(() => {
+    const changed = () => setHomePreferences({ desktop: readHomeStart(false), phone: readHomeStart(true) });
+    window.addEventListener("pkm-settings-changed", changed);
+    window.addEventListener("storage", changed);
+    return () => { window.removeEventListener("pkm-settings-changed", changed); window.removeEventListener("storage", changed); };
+  }, []);
+  const desktopView = resolveHomeView(homePreferences.desktop, hearthAvailable);
+  const phoneView = resolveHomeView(homePreferences.phone, hearthAvailable);
   useEffect(() => () => clearArtifactSession(vaultKey), [vaultKey]);
   const [workspace, setWorkspace] = useState(() => !mobile && vaultKey ? readWorkspace(workspaceKey(vaultKey))
     : { tabs: [QUICK], active: QUICK.id });
@@ -255,6 +267,24 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
   const [selection, setSelection] = useState<Selection>();
   const [replacement, setReplacement] = useState("");
+  // AND-02: the Source replacement travels through the same host draft
+  // store the live-preview editor uses, under a distinct key. A process
+  // killed mid-typing then finds its unsaved words on the next open.
+  const sourceDraftQueue = useRef(new DraftQueue()).current;
+  const sourceDraftTouched = useRef(false);
+  function dropSourceDraft(path: string) {
+    if (!host.clearDraft) return;
+    sourceDraftQueue.enqueueClear((clearedAt: number) => host.clearDraft!(sourceDraftKey(path), clearedAt));
+  }
+  function rememberSourceDraft(value: string) {
+    if (!note || !host.putDraft) return;
+    sourceDraftQueue.enqueuePut(makeSourceDraft(note.path, note.revision, {
+      start: selection?.start ?? 0,
+      end: selection?.end ?? 0,
+      replacement: value,
+      baseRevision: note.revision,
+    }, Date.now()), (draft: NoteDraft) => host.putDraft!(draft));
+  }
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
   /** Both versions of a held draft conflict in Source view (WEX-01), or null. */
@@ -275,6 +305,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [anchor, setAnchor] = useState<(Anchor & { nonce: number }) | undefined>();
   /** The vault's tasks, shared by the sidebar count, the Tasks view, and its details; a saved task edit reloads the open note. */
   const tasks = useTasks(host, filesVersion, (saved) => { if (note?.path === saved) void loadNote(saved); });
+  useEffect(() => {
+    const changed = () => { refreshFiles(); void tasks.reload(); };
+    window.addEventListener(TASKS_CHANGED_EVENT, changed);
+    return () => window.removeEventListener(TASKS_CHANGED_EVENT, changed);
+    // The event is the contract; the handler is intentionally re-bound only when its dependencies change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshFiles, host]);
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
   const { close: closeSettingsPanel, settings: settingsState } = useSettings();
   const objects = useObjectTypes(host, filesVersion);
@@ -372,6 +409,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   if (canCapture) switcherCommands.push({
     id: "capture-note", label: t("inbox.captureCommand", "Capture to Inbox…"), icon: "inbox", run: () => setCapturing(true),
   });
+  if (canWrite && host.addTask) switcherCommands.push({
+    id: "new-task", label: t("tasks.newCommand", "New task…"), icon: "tasks", run: () => openTaskDialog(),
+  });
   switcherCommands.push(
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
     { id: "ai", label: AI.label, icon: "chat", run: () => selectView(AI) },
@@ -462,13 +502,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   useEffect(() => {
     if (!hearthAvailable) return;
     let live = true;
-    const preference = readHomeStart(mobile);
+    const preference = mobile ? homePreferences.phone : homePreferences.desktop;
     async function chooseStart() {
       let mode = preference;
       if (mode === "auto" && ((vaultKey && startsInHearth(vaultKey)) || await host.hearthRead?.())) mode = "hearth";
       if (!live) return;
-      if (mobile) { setPhoneHome(mode === "auto" ? null : mode); return; }
-      if (mode === "auto") return;
+      if (mobile || mode === "auto") return;
       setWorkspace((previous) => {
         if (previous.tabs.length > 1 || ![QUICK.id, HEARTH.id].includes(previous.active)) return previous;
         const tab = mode === "hearth" ? HEARTH : QUICK;
@@ -477,7 +516,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
     void chooseStart().catch(() => { /* Keep the restored workspace if Hearth cannot be read. */ });
     return () => { live = false; };
-  }, [hearthAvailable, host, mobile, vaultKey]);
+  }, [hearthAvailable, host, homePreferences.desktop, homePreferences.phone, mobile, vaultKey]);
 
   async function loadNote(notePath: string, options?: { request: number; anchor?: Anchor }) {
     const id = options?.request ?? ++request.current;
@@ -485,7 +524,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     try {
       const current = await host.readNote(notePath);
       if (id !== request.current) return;
-      if (current.path !== note?.path) setReplacement("");
+      if (current.path !== note?.path) {
+        setReplacement("");
+        sourceDraftTouched.current = false;
+      }
       setNote(current);
       if (options) recordNoteOpen(vaultKey, current.path);
       setAttachment(null);
@@ -535,6 +577,25 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         // a revision conflict here is benign, and an unhandled rejection
         // would surface as a page error in the browser checks.
       }
+      // AND-02: the Source replacement is persisted by the same host store
+      // under its own key. Restore it after a kill/reload only if the note
+      // is still at the revision it was typed against; a moved file makes
+      // the stored range meaningless, so that draft is invalidated.
+      if (host.getDraft && canWrite) {
+        void (async () => {
+          const key = sourceDraftKey(current.path);
+          const stored = await host.getDraft!(key).catch(() => null);
+          if (!stored || id !== request.current || sourceDraftTouched.current) return;
+          const payload = sourceDraftForOpen(stored, current.path, current.revision,
+            visibleSource(current.source).length);
+          if (!payload) {
+            if (stored) dropSourceDraft(current.path);
+            return;
+          }
+          setReplacement(payload.replacement);
+          setSelection({ start: payload.start, end: payload.end });
+        })().catch(() => undefined);
+      }
       if (options) {
         setNoteActivation(id);
         openFileTab(fileTab(current.path, isSheet(current.path) ? "table" : isCanvas(current.path) ? "canvas" :
@@ -558,6 +619,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
     if (nextPath !== note?.path && replacement &&
       !window.confirm("Discard the draft replacement and open another note?")) return;
+    if (note && nextPath !== note.path && replacement) dropSourceDraft(note.path);
     const id = ++request.current;
     const basePath = /\.base$/i.test(nextPath);
     if (basePath) {
@@ -602,9 +664,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const next = closeTab(workspace, id);
     if (workspace.active === id && next.active !== id) {
       const target = next.tabs.find((tab) => tab.id === next.active) ?? QUICK;
-      if (replacement && id === `file:${note?.path}`) {
+      if (note && replacement && id === `file:${note.path}`) {
         if (!window.confirm(t("workspace.closeDraft", "Discard the draft replacement and close this tab?"))) return;
         setReplacement("");
+        dropSourceDraft(note.path);
       }
       setWorkspace(next);
       if (target.path && target.baseView === undefined) {
@@ -703,6 +766,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       });
       setNote(current);
       setReplacement("");
+      sourceDraftTouched.current = false;
+      dropSourceDraft(note.path);
       setSelection(undefined);
       if (current.recovery_id) setRecoveryId(current.recovery_id);
       setStatus("Change saved.");
@@ -857,7 +922,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion }}>
     <Shell
       mobileDock={phoneDock}
-      mobileHome={phoneHome ? ({ showNote }) => phoneHome === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote) : undefined}
+      mobileHome={({ showNote }) => phoneView === "hearth" ? renderHearth(showNote) : renderPhoneQuick(showNote)}
+      mobileHomeView={phoneView}
       mobileMenu={phoneMenu}
       mobileStatus={base ? "" : status}
       mobileTitle={graphOn ? "Graph" : tasksOn ? "Tasks" : inboxOn ? "Inbox" : dailyOn ? "Daily" : trashOn ? t("trash.title", "Trash")
@@ -872,7 +938,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       tabPanelId={panelId}
       tabLabel={activeTab.label}
       contextRequest={contextRequest}
-      contextHidden={quickOn || searchOn || aiOn}
+      contextHidden={searchOn || aiOn}
       onOpenAi={() => selectView(AI)}
       tabs={(settingsOpen, closeSettings) => <WorkspaceTabs
         workspace={settingsOpen ? activateTab(workspace, SETTINGS_TAB) : workspace} panelId={panelId} settingsOpen={settingsOpen}
@@ -883,7 +949,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }}
         onNew={() => {
           if (settingsOpen) closeSettings();
-          selectView({ ...QUICK, id: `${QUICK.id}:${crypto.randomUUID()}` });
+          selectView({ ...QUICK, id: `${QUICK.id}:${newId()}` });
         }}
         onClose={(id) => id === SETTINGS_TAB.id ? closeSettings() : void removeTab(id)}
         onMove={(from, to) => setWorkspace((current) => {
@@ -896,10 +962,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         kind={!canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
         current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />}
       railActions={<>
-        {hearthAvailable && <button type="button" className="icobtn" aria-label={HEARTH.label} title={HEARTH.label}
-          onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
-            style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} /></button>}
-        <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label} onClick={() => { closeSettingsPanel(); selectView(QUICK); }}><Icon name="spark" /></button>
+        {desktopView === "hearth" && hearthAvailable
+          ? <button type="button" className="icobtn" aria-label={HEARTH.label} title={HEARTH.label}
+            onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
+              style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} /></button>
+          : <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label}
+            onClick={() => { closeSettingsPanel(); selectView(QUICK); }}><Icon name="spark" /></button>}
         <button type="button" className="icobtn" aria-label={SEARCH.label} title={SEARCH.label} onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         <button type="button" className="icobtn" aria-label={GRAPH.label} title={GRAPH.label} onClick={() => selectView(GRAPH)}><Icon name="graph" /></button>
       </>}
@@ -1012,7 +1080,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!base && <p className="status" role="status">{status}</p>}
           {!base && trashUndo && host.restoreFromTrash && (
             <button type="button" className="secondary trash-undo" disabled={busy}
-              onClick={() => void undoTrashDelete()}>{t("common.undo", "Undo")}</button>
+              onClick={() => void undoTrashDelete()}>{movedToTrashUndo(t)}</button>
           )}
           {note && noteShown && (
             <>
@@ -1128,7 +1196,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       settingsSections={[
         ...(vaultKey ? [{
           id: "artifact-permissions", name: t("artifactPermissions.title", "Artifact permissions"), icon: "objects" as const,
-          render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} />,
+          render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} host={host} canWrite={canWrite} />,
         }] : []),
         ...(tasks.enabled ? [{
           id: "tasks", name: t("tasks.title", "Tasks"), icon: "tasks" as const,
@@ -1140,7 +1208,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }] : []),
         ...(objects.available ? [{
           id: "objects", name: "Objects", icon: "objects" as const,
-          render: () => <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} />,
+          render: () => <ObjectsSettingsSection host={host} state={objects} canWrite={canWrite} onOpenTemplate={(path) => { void openPath(path); }} />,
         }] : []),
         ...(settings?.(context) ?? []),
       ]}
@@ -1149,6 +1217,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <>
           {switching && <QuickSwitcher host={host} recent={recent} commands={switcherCommands} shortcutLabel={shortcutLabel}
             onClose={() => setSwitching(false)} onOpen={(next) => void openPath(next)} />}
+          <TaskDialog host={host} canWrite={canWrite} />
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
           {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
@@ -1347,6 +1416,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               <textarea key={note.path + ":" + note.revision} value={source}
                 readOnly spellCheck={false} onSelect={select} onClick={select} onKeyUp={select} />
             </label>
+            <span className="instruction" data-source-readonly-hint>
+              {t("editor.sourceReadOnlyHint", "Read-only — use Replacement below.")}
+            </span>
             {canWriteSource && (
               <form className="replacement" onSubmit={save}>
                 <p className="instruction">
@@ -1359,7 +1431,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 {selectedText && <pre className="selection">{selectedText}</pre>}
                 <label>
                   Replacement
-                  <textarea value={replacement} onChange={(event) => setReplacement(event.currentTarget.value)}
+                  <textarea value={replacement} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
+                    const value = event.currentTarget.value;
+                    setReplacement(value);
+                    sourceDraftTouched.current = true;
+                    rememberSourceDraft(value);
+                  }}
                     disabled={busy} spellCheck={false} data-markdown-replacement />
                 </label>
                 <div className="actions">

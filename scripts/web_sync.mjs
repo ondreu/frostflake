@@ -467,11 +467,18 @@ try {
   await writeFile(join(laptop, "Projects/Atlas.md"), "# Atlas\n\nStatus: shelving the river survey.\n");
   await until("the browser backing off again", async () => {
     const current = await status();
-    return current.state === "retrying" && current.pending;
-  });
+    // Let the retry backoff settle: with at least 4 s left before its next
+    // retry, the browser cannot publish its own edit before the laptop does.
+    return current.state === "retrying" && current.pending && (current.retry_in_seconds ?? 0) >= 4;
+  }, 90_000);
   syncServer = new SyncServer(state, origin, port);
   await syncServer.port();
   laptopSync();
+  // notifyWrite is ignored while the state is "retrying", so it cannot drive
+  // this round. retryNow ends the backoff after the laptop has published;
+  // otherwise the browser may push first and the conflict pends on the
+  // laptop instead of appearing here for the user to review.
+  await tab.evaluate(() => window.pkmSpike.sync?.retryNow());
   await until("the second pending conflict", async () => {
     const records = await pending();
     return records.length === 1 && records[0].path === "Projects/Atlas.md"

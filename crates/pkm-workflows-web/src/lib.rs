@@ -52,31 +52,6 @@ fn invalid_request(error: serde_json::Error) -> (i32, String) {
     )
 }
 
-/// The request [`table_recalculate`] reads: the table unit's byte range.
-#[derive(serde::Deserialize)]
-struct TableRecalculate {
-    start: usize,
-    end: usize,
-}
-
-/// Plans the formula recalculation of one Markdown table: the patches as
-/// JSON `{"patches"}`, or `{"error"}` ([`pkm_core::table_recalc::recalculate_table_json`]).
-pub fn table_recalculate(source: &[u8], request: &[u8]) -> (i32, String) {
-    let Ok(source) = std::str::from_utf8(source) else {
-        return (status::INVALID_UTF8, String::new());
-    };
-    match serde_json::from_slice::<TableRecalculate>(request) {
-        Ok(request) => (
-            status::OK,
-            pkm_core::table_recalc::recalculate_table_json(source, request.start, request.end),
-        ),
-        Err(_) => (
-            status::INVALID_REQUEST,
-            serde_json::json!({ "code": "invalid_request" }).to_string(),
-        ),
-    }
-}
-
 /// Evaluates a base from a JSON request (`pkm_retrieval::bases::QueryRequest`:
 /// the `.base` text or none for the automatic base, the view, the local
 /// wall-clock time, and the notes with their text): the result as JSON, or
@@ -589,29 +564,6 @@ pub extern "C" fn pkm_result_len() -> usize {
     RESULT.with(|result| result.borrow().len())
 }
 
-/// Plans the formula recalculation of a Markdown table; inputs are the note
-/// and the JSON request `{"start", "end"}`.
-///
-/// # Safety
-/// Each pointer must point to its length of readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pkm_table_recalculate(
-    source_ptr: *const u8,
-    source_len: usize,
-    request_ptr: *const u8,
-    request_len: usize,
-) -> i32 {
-    // SAFETY: guaranteed by the caller.
-    let (code, json) = unsafe {
-        table_recalculate(
-            input(source_ptr, source_len),
-            input(request_ptr, request_len),
-        )
-    };
-    set_result(json.into_bytes());
-    code
-}
-
 /// Evaluates a base; the input is the JSON request of [`query_base`].
 ///
 /// # Safety
@@ -859,7 +811,7 @@ mod object_tests {
         assert_eq!(value["types"][0]["name"], "Person");
         assert_eq!(value["types"][0]["icon"], "file");
         assert_eq!(value["types"][0]["file_name"], "{{title}}");
-        assert_eq!(value["types"][0]["base"], "Person.base");
+        assert_eq!(value["types"][0]["base"], "People/Person.base");
         assert_eq!(value["types"][0]["view"]["kind"], "table");
 
         let (code, _) = object_types(br#"{"json": null}"#);
@@ -913,7 +865,7 @@ mod object_tests {
         let source = value["source"].as_str().unwrap();
         assert!(source.contains("type: Person"), "{source}");
         assert!(source.contains("# Ada Lovelace"), "{source}");
-        assert_eq!(value["base"]["path"], "Person.base");
+        assert_eq!(value["base"]["path"], "People/Person.base");
         assert!(
             value["base"]["source"]
                 .as_str()

@@ -1,8 +1,10 @@
+import { newId } from "./id.ts";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import type { ArtifactRecord } from "./artifact-types";
 import type { HearthLibraryTemplate } from "./hearth-templates";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { artifactStateSnapshot as parseArtifactStateSnapshot } from "./hearth-state";
 import "./hearth-library.css";
 
 export type { HearthLibraryTemplate } from "./hearth-templates";
@@ -70,14 +72,7 @@ export function cleanArtifactSource(source: string): string {
 }
 
 export function artifactStateSnapshot(source: string): ArtifactRecord[] | undefined {
-  const match = source.match(STATE_RE);
-  if (!match) return undefined;
-  const body = match[0].replace(/^<script\b[^>]*>/i, "").replace(/<\/script\s*>$/i, "").trim();
-  if (new TextEncoder().encode(body).length > MAX_STATE_BYTES) return undefined;
-  try {
-    const records = body ? body.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line) as ArtifactRecord) : [];
-    return validSnapshot(records) ? records : undefined;
-  } catch { return undefined; }
+  return parseArtifactStateSnapshot(source);
 }
 
 /** Device-local library, scoped by vault. Content is saved without its host-managed state section. */
@@ -142,7 +137,7 @@ function importedArtifact(source: string, filename: string): ImportedFile {
   const snapshot = artifactStateSnapshot(source);
   const bridgeCalls = [...source.matchAll(/frostflake\.(query|action)\.([a-z][a-z0-9]*)/gi)]
     .map((match) => `${match[1]}: ${match[2]}`).filter((call, index, list) => list.indexOf(call) === index);
-  return { item: { id: `import:${crypto.randomUUID()}`, title, description, source: cleanArtifactSource(source), ...(profile ? { profile } : {}) }, stateSnapshot: snapshot, hosts, bridgeCalls };
+  return { item: { id: `import:${newId()}`, title, description, source: cleanArtifactSource(source), ...(profile ? { profile } : {}) }, stateSnapshot: snapshot, hosts, bridgeCalls };
 }
 
 function downloadHtml(title: string, source: string) {

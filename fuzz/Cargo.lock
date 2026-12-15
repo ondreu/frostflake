@@ -60,6 +60,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
+name = "argon2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c"
+dependencies = [
+ "base64ct",
+ "blake2",
+ "cpufeatures 0.3.1",
+ "password-hash",
+]
+
+[[package]]
 name = "arraydeque"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1074,6 +1086,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "password-hash"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aab41826031698d6ffcd9cff78ef56ef998e39dc7e5067cdfebe373842d4723b"
+dependencies = [
+ "phc",
+]
+
+[[package]]
+name = "phc"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44dc769b75f93afdddd8c7fa12d685292ddeff1e66f7f0f3a234cf1818afe892"
+dependencies = [
+ "base64ct",
+ "ctutils",
+]
+
+[[package]]
 name = "phf"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1144,6 +1175,7 @@ version = "0.1.0"
 dependencies = [
  "pkm-formula",
  "pkm-syntax",
+ "pkm-xlsx",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1169,42 +1201,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "pkm-mermaid"
+name = "pkm-inbox"
 version = "0.1.0"
 dependencies = [
+ "pkm-profile",
+ "pkm-template",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "argon2"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "134c52ddac6d63c576bef8168db10c83c49c26444ecbc68060fef078925a901c"
+name = "pkm-knap"
+version = "0.1.0"
 dependencies = [
- "base64ct",
- "blake2",
- "cpufeatures 0.3.1",
- "password-hash",
+ "serde",
 ]
 
 [[package]]
-name = "password-hash"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aab41826031698d6ffcd9cff78ef56ef998e39dc7e5067cdfebe373842d4723b"
+name = "pkm-mermaid"
+version = "0.1.0"
 dependencies = [
- "phc",
-]
-
-[[package]]
-name = "phc"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44dc769b75f93afdddd8c7fa12d685292ddeff1e66f7f0f3a234cf1818afe892"
-dependencies = [
- "base64ct",
- "ctutils",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1219,6 +1237,7 @@ dependencies = [
  "pkm-pairing",
  "sha2 0.10.9",
  "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]
@@ -1288,6 +1307,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "chacha20poly1305 0.10.1",
+ "ed25519-dalek",
  "getrandom 0.3.4",
  "pkm-core",
  "serde",
@@ -1311,6 +1331,7 @@ dependencies = [
 name = "pkm-template"
 version = "0.1.0"
 dependencies = [
+ "pkm-knap",
  "serde",
  "serde_json",
 ]
@@ -1325,6 +1346,7 @@ dependencies = [
  "jiff",
  "pkm-core",
  "pkm-daily",
+ "pkm-inbox",
  "pkm-mermaid",
  "pkm-objects",
  "pkm-profile",
@@ -1335,10 +1357,15 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "unicode-normalization",
  "uuid",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "pkm-xlsx"
+version = "0.1.0"
 
 [[package]]
 name = "poly1305"

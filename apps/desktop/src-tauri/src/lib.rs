@@ -829,8 +829,8 @@ async fn list_inbox(
     vault_task(move || vault.list_inbox()).await
 }
 
-/// The vault's object types from `.frostflake/types.json`, the definitions
-/// `create_object` uses; a vault without the file declares no types.
+/// The vault's object types from their template definitions; a vault
+/// without definitions declares no types.
 #[tauri::command]
 async fn object_types(
     session: tauri::State<'_, Session>,
@@ -848,37 +848,346 @@ async fn object_types(
     .await
 }
 
-/// The raw `.frostflake/types.json` and its revision; both null when the
-/// vault has none.
+/// One definition template's raw text and revision.
 #[tauri::command]
-async fn object_types_file(
+async fn object_template_file(
     session: tauri::State<'_, Session>,
+    path: String,
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
     vault_task(move || {
         vault
-            .object_types_file()
+            .type_template_file(&path)
             .map(|(source, revision)| serde_json::json!({"source": source, "revision": revision}))
     })
     .await
 }
 
-/// Validates and writes `.frostflake/types.json` through the shared core,
-/// only while the file is at `revision` (null: it must not exist).
+fn type_kind_from_request(
+    request: &serde_json::Value,
+) -> Result<pkm_objects::ObjectType, CommandError> {
+    let text = |key: &str| {
+        request
+            .get(key)
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+    };
+    let properties = request
+        .get("properties")
+        .and_then(|value| value.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| {
+                    let key = item
+                        .get("key")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("")
+                        .to_owned();
+                    let kind = match item.get("kind").and_then(|value| value.as_str()) {
+                        Some("number") => pkm_objects::PropertyKind::Number,
+                        Some("date") => pkm_objects::PropertyKind::Date,
+                        Some("checkbox") => pkm_objects::PropertyKind::Checkbox,
+                        Some("list") => pkm_objects::PropertyKind::List,
+                        Some("link") => pkm_objects::PropertyKind::Link,
+                        _ => pkm_objects::PropertyKind::Text,
+                    };
+                    pkm_objects::Property {
+                        key,
+                        kind,
+                        target: item
+                            .get("target")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_owned),
+                        default: item
+                            .get("preset")
+                            .cloned()
+                            .or_else(|| item.get("default").cloned()),
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Ok(pkm_objects::ObjectType {
+        name: text("name").unwrap_or_default(),
+        icon: text("icon").unwrap_or_else(|| "file".into()),
+        plural: text("plural").unwrap_or_default(),
+        folder: text("folder").unwrap_or_default(),
+        file_name: text("file_name").unwrap_or_else(|| "{{title}}".into()),
+        template: text("template").unwrap_or_default(),
+        base: text("base").unwrap_or_default(),
+        properties,
+        view: serde_json::from_value(
+            request
+                .get("view")
+                .cloned()
+                .unwrap_or(serde_json::json!({})),
+        )
+        .unwrap_or_default(),
+        template_body: text("body"),
+    })
+}
+
+fn type_receipt_value(receipt: &pkm_vault_fs::TypeReceipt) -> serde_json::Value {
+    serde_json::json!({
+        "name": receipt.name,
+        "template_path": receipt.template_path,
+        "template": receipt.template,
+        "base": receipt.base,
+        "notes_updated": receipt.notes_updated,
+        "notes_skipped": receipt.notes_skipped,
+        "warnings": receipt.warnings,
+    })
+}
+
+/// Creates an object type through the shared core (generated template +
+/// base beside the plural folder) and reports the receipt.
 #[tauri::command]
-async fn save_object_types(
+async fn create_object_type(
     session: tauri::State<'_, Session>,
-    source: String,
-    revision: Option<String>,
+    request: serde_json::Value,
 ) -> Result<serde_json::Value, CommandError> {
     let session = session.current()?;
     require_writable(&session)?;
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let kind = type_kind_from_request(&request)?;
     let vault = Arc::clone(&session.vault);
     let result = vault_task(move || {
         vault
-            .save_object_types(&source, revision.as_deref(), true)
-            .map(|revision| serde_json::json!({"revision": revision}))
+            .create_type(kind, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Updates an object type's definition in step through the shared core.
+#[tauri::command]
+async fn update_object_type(
+    session: tauri::State<'_, Session>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let original = request
+        .get("type")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let mut next = type_kind_from_request(&request)?;
+    if next.name.is_empty() {
+        next.name = original.clone();
+    }
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .update_type(&original, next, &expected, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Renames an object type through the shared core (batch note updates,
+/// folder move, new template, base filter).
+#[tauri::command]
+async fn rename_object_type(
+    session: tauri::State<'_, Session>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let from = request
+        .get("type")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let to = request
+        .get("new_name")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| time.as_nanos())
+        .unwrap_or(0);
+    let batch_id = request
+        .get("batch_id")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("rename-{stamp}"));
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        if dry_run {
+            vault
+                .preview_rename_type(&from, &to)
+                .map(|preview| serde_json::to_value(preview).unwrap_or_default())
+        } else {
+            vault
+                .rename_type(&from, &to, &expected, &batch_id, false)
+                .map(|receipt| type_receipt_value(&receipt))
+        }
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Removes an object type through the shared core.
+#[tauri::command]
+async fn remove_object_type(
+    session: tauri::State<'_, Session>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let name = request
+        .get("type")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .remove_type(&name, &expected, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// Turns a detected candidate into a type through the shared core.
+#[tauri::command]
+async fn adopt_object_candidate(
+    session: tauri::State<'_, Session>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let name = request
+        .get("name")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let folder = request
+        .get("folder")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        vault
+            .adopt_candidate(&name, &folder, dry_run)
+            .map(|receipt| type_receipt_value(&receipt))
+    })
+    .await;
+    if result.is_ok() {
+        session.wrote();
+    }
+    result
+}
+
+/// The vault-wide property types from `.obsidian/types.json`, with revision.
+#[tauri::command]
+async fn list_property_types(
+    session: tauri::State<'_, Session>,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    let vault = Arc::clone(&session.vault);
+    vault_task(move || {
+        let types = vault.property_types()?;
+        let revision = vault.property_types_revision()?;
+        Ok(serde_json::json!({"types": types, "revision": revision}))
+    })
+    .await
+}
+
+/// Sets or clears one vault-wide property type through the shared core.
+#[tauri::command]
+async fn set_property_type(
+    session: tauri::State<'_, Session>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let property = request
+        .get("property")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    let kind = request
+        .get("kind")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    let expected = request
+        .get("expected_revision")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
+    let dry_run = request
+        .get("dry_run")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        let mismatches = kind
+            .as_deref()
+            .map(|value| vault.property_type_mismatches(&property, value))
+            .unwrap_or_default();
+        if dry_run {
+            return Ok(serde_json::json!({
+                "property": property, "kind": kind, "mismatches": mismatches, "dry_run": true,
+            }));
+        }
+        let revision = vault.set_property_type(&property, kind.as_deref(), expected.as_deref())?;
+        Ok(serde_json::json!({
+            "property": property, "kind": kind, "revision": revision, "mismatches": mismatches,
+        }))
     })
     .await;
     if result.is_ok() {
@@ -1509,6 +1818,29 @@ fn sync_confirm_restore(
 #[tauri::command]
 fn current_vault(session: tauri::State<'_, Session>) -> Option<VaultInfo> {
     session.get().map(|open| open.info())
+}
+
+/// Read-only answer about OS encryption under the open vault. Detection
+/// touches no disk, mount or system setting; unknown platforms say unknown.
+#[tauri::command]
+fn vault_at_rest(session: tauri::State<'_, Session>) -> pkm_core::at_rest::AtRestStatus {
+    let Some(open) = session.get() else {
+        return pkm_core::at_rest::unknown_platform("this device");
+    };
+    #[cfg(target_os = "android")]
+    {
+        let _ = open;
+        pkm_core::at_rest::android()
+    }
+    #[cfg(all(not(target_os = "android"), target_os = "linux"))]
+    {
+        pkm_core::at_rest::read_linux(&open.path)
+    }
+    #[cfg(all(not(target_os = "android"), not(target_os = "linux")))]
+    {
+        let _ = open;
+        pkm_core::at_rest::unknown_platform(std::env::consts::OS)
+    }
 }
 
 /// What this build can do: mobile hides the folder picker until Android's
@@ -2188,6 +2520,177 @@ async fn restore_note_version(
     })
 }
 
+/// A private local snapshot as the shared timeline sees it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalVersionRow {
+    revision: String,
+    time: String,
+    device: String,
+    size: u64,
+    kind: String,
+    deleted: bool,
+}
+
+/// A vault-level deleted file row for the shared Recently deleted view.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeletedRow {
+    id: String,
+    path: String,
+    time: String,
+    size: u64,
+    source: String,
+}
+
+/// What a deleted-file restore did, for the status line.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreDeletedRow {
+    path: String,
+    original_path: String,
+    taken: bool,
+}
+
+/// Local snapshots for one note, newest first (the sync versions come from
+/// `note_versions`). The store is outside the vault on every host.
+#[tauri::command]
+async fn note_local_versions(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Vec<LocalVersionRow>, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    vault_task(move || {
+        Ok(vault
+            .note_snapshots(&path)
+            .into_iter()
+            .map(|row| LocalVersionRow {
+                revision: row.hash,
+                time: row.time,
+                device: "Local".to_owned(),
+                size: row.size,
+                kind: row.kind,
+                deleted: row.deleted,
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Exact bytes of one local snapshot, as text for the diff and restore.
+#[tauri::command]
+async fn read_local_version(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+) -> Result<String, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    vault_task(move || {
+        let row = vault
+            .note_snapshots(&path)
+            .into_iter()
+            .find(|row| row.hash == revision)
+            .ok_or_else(|| {
+                VaultError::Io(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "that local version is not retained",
+                ))
+            })?;
+        let bytes = vault.read_note_snapshot(&row)?;
+        String::from_utf8(bytes).map_err(|_| {
+            VaultError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "this version is not UTF-8 text",
+            ))
+        })
+    })
+    .await
+}
+
+/// Snapshot tombstones from this private store. The vault trash is listed
+/// separately by `list_trash` and merged in the shared UI.
+#[tauri::command]
+async fn recently_deleted(
+    session: tauri::State<'_, Session>,
+) -> Result<Vec<DeletedRow>, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    vault_task(move || {
+        Ok(vault
+            .recently_deleted_files()
+            .into_iter()
+            .map(|row| DeletedRow {
+                id: row.hash,
+                path: row.path,
+                time: row.time,
+                size: row.size,
+                source: row.source,
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Restores a deleted file's exact bytes at its original path, or at the
+/// next free numbered path. Recovery is additive: the tombstone and any
+/// trash entry stay in place.
+#[tauri::command]
+async fn restore_deleted(
+    session: tauri::State<'_, Session>,
+    path: String,
+    id: String,
+) -> Result<RestoreDeletedRow, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    let vault = Arc::clone(&open.vault);
+    let result = vault_task(move || {
+        let row = vault
+            .note_snapshots(&path)
+            .into_iter()
+            .find(|row| row.hash == id && row.deleted)
+            .ok_or_else(|| {
+                VaultError::Io(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "that deleted file is not retained",
+                ))
+            })?;
+        let bytes = vault.read_note_snapshot(&row)?;
+        let source = std::str::from_utf8(&bytes).map_err(|_| {
+            VaultError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "this deleted file is not UTF-8 text",
+            ))
+        })?;
+        let taken_paths: Vec<String> = vault
+            .sync_list()?
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        let target = pkm_core::trash::restore_target_for(&path, &taken_paths);
+        let request: pkm_vault_fs::BatchRequest = serde_json::from_value(serde_json::json!({
+            "batch_id": format!("restore-deleted-{}", id),
+            "reason": "restore deleted file",
+            "items": [{"item_id": "restore", "path": target,
+                       "operation": {"kind": "create", "source": source}}]
+        }))
+        .map_err(|error| VaultError::Io(io::Error::other(error.to_string())))?;
+        vault.apply_batch(request)?;
+        let taken = target != path;
+        Ok(RestoreDeletedRow {
+            path: target,
+            original_path: path,
+            taken,
+        })
+    })
+    .await;
+    if result.is_ok() {
+        open.wrote();
+    }
+    result
+}
+
 /// The desktop's history sources (T17): the running sync service, the
 /// running mesh service, or none — an unsynced vault answers
 /// `no_history` through the vault façade.
@@ -2322,44 +2825,6 @@ fn syntax_json(
     pkm_syntax::parse(source)
         .to_json(start..end, max_bytes.unwrap_or(16 * 1024 * 1024))
         .map_err(|_| "too_large".to_owned())
-}
-
-#[cfg(test)]
-mod recalc_tests {
-    use super::*;
-
-    #[test]
-    fn recalculation_writes_only_values_through_the_revision_check() {
-        let dir = tempfile::tempdir().unwrap();
-        let note = "# Parts\r\n\r\n| Item | Qty | Total |\r\n|---|--:|--:|\r\n\
-                    | Valve | 2 | 0 %% =B2*3 %% |\r\n| Sum | | %% =SUM(C2:C2) %% |\r\n\r\nEnd.\r\n";
-        std::fs::write(dir.path().join("Parts.md"), note).unwrap();
-        let vault = Vault::open(dir.path()).unwrap();
-        let current = vault.read_note("Parts.md").unwrap();
-        let range = pkm_core::table_recalc::table_ranges(note)[0].clone();
-        let stale = Revision::of(b"other");
-        assert!(matches!(
-            recalculate_in_vault(&vault, "Parts.md".into(), stale, range.clone()),
-            Err(CommandError::Conflict { .. })
-        ));
-        let written =
-            recalculate_in_vault(&vault, "Parts.md".into(), current.revision(), range.clone())
-                .unwrap_or_else(|_| panic!("recalculation failed"));
-        assert_eq!(
-            written.source,
-            note.replace("| 0 %% =B2*3", "| 6 %% =B2*3")
-                .replace("| %% =SUM", "| 6 %% =SUM")
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("Parts.md")).unwrap(),
-            written.source
-        );
-        // Current values: nothing is written and the revision stays.
-        let revision = written.revision.parse::<Revision>().unwrap();
-        let again = recalculate_in_vault(&vault, "Parts.md".into(), revision, range)
-            .unwrap_or_else(|_| panic!("recalculation failed"));
-        assert_eq!(again.revision, written.revision);
-    }
 }
 
 #[cfg(test)]
@@ -2508,7 +2973,12 @@ async fn plan_property_edit(
         Some(open) => {
             let vault = Arc::clone(&open.vault);
             vault_task(move || {
-                Ok::<_, VaultError>(vault.object_types_file().ok().and_then(|(text, _)| text))
+                Ok::<_, VaultError>(
+                    vault
+                        .object_types()
+                        .ok()
+                        .and_then(|set| serde_json::to_string(&set).ok()),
+                )
             })
             .await?
         }
@@ -3035,6 +3505,63 @@ fn plan_cell_edit(source: String, row: usize, column: usize, value: String) -> S
     pkm_core::sheet::cell_edit_json(&source, row, column, &value)
 }
 
+/// A CSV/TSV fence in a note: its grid, display values and byte range.
+#[tauri::command]
+fn csv_block(source: String, index: usize) -> String {
+    pkm_core::csv_block::csv_block_json(&source, index)
+        .unwrap_or_else(|error| serde_json::json!({ "error": error.to_string() }).to_string())
+}
+
+#[derive(serde::Deserialize)]
+struct CsvBlockEditRequest {
+    index: usize,
+    edit: pkm_core::csv_block::CsvBlockEdit,
+}
+
+/// One cell or row edit inside a fence, as a note-level byte patch.
+#[tauri::command]
+fn plan_csv_block_edit(source: String, request: String) -> String {
+    match serde_json::from_str::<CsvBlockEditRequest>(&request) {
+        Ok(request) => pkm_core::csv_block::edit_json(
+            &source,
+            request.index,
+            &serde_json::to_string(&request.edit).unwrap_or_default(),
+        ),
+        Err(_) => "{\"error\":\"invalid_request\"}".to_owned(),
+    }
+}
+
+/// Wraps a Markdown table range in a CSV/TSV fence as one byte patch.
+#[tauri::command]
+fn table_to_csv_block(source: String, start: usize, end: usize, info: String) -> String {
+    match pkm_core::csv_block::table_to_block(&source, start, end, &info) {
+        Ok(patch) => serde_json::json!({
+            "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
+        })
+        .to_string(),
+        Err(error) => serde_json::json!({ "error": error }).to_string(),
+    }
+}
+
+/// Converts a fence back to a Markdown table of shown values.
+#[tauri::command]
+fn csv_block_to_table(source: String, index: usize) -> String {
+    match pkm_core::csv_block::block_to_table(&source, index) {
+        Ok(patch) => serde_json::json!({
+            "start_byte": patch.start, "end_byte": patch.end, "replacement": patch.replacement,
+        })
+        .to_string(),
+        Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
+    }
+}
+
+/// CSV text as a Markdown table of shown values (formulas dropped).
+#[tauri::command]
+fn csv_to_markdown_table(csv: String, delimiter: Option<char>) -> String {
+    serde_json::json!({ "markdown": pkm_core::table::csv_to_markdown_table(&csv, delimiter) })
+        .to_string()
+}
+
 /// Plans one Markdown table cell edit in the table unit at `start..end`
 /// (JSON patch, `null`, or `{"error"}`); the preview writes it with
 /// `edit_note`.
@@ -3056,77 +3583,6 @@ fn plan_table_cell_edit(
 #[tauri::command]
 fn plan_table_edit(source: String, start: usize, end: usize, request: String) -> String {
     pkm_core::table::table_edit_request_json(&source, start, end, &request)
-}
-
-/// Plans the recalculation of the table unit at `start..end`: JSON
-/// `{"patches": [...]}` (empty when every formula value is current) or
-/// `{"error"}`.
-#[tauri::command]
-fn plan_table_recalc(source: String, start: usize, end: usize) -> String {
-    pkm_core::table_recalc::recalculate_table_json(&source, start, end)
-}
-
-/// Recalculates the formula cells of the table at `start..end` in the note
-/// at `revision` and writes the changed values through the vault's
-/// revision-checked edit, as one covering patch. Returns the note as
-/// written, or as it was when nothing changed.
-#[tauri::command]
-async fn recalculate_table(
-    session: tauri::State<'_, Session>,
-    path: String,
-    revision: String,
-    start: usize,
-    end: usize,
-) -> Result<Snapshot, CommandError> {
-    let session = session.current()?;
-    require_writable(&session)?;
-    let revision = revision
-        .parse::<Revision>()
-        .map_err(|error| CommandError::Failed {
-            code: "invalid_revision",
-            message: error.to_string(),
-        })?;
-    let vault = Arc::clone(&session.vault);
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        recalculate_in_vault(&vault, path, revision, start..end)
-    })
-    .await
-    .map_err(|error| worker_failed("recalculate", &error))?;
-    session.wrote();
-    result
-}
-
-fn recalculate_in_vault(
-    vault: &Vault,
-    path: String,
-    revision: Revision,
-    range: std::ops::Range<usize>,
-) -> Result<Snapshot, CommandError> {
-    let note = vault.read_note(&path)?;
-    if note.revision() != revision {
-        return Err(CommandError::Conflict {
-            current_revision: note.revision().to_string(),
-        });
-    }
-    let patches =
-        pkm_core::table_recalc::recalculate_table(note.source(), range).map_err(|error| {
-            CommandError::Failed {
-                code: "not_a_table",
-                message: error.to_string(),
-            }
-        })?;
-    let Some(patch) = pkm_core::table_recalc::covering_patch(note.source(), &patches) else {
-        return Ok(Snapshot::new(path, note));
-    };
-    let receipt = vault.edit_note_with_receipt(
-        &path,
-        revision,
-        patch.start..patch.end,
-        &patch.replacement,
-    )?;
-    let mut snapshot = Snapshot::new(path, receipt.note);
-    snapshot.recovery_id = receipt.recovery_id;
-    Ok(snapshot)
 }
 
 /// Writes one `.frostflake/` config file with the shared core's staged,
@@ -4028,6 +4484,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
     builder.invoke_handler(tauri::generate_handler![
         open_url,
         current_vault,
+        vault_at_rest,
         tag_tree,
         tag_notes,
         platform_info,
@@ -4109,8 +4566,14 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         list_inbox,
         note_types,
         object_types,
-        object_types_file,
-        save_object_types,
+        object_template_file,
+        create_object_type,
+        update_object_type,
+        rename_object_type,
+        remove_object_type,
+        adopt_object_candidate,
+        list_property_types,
+        set_property_type,
         list_pinned,
         pin_note,
         unpin_note,
@@ -4153,10 +4616,13 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         create_base_file,
         template_from_fields,
         plan_cell_edit,
+        csv_block,
+        plan_csv_block_edit,
+        table_to_csv_block,
+        csv_block_to_table,
+        csv_to_markdown_table,
         plan_table_cell_edit,
         plan_table_edit,
-        plan_table_recalc,
-        recalculate_table,
         plan_canvas_edit,
         plan_canvas_changes,
         mermaid_model,
@@ -4177,6 +4643,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         note_versions,
         read_note_version,
         restore_note_version,
+        note_local_versions,
+        read_local_version,
+        recently_deleted,
+        restore_deleted,
         attachments::file_kind,
         attachments::read_attachment,
         attachments::read_text,
@@ -4220,6 +4690,20 @@ fn warm_search_index(vault: &Arc<Vault>) {
     });
 }
 
+/// Private snapshot root for a vault opened from the command line, before
+/// Tauri has an app-data directory. `PKM_SNAPSHOT_STATE` is the explicit host
+/// root (shared with MCP); otherwise the user's data directory is used. The
+/// store is always outside the vault.
+fn cli_snapshot_root(vault_id: &str) -> Option<PathBuf> {
+    let base = env::var_os("PKM_SNAPSHOT_STATE")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("XDG_DATA_HOME").map(|dir| PathBuf::from(dir).join("frostflake")))
+        .or_else(|| {
+            env::var_os("HOME").map(|dir| PathBuf::from(dir).join(".local/share/frostflake"))
+        })?;
+    Some(pkm_vault_fs::snapshot_root(&base, vault_id))
+}
+
 /// The session for a vault named on the command line, with the sync or
 /// mesh it names.
 fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, AnyError> {
@@ -4249,13 +4733,12 @@ fn open_from_arguments(path: PathBuf, arguments: Arguments) -> Result<Session, A
         }
         None => None,
     };
-    let (vault, audit_log) = open_vault_at(
-        &path,
-        allow_write,
-        profile.as_deref(),
-        None,
-        &pkm_vault_fs::vault_id(&path),
-    )?;
+    let vault_id = pkm_vault_fs::vault_id(&path);
+    let (mut vault, audit_log) =
+        open_vault_at(&path, allow_write, profile.as_deref(), None, &vault_id)?;
+    if allow_write && let Some(root) = cli_snapshot_root(&vault_id) {
+        vault.set_snapshot_root(root)?;
+    }
     let sync = match sync {
         Some((config, store)) => {
             let mut replica = vault.view()?;
@@ -4387,6 +4870,11 @@ fn open_vault_at(
     } else {
         Vault::open(path.to_path_buf())?
     };
+    if allow_write && let Some(data) = app_data {
+        // The same open path serves desktop and Android; the private store is
+        // always outside the vault, keyed by this vault's id.
+        vault.set_snapshot_root(pkm_vault_fs::snapshot_root(data, vault_id))?;
+    }
     // The vault profile lives in app config, outside the vault, shared with MCP.
     if let Some(profile) = pkm_vault_fs::find_profile(path, profile)? {
         log_line!(

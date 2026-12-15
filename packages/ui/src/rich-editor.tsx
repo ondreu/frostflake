@@ -11,7 +11,7 @@ import { t } from "./i18n";
 import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 import type { MermaidParts } from "./mermaid-editor";
 import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
-import { PropertiesCard } from "./properties";
+import { PropertiesCard, conflictLines } from "./properties";
 import { decideDraftAsync, DraftQueue, draftForOpen } from "./draft-store";
 import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { foldCompletion, localDate } from "./tasks-model";
@@ -25,6 +25,7 @@ import { useSettings } from "./settings";
 import { highlightTokens } from "./highlight";
 import { renderMathHtml } from "./math";
 import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, imageSizeFromAlt, type PartsContext } from "./preview-parts";
+import { CsvFenceView } from "./sheet";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
   isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
@@ -34,6 +35,7 @@ import { UndoStack } from "./history";
 import type { Anchor, PreviewProps } from "./preview";
 import { fenceKind } from "./fence-info";
 import SlashMenuView, { filterMentions, type SlashMenuState } from "./slash-menu-view";
+import { openTaskDialog } from "./task-dialog.tsx";
 import {
   SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
 } from "./slash-menu";
@@ -455,7 +457,8 @@ type ViewState = {
   editCell: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   structure: (unit: Unit, op: TableOp) => void;
   planTable: (unit: Unit, edit: TableEdit) => void;
-  recalculate: (unit: Unit) => void;
+  /** Table→CSV writes go through the controller so the open note follows the file. */
+  onConverted: (saved: Snapshot) => void;
   mermaid?: MermaidParts;
   undo: () => void;
   redo: () => void;
@@ -487,11 +490,14 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
         <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell}
           onStructure={view.canWrite ? view.structure : undefined}
-          onPlanEdit={view.canWrite ? view.planTable : undefined} onRecalculate={view.canWrite ? view.recalculate : undefined}
+          onPlanEdit={view.canWrite ? view.planTable : undefined}
           onUndo={view.undo} onRedo={view.redo} />
       );
     } else if (kind === "callout") {
       body = <CalloutBlock raw={text(unit.start, unit.end)} ctx={view.parts} />;
+    } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
+      body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start}
+        onStatus={() => {}} />;
     } else if (BLOCK_KINDS.has(kind)) {
       body = <BlockBody unit={unit} content={text(unit.content_start, unit.content_end)} ctx={view.parts} />;
     } else {
@@ -1521,7 +1527,9 @@ class NoteController {
     }
     if (unit.kind === "fence") {
       const body = fenceBody(bytes, unit);
-      if (fenceKind(body.info) === "code") {
+      const sheetInfo = body.info.trim().toLowerCase();
+      // CSV/TSV fences are live grids (atom units), not editable code blocks.
+      if (fenceKind(body.info) === "code" && sheetInfo !== "csv" && sheetInfo !== "tsv") {
         const built = buildPlain(bytes, body.start, body.end);
         const content = built.map.text ? [schema.text(built.map.text)] : [];
         const node = schema.nodes.codeUnit.create({ hash: unit.hash, info: body.info }, content);
@@ -2511,6 +2519,11 @@ class NoteController {
     }
   }
 
+  /** Applies a core-planned patch made outside the editor as one undoable step. */
+  async applyExternalPatches(patches: Patch[]): Promise<boolean> {
+    return this.commitPatches(patches, "The note changed elsewhere. Review it before converting.");
+  }
+
   /** Plans steps through the transaction and writes them. */
   private async commit(steps: Step[], conflict: string, restoreByte?: number): Promise<boolean> {
     const base = this.base;
@@ -2659,8 +2672,9 @@ class NoteController {
       }
       const { host } = this.env;
       const range = { start: current.start, end: current.end };
-      const patch = edit ? await host.planTableEdit(base.source, range, edit) : null;
-      const patches = edit ? (patch ? [patch] : []) : await host.recalculateTable(base.source, range);
+      if (!edit) return;
+      const patch = await host.planTableEdit(base.source, range, edit);
+      const patches = patch ? [patch] : [];
       if (!patches.length) {
         this.env.onStatus(t("grid.unchanged", "The table is up to date."));
         return;
@@ -2768,6 +2782,11 @@ class NoteController {
       if (!step) return;
       if (await this.commit([step], CONFLICT_STRUCTURE)) this.env.onStatus("Saved.");
     });
+  }
+
+  /** Adopt a note written by a shared part outside a Tiptap transaction. */
+  adoptExternal(snapshot: Snapshot): void {
+    void this.enqueue(async () => { await this.adopt(snapshot); });
   }
 
   /**
@@ -3399,6 +3418,12 @@ class NoteController {
       this.closeMenu();
       return true;
     }
+    if (item.id === "new-task") {
+      this.menu = null;
+      openTaskDialog();
+      this.env.changed();
+      return true;
+    }
     if (item.id === "code") {
       this.menu = { ...menu, kind: "languages", query: "", selected: 0 };
       this.env.changed();
@@ -3559,10 +3584,19 @@ export default function RichEditor(props: PreviewProps) {
   const [conflict, setConflict] = useState<{ mine: string; theirs: string } | null>(null);
   const [properties, setProperties] = useState<Properties | null>(null);
   const [objectTypes, setObjectTypes] = useState<import("./host").ObjectType[]>([]);
+  const [propertyTypes, setPropertyTypes] = useState<Record<string, string>>({});
+  const [propertyTypesRevision, setPropertyTypesRevision] = useState<string | null>(null);
   useEffect(() => {
     if (typeof host.objectTypes !== "function") return;
     let live = true;
     host.objectTypes().then((set) => { if (live) setObjectTypes(set.types); }, () => {});
+    if (typeof host.listPropertyTypes === "function") {
+      host.listPropertyTypes().then((result) => {
+        if (!live) return;
+        setPropertyTypes(result.types);
+        setPropertyTypesRevision(result.revision);
+      }, () => {});
+    }
     return () => { live = false; };
   }, [host, note.path]);
   const noteTypeValue = properties?.properties?.find(([key]) => key === "type")?.[1];
@@ -3782,6 +3816,9 @@ export default function RichEditor(props: PreviewProps) {
       follow: (target) => void follow(target),
       openPath,
       taskRefresh,
+      /** Block conversions plan their own patches; record them so Ctrl+Z works. */
+      applyPatches: canWrite ? (patches) => controller.applyExternalPatches(patches) : undefined,
+      onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
       editBaseProperty: canWrite ? async (path, edit) => {
         if (path === note.path) {
           if (!(await controller.editProperties(edit))) throw new Error(t("bases.cellRefused", "The cell could not be saved."));
@@ -3809,10 +3846,10 @@ export default function RichEditor(props: PreviewProps) {
       } : undefined,
     },
     unitAt: (pos) => controller.unitAt(pos),
+    onConverted: (saved: Snapshot) => { controller.adoptExternal(saved); },
     editCell: (unit, row, column, value) => controller.editCell(unit, row, column, value),
     structure: (unit, op) => controller.structure(unit, op),
     planTable: (unit, edit) => controller.planTable(unit, edit),
-    recalculate: (unit) => controller.planTable(unit),
     mermaid: undefined,
     undo: () => { controller.undo(); },
     redo: () => { controller.redo(); },
@@ -3830,6 +3867,24 @@ export default function RichEditor(props: PreviewProps) {
       {properties && <PropertiesCard properties={properties} canWrite={canWrite} relativeDates={settings.relativeDates}
         declaredType={declaredObjectType} types={objectTypes}
         loadPaths={() => host.listPaths()} unknownType={unknownObjectType}
+        propertyTypes={propertyTypes}
+        typeConflicts={declaredObjectType ? conflictLines(declaredObjectType, propertyTypes) : undefined}
+        onSetPropertyType={async (property, kind) => {
+          if (typeof host.setPropertyType !== "function") return false;
+          try {
+            const result = await host.setPropertyType({ property, kind, expected_revision: propertyTypesRevision });
+            setPropertyTypes((current) => {
+              const next = { ...current };
+              if (kind === null) delete next[property];
+              else next[property] = kind;
+              return next;
+            });
+            if (result.revision) setPropertyTypesRevision(result.revision);
+            return true;
+          } catch {
+            return false;
+          }
+        }}
         onEdit={(edit) => controller.editProperties(edit)} />}
     </div>
   );

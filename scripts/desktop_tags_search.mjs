@@ -111,33 +111,28 @@ try {
   assert.match(await window.run("return document.querySelector('.ctx-score').textContent"), /^\d+%$/,
     "similar notes are ranked by score");
 
-  await window.run("[...document.querySelectorAll('.explorer-head .seg button')].find(b => b.textContent === 'Tags').click()");
-  await window.until("return !!document.querySelector('[data-rename-tag=\"research\"]')");
-  await window.click(await window.css('[data-rename-tag="research"]'));
+  assert.ok(await window.run("return document.querySelectorAll('[data-rename-tag]').length === 0"),
+    "the Tags view has no Rename button");
+  await window.click(await window.css(".side-foot button[aria-label='Settings']"));
+  await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
+  await window.until("return !!document.querySelector('.tag-rename.tool button[aria-label=\"Rename tag…\"]')");
+  await window.click(await window.css('.tag-rename.tool button[aria-label="Rename tag…"]'));
   await window.run(`
-    const input = document.querySelector(".tag-rename input[aria-label='To']");
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-    setValue.call(input, "notes");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const inputs = document.querySelectorAll(".tag-rename.tool input");
+    setValue.call(inputs[0], "research");
+    inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
+    setValue.call(inputs[1], "notes");
+    inputs[1].dispatchEvent(new Event("input", { bubbles: true }));
   `);
-  await window.until("return !document.querySelector('.tag-rename button[type=submit]').disabled");
+  await window.until("return !document.querySelector('.tag-rename.tool button[type=submit]').disabled");
   await window.click(await window.button("Preview rename"));
-  try {
-    await window.until("return document.querySelectorAll('.tag-rename-preview li').length > 0");
-  } catch (error) {
-    const detail = await window.run("return document.querySelector('[data-rename-status]')?.textContent || document.body.innerText");
-    throw new Error(`Tag rename preview did not list notes: ${detail}; ${error}`);
-  }
-  assert.equal(await window.run("return document.querySelectorAll('.tag-rename-preview li').length"), 4,
+  await window.until("return document.querySelectorAll('.tag-rename.tool .tag-rename-preview li').length > 0");
+  assert.equal(await window.run("return document.querySelectorAll('.tag-rename.tool .tag-rename-preview li').length"), 4,
     "the preview lists all affected notes before writing");
   await window.click(await window.find("xpath", "//button[contains(.,'Rename 4 notes')]"));
-  try {
-    await window.until("return document.querySelector('[data-rename-status]')?.textContent.includes('Saved under')");
-  } catch (error) {
-    const detail = await window.run("return document.querySelector('[data-rename-status]')?.textContent || document.body.innerText");
-    throw new Error(`Tag rename did not complete: ${detail}; ${error}`);
-  }
-  const status = await window.run("return document.querySelector('[data-rename-status]').textContent");
+  await window.until("return document.querySelector('.tag-rename.tool [data-rename-status]')?.textContent.includes('Saved under')");
+  const status = await window.run("return document.querySelector('.tag-rename.tool [data-rename-status]').textContent");
   assert.match(status, /Saved under [a-z0-9-]+ for recovery/);
 
   for (const [path, replacement] of [["Knowledge.md", ["research/source", "notes/source"]],
@@ -146,6 +141,10 @@ try {
     assert.equal(after, before[path].replace(replacement[0], replacement[1]),
       `${path}: only the tag bytes changed`);
   }
+  // The rename now runs in Settings: close it, revisit Tags and check the new tree.
+  await window.click(await window.css(".settings-workspace button[aria-label='Close settings']"));
+  await window.run("[...document.querySelectorAll('.explorer-head .seg button')].find(b => b.textContent === 'Files').click()");
+  await window.run("[...document.querySelectorAll('.explorer-head .seg button')].find(b => b.textContent === 'Tags').click()");
   await window.until("return !!document.querySelector('[data-tag=\"notes\"]')");
 
   await window.click(await window.css(".deep-open"));

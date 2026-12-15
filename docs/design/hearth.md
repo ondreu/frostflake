@@ -105,7 +105,7 @@ one behaviour from the contract; Missing means not implemented.
 | Keyboard equivalents, Escape cancels gesture, Undo | Done | Arrow-key grips, Escape cancels drag, Undo restores the previous layout. |
 | Phone reorder without resize; new cards append to phone order | Done | Phone order buttons move entries; adds append with the next phoneOrder. |
 | Removing a card leaves referenced note and library definition | Done | Layout CAS only; card file and referenced notes untouched (hearth_safety test). |
-| Restore default with confirm, custom cards recoverable | Done | Confirm prompt; previous card files stay on disk for recovery. |
+| Restore default with confirm, custom cards recoverable | Done | Preview names replaced/added cards; confirm parks layout entry, source and state under a recovery id; Edit layout brings them back. Card files never touched. |
 | Card menus: source/configure/export/copy/permissions/save/remove | Done | All present in card actions; configure wires the selected-note path. |
 | Public sharing shown as Planned | Done | Disabled Planned entry in the card menu. |
 
@@ -121,7 +121,7 @@ one behaviour from the contract; Missing means not implemented.
 | Daily note preview/open/create, date rollover refresh | Done | Preview/open/create work; card re-reads on visibilitychange/focus and a minute tick, never auto-creating. |
 | Selected-note card as separate template | Done | Configure dialog sets the note path; bounded preview via token. |
 | Pinned notes template | Done | Pinned list query with tokens; opens on click. |
-| Habit tracker template | Done | In-card state streaks; no vault query needed. |
+| Habit tracker template | Done | Rebuilt on the [artifact vault API](artifact-vault-api.md): setup chooses daily-note frontmatter or a declared `Attachments/habits.csv`; week strip and streaks read the vault, ticking writes `run:read`, no in-card habit data. |
 | Upcoming dates template | Done | Scans recent-note frontmatter date-like keys. |
 | Resurface a note template | Done | Random recent note with Show another. |
 | Add artifact dialog/sheet with search | Done | Native dialog on desktop, sheet layout on phone; search filters both tabs. |
@@ -142,11 +142,11 @@ one behaviour from the contract; Missing means not implemented.
 | Populated/empty, search, settings, edit, both tabs, import, overflow, read-only/untrusted | Partial | Covered by web_hearth.mjs except scrollable-overflow state and density captures. |
 | 200% zoom, keyboard/focus, touch/IME, screen reader, reduced motion | Partial | Keyboard/focus and reduced-motion covered; zoom, touch/IME and SR pass pending. |
 | Separate desktop/phone layout + settings persistence | Done | Independent home preferences and phone order verified in browser. |
-| Concurrent add/add and remove/move merge | Done | Core merge tests (disjoint fields, geometry clocks, remove-vs-edit). |
-| Reset and recovery | Partial | Restore keeps files recoverable; full recovery-id flow unverified for Hearth. |
+| Concurrent add/add and remove/move merge | Done | Core merge tests (disjoint fields, geometry clocks, remove-vs-edit) plus vault-level synthetic layouts on two devices in hearth_safety. |
+| Reset and recovery | Done | Restore previews changes, parks replaced cards under a recovery id (layout entry, source, state), nothing user-made is lost; Edit layout brings them back. Proven in hearth-recovery tests and web_hearth. |
 | Failed writes | Done | Stale-revision refusals leave external bytes untouched (hearth_safety test). |
-| Permission revocation | Partial | Named grants revocable in Settings; revocation-mid-session recheck unverified. |
-| Per-card watchdog and runtime teardown | Partial | Worker watchdog exists in the runner; off-screen termination and leave-Hearth teardown unverified end-to-end. |
+| Permission revocation | Done | Grants rechecked before every bridge request through the per-card guard; revoking mid-session refuses the next call at once and the card shows its stopped state. Proven with a card that keeps calling the bridge (hearth-bridge-guard tests, web_hearth). Vault grants are additionally bound to the code hash and a scope digest; a manifest or code change re-prompts. |
+| Per-card watchdog and runtime teardown | Done | Worker watchdog stops a hanging card without freezing Hearth or other cards; bridge flood budget pauses a flooding card; off-screen cards pause; leaving Hearth stops every worker. Proven in hearth-watchdog tests and web_hearth. |
 | Native Linux / physical Android inspection | Partial | Native desktop gate runs in CI; physical Android pending. |
 | Session-only external vault writes nothing | Done | Read-before-consent stays in memory; tree-byte test proves no writes. |
 

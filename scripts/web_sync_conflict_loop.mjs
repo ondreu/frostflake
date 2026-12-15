@@ -5,7 +5,17 @@
 //
 //   node scripts/web_sync_conflict_loop.mjs target/debug [--runs 50]
 //     [--store opfs|indexeddb] [--browser chromium] [--throttle 6]
-//     [--timeout 30000]
+//     [--timeout 30000] [--mode old|fixed] [--settle-retries 2]
+//     [--laptop-delay 0]
+//
+// A positive --laptop-delay widens the race by delaying the laptop push after
+// the server restarts. The shipped "old" mode then lets the browser's 1 s
+// retry publish first; "fixed" waits for a longer backoff before the push.
+// Both modes take the server down for both edits, as the shipped step does.
+// "old" then restarts it, pushes from the laptop and calls notifyWrite (a
+// no-op while sync is retrying), exactly as scripts/web_sync.mjs does.
+// "fixed" waits for a settled backoff before the laptop push and calls
+// retryNow afterwards, so the browser pulls the laptop's first version.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
@@ -26,14 +36,20 @@ const { values: options, positionals } = parseArgs({
     runs: { type: "string", default: "50" },
     throttle: { type: "string", default: "6" },
     timeout: { type: "string", default: "30000" },
-    // "fixed" mirrors the shipped web_sync.mjs round 2 (server down for both
-    // edits); "old" is the original ordering that let the browser push first.
-    mode: { type: "string", default: "fixed" },
+    // "old" mirrors the shipped web_sync.mjs round 2: server down for both
+    // edits, laptop push, then notifyWrite (a no-op while retrying).
+    // "fixed" waits for a settled backoff before the laptop push, then calls
+    // retryNow so the browser pulls the laptop's first version immediately.
+    mode: { type: "string", default: "old" },
+    settleRetries: { type: "string", default: "2" },
+    laptopDelay: { type: "string", default: "0" },
   },
 });
 const runs = Number(options.runs);
 const timeout = Number(options.timeout);
 const rate = Number(options.throttle);
+const settle = Number(options.settleRetries);
+const laptopDelay = Number(options.laptopDelay);
 const storeKind = options.store;
 assert.ok(runs > 0 && (storeKind === "opfs" || storeKind === "indexeddb"), "bad options");
 assert.ok(options.mode === "fixed" || options.mode === "old", "mode must be fixed or old");
@@ -186,21 +202,32 @@ try {
     await until(`baseline ${run}`, async () => (await status())?.state === "idle"
       && (await browserText()) === base && (await pending()).length === 0);
     const started = Date.now();
-    if (options.mode === "fixed") {
-      await syncServer.stop();
-      await editInBrowser("archiving", "cataloguing");
-      await writeFile(join(laptop, path), shelving);
-      await until("the browser backing off again", async () => {
-        const current = await status();
-        return current.state === "retrying" && current.pending;
-      });
-      syncServer = new SyncServer(state, origin, port);
-      await syncServer.port();
+    // Shipped ordering: the server is down for both edits, so the laptop's
+    // version should be the first one the server sees. In "old" the browser's
+    // own retry timer can fire before the laptop push; "fixed" lets it settle
+    // into a longer backoff first and drives a round after the laptop push.
+    await syncServer.stop();
+    await editInBrowser("archiving", "cataloguing");
+    await writeFile(join(laptop, path), shelving);
+    const minBackoff = options.mode === "fixed" ? settle : 0;
+    await until(`the browser backing off (run ${run})`, async () => {
+      const current = await status();
+      return current.state === "retrying" && current.pending &&
+        (current.retry_in_seconds ?? 0) >= minBackoff;
+    });
+    const before = await status();
+    syncServer = new SyncServer(state, origin, port);
+    await syncServer.port();
+    // Widen the race: the browser's backoff timer may fire during this gap.
+    if (laptopDelay > 0) await sleep(laptopDelay);
+    const laptopResult = laptopSync();
+    if (options.mode === "old") {
+      // Exactly web_sync.mjs: notifyWrite is ignored while state is retrying.
+      await tab.evaluate(() => window.pkmSpike.sync?.notifyWrite());
     } else {
-      await editInBrowser("archiving", "cataloguing");
-      await writeFile(join(laptop, path), shelving);
+      // End the backoff only after the laptop has published its version.
+      await tab.evaluate(() => window.pkmSpike.sync?.retryNow());
     }
-    laptopSync();
     let error = null;
     try {
       await until(`the second pending conflict (run ${run})`, async () => {
@@ -212,7 +239,9 @@ try {
     }
     if (error) {
       failed++;
-      console.log(`FAIL run=${run} store=${storeKind} mode=${options.mode} ms=${Date.now() - started} status=${JSON.stringify(await status())} pending=${JSON.stringify(await pending())} files=${JSON.stringify(Object.keys(await files(laptop)))} browser=${JSON.stringify(await browserText())} err=${error.message}`);
+      const laptopText = await readFile(join(laptop, path), "utf8");
+      const backoff = { state: before.state, retry_in_seconds: before.retry_in_seconds, rounds: before.rounds };
+      console.log(`FAIL run=${run} store=${storeKind} mode=${options.mode} ms=${Date.now() - started} backoff=${JSON.stringify(backoff)} laptopSync=${JSON.stringify(laptopResult)} status=${JSON.stringify(await status())} pending=${JSON.stringify(await pending())} laptopText=${JSON.stringify(laptopText)} browser=${JSON.stringify(await browserText())} err=${error.message}`);
       break;
     }
     const resolved = await tab.evaluate(async (p) => window.pkmSpike.host.resolvePendingConflict(p, "keep_both"), path);
@@ -223,9 +252,9 @@ try {
       return (await readFile(join(laptop, path), "utf8")) === cataloguing && (await pending()).length === 0;
     });
     passed++;
-    console.log(`PASS run=${run} store=${storeKind} mode=${options.mode} ms=${Date.now() - started}`);
+    console.log(`PASS run=${run} store=${storeKind} mode=${options.mode} backoff=${before.retry_in_seconds}s ms=${Date.now() - started}`);
   }
-  console.log(JSON.stringify({ store: storeKind, mode: options.mode, throttle: rate, runs, passed, failed }));
+  console.log(JSON.stringify({ store: storeKind, mode: options.mode, settleRetries: settle, laptopDelay, throttle: rate, runs, passed, failed }));
 } finally {
   if (context) await Promise.race([context.close().catch(() => {}), sleep(4000)]);
   if (syncServer) await Promise.race([syncServer.stop().catch(() => {}), sleep(2000)]);

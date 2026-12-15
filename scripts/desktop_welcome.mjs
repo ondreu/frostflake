@@ -152,7 +152,7 @@ try {
   {
     const seeded = await files(target);
     const expectedPaths = [
-      ".frostflake/types.json", ".frostflake/tasks.json",
+      ".frostflake/tasks.json",
       ".frostflake/home/layout.json",
       ".frostflake/home/cards/tasks.html", ".frostflake/home/cards/notes.html",
       ".frostflake/home/cards/quick-capture.html", ".frostflake/home/cards/daily-note.html",
@@ -160,7 +160,7 @@ try {
       "Templates/Meeting.md", "Templates/Book.md", "Templates/Idea.md",
       "Templates/Task.md", "Templates/Daily.md",
       "Notes.base", "People.base", "Projects.base", "Meetings.base",
-      "Books.base", "Ideas.base", "Task.base",
+      "Books.base", "Ideas.base", "Tasks/Task.base",
       "Inbox.base", "Tasks.base",
       "Start here.md", "Inbox/Welcome capture.md", "Projects/Atlas.md",
       "People/Ada Example.md", "Tasks/Plan the week.md",
@@ -173,9 +173,11 @@ try {
     assert.ok(startHere.includes("Welcome to your new vault"), "starter note seeded");
     const dailyPath = Object.keys(seeded).find((path) => path.startsWith("Daily/"));
     assert.match(dailyPath, /^Daily\/\d{4}-\d{2}-\d{2}\.md$/, "today's daily note seeded");
-    const types = JSON.parse(Buffer.from(seeded[".frostflake/types.json"], "hex").toString("utf8"));
-    assert.deepEqual(types.types.map((type) => type.name),
-      ["Note", "Person", "Project", "Meeting", "Book", "Idea", "Task"]);
+    assert.ok(!seeded[".frostflake/types.json"], "definitions live in templates now");
+    for (const name of ["Note", "Person", "Project", "Meeting", "Book", "Idea", "Task"]) {
+      const template = Buffer.from(seeded[`Templates/${name}.md`], "hex").toString("utf8");
+      assert.ok(template.includes("frostflake:"), `${name} definition seeded`);
+    }
   }
   const profiles = await readdir(join(workspace, "config", "profiles"));
   assert.equal(profiles.length, 1);
@@ -249,8 +251,8 @@ try {
   assert.equal(refusedAdd.error?.code, "read_only", `add_task must refuse: ${JSON.stringify(refusedAdd)}`);
   const refusedCfg = await invoke("write_config", { path: ".frostflake/tasks.json", text: "{}" });
   assert.equal(refusedCfg.error?.code, "read_only", `write_config must refuse: ${JSON.stringify(refusedCfg)}`);
-  const refusedTypes = await invoke("save_object_types", { source: '{"version":1,"types":[]}', revision: null });
-  assert.equal(refusedTypes.error?.code, "read_only", `save_object_types must refuse: ${JSON.stringify(refusedTypes)}`);
+  const refusedTypes = await invoke("create_object_type", { request: { name: "Probe" } });
+  assert.equal(refusedTypes.error?.code, "read_only", `create_object_type must refuse: ${JSON.stringify(refusedTypes)}`);
   const batch = {
     batch_id: "ext-edit-probe", reason: "external edit probe",
     items: [{ item_id: "probe", path: "Probe.md", operation: { kind: "create", source: "# Probe\n" } }],

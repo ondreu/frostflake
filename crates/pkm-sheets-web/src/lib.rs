@@ -117,6 +117,185 @@ pub fn template_from_fields(request: &[u8]) -> (i32, String) {
     (0, serde_json::json!(text).to_string())
 }
 
+/// Parses template sources into object types: `{templates: [[path, source], ...]}`
+/// -> `{types}` or `{error}`.
+pub fn object_definitions(request: &[u8]) -> (i32, String) {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        templates: Vec<(String, String)>,
+    }
+    let Ok(request) = serde_json::from_slice::<Request>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let mut types = Vec::new();
+    for (path, source) in &request.templates {
+        let Some(definition) = pkm_objects::definition_of(source) else {
+            continue;
+        };
+        match definition.into_type(path, &[]) {
+            Ok(kind) => types.push(kind),
+            Err(message) => return (5, serde_json::json!({"error": message}).to_string()),
+        }
+    }
+    let mut json = String::from("{\"version\":1,\"types\":[");
+    for (index, kind) in types.iter().enumerate() {
+        if index > 0 {
+            json.push(',');
+        }
+        json.push_str(&serde_json::to_string(kind).unwrap_or_default());
+    }
+    json.push_str("]}");
+    match pkm_objects::TypeSet::parse(&json) {
+        Ok(set) => (0, serde_json::to_string(&set).unwrap_or_default()),
+        Err(error) => (
+            5,
+            serde_json::json!({"error": error.to_string()}).to_string(),
+        ),
+    }
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_object_definitions(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = object_definitions(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Host types carry a `template_body` that the strict core type skips. Take
+/// it out before parsing and put it back on the parsed type: the planner needs
+/// the body, but it is not part of a vault's type definition.
+fn host_object_type(value: &mut serde_json::Value) -> Option<pkm_objects::ObjectType> {
+    let body = value
+        .as_object_mut()?
+        .remove("template_body")
+        .and_then(|raw| serde_json::from_value::<Option<String>>(raw).ok())
+        .flatten();
+    let mut kind = serde_json::from_value::<pkm_objects::ObjectType>(value.clone()).ok()?;
+    kind.template_body = body;
+    Some(kind)
+}
+
+/// Syncs a template in step: `{current, before, next}` -> `{text}` or `{error}`.
+pub fn sync_template(request: &[u8]) -> (i32, String) {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        current: String,
+        before: serde_json::Value,
+        next: serde_json::Value,
+    }
+    let Ok(mut request) = serde_json::from_slice::<Request>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let (Some(before), Some(next)) = (
+        host_object_type(&mut request.before),
+        host_object_type(&mut request.next),
+    ) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let text = pkm_objects::sync_template(&request.current, &before, &next);
+    (0, serde_json::json!({"text": text}).to_string())
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_sync_template(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = sync_template(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The generated template for a type: `{type}` -> `{text}`.
+pub fn generated_template(request: &[u8]) -> (i32, String) {
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let Some(kind) = host_object_type(&mut value) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let text = pkm_objects::generated_template(&kind);
+    (0, serde_json::json!({"text": text}).to_string())
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_generated_template(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = generated_template(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// The planned base for a type: `{type}` -> `{text}`.
+pub fn planned_base(request: &[u8]) -> (i32, String) {
+    let Ok(kind) = serde_json::from_slice::<pkm_objects::ObjectType>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let text = pkm_objects::plan_type_base(&kind);
+    (0, serde_json::json!({"text": text}).to_string())
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_planned_base(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = planned_base(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+/// Whether a template source carries a definition: `{source}` -> `{has}`.
+pub fn has_definition(request: &[u8]) -> (i32, String) {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(request) else {
+        return (
+            5,
+            serde_json::json!({"error": "invalid request"}).to_string(),
+        );
+    };
+    let source = value
+        .get("source")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    (
+        0,
+        serde_json::json!({"has": pkm_objects::has_definition(source)}).to_string(),
+    )
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_has_definition(ptr: *const u8, len: usize) -> i32 {
+    // SAFETY: guaranteed by the caller.
+    let (code, json) = has_definition(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
 /// # Safety
 /// The pointer must point to `len` readable bytes.
 #[unsafe(no_mangle)]
@@ -187,6 +366,240 @@ pub fn base_view_edit(request: &[u8]) -> (i32, String) {
 pub unsafe extern "C" fn pkm_base_view_edit(ptr: *const u8, len: usize) -> i32 {
     // SAFETY: guaranteed by the caller.
     let (code, json) = base_view_edit(unsafe { input(ptr, len) });
+    set_result(json.into_bytes());
+    code
+}
+
+// CSV fenced blocks in notes: the same core planners the desktop and MCP
+// hosts use, behind this lazy module so `pkm_web.wasm` keeps its size.
+
+#[derive(serde::Deserialize)]
+struct BlockIndex {
+    index: usize,
+}
+
+#[derive(serde::Deserialize)]
+struct BlockEditRequest {
+    index: usize,
+    edit: pkm_core::csv_block::CsvBlockEdit,
+}
+
+#[derive(serde::Deserialize)]
+struct TableBlockRequest {
+    start: usize,
+    end: usize,
+    info: String,
+}
+
+#[derive(serde::Deserialize)]
+struct CsvToTableRequest {
+    delimiter: Option<char>,
+}
+
+fn patch_json(
+    source: &str,
+    plan: impl FnOnce(&str) -> Result<pkm_core::sheet::Patch, String>,
+) -> (i32, String) {
+    match plan(source) {
+        Ok(patch) => (
+            0,
+            serde_json::json!({
+                "start_byte": patch.start,
+                "end_byte": patch.end,
+                "replacement": patch.replacement,
+            })
+            .to_string(),
+        ),
+        Err(error) => (5, serde_json::json!({ "error": error }).to_string()),
+    }
+}
+
+/// A CSV/TSV block's grid, display values and byte range, or `{"error"}`.
+pub fn csv_block(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (3, String::new());
+    };
+    match serde_json::from_slice::<BlockIndex>(request) {
+        Ok(index) => match pkm_core::csv_block::csv_block_json(source, index.index) {
+            Ok(json) => (0, json),
+            Err(error) => (
+                5,
+                serde_json::json!({ "error": error.to_string() }).to_string(),
+            ),
+        },
+        Err(_) => (
+            5,
+            serde_json::json!({ "error": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
+/// One cell or row edit inside a block, as a note-level byte patch,
+/// `null` when nothing changes, or `{"error"}`.
+pub fn csv_block_edit(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (3, String::new());
+    };
+    match serde_json::from_slice::<BlockEditRequest>(request) {
+        Ok(request) => (
+            0,
+            pkm_core::csv_block::edit_json(
+                source,
+                request.index,
+                &serde_json::to_string(&request.edit).unwrap_or_default(),
+            ),
+        ),
+        Err(_) => (
+            5,
+            serde_json::json!({ "error": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
+/// Wraps a Markdown table in a CSV/TSV fence as one note-level patch.
+pub fn table_to_csv_block(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (3, String::new());
+    };
+    match serde_json::from_slice::<TableBlockRequest>(request) {
+        Ok(request) => patch_json(source, |source| {
+            pkm_core::csv_block::table_to_block(source, request.start, request.end, &request.info)
+        }),
+        Err(_) => (
+            5,
+            serde_json::json!({ "error": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
+/// Converts a block back to a Markdown table of its shown values.
+pub fn csv_block_to_table(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (3, String::new());
+    };
+    match serde_json::from_slice::<BlockIndex>(request) {
+        Ok(request) => patch_json(source, |source| {
+            pkm_core::csv_block::block_to_table(source, request.index)
+                .map_err(|error| error.to_string())
+        }),
+        Err(_) => (
+            5,
+            serde_json::json!({ "error": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
+/// CSV text as a Markdown table of shown values (formulas dropped).
+pub fn csv_to_markdown_table(source: &[u8], request: &[u8]) -> (i32, String) {
+    let Ok(source) = std::str::from_utf8(source) else {
+        return (3, String::new());
+    };
+    match serde_json::from_slice::<CsvToTableRequest>(request) {
+        Ok(request) => (
+            0,
+            serde_json::json!({
+                "markdown": pkm_core::table::csv_to_markdown_table(source, request.delimiter),
+            })
+            .to_string(),
+        ),
+        Err(_) => (
+            5,
+            serde_json::json!({ "error": "invalid_request" }).to_string(),
+        ),
+    }
+}
+
+/// # Safety
+/// The pointer must point to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_csv_block(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    let (code, json) = unsafe {
+        csv_block(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_csv_block_edit(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    let (code, json) = unsafe {
+        csv_block_edit(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_table_to_csv_block(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    let (code, json) = unsafe {
+        table_to_csv_block(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_csv_block_to_table(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    let (code, json) = unsafe {
+        csv_block_to_table(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
+    set_result(json.into_bytes());
+    code
+}
+
+/// # Safety
+/// Each pointer must point to its length of readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pkm_csv_to_markdown_table(
+    source_ptr: *const u8,
+    source_len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> i32 {
+    let (code, json) = unsafe {
+        csv_to_markdown_table(
+            input(source_ptr, source_len),
+            input(request_ptr, request_len),
+        )
+    };
     set_result(json.into_bytes());
     code
 }

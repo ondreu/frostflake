@@ -1,7 +1,8 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
+import type { DeletedEntry, LocalVersion, RestoreResult } from "../../../packages/ui/src/host";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
-import type { AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
 import { appPlatform } from "./tauri-vaults";
@@ -37,7 +38,7 @@ export const tauriHost: NoteHost = {
     return { write, batch, recover, search: true };
   },
   readNote: (path) => invoke<Snapshot>("read_note", { path }),
-  putDraft: (draft: NoteDraft) => invoke<void>("put_draft", { draft: { path: draft.path, baseRevision: draft.baseRevision, baseText: draft.baseText, text: draft.text, time: draft.time } }),
+  putDraft: (draft: NoteDraft) => invoke<void>("put_draft", { draft: { path: draft.path, baseRevision: draft.baseRevision, baseText: draft.baseText, text: draft.text, time: draft.time, source: draft.source ?? null } }),
   getDraft: (path) => invoke<NoteDraft | null>("get_draft", { path }),
   clearDraft: (path, clearedAt) => invoke<void>("clear_draft", { path, clearedAt: clearedAt ?? null }),
   draftTombstone: async (path) => {
@@ -220,8 +221,14 @@ export const tauriHost: NoteHost = {
   moveCaptureIntoNote: (path, revision, targetPath) =>
     invoke<ProcessedReceipt>("move_capture_into_note", { request: { path, revision, targetPath } }),
   objectTypes: () => invoke<ObjectTypes>("object_types"),
-  objectTypesFile: () => invoke<ObjectTypesFile>("object_types_file"),
-  saveObjectTypes: (source, revision) => invoke<{ revision: string }>("save_object_types", { source, revision }),
+  objectTemplateFile: (path) => invoke("object_template_file", { path }),
+  createObjectType: (request) => invoke("create_object_type", { request }),
+  updateObjectType: (request) => invoke("update_object_type", { request }),
+  renameObjectType: (request) => invoke("rename_object_type", { request }),
+  removeObjectType: (request) => invoke("remove_object_type", { request }),
+  adoptObjectCandidate: (request) => invoke("adopt_object_candidate", { request }),
+  listPropertyTypes: () => invoke("list_property_types"),
+  setPropertyType: (request) => invoke("set_property_type", { request }),
   async listPinned() {
     const page = await invoke<{ pinned: PinnedEntry[]; revision: string }>("list_pinned");
     return page.pinned;
@@ -244,6 +251,7 @@ export const tauriHost: NoteHost = {
     return page.pinned;
   },
   createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
+  ensureObjectBase: (typeName) => invoke("ensure_object_base", { typeName }),
   createNote: ({ templatePath, ...request }: CreateNoteRequest) => invoke<NoteReceipt>("create_note", {
     request: { ...request, template_path: templatePath },
   }),
@@ -297,6 +305,33 @@ export const tauriHost: NoteHost = {
   properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
   sheet: async (source) => JSON.parse(await invoke<string>("sheet_grid", { source })) as SheetGrid,
   sheetFormulas: async (source) => JSON.parse(await invoke<string>("sheet_formulas", { source })) as SheetFormulas,
+  async csvBlock(source, index) {
+    const output = JSON.parse(await invoke<string>("csv_block", { source, index }));
+    if (output?.error) throw { message: output.error };
+    return output as CsvBlockData;
+  },
+  async planCsvBlockEdit(source, index, edit: CsvBlockEdit) {
+    const patch = JSON.parse(await invoke<string>("plan_csv_block_edit", {
+      source, request: JSON.stringify({ index, edit }),
+    }));
+    if (patch?.error) throw { message: patch.error };
+    return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
+  },
+  async tableToCsvBlock(source, start, end, info) {
+    const patch = JSON.parse(await invoke<string>("table_to_csv_block", { source, start, end, info }));
+    if (patch?.error) throw { message: patch.error };
+    return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
+  },
+  async csvBlockToTable(source, index) {
+    const patch = JSON.parse(await invoke<string>("csv_block_to_table", { source, index }));
+    if (patch?.error) throw { message: patch.error };
+    return patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } as Patch : null;
+  },
+  async csvToMarkdownTable(csv, delimiter) {
+    const output = JSON.parse(await invoke<string>("csv_to_markdown_table", { csv, delimiter: delimiter ?? null }));
+    if (output?.error) throw { message: output.error };
+    return output.markdown as string;
+  },
   async exportXlsx(name, rows) {
     const bytes = await invoke<number[]>("export_xlsx", { request: JSON.stringify({ name, rows }) });
     return new Uint8Array(bytes);
@@ -396,15 +431,6 @@ export const tauriHost: NoteHost = {
     if (plan?.error) throw { message: plan.error };
     return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
   },
-  async recalculateTable(source, unit) {
-    const plan = JSON.parse(await invoke<string>("plan_table_recalc", {
-      source, start: unit.start, end: unit.end,
-    }));
-    if (plan?.error) throw { message: plan.error };
-    return (plan?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
-      startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
-    })) as Patch[];
-  },
   resolveLink: (source, target) => invoke<LinkTarget | null>("resolve_link", { source, target }),
   listConflicts: () => invoke<ConflictCopy[]>("sync_conflicts"),
   listPendingConflicts: () => invoke<PendingConflict[]>("pending_conflicts"),
@@ -417,6 +443,13 @@ export const tauriHost: NoteHost = {
   },
   restoreNoteVersion: (path, revision) =>
     invoke<Snapshot>("restore_note_version", { path, revision }),
+  listLocalVersions: (path) => invoke<LocalVersion[]>("note_local_versions", { path }),
+  async readLocalVersion(path, revision) {
+    const source = await invoke<string>("read_local_version", { path, revision });
+    return { path, source, revision };
+  },
+  listRecentlyDeleted: () => invoke<DeletedEntry[]>("recently_deleted"),
+  restoreDeleted: (path, id) => invoke<RestoreResult>("restore_deleted", { path, id }),
   async compareConflict(copy) {
     const result = await invoke<{ copy_revision: string; note_revision: string | null; comparison: string | null }>(
       "compare_conflict", { copy });

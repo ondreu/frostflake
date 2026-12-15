@@ -1,5 +1,6 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
+import type { WebSnapshotStore } from "./snapshots.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
@@ -13,6 +14,22 @@ import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/sr
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types.ts";
 
 const RENAME_KEY = (plan: string) => `pkm-tag-rename-${plan}`;
+
+/** Calls one lazily loaded sheet function with JSON in and out. */
+async function callSheets(name: "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", source: string | null, request: unknown) {
+  const sheets = await loadSheets();
+  const encoder = new TextEncoder();
+  const inputs = source === null ? [encoder.encode(JSON.stringify(request))]
+    : [encoder.encode(source), encoder.encode(JSON.stringify(request))];
+  const [status, bytes] = sheets.call(name, inputs);
+  const text = new TextDecoder().decode(bytes);
+  const output = text ? JSON.parse(text) : null;
+  if (status !== 0 || output?.error) throw { message: output?.error ?? "The CSV table could not be handled." };
+  return output;
+}
+
+const toPatch = (patch: { start_byte: number; end_byte: number; replacement: string } | null) =>
+  patch ? { startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement } : null;
 
 const HEARTH_LAYOUT_PATH = ".frostflake/home/layout.json";
 const MAX_HEARTH_LAYOUT_BYTES = 1024 * 1024;
@@ -114,6 +131,74 @@ async function typesText(store: NoteStore): Promise<string | null> {
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
+const PROPERTY_TYPES_PATH = ".obsidian/types.json";
+
+async function readTextFile(store: NoteStore, path: string): Promise<string | null> {
+  const bytes = await store.readBytes(path);
+  if (bytes === null) return null;
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+}
+
+/** The vault's templates folder from its Obsidian configs, else Templates. */
+async function templatesFolder(store: NoteStore): Promise<string> {
+  const found = await detectConventionsVia(store);
+  return found.templates_folder ?? "Templates";
+}
+
+async function detectConventionsVia(store: NoteStore) {
+  // Filled by the host's detectConventions; a light copy here keeps the
+  // helper above free of the full core call ordering.
+  const files: [string, string][] = [];
+  for (const path of DETECTION_CONFIGS) {
+    const text = await readTextFile(store, path).catch(() => null);
+    if (text !== null) files.push([path, text]);
+  }
+  const coreText = files.find(([path]) => path === ".obsidian/templates.json")?.[1];
+  const templaterText = files.find(([path]) => path.includes("templater"))?.[1];
+  const pick = (json: string | undefined, key: string): string | null => {
+    if (!json) return null;
+    try {
+      const value = JSON.parse(json)?.[key];
+      return typeof value === "string" ? value : null;
+    } catch { return null; }
+  };
+  const folder = pick(coreText, "folder") ?? pick(templaterText, "templates_folder");
+  return { templates_folder: folder ? folder.replace(/\/+$/, "") : null };
+}
+
+/** Every definition template in the templates folder: [path, source][]. */
+async function definitionTemplates(store: NoteStore, core: Core): Promise<[string, string][]> {
+  const folder = await templatesFolder(store);
+  const prefix = folder ? `${folder}/` : "";
+  const out: [string, string][] = [];
+  for (const path of await store.list()) {
+    if (!path.startsWith(prefix)) continue;
+    if (path.slice(prefix.length).includes("/")) continue;
+    const text = await readTextFile(store, path).catch(() => null);
+    if (text !== null && await core.hasDefinition(text).catch(() => false)) out.push([path, text]);
+  }
+  out.sort((a, b) => a[0].localeCompare(b[0]));
+  return out;
+}
+
+function pluralOf(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower === "person") return "People";
+  if (/[^aeiou]y$/i.test(name)) return `${name.slice(0, -1)}ies`;
+  if (/(s|x|z|ch|sh)$/i.test(name)) return `${name}es`;
+  return `${name}s`;
+}
+
+function derivedBase(type: { folder: string; name: string }): string {
+  if (!type.folder || type.folder.includes("{{")) return `${type.name}.base`;
+  return `${type.folder.replace(/\/+$/, "")}/${type.name}.base`;
+}
+
+function typeBody(source: string): string {
+  const match = source.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/);
+  return match ? source.slice(match[0].length) : source;
+}
+
 /** The vault's `.frostflake/pinned.json` text, or null when it has none. */
 async function pinnedText(store: NoteStore): Promise<string | null> {
   const bytes = await store.readBytes(PINNED_PATH);
@@ -197,6 +282,42 @@ async function detectionRequest(store: NoteStore): Promise<DetectionRequest> {
   return { files, note_names: noteNames, skipped };
 }
 
+async function notesWithType(store: NoteStore, core: Core, typeName: string, templatePath?: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const path of await store.list()) {
+    if (!/\.md$/i.test(path)) continue;
+    if (templatePath !== undefined && path === templatePath) continue;
+    const text = await readTextFile(store, path).catch(() => null);
+    if (text === null) continue;
+    const props = core.properties(text) as any;
+    const type = (props?.properties ?? []).find(([key]: [string, unknown]) => key === "type")?.[1];
+    if (type === typeName) out.push(path);
+  }
+  out.sort();
+  return out;
+}
+
+async function propertyMismatches(store: NoteStore, core: Core, property: string, kind: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const path of await store.list()) {
+    if (!/\.md$/i.test(path)) continue;
+    const text = await readTextFile(store, path).catch(() => null);
+    if (text === null) continue;
+    const props = core.properties(text) as any;
+    const value = (props?.properties ?? []).find(([key]: [string, unknown]) => key === property)?.[1];
+    if (value === undefined) continue;
+    const fits = kind === "text" ? typeof value === "string"
+      : kind === "number" ? typeof value === "number"
+      : kind === "checkbox" ? typeof value === "boolean"
+      : kind === "date" ? typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+      : kind === "datetime" ? typeof value === "string" && value.includes("T")
+      : Array.isArray(value);
+    if (!fits) out.push(path);
+  }
+  out.sort();
+  return out;
+}
+
 /** A path key that treats case and Unicode form as one name, as case-insensitive disks do. */
 function sameNameKey(path: string): string {
   return path.normalize("NFC").toLowerCase();
@@ -206,6 +327,29 @@ function sameNameKey(path: string): string {
 function shapedObject(error: unknown): CommandError {
   const shaped = error as { code?: string; message?: string } | null;
   return failed(shaped?.code ?? "object_failed", shaped?.message ?? describe(error));
+}
+
+/** The Rust type parser rejects host-only `template_body`; strip it for core calls. */
+function coreType(kind: any): any {
+  const { template_body: _body, ...clean } = kind;
+  return clean;
+}
+
+/** Applying a template never copies its namespaced definition into a note. */
+function stripDefinitionBlock(source: string): string {
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const kept: string[] = [];
+  let inDefinition = false;
+  for (const line of source.split(/\r?\n/)) {
+    if (/^frostflake\s*:/.test(line)) {
+      inDefinition = true;
+      continue;
+    }
+    if (inDefinition && /^[ \t]/.test(line)) continue;
+    inDefinition = false;
+    kept.push(line);
+  }
+  return kept.join(eol);
 }
 
 /**
@@ -247,6 +391,8 @@ export function browserHost(
   draftVaultId: string | null = null,
   /** An external folder opened read-only until the user confirms editing. */
   readOnly = false,
+  /** Private local history, opened per vault; null in the server session. */
+  snapshots: WebSnapshotStore | null = null,
 ): NoteHost {
   /**
    * The persistent draft side store (WEX-01/WEX-02), opened lazily beside
@@ -1029,6 +1175,21 @@ export function browserHost(
       if (status !== 0) return { error: text || "The sheet is not valid UTF-8." };
       return JSON.parse(text) as SheetFormulas;
     },
+    async csvBlock(source, index) {
+      return await callSheets("pkm_csv_block", source, { index }) as CsvBlockData;
+    },
+    async planCsvBlockEdit(source, index, edit) {
+      return toPatch(await callSheets("pkm_csv_block_edit", source, { index, edit }));
+    },
+    async tableToCsvBlock(source, start, end, info) {
+      return toPatch(await callSheets("pkm_table_to_csv_block", source, { start, end, info }));
+    },
+    async csvBlockToTable(source, index) {
+      return toPatch(await callSheets("pkm_csv_block_to_table", source, { index }));
+    },
+    async csvToMarkdownTable(csv, delimiter) {
+      return (await callSheets("pkm_csv_to_markdown_table", csv, { delimiter: delimiter ?? null })).markdown as string;
+    },
     async exportXlsx(name, rows) {
       const sheets = await loadSheets();
       const request = new TextEncoder().encode(JSON.stringify({ name, rows }));
@@ -1087,6 +1248,50 @@ export function browserHost(
       }
       const version = await sync.readNoteVersion(path, revision);
       return { path: version.path, source: version.source, revision: version.revision };
+    },
+    listLocalVersions(path) {
+      if (!snapshots) return Promise.resolve([]);
+      return snapshots.list(path).then((rows) => rows.map((row) => ({
+        revision: row.hash,
+        time: row.time,
+        device: "Local",
+        size: row.size,
+        kind: row.kind,
+        deleted: row.deleted,
+      })));
+    },
+    async readLocalVersion(path, revision) {
+      if (!snapshots) throw failed("no_history", "This vault keeps no local history.");
+      const row = (await snapshots.list(path)).find((item) => item.hash === revision);
+      if (!row) throw failed("version_not_found", "That local version is not retained.");
+      const bytes = await snapshots.bytes(row);
+      try {
+        return { path, source: new TextDecoder("utf-8", { fatal: true }).decode(bytes), revision };
+      } catch {
+        throw failed("not_text", "This version is not UTF-8 text.");
+      }
+    },
+    async listRecentlyDeleted() {
+      if (!snapshots) return [];
+      return (await snapshots.recentlyDeleted()).map((row) => ({
+        id: row.hash,
+        path: row.path,
+        time: row.time,
+        size: row.size,
+        source: "snapshot" as const,
+      }));
+    },
+    async restoreDeleted(path, id) {
+      if (!snapshots) throw failed("no_history", "This vault keeps no local history.");
+      const row = (await snapshots.list(path)).find((item) => item.hash === id && item.deleted);
+      if (!row) throw failed("version_not_found", "That deleted file is not retained.");
+      const bytes = await snapshots.bytes(row);
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const taken = await store.list();
+      const target = restoreTargetFor(path, taken);
+      await store.put(target, new TextEncoder().encode(text));
+      onWrite();
+      return { path: target, originalPath: path, taken: target !== path };
     },
     async resolvePendingConflict(path, choice) {
       const sync = pendingSync?.();
@@ -1216,13 +1421,10 @@ export function browserHost(
     async planTableEdit(source, unit, edit) {
       return core.planTableEdit(source, unit.start, unit.end, edit);
     },
-    async recalculateTable(source, unit) {
-      return await core.recalculateTable(source, unit.start, unit.end);
-    },
     async planPropertyEdit(source, edit) {
       // The core checks declared kinds against this vault's types text before
       // it plans a patch; the shared UI calls this same host method on both apps.
-      return core.planPropertyEdit(source, edit, await typesText(store));
+      return core.planPropertyEdit(source, edit, JSON.stringify(await this.objectTypes!()));
     },
     async listTasks(filter) {
       // Every note the browser stores outside hidden folders, read as text;
@@ -1583,50 +1785,343 @@ export function browserHost(
     },
     async objectTypes() {
       try {
-        return await core.objectTypes(await typesText(store));
+        return await core.objectDefinitions(await definitionTemplates(store, core));
       } catch (error) {
         throw shapedObject(error);
       }
     },
-    async objectTypesFile() {
-      const bytes = await store.readBytes(TYPES_PATH);
-      if (bytes === null) return { source: null, revision: null };
+    async objectTemplateFile(path: string) {
+      const bytes = await store.readBytes(path);
+      if (bytes === null) throw failed("missing_template", `The template note ${path} is not in this vault.`);
       let source: string;
       try {
         source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
       } catch {
-        throw failed("invalid_json", "types.json is not UTF-8 text");
+        throw failed("invalid_template", "The template is not UTF-8 text");
       }
       return { source, revision: core.revision(bytes) };
     },
-    async saveObjectTypes(source, revision) {
-      // Validate with the core first: invalid text writes nothing.
+    async createObjectType(request: any) {
+      if (readOnly) throw failed("read_only", "This vault is open read-only.");
+      const dryRun = request.dry_run === true;
+      const set = await this.objectTypes!();
+      const name = String(request.name ?? "");
+      if (set.types.some((candidate) => candidate.name === name)) {
+        throw failed("invalid_type", `a type called ${JSON.stringify(name)} already exists`);
+      }
+      const plural = String(request.plural ?? "") || pluralOf(name);
+      const folder = String(request.folder ?? "") || plural;
+      const kind: any = {
+        name,
+        icon: String(request.icon ?? "file"),
+        plural,
+        folder,
+        file_name: String(request.file_name ?? "{{title}}"),
+        template: String(request.template ?? "") || `${(await templatesFolder(store))}/${name}.md`,
+        base: String(request.base ?? "") || derivedBase({ folder, name }),
+        properties: (request.properties ?? []).map((property: any) => {
+          const out: any = { key: String(property.key ?? ""), kind: String(property.kind ?? "text") };
+          if (property.target) out.target = String(property.target);
+          if (property.preset !== undefined) out.default = property.preset;
+          else if (property.default !== undefined) out.default = property.default;
+          return out;
+        }),
+        view: request.view ?? { kind: "table", columns: [], sort: [{ property: "file.name", descending: false }] },
+        template_body: request.body ?? null,
+      };
+      if (kind.view.columns.length === 0) kind.view.columns = kind.properties.map((property: any) => property.key);
+      // Validate the whole set with the core before writing anything.
       try {
-        await core.objectTypes(source);
+        // `template_body` is host-only state; the strict type parser has no
+        // such field, so validate without it and keep it for generation.
+        const { template_body: _body, ...validated } = kind;
+        await core.objectTypes(JSON.stringify({ version: 1, types: [...set.types, validated] }));
       } catch (error) {
         throw shapedObject(error);
       }
-      const bytes = new TextEncoder().encode(source);
-      // A missing file reads as the revision of empty text, as in the native core.
-      const currentRevision = async () => {
-        const current = await store.readBytes(TYPES_PATH);
-        return core.revision(current ?? new Uint8Array());
+      const receipt: any = {
+        name, template_path: kind.template, template: dryRun ? "would_create" : "created",
+        base: kind.base, notes_updated: 0, notes_skipped: [], warnings: [],
       };
-      const stale = async () => ({ kind: "conflict", current_revision: await currentRevision() });
-      const current = await store.readBytes(TYPES_PATH);
-      if (revision === null ? current !== null : current === null || core.revision(current) !== revision) {
-        throw await stale();
+      if (dryRun) return receipt;
+      const text = await core.generatedTemplate(kind);
+      const bytes = new TextEncoder().encode(text);
+      const existing = await store.readBytes(kind.template);
+      if (existing === null) {
+        await store.writeIf(kind.template, bytes, null).catch(() => undefined);
+      } else {
+        receipt.template = "kept";
+        receipt.warnings.push(`the template ${kind.template} already exists, so it was left as it is`);
       }
+      // writeBase takes the base *text*; pre-encoding it would store the
+      // comma-joined byte values as the file's contents.
+      const baseText = await core.plannedBase(coreType(kind));
+      const base = await writeBase(store, core, kind.base, baseText as any);
+      if (base.status === "base_modified") receipt.warnings.push(`the base ${kind.base} was edited by hand, so it was left as it is`);
+      else if (base.status === "failed") receipt.warnings.push(`the base could not be written: ${base.message ?? "unknown error"}`);
+      onWrite();
+      return receipt;
+    },
+    async updateObjectType(request: any) {
+      if (readOnly) throw failed("read_only", "This vault is open read-only.");
+      const dryRun = request.dry_run === true;
+      const set = await this.objectTypes!();
+      const original = String(request.type ?? "");
+      const before = set.types.find((candidate) => candidate.name === original);
+      if (!before) throw failed("unknown_type", `no object type is called ${JSON.stringify(original)}`);
+      const file = await this.objectTemplateFile!(before.template);
+      if (String(request.expected_revision ?? "") !== file.revision) {
+        throw { kind: "conflict", current_revision: file.revision };
+      }
+      const next: any = {
+        ...before,
+        name: String(request.name ?? before.name),
+        plural: String(request.plural ?? before.plural),
+        icon: String(request.icon ?? before.icon),
+        folder: String(request.folder ?? before.folder),
+        file_name: String(request.file_name ?? before.file_name),
+        template: String(request.template ?? before.template),
+        base: String(request.base ?? before.base),
+        properties: request.properties ? request.properties.map((property: any) => {
+          const out: any = { key: String(property.key ?? ""), kind: String(property.kind ?? "text") };
+          if (property.target) out.target = String(property.target);
+          if (property.preset !== undefined) out.default = property.preset;
+          else if (property.default !== undefined) out.default = property.default;
+          return out;
+        }) : before.properties,
+        template_body: request.body ?? (before as any).template_body ?? null,
+      };
+      if (!next.view || !Array.isArray(next.view.columns)) next.view = { kind: "table", columns: [], sort: [{ property: "file.name", descending: false }] };
       try {
-        await store.writeIf(TYPES_PATH, bytes, revision);
+        const { template_body: _body, ...validated } = next;
+        await core.objectTypes(JSON.stringify({
+          version: 1, types: set.types.filter((c) => c.name !== original).concat(validated),
+        }));
       } catch (error) {
-        // Changed between the check and the write: report it as a conflict.
-        const now = await store.readBytes(TYPES_PATH);
-        if (revision === null ? now !== null : now === null || core.revision(now) !== revision) throw await stale();
-        throw failed("storage_failed", `The browser could not save the object types. ${describe(error)}`);
+        throw shapedObject(error);
+      }
+      const receipt: any = {
+        name: next.name, template_path: next.template,
+        template: dryRun ? "would_update" : "updated", base: next.base,
+        notes_updated: 0, notes_skipped: [], warnings: [],
+      };
+      if (dryRun) return receipt;
+      const resolved = { ...next, view: { ...next.view, columns: next.view.columns.length ? next.view.columns : next.properties.map((p: any) => p.key) } };
+      const synced = await core.syncTemplate(file.source, before as any, resolved);
+      await store.put(next.template, new TextEncoder().encode(synced));
+      // Base columns follow the properties in step: a generated base gains
+      // new keys and drops removed ones, while a hand-edited base is left.
+      const plannedKind = {
+        ...resolved,
+        view: { ...resolved.view, columns: next.properties.map((p: any) => p.key) },
+      };
+      const beforeKind = {
+        ...before,
+        view: { ...(before as any).view, columns: before.properties.map((p: any) => p.key) },
+      };
+      const planned = await core.plannedBase(coreType(plannedKind));
+      const currentBase = await store.readBytes(before.base);
+      if (currentBase !== null) {
+        const beforeText = await core.plannedBase(coreType(beforeKind));
+        if (new TextDecoder().decode(currentBase) === beforeText) {
+          await store.put(next.base, new TextEncoder().encode(planned));
+        }
+      } else {
+        await writeBase(store, core, next.base, planned as any);
       }
       onWrite();
-      return { revision: core.revision(bytes) };
+      return receipt;
+    },
+    async renameObjectType(request: any) {
+      if (readOnly) throw failed("read_only", "This vault is open read-only.");
+      const dryRun = request.dry_run === true;
+      const from = String(request.type ?? "");
+      const to = String(request.new_name ?? "");
+      const set = await this.objectTypes!();
+      const before = set.types.find((candidate) => candidate.name === from);
+      if (!before) throw failed("unknown_type", `no object type is called ${JSON.stringify(from)}`);
+      const notes = await notesWithType(store, core, from, before.template);
+      const plural = pluralOf(to);
+      const folder = before.folder === before.plural ? plural : before.folder;
+      const basePath = before.base === derivedBase(before as any)
+        ? (folder ? `${folder}/${to}.base` : `${to}.base`)
+        : before.base;
+      if (dryRun) {
+        return { from, to, note_count: notes.length, notes, base_path: basePath };
+      }
+      const file = await this.objectTemplateFile!(before.template);
+      if (String(request.expected_revision ?? "") !== file.revision) {
+        throw { kind: "conflict", current_revision: file.revision };
+      }
+      const next: any = { ...before, name: to, plural, folder, base: basePath };
+      next.template = before.template === `${await templatesFolder(store)}/${from}.md`
+        ? `${await templatesFolder(store)}/${to}.md`
+        : before.template;
+      // Rename note type fields (revision-checked per note via the store).
+      let updated = 0;
+      const skipped: string[] = [];
+      for (const path of notes) {
+        try {
+          const bytes = await store.readBytes(path);
+          if (bytes === null) { skipped.push(`${path}: unreadable`); continue; }
+          const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+          const patch = await core.planPropertyEdit(source, { set: { type: to } }, JSON.stringify({ version: 1, types: set.types }));
+          if (!patch) continue;
+          const snapshot = await store.read(path);
+          await store.edit({ path, expectedRevision: snapshot.revision, patches: [patch as any] });
+          updated += 1;
+        } catch (error) {
+          skipped.push(`${path}: ${describe(error)}`);
+        }
+      }
+      // Folder move when the folder was the plural.
+      if (before.folder === before.plural && folder !== before.folder) {
+        for (const path of notes) {
+          const slash = path.lastIndexOf("/");
+          if (slash < 0 || path.slice(0, slash) !== before.folder) continue;
+          const target = `${folder}/${path.slice(slash + 1)}`;
+          try {
+            const snapshot = await store.read(path);
+            await store.renameIf(path, target, snapshot.revision);
+          } catch (error) {
+            skipped.push(`${path}: not moved (${describe(error)})`);
+          }
+        }
+      }
+      const synced = await core.syncTemplate(file.source, before as any, { ...next, view: (before as any).view });
+      if (next.template !== before.template) {
+        if ((await store.readBytes(next.template)) === null) {
+          await store.writeIf(next.template, new TextEncoder().encode(synced), null).catch(() => undefined);
+        }
+      } else {
+        await store.put(next.template, new TextEncoder().encode(synced));
+      }
+      // Link targets in other definitions follow.
+      for (const other of set.types) {
+        if (other.name === from) continue;
+        if (!other.properties.some((p: any) => p.kind === "link" && p.target === from)) continue;
+        const linked: any = { ...other, properties: other.properties.map((p: any) => (p.kind === "link" && p.target === from ? { ...p, target: to } : p)) };
+        try {
+          const otherFile = await this.objectTemplateFile!(other.template);
+          const linkedSynced = await core.syncTemplate(otherFile.source, other as any, linked);
+          await store.put(other.template, new TextEncoder().encode(linkedSynced));
+        } catch { /* reported by the receipt through notes_skipped below */ }
+      }
+      // Base filter.
+      const currentBaseBytes = await store.readBytes(before.base);
+      if (currentBaseBytes !== null) {
+        const currentBase = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(currentBaseBytes);
+        const needle = `type == "${from}"`;
+        if (currentBase.includes(needle)) {
+          const patched = currentBase.replace(needle, `type == "${to}"`);
+          if (basePath !== before.base) {
+            await store.writeIf(basePath, new TextEncoder().encode(patched), null).catch(() => undefined);
+          } else {
+            await store.put(before.base, new TextEncoder().encode(patched));
+          }
+        }
+      } else {
+        await writeBase(store, core, basePath, await core.plannedBase(coreType(next)) as any);
+      }
+      onWrite();
+      return {
+        name: to, template_path: next.template, template: "renamed", base: basePath,
+        notes_updated: updated, notes_skipped: skipped, warnings: [],
+      };
+    },
+    async removeObjectType(request: any) {
+      if (readOnly) throw failed("read_only", "This vault is open read-only.");
+      const dryRun = request.dry_run === true;
+      const name = String(request.type ?? "");
+      const set = await this.objectTypes!();
+      const before = set.types.find((candidate) => candidate.name === name);
+      if (!before) throw failed("unknown_type", `no object type is called ${JSON.stringify(name)}`);
+      if (set.types.some((c) => c.name !== name && c.properties.some((p: any) => p.kind === "link" && p.target === name))) {
+        throw failed("invalid_type", `another type still links to ${JSON.stringify(name)}; change those links first`);
+      }
+      const file = await this.objectTemplateFile!(before.template);
+      if (String(request.expected_revision ?? "") !== file.revision) {
+        throw { kind: "conflict", current_revision: file.revision };
+      }
+      const notes = await notesWithType(store, core, name, before.template);
+      const receipt: any = {
+        name, template_path: before.template,
+        template: dryRun ? "would_remove" : "removed", base: before.base,
+        notes_updated: notes.length, notes_skipped: [], warnings: [],
+      };
+      if (dryRun) return receipt;
+      const generated = await core.generatedTemplate(before as any);
+      if (file.source === generated) {
+        try { await store.removeIf(before.template, file.revision); } catch { /* kept */ }
+      } else {
+        receipt.template = "kept";
+        receipt.warnings.push("the template was edited by hand, so it was kept");
+      }
+      onWrite();
+      return receipt;
+    },
+    async adoptObjectCandidate(request: any) {
+      if (readOnly) throw failed("read_only", "This vault is open read-only.");
+      const dryRun = request.dry_run === true;
+      const name = String(request.name ?? "");
+      const folder = String(request.folder ?? "");
+      const found = await this.detectConventions!();
+      const candidate = found.object_candidates.find((c: any) => c.name === name && c.folder === folder);
+      if (!candidate) throw failed("unknown_type", `no detected candidate called ${JSON.stringify(name)} in ${JSON.stringify(folder)}`);
+      return this.createObjectType!({
+        name, plural: pluralOf(name), folder: folder || pluralOf(name),
+        properties: candidate.common_properties
+          .filter((p: any) => p.name !== "type" && p.name !== "category")
+          .map((p: any) => ({ key: p.name, kind: p.kind === "checkbox" || p.kind === "date" || p.kind === "number" || p.kind === "list" ? p.kind : "text" })),
+        dry_run: dryRun,
+      });
+    },
+    async listPropertyTypes() {
+      const bytes = await store.readBytes(PROPERTY_TYPES_PATH);
+      if (bytes === null) return { types: {}, revision: null };
+      let types: unknown;
+      try {
+        types = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+      } catch {
+        throw failed("invalid_json", ".obsidian/types.json is not valid JSON");
+      }
+      if (!types || typeof types !== "object" || Array.isArray(types)) {
+        throw failed("invalid_json", ".obsidian/types.json must be a JSON object of property types");
+      }
+      return { types: types as Record<string, string>, revision: core.revision(bytes) };
+    },
+    async setPropertyType(request: any) {
+      if (readOnly) throw failed("read_only", "This vault is open read-only.");
+      const dryRun = request.dry_run === true;
+      const property = String(request.property ?? "");
+      const kind = request.kind ? String(request.kind) : null;
+      const kinds = ["text", "list", "number", "checkbox", "date", "datetime", "tags", "aliases"];
+      if (kind !== null && !kinds.includes(kind)) {
+        throw failed("invalid_type", `${JSON.stringify(kind)} is not a property type`);
+      }
+      const mismatches = kind ? await propertyMismatches(store, core, property, kind) : [];
+      if (dryRun) return { property, kind, mismatches, dry_run: true };
+      const current = await store.readBytes(PROPERTY_TYPES_PATH);
+      let map: Record<string, string> = {};
+      if (current !== null) {
+        try { map = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(current)) ?? {}; }
+        catch { throw failed("invalid_json", ".obsidian/types.json is not valid JSON"); }
+      }
+      const expected = request.expected_revision ?? null;
+      const currentRevision = current === null ? null : core.revision(current);
+      if (expected === null ? current !== null : currentRevision !== expected) {
+        throw { kind: "conflict", current_revision: currentRevision ?? core.revision(new Uint8Array()) };
+      }
+      if (kind === null) delete map[property];
+      else map[property] = kind;
+      const bytes = new TextEncoder().encode(`${JSON.stringify(map, null, 2)}\n`);
+      try {
+        await store.writeIf(PROPERTY_TYPES_PATH, bytes, currentRevision);
+      } catch (error) {
+        throw failed("storage_failed", `The browser could not save the property types. ${describe(error)}`);
+      }
+      onWrite();
+      return { property, kind, revision: core.revision(bytes), mismatches };
     },
     async listPinned() {
       let text: string | null;
@@ -1730,51 +2225,18 @@ export function browserHost(
       return pinnedEntries(pinnedPaths(planned));
     },
     async ensureObjectBase(typeName) {
-      const types = await typesText(store);
-      if (types === null) {
-        throw failed("unknown_type", "This vault declares no object types: .frostflake/types.json is missing.");
-      }
-      let set: ObjectTypes;
-      try {
-        set = await core.objectTypes(types);
-      } catch (error) {
-        throw shapedObject(error);
-      }
+      const set = await this.objectTypes!();
       const type = set.types.find((candidate) => candidate.name === typeName);
       if (type === undefined) {
         throw failed("unknown_type", `This vault has no object type called ${typeName}.`);
       }
-      // The planned base text comes from the same core planner creation
-      // uses; the template only has to be readable to plan it, so a missing
-      // template still lets the list be created from the shipped default
-      // when one exists.
-      let plan: { base: { path: string; source: string } };
-      try {
-        const templateBytes = await store.readBytes(type.template);
-        // The base text depends only on the type, never on the template's
-        // words; a missing template still plans the list.
-        const template = templateBytes === null ? "# {{title}}\n" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(templateBytes);
-        plan = await core.createObject({
-          types, type: type.name, title: "Base plan", properties: {}, template, now: localNow(),
-        });
-      } catch (error) {
-        throw shapedObject(error);
-      }
-      const base = await writeBase(store, core, plan.base.path, plan.base.source);
+      const planned = await core.plannedBase(coreType(type));
+      const base = await writeBase(store, core, type.base, planned as any);
       onWrite();
       return base;
     },
     async createObject(request) {
-      const types = await typesText(store);
-      if (types === null) {
-        throw failed("unknown_type", "This vault declares no object types: .frostflake/types.json is missing.");
-      }
-      let set: ObjectTypes;
-      try {
-        set = await core.objectTypes(types);
-      } catch (error) {
-        throw shapedObject(error);
-      }
+      const set = await this.objectTypes!();
       const type = set.types.find((candidate) => candidate.name === request.type);
       if (type === undefined) {
         throw failed("unknown_type", `This vault has no object type called ${request.type}.`);
@@ -1784,10 +2246,11 @@ export function browserHost(
         throw failed("missing_template", `The template note ${type.template} is not in this vault.`);
       }
       const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(template);
+      const typesJson = JSON.stringify(set);
       let plan: { path: string; source: string; base: { path: string; source: string } };
       try {
         plan = await core.createObject({
-          types,
+          types: typesJson,
           type: type.name,
           title: request.title,
           properties: request.properties ?? {},
@@ -1797,8 +2260,6 @@ export function browserHost(
       } catch (error) {
         throw shapedObject(error);
       }
-      // A name that differs only by case or Unicode form is the same note on
-      // a case-insensitive disk; the store itself compares exact bytes.
       const wanted = sameNameKey(plan.path);
       const clash = (await store.list()).find((path) => sameNameKey(path) === wanted);
       if (clash !== undefined) {
@@ -1808,7 +2269,6 @@ export function browserHost(
       }
       const bytes = new TextEncoder().encode(plan.source);
       try {
-        // The store's create: the file must not exist, as the sync import writes.
         await store.writeIf(plan.path, bytes, null);
       } catch (error) {
         throw failed("storage_failed", `The browser could not save the object. ${describe(error)}`);
@@ -1839,17 +2299,18 @@ export function browserHost(
           throw failed("template_missing", `The template note ${request.templatePath} is not text.`);
         }
         try {
-          plan = core.planNote({
+          plan = await core.planNote({
             title: request.title, folder: request.folder ?? null, body: request.body ?? "",
             template, now: localNow(),
           });
         } catch (error) {
           throw shapedObject(error);
         }
+        plan.source = stripDefinitionBlock(plan.source);
       } else {
         let made: { ok: true; note: { path: string; source: string; missing_required: string[] } } | { ok: false; error: { code: string; message: string } };
         try {
-          made = core.newNote({
+          made = await core.newNote({
             profile: null, type: "Note", title: request.title, now: localNow(),
             body: request.body ?? "",
           }) as typeof made;

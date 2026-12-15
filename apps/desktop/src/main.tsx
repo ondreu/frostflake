@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor";
 import { errorMessage } from "../../../packages/ui/src/host";
+import { AtRestSection, checkingAtRest, type AtRestStatus } from "../../../packages/ui/src/at-rest";
+import { TagRenameTool } from "../../../packages/ui/src/tag-rename-tool";
+import { BackupGuidance } from "../../../packages/ui/src/backup-guidance";
 import { t } from "../../../packages/ui/src/i18n";
-import { SettingsProvider } from "../../../packages/ui/src/settings";
+import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings";
 import { Welcome } from "../../../packages/ui/src/welcome";
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel";
 import { DefaultFolderSection } from "../../../packages/ui/src/vault-location";
@@ -11,7 +14,7 @@ import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
 import { tauriHost } from "./tauri-host";
 import { listenForSharedText } from "./share";
 import { listenForFileDrop } from "./drop";
-import { appPlatform, closeVault, currentVault, mobileVaults, setVaultWritable, tauriVaults, type VaultInfo } from "./tauri-vaults";
+import { appPlatform, closeVault, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
 import { WindowBar } from "./window-bar";
 import { BatchPanel, SearchPanel } from "./vault-panel";
 import { RecoveryPanel } from "./recovery-panel";
@@ -23,9 +26,27 @@ import "katex/dist/katex.min.css";
 
 const root = createRoot(document.getElementById("root")!);
 
+/** The host's read-only answer, loaded once when the vault settings open. */
+function VaultAtRest({ vaultKey }: { vaultKey: string }) {
+  const [status, setStatus] = useState<AtRestStatus>(checkingAtRest);
+  useEffect(() => {
+    let live = true;
+    void vaultAtRest().then(
+      (answer) => { if (live) setStatus(answer); },
+      () => { if (live) setStatus({
+        state: "unknown", method: "unavailable",
+        reason: t("atRest.unavailable", "This device could not report its encryption state."),
+      }); },
+    );
+    return () => { live = false; };
+  }, []);
+  return <AtRestSection status={status} vaultKey={vaultKey} />;
+}
+
 /** Settings for a vault and its editing permission. */
 function VaultSettings({ vault }: { vault: VaultInfo }) {
   const [confirming, setConfirming] = useState(false);
+  const { open } = useSettings();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -52,6 +73,9 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
     <section className="vault-settings-view" aria-label={t("vault.title", "Vault")}>
       <h3>{vault.name}</h3>
       <p className="instruction"><code>{vault.path}</code></p>
+      <VaultAtRest vaultKey={vault.id ?? vault.path} />
+      <TagRenameTool host={tauriHost} />
+      <BackupGuidance onOpenKit={() => open("sync")} />
       <p className="instruction">{vault.writable ? t("vault.editable", "Notes in this vault can be edited here.")
         : t("vault.opensReadOnly", "This folder comes from another app, so it opens read-only.")}</p>
       <div className="vault-settings-actions">

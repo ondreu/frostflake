@@ -1,17 +1,20 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
 import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
 import { MarkdownGrid } from "./markdown-grid";
+import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { Icon } from "./icons";
+import { GRID_TOOLS, filteredRowIndices, inPlaceCellEditable, inferColumnType, sortedRowIndices } from "./grid-tools";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
-import type { FileKind, NoteHost, PropertyEdit, TableEdit, Unit } from "./host";
+import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
 import type { TableOp } from "./edit-map";
+import { csvFromTableFence, noteEol } from "./csv-fence";
 import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
 import { artifactFence, fenceKind } from "./fence-info";
 import { sanitizeHtmlBlock } from "./sanitized-html";
@@ -38,8 +41,12 @@ export type PartsContext = {
   openPath: (path: string, anchor?: Anchor) => void;
   editBaseProperty?: (path: string, edit: PropertyEdit) => Promise<void>;
   taskRefresh?: number;
+  /** Applies a core-planned patch as one undoable editor step (block conversions). */
+  applyPatches?: (patches: { startByte: number; endByte: number; replacement: string }[]) => Promise<boolean>;
   /** Set when the note view can write; opens the visual editor from a block's menu. */
   mermaid?: MermaidParts;
+  /** Table→CSV conversion writes outside the Tiptap transaction; the open note must adopt it. */
+  onConverted?: (saved: Snapshot) => void;
 };
 
 /** Obsidian's `![alt|300](img.png)` and `![alt|300x200](img.png)` size suffix. */
@@ -280,7 +287,7 @@ export function BaseEmbed({ host, path, ctx }: { host: NoteHost; path: string; c
 
 type FoundEmbed =
   | { path: string; mime: string }
-  | { path: string; kind: "note" | "base" | "artifact" | "pdf" | "media"; heading?: string; block?: string; mime?: string }
+  | { path: string; kind: "note" | "base" | "artifact" | "pdf" | "media" | "sheet"; heading?: string; block?: string; mime?: string }
   | "missing" | "other" | null;
 
 /** An embed (`![[target]]`): an image, drawing, note or base inline; anything else stays a link. */
@@ -328,6 +335,16 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
             }
           }
         }
+        if (/\.(csv|tsv)$/i.test(target)) {
+          const folder = from.split("/").slice(0, -1).join("/");
+          for (const candidate of [folder && `${folder}/${target}`, `Attachments/${target}`, target]) {
+            const exists = await host.readText(candidate).then(() => true, () => false);
+            if (exists) {
+              if (live) setFound({ path: candidate, kind: "sheet" });
+              return;
+            }
+          }
+        }
         // A bare `.base` name does not get an implicit `.md` from the link
         // resolver; look for the base in the note's folder as Obsidian does.
         if (/\.base$/i.test(target)) {
@@ -352,6 +369,10 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
           }
         }
         setFound("missing");
+        return;
+      }
+      if (/\.(csv|tsv)$/i.test(link.path)) {
+        setFound({ path: link.path, kind: "sheet" });
         return;
       }
       if (/\.base$/i.test(link.path)) {
@@ -380,6 +401,9 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     });
     return () => { live = false; };
   }, [host, from, target]);
+  if (found !== null && typeof found === "object" && "kind" in found && found.kind === "sheet") {
+    return <CsvFileEmbed host={host} path={found.path} onStatus={() => {}} />;
+  }
   if (found !== null && typeof found === "object" && "kind" in found && found.kind === "artifact") {
     return <ArtifactView host={host} path={found.path} selection={{ kind: "file" }} />;
   }
@@ -609,13 +633,12 @@ export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext 
  * including FullScreenTable). The cell being edited is local state of this component.
  * `text(start, end)` decodes note bytes. `onCellEdit` writes a cell (today's `editTableCell`).
  */
-export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, onPlanEdit, onRecalculate, onUndo, onRedo }: {
+export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, onPlanEdit, onUndo, onRedo }: {
   unit: Unit; text: (start: number, end: number) => string; canWrite: boolean; ctx: PartsContext;
   onCellEdit: (unit: Unit, row: number, column: number, value: string) => Promise<void>;
   /** Table structure edits (add or remove a row or column); shown only when given. */
   onStructure?: (unit: Unit, op: TableOp) => void;
   onPlanEdit?: (unit: Unit, edit: TableEdit) => void;
-  onRecalculate?: (unit: Unit) => void;
   onUndo?: () => void;
   onRedo?: () => void;
 }): ReactNode {
@@ -624,6 +647,8 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   const cellOpen = useRef(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [handleMenu, setHandleMenu] = useState<{ kind: "row" | "column"; index: number; x: number; y: number } | null>(null);
+  const [contextCell, setContextCell] = useState<{ row: number; column: number } | null>(null);
+  const [convert, setConvert] = useState<Unit | null>(null);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
     setCellState(next);
@@ -639,24 +664,30 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
     if (editing) {
       const next = (draft: string, step: number) => {
         setCell(null);
+        if (row > 0 && draft.startsWith("=")) { setConvert(unit); return; }
         void onCellEdit(unit, row, column, draft);
         if (step) {
           const index = row * width + column + step;
           if (index >= 0) setCell({ start: unit.start, row: Math.floor(index / width), column: index % width, draft: "" });
         }
       };
+      // The cell itself is the editor: an input here changes the table's column widths.
       return (
-        <Tag key={column} style={{ textAlign: align }}>
-          {handle}
-          <input className="cell-input" aria-label={name} autoFocus defaultValue={raw}
-            onBlur={(event) => { if (cellOpen.current) next(event.currentTarget.value, 0); }}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.key === "Escape") { event.preventDefault(); setCell(null); }
-              if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.value, 0); }
-              if (event.key === "Tab") { event.preventDefault(); next(event.currentTarget.value, event.shiftKey ? -1 : 1); }
-            }} />
-        </Tag>
+        <Tag key={column} style={{ textAlign: align }} {...inPlaceCellEditable(true, canWrite)}
+          ref={(node: HTMLTableCellElement | null) => {
+            if (node && document.activeElement !== node) node.focus();
+          }}
+          aria-label={name}
+          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current) next(event.currentTarget.textContent ?? "", 0); }}
+          onKeyDown={(event: ReactKeyboardEvent<HTMLTableCellElement>) => {
+            event.stopPropagation();
+            if (event.key === "Escape") { event.preventDefault(); setCell(null); }
+            if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.textContent ?? "", 0); }
+            if (event.key === "Tab") {
+              event.preventDefault();
+              next(event.currentTarget.textContent ?? "", event.shiftKey ? -1 : 1);
+            }
+          }}>{handle}{cell?.draft ?? ""}</Tag>
       );
     }
     return (
@@ -678,6 +709,35 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
         <InlineView nodes={cellData.inline} ctx={ctx} />
       </Tag>
     );
+  }
+
+  async function convertTable(target: Unit, kind: "block" | "file") {
+    setConvert(null);
+    if (!ctx.host.importAttachment && kind === "file") return;
+    const note = await ctx.host.readNote(ctx.notePath);
+    const patch = await ctx.host.tableToCsvBlock(note.source, target.start, target.end, "csv");
+    if (!patch) return;
+    if (kind === "block") {
+      if (ctx.applyPatches) await ctx.applyPatches([patch]);
+      else {
+        // Without an editor transaction the host writes the file, so the open
+        // editor must adopt the saved note or it keeps showing the old table.
+        const saved = await ctx.host.editNote({ path: note.path, revision: note.revision, patches: [patch] });
+        ctx.onConverted?.(saved);
+      }
+      return;
+    }
+    const csv = csvFromTableFence(patch.replacement);
+    const name = (ctx.notePath.split("/").pop() ?? "Table").replace(/\.md$/i, "") + ".csv";
+    const imported = await ctx.host.importAttachment?.({ bytes: new TextEncoder().encode(csv), name });
+    if (!imported) return;
+    const csvName = imported.path.split("/").pop() ?? name;
+    const embed = { startByte: target.start, endByte: target.end, replacement: `![[${csvName}]]${noteEol(note.source)}` };
+    if (ctx.applyPatches) await ctx.applyPatches([embed]);
+    else {
+      const saved = await ctx.host.editNote({ path: note.path, revision: note.revision, patches: [embed] });
+      ctx.onConverted?.(saved);
+    }
   }
 
   const rows = unit.cells;
@@ -774,8 +834,40 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   }
   return (
     <div className="note-table">
-      {canWrite && <button type="button" className="table-grid-open" aria-label={t("grid.fullScreen", "Full screen")}
-        title={t("grid.fullScreen", "Full screen")} onClick={() => setFullscreen(true)}><Icon name="table" /></button>}
+      <div className="table-tools">
+        {tools}
+        {canWrite && <button type="button" className="secondary" data-add-formula
+          onClick={() => setConvert(unit)}>Add formula</button>}
+        <button type="button" className="icobtn" aria-label={t("grid.fullScreen", "Full screen")}
+          title={t("grid.fullScreen", "Full screen")} onClick={() => setFullscreen(true)}><Icon name="table" /></button>
+      </div>
+      {canWrite && onPlanEdit && contextCell && <div className="table-context-actions" role="group" aria-label={t("grid.actions", "Cell actions")}>
+        <button type="button" className="secondary" autoFocus onClick={() => {
+          onPlanEdit(unit, { op: "insert_row", row: Math.max(1, contextCell.row) }); setContextCell(null);
+        }}>{t("grid.rowAbove", "Insert row above")}</button>
+        <button type="button" className="secondary" onClick={() => {
+          onPlanEdit(unit, { op: "insert_row", row: contextCell.row + 1 }); setContextCell(null);
+        }}>{t("grid.rowBelow", "Insert row below")}</button>
+        {([["left", 0], ["right", 1]] as const).map(([side, shift]) => <button key={side} type="button" className="secondary"
+          onClick={() => { onPlanEdit(unit, { op: "insert_column", column: contextCell.column + shift }); setContextCell(null); }}>
+          {side === "left" ? t("grid.columnLeft", "Insert column left") : t("grid.columnRight", "Insert column right")}
+        </button>)}
+        <button type="button" className="secondary" disabled={contextCell.row === 0} onClick={() => {
+          onPlanEdit(unit, { op: "delete_row", row: contextCell.row }); setContextCell(null);
+        }}>{t("grid.removeRow", "Remove row")}</button>
+        <button type="button" className="secondary" disabled={head.length < 2} onClick={() => {
+          onPlanEdit(unit, { op: "delete_column", column: contextCell.column }); setContextCell(null);
+        }}>{t("grid.removeColumn", "Remove column")}</button>
+        <button type="button" className="secondary" onClick={() => setContextCell(null)}>{t("common.cancel", "Cancel")}</button>
+      </div>}
+      {convert && <div className="banner" role="dialog" aria-label="Convert table">
+        <p>Formulas need a CSV table. Convert this table?</p>
+        <button type="button" className="secondary" data-convert-block
+          onClick={() => void convertTable(convert, "block")}>Convert to a CSV block in this note</button>
+        <button type="button" className="secondary" data-convert-file
+          onClick={() => void convertTable(convert, "file")}>Save as a CSV file in attachments</button>
+        <button type="button" className="secondary" onClick={() => setConvert(null)}>Cancel</button>
+      </div>}
       <div className="u-table">
         <table>
           <thead><tr>
@@ -807,6 +899,19 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
           </>}
         </div>
       )}
+      {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
+        <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
+          markdown={text(unit.start, unit.end)} canWrite={canWrite}
+          onFormula={canWrite ? () => setConvert(unit) : undefined}
+          render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
+          edit={({ row, column }, value) => {
+            if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });
+            else void onCellEdit(unit, row, column, value);
+          }}
+          plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
+          undo={onUndo} redo={onRedo}
+          exportXlsx={ctx.host.exportXlsx && ((name, rows) => ctx.host.exportXlsx!(name, rows))} />
+      </FullScreen>}
     </div>
   );
 }
@@ -841,6 +946,9 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
           selection={{ kind: "inline", fenceStartByte: unit.content_start }} fence={fence} fallbackSource={code} />;
         if (fence?.type === "math") return <MathSpan tex={code} display />;
         if (fence?.type === "svg") return <ArtefactFrame html={code} id={String(unit.start)} />;
+      }
+      if (info.trim().toLowerCase() === "csv" || info.trim().toLowerCase() === "tsv") {
+        return <CsvFenceView host={ctx.host} notePath={ctx.notePath} unitStart={unit.start} onStatus={() => {}} />;
       }
       if (kind === "tasks") return <TaskQueryBlock host={ctx.host} source={code} refresh={ctx.taskRefresh}
         open={(task) => ctx.openPath(task.path, { byte: task.start_byte })} />;

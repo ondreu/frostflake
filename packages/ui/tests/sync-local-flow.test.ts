@@ -29,7 +29,8 @@ test("the browser offers a desktop-app note instead of a planned local option", 
   assert.equal(labels.setup, null);
   assert.equal(labels.join, null);
   assert.equal(labels.webNote,
-    "Local network sync works in the desktop app. Use the desktop app on both devices.");
+    "To use your notes on your phone, set up a sync server here, then open the join link on your phone.");
+  assert.doesNotMatch(labels.webNote ?? "", /desktop app|64-character/);
 });
 
 test("pairing states explain progress, result and plain failures", () => {

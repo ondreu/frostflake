@@ -24,7 +24,7 @@ AVD=${ANDROID_AVD:-pkm_test}
 PACKAGE=cz.frostflake.desktop
 ACTIVITY=$PACKAGE/.MainActivity
 VAULT=${ANDROID_SMOKE_VAULT:-Smoke}
-NOTE="vaults/$VAULT/Inbox/Smoke note.md"
+NOTE="vaults/$VAULT/Inbox/Smoke-note.md"
 MARKER=MARKER
 REPLACEMENT="Android smoke edit"
 BUILD=${PKM_SMOKE_BUILD:-1}
@@ -85,12 +85,14 @@ if [ -z "${ANDROID_SERIAL:-}" ]; then
       -gpu off -no-snapshot -accel on -memory 1536 -cores 2 >"$TMP/emulator.log" 2>&1 &
     EMU_PID=$!
   }
-  "$ADB" wait-for-device
+  # Never wait on adb without a bound: a dead emulator would hold both
+  # heavy slots forever with no output.
+  timeout 60 "$ADB" wait-for-device || { tail -30 "$TMP/emulator.log" 2>/dev/null; die "the emulator did not connect to adb"; }
   for _ in $(seq 1 180); do
-    [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+    [ "$(timeout 10 "$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
     sleep 2
   done
-  [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] \
+  [ "$(timeout 10 "$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] \
     || { tail -30 "$TMP/emulator.log" 2>/dev/null; die "the emulator did not finish booting"; }
 fi
 
@@ -105,9 +107,11 @@ fi
 say "wait for the WebView devtools socket"
 wait_devtools() {
   PID=
+  # `pidof` truncates the process comm to 15 characters on Android, so find
+  # the app process by a substring of its package name in `ps -A`.
   for _ in $(seq 1 120); do
-    PID=$("$ADB" shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r')
-    [ -n "$PID" ] && "$ADB" shell cat /proc/net/unix 2>/dev/null | grep -q "webview_devtools_remote_$PID" && break
+    PID=$(timeout 10 "$ADB" shell ps -A 2>/dev/null | grep "$PACKAGE" | awk 'NR == 1 {print $2}' | tr -d '\r')
+    [ -n "$PID" ] && timeout 10 "$ADB" shell cat /proc/net/unix 2>/dev/null | grep -q "webview_devtools_remote_$PID" && break
     sleep 1
   done
   [ -n "$PID" ] || die "the app process did not start"

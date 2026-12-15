@@ -28,7 +28,7 @@ const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 // and the three Markdown drawings (the drawing check below opens Pump).
 const TEMPLATE = "Templates/Person.md";
 const INBOX_CAPTURES = new Set(["Inbox/Agent capture one.md", "Inbox/Agent capture two.md",
-  "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE, ".frostflake/types.json"]);
+  "Inbox/Mobile capture.md", "Inbox/Already handled.md", "Tasks fixture.md", TEMPLATE]);
 // The empty-note step below (in the LAST window's vault) opens this file:
 // written before that app starts, so the switcher lists it.
 const EMPTY_DESKTOP = "Data/Empty desktop.md";
@@ -111,7 +111,9 @@ class Window {
   }
   /** Opens a file through the quick switcher (the exact path ranks first). */
   async goTo(path) {
-    await this.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));");
+    // React listens at the document root: the event must bubble, and newer
+    // shells no longer attach the shortcut directly to window.
+    await this.run("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true, bubbles: true }));");
     await this.until("return !!document.querySelector(\"dialog.switcher[open] input[aria-label='File name']\")");
     await this.type(await this.css("dialog.switcher input[aria-label='File name']"), `${path}\uE007`);
   }
@@ -293,6 +295,44 @@ try {
   await window.until("return !document.querySelector('.beside-editor')");
   assert.deepEqual(await files(vault), original, "opening a second editor must preserve the vault bytes");
 
+  // Safety net: two writes through the core leave local snapshots outside
+  // the vault. The bytes return to the original, so the byte snapshot below
+  // still holds; the history is additive and survives the round trip.
+  const dailySnap = await window.invoke("read_note", { path: DAILY });
+  assert.equal(dailySnap.error, undefined, JSON.stringify(dailySnap.error));
+  const source = dailySnap.ok.source;
+  const end = Buffer.byteLength(source, "utf8");
+  const added = await window.invoke("edit_note", {
+    path: DAILY, revision: dailySnap.ok.revision,
+    patches: [{ startByte: end, endByte: end, replacement: "\n" }],
+  });
+  assert.equal(added.error, undefined, JSON.stringify(added.error));
+  const removed = await window.invoke("edit_note", {
+    path: DAILY, revision: added.ok.revision,
+    patches: [{ startByte: end, endByte: end + 1, replacement: "" }],
+  });
+  assert.equal(removed.error, undefined, JSON.stringify(removed.error));
+  assert.deepEqual(await files(vault), original, "safety-net history writes leave the bytes intact");
+  const localRows = await window.invoke("note_local_versions", { path: DAILY });
+  assert.equal(localRows.error, undefined, JSON.stringify(localRows.error));
+  assert.ok(localRows.ok.length >= 2, "the desktop host keeps local versions: " + JSON.stringify(localRows));
+
+  // The note's More menu opens one timeline. Local snapshots and sync
+  // versions are merged there, and a selected row shows a diff against the
+  // current note.
+  await window.goTo(DAILY);
+  await window.until("return document.querySelector('.doc .note-header')?.dataset.path === arguments[0]", DAILY);
+  await window.click(await window.css("[aria-label='View options']"));
+  await window.click(await window.find("xpath", "//button[normalize-space()='Version history']"));
+  await window.until("return !!document.querySelector('dialog[aria-label=\"Version history\"] [data-version-source=\"local\"]')");
+  const localVersions = await window.run(
+    "return document.querySelectorAll('dialog[aria-label=\"Version history\"] [data-version-source=\"local\"]').length");
+  assert.ok(localVersions > 0, "local snapshots appear in the shared timeline");
+  await window.click(await window.css('dialog[aria-label="Version history"] [data-version-source="local"]'));
+  await window.until("return document.querySelector('dialog[aria-label=\"Version history\"] .history-comparison') !== null");
+  await window.type(await window.css('dialog[aria-label="Version history"]'), ESCAPE);
+  await window.until("return document.querySelector('dialog[aria-label=\"Version history\"]') === null");
+
   // Bases: the automatic view, evaluated by the core's query_base command,
   // lists every note; reading it writes nothing.
   await window.click(await window.find("xpath", "//nav[@aria-label='Bases']//button[normalize-space()='Bases']"));
@@ -322,6 +362,77 @@ try {
   await window.type(field, "Spare; check\uE007");
   await window.until("return document.querySelector('p.status').textContent === 'Saved.'");
   assert.equal(await readFile(join(vault, sheetPath), "utf8"), sheetText.replace("Pump;1;\r\n", "Pump;1;\"Spare; check\"\r\n"));
+  // CSV tables through the desktop host commands: a fenced block is read as
+  // a grid, a formula edit is one revision-checked byte patch, and both
+  // conversion choices write the expected file bytes.
+  {
+    const blockPath = "Data/CSV block.md";
+    const blockSource = "# Parts\n\n```csv\nname,qty\nPump,2\n```\n\nEnd.\n";
+    await writeFile(join(vault, blockPath), encode(blockSource));
+    const readBlock = await window.invoke("read_note", { path: blockPath });
+    const block = JSON.parse((await window.invoke("csv_block", {
+      source: readBlock.ok.source, index: 0,
+    })).ok);
+    assert.deepEqual(block.grid.rows, [["name", "qty"], ["Pump", "2"]], JSON.stringify(block));
+    const patch = JSON.parse((await window.invoke("plan_csv_block_edit", {
+      source: readBlock.ok.source,
+      request: JSON.stringify({ index: 0, edit: { op: "set_cell", row: 1, column: 1, value: "=2*3" } }),
+    })).ok);
+    const saved = await window.invoke("edit_note", {
+      path: blockPath, revision: readBlock.ok.revision,
+      patches: [{ startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement }],
+    });
+    assert.equal(saved.error, undefined, JSON.stringify(saved));
+    const after = await readFile(join(vault, blockPath), "utf8");
+    assert.equal(after, blockSource.replace("Pump,2", "Pump,=2*3"), after);
+    const shown = JSON.parse((await window.invoke("csv_block", { source: after, index: 0 })).ok);
+    assert.equal(shown.values[1][1], "6", "the formula value is shown, not written");
+
+    const tableSource = "| Name | Qty |\n| --- | --- |\n| Pump | 6 |\n";
+    const tablePath = "Data/CSV convert block.md";
+    await writeFile(join(vault, tablePath), encode(tableSource));
+    const tableSnap = await window.invoke("read_note", { path: tablePath });
+    const wrapped = JSON.parse((await window.invoke("table_to_csv_block", {
+      source: tableSnap.ok.source, start: 0, end: tableSource.length, info: "csv",
+    })).ok);
+    await window.invoke("edit_note", {
+      path: tablePath, revision: tableSnap.ok.revision,
+      patches: [{ startByte: wrapped.start_byte, endByte: wrapped.end_byte, replacement: wrapped.replacement }],
+    });
+    assert.equal(await readFile(join(vault, tablePath), "utf8"), "```csv\nName,Qty\nPump,6\n```\n");
+
+    // The file choice writes into the attachments folder and embeds the CSV.
+    const fileNote = "Data/CSV convert file.md";
+    await writeFile(join(vault, fileNote), encode(tableSource));
+    const fileSnap = await window.invoke("read_note", { path: fileNote });
+    const imported = await window.invoke("import_attachment", {
+      request: { name: "CSV convert file.csv", bytesBase64: Buffer.from("Name,Qty\nPump,6", "utf8").toString("base64") },
+    });
+    assert.equal(imported.error, undefined, JSON.stringify(imported));
+    assert.equal(imported.ok.path, "Attachments/CSV convert file.csv");
+    await window.invoke("edit_note", {
+      path: fileNote, revision: fileSnap.ok.revision,
+      patches: [{ startByte: 0, endByte: tableSource.length, replacement: "![[CSV convert file.csv]]\n" }],
+    });
+    assert.match(await readFile(join(vault, fileNote), "utf8"), /!\[\[CSV convert file\.csv\]\]/);
+    assert.equal(await readFile(join(vault, imported.ok.path), "utf8"), "Name,Qty\nPump,6");
+
+    // A CSV attachment embed reads back as the same grid.
+    const embeddedNote = "Data/CSV embedded.md";
+    await writeFile(join(vault, embeddedNote), encode("See:\n\n![[Parts data.csv]]\n"));
+    await writeFile(join(vault, "Attachments/Parts data.csv"), encode("Qty,Total\n2,=A2*3\n"));
+    const embeddedSnap = await window.invoke("read_note", { path: "Attachments/Parts data.csv" });
+    const fileGrid = JSON.parse((await window.invoke("csv_to_markdown_table", {
+      csv: embeddedSnap.ok.source, delimiter: null,
+    })).ok);
+    assert.match(fileGrid.markdown, /\| 6 \|/, JSON.stringify(fileGrid));
+
+    for (const path of [blockPath, tablePath, fileNote, embeddedNote,
+      "Attachments/CSV convert file.csv", "Attachments/Parts data.csv"]) {
+      await rm(join(vault, path), { force: true });
+    }
+  }
+
   // Read-only tasks: the vault is external and must not be writable; the Tasks
   // view still lists the fixture's #task lines (whole-vault scan, not just the
   // daily folder or the open note).
@@ -478,9 +589,9 @@ try {
     ["Part", "Qty", "Valve", "2", "Pump", "1"]);
   assert.deepEqual(await window.run("return [...document.querySelectorAll('.inline-grid-view .sheet-letter')].map((cell) => cell.textContent)"),
     ["A", "B"]);
-  await window.until("return document.querySelector('.inline-grid-view .cell-bar input[aria-label=\"Formula bar\"]')?.readOnly === false");
-  await window.click(await window.find("xpath", "//section[contains(@class,'inline-grid-view')]//button[normalize-space()='Exit grid']"));
-  await window.until("return document.querySelector('.inline-grid-view') === null");
+  await window.until("return document.querySelector('dialog[open] .cell-bar input[aria-label=\"Cell contents\"]')?.readOnly === false");
+  await window.click(await window.find("xpath", "//dialog[@aria-label='Table']//button[normalize-space()='Close']"));
+  await window.until("return document.querySelector('dialog[open][aria-label=Table]') === null");
   await rm(join(vault, "Embeds"), { recursive: true });
   assert.deepEqual(await files(vault), original);
 
@@ -831,9 +942,19 @@ try {
   delete afterTyped[meetingPath];
   assert.deepEqual(afterTyped, moved, "a typed create changes no other file");
 
-  // Settings → Sync: a toggle writes the vault config through the core.
+  // Settings → Vault: the at-rest line is permanent and read-only. Wait for
+  // the native answer, not for the "checking" placeholder.
   await mover.click(await mover.css("button[aria-label='Settings']"));
   await mover.until("return document.querySelector('.settings-workspace') !== null");
+  await mover.click(await mover.find("xpath",
+    "//section[contains(@class,'settings-workspace')]//button[normalize-space()='Vault']"));
+  await mover.until("return document.querySelector('.at-rest-state') !== null && document.querySelector('.at-rest-state').dataset.atRestMethod !== 'checking'");
+  const atRest = await mover.run("return { ...document.querySelector('.at-rest-state').dataset }");
+  assert.ok(["encrypted", "not_encrypted", "unknown"].includes(atRest.atRestState), JSON.stringify(atRest));
+  const atRestText = await mover.run("return document.querySelector('.at-rest-state').textContent");
+  assert.match(atRestText, /Encrypted by this device|Not encrypted on this device|Cannot be determined/);
+
+  // Settings → Sync: still in the same settings workspace, switch section.
   await mover.click(await mover.find("xpath",
     "//section[contains(@class,'settings-workspace')]//button[normalize-space()='Sync']"));
   const trashToggle = await mover.find("xpath", "//button[@role='switch' and @aria-label='Sync trash']");
@@ -1038,14 +1159,18 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   delete afterToday[`Daily/${today}.md`];
   assert.deepEqual(afterToday, dailyOriginal, "opening Daily changes no other file");
   // Browsing to a day with no note offers to create it; nothing is minted.
-  await calendar.click(await calendar.css("button[aria-label='Previous day']"));
+  // The date strip is the approved day navigation; a native Enter in the
+  // jump form is not reliable in WebKit.
+  await calendar.click(await calendar.css(`.date-strip-day[data-date="${yesterday}"]`));
   await calendar.until("return document.body.innerText.includes('no note for')");
   assert.deepEqual(await dailyFiles(), [DAILY, `Daily/${today}.md`].sort(), "browsing yesterday created nothing");
   await calendar.click(await calendar.button("Today"));
   await calendar.until(dailyDay(today));
   assert.equal((await dailyFiles()).length, 2, "going back to today does not make another note");
   // The explicit choice creates yesterday's note, once (the outliner below lists it).
-  await calendar.click(await calendar.css("button[aria-label='Previous day']"));
+  // The date strip is the approved day navigation; a native Enter in the
+  // jump form is not reliable in WebKit.
+  await calendar.click(await calendar.css(`.date-strip-day[data-date="${yesterday}"]`));
   await calendar.until("return document.body.innerText.includes('no note for')");
   await calendar.click(await calendar.find("xpath", "//button[contains(normalize-space(), \"Create\") and contains(normalize-space(), \"'s note\")]"));
   await calendar.until(dailyDay(yesterday));
@@ -1122,15 +1247,17 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     assert.equal(await readFile(join(dailyVault, DESKTOP_QUERY), "utf8"), DESKTOP_QUERY_SOURCE);
   }
 
-  // Objects: a vault with a template note and no types.json. Settings -> Objects
-  // adds the Person type (the core validates and writes .frostflake/types.json),
-  // a refused edit leaves the file's bytes alone, and New object creates the note and
-  // the type's base through the shared core. Every other file stays as it was.
+  // Objects (December 13): a vault with no definitions. Settings -> Objects
+  // defines Person by name, plural and fields; the core derives the folder,
+  // writes the generated template definition and the base beside People/,
+  // New object applies the template, editing the definition adds a field to
+  // template and base in step, and renaming updates type:, the folder and
+  // the base filter. Every other file stays as it was.
   await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   session = undefined;
   const objectsVault = join(workspace, "objects-vault");
   const objectsState = join(workspace, "objects-recovery");
-  for (const [path, text] of Object.entries({ ...fixture, [TEMPLATE]: personTemplate })) {
+  for (const [path, text] of Object.entries(fixture)) {
     await mkdir(dirname(join(objectsVault, path)), { recursive: true });
     await writeFile(join(objectsVault, path), encode(text));
   }
@@ -1145,11 +1272,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   })).sessionId;
   const objectsWindow = new Window(session);
   await objectsWindow.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
-  // No types: no New object button; the explorer still offers Objects.
   await objectsWindow.until("return document.querySelector('.explorer-head .seg') !== null");
   assert.equal(await objectsWindow.run("return document.querySelector('button.new-obj[aria-label=\"New object\"]') === null"), true, "no types, no New object");
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New note\"]') !== null");
-  // Sets an input's value the way a user's typing does, for React.
   const setValue = async (selector, value) => {
     const element = await objectsWindow.css(selector);
     await objectsWindow.run(`
@@ -1168,7 +1293,6 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const editForm = "form[aria-label='Edit Person']";
   await setValue(`${form} input[placeholder='Person']`, "Person");
   await setValue(`${form} input[placeholder='People']`, "People");
-  await setValue(`${form} input[placeholder='Templates/Person.md']`, TEMPLATE);
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
   await setValue("input[aria-label='Property 1 key']", "company");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
@@ -1181,13 +1305,12 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await setValue(`${form} input[list]:not([aria-label])`, "user");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add type")));
   await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
-  const typesPath = join(objectsVault, ".frostflake", "types.json");
-  const personType = {
-    name: "Person", icon: "user", folder: "People", template: TEMPLATE,
-    properties: [{ key: "company", kind: "text" }, { key: "met", kind: "date" }, { key: "active", kind: "checkbox", default: true }],
-  };
-  const typesBytes = await readFile(typesPath);
-  assert.equal(typesBytes.toString("utf8"), JSON.stringify({ version: 1, types: [personType] }, null, 2) + "\n");
+  const templatePath = join(objectsVault, TEMPLATE);
+  const templateText = await readFile(templatePath, "utf8");
+  assert.match(templateText, /frostflake:\n  plural: People\n/);
+  assert.match(templateText, /\nactive: true\n/);
+  assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /type == "Person"/);
+  const templateBytes = await readFile(templatePath);
   // The core refuses a key with a space, in words, and writes nothing.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
@@ -1195,9 +1318,14 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
   await objectsWindow.until(`return /^This type definition is not valid: .*bad key/.test(
     document.querySelector(".settings-workspace [role=alert]")?.textContent ?? "")`);
-  assert.ok((await readFile(typesPath)).equals(typesBytes), "a refused edit writes nothing");
+  assert.ok((await readFile(templatePath)).equals(templateBytes), "a refused edit writes nothing");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Cancel")));
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
+
+  // A conditional section in the type template renders through the same Knap
+  // engine as the web and MCP hosts.
+  const knapTemplate = templateText + "\n{% if active %}Active: yes{% endif %}\n";
+  await writeFile(templatePath, knapTemplate);
 
   // New object: from the sidebar button, with the type's properties.
   await objectsWindow.until("return document.querySelector('.side button.new-obj[aria-label=\"New object\"]') !== null");
@@ -1210,17 +1338,24 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await setValue("dialog.new-object input[type=date]", "2026-12-01");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Create")));
   const ada = "People/Ada Example.md";
-  await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null
-    && document.querySelector('p.status')?.textContent === 'Created ${ada}. Its base Person.base was created.'`);
-  assert.equal(await readFile(join(objectsVault, ada), "utf8"),
-    "---\ntype: Person\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n");
-  assert.match(await readFile(join(objectsVault, "Person.base"), "utf8"), /type == "Person"/);
+  await objectsWindow.until(`return document.querySelector('.note-header[data-path="${ada}"]') !== null`);
+  const adaText = await readFile(join(objectsVault, ada), "utf8");
+  assert.match(adaText, /Active: yes/, "a conditional section renders through Knap on desktop");
+  assert.match(adaText, /type: Person\n/);
+  assert.match(adaText, /company: Analytical Engines\n/);
+  assert.match(adaText, /met: 2026-12-01\n/);
+  assert.match(adaText, /active: true\n/);
+  assert.ok(!adaText.includes("frostflake:"), "definition keys never leak into objects");
   const afterObject = await files(objectsVault);
-  for (const path of [".frostflake/types.json", ada, "Person.base"]) {
+  // First define records the vault-wide property types in Obsidian's file.
+  const registry = await readFile(join(objectsVault, ".obsidian/types.json"), "utf8");
+  assert.match(registry, /"met": "date"/);
+  assert.match(registry, /"active": "checkbox"/);
+  for (const path of [TEMPLATE, ada, "People/Person.base", ".obsidian/types.json"]) {
     assert.ok(afterObject[path], `${path} was written`);
     delete afterObject[path];
   }
-  assert.deepEqual(afterObject, objectsOriginal, "types, the object, and its base are the only changes");
+  assert.deepEqual(afterObject, objectsOriginal, "the definition, the object, its base, and the property registry are the only changes");
   // A second one with the same title is refused in words; the explorer's Objects list opens the base.
   await objectsWindow.click(await objectsWindow.css('.side button[aria-label="New object"]'));
   await objectsWindow.click(await objectsWindow.find("xpath", "//*[@role='menu']//button[normalize-space()='Person']"));
@@ -1230,24 +1365,35 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     document.querySelector("dialog.new-object [role=alert]")?.textContent ?? "")`);
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("New object", "Cancel")));
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Objects']"));
-  await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='Person.base']"));
-  await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).join() === '${ada}'`);
+  await objectsWindow.click(await objectsWindow.css("nav[aria-label='Objects'] button[data-base='People/Person.base']"));
+  await objectsWindow.until(`return [...document.querySelectorAll('table.base-grid tbody tr[data-path]')].map((row) => row.dataset.path).includes('${ada}')`);
 
-  // Rename the type in Settings: the consequence counts Ada, Apply rename
-  // rewrites only her type line, and types.json follows.
+  // Add a field: the template gains its line and the base its column.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Settings']"));
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Objects")));
+  await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Add a property")));
+  await setValue("input[aria-label='Property 4 key']", "rating");
+  await setValue("select[aria-label='Property 4 kind']", "number");
+  await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Save type")));
+  await objectsWindow.until("return document.body.innerText.includes('Saved Person.')");
+  assert.match(await readFile(templatePath, "utf8"), /\nrating:\n/);
+  assert.match(await readFile(join(objectsVault, "People/Person.base"), "utf8"), /- rating\n/);
+
+  // Rename the type in Settings: the preview counts Ada, Apply rename
+  // updates her type line, moves her folder, and rewrites the base filter.
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Edit Person']"));
   await setValue(`${editForm} input[placeholder='Person']`, "Contact");
   await objectsWindow.until("return /notes have type: Person/.test(document.body.innerText)");
   await objectsWindow.click(await objectsWindow.find("xpath", inDialog("Settings", "Apply rename")));
   await objectsWindow.until("return /Renamed Person to Contact/.test(document.body.innerText)");
-  assert.equal(await readFile(join(objectsVault, ada), "utf8"),
-    "---\ntype: Contact\ntags: [person]\ncompany: Analytical Engines\nmet: 2026-12-01\nactive: true\n---\n\n# Ada Example\n\nNotes about Ada Example.\n",
-    "rename rewrites only the type line");
-  assert.equal(JSON.parse(await readFile(typesPath, "utf8")).types[0].name, "Contact");
+  const movedAda = "Contacts/Ada Example.md";
+  const movedText = await readFile(join(objectsVault, movedAda), "utf8");
+  assert.match(movedText, /type: Contact\n/);
+  assert.match(movedText, /company: Analytical Engines\n/);
+  assert.match(await readFile(join(objectsVault, "Contacts/Contact.base"), "utf8"), /type == "Contact"/);
+  assert.match(await readFile(join(objectsVault, "Templates/Contact.md"), "utf8"), /frostflake:\n  plural: Contacts\n/);
   await objectsWindow.click(await objectsWindow.css("button[aria-label='Close settings']"));
-  // Leave the explorer on Files, as a fresh install starts.
   await objectsWindow.click(await objectsWindow.find("xpath", "//div[@aria-label='Explorer mode']/button[normalize-space()='Files']"));
 
   // Rename and delete on a synthetic vault through the app's own commands
@@ -1665,25 +1811,20 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add a type")));
   const typeForm = "form[aria-label='New type']";
   await setSheetValue(`${typeForm} input[placeholder='Person']`, "Project");
-  await setSheetValue(`${typeForm} input[placeholder='People']`, "Projects");
-  await setSheetValue(`${typeForm} input[placeholder='Templates/Person.md']`, "Templates/Project.md");
+  await sheets.until(`return document.querySelector("${typeForm} input[placeholder='Projects']") !== null`);
+  await setSheetValue(`${typeForm} input[placeholder='Projects']`, "Projects");
   await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add a property")));
   await setSheetValue("input[aria-label='Property 1 key']", "status");
   await sheets.click(await sheets.find("xpath", inDialog("Settings", "Add type")));
   await sheets.until("return document.body.innerText.includes('Saved Project.')");
-  await sheets.click(await sheets.css("button[aria-label='Edit Project']"));
   const generated = await sheets.invoke("template_from_fields", {
     typeName: "Project", properties: [["status", "text"]],
   });
   assert.equal(generated.error, undefined, JSON.stringify(generated));
-  await sheets.click(await sheets.find("xpath", inDialog("Settings", "Generate a template from these fields")));
-  const templatePath = join(sheetsVault, "Templates", "Project.md");
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const text = await readFile(templatePath, "utf8").catch(() => null);
-    if (text === generated.ok) break;
-    await new Promise((done) => setTimeout(done, 100));
-  }
-  assert.equal(await readFile(templatePath, "utf8"), generated.ok, "the template is generated from the Base fields");
+  const sheetsTemplatePath = join(sheetsVault, "Templates", "Project.md");
+  const sheetsTemplate = await readFile(sheetsTemplatePath, "utf8");
+  assert.ok(sheetsTemplate.includes("frostflake:"), "saving the type generates its template definition");
+  assert.match(sheetsTemplate, /status:\n/);
 
   // Templates journey on the native window: list_templates, create_note
   // from a template (full variables + cursor receipt), and insert_template
@@ -1722,12 +1863,117 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     assert.equal(targetAfter.slice(inserted.ok.cursor_byte, inserted.ok.cursor_byte + 4), "Body");
   }
 
+  // Vault API habit journey through the Tauri host: both storage targets,
+  // grants, exact daily-note/CSV bytes and streaks. Prompts are pre-granted
+  // here because a native WebKit dialog blocks the card watchdog; the web
+  // journeys exercise the real grouped prompt.
+  await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
+  const iso = (date) => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
+  const days = { today: iso(new Date()), yesterday: iso(new Date(Date.now() - 86_400_000)) };
+  const habitVault = join(workspace, "habit-vault");
+  await mkdir(join(habitVault, "Daily"), { recursive: true });
+  await mkdir(join(habitVault, "Attachments"), { recursive: true });
+  // Known bytes let this step assert byte preservation exactly. Template
+  // creation of a missing daily note is covered by the web journeys.
+  for (const day of [days.today, days.yesterday]) {
+    await writeFile(join(habitVault, "Daily", `${day}.md`), encode(`Habit day ${day}\n`));
+  }
+  await writeFile(join(habitVault, "Attachments/habits.csv"), encode("date,run:read\n"));
+  const habitWrapper = join(workspace, "pkm-desktop-habit");
+  await writeFile(habitWrapper, `#!/bin/sh\nexport PKM_TEST_RECOVERY_STATE='${state}'\nexec '${desktopBinary}' '${habitVault}' --allow-write\n`);
+  await chmod(habitWrapper, 0o755);
+  session = (await webdriver("POST", "/session", {
+    capabilities: { alwaysMatch: { "tauri:options": { application: habitWrapper } } },
+  })).sessionId;
+  const habits = new Window(session);
+  await habits.until("return document.querySelector('.brand small')?.textContent === 'Local vault'");
+  // Never let a native confirm stall the card watchdog. Prompt text is
+  // recorded if a grant is ever missing.
+  await habits.run(`window.__vaultPrompts = [];
+    window.confirm = (message) => { window.__vaultPrompts.push(message); return true; };`);
+  await habits.click(await habits.button("Hearth"));
+  await habits.until("return document.querySelector('.hearth')?.dataset.empty === 'true'");
+  async function addHabitTemplate(title) {
+    await habits.click(await habits.css("summary[aria-label='Hearth settings']"));
+    await habits.click(await habits.button("Add artifact"));
+    await habits.until(`return !!document.querySelector("dialog[aria-label='Add artifact'] input[type=search]")`);
+    await habits.type(await habits.css("dialog[aria-label='Add artifact'] input[type=search]"), title);
+    await habits.click(await habits.find("xpath",
+      `//dialog[@aria-label='Add artifact']//article[.//h3[normalize-space()='${title}']]//button[normalize-space()='Add']`));
+    await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}']")`);
+  }
+  await addHabitTemplate("Habit tracker · Daily notes");
+  await addHabitTemplate("Habit tracker · CSV file");
+  // Store the same grants the grouped prompt would store: code hash plus a
+  // canonical digest of the declared scopes, checked before every call.
+  const permissionsKey = await habits.run(
+    "return Object.keys(localStorage).find((key) => key.startsWith('frostflake-artifact-permissions:v1:'))");
+  const permissionStore = permissionsKey || `frostflake-artifact-permissions:v1:${encodeURIComponent(habitVault)}`;
+  const layout = (await habits.invoke("hearth_read")).ok.layout;
+  for (const card of layout.cards.filter((entry) => entry.title.startsWith("Habit tracker"))) {
+    const source = (await habits.invoke("hearth_card_read", { id: card.id })).ok.source;
+    const match = /<script type="application\/frostflake-manifest\+json">([\s\S]*?)<\/script>/.exec(source);
+    assert.ok(match, `the habit card ${card.title} declares a manifest`);
+    const capabilities = JSON.parse(match[1]).capabilities;
+    const canonical = JSON.stringify(capabilities.map(({ name, scope }) => ({ name, scope }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+    const grants = capabilities.map((capability) => ({
+      artifactId: `hearth:${card.id}`, capability: capability.name,
+      contentHash: createHash("sha256").update(encode(source)).digest("hex"),
+      scopeDigest: createHash("sha256").update(encode(canonical)).digest("hex"), grantedAt: Date.now(),
+    }));
+    await habits.run(`const data = JSON.parse(localStorage.getItem(arguments[0]) || '{}');
+      data.grants = data.grants.filter((grant) => !arguments[1].some((added) =>
+        added.artifactId === grant.artifactId && added.capability === grant.capability));
+      data.grants.push(...arguments[1]);
+      localStorage.setItem(arguments[0], JSON.stringify(data));`, permissionStore, grants);
+  }
+  // Remount the cards in this same session so the new grants take effect
+  // without losing the just-saved layout or restarting the app.
+  await habits.click(await habits.button("Quick access"));
+  await habits.until("return document.querySelectorAll('article.hearth-card').length === 0");
+  await habits.click(await habits.button("Hearth"));
+  await habits.until("return document.querySelectorAll('article.hearth-card').length === 2");
+  async function inHabitCard(title, action) {
+    await habits.run(`document.querySelector("article.hearth-card[aria-label='${title}']")
+      ?.scrollIntoView({ block: 'center' });`);
+    try {
+      await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] .hearth-card-body button")`);
+    } catch (error) {
+      const state = await habits.run(`return document.querySelector("article.hearth-card[aria-label='${title}']")?.textContent || 'card missing'`);
+      throw new Error(`Habit card ${title} did not start: ${state}`, { cause: error });
+    }
+    return action();
+  }
+  for (const title of ["Habit tracker · Daily notes", "Habit tracker · CSV file"]) {
+    for (const day of [days.today, days.yesterday]) {
+      await inHabitCard(title, async () => {
+        await habits.click(await habits.find("xpath",
+          `//article[@aria-label='${title}']//button[@aria-label='Tick ${day}']`));
+        await habits.until(`return !!document.querySelector("article.hearth-card[aria-label='${title}'] button[aria-label='Untick ${day}']")`);
+      });
+    }
+  }
+  for (const title of ["Habit tracker · Daily notes", "Habit tracker · CSV file"]) {
+    await habits.until(`return [...document.querySelectorAll("article.hearth-card[aria-label='${title}'] p")]
+      .some((node) => node.textContent.includes('Streak: 2 days'))`);
+  }
+  assert.equal(await readFile(join(habitVault, "Daily", `${days.today}.md`), "utf8"),
+    `---\n"run:read": true\n---\nHabit day ${days.today}\n`);
+  assert.equal(await readFile(join(habitVault, "Daily", `${days.yesterday}.md`), "utf8"),
+    `---\n"run:read": true\n---\nHabit day ${days.yesterday}\n`);
+  assert.equal(await readFile(join(habitVault, "Attachments/habits.csv"), "utf8"),
+    `date,run:read\n${days.today},true\n${days.yesterday},true\n`);
+  const desktopPrompts = await habits.run("return window.__vaultPrompts || []");
+  for (const text of desktopPrompts) assert.match(String(text), /run:read/);
+  console.log("vault API habits: daily notes and CSV grants, bytes and streaks verified");
+
   console.log(JSON.stringify({
     sheets_followup: {
       formula: "6", xlsx_bytes: xlsx.length, definition: "type: cards",
       template: "Templates/Project.md",
     },
-    objects: { type: personType.name, note: ada, base: "Person.base" },
+    objects: { type: "Contact", note: ada, base: "Contacts/Contact.base" },
     moved_link_updates: planned,
     sync_config: configText,
     typed_note: meetingPath,
