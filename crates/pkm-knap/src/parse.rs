@@ -311,11 +311,24 @@ fn expression_tokens(source: &str) -> Result<Vec<EToken>, Diagnostic> {
             while index < chars.len() && (chars[index].is_ascii_digit() || chars[index] == '.') {
                 index += 1;
             }
-            let number = chars[start..index].iter().collect::<String>();
-            if number.parse::<f64>().is_err() {
-                return Err(Diagnostic::new(Kind::Parse, "invalid number", 0, 0));
+            if chars
+                .get(index)
+                .is_some_and(|character| character.is_alphabetic())
+            {
+                // `2n` is Knap's every-nth-item shorthand, one token.
+                while index < chars.len()
+                    && (chars[index].is_ascii_alphanumeric() || chars[index] == '_')
+                {
+                    index += 1;
+                }
+                tokens.push(EToken::Ident(chars[start..index].iter().collect()));
+            } else {
+                let number = chars[start..index].iter().collect::<String>();
+                if number.parse::<f64>().is_err() {
+                    return Err(Diagnostic::new(Kind::Parse, "invalid number", 0, 0));
+                }
+                tokens.push(EToken::Num(number));
             }
-            tokens.push(EToken::Num(number));
             continue;
         }
         if current.is_ascii_alphabetic() || current == '_' {
@@ -478,6 +491,7 @@ impl ExprParser {
                     self.position += 1;
                     continue;
                 }
+                EToken::Op(op) if op == "|" && depth == 0 => break,
                 _ => {}
             }
             segments.last_mut().unwrap().push(token.clone());
@@ -569,6 +583,17 @@ impl ExprParser {
             .cloned()
             .ok_or_else(|| Diagnostic::new(Kind::Parse, "expression expected", 0, 0))?;
         self.position += 1;
+        if token == EToken::Op("-".to_owned()) {
+            let next = self
+                .peek()
+                .cloned()
+                .ok_or_else(|| Diagnostic::new(Kind::Parse, "expression expected", 0, 0))?;
+            if let EToken::Num(number) = next {
+                self.position += 1;
+                return Ok(Expr::Lit(Value::Number(format!("-{number}"))));
+            }
+            return Err(Diagnostic::new(Kind::Parse, "unexpected token", 0, 0));
+        }
         Ok(match token {
             EToken::Str(text) => Expr::Lit(Value::Str(text)),
             EToken::Num(number) => Expr::Lit(Value::Number(number)),

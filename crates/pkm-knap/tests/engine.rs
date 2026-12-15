@@ -162,7 +162,7 @@ fn nested_loops_restore_their_loop_metadata() {
     )]);
     let rendered = render(template, &source, &registry, &options(UnknownPolicy::Empty));
     assert!(rendered.errors.is_empty(), "{:?}", rendered.errors);
-    assert_eq!(rendered.output, "1:ab;1/\n2:c;2/");
+    assert_eq!(rendered.output, "1:a\nb;1/\n2:c;2/");
 }
 
 #[test]

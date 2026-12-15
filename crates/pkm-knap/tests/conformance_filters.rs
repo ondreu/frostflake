@@ -273,7 +273,7 @@ fn modify_date(input: &str, instruction: &str) -> Option<(i64, i64, i64, i64, i6
     let split = instruction
         .find(char::is_alphabetic)
         .unwrap_or(instruction.len());
-    let amount = instruction[1..split].parse::<i64>().ok()?;
+    let amount = instruction[1..split].trim().parse::<i64>().ok()?;
     let unit = instruction[split..].trim().to_ascii_lowercase();
     match unit.as_str() {
         "year" | "years" => {
@@ -421,28 +421,66 @@ fn matches_pattern(character: char, pattern: &str, insensitive: bool) -> bool {
     found
 }
 
+fn find_match(text: &str, pattern: &str, insensitive: bool) -> Option<(usize, usize)> {
+    let character_class = pattern
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'));
+    for (start, _) in text.char_indices() {
+        let candidate = &text[start..];
+        if let Some(set) = character_class {
+            let character = candidate.chars().next()?;
+            if matches_pattern(character, set, insensitive) {
+                return Some((start, character.len_utf8()));
+            }
+        } else {
+            let mut length = 0;
+            let mut matched = true;
+            for (index, expected) in pattern.chars().enumerate() {
+                match candidate.chars().nth(index) {
+                    Some(character)
+                        if expected == character
+                            || (insensitive && expected.eq_ignore_ascii_case(&character)) =>
+                    {
+                        length += character.len_utf8();
+                    }
+                    _ => {
+                        matched = false;
+                        break;
+                    }
+                }
+            }
+            if matched {
+                return Some((start, length));
+            }
+        }
+    }
+    None
+}
+
 fn regex_replace(text: &str, expression: &str, replacement: &str) -> Option<String> {
     let pattern = expression.strip_prefix('/')?;
     let end = pattern.rfind('/')?;
     let source = &pattern[..end];
     let flags = &pattern[end + 1..];
+    if source.starts_with('[') && !source.contains(']') {
+        return None;
+    }
     let insensitive = flags.contains('i');
     let all = flags.contains('g');
     let mut output = String::new();
+    let mut rest = text;
     let mut changed = false;
-    for character in text.chars() {
-        if matches_pattern(character, source, insensitive) && (all || !changed) {
-            output.push_str(replacement);
-            changed = true;
-        } else {
-            output.push(character);
+    while let Some((start, length)) = find_match(rest, source, insensitive) {
+        output.push_str(&rest[..start]);
+        output.push_str(replacement);
+        rest = &rest[start + length..];
+        changed = true;
+        if !all {
+            break;
         }
     }
-    if changed {
-        Some(output)
-    } else {
-        Some(text.to_owned())
-    }
+    output.push_str(rest);
+    Some(if changed { output } else { text.to_owned() })
 }
 
 /// Registers every filter the conformance fixtures need. Test-local: the
@@ -517,9 +555,10 @@ pub fn register(registry: &mut Registry) {
         if text.chars().count() <= limit {
             return Some(input.clone());
         }
+        let kept = limit.saturating_sub(suffix.chars().count());
         str_value(format!(
             "{}{suffix}",
-            text.chars().take(limit).collect::<String>()
+            text.chars().take(kept).collect::<String>()
         ))
     });
     registry.register("truncatewords", |input, args, _warnings| {
@@ -564,12 +603,12 @@ pub fn register(registry: &mut Registry) {
             return Some(input.clone());
         };
         let decimals = number(args, 0, 0.0) as usize;
-        str_value(fixed(value, decimals))
+        Some(Value::Number(fixed(value, decimals)))
     });
     registry.register("number_format", |input, args, _warnings| {
         let decimals = number(args, 0, 0.0) as usize;
-        let separator = args.get(1).map_or_else(|| ",".to_owned(), Value::text);
-        let decimal = args.get(2).map_or_else(|| ".".to_owned(), Value::text);
+        let decimal = args.get(1).map_or_else(|| ".".to_owned(), Value::text);
+        let separator = args.get(2).map_or_else(|| ",".to_owned(), Value::text);
         let format = |value: &Value| {
             group_number(
                 value.as_f64().unwrap_or(0.0),
@@ -832,12 +871,8 @@ pub fn register(registry: &mut Registry) {
         let Value::Array(items) = input else {
             return Some(input.clone());
         };
-        let Some(Value::Array(pair)) = args.first() else {
+        let (Some(property), Some(expected)) = (args.first(), args.get(1)) else {
             return Some(input.clone());
-        };
-        let (property, expected) = match pair.as_slice() {
-            [property, expected] => (property, expected),
-            _ => return Some(input.clone()),
         };
         let path = property.text();
         let selected = items
@@ -845,16 +880,16 @@ pub fn register(registry: &mut Registry) {
             .filter(|item| &nested_get(item, &path) == expected)
             .cloned()
             .collect();
-        str_value(json(&Value::Array(selected)))
+        Some(Value::Array(selected))
     });
     registry.register("map", |input, args, _warnings| {
         let Value::Array(items) = input else {
             return Some(input.clone());
         };
         let path = arg(args, 0);
-        str_value(json(&Value::Array(
+        Some(Value::Array(
             items.iter().map(|item| nested_get(item, &path)).collect(),
-        )))
+        ))
     });
     register_markdown(registry);
     register_html(registry);
@@ -949,7 +984,7 @@ fn register_markdown(registry: &mut Registry) {
         str_value(format!("$$\n{}\n$$", input.text()))
     });
     registry.register("comment", |input, _args, _warnings| {
-        str_value(format!("%{}%", input.text()))
+        str_value(format!("%%{}%%", input.text()))
     });
     registry.register("escape_md", |input, _args, _warnings| {
         let mut output = String::new();
@@ -962,7 +997,8 @@ fn register_markdown(registry: &mut Registry) {
         str_value(output)
     });
     registry.register("hard_break", |input, _args, _warnings| {
-        let lines = input.text().split('\n').collect::<Vec<_>>();
+        let text = input.text();
+        let lines = text.split('\n').collect::<Vec<_>>();
         str_value(
             lines
                 .iter()
@@ -1002,7 +1038,7 @@ fn register_markdown(registry: &mut Registry) {
         let title = arg(args, 1);
         let collapsed = args.get(2).is_some_and(Value::truthy);
         str_value(format!(
-            "> [!{kind}]{}{}\n> {}",
+            "> [!{kind}]{} {}\n> {}",
             if collapsed { "-" } else { "" },
             title,
             input.text().replace('\n', "\n> ")
@@ -1105,18 +1141,18 @@ fn register_markdown(registry: &mut Registry) {
             }
         };
         match input {
-            Value::Array(items) => array_value(
+            Value::Array(items) => Some(Value::Array(
                 items
                     .iter()
-                    .map(|item| wikilink(&item.text(), ""))
+                    .map(|item| Value::Str(wikilink(&item.text(), "")))
                     .collect(),
-            ),
-            Value::Object(entries) => array_value(
+            )),
+            Value::Object(entries) => Some(Value::Array(
                 entries
                     .iter()
-                    .map(|(target, text)| wikilink(target, &text.text()))
+                    .map(|(target, text)| Value::Str(wikilink(target, &text.text())))
                     .collect(),
-            ),
+            )),
             other => str_value(wikilink(&other.text(), &alias)),
         }
     });
@@ -1176,24 +1212,33 @@ fn table(input: &Value, args: &[Value], pretty: bool) -> String {
     let mut rows: Vec<Vec<String>> = Vec::new();
     match input {
         Value::Array(items) => {
-            for item in items {
-                match item {
-                    Value::Object(entries) => {
-                        if columns.is_empty() {
-                            columns = entries.iter().map(|(key, _)| key.clone()).collect();
+            let scalars = items
+                .iter()
+                .all(|item| !matches!(item, Value::Object(_) | Value::Array(_)));
+            if scalars && columns.len() > 1 {
+                for chunk in items.chunks(columns.len()) {
+                    rows.push(chunk.iter().map(Value::text).collect());
+                }
+            } else {
+                for item in items {
+                    match item {
+                        Value::Object(entries) => {
+                            if columns.is_empty() {
+                                columns = entries.iter().map(|(key, _)| key.clone()).collect();
+                            }
+                            rows.push(
+                                columns
+                                    .iter()
+                                    .map(|key| item.get(key).map_or_else(String::new, Value::text))
+                                    .collect(),
+                            );
                         }
-                        rows.push(
-                            columns
-                                .iter()
-                                .map(|key| item.get(key).map_or_else(String::new, Value::text))
-                                .collect(),
-                        );
-                    }
-                    Value::Array(cells) => {
-                        rows.push(cells.iter().map(Value::text).collect());
-                    }
-                    other => {
-                        rows.push(vec![other.text()]);
+                        Value::Array(cells) => {
+                            rows.push(cells.iter().map(Value::text).collect());
+                        }
+                        other => {
+                            rows.push(vec![other.text()]);
+                        }
                     }
                 }
             }
@@ -1301,8 +1346,10 @@ fn register_html(registry: &mut Registry) {
     });
     registry.register("replace_tags", |input, args, _warnings| {
         let mut output = input.text();
-        let from = arg(args, 0);
-        let to = arg(args, 1);
+        let (from, to) = match args.first() {
+            Some(Value::Array(pair)) if pair.len() == 2 => (pair[0].text(), pair[1].text()),
+            _ => (arg(args, 0), arg(args, 1)),
+        };
         output = output
             .replace(&format!("<{from}"), &format!("<{to}"))
             .replace(&format!("</{from}"), &format!("</{to}"));
