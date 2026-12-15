@@ -81,7 +81,9 @@ Only actionable, not-yet-done items are listed; completed work is in the history
 
 - The user's UI branch `iris/ui-refine-foundations` is integrated (`0fcfc1c9`, six green jobs): Bases views, anchored sidebar and format bar from the UI branch; main's grid, task modal and history won the conflicts; sheets lazy-module cap 420,000 (Bases evaluator moved there).
 
-Running Iris tasks (December 15, morning): `iris/grid-parity` (full-tab Markdown grid parity), `iris/dev-dana2` (Dev for the Dana run 2 FIX items; user go, December 15 ~05:40 UTC; a Dana run 3 follows if it lands quickly), `iris/import-preview` (Plainva item 4). Each merges after six green jobs on a SHA containing main.
+- Markdown grid parity merged (`ad73a66b`, six green jobs): range selection with arrows and Shift, Ctrl+Home/End, Tab/Enter, TSV copy and paste, grid undo/redo, view-only sort with "Keep this order", view-only column filter, one-time sum/average/count/min/max; live formulas stay CSV-only ([parity](docs/design/grid-parity.md)).
+
+Running Iris tasks (December 15, morning): `iris/dev-dana2` (Dev for the Dana run 2 FIX items; user go, December 15 ~05:40 UTC; a Dana run 3 follows if it lands quickly), `iris/import-preview` (Plainva item 4). Each merges after six green jobs on a SHA containing main.
 
 - Knap slice 2 merged December 15 (185/188 fixtures). Open: Knap slice 3 (remove the old template façade).
 
