@@ -395,10 +395,13 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .link-local { color: var(--accent-ink); }
 .unit hr { border: none; border-top: 1px solid var(--line-2); margin: 12px 0; }
 ::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); }
-.u-table { overflow-x: auto; }
-.u-table table { border-collapse: collapse; font-size: 14px; line-height: 1.5; }
-.u-table th, .u-table td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
-.u-table th { color: var(--ink); font-weight: 600; border-bottom-color: var(--line-2); }
+/* Markdown tables: an 8px outer outline, hairline rules and one-line empty rows. */
+.u-table { overflow-x: auto; border: 1px solid var(--color-border); border-radius: 8px; background: var(--panel); }
+.u-table table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.5; }
+.u-table :is(th, td) { height: var(--row-height); min-width: 6em; padding: 6px 12px;
+  border-bottom: 1px solid var(--color-border); text-align: left; vertical-align: middle; }
+.u-table th { color: var(--ink); font-weight: 600; }
+.u-table :is(th, td):empty::after { content: "\00a0"; }
 .u-props { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; padding: 10px 14px; border-radius: var(--r-card); background: var(--panel-2); font-size: 12.5px; line-height: 1.5; }
 .u-props > div { display: contents; }
 .u-props dt { color: var(--faint); }
@@ -442,6 +445,12 @@ dialog.settings::backdrop { background: rgba(26, 25, 22, .22); }
 .artifact-permission-group h3 { margin: 0 0 8px; overflow-wrap: anywhere; font-size: 12px; font-weight: 600; }
 .artifact-permission-group ul { list-style: none; margin: 0; padding: 0; }
 .artifact-permission-group li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 12px; }
+.artifact-grant-options { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.artifact-grant-options h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; }
+.artifact-grant-options ul { display: grid; gap: 8px; list-style: none; margin: 8px 0 0; padding: 0; }
+.artifact-grant-options li { display: grid; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--panel-2); }
+.artifact-grant-options li strong { font-size: 12px; overflow-wrap: anywhere; }
+.artifact-grant-options li p { margin: 0; }
 .set-row .txt { min-width: 0; }
 .set-row .txt b { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
 .set-row .txt span { display: block; font-size: 11.5px; color: var(--muted); line-height: 1.45; }

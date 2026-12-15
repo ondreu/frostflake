@@ -74,12 +74,21 @@ async function waitForBytes(page, path, wanted) {
 }
 
 async function importFixture(page) {
+  const explorer = dockExplorer(page);
+  if (await explorer.count()) await explorer.click();
   await page.getByRole("button", { name: "Import synthetic fixture" }).click();
   await page.getByText("Imported the synthetic fixture.").waitFor();
 }
 
+function dockExplorer(page) {
+  return page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" });
+}
+
 async function openNote(page) {
+  const explorer = dockExplorer(page);
+  if (await explorer.count()) await explorer.click();
   const files = page.locator('nav[aria-label="Files"]');
+  await files.waitFor();
   const parts = notePath.split("/");
   for (let depth = 1; depth < parts.length; depth += 1) {
     const folder = files.locator(`button[title="${parts.slice(0, depth).join("/")}"]`);
@@ -121,7 +130,8 @@ try {
   await mkdir(outDir, { recursive: true });
   const { context, page } = await openPhone(browser, url);
   await importFixture(page);
-  assert.equal(await page.locator(".phone-list").count(), 1, "the phone shell starts on the list");
+  await dockExplorer(page).click();
+  assert.equal(await page.locator(".phone-list").count(), 1, "the explorer dock opens the note list");
   assert.ok(await page.locator(".phone-list nav[aria-label='File explorer']").count() || await page.locator(".phone-list nav[aria-label='Files']").count(), "the note list is visible");
 
   // The dock: Home, Inbox, Capture, Tasks, Daily, and AI, in that order (the web
@@ -130,7 +140,7 @@ try {
   // Inbox and Tasks gain their counts once the notes load, so the labels are
   // compared without them.
   const dockLabels = async () => (await dock.getByRole("button").allTextContents()).map((text) => text.replace(/\d+$/, ""));
-  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Capture", "Tasks", "Daily", "AI"]);
+  assert.deepEqual(await dockLabels(), ["Home", "Inbox", "Capture", "Tasks", "Daily", "AI", "Explorer"]);
   const badge = async (name) => Number(await dock.getByRole("button", { name: new RegExp(`^${name}`) }).locator("em.badge").textContent({ timeout: 10_000 }));
   const inboxCount = await badge("Inbox");
   assert.ok(inboxCount > 0, `the Inbox badge counts the unprocessed captures: ${inboxCount}`);
@@ -173,6 +183,8 @@ try {
   assert.equal(await dock.getByRole("button", { name: "AI", exact: true }).getAttribute("aria-current"), "page");
   assert.equal(await page.locator(".phone-list").count(), 0);
   await dock.getByRole("button", { name: "Home" }).click();
+  await page.locator(".phone-tab .hearth").waitFor();
+  await dockExplorer(page).click();
   await page.locator(".phone-list").waitFor();
 
   // List -> note -> list through the back button and history.
@@ -302,6 +314,8 @@ try {
   const objects = await openPhone(browser, url);
   await importFixture(objects.page);
   const home = objects.page;
+  await dockExplorer(home).click();
+  await home.locator('nav[aria-label="Files"]').waitFor();
   await home.getByRole("button", { name: "New object", exact: true }).waitFor();
   assert.equal(await home.locator(".phone-list .new-object-row:visible").count(), 0,
     "Home shows the floating button, not the sidebar's");
@@ -344,7 +358,9 @@ try {
   const drawingPage = drawingPhone.page;
   await importFixture(drawingPage);
   const PHONE_DRAWING = "Drawings/Pump.excalidraw.md";
+  await dockExplorer(drawingPage).click();
   const phoneFiles = drawingPage.locator('nav[aria-label="Files"]');
+  await phoneFiles.waitFor();
   const drawingsFolder = phoneFiles.locator('button[title="Drawings"]');
   if ((await drawingsFolder.getAttribute("aria-expanded")) !== "true") await drawingsFolder.click();
   await phoneFiles.locator(`button[title="${PHONE_DRAWING}"]`).click();
