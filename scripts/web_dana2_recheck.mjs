@@ -214,14 +214,15 @@ try {
       await page.keyboard.type("mermaid");
       await page.keyboard.press("Enter");
       await page.waitForTimeout(1500);
-      const diagrams = await page.locator("figure.mermaid").count();
-      if (!diagrams) {
-        const preview = await page.locator(".preview").innerText();
-        const fences = await page.locator(".unit.k-fence").evaluateAll((nodes) => nodes.map((node) => node.innerHTML.slice(0, 300)));
-        const dialogs = await page.locator("dialog").count();
-        throw new Error(`the inserted Mermaid block did not render: fences=${JSON.stringify(fences)} dialogs=${dialogs} preview=${preview.slice(-260)}`);
+      // The Insert block asks the new diagram to open its visual editor
+      // directly; a successful pick needs no extra menu click.
+      const visual = page.locator('dialog[aria-label="Visual diagram editor"]');
+      if (await visual.count()) {
+        await visual.getByRole("heading", { name: "Visual diagram editor" }).waitFor();
+        await capture(page, "mermaid_visual_editor");
+        return;
       }
-      await page.locator("figure.mermaid").first().waitFor({ state: "attached" });
+      await page.locator("figure.mermaid").first().waitFor({ state: "attached", timeout: 12_000 });
       await page.locator('summary[aria-label="Diagram options"]').first().click();
       await page.locator("[data-mermaid-visual]").first().click();
       await page.getByRole("heading", { name: "Visual diagram editor" }).waitFor({ timeout: 12_000 });
