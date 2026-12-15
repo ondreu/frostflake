@@ -369,8 +369,8 @@ fn parse_top_level(source: &str) -> Result<Vec<(String, Json)>, PinError> {
     }
     // serde_json::from_str rejects trailing content after the value, as
     // before.
-    let parsed: TopFields = serde_json::from_str(source)
-        .map_err(|error| PinError::InvalidPinned(error.to_string()))?;
+    let parsed: TopFields =
+        serde_json::from_str(source).map_err(|error| PinError::InvalidPinned(error.to_string()))?;
     Ok(parsed.0)
 }
 
