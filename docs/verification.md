@@ -2542,3 +2542,6 @@ Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop 
 
 ## Combined gate December 14, 2026 (`claude/gate-c4`, `225735c9`)
 Contents: `iris/safety-net-2` (timeline, Recently deleted, write hooks), `iris/offline-flake` (service-worker update checks serialized; table-to-CSV round trip verified on web and desktop), `iris/websync-flake`, `iris/fix-graph-1214` (interactive force graph). Each branch was 6/6 on its own. Run 49409598896: first attempt web failed in `scripts/web_drafts.mjs` `twoTabsMerge` (`page.reload` 30 s timeout); rerun of the failed job on the same SHA green, so all six jobs passed (check, web, desktop, docker, windows, supply-chain). The `twoTabsMerge` reload timeout is a flake candidate to watch.
+
+## Bug hunt 1214b (`claude/gate-bh2`, `a3cf6ebc`, December 15, 2026)
+Run 49420295947: all six jobs green after one rerun. First desktop attempt failed `scripts/desktop_window.mjs:867` (draft lost across an app restart: file held only the base text); the rerun on the same SHA passed. Intermittent data-safety check failure under investigation (`frostflake-draft-restart-flake`).
