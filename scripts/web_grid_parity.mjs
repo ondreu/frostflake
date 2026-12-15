@@ -155,7 +155,8 @@ try {
       assert.equal((await grid.locator("tbody tr").first().innerText()).includes("Desk"), true, "view sort puts Desk first");
       assert.equal(await source(page, notePath), before, "view sort writes nothing");
 
-      await dialog.getByLabel("Filter rows").fill("Desk");
+      // The filter is column-scoped: column B holds 10 for Desk.
+      await dialog.getByLabel("Filter rows").fill("10");
       assert.equal(await grid.locator("tbody tr").count(), 2, "the header and one matching row stay");
       assert.equal(await source(page, notePath), before, "view filter writes nothing");
       assert.match(await dialog.locator(".grid-status").innerText(), /Showing 1 of 3 rows/);
