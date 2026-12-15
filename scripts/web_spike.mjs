@@ -4457,6 +4457,22 @@ async function csvTables(kind, url) {
     assert.equal(await page.getByRole("button", { name: "Add formula", exact: true }).count(), 0,
       "a converted table must not ask to convert again");
 
+    // N11: CRLF, no trailing newline, and text right after the table. Every
+    // byte outside the converted unit must survive exactly.
+    const exactPath = "Data/CSV convert exact.md";
+    const prefix = "Intro line\r\n\r\n";
+    const exactTable = "| Name | Qty |\r\n| --- | --- |\r\n| Pears | 3 |";
+    const suffix = "\r\nRight after.\r\nTail without newline";
+    await putExternal(page, exactPath, encode(prefix + exactTable + suffix));
+    await page.reload();
+    await openNote(page, exactPath, "preview");
+    await page.getByRole("button", { name: "Add formula", exact: true }).click();
+    await page.getByRole("button", { name: "Convert to a CSV block in this note" }).click();
+    const exactWant = `${prefix}\`\`\`csv\r\nName,Qty\r\nPears,3\r\n\`\`\`\r\n${suffix}`;
+    await waitForBytes(page, exactPath, encode(exactWant));
+    assert.equal((await exportStore(page))[exactPath].toString("utf8"), exactWant,
+      "conversion changes only the table's own bytes");
+
     // 3. The other choice saves a CSV file in the attachments folder and
     // embeds it in place of the table.
     const asFile = "Data/CSV convert file.md";

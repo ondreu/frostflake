@@ -110,6 +110,7 @@ try {
     "Block.md": table("\n"),
     "File.md": table("\n"),
     "Crlf.md": table("\r\n"),
+    "Exact.md": `Intro line\r\n\r\n${table("\r\n")}Right after.\r\nTail without newline`,
     "Formula.md": table("\n"),
   };
   for (const [name, bytes] of Object.entries(notes)) await writeFile(join(vault, name), bytes);
@@ -166,6 +167,12 @@ try {
   await convert("Crlf.md", fileChoice);
   assert.equal(await diskBytes(join(vault, "Crlf.md"), "![[Crlf.csv]]\r\n"), "![[Crlf.csv]]\r\n");
   assert.equal((await readFile(join(vault, "Attachments/Crlf.csv"))).toString("utf8"), "Name,Qty\r\nPump,6");
+
+  // 4. CRLF, no trailing newline and text right after the table: only table
+  // bytes may change (N11 byte-exact check on the desktop host).
+  const exactWant = `Intro line\r\n\r\n${fence("\r\n")}Right after.\r\nTail without newline`;
+  await convert("Exact.md", blockChoice);
+  assert.equal(await diskBytes(join(vault, "Exact.md"), exactWant), exactWant);
 
   // Formula computation is verified by the web harness (same shared UI);
   // WebKitWebDriver's controlled-input path does not commit a replacement
