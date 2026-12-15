@@ -2133,7 +2133,7 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Row 1, column 2").fill("3");
   await page.evaluate(() => window.releaseEdit());
   await page.locator('.preview [data-cell="1:0"]', { hasText: "Valve | big" }).waitFor();
-  assert.equal(await page.getByLabel("Row 1, column 2").inputValue(), "3", "the typed text survives the redraw");
+  assert.equal(await page.getByLabel("Row 1, column 2").evaluate((cell) => cell.value ?? cell.textContent), "3", "the typed text survives the redraw");
   await page.getByLabel("Row 1, column 2").press("Enter");
   await waitForBytes(page, GATED, encode(gatedText.replace("| Valve | 2 |", "| Valve \\| big | 3 |")));
   // Both cells land when the second one is saved before the first save
@@ -4311,7 +4311,7 @@ async function markdownGrid(kind, url) {
     // Markdown tables have no formula bar and no recalculation button.
     assert.equal(await dialog.getByRole("button", { name: "Recalculate", exact: true }).count(), 0);
     const downloadPending = page.waitForEvent("download");
-    await dialog.getByText("Export", { exact: true }).click();
+    await dialog.getByLabel("Export", { exact: true }).click();
     await dialog.getByRole("button", { name: "Export Markdown" }).click();
     const download = await downloadPending;
     assert.equal(download.suggestedFilename(), "table.md");
@@ -4429,6 +4429,11 @@ async function csvTables(kind, url) {
     await page.getByText("Formulas need a CSV table. Convert this table?").waitFor();
     await page.getByRole("button", { name: "Convert to a CSV block in this note" }).click();
     await waitForBytes(page, inNote, encode("```csv\nName,Qty\nPump,6\n```\n"));
+    // F13: the open note must follow the conversion; the Markdown table and
+    // its "Add formula" conversion prompt are gone, replaced by the CSV grid.
+    await page.getByText("Formulas need a CSV table. Convert this table?").waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("button", { name: "Add formula", exact: true }).count(), 0,
+      "a converted table must not ask to convert again");
 
     // 3. The other choice saves a CSV file in the attachments folder and
     // embeds it in place of the table.

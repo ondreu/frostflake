@@ -17,7 +17,11 @@ export function downloadGrid(name: string, type: string, text: string) {
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
+  // Firefox needs the anchor in the document before a programmatic click.
+  link.style.display = "none";
+  document.body.append(link);
   link.click();
+  link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
