@@ -39,7 +39,7 @@ try {
       await store.put(".trash/gone.md", new TextEncoder().encode("gone"));
       const before = await store.files();
       const made = await backup.buildBackup(store, { includeTrash: false }, new Date("2026-12-15T12:00:00Z"));
-      const verified = backup.verifyBackupZip(made.bytes, made.manifest);
+      const verified = await backup.verifyBackupZip(made.bytes, made.manifest);
       let refused = false;
       const damaged = made.bytes.slice();
       const at = damaged.findIndex((byte, index) => byte === 0x0d && damaged[index + 1] === 0x0a);

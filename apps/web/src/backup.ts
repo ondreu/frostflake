@@ -97,7 +97,7 @@ export async function buildBackup(
   u16(out, central.length); u16(out, central.length);
   u32(out, directorySize); u32(out, directoryOffset); u16(out, 0);
   const bytes = Uint8Array.from(out);
-  if (!verifyBackupZip(bytes, manifest)) throw new Error("backup verification failed");
+  if (!await verifyBackupZip(bytes, manifest)) throw new Error("backup verification failed");
   const name = downloadName(now);
   return {
     name, bytes, manifest,
@@ -139,14 +139,17 @@ export function readBackupZip(bytes: Uint8Array): ReadEntry[] {
 }
 
 /** The same check the Rust host applies before a backup is accepted. */
-export function verifyBackupZip(bytes: Uint8Array, manifest: WebManifest): boolean {
+export async function verifyBackupZip(bytes: Uint8Array, manifest: WebManifest): Promise<boolean> {
   try {
     const entries = readBackupZip(bytes);
     if (entries.length !== manifest.entries.length + 1) return false;
     const row = entries.find((entry) => entry.name === MANIFEST_NAME);
     if (!row || JSON.parse(new TextDecoder().decode(row.data)).schema !== manifest.schema) return false;
-    return manifest.entries.every((entry) => entries.some((found) =>
-      found.name === entry.path && found.size === entry.size && found.data.length === entry.size));
+    for (const entry of manifest.entries) {
+      const found = entries.find((candidate) => candidate.name === entry.path);
+      if (!found || found.size !== entry.size || await sha256(found.data) !== entry.sha256) return false;
+    }
+    return true;
   } catch {
     return false;
   }
