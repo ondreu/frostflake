@@ -28,6 +28,26 @@ function fixedCapability(source: string): { capability: ArtifactCapability; labe
   };
 }
 
+/**
+ * Plain-language wording for a vault capability prompt. The declared scope
+ * keys are internal property names and must never appear in a question the
+ * user has to answer.
+ */
+export function vaultPermissionCopy(info: { kind: "daily" | "csv"; read: string[]; write: string[]; path?: string }):
+  { target: string; read: string; write: string } {
+  return info.kind === "csv"
+    ? {
+      target: info.path ?? t("artifactGrant.csvFile", "your table file"),
+      read: t("artifactGrant.promptReadColumns", "the dates and columns shown in that file"),
+      write: t("artifactGrant.promptWriteRow", "one dated row when you tick a day"),
+    }
+    : {
+      target: t("artifact.vaultDailyNotes", "your daily notes"),
+      read: t("artifactGrant.promptReadDaily", "the dates you choose from your daily notes"),
+      write: t("artifactGrant.promptWriteDaily", "a tick on the note for that day"),
+    };
+}
+
 /** Read the user's Hearth cards and describe the access each one asks for. */
 export async function findGrantOptions(host?: NoteHost): Promise<GrantOption[]> {
   if (!host?.hearthRead || !host.hearthArtifactRead) return [];

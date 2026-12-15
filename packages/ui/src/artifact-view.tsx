@@ -8,6 +8,7 @@ import {
   grantArtifactPermission, hasArtifactPermission, hasVaultArtifactPermission, subscribeArtifactPermissions,
   type ArtifactCapability,
 } from "./artifact-permissions";
+import { vaultPermissionCopy } from "./artifact-grants.ts";
 import type { VaultManifest } from "./artifact-vault-api.ts";
 type VaultApiModule = typeof import("./artifact-vault-api.ts");
 type VaultBinding = { manifest: VaultManifest; module: VaultApiModule; digest: string; label: string };
@@ -257,10 +258,10 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
     const binding = vaultApiRef.current ?? vaultApi;
     if (!binding || !hash || !permitted("run")) return false;
     const info = binding.module.describeVaultManifest(binding.manifest);
-    const target = info.kind === "csv" ? info.path : t("artifact.vaultDailyNotes", "your daily notes");
+    const copy = vaultPermissionCopy(info);
     const text = t("artifact.vaultPermissionPrompt",
-      "{artifact} wants to use {target}.\n• Read {read} for dates you choose, up to {days} days back.\n• Set {write} on that date; for daily notes a missing note is created from your daily template, for CSV one keyed row is added.\nIt cannot open other files, change other text, columns or properties, or choose paths. If a file changes after it was read, the write is refused. You will be asked again if this card's code changes.\nAllow?",
-      { artifact: title || instance, target, read: info.read.join(", ") || "—", write: info.write.join(", ") || "—", days: String(info.maxDays) });
+      "{artifact} wants to use {target}.\n• {read}, up to {days} days back.\n• {write}.\nIt cannot open other files, change other text, columns or properties, or choose paths. If a file changes after it was read, the write is refused. You will be asked again if this card's code changes.\nAllow?",
+      { artifact: title || instance, target: copy.target, read: copy.read, write: copy.write, days: String(info.maxDays) });
     if (!await askPermission(text)) return false;
     for (const capability of binding.manifest.capabilities.map((item) => item.name)) {
       if (permissionVaultKey) grantArtifactPermission(permissionVaultKey, instance, capability as ArtifactCapability, hash, binding.digest, binding.label);
