@@ -336,10 +336,9 @@ try {
   // Restart: the decision survived, and the vault opens writable with no
   // confirmation. Revoking makes it read-only again, byte for byte.
   window = await launch(obsidian);
-  // Keep both contracts: the welcome screen uses the plain folder label,
-  // and a restarted vault is reopened through Settings → Switch vault.
-  await window.until("return document.querySelector('.welcome h1') !== null");
-  await window.until("return document.querySelector('button.welcome-choice[aria-label=\"Open a folder of notes…\"]') !== null");
+  // The plain "Open a folder of notes…" label is asserted in the welcome
+  // flow above; after a restart this vault opens directly, so use the
+  // Settings → Switch vault path.
   await window.until("return document.querySelector('header .subtitle') !== null");
   await window.click(await window.css(".side-foot button[aria-label='Settings']"));
   await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']/button[normalize-space()='Vault']"));
