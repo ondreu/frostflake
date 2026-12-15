@@ -1005,7 +1005,9 @@ export function pendingSeparator(
   if (afterKind === "list_item" || afterKind === "list_paragraph" || afterKind === "quote") return "\n";
   // A line typed into a pending paragraph may itself start a list or quote;
   // its continuation must stay in that block, not become a new paragraph.
-  if (/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.test(firstLine) || /^[ \t]*>/.test(firstLine)) return "\n";
+  if (/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.test(firstLine)
+    || /^[ \t]*>/.test(firstLine)
+    || /^[ \t]*(?:`{3,}|~{3,}|\$\$)/.test(firstLine)) return "\n";
   return "\n\n";
 }
 
