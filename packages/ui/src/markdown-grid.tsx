@@ -33,7 +33,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
   const [at, setAt] = useState<GridPosition>({ row: 0, column: 0 });
   const [anchor, setAnchor] = useState<Position>({ row: 0, column: 0 });
   const [query, setQuery] = useState("");
-  const [filterColumn, setFilterColumn] = useState(0);
+  const [filterColumn, setFilterColumn] = useState(-1);
   const [filterMode, setFilterMode] = useState<FilterMode>("contains");
   const [sort, setSort] = useState<boolean | null>(null);
   const [freeze, setFreeze] = useState(false);
@@ -219,6 +219,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
         <select aria-label={t("grid.filterColumn", "Filter column")} value={filterColumn}
           onChange={(event) => setFilterColumn(Number(event.currentTarget.value))}>
           {Array.from({ length: width }, (_, index) => <option key={index} value={index}>{columnName(index)}</option>)}
+          <option value={-1}>{t("grid.allColumns", "All columns")}</option>
         </select>
         <select aria-label={t("grid.filterMode", "Filter condition")} value={filterMode}
           onChange={(event) => setFilterMode(event.currentTarget.value as FilterMode)}>

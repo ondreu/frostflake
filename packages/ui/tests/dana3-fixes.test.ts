@@ -24,8 +24,8 @@ test("N5 Keep this order clears the view sort so the grid shows the saved order"
 });
 
 test("N6 Filter rows searches all columns by default", () => {
-  has(src("markdown-grid.tsx"), /const \[filterColumn, setFilterColumn\] = useState\(0\);/,
-    "column A is the default filter column");
+  has(src("markdown-grid.tsx"), /const \[filterColumn, setFilterColumn\] = useState\(-1\);/,
+    "all columns are the default filter scope");
 });
 
 test("N12 clearing a view sort clears its status line", () => {

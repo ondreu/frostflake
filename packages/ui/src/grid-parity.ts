@@ -10,6 +10,7 @@ export type View = {
   sort: { column: number; direction: SortDirection } | null;
   filter: { column: number; mode: FilterMode; query: string } | null;
 };
+/** A filter column of -1 means the query searches every cell in the row. */
 export type Bounds = { rows: number; columns: number };
 
 export const emptyView: View = { sort: null, filter: null };
@@ -64,7 +65,9 @@ export function compareCells(a: string, b: string): number {
 export function displayedOrder(rows: string[][], view: View): number[] {
   const indices = rows.map((_, index) => index).slice(1);
   const filter = view.filter;
-  const kept = filter ? indices.filter((index) => matches(rows[index]?.[filter.column] ?? "", filter)) : indices;
+  const kept = filter ? indices.filter((index) => filter.column < 0
+    ? (rows[index] ?? []).some((cell) => matches(cell, filter))
+    : matches(rows[index]?.[filter.column] ?? "", filter)) : indices;
   const sort = view.sort;
   if (!sort) return [0, ...kept];
   const direction = sort.direction === "descending" ? -1 : 1;

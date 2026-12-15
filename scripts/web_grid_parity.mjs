@@ -133,19 +133,25 @@ try {
       assert.equal(pasted.replace(/\| Řepa \| 9 \| 7 \||\| Desk \| 8 \| 6 \|/g, ""),
         before.replace(/\| Řepa \| 2 \| 2,5 \||\| Desk \| 10 \| 12 \|/g, ""), "paste rewrites only the pasted cells");
 
-      // The full grid claims Ctrl+Z itself: each pasted cell is one undoable
-      // revision-checked edit, so step back until the original bytes return.
+      // One undo step reverses the whole four-cell paste, from either the
+      // toolbar button or the keyboard. One redo puts all four cells back.
       await grid.locator('[data-grid-cell="A2"]').click();
-      for (let step = 0; step < 8 && (await source(page, notePath)) !== before; step += 1) {
-        await page.keyboard.press("Control+z");
-        await page.waitForTimeout(150);
-      }
-      assert.equal(await source(page, notePath), before, "undo restored every pasted cell");
-      for (let step = 0; step < 8 && (await source(page, notePath)) !== pasted; step += 1) {
-        await page.keyboard.press("Control+Shift+z");
-        await page.waitForTimeout(150);
-      }
-      assert.equal(await source(page, notePath), pasted, "redo restored every pasted cell");
+      await dialog.getByRole("button", { name: "Undo", exact: true }).click();
+      await waitSource(page, notePath, (text) => text === before);
+      await dialog.getByRole("button", { name: "Redo", exact: true }).click();
+      await waitSource(page, notePath, (text) => text === pasted);
+
+      // Escape while the cell bar is editing cancels the edit but keeps the
+      // full grid open; Escape with no edit closes it.
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await page.keyboard.press("Enter");
+      await dialog.locator(".cell-bar input").fill("99");
+      await page.keyboard.press("Escape");
+      assert.equal(await source(page, notePath), pasted, "Escape did not commit the cell");
+      assert.equal(await dialog.count(), 1, "Escape in a cell keeps the grid open");
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
       await capture(page, "full-grid-desktop-light-comfortable");
     } finally { await context.close(); }
   });
@@ -162,8 +168,17 @@ try {
       await dialog.getByRole("button", { name: "Sort column descending (view only)" }).click();
       assert.equal((await grid.locator("tbody tr").nth(1).innerText()).includes("Desk"), true, "view sort puts Desk first");
       assert.equal(await source(page, notePath), before, "view sort writes nothing");
+      assert.match(await dialog.locator(".grid-status").innerText(), /Sorted in the view/);
+      await dialog.getByRole("button", { name: "Sort column descending (view only)" }).click();
+      assert.equal(await dialog.locator(".grid-status").count(), 0, "clearing the sort clears its status");
+      await dialog.getByRole("button", { name: "Sort column descending (view only)" }).click();
 
-      // The filter is column-scoped: column B holds 10 for Desk.
+      // With no column chosen the filter searches names in every column.
+      await dialog.getByLabel("Filter rows").fill("Řepa");
+      assert.equal(await grid.locator("tbody tr").count(), 2, "the header and the named row stay");
+      await dialog.getByLabel("Filter rows").fill("");
+      // A column choice stays optional and still scopes the search.
+      await dialog.getByLabel("Filter column").selectOption("1");
       await dialog.getByLabel("Filter rows").fill("10");
       assert.equal(await grid.locator("tbody tr").count(), 2, "the header and one matching row stay");
       assert.equal(await source(page, notePath), before, "view filter writes nothing");
@@ -173,6 +188,9 @@ try {
       await dialog.getByRole("button", { name: "Keep this order" }).click();
       const kept = await waitSource(page, notePath, (text) => text.indexOf("| Desk") < text.indexOf("| Řepa"));
       assert.notEqual(kept, before);
+      assert.ok((await grid.locator("tbody tr").nth(1).innerText()).includes("Desk"),
+        "the grid shows the saved order, not a second view sort");
+      assert.doesNotMatch(await dialog.locator(".grid-status").innerText(), /Sorted in the view/);
       await grid.locator('[data-grid-cell="A2"]').click();
       await page.keyboard.press("Control+z");
       await waitSource(page, notePath, (text) => text === before);

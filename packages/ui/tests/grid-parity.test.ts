@@ -79,6 +79,11 @@ test("view filter hides rows but leaves the note rows and header alone", () => {
   assert.deepEqual(table[3], ["Book", "1 200", "3"], "the filtered-out row stays in the table");
 });
 
+test("a filter with no column chosen searches every column", () => {
+  const view = { sort: null, filter: { column: -1, mode: "contains" as const, query: "2,5" } };
+  assert.deepEqual(displayedOrder(table, view), [0, 1, 4], "the price column matches too");
+});
+
 test("filter and sort compose on the same view", () => {
   const view = {
     sort: { column: 2, direction: "ascending" as const },
