@@ -55,3 +55,38 @@ fn invalid_csv_reports_an_error_instead_of_values() {
     assert!(output.get("error").is_some());
     assert!(output.get("values").is_none());
 }
+
+/// The full-tab CSV grid keeps evaluating formulas after the Markdown grid
+/// gains its own spreadsheet tools. This pins the shared host path:
+/// `sheet_formulas_json` is what web and desktop call for the grid's display.
+#[test]
+fn csv_formulas_still_evaluate_in_the_full_grid() {
+    let csv = "Item,Qty,Price,Total\r\nŘepa,2,3,=B2*C2\r\nDesk,10,2,=B3*C3\r\n";
+    let output: serde_json::Value = serde_json::from_str(&sheet_formulas_json(csv)).unwrap();
+    assert_eq!(output["values"][1][3], "6");
+    assert_eq!(
+        output["values"][2][3], "20",
+        "formula values use CRLF rows and diacritics"
+    );
+    assert!(output.get("error").is_none());
+
+    // A grid cell edit changes only that cell; the formulas are still live.
+    let patch: serde_json::Value = serde_json::from_str(&cell_edit_json(csv, 1, 1, "7")).unwrap();
+    let start = patch["start_byte"].as_u64().unwrap() as usize;
+    let end = patch["end_byte"].as_u64().unwrap() as usize;
+    let mut edited = String::new();
+    edited.push_str(&csv[..start]);
+    edited.push_str(patch["replacement"].as_str().unwrap());
+    edited.push_str(&csv[end..]);
+    assert_eq!(
+        edited,
+        "Item,Qty,Price,Total\r\nŘepa,7,3,=B2*C2\r\nDesk,10,2,=B3*C3\r\n"
+    );
+    let after: serde_json::Value = serde_json::from_str(&sheet_formulas_json(&edited)).unwrap();
+    assert_eq!(after["values"][1][3], "21");
+    assert_eq!(after["values"][2][3], "20");
+    assert!(
+        edited.contains("=B2*C2") && edited.contains("=B3*C3"),
+        "formula text was never overwritten"
+    );
+}

@@ -1,0 +1,83 @@
+# Full-tab Markdown grid: parity with Markdown Spreadsheets
+
+Design record for `iris/grid-parity`, written from `origin/main` (`aa7fa9172f`).
+It follows `docs/design/WORKFLOW.md` and the decisions of December 15. English.
+
+## Intent
+
+The full-tab grid for a Markdown table should feel like a spreadsheet while the
+note stays plain, valid GitHub-Flavored Markdown. Every edit is one revision-checked
+byte patch over the table's own byte range; nothing outside that range changes.
+A user coming from the Obsidian *Markdown Spreadsheets* plugin should recognise
+the keys and tools, without giving up our local-first, portable storage.
+
+## Source and licence (inspiration only)
+
+- Public README and manifest of `ondreu/markdown-spreadsheets`, version 0.16.0,
+  Git commit `41f4752134cc6ac213e528cc210829a84203ae6d` (local reference copy).
+- Licence: **MIT**, `Copyright (c) 2026 ondreu`. Its text is in that repository's
+  `LICENSE`. We record the licence and list features from the public docs only.
+- No plugin code, styles or long text were copied into Frostflake. Feature names
+  and key bindings describe behaviour, not expression.
+
+## User decisions (December 15, authoritative)
+
+1. Full grid for Markdown tables, near feature parity with that plugin.
+2. **No live formulas** in Markdown tables (confirmed by `docs/design/flows/tables.md`);
+   formulas live in CSV tables.
+3. **Filter is view-only** — it hides rows in the grid; the note keeps all of them.
+4. **Sort is view-only** with an explicit *Keep this order* action that writes the
+   sorted row order into the table, as one undoable revision-checked edit.
+5. **One-time calculations are allowed**: sum, average, count, min and max of a
+   column or a selection, computed once and written as a plain value, undoable.
+
+## Parity list
+
+`HAVE` = already on main; `ADD` = implemented on this branch; `SKIP` = deliberately
+not built, with the reason. The "where" column names the shared code or planner.
+
+| Plugin feature | Ours | Where / reason |
+| --- | --- | --- |
+| Dedicated full-tab grid per table | HAVE | `MarkdownGrid` in `packages/ui/src/markdown-grid.tsx`, opened by the full-screen button in `TableGrid`. |
+| Grid stays plain Markdown; no sidecar state | HAVE | `pkm_core::table::plan_table_edit` writes byte patches; every host uses it. |
+| Cell editing, formatted cells shown, raw Markdown on edit | HAVE | `TableGrid`/`MarkdownGrid` cell bar; inline `InlineView`. |
+| Arrows move; Shift+arrows extend a range | ADD | Pure selection model plus grid key handling. `arrow`/`extend` in `grid-parity.ts`. |
+| Ctrl/Cmd+arrows jump to the edge of data; Home/End | ADD | Same model, bounded by the table's real rows/columns. |
+| Tab / Shift+Tab and Enter / Shift+Enter move | ADD | Full grid previously had arrows and Enter-to-edit only. |
+| F2 / double-click to edit; Escape cancels | HAVE | `CellBar` and `TableGrid` in-place input. |
+| Type to replace a cell | HAVE | Cell bar commits on submit or blur. |
+| Shift-select a rectangular range | ADD | Anchor/focus selection, `grid-selected` cells, TSV copy of the range. |
+| Insert / delete / duplicate / move rows and columns | HAVE | Core ops already exist; exposed in the full grid's Cell actions with keyboard-adjacent buttons. |
+| Column alignment (column-level, GFM delimiter) | HAVE | `set_alignment` planner and the full-grid alignment select. |
+| Copy / paste a range as TSV (Excel, Sheets, LibreOffice) | ADD | `parseTsv`/`toTsv`, clipboard copy, and paste that writes cells through the existing undoable planner. |
+| Undo / redo in the full grid | ADD | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z / Ctrl+Y and toolbar buttons call the editor's revision-checked history. |
+| Sort from a column (view only) | ADD | View-order model; the note is untouched. |
+| Keep the sorted order in the table | ADD | Calls the existing core `sort` planner as one undoable edit. |
+| Filter by condition or value (view only) | ADD | View-order model keeps the header row and reports how many rows are shown. |
+| Status-bar sum / average / count (and min / max) | ADD | One-time calculation panel; a result is inserted as a plain cell value on request. |
+| Header row always row 1 | HAVE | Row 0 is the header; structural edits refuse to delete it. |
+| Escaped pipes stay one cell | HAVE (ADD in paste) | Core parser honours `\|`; paste escapes literal pipes. |
+| Export CSV / Markdown / XLSX | HAVE | Full-grid Export menu; XLSX via the host. |
+| Compact table layout preserved byte-for-byte | HAVE | Planners keep each row's pipe and spacing style. |
+| Insert table at cursor, several tables as sheet tabs | SKIP | Insert already exists in the slash menu; multi-table tabs need multi-table planners (`Table2!B3`), out of scope here. |
+| Live formulas and formula bar in Markdown tables | SKIP | User decision: formulas live only in CSV tables. A one-time calculation is a plain value, not a formula. |
+| Conditional formatting, pivot, number-format panel | SKIP | GFM cannot store rule comments or per-cell formats without making the note unreadable; no user decision to add them. |
+| Merge a file by key, duplicate-row removal, case/trim tools, split/merge columns | SKIP | One-off data tools, not grid mechanics; each needs its own byte planner and UX decision. |
+| Find/replace, go to cell, column suggestions, fill handle/series | SKIP | Note-wide find already exists; these are separate features, not parity of grid mechanics. |
+| Hidden columns, resize, wrap, zoom, drag handles | SKIP | Cosmetic state would need sidecar data; GFM has nowhere to keep it. |
+| Cross-table references, workbook export | SKIP | Requires multi-table planners; deliberately out of scope. |
+| Auto-recalc of a note edited outside the grid | SKIP | No formulas in Markdown tables; nothing to recalculate. |
+
+## Constraints carried into implementation
+
+- `pkm_web.wasm` is not enlarged and `WEB_BROTLI_CAP` stays at 570,000. No new
+  core ABI export; interaction logic lives in the shared UI module, which is
+  compiled into the already-shared bundle. No new heavy Rust code.
+- Glacier semantic tokens (`--color-*`, `--space-*`), 8px gaps, both themes and
+  both densities; desktop 1440x900 and phone 412x915 are exercised with real
+  screenshots. New strings use stable `grid.*` i18n keys with English defaults.
+- Every bug fix has a test that fails without it. Byte preservation is tested
+  against the core planners, and the grid journey is exercised in Playwright
+  and in the desktop window.
+- Verification is GitHub CI `check.yml` 6/6 (check, windows, docker, desktop,
+  web, supply-chain) on one final SHA that contains `origin/main`.
