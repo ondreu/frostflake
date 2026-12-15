@@ -4,7 +4,7 @@
 
 ## Owns
 - The conversation with the user, including the daily 5:00 CET check-in and questions that wait for it.
-- `plan.md`, `AGENTS.md` and the kanban. `plan.md` on `main` is the source of truth; the kanban mirrors it.
+- `plan.md`, `AGENTS.md` and the kanban. The kanban board `frostflake` is the live state of current and short-term work; `plan.md` on `main` is the dated decision log and long-term plan.
 - Writing briefs (see Brief template), assigning them, and scheduling a check on each running task every 20–30 minutes.
 - Fast-forwarding `main` and recording each merge in `plan.md`, `docs/verification.md`, `docs/history/plan-YYYY-MM.md` and the README status table.
 
@@ -27,6 +27,7 @@ Writes or edits product code or tests. Merges on a partial check. Changes a rule
 /goal <one line>
 <absolute-limits block from AGENTS.md, verbatim>
 GOAL: <what the user should be able to do afterwards>
+AREA: <short area name; files and folders this brief claims, with no overlap against a running brief>
 FILES: <files and folders this brief owns>
 INTERFACES: <functions, commands, UI surfaces touched>
 TESTS: <failing-first tests expected, scenarios to run>
