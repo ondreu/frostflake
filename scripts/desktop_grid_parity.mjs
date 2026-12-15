@@ -88,16 +88,16 @@ try {
   }
   await window.until(`return document.querySelector('.preview [data-unit="table"] button[aria-label="Full screen"]') !== null`);
   await window.click(await window.css('.preview [data-unit="table"] button[aria-label="Full screen"]'));
-  await window.until(`return document.querySelector('[role="dialog"][aria-label="Table"] [role="grid"]') !== null`);
+  await window.until(`return document.querySelector('dialog[open][aria-label="Table"] [role="grid"]') !== null`);
 
   const tools = await window.run(`return ['[aria-label="Undo"]', '[data-grid-paste]', '[aria-label="Calculate"]',
     '[aria-label="Sort column descending (view only)"]'].every((selector) =>
-      document.querySelector('[role="dialog"][aria-label="Table"] ' + selector) !== null)`);
+      document.querySelector('dialog[open][aria-label="Table"] ' + selector) !== null)`);
   assert.equal(tools, true, "the desktop full grid exposes undo, paste, calculate and view sort");
 
-  await window.click(await window.css('[role="dialog"][aria-label="Table"] [data-grid-cell="B2"]'));
+  await window.click(await window.css('dialog[open][aria-label="Table"] [data-grid-cell="B2"]'));
   await window.click(await window.css('[aria-label="Sort column descending (view only)"]'));
-  const first = await window.run(`return document.querySelector('[role="dialog"][aria-label="Table"] tbody tr:nth-child(2)')?.innerText ?? ''`);
+  const first = await window.run(`return document.querySelector('dialog[open][aria-label="Table"] tbody tr:nth-child(2)')?.innerText ?? ''`);
   assert.match(first, /Desk/, "view sort puts Desk first");
   assert.equal((await readFile(join(vault, "Grid.md"))).toString("utf8"), note, "view sort wrote nothing");
 
@@ -106,8 +106,8 @@ try {
     "| Desk | 10 |\r\n| Book | 3 |\r\n| Řepa | 2 |"));
   assert.ok(kept.indexOf("| Desk") < kept.indexOf("| Řepa"), "Keep wrote the sorted order as plain Markdown");
 
-  await window.click(await window.css('[role="dialog"][aria-label="Table"] [data-grid-cell="A2"]'));
-  await window.run(`const cell = document.querySelector('[role="dialog"][aria-label="Table"] [data-grid-cell="A2"]');
+  await window.click(await window.css('dialog[open][aria-label="Table"] [data-grid-cell="A2"]'));
+  await window.run(`const cell = document.querySelector('dialog[open][aria-label="Table"] [data-grid-cell="A2"]');
     cell.focus();
     for (const type of ['keydown', 'keyup']) cell.dispatchEvent(new KeyboardEvent(type,
       { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true }));
