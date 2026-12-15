@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
-  type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+  type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
 import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
@@ -646,12 +646,15 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   /** A table cell being edited in place: its table unit's start, row (0 is the header), and column. */
   const [cell, setCellState] = useState<{ start: number; row: number; column: number; draft: string } | null>(null);
   const cellOpen = useRef(false);
+  const cellToken = useRef(0);
   const [fullscreen, setFullscreen] = useState(false);
   const [handleMenu, setHandleMenu] = useState<{ kind: "row" | "column"; index: number; x: number; y: number } | null>(null);
   const [contextCell, setContextCell] = useState<{ row: number; column: number } | null>(null);
   const [convert, setConvert] = useState<Unit | null>(null);
   const setCell = (next: typeof cell) => {
     cellOpen.current = next !== null;
+    // A blur from the cell just left must not close the one Tab just opened.
+    if (next) cellToken.current += 1;
     setCellState(next);
   };
 
@@ -663,6 +666,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
     const editableCell = canWrite && column < width;
     const name = `Row ${row === 0 ? "header" : row}, column ${column + 1}`;
     if (editing) {
+      const opened = cellToken.current;
       const next = (draft: string, step: number) => {
         setCell(null);
         if (row > 0 && draft.startsWith("=")) { setConvert(unit); return; }
@@ -679,7 +683,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
             if (node && document.activeElement !== node) node.focus();
           }}
           aria-label={name}
-          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current) next(event.currentTarget.textContent ?? "", 0); }}
+          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current && opened === cellToken.current) next(event.currentTarget.textContent ?? "", 0); }}
           onKeyDown={(event: ReactKeyboardEvent<HTMLTableCellElement>) => {
             event.stopPropagation();
             if (event.key === "Escape") { event.preventDefault(); setCell(null); }
@@ -700,12 +704,17 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
           setCell({ start: unit.start, row, column, draft: raw });
         } : undefined}
         onKeyDown={editableCell ? (event) => {
+          if (onPlanEdit && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+            event.preventDefault();
+            setContextCell({ row, column });
+            return;
+          }
           if (event.key !== "Enter" && event.key !== "F2") return;
           event.preventDefault();
           event.stopPropagation();
           setCell({ start: unit.start, row, column, draft: raw });
         } : undefined}
-        >
+        onContextMenu={editableCell && onPlanEdit ? (event: ReactMouseEvent<HTMLTableCellElement>) => { event.preventDefault(); setContextCell({ row, column }); } : undefined}>
         {handle}
         <InlineView nodes={cellData.inline} ctx={ctx} />
       </Tag>
