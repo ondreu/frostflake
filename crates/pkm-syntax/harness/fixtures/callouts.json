@@ -1,0 +1,7 @@
+[
+  {"id": "callouts-1", "origin": "https://help.obsidian.md/callouts", "source": "> [!note] Title #project\n> Body\n", "covers": ["callouts", "tags", "tags-in-callouts"], "expect": [{"kind": "Callout", "text": "#project"}, {"kind": "Tag", "text": "#project", "mode": "exact", "within": "Callout"}]},
+  {"id": "callouts-2", "origin": "https://help.obsidian.md/callouts", "source": "> [!tip]+ Title\n> Body #area/work\n", "covers": ["callouts", "tags", "tags-in-callouts"], "expect": [{"kind": "Callout", "text": "#area/work"}, {"kind": "Tag", "text": "#area/work", "mode": "exact", "within": "Callout"}]},
+  {"id": "callouts-3", "origin": "https://help.obsidian.md/callouts", "source": "> [!warning]- Title #café\n", "covers": ["callouts", "tags", "tags-in-callouts"], "expect": [{"kind": "Callout", "text": "#café"}, {"kind": "Tag", "text": "#café", "mode": "exact", "within": "Callout"}]},
+  {"id": "callouts-4", "origin": "https://help.obsidian.md/callouts", "source": "> [!note]\n> > [!tip] **Title** #inside\n", "covers": ["callouts", "tags", "tags-in-callouts"], "expect": [{"kind": "Callout", "text": "#inside"}, {"kind": "Tag", "text": "#inside", "mode": "exact", "within": "Callout"}]},
+  {"id": "callouts-5", "origin": "https://help.obsidian.md/callouts", "source": "> [!example] [[Plan]] #review\n", "covers": ["callouts", "tags", "tags-in-callouts"], "expect": [{"kind": "Callout", "text": "#review"}, {"kind": "Tag", "text": "#review", "mode": "exact", "within": "Callout"}]}
+]

@@ -1,0 +1,386 @@
+# Frostflake cryptography
+
+Written December 11, 2026 from the code at `0a340ce` by reading source only (no builds or tests). Updated the same day by the break-it review on `iris/crypto-review` (from `9589e0e`): checklist items were re-read at that commit, attacked where the task named them, and the small local fixes below landed with failing-first tests. Items marked **Verified** were exercised by tests or real processes on the Bazzite desktop; everything else is still observation. This is the internal inventory and threat model; it has not had an external audit.
+Paths are relative to the repo root. "Observation, unverified" means read from code only, with no test or run.
+"Unclear" means the code read did not settle it.
+
+## 1. Summary
+
+Frostflake has two sync paths. Both use the same device-side crypto idea: the user's devices hold the keys.
+
+**Server path** (`pkm-sync`, `pkm-sync-server`):
+- File content and per-version metadata (path, plaintext SHA-256, size, device name, device clock) are sealed on the device with XChaCha20-Poly1305 before upload (`crates/pkm-sync/src/envelope.rs:201`, `crates/pkm-sync/src/protocol.rs:266`).
+- The server operator and a network observer see ciphertext only.
+- Each sealed object is bound by AAD to vault id, file id, version id, key epoch and part (metadata mode or chunk index) (`envelope.rs:161-177`).
+- Device bearer tokens are 256-bit random values. The server stores only their SHA-256 (`crates/pkm-sync-server/src/store.rs:2023-2058`).
+- Pairing a new server device uses SPAKE2 over a server mailbox. The server relays frames and cannot read the sealed envelope (`crates/pkm-pairing/src/envelope.rs`).
+- The server itself speaks plain HTTP. TLS is delegated to a reverse proxy (`docs/self-hosting.md:191-196`, `crates/pkm-sync-server/src/main.rs:206`).
+
+**Mesh path** (`pkm-mesh`, `pkm-mesh-native`, `pkm-mesh-iroh`):
+- There is no shared vault key. Devices have Ed25519 keys and sign membership operations and log entries.
+- Transport on the LAN is Noise NN, then both sides sign the Noise handshake hash with their device key (`crates/pkm-mesh/src/session.rs:122-135`).
+- The mesh log on disk is not encrypted at rest. Entries carry plaintext file content (`crates/pkm-mesh/src/lib.rs:70-86`, `store.rs:44-60`).
+
+**Not protected (verified in code or docs):**
+- Server metadata: file count, version count, bucketed sizes, timing, device ids, group structure, epoch count and wrap sizes (`docs/sync.md:243-246`, `docs/sync.md:512-520`). The chunk list in `Content::Chunks` and the `parent` link are outside the encrypted metadata (`protocol.rs:36-47`).
+- No signed history on the server path. All devices share one symmetric key per epoch, so any key holder can write, and authorship (`Metadata.device`) is self-asserted. The server can withhold, reorder or replay old valid versions (unclear whether the client detects every case).
+- Local disk at rest: the sync state folder, the mesh state (`device.key`, `mesh.log`) and the vault are plain files. Protection is 0700/0600 permissions only (`crates/pkm-mesh-native/src/state.rs:130-160`, `crates/pkm-sync-native/src/lib.rs:280,347-358`). Secrets on desktop go to the OS keyring (`apps/desktop/src-tauri/src/secret_store.rs`), Android Keystore on Android (file not read).
+- A compromised unlocked device or a trusted endpoint (the NAS running `pkm-mcp --http` with the vault key) exposes plaintext (`docs/sync.md:148-151`).
+- A removed device keeps everything it already copied. On the server path, past epoch keys it holds still read old data. On the mesh path, notes written by devices that had not yet heard of the removal still reach it (`docs/p2p.md:455-458`, `docs/sync.md:536-539`).
+- The 24 recovery words are the ultimate authority. They derive the mesh root signing key, the server initial-epoch key and the recovery wrapping key. A leaked word list cannot be revoked (`docs/sync.md:565-571`).
+- Web (WASM) key storage: an AES-GCM key held in IndexedDB beside the ciphertext. It protects stored bytes only, not code running in the page (`apps/web/src/server-keys.ts:73-90`, `docs/sync.md:258-262`).
+
+## 2. Primitives
+
+Versions from `Cargo.lock` (resolved) and the crate `Cargo.toml` requirement.
+
+| Primitive | Crate and version (Cargo.toml / lock) | Used in |
+|---|---|---|
+| XChaCha20-Poly1305 (24-byte random nonce) | `chacha20poly1305` 0.10 / 0.10.1 (also 0.11.0 pulled by snow) | sync envelope `crates/pkm-sync/src/envelope.rs`; epoch wrap `crates/pkm-sync-keys/src/wrapping.rs`; pairing envelope `crates/pkm-pairing/src/envelope.rs`; web `crates/pkm-sync-web` |
+| X25519 | `x25519-dalek` 2 (static_secrets) / 2.0.1 | wrap keys `wrapping.rs`; recovery public `crates/pkm-mesh/src/membership.rs:172-178`; web |
+| Ed25519 | `ed25519-dalek` 2 / 2.2.0 | membership ops, log entries, session proof: `crates/pkm-mesh/src/{membership,lib,session}.rs`; iroh path reuses it as the iroh key (`crates/pkm-mesh-iroh/src/lib.rs`) |
+| SPAKE2 (Ed25519 group) | `spake2` 0.4 (default-features off) / 0.4.0 (depends on curve25519-dalek 4.1.3, hkdf 0.12.4, sha2 0.10.9) | `crates/pkm-pairing/src/pake.rs` |
+| HMAC-SHA-256 | `hmac` 0.12 / 0.12.1 | PAKE tags `pake.rs:221-235`; pairing envelope key `envelope.rs:67`; seed KDFs `crates/pkm-pairing/src/keys.rs` |
+| SHA-256 | `sha2` 0.10 / 0.10.9 | ids, KDF for wrap key and mesh root key, token digests, discovery tag, blob ids |
+| BIP39 (24 words, 256-bit entropy) | `bip39` 2 / 2.2.2 | `crates/pkm-mesh/src/membership.rs:117-153` (seed via `to_seed(passphrase)`, PBKDF2 inside the crate) |
+| Noise `Noise_NN_25519_ChaChaPoly_BLAKE2s` | `snow` 0.10.3 (`crates/pkm-mesh-native/Cargo.toml:17`) | `crates/pkm-mesh-native/src/noise.rs:20`. Which snow crypto backend is compiled (RustCrypto or ring) is unclear: features are not pinned and the lock shows both. |
+| QUIC/TLS 1.3 for internet mesh | `iroh` 1.6 (tls-ring) / 1.6.0 | `crates/pkm-mesh-iroh/src/lib.rs` (exported keying material is the binding, line ~219) |
+| TLS client (HTTPS sync) | `ureq` 3 / 3.6.0 with `rustls` 0.23 / 0.23.48, `webpki-roots` | `crates/pkm-sync-native/src/lib.rs:60-210` |
+| OS randomness | `getrandom` 0.3 / 0.3.4 (`getrandom::fill`) | everywhere keys, nonces, ids, tokens, codes are made |
+| WebCrypto AES-GCM (non-extractable) | browser | `apps/web/src/server-keys.ts:73` |
+| `constant_time_eq` hand-written | n/a | `crates/pkm-mcp/src/http.rs:152` (MCP bearer tokens only) |
+
+Not found in the workspace Cargo.toml files: `zeroize`, `subtle` (direct), `hkdf` (direct), `argon2`, `blake2` (direct), `rand`/`OsRng` (only `rand_core` 0.6 traits for SPAKE2).
+`zeroize` and `subtle` exist in the lock transitively.
+
+## 3. Key inventory
+
+| Key / secret | Generated or derived | Stored | Protects | Rotation / revocation |
+|---|---|---|---|---|
+| Recovery words (BIP39 24 words) | `RecoveryKit::generate`: 32 bytes from `getrandom` to `Mnemonic::from_entropy` (`membership.rs:123-127`). The passphrase is the empty string everywhere found (`pkm-mesh-native/src/setup.rs:87,92,130`; `wrapping.rs:197`). | Memory during setup. User-chosen file `Frostflake recovery kit.txt` with the words in plaintext, mode 0600, `create_new` (`setup.rs:51-56,117-125`). Not in app settings or logs (`setup.rs:4-7`). | Everything derived below. | No rotation. A new kit means a new mesh and a new server key (`docs/sync-pairing.md:142-163`; the "re-key" operation is described as separate, not verified as built). |
+| Mesh root key (Ed25519 signing key) | `SHA-256("pkm-mesh root key 1\0" \|\| bip39_seed)` used as the Ed25519 seed (`membership.rs:147-153`) | Never stored; derived when a change needs it (`membership.rs:20-22`). Its public key is in the `Create` op. | Root-signed ops always count; it can re-add or remove devices (`membership.rs:520`). | None. The root is fixed by the `Create` op. |
+| Server content key = initial-epoch key (epoch `00..00`) | `HMAC(HMAC("pkm-sync server content key 1", seed), "pkm-sync server content key 1\0\x01")` (`crates/pkm-pairing/src/keys.rs:10-20`) | Desktop OS keyring; Android Keystore (`secret_store.rs`); a key file for the CLI (`pkm-sync-client.rs:59` writes 0600). Sent to new devices in the PAKE-sealed envelope (`envelope.rs:24-27`) and in mesh pairing response v2 (`pkm-mesh/src/pairing.rs:177-182`). | Versions in epoch 0. All devices share it. | Replaced by epoch rotation (below). The old key stays valid for old data. |
+| Recovery wrapping key (X25519 secret) | Same HMAC pattern, label `pkm-sync recovery wrap key 1` (`keys.rs:26-35`) | Derived on demand from words. Only the public half is stored on the server (`store.rs:340`, `/v1/setup` `recovery_public`, `api.rs:432`). | `recovery` wrap of every epoch key, so words alone restore all canonical epochs (`wrapping.rs:196-217`). | None. It is fixed by the words. |
+| Epoch keys (32 bytes) | Random per rotation (`rotation.rs`, `VaultKey::generate`). The epoch id is 128 random bits (`ids.rs:134-143`). | Device keyring (`KeyRing`, `envelope.rs:82`). Wrapped per device and for recovery on the server `epoch_wraps`. The rotation checkpoint holds the key as hex in `rotation.json` in the private state folder (`rotation.rs:50-57`, `pkm-sync-native/src/lib.rs:330-335`). | Versions and blobs of that epoch. | Rotation re-encrypts heads, wraps to every active device. Server enforces exact coverage of active devices and a 5-minute interval (`store.rs:1000-1245`, `docs/sync.md:474`). |
+| Device wrapping key (X25519 static) | `WrappingKey::generate`: 32 random bytes (`wrapping.rs:23-28`) | `wrapping.key`, hex, 0600, in the private state folder (`pkm-sync-native/src/lib.rs:347-358`). Public half registered on the server. | Wraps of epoch keys addressed to this device. | Never rotated. A removed device is dropped from future wraps. |
+| Mesh device signing key (Ed25519) | `DeviceKey::generate`: 32 random bytes (`membership.rs:75-79`) | `device.key`, 32 raw bytes, 0600 (`pkm-mesh-native/src/state.rs:33,216`) | Device log entries, ops it signs, session proofs, iroh identity. | None. Replacing a stolen device means pairing a new key (`docs/p2p.md:440-443`). |
+| Noise ephemeral keys | Fresh per connection by snow (`noise.rs:63`) | Memory only | LAN transport confidentiality | Per connection |
+| PAKE shared key and channel binding | SPAKE2 output (`Pake.shared`, `pake.rs:78-81`). Binding is the Noise handshake hash on the mesh, or `SHA-256("pkm-sync pairing slot " + slot)` on the server path (`pkm-sync-setup/src/lib.rs:409-411`) | Memory only | Pairing tags and the sealed `PairingSecrets` | Single use per pairing |
+| Pairing code | 6 decimal digits, rejection-sampled from `getrandom` (`pake.rs:41-51`) | Memory on the member and on the new device | The one-shot PAKE password | One-time. The mesh member accepts one connection then closes (`mesh-native/setup.rs:293-337`). The server slot has a 300 s TTL and a cap of 2 "new" frames (`api.rs:42-62`, `store.rs:769`). |
+| Server device bearer token | 32 random bytes as 64 hex (`store.rs:2031-2033`) | The server stores `SHA-256(token)` only (`store.rs:2035,2054`). The client stores it in the keyring or file. | API access for one device. | `revoked` flag, `expires_at` lease for web sessions, max 8 h (`store.rs:101,875`). Revocation takes effect at once. |
+| Server setup code | 32 random bytes as hex (`store.rs:379-406`) | SHA-256 in SQLite; plaintext in a 0600 `setup-code` file, deleted on first `/v1/setup` (`store.rs:419-455`) | Creation of the first vault | Single use. Rate limit: 10/min per client address (`api.rs:42-50,418`). |
+| Joiner secret (server pairing mailbox) | 32 random bytes, hex, returned at the first "new" post (`store.rs:762-770`) | SHA-256 in the slot row. The joiner sends it as the `X-Pairing-Secret` header. | Stops a third party posting into a slot | One slot |
+| Pairing slot id | 16 random bytes, hex (`store.rs:626`-area `random_hex(16)`) | SQLite, URL path | Capability to find the slot | 300 s TTL |
+| MCP HTTP bearer tokens (not sync) | Operator-set. Hashed, compared in constant time over digests (`crates/pkm-mcp/src/http.rs:152-182`) | Config | `pkm-mcp --http` access | Config edit |
+| TLS | None in `pkm-sync-server` itself. Client uses rustls via ureq, public roots plus optional `ca_file` (`pkm-sync-native/src/lib.rs:60-210`, `config.rs:20,64`). The iroh path uses TLS 1.3 with Ed25519 raw keys. | Reverse-proxy certificates (Caddy), outside the code | Transport to the sync server | Proxy-managed |
+| Mesh discovery tag | `SHA-256("pkm-mesh discovery v1\0" \|\| create_op_id_hex \|\| hour_be)[..16]` (`discovery.rs:223-229`) | Broadcast on UDP 7421 | Reveals "same vault" only to those who know the vault id | Changes hourly |
+| Web token/key wrapper | WebCrypto AES-GCM 256, `extractable=false`, random 96-bit IV, per secret (`server-keys.ts:73-90`) | IndexedDB, key and ciphertext together | Token and vault key at rest in the browser | Per secret |
+
+## 4. Protocols
+
+### 4.1 Setup and recovery kit (server path)
+1. First device: the server prints a one-time setup code (`store.rs:379`).
+   The device generates words with `RecoveryKit::generate`, derives the content key and the recovery public key (`mesh-native/setup.rs:84-96`).
+2. It calls `POST /v1/setup {setup_code, device_name, recovery_public}`.
+   The server hashes the code and checks the row. It creates the vault and the first device, returns the token and deletes the code (`store.rs:418-455`, `api.rs:410-445`).
+   `recovery_public` must be 64 hex chars (`store.rs:424`).
+3. The user saves the words to a file (0600, `create_new`) or re-types 3 random word positions (`setup.rs:98-124,140-160`).
+4. Recovery: with the words, a fresh server token and an empty state, derive the recovery wrapping secret, fetch the `recovery` wrap of each canonical epoch, and build a `KeyRing` (`wrapping.rs:196-217`).
+   The kit gives the data keys. It does not give server authentication (`docs/sync.md:552-554`).
+
+### 4.2 Server sync envelope
+- Key: the current epoch key from the `KeyRing`, 32 bytes.
+- Nonce: 24 random bytes from `getrandom` per `seal` call (`envelope.rs:210-211`).
+- Plaintext layout: `u64 LE length || data || zero padding`. The object is padded to one bucket: a multiple of 4 KiB up to 64 KiB, then a power of two, max 4 MiB (`envelope.rs:20-40,203-209`).
+- AAD (`envelope.rs:161-177`): `"pkm-sync/v2\0" || epoch(16) || vault(16) || file(16) || version(16) || part`.
+  Part is `0, mode` for metadata, or `1, chunk_index_be32` for a chunk. The content mode (`Chunks`=1, `Inherit`=2, `Tombstone`=3) is bound only through the metadata AAD (`protocol.rs:20-31,296-306`).
+- Open: size check, AEAD decrypt, then a canonical-padding check (length consistent with the bucket, zeros after the data) (`envelope.rs:230-257`).
+  Chunk blobs are also checked against their `BlobId = SHA-256(ciphertext)` (`protocol.rs:347`).
+  The engine rejects content whose SHA-256 differs from `metadata.revision` (`engine.rs:632`).
+  Every non-final chunk must be full (`protocol.rs` `open_content`).
+- Path safety: pulled paths pass `syncable()`, which rejects empty, `.` and `..` segments and excluded paths (`crates/pkm-sync/src/excludes.rs:134-140`).
+  Backslash and absolute or drive-letter forms are not rejected there. Unclear whether the replica layer rejects them.
+
+### 4.3 Epoch key wrapping (`pkm-sync-keys/src/wrapping.rs`)
+Wrap for a recipient public key `R` and epoch `E`:
+1. Fresh ephemeral X25519 secret `e` from `getrandom` (`:71`). `shared = DH(e, R)`.
+2. `key = SHA-256("pkm-sync/wrap/v1\0" || shared || e_pub || R || E)` (`:239-250`). This is a plain hash, not HKDF.
+3. Nonce 24 random bytes (`:82`). AAD = `"pkm-sync/wrap/v1\0" || E` (`:233-237`). XChaCha20-Poly1305 encrypts the 32-byte epoch key.
+4. Output is base64 of `e_pub(32) || nonce(24) || ct(32+16)` (`:63-100`).
+   Unwrap accepts 104 to 136 bytes (`:108`).
+The same function wraps to device keys and to the recovery public key.
+The rotation job wraps to the list returned by `GET .../devices/wrapping-keys` (`rotation.rs:104-125`). The server requires exactly one wrap per active device (`store.rs:1050-1075`).
+A new device receives wraps for all canonical epochs, created by the approving member (`wrapping.rs:131-151`, `store.rs:900-930`).
+The current epoch is the last entry in the server-supplied list that has a wrap (`wrapping.rs:178-190`).
+
+### 4.4 Server pairing (SPAKE2)
+Construction: `spake2` 0.4 `Spake2<Ed25519Group>`.
+- Password = the 6-digit code, trimmed.
+- Identities: joiner (side A) is `"pkm-mesh pairing v1: new device"`, member (side B) is `"pkm-mesh pairing v1: member device"` (`pake.rs:13-17,100-110,150-160`).
+- The shared key is the crate's `finish()` output (`pake.rs:107,160`). Its exact derivation is inside the crate (it depends on hkdf/sha2) and was not read.
+
+Channel binding is attached to every tag:
+- Mesh: the Noise handshake hash.
+- Server: `SHA-256("pkm-sync pairing slot " + slot)`.
+
+Key confirmation:
+- Joiner to member: `HMAC-SHA256(shared, role || binding || body)`, then the body (`pake.rs:221-257`). The member verifies with `verify_slice` (constant time).
+- The member then sends a tagged message with role `MEMBER` (`pairing.rs:170-182`).
+- On a bad tag the member sends the literal `WRONG_CODE` and ends the pairing (`pairing.rs:154-158`).
+
+Server mailbox flow (`pkm-sync-setup/src/lib.rs`, `store.rs:716-960`):
+1. Member creates a slot. The server returns a 128-bit slot id, a 300 s TTL, a 16-message cap and an 8 KiB body cap (`api.rs:42-62`).
+2. The joiner posts its SPAKE2 message and receives a `joiner_secret`. The slot is bound to that secret with an atomic UPDATE (`store.rs:762-776`).
+   A second "new" PAKE frame cancels the slot and deletes its messages (`store.rs:781-790`).
+3. The member posts its SPAKE2 message. The joiner sends a tagged body. The member approves.
+4. The server creates the device and token at approval. It checks that the offered wraps cover exactly the canonical epochs (`store.rs:863-955`).
+5. The member seals `PairingSecrets{vault_id, server_content_key, device_token, session?}` as JSON (`pairing/envelope.rs`):
+   - `key = HMAC-SHA256(pake.shared, "pkm-pairing envelope key 1")`.
+   - Nonce: 24 random bytes.
+   - AAD = `"pkm-pairing secrets 1\0" || binding`.
+   - XChaCha20-Poly1305.
+   The joiner opens it and checks that `session` presence matches what it asked for (`pkm-sync-setup/src/lib.rs:894-916`).
+Guess resistance: a 6-digit code gives about 20 bits. The design relies on one online guess per slot (`docs/p2p.md:316-322`, the server cancels on a second frame).
+Offline testing of the code from a transcript is not possible with SPAKE2 (the standard property of the construction, not independently verified here).
+
+### 4.5 Mesh pairing (LAN)
+1. Member opens a TCP listener on a random port with a 6-digit code and a lifetime. It broadcasts an unencrypted beacon with instance and port only (`mesh-native/setup.rs:207-250,593-625`).
+2. The member accepts exactly one connection, then the window ends whether the code was right or wrong (`setup.rs:293-337`).
+3. Noise NN handshake (4.7), then SPAKE2 over the Noise channel with the Noise handshake hash as the binding.
+4. The joiner sends `(device pubkey, name)` tagged with the HMAC. The member checks it, shows name and the first 16 hex chars of the key, and asks the user (120 s) (`setup.rs:375-413`).
+5. The member records `Add` and replies with the `Create` op (plus the 32-byte server key in version 2), tagged with role `MEMBER` (`pkm-mesh/src/pairing.rs:144-184`).
+   The server key is therefore authenticated by the HMAC and protected by the Noise layer, not encrypted under the PAKE key.
+6. A normal session follows on the same connection.
+
+### 4.6 Mesh membership (`pkm-mesh/src/membership.rs`)
+- Operations are `Create{root, device, name}`, `Add{device, name}` and `Remove{device, accepted: {incarnation to count}}`. Each names its parent op ids (a DAG) and carries an Ed25519 signature.
+- Signed payload: `"pkm-mesh membership 1\0" || parents || change || signer` (`:217-258`).
+  The op id is `SHA-256(payload || signature)` (`:271-276`).
+- `receive` checks the signature, the parents and that a second `Create` is refused (`:418-447`). Whether the signer was allowed is decided later in `evaluate` (`:568-613`):
+  - An op counts if the root signed it, or if its signer was a member in its causal past.
+  - A removal wins over an addition of the same device that it did not causally follow (`:494-547`).
+  - An `Add` signed by a device that another member removes concurrently is excluded, iterating to a fixed point (`:590-612`).
+  - Mutual concurrent removal removes both (`:13`).
+- `accepts_until` gives how many of a removed device's log entries to keep, the max over counted removals (`:549-566`). `refresh_cutoffs` hides later entries (`lib.rs:994-1005`).
+- The root key can always re-add or remove (`:111-115`).
+- The device API refuses add and remove when the caller is not a member (`lib.rs:1010-1050`).
+- Log entries: `Entry.hash = SHA-256("pkm-mesh entry 1\0" || device || incarnation || seq || prev || version_id)`, signed by the author's key (`lib.rs:127-150`).
+  `Version::id` is `SHA-256("pkm-mesh version 1\0" || path || parents || content hash or deletion)` (`lib.rs:93-108`).
+  `receive` rejects forks, gaps, an unknown parent and a bad signature (`lib.rs:350-420`).
+
+### 4.7 LAN transport (`pkm-mesh-native/src/noise.rs`, `pkm-mesh/src/session.rs`)
+1. TCP. Noise `Noise_NN_25519_ChaChaPoly_BLAKE2s` through `snow`. Neither side is authenticated by the handshake. Empty payloads (`noise.rs:20,63-93`).
+2. The channel binding is `get_handshake_hash()`, 32 bytes (`noise.rs:83-86`).
+3. Session `Hello` both ways: `create_op_id(32) || merge_algorithm(2) || device_pubkey(32) || challenge(32)`. A different create id gives `OtherVault`, a different merge version gives an error (`session.rs:80-120,289-293`).
+4. `Proof`: each side signs `"pkm-mesh session 1\0" || binding || peer_challenge || prover_key || verifier_key` with its device key. The peer verifies (`session.rs:122-135,296-312`).
+   This prevents relaying between two separate Noise handshakes, because the hash differs per handshake.
+5. Membership exchange in both directions. Then each side computes `is_member(peer)`. A "verdict" byte is exchanged. A non-member peer aborts before any history is sent (`session.rs:314-346`).
+6. History: frontiers, then entries, each side saving before it sends and after it receives (`session.rs:348-390`).
+   Noise transport messages are at most 65535 bytes. The session message length is a u64, capped at 2^32 (`noise.rs:21-25,126-144`).
+Internet path: the same session messages over one iroh QUIC stream. The binding is TLS exported keying material, label `"pkm-mesh session binding"` (`pkm-mesh-iroh/src/lib.rs:37,217-219`). The iroh secret key is the device key.
+
+### 4.8 Discovery
+- UDP broadcast on port 7421: `"pkm-mesh" || version || instance(8) || tag(16) || port(2)` = 35 bytes (`discovery.rs:210-239`).
+- `tag = SHA-256("pkm-mesh discovery v1\0" || vault_id_hex || hour)[..16]`. Receivers accept the hour, hour-1 and hour+1 (`discovery.rs:223-257`).
+- The tag is unkeyed. Anyone who knows the vault id (the create op id, which a former member knows) can compute it (`docs/p2p.md:331-334` says the same).
+- Hearing a tag only yields an address. The session still checks keys and membership.
+
+## 5. Threat model by attacker
+
+- **Malicious or compromised sync server.**
+  - It cannot read content or metadata: AEAD under a key it never receives (`docs/self-hosting.md:3-8`).
+  - It cannot move a blob or record across vault, file, version, epoch or position (AAD, `envelope.rs:161-177`). It cannot alter the content mode (`protocol.rs:20-31`) or make a client write content that fails the `revision` check (`engine.rs:632`).
+  - It cannot learn the pairing code from a transcript (SPAKE2).
+  - It can refuse service, withhold, replay old versions, and see metadata (`docs/self-hosting.md:7-10`).
+  - It can test one code guess per pairing it can intercept.
+  - **Epoch and key substitution (see 6 and 7):** wraps are anonymous (no sender authentication) and the wrap-key list comes from the server. The design does not claim to defend against this. The code has no check against it that I found.
+- **Network attacker, internet (server path).**
+  - Depends on the reverse proxy TLS. Clients accept `http://` URLs, and an address with no scheme defaults to `http://` (`pkm-sync-setup/src/lib.rs:377-395`, `pkm-sync-native/src/setup.rs:186-194`).
+  - Over plain HTTP the bearer token is exposed, but not content, keys or the pairing code (those travel only as AEAD or SPAKE2 messages).
+- **Network attacker on LAN (mesh).**
+  - Passive: Noise encrypts everything.
+  - Active relay: the Noise handshake is unauthenticated, but the proof binds the handshake hash and each device key, so a man in the middle fails `BadProof` (`session.rs:296-312`).
+  - Pairing needs the code. One guess per pairing window (1 in 10^6).
+  - A LAN attacker can send discovery lookalikes, but a session still requires membership.
+  - Before authentication a peer can announce a session message up to 4 GiB (`noise.rs:25,133`). **Fixed December 12 (`iris/crypto-preauth-cap`): the pre-proof cap is 64 KiB, 128 MiB after the proof verifies (§7.4).**
+- **Removed device.**
+  - Server path: its token is revoked at once and the vault can rotate to a new epoch. Future data under the new epoch is unreadable to it (`docs/sync.md:266-300`, `store.rs:1988`). Data under epochs it holds stays readable to it, and anything it copied stays copied.
+  - Mesh: there is no key to rotate. Safety comes from membership: peers refuse it, and its later entries are hidden by cutoffs (`docs/p2p.md:398-420`). Notes written by others who had not yet heard of the removal can still reach it (`docs/p2p.md:455-458`).
+  - If the removed device kept the 24 words it can still derive the mesh root key and the recovery key (`docs/sync.md:565-571`).
+- **Stolen locked device.** Not addressed beyond OS keyring or Keystore use and file modes. Vault files and the mesh log are plaintext. Full-disk encryption is outside the code.
+- **Stolen unlocked device or compromised host.** Everything is exposed: tokens, keys, plaintext. Documented as out of scope for the NAS endpoint (`docs/sync.md:148-151`).
+- **Lost recovery words.**
+  - If all devices still work, nothing is lost.
+  - If every device is lost, the vault is unrecoverable by design (`docs/sync.md:249-251`).
+  - If the words leak, an attacker can derive the root key, the server initial-epoch key and the recovery wrapping key. It then needs a server token to fetch ciphertext (`docs/sync.md:552-554`).
+
+## 6. Review checklist (preliminary observations)
+
+1. **Nonce uniqueness.**
+   Random 192-bit XChaCha nonce per seal in every place found: `envelope.rs:210`, `wrapping.rs:82` (plus a fresh ephemeral key per wrap), `pairing/envelope.rs:83`. Collision risk is negligible.
+   The Noise nonces are managed by snow (counter), not examined.
+   Observation, unverified: no counter or nonce-reuse test beyond "same data gives different blobs" (`envelope.rs:306-310`).
+2. **AAD and context binding.**
+   Sync: strong (4.2). The `parent`, `group`, the `Chunks` list and the chunk total are not in the AAD, so the server could drop trailing chunks or swap the parent link. Mitigations seen: the blob list length must match the blobs fetched, each blob is checked by hash, and the plaintext is checked against `metadata.revision` (`protocol.rs:332-360`, `engine.rs:632`). This catches truncation of file content. Other tampering (parent or group) is unclear.
+   Wrap: AAD has the epoch only. Recipient and ephemeral key are bound through the key hash (`wrapping.rs:233-250`). The wrap does not bind a vault id or a device id. Observation, unverified: a wrap for epoch E of vault A decrypts under the same device key in vault B if the same epoch id and device key were reused (the epoch id is random, so unlikely).
+   Pairing envelope: AAD has the binding (the slot hash for the server path).
+3. **KDF domain separation.**
+   Labels: `pkm-mesh root key 1`, `pkm-sync server content key 1`, `pkm-sync recovery wrap key 1`, `pkm-sync/wrap/v1`, `pkm-pairing envelope key 1`, `pkm-mesh session 1`, `pkm-mesh membership 1`, `pkm-mesh entry 1`, `pkm-mesh version 1`, `pkm-mesh discovery v1`, `pkm-sync/v2` (AAD).
+   They are all distinct. The root key uses a different construction than the other two seed-derived keys (`SHA-256(label||seed)` against HMAC extract/expand). This is distinct by label, but inconsistent (`membership.rs:147-153`, `keys.rs:10-35`).
+   The PAKE `shared` key is used directly as an HMAC key for tags and, separately, as an HMAC key for the envelope key derivation (`pake.rs:221`, `envelope.rs:67`). Messages differ by prefix, so there is no practical collision. Observation, unverified.
+4. **HKDF versus hand-rolled.**
+   No HKDF is used directly. `keys.rs:11-12` calls its construction "HKDF-like" and does a single-block HMAC extract then expand, which matches HKDF with a one-byte counter. The extract salt is the label and the expand info is the label plus `\0\x01`.
+   The epoch wrap key is `SHA-256(label||shared||eph||recipient||epoch)` (`wrapping.rs:239-250`). This is a hash of a DH output with context, acceptable but not HKDF.
+   `docs/sync.md:311` says "HKDF-SHA-256 with a distinct info label". That is a documentation mismatch with the code. `docs/web-server-mode.md:336` also plans HKDF for an index key (not found in code).
+5. **Randomness source.**
+   `getrandom::fill` (OS) everywhere found. SPAKE2 uses `SystemRng`, a wrapper over `getrandom` (`pake.rs:55-72`).
+   Many call sites `expect("the system random generator works")` and so panic on failure (`pake.rs:44,66`, `membership.rs:77,125`, `session.rs:253`, `discovery.rs:275`). Observation, unverified: an unavailable RNG aborts rather than returns an error. The pause jitter ignores errors (`running.rs:388`), harmless.
+   Pairing codes are rejection-sampled, with no modulo bias (`pake.rs:41-51`).
+6. **Constant-time comparison.**
+   PAKE tags use `Mac::verify_slice` (constant time) (`pake.rs:234`). Server tokens are looked up by SHA-256 digest in SQLite (`store.rs:1333-1337`), so a timing signal of the digest comparison does not reveal the token. The joiner secret compares digests with `!=` (`store.rs:853`), which has the same property. Discovery tags are compared with `==` on a non-secret value (`discovery.rs:253`). `constant_time_eq` is hand-written in `pkm-mcp` (`http.rs:152-160`) rather than using `subtle`.
+7. **Secret zeroization.**
+   Only `VaultKey` zeroes on drop, with a plain `fill(0)` the compiler may elide (`envelope.rs:72-77`, comment admits it). No `zeroize` use. `WrappingKey`, `DeviceKey` (inside ed25519-dalek, which has its own zeroize behaviour: unclear), `RootKey`, `Pake.shared` (a `Vec<u8>`), `PairingSecrets` (token and key), the recovery `Mnemonic` and `rotation.json` hex strings are not zeroed. `WrappingKey` is `Clone` and exposes `to_hex` (`wrapping.rs:16-39`). The web code zeroes plaintext buffers in a `finally` (`server-keys.ts:118-125`).
+8. **Downgrade and replay protection.**
+   - Mesh: the merge algorithm is a version number checked at `Hello` and a mismatch is refused (`session.rs:96-105`). Noise pattern and session version are fixed (no negotiation). Replay of old session messages is prevented by the fresh challenges and binding.
+   - Server: sealed objects are bound to epoch and version. There is no per-device signature or hash chain on the server's history. The server can serve old valid versions, serve a shorter history (the `rewound` flag is set by the server and the client rebuilds from heads, `engine.rs:455-465`) or omit versions. Observation, unverified: the server can roll a vault back to a consistent older state without a client-detectable error.
+   - Epoch list: the client trusts the order and content of `GET /epochs` (see 7, item 1).
+   - The mesh `merge` field is fixed at 5 and there is no cryptographic version negotiation.
+9. **Forward secrecy and post-compromise.**
+   - Noise NN gives forward secrecy for LAN transport (ephemeral-ephemeral DH). The iroh path uses TLS 1.3 (not examined further).
+   - Server path: epoch rotation gives post-compromise security for new writes after a removal, but only if rotation runs. `rotation_due` signals it (`store.rs:1988`, `docs/sync.md:483-487`). Old epoch keys are retained so history stays readable. The epoch-0 key is deterministic from the words, so it cannot be changed without re-keying the vault with a new kit.
+   - Mesh: no key to rotate (4.6). A removed device keeps its copy. Removal depends on peers learning the removal op.
+   - Epoch wraps use an ephemeral sender key, so a later compromise of a sender does not expose past wraps. A compromise of the recipient's long-term wrapping key exposes every wrap ever sent to it (static key, no ratchet).
+10. **Length and size limits on untrusted input.**
+    - Server: JSON limit 1 MiB, blob limit 4 MiB, pairing body 8 KiB, 16 pairing messages, wraps 8 KiB each (`api.rs:40`, `envelope.rs:20`, `store.rs:769,1020-1035`).
+    - Mesh: `Reader::count` caps a count by remaining bytes (`store.rs:178-182`).
+    - Mesh: `Reader::hashes` and `have` sets are built from counts up to the buffer length. Observation, unverified: allocation is bounded by the message length.
+    - Mesh: the pre-authentication session message cap is 64 KiB until the peer's proof verifies, then 128 MiB (`PRE_AUTH_CAP`/`AUTH_CAP` in `pkm-pairing/src/conn.rs`; both transports enforce it in `recv`, the session raises it via `Conn::authenticate` only after `verify_strict`). Fixed December 12 (§7.4); before that the bound was 4 GiB on both transports, iroh pre-allocating the announced length. The read timeout is 60 s per read.
+    - Wrap length 104 to 136 bytes (`wrapping.rs:108`). Device names at most 64 bytes without control characters (`pake.rs:30-37`).
+11. **Error messages leaking secrets.**
+    Error enums are plain (`WrongCode`, `Invalid`). `PairingSecrets`, `WrappingKey`, `Pake` and `KitDraft` have no `Debug` or `Display` (`pairing/envelope.rs:20-27`, `wrapping.rs:15-17`, `setup.rs:60-63`). `VaultKey` prints `VaultKey(..)` (`envelope.rs:66-70`). `HttpRequest`'s `Debug` redacts the `authorization` and `x-pairing-secret` headers (`pkm-sync-setup/src/lib.rs:73-86`). Tests assert the wrong code is absent from `Debug` output (`pake.rs:307-319`, `lib.rs:1199-1215`).
+    `MemberKey` and `DeviceKey` print the public key prefix only (`membership.rs:53-57,68-72`).
+    `WrappingKey::unwrap` returns one error text for wrong device, wrong epoch and damaged data (`wrapping.rs:119-122`). That is good for an oracle, though the text differs from "invalid wrap" at other points. Observation, unverified.
+12. **Logging of secrets.**
+    Documented as never logged (`setup.rs:4-7`, `docs/p2p.md:728-730`). The mesh logs full public device keys (`running.rs:366-371`), which is public information. `pkm-sync-native/setup.rs:6` states no code, token or key is logged. I did not grep every `eprintln!` or `log` call. Observation, unverified.
+
+### Break-it results (December 11, `iris/crypto-review`)
+
+Each task item maps to a checklist number. **Fixed** means a small local change landed with a test that failed before it (red) and passes after (green); the red runs are in the branch history. **Proposal** means the break was confirmed by reading/tests but the fix is a protocol change and was not implemented.
+
+- **(a) Malicious server substitutes an epoch key / fakes a device — checklist 2, 8; §7.1. Proposal, high.** Confirmed by construction: `wrap_for` is an anonymous ephemeral-static box (`wrapping.rs:63-100`), recipient public keys come from `GET .../devices/wrapping-keys` (`rotation.rs` `wraps()`), current epoch is the last server-ordered entry with a wrap (`keyring_from_epochs`), and `publish_epoch_inner` only checks coverage against the server's own active-device list. A server that registers its own wrapping key for a fake device, or publishes a fresh epoch wrapping a key it chose to every real public key it knows, produces wraps every honest client accepts. Nothing to unit-test cheaply: the hole is the absence of sender authentication. Fix proposal (not implemented): sign each epoch publication (epoch id, parent, wrap list digest) with each device key and pin the device-key set out-of-band at pairing; clients accept a new canonical epoch only with a valid signature from a known member, and `register_wrapping` changes require the device's own signature over its new public key.
+- **(b) B3 removal cascade — checklist 8; §7.2. FIXED on `iris/mesh-b3`
+  (availability/integrity).** `remove_stolen` now refuses atomically
+  before signing when the caller is not a member (`MembershipError::
+  NotAMember`) or the admitted-by cascade would include the caller
+  (`MembershipError::WouldRemoveSelf`); `Device::remove` refuses itself
+  the same way, and the `pkm-mesh remove` CLI exits non-zero with no
+  "removed" line on a refusal. Red first at `68df9aeb` (compile failure
+  naming the missing `MembershipError`, exit 101), green after
+  `d2fff365`/`ea868121`/`97157907`: tests
+  `probe_seven_sequential_removal_cannot_destroy_the_mesh`,
+  `a_stale_view_cascade_that_would_remove_the_caller_is_refused_without_signing`,
+  `a_member_cannot_remove_itself_through_a_cascade`, plus a real-process
+  loopback CLI probe (stale gamma refused exit 1, delivered gamma
+  refused exit 1, alpha/beta still sync). See §7.2/§7.3 and
+  `docs/p2p.md` "Removal: delivery and self-protection".
+- **(c) 4 GiB pre-auth announcement — checklist 10; §7.4. FIXED on `iris/crypto-preauth-cap` (December 12).** Both transports now enforce a session-phase-aware cap: `PRE_AUTH_CAP` (64 KiB) until the peer's proof verifies, then `AUTH_CAP` (128 MiB) via `Conn::authenticate` (`pkm-pairing/src/conn.rs`; `session.rs` calls it only after `verify_strict` of the proof succeeds). The old single 4 GiB bound is gone on both Noise (`noise.rs` field `cap`) and iroh (`lib.rs` field `cap`); iroh also no longer pre-allocates `vec![0u8; length]` — its buffer grows only as bytes arrive. Tests (red first at `174762ef`/`19143113`, green at `ee2e67b3`): `a_message_above_the_preauth_cap_is_refused_before_buffering` (Noise; red was `WouldBlock` vs `InvalidData` — the old code waited for the body), `a_preauth_announcement_above_the_cap_is_refused_without_waiting_for_the_body` (iroh; red was a 5 s timeout waiting for the body), and the post-auth halves `a_message_above_the_preauth_cap_is_accepted_after_authentication` on both transports (the same 2 MiB message accepted whole after `authenticate`). The existing `an_oversized_announcement_is_refused_before_buffering` now announces `AUTH_CAP + 1`. Post-auth 128 MiB (not "a few MiB above the round") because `MAX_HISTORY_CHUNK` (4 MiB of entry *content*) is not a wire bound: one oversized entry always moves whole, and a round's wire size adds per-entry framing plus the frontier echo, so the wire cap must sit above the largest legitimate round — 128 MiB leaves wide headroom over the 20 MiB harness attachments while staying 32x below the old bound. The `noise_framing` fuzz mirror tracks both caps.
+- **(d) Bearer token over plain HTTP — checklist 8; §7.5. Fixed, high.** `clean_base` in both `pkm-sync-setup` and `pkm-sync-native` now refuses plain HTTP except loopback (`127.0.0.0/8`, `localhost`, `[::1]`); `SyncConfig::load` refuses off-loopback `http://` settings files the same way. Tests: `plain_http_off_loopback_is_refused_in_setup` (all five constructors) and `plain_http_off_loopback_is_refused` (settings file). Red proof: with the fix reverted, the settings test fails at the first off-loopback case (`Option::unwrap()` on `None` — load unexpectedly succeeded), exit 101; with the fix, green. Note: the server-supplied `join_url` in a pairing offer is not re-validated (it comes from the server the user already chose); typed/bare addresses and links are gated at construction.
+- **(e) Server rollback/replay of old valid versions — checklist 8; §7.18. Proposal, medium.** Confirmed by reading `engine.rs:443-600`: a fresh device starts from `heads`; an existing device replays from `checkpoint`; a server that drops history triggers the `rewound` path, which rebuilds from heads and re-pushes local bytes as edits of the (older) heads. A consistent older snapshot is therefore indistinguishable from a legitimately restored server — by design for backup-restore, but a malicious server can roll every client back without an error. Fix proposal (not implemented): a monotonic, device-signed vault checkpoint (sequence + head digest) gossiped between devices; a rollback below the highest seen checkpoint is refused or surfaced as a conflict, never silently applied.
+- **(f) SPAKE2 pairing misuse — checklist 3, 5, 6. Holds (written proof), low residual.** Guess limits: server mailbox caps a slot at 2 "new" frames and cancels on the second (`store.rs` slot logic); mesh accepts exactly one connection. Reuse: `PakeJoiner`/`PakeHost` are one-shot (`state.take()`), codes are rejection-sampled without modulo bias, and the transcript test proves a wrong code fails at the HMAC tag without leaking either code. Channel binding: mesh binds the Noise handshake hash, server binds `SHA-256("pkm-sync pairing slot " + slot)` — both are included in every tag and in the envelope AAD, so a proof/envelope replayed across connections or slots fails. Residual risk is the documented ~20-bit code with one online guess per window; no code change proposed.
+- **(g) Nonce reuse — checklist 1. Holds (written proof + existing test), low.** Every XChaCha20-Poly1305 seal (sync envelope, epoch wrap, pairing envelope) draws a fresh 24-byte nonce and, for wraps, a fresh ephemeral key from `getrandom`; reuse would need an OS-RNG failure, which surfaces as an error (`EnvelopeError::Random`) rather than a reused nonce. Existing test: equal plaintexts seal to different blobs (`envelope.rs` tests). Noise nonces are snow-managed counters; not re-audited here.
+- **(h) Secrets in logs/errors — checklist 11, 12. Holds with one fix (below), low.** `HttpRequest`/`Credentials`/`SetupResult`/`Next` Debug-formats redact tokens and keys (existing marker-secret tests still pass); `PairingSecrets`, `WrappingKey`, `WrappingKey::generate` secrets have no `Debug`/`Display`; setup errors are plain codes. One gap fixed under §7.12: `rotation.json` (epoch key hex) is now written 0600 like `wrapping.key` (test `rotation_checkpoint_is_kept_private`).
+
+Small fixes landed on this branch: (d) HTTP loopback gate in `pkm-sync-setup`, `pkm-sync-native` setup and `SyncConfig::load`; §7.9 strict Ed25519 verification; §7.12 `rotation.json` mode 0600. Tests added: `plain_http_off_loopback_is_refused_in_setup`, `plain_http_off_loopback_is_refused`, `an_oversized_announcement_is_refused_before_buffering`, `a_malleated_membership_signature_is_refused`, `rotation_checkpoint_is_kept_private`. B3 (b) above landed later on `iris/mesh-b3` with its own red/green tests; §7.2/§7.3 below carry the FIXED status.
+
+
+## 7. Known issues and open questions
+
+All entries are observation, unverified unless stated.
+
+1. **Epoch and wrap key substitution by the server. [Break-it (a): confirmed by construction, proposal only, high.]**
+   `wrap_for` is an anonymous ephemeral-static box with no sender authentication (`wrapping.rs:63-100`). Device wrapping public keys come from the server (`rotation.rs` `wraps()`, `store.rs:528` `wrapping_keys`). The client picks the current epoch from the server-ordered list (`wrapping.rs` `keyring_from_epochs`). `publish_epoch_inner` (`store.rs:1000`) checks only that wraps cover the server's own active-device set, that `parent` is canonical, and size/uniqueness — not who created them.
+   A malicious server could register its own wrapping key for a fake device (rotation would then wrap the new epoch key to it), or publish a fresh epoch wrapping a key it chose to every real public key it knows. Every honest client accepts both: there is no signature, fingerprint, or pinned-key check to fail.
+   Proposed fix (not implemented): sign each epoch publication (epoch id, parent, canonical wrap-list digest) with the publishing device key; pin the device-key set at pairing; accept a new canonical epoch only with a valid member signature, and require a device's own signature for `register_wrapping` changes.
+2. **Mesh bug B3 (`docs/bugs/2026-12-11-sync.md:127-170`), sequential mutual removal cascade. [Break-it (b): FIXED on `iris/mesh-b3`.]**
+   Reported by Iris and not fixed. After alpha removes gamma, gamma (which has not received the removal) runs `pkm-mesh remove --device <alpha>`. The CLI calls `Device::remove_stolen` (`pkm-mesh-native/src/bin/pkm-mesh.rs:209-215`).
+   `remove_stolen` removes the target and every device `admitted_by(target)` computed from the caller's local roster (`lib.rs:1039-1046,1062-1075`). Nothing excludes the caller from that list.
+   The report states that all three devices ended up removed (`removed 3 device(s)`) and that no one could add anyone (`NotAMember`) until the recovery kit restored the mesh.
+   Code reading is consistent with this: `admitted_by` skips only the target. `remove` is a loop of `self.remove(...)?` with no pre-check and no rollback, so a partial mutation is possible.
+   I did not run the probe. The regression test `a_removed_device_cannot_remove_back_and_a_member_can_readd_it` covers only the case where the removal was already delivered (`crates/pkm-mesh/tests/membership.rs`).
+   Open design question named in the report: refuse the cascade when the caller is not a member of the merged view, exclude the caller from the cascade, or deliver the removal op even on refused sessions.
+   Security relevance: a removed-but-uninformed device can, through a CLI path, damage the membership of the honest devices. This is an availability and integrity bug, not a confidentiality break. The kit can repair it.
+   **Fix (`iris/mesh-b3`, red `68df9aeb` → green `d2fff365`/`ea868121`/`97157907`):** all three were implemented together. `remove_stolen` refuses atomically before signing (`MembershipError::NotAMember` / `WouldRemoveSelf`), `remove` refuses the caller itself, the CLI exits non-zero with no "removed" line, delivery on refused sessions is pinned by test (§7.3), and a removed device shows itself as removed (`DeviceStatus::RemovedSelf`). Genuine-theft cascade semantics are unchanged. Residual: a removed device that never meets any member cannot learn of its removal — but its stale-view cascade is refused by the self-check, so it cannot damage the mesh; after the kit re-adds it, its old signed removals (none, since signing is refused) cannot resurrect. Concurrent mutual removal (both remove before syncing) still removes both by design; the kit restores the owner.
+3. **Removal op delivery on refused sessions. [FIXED — pinned by test on `iris/mesh-b3`.]**
+   `session::run` exchanges roster ops before the verdict (`session.rs:314-346`), so a removed device normally receives its removal.
+   B3 reports that a refused session may not deliver the op in practice. I could not confirm this from the code: `receive` is applied before `is_member`, and the failure path mentioned in the report is not visible. Unclear.
+   **Resolution:** the code reading was correct — both `connect` and `session::run` deliver the signed ops (via `receive`) before the verdict, and the new tests pin it: `a_refused_session_delivers_the_removal_op` (in-process `connect`: ops learned, `NotMember` verdict, removed device cannot remove anyone) and the wire-session test `a_removed_device_learns_of_its_removal_and_receives_nothing` (both initiator directions), plus the state test `a_removed_device_shows_itself_as_removed_after_a_refused_session` and a real-process loopback probe where gamma shows "removed (this device)" after a refused `serve`/`sync`. The B3 probes' non-delivery was an artifact of the CLI cascade succeeding on the stale view before any session ran; with §7.2's self-check that path is refused even without delivery. A removed device that learns of its removal shows itself as removed and its membership actions refuse.
+4. **Pre-authentication allocation. [Break-it (c): FIXED on `iris/crypto-preauth-cap`, December 12.]**
+   Was: `NoiseConn::recv` refused only a declared length above 4 GiB, and iroh pre-allocated `vec![0u8; length]` up to the same bound, so a peer that completed only the unauthenticated NN handshake (or a QUIC connect) could force up to 4 GiB of buffering before `Hello`/`Proof`. Now both transports carry a phase cap (`cap` field): `PRE_AUTH_CAP` = 64 KiB from connect until the session calls `Conn::authenticate` after the peer's proof verifies (`verify_strict` in `session.rs`), then `AUTH_CAP` = 128 MiB. A pre-proof announcement above 64 KiB is refused at the header without buffering the body (Noise test: only the header is sent and refusal is `InvalidData`, not a wait; iroh test: same, with no allocation proportional to the announced length — the iroh buffer now grows chunk-by-chunk as bytes arrive). The same 2 MiB message is accepted whole after `authenticate` on both transports, and a single oversized history entry (the one-entry-always-moves round) still transfers: the post-auth cap is sized above the largest legitimate wire round (4 MiB content rounds plus framing/frontier, and one-entry rounds larger than the chunk), 32x below the old bound. The `noise_framing` fuzz mirror was updated with both caps.
+5. **Plain HTTP accepted for the server. [Break-it (d): FIXED.]**
+   Was: the client treated a bare host as `http://` and accepted `http://` for any host, including bearer tokens. Now `clean_base` in `pkm-sync-setup` and `pkm-sync-native` (`setup.rs`) refuses plain HTTP except loopback (`127.0.0.0/8`, `localhost`, `[::1]`), and `SyncConfig::load` refuses off-loopback `http://` settings files. Tests: `plain_http_off_loopback_is_refused_in_setup`, `plain_http_off_loopback_is_refused` (red before: off-loopback load succeeded; green after).
+6. **Docs versus code.**
+   - `docs/sync.md:311` says HKDF-SHA-256 for wraps. The code uses a plain SHA-256 of a labelled concatenation (`wrapping.rs:239-250`).
+   - `docs/sync.md:260-262` describes an optional Argon2id passphrase lock for the web key. I found no Argon2 in the repository (no crate, no JS), so this looks unbuilt.
+   - `docs/p2p.md:329-334` describes the discovery tag privacy as hourly rotation. The tag is not keyed (`discovery.rs:223-229`).
+7. **Recovery kit has no passphrase in practice.** The API supports a BIP39 passphrase, but every call site found passes `""` (`setup.rs:87,92,130`, `wrapping.rs:197`). The 24 words are the only secret for the mesh root, the initial-epoch key and the recovery key. The kit file is plaintext and 0600 only.
+8. **One key for several protocols.** The Ed25519 device key signs membership ops, log entries and session proofs, and also acts as the iroh TLS identity (`pkm-mesh-iroh/src/lib.rs:1-20`). The comment claims domain separation. I did not verify iroh's signed prefixes.
+9. **Ed25519 verification is non-strict. [Break-it: FIXED — now strict.]**
+   Membership ops, log entries and session proofs now use `verify_strict` instead of `verify` (`membership.rs`, `lib.rs`, `session.rs`). Test: `a_malleated_membership_signature_is_refused` — an `s + L` malleation of a real removal op is refused with `BadSignature` while the honest op is accepted. Note: ed25519-dalek 2 already rejected non-canonical `s` in plain `verify` for the tested vector, so the practical gain is strict small-order/weak-key rejection; the test pins both.
+10. **Shared symmetric key on the server path means no authorship.** Any device, or a removed device that kept an epoch key it was never rotated away from, can produce valid ciphertext for that epoch. `Metadata.device` is self-asserted. The server could also pass such forged objects on. This is a design property and not stated as a goal in the docs read.
+11. **Mesh log has no encryption at rest.** A 8-byte SHA-256 prefix guards crash tears only. Tamper resistance comes from signatures, which `receive` verifies on open (`store.rs:60-90`, `lib.rs:1115-1130`).
+12. **Rotation checkpoint stores the epoch key in plaintext. [Break-it: mode FIXED.]** `rotation.json` holds `key_hex`; it is now chmodded 0600 after the durable write, exactly like `wrapping.key` (`save_rotation` in `pkm-sync-native/src/lib.rs`). Test: `rotation_checkpoint_is_kept_private`. Confidentiality still rests on the 0700 state folder plus this mode; the key itself is necessarily plaintext at rest during a rotation.
+13. **SPAKE2 crate.** `spake2` 0.4 is a RustCrypto crate. Its audit status and exact key derivation are unclear and were not reviewed. Both sides use the same identity strings that the mesh wire format fixes (`pake.rs:10-17`).
+14. **Snow backend and features.** Which crypto backend snow uses (RustCrypto or ring) is unclear (`Cargo.lock` lists both). Not pinned in `crates/pkm-mesh-native/Cargo.toml:17`.
+15. **Server unwrap error text.** `unwrap` returns "the wrap is not for this device or epoch" for any AEAD failure and "invalid wrap" for other shapes (`wrapping.rs:104-125`). Low risk.
+16. **Mesh content sent to the server key holders:** the mesh v2 pairing reply hands the server key to a joining mesh device even if the user wanted a mesh-only device (`pairing.rs:177-182`; the host passes `Some(key)` only when configured). Unclear when `server_key` is `Some` in the UI flow.
+17. **Test runs.** The December 11 break-it review ran the targeted suites (see §6 results); the small fixes merged to `main` as `c79b518` plus rustfmt (`b94de65`) and a Clippy fix (`044d076`). Claims above marked Fixed come from those runs; everything else remains observation from reading.
+18. **Server rollback and replay of old valid versions. [Break-it (e): confirmed by reading, proposal only, medium.]** The server path has no signed, monotonic history: `engine.rs` starts a fresh device from the server's `heads`, replays an existing device from its `checkpoint`, and on the server-set `rewound` flag rebuilds from heads and re-pushes local bytes as edits of the older heads. Every object the server serves is individually valid (AEAD-bound, revision-checked), so a consistent older snapshot is indistinguishable from a legitimately restored server. A malicious server can therefore roll every client back to an earlier vault state without an error, and can withhold or reorder versions within the bounds the head/checkpoint logic tolerates. Proposed fix (not implemented): a monotonic, device-signed vault checkpoint (global sequence plus digest of the head set), persisted by each device and gossiped on sync; a checkpoint below the highest seen is refused or surfaced as an explicit conflict, never applied silently. Backup-restore stays possible only through a user-visible path.
+
+19. **Discovery hour overflow. [Broken by fuzzing: FIXED.]** The
+   `noise_framing` fuzz target fed `u64::MAX` as the hour to
+   `discovery::decode`, whose `hour + 1` (beside `saturating_sub(1)`)
+   panicked in debug builds ("attempt to add with overflow",
+   `discovery.rs:62`). Production hours come from the system clock,
+   so no real datagram could reach it today; the fix saturates
+   (`saturating_add(1)`), which leaves the accepted tag set unchanged
+   for every reachable hour and duplicates the current hour at the
+   unreachable boundary. Regression test
+   `decode_at_max_hour_does_not_overflow` failed before the fix
+   (exit 101) and passes after. The four crash inputs are kept as
+   corpus seeds under `fuzz/corpus/noise_framing/` (seed-crash-*).
+
+20. **Shorter BIP39 phrases accepted as kits. [Broken by fuzzing:
+   FIXED.]** The `recovery_kit` fuzz target found that a 21-word
+   phrase (`abandon divorce abandon ... art`, 163 bytes) parsed
+   successfully: `bip39::Mnemonic::parse` accepts 12/15/18/21/24-word
+   phrases, and `RecoveryKit::from_words` did not check the count, so
+   a short phrase derived a root/server/recovery key from less
+   entropy than the 24 words Frostflake generates. `from_words` now
+   requires exactly 24 words before parsing. Regression test
+   `a_shorter_word_count_is_not_a_recovery_kit` failed before the fix
+   (exit 101, "a 21-word phrase must not become a recovery kit") and
+   passes after. The crash input is kept as
+   `fuzz/corpus/recovery_kit/seed-crash-77b03ba7....`. No existing
+   24-word kit is affected (the KAT vectors are unchanged).
+
+## Automated checks
+
+Added December 11, 2026 on `iris/crypto-automated` (this branch).
+These checks replace part of an external audit; they do not cover
+protocol design flaws that are already listed in section 7
+(server epoch substitution, server rollback, the B3 cascade) or
+side channels outside the parsers below.
+
+| Check | Where it runs | What it does |
+| --- | --- | --- |
+| cargo-deny (advisories, bans, licences, sources), pinned `cargo-deny@0.22.3` via `taiki-e/install-action` | CI job `supply-chain` in `.github/workflows/check.yml`, on the workspace lockfile and on `apps/desktop/src-tauri/Cargo.toml`; not in `scripts/check.sh` (it needs the RustSec database over the network, which the desktop rig may not have). Both runs exit 0. | RustSec advisories (so no separate `cargo-audit`), duplicate-version and wildcard reports (`warn`), licence allow-list, source registry/git rules. Findings and handling: (1) `RUSTSEC-2026-0620` `curve25519-dalek` AVX-512 bug — ignored in `deny.toml` with reason (stable builds only, no AVX-512 backend/feature/`target-cpu=native`, no fixed `^4` release for `ed25519-dalek 2.2.0`/`spake2 0.4.0`); (2) `RUSTSEC-2026-0649/0650/0659` in `serde_json 1.0.154` — fixed by bumping both lockfiles to `1.0.157`; (3) licences `CC0-1.0` (bip39 chain), `CDLA-Permissive-2.0` (webpki root store) and `Unlicense` (iroh-relay wasm stream deps) — allowed in `deny.toml` with comments; (4) `pkm-sync-setup` had no `license` field — fixed to `AGPL-3.0-or-later` like every sibling crate; (5) `wildcards = "warn"`: first-party path deps carry no version field and trip the check, while every crates.io dep is caret-ranged; (6) duplicate crate versions (two `chacha20poly1305`/`curve25519-dalek` generations via snow/spake2) stay `warn` and visible in the job log. `scripts/check.sh` needs no network for this: the job is CI-only by design. |
+| Known-answer tests (KATs) | `cargo test` via `scripts/check.sh` (`pkm-pairing`, `pkm-sync`, `pkm-sync-keys`, `pkm-mesh` `key_vectors`/`key_vectors2` tests) | Fixed synthetic inputs and expected hex/base64 for: the three seed derivations (`root_key`, server content key, recovery wrapping secret + public half), the epoch wrap (plain SHA-256 construction of section 4.3, AAD and framing, plus the recovery wrap), the sync envelope (bucket sizes, exact AAD bytes, one full 4096-byte sealed blob), the membership payload and signature, the session proof layout and signature, the discovery tag, the SPAKE2 transcript messages and confirmation tag, and the pairing envelope open/binding behaviour. The wrap KAT pins the code's plain SHA-256, not HKDF: `docs/sync.md:311` still says HKDF-SHA-256 (section 7 item 6). Deterministic seams used only by tests: `WrappingKey::wrap_with_ephemeral_for_test`, `envelope::seal_with_nonce_for_test`, `Op::payload_for_test`, `Binding::associated_data_for_test`; production randomness is unchanged. No format changed. |
+| Fuzzing (`cargo-fuzz@0.13.2`, `fuzz/` own workspace, excluded from the workspace like `crates/pkm-syntax/harness/fuzz`) | Local desktop runs through `scripts/run_heavy.sh` (below); CI workflow `.github/workflows/fuzz.yml` on nightly schedule and manual dispatch only, 120 s per target, never on push/PR | Targets for untrusted bytes: `sync_envelope` (sealed blobs), `sync_responses` (server JSON: heads/changes/epochs/push results round-trip), `recovery_kit` (kit words), `mesh_frames` (hello/ops/history parsing plus store records), `mesh_roster` (roster receive/evaluate), `noise_framing` (length-header cap plus discovery decode). Desktop results 2026-12-11 (300 s each): `sync_envelope` 6,796,638 runs, `mesh_frames` 7,972,282 runs, `sync_responses` 5,410,366 runs and `mesh_roster` 61,366 runs with no crash; `recovery_kit` and `noise_framing` each found one crash class (items 19 and 20), fixed with red-first regression tests. |
+| Property tests (`proptest`, already used in the repo) | `cargo test` via `scripts/check.sh` (`pkm-mesh` `properties`, `pkm-sync-keys` `properties`) | Membership: any generated add/remove/rotate sequence signed by authorised devices (members or the root key) converges to the same roster (members and names) on a peer device after a full exchange, and a removed device's entries past the recorded cutoff stay hidden with `accepts_until` equal to the accepted prefix. Epochs: canonical chains open every wrapped epoch, `current` is the last wrapped list entry, chain walks never repeat, and an old wrap is never accepted under a later epoch id. The B3 `remove_stolen` cascade (item 2) is deliberately not driven here: the property covers authorised sequences only, and its regression stays in `tests/membership.rs`. |
+
+What these checks do not cover: the section 7 protocol proposals
+(items 1, 2, 4 residual, 18), timing side channels, the web
+AES-GCM wrapper, Android Keystore code (not read), and any parser
+not listed above (for example the MCP HTTP surface and the Tauri
+command JSON). Fuzz corpora and artifacts stay out of the repo
+(`fuzz/.gitignore`); only small `seed-*` inputs are committed.

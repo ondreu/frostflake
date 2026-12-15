@@ -1,0 +1,7 @@
+[
+  {"id": "highlights-1", "origin": "https://help.obsidian.md/syntax", "source": "Mark ==review== now.\n", "covers": ["highlights"], "expect": [{"kind": "Highlight", "text": "==review==", "mode": "exact"}]},
+  {"id": "highlights-2", "origin": "https://help.obsidian.md/syntax", "source": "==**bold** and plain==\n", "covers": ["highlights"], "expect": [{"kind": "Highlight", "text": "==**bold** and plain==", "mode": "exact"}]},
+  {"id": "highlights-3", "origin": "https://help.obsidian.md/syntax", "source": "==`code` and text==\n", "covers": ["highlights"], "expect": [{"kind": "Highlight", "text": "==`code` and text==", "mode": "exact"}]},
+  {"id": "highlights-4", "origin": "https://help.obsidian.md/syntax", "source": "==[link](/plan)==\n", "covers": ["highlights"], "expect": [{"kind": "Highlight", "text": "==[link](/plan)==", "mode": "exact"}]},
+  {"id": "highlights-5", "origin": "https://help.obsidian.md/syntax", "source": "*==nested==*\n", "covers": ["highlights"], "expect": [{"kind": "Highlight", "text": "==nested==", "mode": "exact"}]}
+]

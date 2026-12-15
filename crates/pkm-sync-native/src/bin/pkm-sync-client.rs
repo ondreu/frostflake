@@ -1,0 +1,529 @@
+//! A command-line sync client for testing on synthetic vaults.
+//!
+//!   pkm-sync-client new-key KEY_FILE
+//!   pkm-sync-client kit-key KIT_FILE
+//!   pkm-sync-client join ADDRESS CODE NAME [--ca-file PEM]
+//!   pkm-sync-client rotate --state DIR --server URL --vault-id ID
+//!       --token-file FILE --key-file FILE [--ca-file PEM]
+//!   pkm-sync-client add-session --state DIR --server URL --vault-id ID
+//!       --token-file FILE --key-file FILE [--ca-file PEM]
+//!       [--lease-seconds N] [--read-only yes] [--bootstrap-file FILE]
+//!   pkm-sync-client remove-device --server URL --vault-id ID
+//!       --token-file FILE --device ID [--ca-file PEM]
+//!   pkm-sync-client VAULT --state DIR --server URL --vault-id ID
+//!       --token-file FILE --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]
+//!
+//! Each round prints one JSON line with what it did. KEY_FILE holds the
+//! vault key as 64 hex digits and TOKEN_FILE the device token; both must be
+//! private (mode 0600 on Unix). A `--ca-file` PEM is added to the public
+//! roots for a private CA; when it is absent, `SSL_CERT_FILE` is used.
+
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use futures_executor::block_on;
+use pkm_mesh::RecoveryKit;
+use pkm_sync::{KeyRing, VaultId, VaultKey, engine::Engine};
+use pkm_sync_native::{
+    FileStateStore, VaultReplica,
+    config::{parse_key, read_private},
+    http_transport,
+};
+use pkm_vault_fs::Vault;
+
+fn usage() -> ExitCode {
+    eprintln!(
+        "usage: pkm-sync-client new-key KEY_FILE\n       \
+         pkm-sync-client kit-key KIT_FILE\n       \
+         pkm-sync-client join ADDRESS CODE NAME [--ca-file PEM]\n       \
+         pkm-sync-client rotate --state DIR --server URL --vault-id ID \
+         --token-file FILE --key-file FILE [--ca-file PEM]\n       \
+         pkm-sync-client add-session --state DIR --server URL --vault-id ID --token-file FILE \
+         --key-file FILE [--ca-file PEM] [--lease-seconds N] [--read-only yes] [--bootstrap-file FILE]\n       \
+         pkm-sync-client remove-device --server URL --vault-id ID --token-file FILE --device ID [--ca-file PEM]\n       \
+         pkm-sync-client VAULT --state DIR --server URL --vault-id ID --token-file FILE \
+         --key-file FILE --device NAME [--ca-file PEM] [--max-file-mb N] [--watch SECONDS]"
+    );
+    ExitCode::from(2)
+}
+
+fn new_key(path: &Path) -> Result<(), String> {
+    let key = VaultKey::generate().map_err(|error| error.to_string())?;
+    let text: String = key.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options
+        .open(path)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    std::io::Write::write_all(&mut file, format!("{text}\n").as_bytes())
+        .map_err(|error| error.to_string())
+}
+
+struct Options {
+    vault: PathBuf,
+    state: PathBuf,
+    server: String,
+    vault_id: VaultId,
+    token: String,
+    key: VaultKey,
+    device: String,
+    ca_pem: Option<Vec<u8>>,
+    max_file_bytes: Option<u64>,
+    watch: Option<Duration>,
+}
+
+fn options(arguments: &[String]) -> Result<Options, String> {
+    let (vault, rest) = arguments.split_first().ok_or("missing VAULT")?;
+    let mut values = std::collections::BTreeMap::new();
+    let mut rest = rest.iter();
+    while let Some(flag) = rest.next() {
+        let value = rest.next().ok_or(format!("{flag} needs a value"))?;
+        values.insert(flag.as_str(), value.clone());
+    }
+    let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"));
+    let options = Options {
+        vault: vault.into(),
+        state: take("--state")?.into(),
+        server: take("--server")?,
+        vault_id: take("--vault-id")?
+            .parse()
+            .map_err(|_| "invalid --vault-id")?,
+        token: read_private(Path::new(&take("--token-file")?))?,
+        key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
+        device: take("--device")?,
+        ca_pem: pkm_sync_native::ca_pem_from_path(
+            values.remove("--ca-file").as_deref().map(Path::new),
+        )?,
+        max_file_bytes: match values.remove("--max-file-mb") {
+            None => Some(pkm_sync_native::DEFAULT_MAX_FILE_BYTES),
+            Some(text) => match text.parse::<u64>().map_err(|_| "invalid --max-file-mb")? {
+                0 => None,
+                mebibytes => Some(
+                    mebibytes
+                        .checked_mul(1 << 20)
+                        .ok_or("invalid --max-file-mb")?,
+                ),
+            },
+        },
+        watch: match values.remove("--watch") {
+            Some(seconds) => Some(Duration::from_secs_f64(
+                seconds.parse().map_err(|_| "invalid --watch")?,
+            )),
+            None => None,
+        },
+    };
+    if let Some(flag) = values.keys().next() {
+        return Err(format!("unknown option {flag}"));
+    }
+    Ok(options)
+}
+
+struct RotateOptions {
+    state: PathBuf,
+    server: String,
+    vault_id: VaultId,
+    token: String,
+    key: VaultKey,
+    ca_pem: Option<Vec<u8>>,
+}
+
+fn rotate_options(arguments: &[String]) -> Result<RotateOptions, String> {
+    let mut values = std::collections::BTreeMap::new();
+    let mut rest = arguments.iter();
+    while let Some(flag) = rest.next() {
+        let value = rest.next().ok_or(format!("{flag} needs a value"))?;
+        values.insert(flag.as_str(), value.clone());
+    }
+    let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"));
+    let options = RotateOptions {
+        state: take("--state")?.into(),
+        server: take("--server")?,
+        vault_id: take("--vault-id")?
+            .parse()
+            .map_err(|_| "invalid --vault-id")?,
+        token: read_private(Path::new(&take("--token-file")?))?,
+        key: parse_key(&read_private(Path::new(&take("--key-file")?))?)?,
+        ca_pem: pkm_sync_native::ca_pem_from_path(
+            values.remove("--ca-file").as_deref().map(Path::new),
+        )?,
+    };
+    if let Some(flag) = values.keys().next() {
+        return Err(format!("unknown option {flag}"));
+    }
+    Ok(options)
+}
+
+fn rotate_main(arguments: &[String]) -> ExitCode {
+    let options = match rotate_options(arguments) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("pkm-sync-client: {message}");
+            return usage();
+        }
+    };
+    let state = match FileStateStore::open_owned(&options.state) {
+        Ok(state) => state,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {}: {error}", options.state.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let wrapping = match state.wrapping_key() {
+        Ok(key) => key,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let transport = match http_transport(
+        &options.server,
+        options.vault_id,
+        &options.token,
+        options.ca_pem.as_deref(),
+    ) {
+        Ok(transport) => transport,
+        Err(message) => {
+            eprintln!("pkm-sync-client: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match futures_executor::block_on(pkm_sync_native::rotation::rotate_fresh(
+        &transport,
+        options.vault_id,
+        &wrapping,
+        options.key,
+        &state,
+        None,
+    )) {
+        Ok(report) => {
+            println!(
+                "{{\"epoch\":\"{}\",\"rotated\":{},\"skipped\":{},\"done\":{}}}",
+                report.epoch, report.rotated, report.skipped, report.done
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("pkm-sync-client: rotation failed: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn flags(arguments: &[String]) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut values = std::collections::BTreeMap::new();
+    let mut rest = arguments.iter();
+    while let Some(flag) = rest.next() {
+        let value = rest.next().ok_or(format!("{flag} needs a value"))?;
+        values.insert(flag.clone(), value.clone());
+    }
+    Ok(values)
+}
+
+fn join_main(arguments: &[String]) -> Result<(), String> {
+    let mut positional = Vec::new();
+    let mut ca_path = None;
+    let mut rest = arguments.iter();
+    while let Some(argument) = rest.next() {
+        if argument == "--ca-file" {
+            ca_path = Some(PathBuf::from(rest.next().ok_or("--ca-file needs a value")?));
+        } else if argument.starts_with("--") {
+            return Err(format!("unknown option {argument}"));
+        } else {
+            positional.push(argument.clone());
+        }
+    }
+    if positional.len() != 3 {
+        return Err("join needs ADDRESS CODE NAME".into());
+    }
+    let ca = pkm_sync_native::ca_pem_from_path(ca_path.as_deref())?;
+    let credentials = pkm_sync_native::setup::join_with_ca(
+        &positional[0],
+        &positional[1],
+        &positional[2],
+        ca.as_deref(),
+    )
+    .map_err(|error| error.to_string())?;
+    let key: String = credentials
+        .key
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    println!("server={}", credentials.server);
+    println!("vault_id={}", credentials.vault_id);
+    println!("token={}", credentials.token);
+    println!("key={key}");
+    Ok(())
+}
+
+/// Approves one web session as a member, as the phone does: opens a slot,
+/// prints `code=` and `join_url=`, waits for a session request, approves it
+/// with the lease and bootstrap, and prints `approved name=...`. A device
+/// request (not a session) is refused. For tests on synthetic vaults.
+fn add_session_main(arguments: &[String]) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut values = flags(arguments)?;
+    let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"));
+    let state = FileStateStore::open_owned(Path::new(&take("--state")?))
+        .map_err(|error| error.to_string())?;
+    let server = take("--server")?;
+    let vault: VaultId = take("--vault-id")?
+        .parse()
+        .map_err(|_| "invalid --vault-id")?;
+    let token = read_private(Path::new(&take("--token-file")?))?;
+    let key = parse_key(&read_private(Path::new(&take("--key-file")?))?)?;
+    let ca =
+        pkm_sync_native::ca_pem_from_path(values.remove("--ca-file").as_deref().map(Path::new))?;
+    let lease_seconds = values
+        .remove("--lease-seconds")
+        .map(|text| text.parse::<u64>().map_err(|_| "invalid --lease-seconds"))
+        .transpose()?;
+    let read_only = match values.remove("--read-only").as_deref() {
+        None | Some("no") => false,
+        Some("yes") => true,
+        Some(_) => return Err("--read-only takes yes or no".into()),
+    };
+    let bootstrap = values
+        .remove("--bootstrap-file")
+        .map(|path| std::fs::read_to_string(&path).map_err(|error| format!("{path}: {error}")))
+        .transpose()?;
+    if let Some(flag) = values.keys().next() {
+        return Err(format!("unknown option {flag}"));
+    }
+    let wrapping = state.wrapping_key().map_err(|error| error.to_string())?;
+    let transport = http_transport(&server, vault, &token, ca.as_deref())?;
+    block_on(transport.register_wrapping(&wrapping.public_hex()))
+        .map_err(|error| error.to_string())?;
+    let (host, offer) = pkm_sync_native::setup::open_pairing_with_ca(
+        &server,
+        vault,
+        &token,
+        &key,
+        Some(wrapping),
+        ca.as_deref(),
+    )
+    .map_err(|error| error.to_string())?;
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "code={}", offer.code);
+    let _ = writeln!(out, "join_url={}", offer.join_url);
+    let _ = out.flush();
+    let mut answered = false;
+    loop {
+        match host.status() {
+            pkm_sync_native::setup::MemberStatus::Approve { name, session, .. } if !answered => {
+                answered = true;
+                let _ = writeln!(out, "request name={name} session={session}");
+                let _ = out.flush();
+                host.answer_with(
+                    session,
+                    pkm_sync_native::setup::SessionApproval {
+                        lease_seconds,
+                        read_only,
+                        bootstrap: bootstrap.clone(),
+                    },
+                );
+            }
+            pkm_sync_native::setup::MemberStatus::Added { name } => {
+                let _ = writeln!(out, "approved name={name}");
+                let _ = out.flush();
+                return Ok(());
+            }
+            pkm_sync_native::setup::MemberStatus::Failed { code, reason } => {
+                return Err(format!("{code}: {reason}"));
+            }
+            pkm_sync_native::setup::MemberStatus::Ended => {
+                return Err("the pairing ended without a session".into());
+            }
+            _ => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+fn remove_device_main(arguments: &[String]) -> Result<(), String> {
+    let mut values = flags(arguments)?;
+    let mut take = |flag: &str| values.remove(flag).ok_or(format!("missing {flag}"));
+    let server = take("--server")?;
+    let vault: VaultId = take("--vault-id")?
+        .parse()
+        .map_err(|_| "invalid --vault-id")?;
+    let token = read_private(Path::new(&take("--token-file")?))?;
+    let device = take("--device")?.parse().map_err(|_| "invalid --device")?;
+    let ca =
+        pkm_sync_native::ca_pem_from_path(values.remove("--ca-file").as_deref().map(Path::new))?;
+    pkm_sync_native::setup::revoke_with_ca(&server, vault, &token, device, ca.as_deref())
+        .map_err(|error| error.to_string())
+}
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let Some((command, rest)) = arguments.split_first()
+        && (command == "add-session" || command == "remove-device")
+    {
+        let result = if command == "add-session" {
+            add_session_main(rest)
+        } else {
+            remove_device_main(rest)
+        };
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("pkm-sync-client: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Some((command, rest)) = arguments.split_first()
+        && command == "rotate"
+    {
+        return rotate_main(rest);
+    }
+    if let Some((command, rest)) = arguments.split_first()
+        && command == "join"
+    {
+        return match join_main(rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("pkm-sync-client: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let [command, path] = arguments.as_slice()
+        && command == "new-key"
+    {
+        return match new_key(Path::new(path)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("pkm-sync-client: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let [command, path] = arguments.as_slice()
+        && command == "kit-key"
+    {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("pkm-sync-client: {path}: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let words = text.lines().nth(1).unwrap_or("").trim();
+        let kit = match RecoveryKit::from_words(words) {
+            Ok(kit) => kit,
+            Err(_) => {
+                eprintln!("pkm-sync-client: invalid recovery kit");
+                return ExitCode::FAILURE;
+            }
+        };
+        let key: String = kit
+            .server_content_key("")
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        println!("{key}");
+        return ExitCode::SUCCESS;
+    }
+    let options = match options(&arguments) {
+        Ok(options) => options,
+        Err(message) => {
+            eprintln!("pkm-sync-client: {message}");
+            return usage();
+        }
+    };
+    let vault = match Vault::open(&options.vault) {
+        Ok(vault) => vault,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let state = match FileStateStore::open_owned(&options.state) {
+        Ok(state) => state,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {}: {error}", options.state.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let transport = match http_transport(
+        &options.server,
+        options.vault_id,
+        &options.token,
+        options.ca_pem.as_deref(),
+    ) {
+        Ok(transport) => transport,
+        Err(message) => {
+            eprintln!("pkm-sync-client: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let replica = VaultReplica::new(&vault, options.max_file_bytes);
+    let mut keys = KeyRing::single(options.key.clone());
+    let wrapping = match state.wrapping_key() {
+        Ok(key) => key,
+        Err(error) => {
+            eprintln!("pkm-sync-client: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(error) = block_on(transport.register_wrapping(&wrapping.public_hex())) {
+        // Registration is retried next round; a certificate or connection
+        // error must still reach the sync result where callers expect it.
+        eprintln!("pkm-sync-client: wrapping key registration: {error}");
+    }
+    if let Ok(epochs) = block_on(transport.epochs()) {
+        match pkm_sync_native::wrapping::keyring_from_epochs(
+            &wrapping,
+            options.key.clone(),
+            &epochs,
+        ) {
+            Ok(next) => keys = next,
+            Err(error) => eprintln!("pkm-sync-client: keyring: {error}"),
+        }
+    }
+    loop {
+        let engine = Engine {
+            vault: options.vault_id,
+            keys: &keys,
+            device: options.device.clone(),
+            now_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_millis() as u64),
+            transport: &transport,
+            replica: &replica,
+            store: &state,
+            lazy: None,
+        };
+        let result = block_on(engine.sync());
+        let line = match &result {
+            Ok(report) => serde_json::json!({
+                "pulled": report.pulled,
+                "pushed": report.pushed,
+                "merged": report.merged,
+                "conflicts": report.conflicts,
+                "renamed": report.renamed,
+                "converged": report.converged,
+                "rewound": report.rewound,
+                "skipped": report.skipped,
+            }),
+            Err(error) => serde_json::json!({ "error": error.to_string() }),
+        };
+        println!("{line}");
+        match options.watch {
+            Some(interval) => std::thread::sleep(interval),
+            None => {
+                return if result.is_ok() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                };
+            }
+        }
+    }
+}

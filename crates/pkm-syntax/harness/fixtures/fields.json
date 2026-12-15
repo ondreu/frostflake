@@ -1,0 +1,7 @@
+[
+  {"id": "fields-1", "origin": "packages/ui/tests/units.test.ts::comments and inline fields", "source": "Read [status:: draft] now.\n", "covers": ["fields"], "expect": [{"kind": "InlineField", "text": "[status:: draft]", "mode": "exact"}]},
+  {"id": "fields-2", "origin": "packages/ui/tests/units.test.ts::comments and inline fields", "source": "(owner:: Alex) will review.\n", "covers": ["fields"], "expect": [{"kind": "InlineField", "text": "(owner:: Alex)", "mode": "exact"}]},
+  {"id": "fields-3", "origin": "packages/ui/tests/units.test.ts::comments and inline fields", "source": "- [ ] Plan [due:: 2026-12-07]\n", "covers": ["fields"], "expect": [{"kind": "InlineField", "text": "[due:: 2026-12-07]", "mode": "exact"}]},
+  {"id": "fields-4", "origin": "packages/ui/tests/units.test.ts::comments and inline fields", "source": "Priority (prio:: high)\n", "covers": ["fields"], "expect": [{"kind": "InlineField", "text": "(prio:: high)", "mode": "exact"}]},
+  {"id": "fields-5", "origin": "packages/ui/tests/units.test.ts::comments and inline fields", "source": "See [topic name:: pump check]\n", "covers": ["fields"], "expect": [{"kind": "InlineField", "text": "[topic name:: pump check]", "mode": "exact"}]}
+]

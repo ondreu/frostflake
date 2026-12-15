@@ -1,0 +1,425 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { AttachmentUrl, BaseResult, Comment, ConflictCopy, ConflictComparison, Conventions, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, LinkTarget, NoteHost, NoteVersion, PinnedEntry, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, TasksQueryResult } from "../../../packages/ui/src/host";
+import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
+import { appPlatform } from "./tauri-vaults";
+
+/** Whether the running build is Android; known once the platform is read (at start, before the editor). */
+let mobile = false;
+void appPlatform().then((platform) => { mobile = platform.mobile; }, () => {});
+
+/** A blob URL for bytes the native side read, released once (idempotent). */
+function blobUrl(bytes: ArrayBuffer, type: string): AttachmentUrl {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  let released = false;
+  return {
+    url,
+    release() {
+      if (released) return;
+      released = true;
+      URL.revokeObjectURL(url);
+    },
+  };
+}
+
+/** The "command missing" failure from Tauri, as opposed to the command's own errors. */
+function isMissingCommand(error: unknown): boolean {
+  return /not found|unknown command/i.test(String(error));
+}
+
+export const tauriHost: NoteHost = {
+  async capabilities() {
+    const [write, batch, recover] = await Promise.all([
+      invoke<boolean>("can_write"), invoke<boolean>("can_batch"), invoke<boolean>("can_recover"),
+    ]);
+    return { write, batch, recover, search: true };
+  },
+  readNote: (path) => invoke<Snapshot>("read_note", { path }),
+  detectConventions: () => invoke<Conventions>("detect_conventions"),
+  editNote: (request) => invoke<Snapshot>("edit_note", { path: request.path, revision: request.revision, patches: request.patches }),
+  async moveNote(path, revision, newPath) {
+    // The batch move, previewed then applied with its link updates, as the
+    // vault panel's move does; nothing is written when the preview refuses.
+    const request = (link_updates: LinkUpdate[]) => ({
+      batch_id: requestId(),
+      items: [item(path, { kind: "move", expected_revision: revision, new_path: newPath, link_updates })],
+    });
+    type Outcome = { status: string; reason?: string; link_updates?: LinkUpdate[] };
+    const refused = (reason: string | undefined) => ({
+      kind: "failed" as const, code: reason ?? "move_refused",
+      message: `The note could not be moved${reason ? `: ${reason}` : ""}.`,
+    });
+    const preview = await invoke<{ items: Outcome[] }>("preview_batch", { request: request([]) });
+    const plan = preview.items[0];
+    if (!plan || plan.status !== "would_apply") throw refused(plan?.reason);
+    const result = await invoke<{ items: Outcome[] }>("apply_batch", { request: request(plan.link_updates ?? []) });
+    const outcome = result.items[0];
+    if (!outcome || outcome.status !== "applied") throw refused(outcome?.reason);
+    return invoke<Snapshot>("read_note", { path: newPath });
+  },
+  async renameNote(request: RenameNoteRequest) {
+    // A same-folder move: the folder is the note's, the name is the new
+    // title without its extension, and the batch move keeps the kind.
+    const slash = request.path.lastIndexOf("/");
+    const folder = slash >= 0 ? request.path.slice(0, slash + 1) : "";
+    const name = request.path.slice(slash + 1);
+    const dot = name.lastIndexOf(".");
+    const extension = dot > 0 ? name.slice(dot) : ".md";
+    const title = request.newTitle.trim().replace(/\.[^./]*$/, "").trim();
+    if (!title || title === "." || title === ".." || title.includes("/") || title.includes("\\")) {
+      throw { kind: "failed" as const, code: "invalid_title", message: "The new title is not a valid note name." };
+    }
+    return tauriHost.moveNote!(request.path, (await invoke<Snapshot>("read_note", { path: request.path })).revision, `${folder}${title}${extension}`);
+  },
+  async deleteNote(request: DeleteNoteRequest) {
+    // The batch delete, previewed first so a read-only vault refuses
+    // before anything is written; the preview's broken links are only a
+    // preview — the applied outcome recomputes them on disk.
+    const batch = (batch_id: string) => ({
+      batch_id,
+      items: [item(request.path, { kind: "delete", expected_revision: request.expectedRevision })],
+    });
+    type Outcome = { status: string; reason?: string; broken_links?: BrokenLink[] };
+    const refused = (reason: string | undefined) => ({
+      kind: "failed" as const, code: reason ?? "delete_refused",
+      message: `The note could not be deleted${reason ? `: ${reason}` : ""}.`,
+    });
+    const preview = await invoke<{ items: Outcome[] }>("preview_batch", { request: batch(requestId()) });
+    const plan = preview.items[0];
+    if (!plan || plan.status !== "would_apply") throw refused(plan?.reason);
+    const result = await invoke<{ items: Outcome[] }>("apply_batch", { request: batch(requestId()) });
+    const outcome = result.items[0];
+    if (!outcome || outcome.status !== "applied") throw refused(outcome?.reason);
+    return { brokenLinks: outcome.broken_links ?? [] };
+  },
+  async planDelete(path) {
+    const batch = {
+      batch_id: requestId(),
+      items: [item(path, { kind: "delete", expected_revision: "" })],
+    };
+    type Outcome = { status: string; reason?: string; broken_links?: BrokenLink[]; current_revision?: string };
+    const preview = await invoke<{ items: Outcome[] }>("preview_batch", { request: batch });
+    const plan = preview.items[0];
+    if (!plan) throw { kind: "failed" as const, code: "delete_refused", message: "The note could not be planned for deletion." };
+    if (plan.status === "rejected" && plan.reason !== "invalid_revision" && plan.reason !== "conflict") {
+      throw { kind: "failed" as const, code: plan.reason ?? "delete_refused", message: `The note could not be planned for deletion: ${plan.reason ?? ""}.` };
+    }
+    // With an empty expected revision the preview may refuse as a
+    // conflict; the broken links are still listed on a would_apply, and
+    // otherwise the note's own revision is used for a real preview.
+    if (plan.status === "would_apply") return plan.broken_links ?? [];
+    const revision = plan.current_revision;
+    if (!revision) return [];
+    const retry = await invoke<{ items: Outcome[] }>("preview_batch", {
+      request: { batch_id: requestId(), items: [item(path, { kind: "delete", expected_revision: revision })] },
+    });
+    const again = retry.items[0];
+    return again && again.status === "would_apply" ? again.broken_links ?? [] : [];
+  },
+  async planTransaction(source, steps) {
+    try {
+      return await invoke<Patch[]>("plan_transaction", { source, steps });
+    } catch (error) {
+      throw { code: (error as { code?: string }).code ?? "failed" };
+    }
+  },
+  async planBlock(source, plan) {
+    try {
+      return await invoke<Step[]>("plan_block", { source, request: plan });
+    } catch (error) {
+      throw { code: (error as { code?: string }).code ?? "failed" };
+    }
+  },
+  blocks: async (source) => JSON.parse(await invoke<string>("note_blocks", { source })) as Unit[],
+  async syntax(source, start, end, maxBytes): Promise<SyntaxResult> {
+    try {
+      const json = await invoke<string>("syntax_tree", {
+        source, start: start ?? null, end: end ?? null, maxBytes: maxBytes ?? null,
+      });
+      return { ok: true, json };
+    } catch (error) {
+      const code = String(error);
+      return { ok: false, error: code === "too_large" ? "too_large" : code === "invalid_range" ? "invalid_range" : "failed" };
+    }
+  },
+  listPaths: () => invoke<string[]>("list_paths"),
+  async search(query, criteria, cursor) {
+    const page = await invoke<{ hits: { citation: { path: string }; title: string; excerpt: string }[]; next_cursor?: string | null }>(
+      "search", { query, criteria: criteria ?? null, cursor: cursor ?? null });
+    return { hits: page.hits.map((hit) => ({ path: hit.citation.path, title: hit.title, excerpt: hit.excerpt })), next_cursor: page.next_cursor ?? null } satisfies SearchPage;
+  },
+  graph: (center, depth) => invoke<GraphData>("note_graph", { center, depth }),
+  similarPairs: (perNote, maxPairs) => invoke<SimilarPair[]>("note_similar_pairs", { perNote: perNote ?? null, maxPairs: maxPairs ?? null }),
+  async dailyNote(date, settings) {
+    return invoke<DailyNote>("daily_note", { date, settings: settings ?? null });
+  },
+  async listDailyNotes(cursor, limit, settings) {
+    const page = await invoke<{ notes: DailyNotePage["notes"]; next?: string | null }>(
+      "list_daily_notes", { cursor: cursor ?? null, limit: limit ?? null, settings: settings ?? null });
+    return page.next ? { notes: page.notes, next: page.next } : { notes: page.notes };
+  },
+  objectTypes: () => invoke<ObjectTypes>("object_types"),
+  objectTypesFile: () => invoke<ObjectTypesFile>("object_types_file"),
+  saveObjectTypes: (source, revision) => invoke<{ revision: string }>("save_object_types", { source, revision }),
+  async listPinned() {
+    const page = await invoke<{ pinned: PinnedEntry[]; revision: string }>("list_pinned");
+    return page.pinned;
+  },
+  async pin(path, position) {
+    // The pin file's current revision, read fresh: the write is checked
+    // against it under the vault's save lock, so a changed file conflicts.
+    const current = await invoke<{ revision: string }>("list_pinned");
+    const page = await invoke<{ pinned: PinnedEntry[] }>("pin_note", { path, position: position ?? null, revision: current.revision });
+    return page.pinned;
+  },
+  async unpin(path) {
+    const current = await invoke<{ revision: string }>("list_pinned");
+    const page = await invoke<{ pinned: PinnedEntry[] }>("unpin_note", { path, revision: current.revision });
+    return page.pinned;
+  },
+  async movePinned(path, toIndex) {
+    const current = await invoke<{ revision: string }>("list_pinned");
+    const page = await invoke<{ pinned: PinnedEntry[] }>("move_pinned", { path, toIndex, revision: current.revision });
+    return page.pinned;
+  },
+  createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
+  createNote: (request: CreateNoteRequest) => invoke<NoteReceipt>("create_note", { request }),
+  async importAttachment(request: ImportAttachmentRequest): Promise<ImportedAttachment> {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let at = 0; at < request.bytes.length; at += chunk) {
+      binary += String.fromCharCode(...request.bytes.subarray(at, at + chunk));
+    }
+    return invoke<ImportedAttachment>("import_attachment", {
+      request: {
+        name: request.name, folder: request.folder ?? null, notePath: request.notePath ?? null,
+        bytesBase64: btoa(binary),
+      },
+    });
+  },
+  importPaths: (request) => invoke<ImportedAttachment[]>("import_paths", { request }),
+  listFolder: (folder, cursor) => invoke<FolderPage>("list_folder", { folder, cursor: cursor ?? null }),
+  queryBase: (base, view) => invoke<BaseResult>("query_base", {
+    base, view, nowMs: Date.now(), utcOffsetMinutes: -new Date().getTimezoneOffset(),
+  }),
+  properties: async (source) => JSON.parse(await invoke<string>("note_properties", { source })) as Properties,
+  sheet: async (source) => JSON.parse(await invoke<string>("sheet_grid", { source })) as SheetGrid,
+  async planTableCellEdit(source, unit, row, column, value) {
+    const plan = JSON.parse(await invoke<string>("plan_table_cell_edit", {
+      source, start: unit.start, end: unit.end, row, column, value,
+    }));
+    if (plan?.error) throw { message: plan.error };
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
+  async planTableEdit(source, unit, edit) {
+    const plan = JSON.parse(await invoke<string>("plan_table_edit", {
+      source, start: unit.start, end: unit.end, request: JSON.stringify(edit),
+    }));
+    if (plan?.error) throw { message: plan.error };
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
+  async recalculateTable(source, unit) {
+    const plan = JSON.parse(await invoke<string>("plan_table_recalc", {
+      source, start: unit.start, end: unit.end,
+    }));
+    if (plan?.error) throw { message: plan.error };
+    return (plan?.patches ?? []).map((patch: { start_byte: number; end_byte: number; replacement: string }) => ({
+      startByte: patch.start_byte, endByte: patch.end_byte, replacement: patch.replacement,
+    })) as Patch[];
+  },
+  resolveLink: (source, target) => invoke<LinkTarget | null>("resolve_link", { source, target }),
+  listConflicts: () => invoke<ConflictCopy[]>("sync_conflicts"),
+  listPendingConflicts: () => invoke<PendingConflict[]>("pending_conflicts"),
+  resolvePendingConflict: (path, choice) =>
+    invoke<boolean>("resolve_pending", { path, choice }),
+  listNoteVersions: (path) => invoke<NoteVersion[]>("note_versions", { path }),
+  async readNoteVersion(path, revision) {
+    const source = await invoke<string>("read_note_version", { path, revision });
+    return { path, source, revision };
+  },
+  restoreNoteVersion: (path, revision) =>
+    invoke<Snapshot>("restore_note_version", { path, revision }),
+  async compareConflict(copy) {
+    const result = await invoke<{ copy_revision: string; note_revision: string | null; comparison: string | null }>(
+      "compare_conflict", { copy });
+    const parsed = result.comparison === null ? null : JSON.parse(result.comparison) as { lines?: ConflictComparison["lines"]; unrelated?: boolean };
+    return {
+      copy_revision: result.copy_revision, note_revision: result.note_revision,
+      text: parsed !== null, lines: parsed?.lines ?? null,
+      // Only a note at the path can be unrelated (an orphan compares with "").
+      unrelated: result.note_revision !== null && parsed?.unrelated === true,
+    };
+  },
+  resolveConflict: (copy, copyRevision, keep, noteRevision) =>
+    invoke<{ resolved_to?: string; note_revision: string }>("resolve_conflict",
+      { copy, copyRevision, keep, noteRevision: noteRevision ?? null }),
+  async planCanvasEdit(source, edit) {
+    const plan = JSON.parse(await invoke<string>("plan_canvas_edit", {
+      source, id: edit.id, x: edit.x ?? null, y: edit.y ?? null, width: edit.width ?? null,
+      height: edit.height ?? null, text: edit.text ?? null,
+    }));
+    if (plan?.error) throw { message: plan.message };
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
+  async planCanvasChanges(source, changes) {
+    const plan = JSON.parse(await invoke<string>("plan_canvas_changes", {
+      source, request: JSON.stringify({ ops: changes }),
+    }));
+    if (plan?.error) throw { message: plan.message };
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
+  async readDrawing(path, source) {
+    const result = JSON.parse(await invoke<string>("read_drawing", { path, source })) as
+      { kind: DrawingData["kind"]; compressed: boolean; scene: unknown } | { error: string; message: string };
+    if ("error" in result) throw { kind: "failed", code: result.error, message: result.message };
+    return { kind: result.kind, compressed: result.compressed, scene: JSON.stringify(result.scene) };
+  },
+  async planDrawingSave(path, source, scene) {
+    const plan = JSON.parse(await invoke<string>("plan_drawing_save", { path, source, scene })) as
+      { start_byte: number; end_byte: number; replacement: string } | { error: string; message: string } | null;
+    if (plan && "error" in plan) throw { kind: "failed", code: plan.error, message: plan.message };
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } : null;
+  },
+  createDrawing: (path) => invoke<Snapshot>("create_drawing", { path }),
+  async planCellEdit(source, row, column, value) {
+    const plan = JSON.parse(await invoke<string>("plan_cell_edit", { source, row, column, value }));
+    if (plan?.error) throw { message: plan.error };
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
+  fileKind: (path) => invoke<FileKind>("file_kind", { path }),
+  async attachmentUrl(path, mime) {
+    const bytes = await invoke<ArrayBuffer>("read_attachment", { path });
+    return blobUrl(bytes, mime);
+  },
+  async convertImage(path) {
+    try {
+      return blobUrl(await invoke<ArrayBuffer>("decode_image", { path }), "image/png");
+    } catch (error) {
+      if (isMissingCommand(error)) return null;
+      throw error;
+    }
+  },
+  readText: (path) => invoke<string>("read_text", { path }),
+  writeConfig: (path, text) => invoke<void>("write_config", { path, text }),
+  async openExternal(path) {
+    const result = await invoke<{ how: "opened" } | { how: "android"; path: string; mime: string }>("open_external", { path });
+    if (result.how !== "android") return "opened";
+    // Android has no default app to open here: the app's bridge starts an ACTION_VIEW intent.
+    const bridge = (window as unknown as { FrostflakeOpener?: { open: (path: string, mime: string) => boolean } }).FrostflakeOpener;
+    if (!bridge) throw { kind: "failed", code: "no_opener", message: "This device cannot open files from Frostflake." };
+    if (bridge.open(result.path, result.mime) === false) {
+      throw { kind: "failed", code: "no_app", message: "No app on this device opens this file type." };
+    }
+    return "opened";
+  },
+  get openExternalLabel() {
+    return mobile ? "Open with another app" : "Open with default app";
+  },
+  // The Rust side checks the scheme again; this call only forwards the address.
+  openUrl: (url) => invoke<null>("open_url", { url }).then(() => undefined),
+  canOpenInTab: false,
+  get revealInFolder() {
+    return mobile ? null : (path: string) => invoke<null>("reveal_in_folder", { path }).then(() => undefined);
+  },
+  async planPropertyEdit(source, edit) {
+    let json: string;
+    try {
+      json = await invoke<string>("plan_property_edit", { source, request: JSON.stringify(edit) });
+    } catch (error) {
+      const shaped = error as { code?: string; message?: string } | null;
+      throw {
+        kind: "failed",
+        code: shaped?.code ?? "invalid_request",
+        message: shaped?.message ?? "The property edit could not be planned.",
+      };
+    }
+    const plan = JSON.parse(json);
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
+  async listTasks(filter) {
+    type RawTaskHit = Omit<VaultTask, "due" | "scheduled" | "start" | "created" | "completion" | "priority" | "repeat"> & {
+      due: string | null; scheduled: string | null; start: string | null; created: string | null;
+      completion: string | null; priority: string | null; repeat: string | null;
+    };
+    const hits = await invoke<RawTaskHit[]>("list_tasks", { globalFilter: filter.globalFilter });
+    return hits.map((hit) => {
+      const { due, scheduled, start, created, completion, priority, repeat, ...task } = hit;
+      return {
+        ...task,
+        ...(due ? { due } : {}),
+        ...(scheduled ? { scheduled } : {}),
+        ...(start ? { start } : {}),
+        ...(created ? { created } : {}),
+        ...(completion ? { completion } : {}),
+        ...(priority ? { priority: priority as VaultTask["priority"] } : {}),
+        ...(repeat ? { repeat } : {}),
+      };
+    });
+  },
+  taskFilter: () => invoke<string>("task_filter"),
+  async queryTasks(source, today) {
+    type RawQueryTask = Omit<VaultTask, "due" | "scheduled" | "start" | "created" | "completion" | "priority" | "repeat" | "heading"> & {
+      due: string | null; scheduled: string | null; start: string | null; created: string | null;
+      completion: string | null; priority: string | null; repeat: string | null; heading: string | null;
+    };
+    type RawQueryResult = {
+      tasks: RawQueryTask[];
+      groups?: { key: string; tasks: RawQueryTask[] }[];
+      hide?: string[];
+      show?: string[];
+    };
+    const fix = (task: RawQueryTask): VaultTask => {
+      const { due, scheduled, start, created, completion, priority, repeat, heading, ...rest } = task;
+      void heading;
+      return {
+        ...rest,
+        ...(due ? { due } : {}),
+        ...(scheduled ? { scheduled } : {}),
+        ...(start ? { start } : {}),
+        ...(created ? { created } : {}),
+        ...(completion ? { completion } : {}),
+        ...(priority ? { priority: priority as VaultTask["priority"] } : {}),
+        ...(repeat ? { repeat } : {}),
+      };
+    };
+    const raw = await invoke<RawQueryResult>("query_tasks", { source, today: today ?? null });
+    return {
+      tasks: raw.tasks.map(fix),
+      groups: (raw.groups ?? []).map((group) => ({ key: group.key, tasks: group.tasks.map(fix) })),
+      hide: raw.hide ?? [],
+      show: raw.show ?? [],
+    } satisfies TasksQueryResult;
+  },
+  addTask: (text, target) => invoke<{ path: string; revision: string; start_byte: number; end_byte: number }>(
+    "add_task", { request: { text, target: target ?? null } }),
+  async listComments(source) {
+    return JSON.parse(await invoke<string>("note_comments", { source })) as Comment[];
+  },
+  async planCommentAdd(source, start, end, text) {
+    const plan = JSON.parse(await invoke<string>("plan_comment_add", { source, start, end, text }));
+    if (plan?.error) throw { error: plan.error, message: plan.message };
+    return { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch;
+  },
+  async planCommentEdit(source, comment, text) {
+    const plan = JSON.parse(await invoke<string>("plan_comment_edit", { source, comment, text }));
+    if (plan?.error) throw { error: plan.error, message: plan.message };
+    return { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch;
+  },
+  async planCommentRemove(source, comment) {
+    const plan = JSON.parse(await invoke<string>("plan_comment_remove", { source, comment }));
+    if (plan?.error) throw { error: plan.error, message: plan.message };
+    return { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch;
+  },
+  async planTaskEdit(source, task, edit) {
+    let json: string;
+    try {
+      json = await invoke<string>("plan_task_edit", {
+        source,
+        request: JSON.stringify({ start_byte: task.start_byte, end_byte: task.end_byte, edit }),
+      });
+    } catch (code) {
+      throw { code };
+    }
+    const plan = JSON.parse(json);
+    return plan ? { startByte: plan.start_byte, endByte: plan.end_byte, replacement: plan.replacement } as Patch : null;
+  },
+};

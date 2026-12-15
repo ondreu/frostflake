@@ -1,0 +1,13 @@
+{
+  "//": "Type-checked by each app (apps/desktop, apps/web), which include this folder; esbuild reads the JSX setting here.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}

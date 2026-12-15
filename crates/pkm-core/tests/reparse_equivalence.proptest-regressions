@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7074018ec69c497e1ca9556aeccde015ed0048316ba572f29790dfd0d54b1ca4 # shrinks to source = "| a | b |\n| --- | :-: |\n| 1 | `x|y` |\n\n# Heading\n\n", from = 49, to = 0, text = "x", delete = false
+cc 8fc8ffa4395917d0065086cb8117ee09d168da8488c2463c57850c56f1868647 # shrinks to source = "Text with [ref][one] and a footnote[^a].\n\n[one]: https://example.com\n", from = 69, to = 0, text = ":--", delete = false
+cc 04e6d7fd528eab9405f3cf2cf203cd1fa6eb4998fb43d41692adeab6695e92d1 # shrinks to source = "A paragraph with **bold**, *emphasis* and `code`.\n\n# Heading\n\nA paragraph with **bold**, *emphasis* and `code`.\n\n---\ntitle: Note\ntags: [a, b]\n---\n", from = 0, to = 0, text = "x", delete = false
+cc 24d4383b207a806cb3d523b3ea01e670be463b3ba2585aa38249c7196d389000 # shrinks to source = "A paragraph with **bold**, *emphasis* and `code`.\n\nA [[Wiki|label]] link and #tag/one here.\n\nA paragraph with **bold**, *emphasis* and `code`.\n\nCzech: Příliš žluťoučký kůň.\n\n", from = 119, to = 154, text = "x", delete = true
+cc ba60a41139caa4fc6f5cd21d2d3ad7f5bbd8db03e4101c0f755c1d8251d0d03c # shrinks to source = "Emoji: 👩\u{200d}🚀 and 👨\u{200d}👩\u{200d}👧.\n\n# Heading\n\nA paragraph with **bold**, *emphasis* and `code`.\n\nText with [ref][one] and a footnote[^a].\n\n[one]: https://example.com\n| a | b |\n| --- | :-: |\n| 1 | `x|y` |\n\n", from = 106, to = 0, text = "x", delete = false

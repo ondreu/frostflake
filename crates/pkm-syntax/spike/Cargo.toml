@@ -1,0 +1,20 @@
+[package]
+name = "pkm-syntax-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+
+[features]
+html-probe = ["pulldown-cmark/html"]
+
+[[example]]
+name = "render"
+required-features = ["html-probe"]

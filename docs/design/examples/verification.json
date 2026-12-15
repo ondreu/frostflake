@@ -1,0 +1,41 @@
+{
+  "scenarios": [
+    [
+      "Stable quick access, deep search and semantic switch",
+      "pass"
+    ],
+    [
+      "AI workspace tool, skill, conversation and audit",
+      "pass"
+    ],
+    [
+      "Mobile nested AI and keyboard-height simulation",
+      "pass"
+    ],
+    [
+      "Optional properties and direct object creation",
+      "pass"
+    ],
+    [
+      "Small AI chat greeting and send",
+      "pass"
+    ],
+    [
+      "Mobile compact editor",
+      "pass"
+    ],
+    [
+      "Create and select a skill and MCP configuration",
+      "pass"
+    ],
+    [
+      "Change files permission, diff and Undo",
+      "pass"
+    ],
+    [
+      "Eight compact-density AI viewport checks",
+      "pass"
+    ]
+  ],
+  "pageErrors": []
+}

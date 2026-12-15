@@ -1,0 +1,756 @@
+<body data-theme="light">
+<!--SPRITE-->
+
+<div class="app" id="app">
+  <header class="topbar">
+    <button class="brand" title="Vault menu">
+      <span class="mark">F</span>
+      <span class="who"><b>Field notes</b><span>Local vault</span></span>
+      <svg width="13" height="13"><use href="#i-chev"/></svg>
+    </button>
+    <button class="icobtn" id="toggle-side" title="Collapse sidebar"><svg width="15" height="15"><use href="#i-panel-left"/></svg></button>
+    <div class="crumbs">
+      <span class="sep">/</span><a href="#">Views</a><span class="sep">/</span><span class="cur" id="crumb">Graph</span>
+    </div>
+    <div class="grow"></div>
+    <button class="cmd" id="open-cmd"><svg width="14" height="14"><use href="#i-search"/></svg>Search or jump to…<kbd>⌘K</kbd></button>
+    <div class="top-right">
+      <span class="pill-status"><i></i>Synced</span>
+      <div class="avatars"><span class="avatar" title="Hermes">H</span><span class="avatar user">O</span></div>
+    </div>
+  </header>
+
+  <div class="main editor-open" id="main">
+    <aside class="side" id="side">
+      <div class="actions">
+        <button class="new" title="New note"><svg><use href="#i-plus"/></svg><span class="lbl">New note</span></button>
+        <button class="icon-pill" title="Search"><svg width="15" height="15"><use href="#i-search"/></svg></button>
+      </div>
+
+      <nav class="nav">
+        <button class="row" data-toast="The daily note opens in the note shell."><svg width="16" height="16"><use href="#i-calendar"/></svg><span class="lbl">Today</span><span class="num">Dec 6</span></button>
+        <button class="row" data-toast="Inbox is empty in this draft."><svg width="16" height="16"><use href="#i-inbox"/></svg><span class="lbl">Inbox</span><span class="badge">3</span></button>
+        <button class="row" data-view="tasks"><svg width="16" height="16"><use href="#i-checkbox"/></svg><span class="lbl">Tasks</span><span class="badge">7</span></button>
+      </nav>
+
+      <div class="cap">Views</div>
+      <nav class="nav">
+        <button class="row active" data-view="graph"><span class="tile teal"><svg><use href="#i-graph"/></svg></span><span class="lbl">Graph</span><span class="num">248</span></button>
+        <button class="row" data-view="base"><span class="tile moss"><svg><use href="#i-base"/></svg></span><span class="lbl">Projects.base</span><span class="num">24</span></button>
+        <button class="row" data-view="canvas"><span class="tile slate"><svg><use href="#i-canvas"/></svg></span><span class="lbl">Grid stability.canvas</span></button>
+      </nav>
+
+      <div class="cap">Collections</div>
+      <nav class="nav">
+        <button class="row"><span class="tile teal"><svg><use href="#i-note"/></svg></span><span class="lbl">Notes</span><span class="num">128</span></button>
+        <button class="row"><span class="tile moss"><svg><use href="#i-folder"/></svg></span><span class="lbl">Projects</span><span class="num">6</span></button>
+        <button class="row"><span class="tile slate"><svg><use href="#i-book"/></svg></span><span class="lbl">Sources</span><span class="num">34</span></button>
+        <button class="row"><span class="tile sand"><svg><use href="#i-person"/></svg></span><span class="lbl">People</span><span class="num">12</span></button>
+      </nav>
+
+      <div class="side-foot">
+        <div class="theme" id="theme">
+          <button data-theme="light" class="active"><svg><use href="#i-sun"/></svg>Light</button>
+          <button data-theme="dark"><svg><use href="#i-moon"/></svg>Dark</button>
+        </div>
+        <div class="me">
+          <span class="avatar user">O</span>
+          <span class="who"><b>Ondřej</b><span>Local vault</span></span>
+          <button data-toast="Settings open over the note shell." title="Settings"><svg width="14" height="14"><use href="#i-gear"/></svg></button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="doc">
+      <div class="doc-head">
+        <button class="tab active" data-view="graph"><svg width="13" height="13"><use href="#i-graph"/></svg><span class="name">Graph</span></button>
+        <button class="tab" data-view="tasks"><svg width="13" height="13"><use href="#i-checkbox"/></svg><span class="name">Tasks</span></button>
+        <button class="tab" data-view="base"><svg width="13" height="13"><use href="#i-base"/></svg><span class="name">Projects</span></button>
+        <button class="tab" data-view="canvas"><svg width="13" height="13"><use href="#i-canvas"/></svg><span class="name">Grid stability.canvas</span></button>
+        <button class="tab-add" title="New view"><svg width="13" height="13"><use href="#i-plus"/></svg></button>
+        <div class="grow"></div>
+        <button class="ask" id="ctx-reopen" style="display:none"><svg width="13" height="13"><use href="#i-panel-right"/></svg>Panel</button>
+        <button class="ask" data-toast="Hermes is available in the note shell."><svg width="13" height="13"><use href="#i-spark"/></svg>Ask Hermes</button>
+        <button class="dots" data-toast="View actions"><svg width="16" height="16"><use href="#i-dots"/></svg></button>
+      </div>
+
+      <!-- ===================== GRAPH ===================== -->
+      <section class="view active" id="view-graph">
+        <div class="view-head">
+          <div class="vh-text">
+            <div class="vh-kicker"><svg><use href="#i-graph"/></svg>Graph</div>
+            <h2>Graph</h2>
+            <div class="vh-sub">248 notes · 1,204 links · 38 suggestions</div>
+          </div>
+          <div class="vh-actions">
+            <div class="vseg" id="graph-scope"><button class="active" data-scope="global">Global</button><button data-scope="local">Local</button></div>
+            <button class="vbtn icon" title="Search the graph" data-toast="Graph search is part of the note search."><svg><use href="#i-search"/></svg></button>
+            <button class="vbtn" id="graph-filters"><svg><use href="#i-filter"/></svg>Filters</button>
+            <button class="vbtn icon" id="graph-fit" title="Fit to screen"><svg><use href="#i-fit"/></svg></button>
+          </div>
+        </div>
+        <div class="view-body graph-body">
+          <div class="graph-viewport" id="graph-viewport">
+            <div class="graph-stage" id="graph-stage">
+              <svg class="graph-edges" id="graph-edges" viewBox="0 0 760 620"></svg>
+
+              <button class="gdot teal selected" data-id="grid" data-title="Grid stability under a high PV share" data-path="Research/Grid stability.md" data-type="Research" data-links="12" data-similar="3" data-rev="r7f3a2c" style="left:380px;top:300px"><i class="gd"></i><span class="gl">Grid stability under a high PV share</span></button>
+              <button class="gdot moss" data-id="switch" data-title="Switchboard handbook" data-path="Projects/Switchboard handbook.md" data-type="Project" data-links="8" data-similar="1" data-rev="r4c1e92" style="left:150px;top:170px"><i class="gd"></i><span class="gl">Switchboard handbook</span></button>
+              <button class="gdot slate" data-id="cafe" data-title="Café sources" data-path="Sources/Café sources.md" data-type="Source" data-links="4" data-similar="1" data-rev="r1a9d77" style="left:130px;top:440px"><i class="gd"></i><span class="gl">Café sources</span></button>
+              <button class="gdot teal" data-id="reserve" data-title="Reserve market notes" data-path="Research/Reserve market notes.md" data-type="Research" data-links="7" data-similar="2" data-rev="r8b2f10" style="left:560px;top:170px"><i class="gd"></i><span class="gl">Reserve market notes</span></button>
+              <button class="gdot sand" data-id="daily" data-title="Daily · Dec 6" data-path="Daily/2026-12-06.md" data-type="Daily" data-links="3" data-similar="0" data-rev="r6d0a31" style="left:600px;top:440px"><i class="gd"></i><span class="gl">Daily · Dec 6</span></button>
+              <button class="gdot archived" data-id="old" data-title="Old survey" data-path="Archive/Old survey.md" data-type="Source" data-links="2" data-similar="1" data-rev="r2b8c1d" style="left:640px;top:300px"><i class="gd"></i><span class="gl">Old survey</span></button>
+              <button class="gdot teal" data-id="fault" data-far="1" data-title="Fault ride-through" data-path="Research/Fault ride-through.md" data-type="Research" data-links="5" data-similar="0" data-rev="r9e4a02" style="left:180px;top:320px"><i class="gd"></i><span class="gl">Fault ride-through</span></button>
+              <button class="gdot ghost" data-id="ghost" data-title="ENTSO-E methodology" data-path="Unresolved link" data-type="Unresolved" data-links="0" data-similar="0" data-rev="—" style="left:390px;top:540px"><i class="gd"></i><span class="gl">ENTSO-E methodology</span></button>
+              <button class="gdot tag" data-id="tag-energy" data-title="#energy" data-path="Tag · 34 notes" data-type="Tag" data-links="34" data-similar="0" data-rev="—" style="left:450px;top:100px"><i class="gd"></i><span class="gl">#energy</span></button>
+              <button class="gdot tag" data-id="tag-grid" data-title="#grid" data-path="Tag · 18 notes" data-type="Tag" data-links="18" data-similar="0" data-rev="—" style="left:520px;top:250px"><i class="gd"></i><span class="gl">#grid</span></button>
+
+
+              
+              
+              
+              
+              
+              
+              
+              
+                                        </div>
+          </div>
+          <div class="gtip" id="graph-tip" hidden></div>
+          <div class="graph-hud ghud-l">
+            <span><i class="lg"></i>Link</span>
+            <span><i class="lg sem"></i>Similar</span>
+            <span><i class="lg ghost"></i>Unresolved</span>
+            <span><i class="lg tag"></i>Tag</span>
+          </div>
+          <div class="graph-hud ghud-r">
+            <button id="graph-out" title="Zoom out">−</button>
+            <span class="zl" id="graph-zoom">100%</span>
+            <button id="graph-in" title="Zoom in">+</button>
+            <button id="graph-fit2" title="Fit"><svg width="11" height="11"><use href="#i-fit"/></svg></button>
+          </div>
+        </div>
+      </section>
+
+
+      <!-- ===================== TASKS ===================== -->
+      <section class="view" id="view-tasks">
+        <div class="view-head">
+          <div class="vh-text">
+            <div class="vh-kicker"><svg><use href="#i-checkbox"/></svg>Tasks</div>
+            <h2>Tasks</h2>
+            <div class="vh-sub">7 open · 2 overdue · 3 done · across 6 notes</div>
+          </div>
+          <div class="vh-actions">
+            <button class="vbtn icon" title="Search tasks" data-toast="Search tasks by text."><svg><use href="#i-search"/></svg></button>
+            <button class="vbtn" id="task-filters"><svg><use href="#i-filter"/></svg>Filters</button>
+            <button class="vbtn primary" id="task-new"><svg><use href="#i-plus"/></svg>New task</button>
+          </div>
+        </div>
+        <div class="task-bar">
+          <div class="weekstrip" id="weekstrip">
+            <button class="wd"><span>Mon</span><b>30</b><i></i></button>
+            <button class="wd"><span>Tue</span><b>1</b><i></i></button>
+            <button class="wd"><span>Wed</span><b>2</b><i></i></button>
+            <button class="wd"><span>Thu</span><b>3</b><i></i></button>
+            <button class="wd"><span>Fri</span><b>4</b><i class="on"></i></button>
+            <button class="wd"><span>Sat</span><b>5</b><i class="on"></i></button>
+            <button class="wd on"><span>Sun</span><b>6</b><i class="on"></i></button>
+          </div>
+          <div class="task-chips">
+            <span class="fchip">Folder: Any <b>×</b></span>
+            <span class="fchip">Tag: Any <b>×</b></span>
+            <button class="fadd">+ Filter</button>
+          </div>
+          <span class="tb-count">7 open</span>
+        </div>
+        <div class="task-body" id="task-list">
+          <div class="tgroup" data-group="overdue">
+            <div class="tg-head"><span>Overdue</span><span class="n">2</span></div>
+            <button class="trow selected" data-title="Compare reserve prices with the 2019 baseline" data-source="Research/Grid stability.md" data-folder="Research" data-due="Dec 4" data-tags="energy" data-state="open" data-line="18" data-agent="">
+              <span class="tcheck"></span>
+              <span class="tbody"><b>Compare reserve prices with the 2019 baseline</b><span class="tmeta"><svg><use href="#i-note"/></svg>Grid stability.md<i>·</i>Research<i>·</i><span class="tdue over">Dec 4</span><span class="ttag">energy</span></span></span>
+              <span class="tright"><i class="tprio high" title="High priority"></i><span class="tact"><svg><use href="#i-dots"/></svg></span></span>
+            </button>
+            <button class="trow" data-title="Send the panel schedule to Retia" data-source="Projects/Switchboard handbook.md" data-folder="Projects" data-due="Dec 5" data-tags="panels" data-state="open" data-line="42" data-agent="">
+              <span class="tcheck"></span>
+              <span class="tbody"><b>Send the panel schedule to Retia</b><span class="tmeta"><svg><use href="#i-note"/></svg>Switchboard handbook.md<i>·</i>Projects<i>·</i><span class="tdue over">Dec 5</span><span class="ttag">panels</span></span></span>
+              <span class="tright"><span class="tact"><svg><use href="#i-dots"/></svg></span></span>
+            </button>
+          </div>
+          <div class="tgroup" data-group="today">
+            <div class="tg-head"><span>Today · Sun 6</span><span class="n">2</span></div>
+            <button class="trow" data-title="Ask Hermes to find the ENTSO-E methodology note" data-source="Daily/2026-12-06.md" data-folder="Daily" data-due="Dec 6" data-tags="energy" data-state="open" data-line="14" data-agent="hermes">
+              <span class="tcheck"></span>
+              <span class="tbody"><b>Ask Hermes to find the ENTSO-E methodology note</b><span class="tmeta"><svg><use href="#i-calendar"/></svg>Daily · Dec 6<i>·</i>Daily<i>·</i><span class="tdue today">Today</span><span class="ttag">energy</span></span></span>
+              <span class="tright"><span class="tai">H</span><span class="tact"><svg><use href="#i-dots"/></svg></span></span>
+            </button>
+            <button class="trow" data-title="Review the panel layout with Petr" data-source="Projects/Panel layout review.md" data-folder="Projects" data-due="Dec 6" data-tags="panels" data-state="open" data-line="9" data-agent="">
+              <span class="tcheck"></span>
+              <span class="tbody"><b>Review the panel layout with Petr</b><span class="tmeta"><svg><use href="#i-note"/></svg>Panel layout review.md<i>·</i>Projects<i>·</i><span class="tdue today">Today</span><span class="ttag">panels</span></span></span>
+              <span class="tright"><span class="tact"><svg><use href="#i-dots"/></svg></span></span>
+            </button>
+          </div>
+          <div class="tgroup" data-group="next">
+            <div class="tg-head"><span>Next 7 days</span><span class="n">2</span></div>
+            <button class="trow" data-title="Draft the inverter inertia memo" data-source="Projects/Inverter inertia memo.md" data-folder="Projects" data-due="Dec 8" data-tags="research" data-state="open" data-line="6" data-agent="hermes">
+              <span class="tcheck"></span>
+              <span class="tbody"><b>Draft the inverter inertia memo</b><span class="tmeta"><svg><use href="#i-note"/></svg>Inverter inertia memo.md<i>·</i>Projects<i>·</i><span class="tdue">Dec 8</span><span class="ttag">research</span></span></span>
+              <span class="tright"><span class="tai">H</span><span class="tact"><svg><use href="#i-dots"/></svg></span></span>
+            </button>
+            <button class="trow" data-title="Check the ENTSO-E methodology with Hermes" data-source="Daily/2026-12-06.md" data-folder="Daily" data-due="Dec 9" data-tags="energy" data-state="open" data-line="16" data-agent="hermes">
+              <span class="tcheck"></span>
+              <span class="tbody"><b>Check the ENTSO-E methodology with Hermes</b><span class="tmeta"><svg><use href="#i-calendar"/></svg>Daily · Dec 6<i>·</i>Daily<i>·</i><span class="tdue">Dec 9</span><span class="ttag">energy</span></span></span>
+              <span class="tright"><span class="tai">H</span><span class="tact"><svg><use href="#i-dots"/></svg></span></span>
+            </button>
+          </div>
+          <div class="tgroup" data-group="none">
+            <div class="tg-head"><span>No date</span><span class="n">1</span></div>
+            <button class="trow" data-title="Define the Q1 review ritual" data-source="Notes/Reviews.md" data-folder="Notes" data-due="No date" data-tags="ops" data-state="open" data-line="3" data-agent="">
+              <span class="tcheck"></span>
+              <span class="tbody"><b>Define the Q1 review ritual</b><span class="tmeta"><svg><use href="#i-note"/></svg>Reviews.md<i>·</i>Notes<i>·</i><span class="tdue none">No date</span><span class="ttag">ops</span></span></span>
+              <span class="tright"><span class="tact"><svg><use href="#i-dots"/></svg></span></span>
+            </button>
+          </div>
+          <div class="tgroup done-group" data-group="done">
+            <div class="tg-head"><span>Done</span><span class="n">3</span></div>
+            <button class="trow done" data-title="Pull the 2025 fault-ride-through table into the vault" data-source="Research/Grid stability.md" data-folder="Research" data-due="Dec 5" data-tags="energy" data-state="done" data-line="21" data-agent="">
+              <span class="tcheck on"></span>
+              <span class="tbody"><b>Pull the 2025 fault-ride-through table into the vault</b><span class="tmeta"><svg><use href="#i-note"/></svg>Grid stability.md<i>·</i>Research<i>·</i><span class="tdue">Dec 5</span><span class="ttag">energy</span></span></span>
+              <span class="tright"><span class="tact"><svg><use href="#i-dots"/></svg></span></span>
+            </button>
+            <button class="trow done" data-title="Book the panel inspection" data-source="Projects/Panel layout review.md" data-folder="Projects" data-due="Dec 4" data-tags="panels" data-state="done" data-line="12" data-agent="">
+              <span class="tcheck on"></span>
+              <span class="tbody"><b>Book the panel inspection</b><span class="tmeta"><svg><use href="#i-note"/></svg>Panel layout review.md<i>·</i>Projects<i>·</i><span class="tdue">Dec 4</span><span class="ttag">panels</span></span></span>
+              <span class="tright"><span class="tact"><svg><use href="#i-dots"/></svg></span></span>
+            </button>
+            <button class="trow done" data-title="Send the site survey photos" data-source="Projects/Site survey.md" data-folder="Projects" data-due="Dec 3" data-tags="survey" data-state="done" data-line="7" data-agent="">
+              <span class="tcheck on"></span>
+              <span class="tbody"><b>Send the site survey photos</b><span class="tmeta"><svg><use href="#i-note"/></svg>Site survey.md<i>·</i>Projects<i>·</i><span class="tdue">Dec 3</span><span class="ttag">survey</span></span></span>
+              <span class="tright"><span class="tact"><svg><use href="#i-dots"/></svg></span></span>
+            </button>
+          </div>
+        </div>
+        <div class="task-add">
+          <span class="ta-ic"><svg><use href="#i-plus"/></svg></span>
+          <input id="task-input" placeholder="Add a task…">
+          <span class="ta-hint">⌘⇧T</span>
+          <button id="task-add-btn">Add</button>
+        </div>
+      </section>
+
+      <!-- ===================== BASES ===================== -->
+      <section class="view" id="view-base">
+        <div class="view-head">
+          <div class="vh-text">
+            <div class="vh-kicker"><svg><use href="#i-base"/></svg>Base · saved view</div>
+            <h2>Projects</h2>
+            <div class="vh-sub">24 notes · filtered, grouped and sorted by properties · updated 2m ago</div>
+          </div>
+          <div class="vh-actions">
+            <div class="vseg" id="base-mode">
+              <button class="active" data-bmode="table"><svg><use href="#i-table"/></svg>Table</button>
+              <button data-bmode="board"><svg><use href="#i-board"/></svg>Board</button>
+            </div>
+            <button class="vbtn" data-toast="Filter editor opens in the right panel."><svg><use href="#i-filter"/></svg>Filter</button>
+            <button class="vbtn" data-toast="Sort: due ascending."><svg><use href="#i-sort"/></svg>Sort</button>
+            <button class="vbtn primary" data-toast="New project uses the Project object type."><svg><use href="#i-plus"/></svg>New project</button>
+          </div>
+        </div>
+        <div class="base-toolbar">
+          <span class="fchip">Folder is Projects <b>×</b></span>
+          <span class="fchip">Type is Project <b>×</b></span>
+          <button class="fadd">+ Filter</button>
+          <span class="tb-div"></span>
+          <span class="tb-meta"><svg><use href="#i-group"/></svg>Grouped by Status</span>
+          <span class="tb-meta"><svg><use href="#i-sort"/></svg>Due ascending</span>
+          <span class="tb-meta"><svg><use href="#i-formula"/></svg>Days left</span>
+          <span class="tb-count">8 of 24</span>
+        </div>
+
+        <div class="base-body" id="base-table-wrap">
+          <table class="btable">
+            <thead>
+              <tr>
+                <th class="c-proj"><span class="thx">Project</span></th>
+                <th class="c-stat"><span class="thx">Status</span></th>
+                <th class="c-own"><span class="thx">Owner</span></th>
+                <th class="c-due"><span class="thx">Due <svg><use href="#i-chev"/></svg></span></th>
+                <th class="c-prog"><span class="thx">Progress</span></th>
+                <th class="c-tags"><span class="thx">Tags</span></th>
+                <th class="c-upd"><span class="thx">Updated</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="brow selected" data-title="Grid stability field notes" data-path="Projects/Grid stability.md" data-status="Active" data-owner="Ondřej" data-due="Dec 12" data-progress="68%" data-tags="energy, grid">
+                <td><div class="pcell"><span class="tile moss"><svg><use href="#i-folder"/></svg></span><span class="pt"><b>Grid stability field notes</b><span>Projects/Grid stability.md</span></span></div></td>
+                <td><span class="st active"><i></i>Active</span></td>
+                <td><span class="owner"><span class="av">O</span>Ondřej</span></td>
+                <td><span class="due over">Dec 12</span></td>
+                <td><span class="prog"><span class="bar"><i style="width:68%"></i></span><span>68%</span></span></td>
+                <td><span class="btags"><b>energy</b><b>grid</b></span></td>
+                <td><span class="upd">2m</span></td>
+              </tr>
+              <tr class="brow" data-title="Switchboard handbook" data-path="Projects/Switchboard handbook.md" data-status="Active" data-owner="Ondřej" data-due="Dec 18" data-progress="42%" data-tags="panels, hardware">
+                <td><div class="pcell"><span class="tile moss"><svg><use href="#i-folder"/></svg></span><span class="pt"><b>Switchboard handbook</b><span>Projects/Switchboard handbook.md</span></span></div></td>
+                <td><span class="st active"><i></i>Active</span></td>
+                <td><span class="owner"><span class="av">O</span>Ondřej</span></td>
+                <td><span class="due">Dec 18</span></td>
+                <td><span class="prog"><span class="bar"><i style="width:42%"></i></span><span>42%</span></span></td>
+                <td><span class="btags"><b>panels</b><b>hardware</b></span></td>
+                <td><span class="upd">1h</span></td>
+              </tr>
+              <tr class="brow" data-title="Panel layout review" data-path="Projects/Panel layout review.md" data-status="Active" data-owner="Petr" data-due="Dec 10" data-progress="55%" data-tags="panels">
+                <td><div class="pcell"><span class="tile moss"><svg><use href="#i-folder"/></svg></span><span class="pt"><b>Panel layout review</b><span>Projects/Panel layout review.md</span></span></div></td>
+                <td><span class="st active"><i></i>Active</span></td>
+                <td><span class="owner"><span class="av">P</span>Petr</span></td>
+                <td><span class="due over">Dec 10</span></td>
+                <td><span class="prog"><span class="bar"><i style="width:55%"></i></span><span>55%</span></span></td>
+                <td><span class="btags"><b>panels</b></span></td>
+                <td><span class="upd">4d</span></td>
+              </tr>
+              <tr class="brow" data-title="Reserve market model" data-path="Projects/Reserve market model.md" data-status="Waiting" data-owner="Hermes" data-due="Jan 9" data-progress="25%" data-tags="market, model">
+                <td><div class="pcell"><span class="tile moss"><svg><use href="#i-folder"/></svg></span><span class="pt"><b>Reserve market model</b><span>Projects/Reserve market model.md</span></span></div></td>
+                <td><span class="st waiting"><i></i>Waiting</span></td>
+                <td><span class="owner"><span class="av ai">H</span>Hermes</span></td>
+                <td><span class="due">Jan 9</span></td>
+                <td><span class="prog"><span class="bar"><i style="width:25%"></i></span><span>25%</span></span></td>
+                <td><span class="btags"><b>market</b><b>model</b></span></td>
+                <td><span class="upd">3h</span></td>
+              </tr>
+              <tr class="brow" data-title="Inverter inertia memo" data-path="Projects/Inverter inertia memo.md" data-status="Waiting" data-owner="Hermes" data-due="Jan 15" data-progress="10%" data-tags="research">
+                <td><div class="pcell"><span class="tile moss"><svg><use href="#i-folder"/></svg></span><span class="pt"><b>Inverter inertia memo</b><span>Projects/Inverter inertia memo.md</span></span></div></td>
+                <td><span class="st waiting"><i></i>Waiting</span></td>
+                <td><span class="owner"><span class="av ai">H</span>Hermes</span></td>
+                <td><span class="due">Jan 15</span></td>
+                <td><span class="prog"><span class="bar"><i style="width:10%"></i></span><span>10%</span></span></td>
+                <td><span class="btags"><b>research</b></span></td>
+                <td><span class="upd">2d</span></td>
+              </tr>
+              <tr class="brow" data-title="Café sources" data-path="Projects/Café sources.md" data-status="Active" data-owner="Aneta" data-due="Dec 8" data-progress="80%" data-tags="sources">
+                <td><div class="pcell"><span class="tile moss"><svg><use href="#i-folder"/></svg></span><span class="pt"><b>Café sources</b><span>Projects/Café sources.md</span></span></div></td>
+                <td><span class="st active"><i></i>Active</span></td>
+                <td><span class="owner"><span class="av">A</span>Aneta</span></td>
+                <td><span class="due over">Dec 8</span></td>
+                <td><span class="prog"><span class="bar"><i style="width:80%"></i></span><span>80%</span></span></td>
+                <td><span class="btags"><b>sources</b></span></td>
+                <td><span class="upd">1d</span></td>
+              </tr>
+              <tr class="brow" data-title="Fault ride-through tests" data-path="Projects/Fault ride-through tests.md" data-status="Done" data-owner="Ondřej" data-due="Nov 28" data-progress="100%" data-tags="tests">
+                <td><div class="pcell"><span class="tile moss"><svg><use href="#i-folder"/></svg></span><span class="pt"><b>Fault ride-through tests</b><span>Projects/Fault ride-through tests.md</span></span></div></td>
+                <td><span class="st done"><i></i>Done</span></td>
+                <td><span class="owner"><span class="av">O</span>Ondřej</span></td>
+                <td><span class="due">Nov 28</span></td>
+                <td><span class="prog"><span class="bar"><i style="width:100%"></i></span><span>100%</span></span></td>
+                <td><span class="btags"><b>tests</b></span></td>
+                <td><span class="upd">Nov 28</span></td>
+              </tr>
+              <tr class="brow" data-title="Site survey" data-path="Projects/Site survey.md" data-status="Done" data-owner="Ondřej" data-due="Nov 20" data-progress="100%" data-tags="survey">
+                <td><div class="pcell"><span class="tile moss"><svg><use href="#i-folder"/></svg></span><span class="pt"><b>Site survey</b><span>Projects/Site survey.md</span></span></div></td>
+                <td><span class="st done"><i></i>Done</span></td>
+                <td><span class="owner"><span class="av">O</span>Ondřej</span></td>
+                <td><span class="due">Nov 20</span></td>
+                <td><span class="prog"><span class="bar"><i style="width:100%"></i></span><span>100%</span></span></td>
+                <td><span class="btags"><b>survey</b></span></td>
+                <td><span class="upd">Nov 20</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="base-board" id="base-board" hidden>
+          <div class="board">
+            <div class="bcol">
+              <h4><i></i>Active<span>4</span></h4>
+              <div class="bcard"><b>Grid stability field notes</b><div class="prog"><span class="bar"><i style="width:68%"></i></span><span>68%</span></div><div class="bm"><span class="owner"><span class="av">O</span>Ondřej</span><span class="due over" style="margin-left:auto">Dec 12</span></div></div>
+              <div class="bcard"><b>Switchboard handbook</b><div class="prog"><span class="bar"><i style="width:42%"></i></span><span>42%</span></div><div class="bm"><span class="owner"><span class="av">O</span>Ondřej</span><span class="due" style="margin-left:auto">Dec 18</span></div></div>
+              <div class="bcard"><b>Panel layout review</b><div class="prog"><span class="bar"><i style="width:55%"></i></span><span>55%</span></div><div class="bm"><span class="owner"><span class="av">P</span>Petr</span><span class="due over" style="margin-left:auto">Dec 10</span></div></div>
+              <div class="bcard"><b>Café sources</b><div class="prog"><span class="bar"><i style="width:80%"></i></span><span>80%</span></div><div class="bm"><span class="owner"><span class="av">A</span>Aneta</span><span class="due over" style="margin-left:auto">Dec 8</span></div></div>
+            </div>
+            <div class="bcol wait">
+              <h4><i></i>Waiting<span>2</span></h4>
+              <div class="bcard"><b>Reserve market model</b><div class="prog"><span class="bar"><i style="width:25%"></i></span><span>25%</span></div><div class="bm"><span class="owner"><span class="av ai">H</span>Hermes</span><span class="due" style="margin-left:auto">Jan 9</span></div></div>
+              <div class="bcard"><b>Inverter inertia memo</b><div class="prog"><span class="bar"><i style="width:10%"></i></span><span>10%</span></div><div class="bm"><span class="owner"><span class="av ai">H</span>Hermes</span><span class="due" style="margin-left:auto">Jan 15</span></div></div>
+            </div>
+            <div class="bcol done">
+              <h4><i></i>Done<span>2</span></h4>
+              <div class="bcard"><b>Fault ride-through tests</b><div class="prog"><span class="bar"><i style="width:100%"></i></span><span>100%</span></div><div class="bm"><span class="owner"><span class="av">O</span>Ondřej</span><span class="due" style="margin-left:auto">Nov 28</span></div></div>
+              <div class="bcard"><b>Site survey</b><div class="prog"><span class="bar"><i style="width:100%"></i></span><span>100%</span></div><div class="bm"><span class="owner"><span class="av">O</span>Ondřej</span><span class="due" style="margin-left:auto">Nov 20</span></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="base-foot"><span>24 projects · 6 active · 2 waiting</span><span>Average progress 59% · 3 due this week</span></div>
+      </section>
+
+      <!-- ===================== CANVAS ===================== -->
+      <section class="view" id="view-canvas">
+        <div class="view-head">
+          <div class="vh-text">
+            <div class="vh-kicker"><svg><use href="#i-canvas"/></svg>Canvas · JSON Canvas</div>
+            <h2>Grid stability</h2>
+            <div class="vh-sub">Canvases/Grid stability.canvas · 6 cards · 2 groups · 6 edges · synced</div>
+          </div>
+          <div class="vh-actions">
+            <button class="vbtn" data-toast="A new text card starts at the centre."><svg><use href="#i-plus"/></svg>New card</button>
+            <button class="vbtn icon" id="canvas-fit" title="Fit to content"><svg><use href="#i-fit"/></svg></button>
+            <button class="vbtn icon" data-toast="Share link with read access."><svg><use href="#i-link"/></svg></button>
+          </div>
+        </div>
+        <div class="view-body canvas-body">
+          <div class="canvas-viewport" id="canvas-viewport">
+            <div class="canvas-stage" id="canvas-stage">
+              <svg class="canvas-edges" id="canvas-edges" viewBox="0 0 760 620"></svg>
+
+              <div class="cgroup" style="left:35px;top:50px;width:300px;height:270px"><span>Research</span></div>
+              <div class="cgroup sand" style="left:380px;top:65px;width:305px;height:235px"><span>Open questions</span></div>
+
+              <button class="ccard selected" data-card="grid" data-title="Grid stability.md" data-path="Research/Grid stability.md" data-type="File" style="left:65px;top:210px;width:220px;height:92px">
+                <span class="handles"><i></i><i></i><i></i><i></i></span>
+                <span class="ch"><svg><use href="#i-note"/></svg>File</span>
+                <b>Grid stability.md</b>
+                <p>Inertia and the 10-minute reserve market.</p>
+                <span class="cf"><svg><use href="#i-link"/></svg>12 links</span>
+              </button>
+
+              <button class="ccard" data-card="cafe" data-title="Café sources.md" data-path="Sources/Café sources.md" data-type="File" style="left:65px;top:95px;width:220px;height:92px">
+                <span class="ch"><svg><use href="#i-note"/></svg>File</span>
+                <b>Café sources.md</b>
+                <p>Paper, report and article links collected for the grid stability chapter.</p>
+                <span class="cf"><svg><use href="#i-link"/></svg>4 links</span>
+              </button>
+
+              <button class="ccard" data-card="questions" data-title="What pays for inertia?" data-path="Text card" data-type="Text" style="left:405px;top:95px;width:255px;height:170px">
+                <span class="ch"><svg><use href="#i-type"/></svg>Text</span>
+                <b>What pays for inertia?</b>
+                <p>• Capacity market<br>• 10-minute reserve<br>• Demand response<br><br>Choose one before the next draft.</p>
+              </button>
+
+              <button class="ccard" data-card="switch" data-title="Switchboard handbook.md" data-path="Projects/Switchboard handbook.md" data-type="File" style="left:420px;top:350px;width:235px;height:92px">
+                <span class="ch"><svg><use href="#i-note"/></svg>File</span>
+                <b>Switchboard handbook.md</b>
+                <p>Panels, feeders, labelling, inspection and handover.</p>
+                <span class="cf"><svg><use href="#i-link"/></svg>8 links</span>
+              </button>
+
+              <button class="ccard link" data-card="entso" data-title="ENTSO-E · Grid stability" data-path="https://www.entso-e.eu/grid-stability" data-type="Link" style="left:80px;top:385px;width:235px;height:82px">
+                <span class="ch"><svg><use href="#i-link"/></svg>Link</span>
+                <b>ENTSO-E · Grid stability</b>
+                <p>entso-e.eu / grid-stability</p>
+                <span class="cf"><svg><use href="#i-external"/></svg>Open in browser</span>
+              </button>
+
+              <button class="ccard" data-card="reserve" data-title="Reserve market" data-path="Text card" data-type="Text" style="left:555px;top:470px;width:145px;height:78px">
+                <span class="ch"><svg><use href="#i-type"/></svg>Text</span>
+                <b>Reserve market</b>
+                <p>10-minute product</p>
+              </button>
+            </div>
+          </div>
+          <div class="canvas-tool" id="canvas-tool">
+            <button class="active" data-tool="select" title="Select"><svg><use href="#i-select"/></svg></button>
+            <button data-tool="hand" title="Pan"><svg><use href="#i-hand"/></svg></button>
+            <button data-tool="text" title="Text card"><svg><use href="#i-type"/></svg></button>
+            <button data-tool="file" title="File card"><svg><use href="#i-note"/></svg></button>
+            <button data-tool="link" title="Link card"><svg><use href="#i-link"/></svg></button>
+            <button data-tool="group" title="Group"><svg><use href="#i-group"/></svg></button>
+            <button data-tool="connect" title="Connect"><svg><use href="#i-connect"/></svg></button>
+          </div>
+          <div class="canvas-hud chud-l"><span><svg width="10" height="10"><use href="#i-canvas"/></svg>6 cards · 2 groups · 6 edges</span></div>
+          <div class="canvas-hud chud-r">
+            <button id="canvas-out" title="Zoom out">−</button>
+            <span class="zl" id="canvas-zoom">100%</span>
+            <button id="canvas-in" title="Zoom in">+</button>
+            <button id="canvas-fit2" title="Fit"><svg width="11" height="11"><use href="#i-fit"/></svg></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================== NOTE READER ===================== -->
+      <section class="view" id="view-note">
+        <div class="view-head">
+          <button class="vbtn icon" id="note-back" title="Back to graph"><svg><use href="#i-arrow-left"/></svg></button>
+          <div class="vh-text">
+            <div class="vh-kicker"><svg><use href="#i-note"/></svg>Note</div>
+            <h2 id="note-title">Grid stability under a high PV share</h2>
+            <div class="vh-sub" id="note-path">Research/Grid stability.md</div>
+          </div>
+          <div class="vh-actions">
+            <div class="vseg" id="note-mode"><button class="active" data-nmode="read">Read</button><button data-nmode="edit">Edit</button></div>
+            <button class="vbtn icon" data-toast="Sharing a note is planned." title="Share"><svg><use href="#i-link"/></svg></button>
+          </div>
+        </div>
+        <div class="note-body">
+          <div class="wy-toolbar" id="note-toolbar" hidden>
+            <div class="tb-group"><button class="tb tb-type"><span class="lab">Paragraph</span><svg width="11" height="11"><use href="#i-chev"/></svg></button></div>
+            <div class="tb-group"><button class="tb"><span class="bb">B</span></button><button class="tb"><span class="bi">I</span></button><button class="tb"><span class="bs">S</span></button><button class="tb"><svg><use href="#i-code"/></svg></button></div>
+            <div class="tb-group"><button class="tb"><span class="bh">H2</span></button><button class="tb"><svg><use href="#i-list"/></svg></button><button class="tb"><svg><use href="#i-quote"/></svg></button><button class="tb"><svg><use href="#i-checkbox"/></svg></button></div>
+            <div class="grow"></div>
+            <div class="tb-group"><button class="tb"><svg><use href="#i-link"/></svg>Link</button></div>
+          </div>
+          <article class="note-article" id="note-article">
+            <div class="meta"><span class="type"><svg width="10" height="10"><use href="#i-note"/></svg>Note</span><span id="note-meta">Research · 412 words</span><span class="right" id="note-rev">rev r7f3a2c</span></div>
+            <h1 id="note-h1">Grid stability under a high PV share</h1>
+            <div class="tags" id="note-tags"><span class="tag sand">energy</span><span class="tag slate">grid</span><span class="tag teal">research</span></div>
+            <div class="prose" id="note-prose">
+              <p class="lede">Solar covers most of the midday load now, but the evening ramp is getting steeper every year. The question is not whether the grid stays stable — it is what it costs to keep it stable when inverters replace spinning mass.</p>
+              <p>Notes from the Café sources conversation, extended with the 2025 fault-ride-through data. <mark>Inertia is no longer a by-product of generation; it has to be bought.</mark> That changes who pays for frequency control.</p>
+              <h2>Open questions</h2>
+              <ul class="tasks"><li><span class="box done"></span><span>Pull the 2025 fault-ride-through table into the vault</span></li><li><span class="box"></span><span>Compare reserve prices with the 2019 baseline</span></li></ul>
+            </div>
+          </article>
+        </div>
+      </section>
+
+    </main>
+
+    <aside class="right" id="right">
+      <!-- graph context -->
+      <aside class="ctx editor-ctx" id="ctx-graph">
+        <div class="se-editor editing" id="geditor">
+          <div class="view-head se-head">
+            <div class="vh-text">
+              <div class="vh-kicker"><svg><use href="#i-note"/></svg>Note</div>
+              <h2 id="se-title">Grid stability under a high PV share</h2>
+              <div class="vh-sub" id="se-path">Research/Grid stability.md</div>
+            </div>
+            <div class="vh-actions">
+              <div class="vseg" id="se-mode"><button data-smode="read">Read</button><button class="active" data-smode="edit">Edit</button></div>
+              <button class="vbtn icon" id="se-expand" title="Open full note"><svg><use href="#i-fit"/></svg></button>
+              <button class="vbtn icon" id="se-close" title="Close editor"><svg><use href="#i-x"/></svg></button>
+            </div>
+          </div>
+          <div class="note-body se-body">
+            <div class="wy-toolbar" id="se-toolbar">
+              <div class="tb-group"><button class="tb tb-type"><span class="lab">Paragraph</span><svg width="11" height="11"><use href="#i-chev"/></svg></button></div>
+              <div class="tb-group"><button class="tb"><span class="bb">B</span></button><button class="tb"><span class="bi">I</span></button><button class="tb"><span class="bs">S</span></button><button class="tb"><svg><use href="#i-code"/></svg></button></div>
+              <div class="tb-group"><button class="tb"><span class="bh">H2</span></button><button class="tb"><svg><use href="#i-list"/></svg></button><button class="tb"><svg><use href="#i-quote"/></svg></button><button class="tb"><svg><use href="#i-checkbox"/></svg></button></div>
+              <div class="grow"></div>
+              <div class="tb-group"><button class="tb"><svg><use href="#i-link"/></svg>Link</button></div>
+            </div>
+            <article class="note-article" id="se-article">
+              <div class="meta"><span class="type"><svg width="10" height="10"><use href="#i-note"/></svg>Note</span><span id="se-meta">Research · 412 words</span><span class="right" id="se-rev">rev r7f3a2c</span></div>
+              <h1 id="se-h1">Grid stability under a high PV share</h1>
+              <div class="tags" id="se-tags"><span class="tag sand">energy</span><span class="tag slate">grid</span><span class="tag teal">research</span></div>
+              <div class="prose" id="se-prose">
+                <p class="lede">Solar covers most of the midday load now, but the evening ramp is getting steeper every year. The question is not whether the grid stays stable — it is what it costs to keep it stable when inverters replace spinning mass.</p>
+                <p>Notes from the Café sources conversation, extended with the 2025 fault-ride-through data. <mark>Inertia is no longer a by-product of generation; it has to be bought.</mark> That changes who pays for frequency control.</p>
+                <h2>Open questions</h2>
+                <ul class="tasks"><li><span class="box done"></span><span>Pull the 2025 fault-ride-through table into the vault</span></li><li><span class="box"></span><span>Compare reserve prices with the 2019 baseline</span></li></ul>
+              </div>
+            </article>
+          </div>
+        </div>
+        <div class="pane gf" id="gfilters">
+          <div class="ctx-head"><span>Filters</span><button class="pin" data-close-ctx title="Hide panel"><svg width="14" height="14"><use href="#i-x"/></svg></button></div>
+          <div class="ctx-scroll">
+            <section class="sec">
+              <h4>Edges</h4>
+              <div class="switchrow"><span>Explicit links</span><button class="sw on" data-etype="explicit"></button></div>
+              <div class="switchrow"><span>Similar notes</span><button class="sw on" data-etype="semantic"></button></div>
+              <div class="switchrow"><span>Tags</span><button class="sw on" data-etype="tag"></button></div>
+              <div class="switchrow"><span>Unresolved</span><button class="sw on" data-etype="ghost"></button></div>
+            </section>
+            <section class="sec">
+              <h4>Similarity floor</h4>
+              <input type="range" min="55" max="95" value="70" id="sim-floor" style="width:100%;accent-color:var(--accent)">
+              <div class="kvi" style="margin-top:5px"><dt>Show edges above</dt><dd class="mono" id="sim-val">0.70</dd></div>
+            </section>
+            <section class="sec">
+              <h4>Folders</h4>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">Research</div>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">Projects</div>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">Sources</div>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">Daily</div>
+            </section>
+            <section class="sec">
+              <h4>Display</h4>
+              <div class="switchrow"><span>Show archived notes</span><button class="sw" id="show-archived"></button></div>
+              <div class="switchrow"><span>Colour by type</span><button class="sw on"></button></div>
+            </section>
+          </div>
+        </div>
+      </aside>
+
+      <!-- task context -->
+      <aside class="ctx hidden" id="ctx-tasks">
+        <div class="ctx-head"><span>Tasks</span><button class="pin" data-close-ctx title="Hide panel"><svg width="14" height="14"><use href="#i-x"/></svg></button></div>
+        <div class="seg" id="task-tabs"><button class="active" data-tpane="ttask">Task</button><button data-tpane="tfilters">Filters</button></div>
+        <div class="ctx-scroll">
+          <div class="pane active" id="ttask">
+            <section class="sec">
+              <h4>Selected task</h4>
+              <div class="selcard"><div class="k" id="task-kind">Open task</div><b id="task-title">Compare reserve prices with the 2019 baseline</b><p id="task-source">Research/Grid stability.md</p></div>
+              <div class="kv">
+                <div class="kvi"><dt>Due</dt><dd id="task-due">Dec 4</dd></div>
+                <div class="kvi"><dt>Folder</dt><dd id="task-folder">Research</dd></div>
+                <div class="kvi"><dt>Tags</dt><dd id="task-tags">energy</dd></div>
+                <div class="kvi"><dt>Line</dt><dd class="mono" id="task-line">18</dd></div>
+              </div>
+            </section>
+            <section class="sec">
+              <h4>Reschedule</h4>
+              <div class="resch"><button data-toast="Rescheduled to today.">Today</button><button data-toast="Rescheduled to tomorrow.">Tomorrow</button><button data-toast="Rescheduled to next week.">Next week</button></div>
+            </section>
+            <section class="sec">
+              <h4>Actions</h4>
+              <button class="vbtn primary" style="width:100%;justify-content:center" data-toast="Opening the source note.">Open note</button>
+              <button class="vbtn" style="width:100%;justify-content:center;margin-top:5px" id="task-done">Mark done</button>
+            </section>
+            <section class="sec" id="task-agent-card" hidden>
+              <h4>Created by</h4>
+              <div class="agentcard"><div class="who"><span class="av">H</span><b>Hermes</b><span>2h ago</span></div><p>Added while reviewing Grid stability.</p></div>
+            </section>
+          </div>
+          <div class="pane" id="tfilters">
+            <section class="sec">
+              <h4>State</h4>
+              <div class="switchrow"><span>Show completed</span><button class="sw on" id="task-show-done"></button></div>
+              <div class="switchrow"><span>Only overdue</span><button class="sw"></button></div>
+            </section>
+            <section class="sec">
+              <h4>Folders</h4>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">Research</div>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">Projects</div>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">Daily</div>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">Notes</div>
+            </section>
+            <section class="sec">
+              <h4>Tags</h4>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">energy</div>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">panels</div>
+              <div class="fadd" style="display:inline-block;margin:2px 3px 2px 0">research</div>
+            </section>
+            <section class="sec">
+              <h4>Due</h4>
+              <div class="switchrow"><span>Today</span><button class="sw on"></button></div>
+              <div class="switchrow"><span>Next 7 days</span><button class="sw on"></button></div>
+              <div class="switchrow"><span>No date</span><button class="sw on"></button></div>
+            </section>
+            <button class="vbtn" style="width:100%;justify-content:center" data-toast="Filters cleared.">Clear filters</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- base context -->
+      <aside class="ctx hidden" id="ctx-base">
+        <div class="ctx-head"><span>Projects</span><button class="pin" data-close-ctx title="Hide panel"><svg width="14" height="14"><use href="#i-x"/></svg></button></div>
+        <div class="seg" id="base-tabs"><button class="active" data-bpane="bview">View</button><button data-bpane="brow">Row</button></div>
+        <div class="ctx-scroll">
+          <div class="pane active" id="bview">
+            <section class="sec">
+              <h4>Saved view</h4>
+              <div class="selcard"><div class="k">Base</div><b>All projects</b><p>Projects.base · updated 2m ago</p></div>
+            </section>
+            <section class="sec">
+              <h4>Filters</h4>
+              <div class="fchip" style="margin:2px 3px 2px 0">Folder is Projects <b>×</b></div>
+              <div class="fchip" style="margin:2px 3px 2px 0">Type is Project <b>×</b></div>
+              <button class="fadd" style="margin-top:4px">+ Add filter</button>
+            </section>
+            <section class="sec">
+              <h4>Group &amp; sort</h4>
+              <div class="kvi"><dt>Group by</dt><dd>Status</dd></div>
+              <div class="kvi"><dt>Sort by</dt><dd>Due · ascending</dd></div>
+              <div class="kvi"><dt>Summaries</dt><dd>Progress average</dd></div>
+            </section>
+            <section class="sec">
+              <h4>Columns</h4>
+              <div class="switchrow"><span>Status</span><button class="sw on"></button></div>
+              <div class="switchrow"><span>Owner</span><button class="sw on"></button></div>
+              <div class="switchrow"><span>Due</span><button class="sw on"></button></div>
+              <div class="switchrow"><span>Progress</span><button class="sw on"></button></div>
+              <div class="switchrow"><span>Tags</span><button class="sw on"></button></div>
+            </section>
+            <button class="vbtn primary" style="width:100%;justify-content:center" data-toast="View saved.">Save view</button>
+          </div>
+          <div class="pane" id="brow">
+            <section class="sec">
+              <h4>Selected row</h4>
+              <div class="selcard"><div class="k">Project</div><b id="row-title">Grid stability field notes</b><p id="row-path">Projects/Grid stability.md</p></div>
+              <div class="kv">
+                <div class="kvi"><dt>Status</dt><dd id="row-status">Active</dd></div>
+                <div class="kvi"><dt>Owner</dt><dd id="row-owner">Ondřej</dd></div>
+                <div class="kvi"><dt>Due</dt><dd id="row-due">Dec 12</dd></div>
+                <div class="kvi"><dt>Progress</dt><dd id="row-progress">68%</dd></div>
+                <div class="kvi"><dt>Tags</dt><dd id="row-tags">energy, grid</dd></div>
+              </div>
+            </section>
+            <section class="sec">
+              <h4>Formula</h4>
+              <div class="formula">days_left: (date(due) - today()).days</div>
+              <div class="kvi" style="margin-top:6px"><dt>Days left</dt><dd>6</dd></div>
+            </section>
+            <section class="sec">
+              <h4>Properties</h4>
+              <div class="proprow"><span class="tt"><svg><use href="#i-type"/></svg></span><span class="nm">status</span><span class="ty">select</span></div>
+              <div class="proprow"><span class="tt"><svg><use href="#i-person"/></svg></span><span class="nm">owner</span><span class="ty">person</span></div>
+              <div class="proprow"><span class="tt"><svg><use href="#i-calendar"/></svg></span><span class="nm">due</span><span class="ty">date</span></div>
+              <div class="proprow"><span class="tt"><svg><use href="#i-checkbox"/></svg></span><span class="nm">progress</span><span class="ty">number</span></div>
+            </section>
+            <p class="hint2">One row is one note. Tasks written as checkboxes stay inside their note and do not appear here.</p>
+            <button class="vbtn" style="width:100%;justify-content:center;margin-top:8px" data-toast="Opening the note in the note shell.">Open note</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- canvas context -->
+      <aside class="ctx hidden" id="ctx-canvas">
+        <div class="ctx-head"><span>Canvas</span><button class="pin" data-close-ctx title="Hide panel"><svg width="14" height="14"><use href="#i-x"/></svg></button></div>
+        <div class="seg" id="canvas-tabs"><button class="active" data-cpane="ccard">Card</button><button data-cpane="ccanvas">Canvas</button></div>
+        <div class="ctx-scroll">
+          <div class="pane active" id="ccard">
+            <section class="sec">
+              <h4>Selected card</h4>
+              <div class="selcard"><div class="k" id="card-type">File</div><b id="card-title">Grid stability.md</b><p id="card-path">Research/Grid stability.md</p></div>
+            </section>
+            <section class="sec">
+              <h4>Card</h4>
+              <div class="proprow"><span class="tt"><svg><use href="#i-note"/></svg></span><span class="nm">Type</span><span class="ty" id="card-type2">file</span></div>
+              <div class="proprow"><span class="tt"><svg><use href="#i-link"/></svg></span><span class="nm">Links</span><span class="ty">12</span></div>
+              <div class="proprow"><span class="tt"><svg><use href="#i-clock"/></svg></span><span class="nm">Updated</span><span class="ty">2m</span></div>
+            </section>
+            <section class="sec">
+              <h4>Colour</h4>
+              <div class="color-row">
+                <button class="csw" style="background:#A4606C" data-color="1"></button>
+                <button class="csw" style="background:#A97A45" data-color="2"></button>
+                <button class="csw" style="background:#A6A06A" data-color="3"></button>
+                <button class="csw" style="background:#5C7A4A" data-color="4"></button>
+                <button class="csw on" style="background:#127A72" data-color="5"></button>
+                <button class="csw" style="background:#5C7590" data-color="6"></button>
+              </div>
+            </section>
+            <section class="sec">
+              <h4>Position &amp; size</h4>
+              <div class="field2">
+                <div class="f2"><span>X</span><b id="card-x">65</b></div><div class="f2"><span>Y</span><b id="card-y">210</b></div>
+                <div class="f2"><span>W</span><b id="card-w">220</b></div><div class="f2"><span>H</span><b id="card-h">92</b></div>
+              </div>
+            </section>
+            <button class="vbtn" style="width:100%;justify-content:center" data-toast="Opening the note in the note shell.">Open note</button>
+          </div>
+          <div class="pane" id="ccanvas">
+            <section class="sec">
+              <h4>Canvas file</h4>
+              <div class="kv"><div class="kvi"><dt>Path</dt><dd class="mono">Canvases/Grid stability.canvas</dd></div><div class="kvi"><dt>Format</dt><dd>JSON Canvas 1.0</dd></div><div class="kvi"><dt>Nodes</dt><dd>6 cards · 2 groups</dd></div><div class="kvi"><dt>Edges</dt><dd>6</dd></div></div>
+            </section>
+            <section class="sec">
+              <h4>Display</h4>
+              <div class="switchrow"><span>Dot grid</span><button class="sw on"></button></div>
+              <div class="switchrow"><span>Snap to grid</span><button class="sw on"></button></div>
+              <div class="switchrow"><span>Arrowheads</span><button class="sw on"></button></div>
+            </section>
+            <section class="sec">
+              <h4>Actions</h4>
+              <button class="vbtn" style="width:100%;justify-content:center;margin-bottom:5px" id="canvas-fit3" data-toast="Fit to content.">Fit to content</button>
+              <button class="vbtn" style="width:100%;justify-content:center" data-toast="Export as .canvas JSON.">Export .canvas</button>
+            </section>
+          </div>
+        </div>
+      </aside>
+    </aside>
+  </div>
+</div>
+
+<div class="toastv" id="toast"></div>
+</body>

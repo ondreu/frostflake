@@ -1,0 +1,451 @@
+//! Plans the link edits that keep every link pointing at the same file when
+//! a note, sheet, canvas, or base moves, and the links a delete would
+//! break. Pure: it takes paths and sources and returns edits. The desktop
+//! host's move planning, the web host's move, and MCP deletes all share
+//! this one planner, so every host rewrites links byte-identically.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::links::{LinkResolver, folder, join};
+use crate::metadata::{self, Link, LinkKind};
+
+/// The kinds of file a move may move, by extension: notes, sheets,
+/// canvases, bases, and plain Excalidraw drawings. Links to each are kept
+/// pointing at it.
+pub const MOVABLE_EXTENSIONS: &[&str] = &["md", "csv", "canvas", "base", "excalidraw"];
+
+/// One planned replacement of a link target inside a note or canvas.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct LinkEdit {
+    /// The note or canvas that holds the link, at its path after the move.
+    pub path: String,
+    /// The byte range of the file part of the target in the current
+    /// source; in a canvas, the file card's `file` string literal, quotes
+    /// included.
+    pub start_byte: usize,
+    pub end_byte: usize,
+    /// The target as written in the current source.
+    pub removed: String,
+    pub inserted: String,
+}
+
+/// A link that cannot keep its meaning, so the move needs a decision.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct LinkProblem {
+    pub path: String,
+    pub start_byte: usize,
+    pub end_byte: usize,
+    /// `would_resolve_elsewhere`: a link or canvas file card that resolved
+    /// nowhere would start resolving to the moved file; `unrepresentable`:
+    /// no target text found; `outside_write_scope`: the note or canvas
+    /// holding the link may not be changed by this client. The path is
+    /// empty when the client may not read it.
+    pub reason: String,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct LinkPlan {
+    pub edits: Vec<LinkEdit>,
+    pub problems: Vec<LinkProblem>,
+}
+
+/// One inbound link a delete would break: the note holding it, the link as
+/// written, and its byte range in that note.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct BrokenLink {
+    /// The note that holds the link.
+    pub path: String,
+    /// The link as written (`[[Target#Head|alias]]`, `[md](Target.md)`).
+    pub link: String,
+    /// The file part of its target, without heading, block, or alias.
+    pub target: String,
+    pub start_byte: usize,
+    pub end_byte: usize,
+}
+
+fn has_md_extension(target: &str) -> bool {
+    Path::new(target)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+}
+
+/// The byte range of the note part of a link's target, relative to the
+/// source: what follows `[[` up to `#`, `|`, or `]]`, or what lies inside
+/// `(...)` (or `<...>`) up to `#`. Surrounding spaces stay outside the range.
+fn target_span(source: &str, link: &Link) -> Option<(usize, usize, bool)> {
+    let text = source.get(link.start_byte..link.end_byte)?;
+    let (start, end, angle) = match link.kind {
+        LinkKind::Wikilink | LinkKind::Embed => {
+            let open = if link.kind == LinkKind::Embed { 3 } else { 2 };
+            let inner = &text[open..text.len() - 2];
+            let end = inner.find(['#', '|']).unwrap_or(inner.len());
+            (open, open + end, false)
+        }
+        LinkKind::Markdown => {
+            let open = text.rfind("](")? + 2;
+            let inner = &text[open..text.len() - 1];
+            let leading = inner.len() - inner.trim_start().len();
+            let trimmed = inner.trim();
+            if let Some(angled) = trimmed
+                .strip_prefix('<')
+                .and_then(|value| value.strip_suffix('>'))
+            {
+                let end = angled.find('#').unwrap_or(angled.len());
+                (open + leading + 1, open + leading + 1 + end, true)
+            } else {
+                let end = trimmed.find('#').unwrap_or(trimmed.len());
+                (open + leading, open + leading + end, false)
+            }
+        }
+    };
+    let raw = &text[start..end];
+    let lead = raw.len() - raw.trim_start().len();
+    let trail = raw.len() - raw.trim_end().len();
+    Some((
+        link.start_byte + start + lead,
+        link.start_byte + end - trail,
+        angle,
+    ))
+}
+
+fn encode_markdown(path: &str) -> String {
+    let mut encoded = String::with_capacity(path.len());
+    for character in path.chars() {
+        match character {
+            ' ' => encoded.push_str("%20"),
+            '%' => encoded.push_str("%25"),
+            '#' => encoded.push_str("%23"),
+            '<' => encoded.push_str("%3C"),
+            '>' => encoded.push_str("%3E"),
+            other => encoded.push(other),
+        }
+    }
+    encoded
+}
+
+/// `to` relative to the folder `from`.
+pub fn relative_to(from: &str, to: &str) -> String {
+    let from: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
+    let to: Vec<&str> = to.split('/').collect();
+    let common = from
+        .iter()
+        .zip(&to)
+        .take_while(|(a, b)| a == b)
+        .count()
+        .min(to.len() - 1);
+    let mut parts: Vec<&str> = vec![".."; from.len() - common];
+    parts.extend(&to[common..]);
+    parts.join("/")
+}
+
+/// Candidate target texts for a link to `destination`, shortest style first,
+/// keeping the original style where possible. A path-styled wikilink stays
+/// path-styled with its full path, never shortened (A2, December 12): only
+/// a bare wikilink that no longer resolves uniquely gains a path, and then
+/// the shortest suffix of the destination path that resolves to it — the
+/// full path is the last resort. The caller checks each candidate by
+/// re-parsing and resolving it.
+fn candidates(link: &Link, raw: &str, angle: bool, source: &str, destination: &str) -> Vec<String> {
+    let keep_md = has_md_extension(&link.target);
+    let without_md = destination
+        .strip_suffix(".md")
+        .unwrap_or(destination)
+        .to_owned();
+    match link.kind {
+        LinkKind::Wikilink | LinkKind::Embed => {
+            let full = if keep_md {
+                destination.to_owned()
+            } else {
+                without_md.clone()
+            };
+            if link.target.contains('/') {
+                vec![full]
+            } else {
+                // Suffixes of the destination, shortest first: the bare
+                // name, then `Folder/Name`, …, and the full path last.
+                let parts: Vec<&str> = full.split('/').collect();
+                let mut out: Vec<String> = Vec::with_capacity(parts.len());
+                for start in (0..parts.len()).rev() {
+                    out.push(parts[start..].join("/"));
+                }
+                out.dedup();
+                out
+            }
+        }
+        LinkKind::Markdown => {
+            let path = if raw.starts_with('/') {
+                format!("/{destination}")
+            } else {
+                relative_to(folder(source), destination)
+            };
+            let percent = raw.contains('%') || (!angle && path.contains(' '));
+            vec![if angle || !percent {
+                path
+            } else {
+                encode_markdown(&path)
+            }]
+        }
+    }
+}
+
+/// Plans the edits that keep links meaning the same file after `from` moves
+/// to `to`. `notes` are the vault's notes (path, source) before the move;
+/// `files` are the paths of its sheets, canvases, and bases, which links
+/// name with their extension (`[[Parts.csv]]`, `[x](Data/Parts.csv)`).
+/// Edits refer to each note's path after the move and its current source.
+pub fn plan_link_updates(
+    notes: &[(String, String)],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    let owned: Vec<(String, String, Vec<Link>)> = notes
+        .iter()
+        .map(|(path, source)| {
+            (
+                path.clone(),
+                source.clone(),
+                metadata::links_to(source, MOVABLE_EXTENSIONS),
+            )
+        })
+        .collect();
+    plan_link_updates_with_links(&owned, files, from, to)
+}
+
+/// Like [`plan_link_updates`], but each note carries the movable links
+/// already extracted for its current source (`metadata::links_to(source,
+/// MOVABLE_EXTENSIONS)`), so a caller that caches parsed notes — the
+/// stamp-keyed parse cache on the desktop host — reuses them instead of
+/// re-parsing every note on every plan. The links must be exactly what
+/// `links_to` returns for `source`; the plan is otherwise identical,
+/// byte for byte, to [`plan_link_updates`] over the same notes.
+pub fn plan_link_updates_cached(
+    notes: &[(String, String, Vec<Link>)],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    plan_link_updates_with_links(notes, files, from, to)
+}
+
+fn plan_link_updates_with_links(
+    notes: &[(String, String, Vec<Link>)],
+    files: &[String],
+    from: &str,
+    to: &str,
+) -> LinkPlan {
+    let moved = |path: &str| -> String {
+        if path == from {
+            to.to_owned()
+        } else {
+            path.to_owned()
+        }
+    };
+    let paths = || notes.iter().map(|(path, _, _)| path).chain(files.iter());
+    let before = LinkResolver::new(paths().cloned());
+    let after = LinkResolver::new(paths().map(|path| moved(path)));
+    let mut plan = LinkPlan::default();
+    for (path, source, links) in notes {
+        let new_path = moved(path);
+        for link in links {
+            let old_target = before.resolve(path, link);
+            let expected = old_target.as_deref().map(moved);
+            let actual = after.resolve(&new_path, link);
+            if actual == expected {
+                continue;
+            }
+            let Some(expected) = expected else {
+                plan.problems.push(LinkProblem {
+                    path: new_path.clone(),
+                    start_byte: link.start_byte,
+                    end_byte: link.end_byte,
+                    reason: "would_resolve_elsewhere".into(),
+                });
+                continue;
+            };
+            let Some((start, end, angle)) = target_span(source, link) else {
+                plan.problems.push(LinkProblem {
+                    path: new_path.clone(),
+                    start_byte: link.start_byte,
+                    end_byte: link.end_byte,
+                    reason: "unrepresentable".into(),
+                });
+                continue;
+            };
+            let raw = &source[start..end];
+            let chosen = candidates(link, raw, angle, &new_path, &expected)
+                .into_iter()
+                .find(|candidate| {
+                    let text = format!(
+                        "{}{candidate}{}",
+                        &source[link.start_byte..start],
+                        &source[end..link.end_byte]
+                    );
+                    metadata::links_to(&text, MOVABLE_EXTENSIONS)
+                        .first()
+                        .is_some_and(|parsed| {
+                            parsed.end_byte == text.len()
+                                && after.resolve(&new_path, parsed).as_deref() == Some(&expected)
+                        })
+                });
+            match chosen {
+                Some(inserted) => plan.edits.push(LinkEdit {
+                    path: new_path.clone(),
+                    start_byte: start,
+                    end_byte: end,
+                    removed: raw.to_owned(),
+                    inserted,
+                }),
+                None => plan.problems.push(LinkProblem {
+                    path: new_path.clone(),
+                    start_byte: link.start_byte,
+                    end_byte: link.end_byte,
+                    reason: "unrepresentable".into(),
+                }),
+            }
+        }
+    }
+    plan
+}
+
+/// Plans edits for relative Markdown links to non-note files (attachments)
+/// in the moved note, which point elsewhere once its folder changes.
+/// `exists` tells whether a vault-relative file exists.
+pub fn plan_attachment_updates(
+    source: &str,
+    from: &str,
+    to: &str,
+    exists: &dyn Fn(&str) -> bool,
+) -> Vec<LinkEdit> {
+    if folder(from) == folder(to) {
+        return Vec::new();
+    }
+    let mut edits = Vec::new();
+    for target in metadata::relative_targets(source) {
+        if has_md_extension(&target.path) {
+            continue;
+        }
+        let Some(file) = join(folder(from), &target.path) else {
+            continue;
+        };
+        if !exists(&file) {
+            continue;
+        }
+        let raw = &source[target.start_byte..target.end_byte];
+        let path = relative_to(folder(to), &file);
+        let percent = raw.contains('%') || (!target.angle && path.contains(' '));
+        let inserted = if percent && !target.angle {
+            encode_markdown(&path)
+        } else {
+            path
+        };
+        if inserted != raw {
+            edits.push(LinkEdit {
+                path: to.to_owned(),
+                start_byte: target.start_byte,
+                end_byte: target.end_byte,
+                removed: raw.to_owned(),
+                inserted,
+            });
+        }
+    }
+    edits
+}
+
+/// The inbound links that would stop resolving to `deleted` when it is
+/// removed: links in other notes, and canvas file cards that showed it,
+/// that resolve to `deleted` before the removal. Links inside the
+/// deleted file die with it and are not broken inbound links. `notes`
+/// are the vault's notes (path, source) before the deletion; `files` are
+/// the paths of its sheets, canvases, and bases, which links name with
+/// their extension; `canvases` are the vault's canvases (path, source),
+/// and `all_paths` every file's path, for which file a card shows — the
+/// same exact-then-case-insensitive rule as a move's canvas planning.
+pub fn plan_broken_links(
+    notes: &[(String, String)],
+    files: &[String],
+    canvases: &[(String, String)],
+    all_paths: &[String],
+    deleted: &str,
+) -> Vec<BrokenLink> {
+    let paths = || notes.iter().map(|(path, _)| path).chain(files);
+    let before = LinkResolver::new(paths().cloned());
+    let mut broken = Vec::new();
+    for (path, source) in notes {
+        if path == deleted {
+            continue;
+        }
+        for link in metadata::links_to(source, MOVABLE_EXTENSIONS) {
+            if before.resolve(path, &link).as_deref() == Some(deleted) {
+                broken.push(BrokenLink {
+                    path: path.clone(),
+                    link: source[link.start_byte..link.end_byte].to_owned(),
+                    target: link.target.clone(),
+                    start_byte: link.start_byte,
+                    end_byte: link.end_byte,
+                });
+            }
+        }
+    }
+    // Canvas file cards (A3): a card shows the file at exactly its path,
+    // or else the one differing only in case — the first in sort order
+    // when several do, as `plan_canvas_updates` resolves them. A canvas
+    // that is not valid JSON Canvas has no cards to break.
+    let query: Vec<String> = if all_paths.is_empty() {
+        paths().cloned().collect()
+    } else {
+        all_paths.to_vec()
+    };
+    let mut exact: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut by_lower: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
+    for path in &query {
+        exact.insert(path.as_str());
+        let lower = path.to_lowercase();
+        match by_lower.get(&lower) {
+            Some(kept) if *kept <= path.as_str() => {}
+            _ => {
+                by_lower.insert(lower, path.as_str());
+            }
+        }
+    }
+    let card_shows = |file: &str| -> Option<&str> {
+        exact
+            .get(file)
+            .copied()
+            .or_else(|| by_lower.get(&file.to_lowercase()).copied())
+    };
+    for (path, source) in canvases {
+        if path == deleted {
+            continue;
+        }
+        let Ok(references) = pkm_core::canvas::file_references(source) else {
+            continue;
+        };
+        for reference in references {
+            if card_shows(&reference.file) == Some(deleted) {
+                broken.push(BrokenLink {
+                    path: path.clone(),
+                    link: source[reference.start..reference.end].to_owned(),
+                    target: reference.file.clone(),
+                    start_byte: reference.start,
+                    end_byte: reference.end,
+                });
+            }
+        }
+    }
+    broken.sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
+    broken
+}
+
+/// Applies planned edits to one source, last edit first.
+pub fn apply_link_edits(source: &str, edits: &[&LinkEdit]) -> String {
+    let mut ordered: Vec<&&LinkEdit> = edits.iter().collect();
+    ordered.sort_by_key(|edit| std::cmp::Reverse(edit.start_byte));
+    let mut text = source.to_owned();
+    for edit in ordered {
+        text.replace_range(edit.start_byte..edit.end_byte, &edit.inserted);
+    }
+    text
+}
