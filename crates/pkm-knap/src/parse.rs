@@ -179,15 +179,20 @@ fn remove_standalone_tag_lines(tokens: &mut [Token]) {
         if !matches!(tokens[index].kind, TokenKind::Tag { .. }) {
             continue;
         }
-        if let Some(previous) = index.checked_sub(1).and_then(|i| tokens.get_mut(i)) {
-            if let Some(text) = text_mut(previous) {
-                if text
-                    .rsplit('\n')
-                    .next()
-                    .is_some_and(|line| line.trim().is_empty())
-                {
-                    if let Some(newline) = text.rfind('\n') {
-                        text.truncate(newline);
+        // An opening loop keeps the line break that ends the previous output
+        // line, so a body starting on the next line stays on its own line.
+        let opens_loop = matches!(&tokens[index].kind, TokenKind::Tag { inner, .. } if inner.trim_start().starts_with("for "));
+        if !opens_loop {
+            if let Some(previous) = index.checked_sub(1).and_then(|i| tokens.get_mut(i)) {
+                if let Some(text) = text_mut(previous) {
+                    if text
+                        .rsplit('\n')
+                        .next()
+                        .is_some_and(|line| line.trim().is_empty())
+                    {
+                        if let Some(newline) = text.rfind('\n') {
+                            text.truncate(newline);
+                        }
                     }
                 }
             }
@@ -236,6 +241,11 @@ pub enum Node {
     Set {
         name: String,
         expr: Expr,
+    },
+    For {
+        name: String,
+        iterable: Expr,
+        body: Vec<Node>,
     },
     If {
         condition: Expr,
@@ -301,11 +311,24 @@ fn expression_tokens(source: &str) -> Result<Vec<EToken>, Diagnostic> {
             while index < chars.len() && (chars[index].is_ascii_digit() || chars[index] == '.') {
                 index += 1;
             }
-            let number = chars[start..index].iter().collect::<String>();
-            if number.parse::<f64>().is_err() {
-                return Err(Diagnostic::new(Kind::Parse, "invalid number", 0, 0));
+            if chars
+                .get(index)
+                .is_some_and(|character| character.is_alphabetic())
+            {
+                // `2n` is Knap's every-nth-item shorthand, one token.
+                while index < chars.len()
+                    && (chars[index].is_ascii_alphanumeric() || chars[index] == '_')
+                {
+                    index += 1;
+                }
+                tokens.push(EToken::Ident(chars[start..index].iter().collect()));
+            } else {
+                let number = chars[start..index].iter().collect::<String>();
+                if number.parse::<f64>().is_err() {
+                    return Err(Diagnostic::new(Kind::Parse, "invalid number", 0, 0));
+                }
+                tokens.push(EToken::Num(number));
             }
-            tokens.push(EToken::Num(number));
             continue;
         }
         if current.is_ascii_alphabetic() || current == '_' {
@@ -468,6 +491,7 @@ impl ExprParser {
                     self.position += 1;
                     continue;
                 }
+                EToken::Op(op) if op == "|" && depth == 0 => break,
                 _ => {}
             }
             segments.last_mut().unwrap().push(token.clone());
@@ -559,6 +583,17 @@ impl ExprParser {
             .cloned()
             .ok_or_else(|| Diagnostic::new(Kind::Parse, "expression expected", 0, 0))?;
         self.position += 1;
+        if token == EToken::Op("-".to_owned()) {
+            let next = self
+                .peek()
+                .cloned()
+                .ok_or_else(|| Diagnostic::new(Kind::Parse, "expression expected", 0, 0))?;
+            if let EToken::Num(number) = next {
+                self.position += 1;
+                return Ok(Expr::Lit(Value::Number(format!("-{number}"))));
+            }
+            return Err(Diagnostic::new(Kind::Parse, "unexpected token", 0, 0));
+        }
         Ok(match token {
             EToken::Str(text) => Expr::Lit(Value::Str(text)),
             EToken::Num(number) => Expr::Lit(Value::Number(number)),
@@ -611,7 +646,7 @@ fn parse_until(
                 expr: parse_expression(inner)?,
                 raw: raw.clone(),
             }),
-            TokenKind::Tag { inner, raw } => {
+            TokenKind::Tag { inner, .. } => {
                 let (name, rest) = command(inner);
                 if stops.contains(&name) {
                     *position -= 1;
@@ -693,7 +728,41 @@ fn parse_until(
                             expr: parse_expression(expression)?,
                         });
                     }
-                    "for" | "endfor" => nodes.push(Node::Unsupported { raw: raw.clone() }),
+                    "for" => {
+                        let (name, iterable) = rest.split_once(" in ").ok_or_else(|| {
+                            Diagnostic::new(Kind::Parse, "for needs a name and a list", 0, 0)
+                        })?;
+                        let name = name.trim();
+                        if name.is_empty() || iterable.trim().is_empty() {
+                            return Err(Diagnostic::new(
+                                Kind::Parse,
+                                "for needs a name and a list",
+                                0,
+                                0,
+                            ));
+                        }
+                        let body = parse_until(tokens, position, &["endfor"])?;
+                        let closed = tokens.get(*position).is_some_and(|token| {
+                            matches!(&token.kind, TokenKind::Tag { inner, .. } if command(inner).0 == "endfor")
+                        });
+                        if !closed {
+                            return Err(Diagnostic::new(Kind::Parse, "for without endfor", 0, 0));
+                        }
+                        *position += 1;
+                        nodes.push(Node::For {
+                            name: name.to_owned(),
+                            iterable: parse_expression(iterable)?,
+                            body,
+                        });
+                    }
+                    "endfor" => {
+                        return Err(Diagnostic::new(
+                            Kind::Parse,
+                            "endfor without for",
+                            token.line,
+                            token.column,
+                        ));
+                    }
                     _ => {
                         return Err(Diagnostic::new(
                             Kind::Parse,
