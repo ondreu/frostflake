@@ -85,7 +85,8 @@ Only actionable, not-yet-done items are listed; completed work is in the history
 
 - Dana run 2 fixes and the import preview merged (`81fe2c6e`, six green jobs; windows timing flake rerun): Dana run 2 FIX items, "Create a notebook" welcome copy, and an "Import notes…" wizard with a read-only preview and an honest report (local sources need the desktop app).
 
-Running Iris tasks (December 15, late morning): `iris/novice-run3` (Dana run 3, report by 16:00 UTC); `iris/branch-inventory` (docs-only handover inventory of all non-main branches, by 13:30 UTC).
+Running Iris tasks (December 15, late morning): `iris/novice-run3` (Dana run 3, report by 16:00 UTC).
+- Branch inventory for the handover: `docs/handover/branches-2026-12-15-final.md` (12 unmerged work branches with recommendations, 24 of 87 `archive/*` with unmerged content, 43 `claude/gate-*` leftovers to delete after the handover).
 
 - Knap slice 2 merged December 15 (185/188 fixtures). Open: Knap slice 3 (remove the old template façade).
 
