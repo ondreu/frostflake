@@ -136,14 +136,13 @@ impl Entry {
 
     /// Whether the author's device key signed this entry.
     pub fn verify(&self) -> bool {
-        use ed25519_dalek::Verifier;
         let Some(key) = MemberKey::from_hex(&self.author.device) else {
             return false;
         };
         let Ok(key) = ed25519_dalek::VerifyingKey::from_bytes(&key.0) else {
             return false;
         };
-        key.verify(
+        key.verify_strict(
             &self.hash().0,
             &ed25519_dalek::Signature::from_bytes(&self.signature),
         )

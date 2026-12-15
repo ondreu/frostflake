@@ -80,6 +80,12 @@ impl SyncConfig {
                 path.display()
             ));
         }
+        if !secure_server(&file.server) {
+            return Err(format!(
+                "{}: plain http:// is only allowed for loopback servers; use https://",
+                path.display()
+            ));
+        }
         Ok(Self {
             server: file.server,
             vault_id: file
@@ -105,6 +111,31 @@ impl SyncConfig {
             },
         })
     }
+}
+
+/// Whether `server` may carry the bearer token: HTTPS anywhere, or plain
+/// HTTP only on loopback. A bare host counts as `http://host`.
+fn secure_server(server: &str) -> bool {
+    let server = server.trim();
+    if server.starts_with("https://") {
+        return true;
+    }
+    let host = server
+        .strip_prefix("http://")
+        .unwrap_or(server);
+    let host = host.split('/').next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    let host = if host.starts_with('[') {
+        host.split(']').next().unwrap_or(host).trim_start_matches('[')
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host == "::1"
+        || host
+            .split('.')
+            .next()
+            .is_some_and(|first| first == "127")
 }
 
 /// Reads a file that must be private (no group or other permissions on

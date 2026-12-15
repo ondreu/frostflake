@@ -187,13 +187,43 @@ fn clean_base(input: &str) -> Result<String, SetupError> {
     {
         return Err(SetupError::InvalidAddress);
     }
-    Ok(
-        if input.starts_with("http://") || input.starts_with("https://") {
-            input.to_owned()
-        } else {
-            format!("http://{input}")
-        },
-    )
+    let with_scheme = if input.starts_with("http://") || input.starts_with("https://") {
+        input.to_owned()
+    } else {
+        format!("http://{input}")
+    };
+    if !is_secure_base(&with_scheme) {
+        return Err(SetupError::InvalidAddress);
+    }
+    Ok(with_scheme)
+}
+
+/// Plain HTTP carries the bearer token and the setup code in the clear, so
+/// it is accepted only for loopback hosts. Everything else needs HTTPS.
+fn is_secure_base(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(host) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let host = host.split('/').next().unwrap_or("");
+    let host = if let Some(rest) = host.rsplit('@').next() {
+        rest
+    } else {
+        host
+    };
+    let host = if host.starts_with('[') {
+        host.split(']').next().unwrap_or(host).trim_start_matches('[')
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host == "::1"
+        || host
+            .split('.')
+            .next()
+            .is_some_and(|first| first == "127")
 }
 
 fn split_address(input: &str) -> Result<(String, Option<String>), SetupError> {

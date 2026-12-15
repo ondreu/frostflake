@@ -19,7 +19,6 @@
 
 use std::collections::BTreeSet;
 
-use ed25519_dalek::Verifier;
 
 pub use pkm_pairing::Conn;
 
@@ -305,7 +304,7 @@ pub fn run(
     let signature: [u8; 64] = signature.try_into().map_err(|_| SessionError::Protocol)?;
     let key =
         ed25519_dalek::VerifyingKey::from_bytes(&peer.0).map_err(|_| SessionError::BadProof)?;
-    key.verify(
+    key.verify_strict(
         &proof_message(&binding, &mine.challenge, &peer, &me),
         &ed25519_dalek::Signature::from_bytes(&signature),
     )
