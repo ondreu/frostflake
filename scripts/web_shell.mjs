@@ -77,6 +77,16 @@ async function openFromQuickAccess(page, name) {
   const quick = page.getByRole("combobox", { name: "Find a note or command" });
   const results = page.locator(".quick-access .switcher-results");
   await quick.fill(name);
+  // A new quick tab remounts the switcher with no paths until listPaths
+  // resolves. Enter before the option exists is a no-op, so wait for the
+  // filtered result first instead of racing the file listing.
+  const option = results.getByRole("option", { name, exact: true });
+  try {
+    await option.waitFor({ state: "visible", timeout: 8000 });
+  } catch (error) {
+    const offered = await results.locator(".switcher-name").allTextContents().catch(() => []);
+    throw new Error(`Quick access never offered ${name} after filtering; results=${JSON.stringify(offered)}`, { cause: error });
+  }
   await quick.press("Enter");
   const tab = page.getByRole("tab", { name, selected: true });
   try {
