@@ -1189,9 +1189,9 @@ impl Server {
             }
             // Only a vault without `.frostflake/types.json` fails this way;
             // no types is an empty list, not an error for a reader.
-            Err(error) if error.code() == "unknown_type" => {
-                Ok(CallToolResult::structured(json!({"version": 1, "types": []})))
-            }
+            Err(error) if error.code() == "unknown_type" => Ok(CallToolResult::structured(
+                json!({"version": 1, "types": []}),
+            )),
             Err(error) => Ok(CallToolResult::structured_error(json!({
                 "error": error.code(),
                 "message": error.to_string(),
@@ -3688,9 +3688,11 @@ mod tests {
             }]}"#,
         );
         std::fs::create_dir_all(root.join("Templates")).unwrap();
+        // The template sets no property, so the caller's values and the
+        // type's defaults fill the frontmatter.
         fs_write(
             &root.join("Templates/Person.md"),
-            "---\ncompany:\n---\n\nMet at the trade fair.\n",
+            "Met at the trade fair.\n",
         );
     }
 
@@ -3719,7 +3721,10 @@ mod tests {
         let value = result.structured_content.unwrap();
         assert_eq!(value["path"], "People/Ada Lovelace.md");
         let source = std::fs::read_to_string(root.path().join("People/Ada Lovelace.md")).unwrap();
-        assert_eq!(value["revision"], Revision::of(source.as_bytes()).to_string());
+        assert_eq!(
+            value["revision"],
+            Revision::of(source.as_bytes()).to_string()
+        );
         let fields = pkm_retrieval::metadata::frontmatter(&source)
             .unwrap()
             .value
@@ -3906,6 +3911,9 @@ mod tests {
         std::fs::remove_file(root.path().join(".frostflake/types.json")).unwrap();
         let none = server.list_object_types().await.unwrap();
         assert_ne!(none.is_error, Some(true), "{none:?}");
-        assert_eq!(none.structured_content.unwrap(), json!({"version": 1, "types": []}));
+        assert_eq!(
+            none.structured_content.unwrap(),
+            json!({"version": 1, "types": []})
+        );
     }
 }

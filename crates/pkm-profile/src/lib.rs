@@ -614,3 +614,33 @@ fn check_pattern(pattern: &str) -> Result<(), ProfileError> {
     render(pattern, &vars, str::to_owned).map(|_| ())?;
     Ok(())
 }
+
+/// The YAML frontmatter block for `metadata`, the two `---` lines included,
+/// as the capture tool writes it. Local merge shim: the renderer lives in
+/// `pkm-template` now, while the capture path still asks `pkm-profile` for
+/// this block.
+pub fn frontmatter_block(metadata: &[(String, Value)]) -> String {
+    let mut block = String::from("---\n");
+    for (key, value) in metadata {
+        block.push_str(&yaml_key(key));
+        block.push(':');
+        match value {
+            Value::Text(text) => {
+                if !text.is_empty() {
+                    block.push(' ');
+                    block.push_str(&yaml_scalar(text));
+                }
+            }
+            Value::List(items) if items.is_empty() => block.push_str(" []"),
+            Value::List(items) => {
+                for item in items {
+                    block.push_str("\n  - ");
+                    block.push_str(&yaml_scalar(item));
+                }
+            }
+        }
+        block.push('\n');
+    }
+    block.push_str("---\n");
+    block
+}
