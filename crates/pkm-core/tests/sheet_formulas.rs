@@ -64,7 +64,10 @@ fn csv_formulas_still_evaluate_in_the_full_grid() {
     let csv = "Item,Qty,Price,Total\r\nŘepa,2,3,=B2*C2\r\nDesk,10,2,=B3*C3\r\n";
     let output: serde_json::Value = serde_json::from_str(&sheet_formulas_json(csv)).unwrap();
     assert_eq!(output["values"][1][3], "6");
-    assert_eq!(output["values"][2][3], "20", "formula values use CRLF rows and diacritics");
+    assert_eq!(
+        output["values"][2][3], "20",
+        "formula values use CRLF rows and diacritics"
+    );
     assert!(output.get("error").is_none());
 
     // A grid cell edit changes only that cell; the formulas are still live.
@@ -75,9 +78,15 @@ fn csv_formulas_still_evaluate_in_the_full_grid() {
     edited.push_str(&csv[..start]);
     edited.push_str(patch["replacement"].as_str().unwrap());
     edited.push_str(&csv[end..]);
-    assert_eq!(edited, "Item,Qty,Price,Total\r\nŘepa,7,3,=B2*C2\r\nDesk,10,2,=B3*C3\r\n");
+    assert_eq!(
+        edited,
+        "Item,Qty,Price,Total\r\nŘepa,7,3,=B2*C2\r\nDesk,10,2,=B3*C3\r\n"
+    );
     let after: serde_json::Value = serde_json::from_str(&sheet_formulas_json(&edited)).unwrap();
     assert_eq!(after["values"][1][3], "21");
     assert_eq!(after["values"][2][3], "20");
-    assert!(edited.contains("=B2*C2") && edited.contains("=B3*C3"), "formula text was never overwritten");
+    assert!(
+        edited.contains("=B2*C2") && edited.contains("=B3*C3"),
+        "formula text was never overwritten"
+    );
 }

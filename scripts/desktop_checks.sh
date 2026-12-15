@@ -50,6 +50,8 @@ step "desktop embeds"
 node scripts/desktop_embeds.mjs "$desktop"
 step "desktop csv conversion"
 node scripts/desktop_csv_convert.mjs "$desktop"
+step "desktop full-grid parity"
+node scripts/desktop_grid_parity.mjs "$desktop"
 step "desktop sync"
 node scripts/desktop_sync.mjs "$desktop" target/debug
 step "desktop welcome"

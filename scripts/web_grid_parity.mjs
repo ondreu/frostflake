@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+// Full-tab Markdown grid parity journey on the real web build. Covers keyboard
+// ranges, TSV clipboard, undo/redo, view-only sort/filter, Keep this order,
+// one-time calculations, and the unchanged CSV-formula grid. Screenshots are
+// evidence, not committed fixtures, and use synthetic notes only.
+import assert from "node:assert/strict";
+import { createReadStream } from "node:fs";
+import { mkdir, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { extname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
+const root = fileURLToPath(new URL("../", import.meta.url));
+const dist = resolve(root, "apps/web/dist");
+const evidence = join(root, "test-results", "grid-parity");
+const notePath = "Data/Grid parity.md";
+const csvPath = "Data/Grid formulas.csv";
+const note = [
+  "# Grid parity", "",
+  "| Item | Qty | Price |", "| ---- | --- | ----- |",
+  "| Řepa | 2 | 2,5 |", "| Desk | 10 | 12 |", "| Book | 3 | 3 |", "",
+].join("\r\n");
+const csv = ["Item,Qty,Price,Total", "Řepa,2,3,=B2*C2", "Desk,10,2,=B3*C3", ""].join("\r\n");
+const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
+const server = createServer(async (request, response) => {
+  const path = new URL(request.url, "http://localhost").pathname;
+  const file = resolve(dist, `.${path === "/" ? "/index.html" : path}`);
+  if (!file.startsWith(`${dist}${sep}`) || !(await stat(file).catch(() => null))?.isFile()) return response.writeHead(404).end();
+  response.writeHead(200, { "content-type": mime[extname(file)] ?? "application/octet-stream" });
+  createReadStream(file).pipe(response);
+});
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+const base = `http://127.0.0.1:${server.address().port}/`;
+await mkdir(evidence, { recursive: true });
+const browser = await playwright.chromium.launch();
+const failures = [];
+
+async function check(name, run) {
+  try { await run(); console.log(`PASS ${name}`); }
+  catch (error) { failures.push({ name, message: error?.message ?? String(error) }); console.log(`FAIL ${name}: ${error?.message ?? error}`); }
+}
+async function openApp(context) {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  page.on("dialog", (dialog) => void dialog.dismiss());
+  await page.goto(base + "?store=opfs");
+  await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
+  return page;
+}
+async function seed(page, path, text) {
+  await page.evaluate(async ([path, bytes]) => {
+    await window.pkmSpike.store.put(path, Uint8Array.from(bytes));
+  }, [path, Array.from(new TextEncoder().encode(text))]);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
+}
+async function openNote(page, path, wanted = "Preview") {
+  await page.locator(`nav[aria-label="Files"] button[title="${path}"]`).click();
+  await page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
+  await page.waitForFunction(() => document.querySelector(".preview .ProseMirror") !== null || document.querySelector(".sheet-grid") !== null);
+  const selected = page.locator('.editor-options .seg button[aria-pressed="true"]');
+  if ((await selected.textContent()) !== wanted) {
+    await page.getByLabel("View options", { exact: true }).click();
+    await page.getByRole("group", { name: "View" }).getByRole("button", { name: wanted }).click();
+  }
+  await page.locator(".preview .unit, .sheet-grid").first().waitFor();
+}
+async function source(page, path) {
+  return page.evaluate((path) => window.pkmSpike.host.readNote(path).then((note) => note.source), path);
+}
+async function waitSource(page, path, test) {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const text = await source(page, path);
+    if (test(text)) return text;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`the note never reached the expected bytes: ${JSON.stringify((await source(page, path)).slice(0, 180))}`);
+}
+async function fullGrid(page) {
+  await page.getByRole("button", { name: "Full screen", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Table" });
+  await dialog.waitFor();
+  return { dialog, grid: dialog.getByRole("grid", { name: "Table" }) };
+}
+async function capture(page, name) {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: join(evidence, `${name}.png`), animations: "disabled" });
+}
+async function settings(page, change) {
+  await page.evaluate((change) => {
+    const prior = JSON.parse(localStorage.getItem("pkm-settings") ?? "{}");
+    localStorage.setItem("pkm-settings", JSON.stringify({ ...prior, ...change }));
+  }, change);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
+}
+
+try {
+  await check("shift range, TSV copy/paste and undo/redo work in the full Markdown grid", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      const { dialog, grid } = await fullGrid(page);
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await page.keyboard.down("Shift");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.up("Shift");
+      assert.equal(await grid.locator('td[aria-selected="true"]').count(), 2, "Shift+Arrow extends a range");
+      const before = await source(page, notePath);
+
+      await dialog.locator('summary[aria-label="Export"]').click();
+      await dialog.getByRole("button", { name: "Copy selection as TSV" }).click();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      assert.equal(copied, "2\r\n10", `TSV copy of a column: ${JSON.stringify(copied)}`);
+
+      await page.evaluate(() => navigator.clipboard.writeText("9\t7\r\n8\t6"));
+      await dialog.getByRole("button", { name: "Paste TSV" }).click();
+      await waitSource(page, notePath, (text) => text.includes("| Řepa | 9 | 7 |") && text.includes("| Desk | 8 | 6 |"));
+      const pasted = await source(page, notePath);
+      assert.equal(pasted.replace(/\| Řepa \| 9 \| 7 \||\| Desk \| 8 \| 6 \|/g, ""),
+        before.replace(/\| Řepa \| 2 \| 2,5 \||\| Desk \| 10 \| 12 \|/g, ""), "paste rewrites only the pasted cells");
+
+      // The full grid claims Ctrl+Z itself: each pasted cell is one undoable
+      // revision-checked edit, so step back until the original bytes return.
+      await grid.locator('[data-grid-cell="A2"]').click();
+      for (let step = 0; step < 8 && (await source(page, notePath)) !== before; step += 1) {
+        await page.keyboard.press("Control+z");
+        await page.waitForTimeout(150);
+      }
+      assert.equal(await source(page, notePath), before, "undo restored every pasted cell");
+      for (let step = 0; step < 8 && (await source(page, notePath)) !== pasted; step += 1) {
+        await page.keyboard.press("Control+Shift+z");
+        await page.waitForTimeout(150);
+      }
+      assert.equal(await source(page, notePath), pasted, "redo restored every pasted cell");
+      await capture(page, "full-grid-desktop-light-comfortable");
+    } finally { await context.close(); }
+  });
+
+  await check("sort and filter are view-only; Keep this order writes one undoable edit", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      const { dialog, grid } = await fullGrid(page);
+      const before = await source(page, notePath);
+
+      await dialog.getByRole("button", { name: "Sort column descending (view only)" }).click();
+      assert.equal((await grid.locator("tbody tr").first().innerText()).includes("Desk"), true, "view sort puts Desk first");
+      assert.equal(await source(page, notePath), before, "view sort writes nothing");
+
+      await dialog.getByLabel("Filter rows").fill("Desk");
+      assert.equal(await grid.locator("tbody tr").count(), 2, "the header and one matching row stay");
+      assert.equal(await source(page, notePath), before, "view filter writes nothing");
+      assert.match(await dialog.locator(".grid-status").innerText(), /Showing 1 of 3 rows/);
+      await dialog.getByLabel("Filter rows").fill("");
+
+      await dialog.getByRole("button", { name: "Keep this order" }).click();
+      const kept = await waitSource(page, notePath, (text) => text.indexOf("| Desk") < text.indexOf("| Řepa"));
+      assert.notEqual(kept, before);
+      await grid.locator('[data-grid-cell="A2"]').click();
+      await page.keyboard.press("Control+z");
+      await waitSource(page, notePath, (text) => text === before);
+    } finally { await context.close(); }
+  });
+
+  await check("one-time calculation writes a plain value, never a live formula", async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, notePath, note);
+      await openNote(page, notePath);
+      const { dialog, grid } = await fullGrid(page);
+      await grid.locator('[data-grid-cell="B2"]').click();
+      await page.keyboard.down("Shift");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.up("Shift");
+      await dialog.locator('summary[aria-label="Calculate"]').click();
+      await dialog.getByRole("button", { name: "sum", exact: true }).click();
+      assert.match(await dialog.locator(".grid-status").innerText(), /sum: 15/);
+      await dialog.getByRole("button", { name: "Insert total into this cell" }).click();
+      const after = await waitSource(page, notePath, (text) => text.includes("15"));
+      assert.ok(!after.includes("="), "a one-time calculation is a plain value in the note");
+      await page.keyboard.press("Control+z");
+      await waitSource(page, notePath, (text) => text === note);
+    } finally { await context.close(); }
+  });
+
+  await check("CSV sheet formulas still evaluate in the full grid", async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await openApp(context);
+      await seed(page, csvPath, csv);
+      await openNote(page, csvPath, "Grid");
+      const grid = page.getByRole("grid", { name: "Sheet" });
+      await grid.waitFor();
+      const cells = await grid.locator("td.sheet-formula-cell").allTextContents();
+      assert.deepEqual(cells, ["6", "20"], `CSV formula display values: ${JSON.stringify(cells)}`);
+      assert.equal(await source(page, csvPath), csv, "evaluation never rewrote the CSV");
+      await capture(page, "csv-formulas-full-grid");
+    } finally { await context.close(); }
+  });
+
+  for (const [name, viewport, change] of [
+    ["desktop-dark-compact", { width: 1440, height: 900 }, { mode: "dark", density: "compact" }],
+    ["phone-light", { width: 412, height: 915 }, { mode: "light", density: "comfortable" }],
+    ["phone-dark", { width: 412, height: 915 }, { mode: "dark", density: "compact" }],
+  ]) {
+    await check(`screenshot ${name}`, async () => {
+      const context = await browser.newContext({ viewport, isMobile: viewport.width < 500, hasTouch: viewport.width < 500 });
+      try {
+        const page = await openApp(context);
+        await settings(page, change);
+        await seed(page, notePath, note);
+        await openNote(page, notePath);
+        const { dialog } = await fullGrid(page);
+        dialog.locator('[data-grid-cell="B2"]').click();
+        await capture(page, `full-grid-${name}`);
+        assert.equal(await dialog.getByRole("grid", { name: "Table" }).isVisible(), true);
+      } finally { await context.close(); }
+    });
+  }
+} finally {
+  await browser.close();
+  server.close();
+}
+
+if (failures.length) {
+  console.log(`\n${failures.length} scenario(s) failed:\n${failures.map(({ name, message }) => `- ${name}: ${message}`).join("\n")}`);
+  process.exitCode = 1;
+} else {
+  console.log(`All grid parity web scenarios passed. Screenshots: ${evidence}`);
+}
