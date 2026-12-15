@@ -197,11 +197,11 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, editCells
         </details>}
         {tool("sort", t("grid.sortViewAscending", "Sort column ascending (view only)"), () => {
           setSort(sort === false ? null : false);
-          setStatus(t("grid.sortViewOnly", "Sorted in the view; the note is unchanged."));
+          setStatus(sort === false ? "" : t("grid.sortViewOnly", "Sorted in the view; the note is unchanged."));
         }, sort === false)}
         {tool("sortDesc", t("grid.sortViewDescending", "Sort column descending (view only)"), () => {
           setSort(sort === true ? null : true);
-          setStatus(t("grid.sortViewOnly", "Sorted in the view; the note is unchanged."));
+          setStatus(sort === true ? "" : t("grid.sortViewOnly", "Sorted in the view; the note is unchanged."));
         }, sort === true)}
         {canWrite && plan && sort !== null && <button type="button" className="secondary" data-keep-sort
           onClick={() => {
