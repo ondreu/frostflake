@@ -1,3 +1,4 @@
+import { newId } from "./id.ts";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { t } from "./i18n";
@@ -47,7 +48,7 @@ function defaults(): { layout: HearthLayout; sources: Map<string, string> } {
   for (const id of STARTERS) {
     const template = hearthTemplates.find((entry) => entry.id === id);
     if (!template) continue;
-    const card = addCardGeometry(layout, { id: crypto.randomUUID(), title: template.title, template: id });
+    const card = addCardGeometry(layout, { id: newId(), title: template.title, template: id });
     layout = { ...layout, cards: [...layout.cards, card] };
     sources.set(card.id, template.source);
   }
@@ -283,7 +284,7 @@ export function Hearth(props: Props) {
   }
 
   async function add(definition: HearthAddItem, meta: HearthAddMeta) {
-    const card = addCardGeometry(layout, { id: crypto.randomUUID(), title: definition.title,
+    const card = addCardGeometry(layout, { id: newId(), title: definition.title,
       template: meta.source === "template" ? definition.id : undefined });
     if (definition.profile) card.profile = definition.profile;
     if (rowLimit !== undefined && layout.cards.length && positions.size) {
@@ -608,7 +609,7 @@ export function Hearth(props: Props) {
     </div>
     <HearthLibrary open={library} onClose={() => setLibrary(false)} vaultKey={vaultKey} templates={hearthTemplates} onAdd={add} />
     {permissions && <dialog ref={permissionDialog} className="hearth-dialog" onClose={() => setPermissions(false)} aria-label={t("hearth.permissions", "Artifact permissions")}>
-      <ArtifactPermissionsSettingsSection vaultKey={vaultKey} />
+      <ArtifactPermissionsSettingsSection vaultKey={vaultKey} host={host} canWrite={props.canWrite} />
       <button type="button" onClick={() => permissionDialog.current?.close()}>{t("common.close", "Close")}</button>
     </dialog>}
     {restorePreview && <dialog ref={restoreDialog} className="hearth-dialog" onClose={() => setRestorePreview(null)} aria-label={t("hearth.restorePreview", "Restore default layout")}>

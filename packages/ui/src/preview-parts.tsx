@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { MermaidDiagram } from "./mermaid-view";
 import type { MermaidParts } from "./mermaid-editor";
 import { ArtefactFrame } from "./artefact-view";
@@ -8,10 +9,11 @@ import { FullScreen } from "./fullscreen";
 import { MarkdownGrid } from "./markdown-grid";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { Icon } from "./icons";
+import { GRID_TOOLS, filteredRowIndices, inPlaceCellEditable, inferColumnType, sortedRowIndices } from "./grid-tools";
 import { t } from "./i18n";
 import { AttachmentImage, useAttachmentUrl } from "./attachments";
 import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
-import type { FileKind, NoteHost, PropertyEdit, TableEdit, Unit } from "./host";
+import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
 import type { TableOp } from "./edit-map";
 import { csvFromTableFence, noteEol } from "./csv-fence";
 import { dateLink, footnoteDefinition, mathBlockOf, relativeDate, safeHref, sliceBytes, webHref, type Cell, type Inline } from "./units";
@@ -44,6 +46,8 @@ export type PartsContext = {
   applyPatches?: (patches: { startByte: number; endByte: number; replacement: string }[]) => Promise<boolean>;
   /** Set when the note view can write; opens the visual editor from a block's menu. */
   mermaid?: MermaidParts;
+  /** Table→CSV conversion writes outside the Tiptap transaction; the open note must adopt it. */
+  onConverted?: (saved: Snapshot) => void;
 };
 
 /** Obsidian's `![alt|300](img.png)` and `![alt|300x200](img.png)` size suffix. */
@@ -658,17 +662,23 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
           if (index >= 0) setCell({ start: unit.start, row: Math.floor(index / width), column: index % width, draft: "" });
         }
       };
+      // The cell itself is the editor: an input here changes the table's column widths.
       return (
-        <Tag key={column} style={{ textAlign: align }}>
-          <input className="cell-input" aria-label={name} autoFocus defaultValue={raw}
-            onBlur={(event) => { if (cellOpen.current) next(event.currentTarget.value, 0); }}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.key === "Escape") { event.preventDefault(); setCell(null); }
-              if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.value, 0); }
-              if (event.key === "Tab") { event.preventDefault(); next(event.currentTarget.value, event.shiftKey ? -1 : 1); }
-            }} />
-        </Tag>
+        <Tag key={column} style={{ textAlign: align }} {...inPlaceCellEditable(true, canWrite)}
+          ref={(node: HTMLTableCellElement | null) => {
+            if (node && document.activeElement !== node) node.focus();
+          }}
+          aria-label={name}
+          onBlur={(event: ReactFocusEvent<HTMLTableCellElement>) => { if (cellOpen.current) next(event.currentTarget.textContent ?? "", 0); }}
+          onKeyDown={(event: ReactKeyboardEvent<HTMLTableCellElement>) => {
+            event.stopPropagation();
+            if (event.key === "Escape") { event.preventDefault(); setCell(null); }
+            if (event.key === "Enter") { event.preventDefault(); next(event.currentTarget.textContent ?? "", 0); }
+            if (event.key === "Tab") {
+              event.preventDefault();
+              next(event.currentTarget.textContent ?? "", event.shiftKey ? -1 : 1);
+            }
+          }}>{cell?.draft ?? ""}</Tag>
       );
     }
     return (
@@ -704,7 +714,12 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
     if (!patch) return;
     if (kind === "block") {
       if (ctx.applyPatches) await ctx.applyPatches([patch]);
-      else await ctx.host.editNote({ path: note.path, revision: note.revision, patches: [patch] });
+      else {
+        // Without an editor transaction the host writes the file, so the open
+        // editor must adopt the saved note or it keeps showing the old table.
+        const saved = await ctx.host.editNote({ path: note.path, revision: note.revision, patches: [patch] });
+        ctx.onConverted?.(saved);
+      }
       return;
     }
     const csv = csvFromTableFence(patch.replacement);
@@ -714,7 +729,10 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
     const csvName = imported.path.split("/").pop() ?? name;
     const embed = { startByte: target.start, endByte: target.end, replacement: `![[${csvName}]]${noteEol(note.source)}` };
     if (ctx.applyPatches) await ctx.applyPatches([embed]);
-    else await ctx.host.editNote({ path: note.path, revision: note.revision, patches: [embed] });
+    else {
+      const saved = await ctx.host.editNote({ path: note.path, revision: note.revision, patches: [embed] });
+      ctx.onConverted?.(saved);
+    }
   }
 
   const rows = unit.cells;
@@ -788,6 +806,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
       {fullscreen && <FullScreen title={t("grid.table", "Table")} onClose={() => setFullscreen(false)} edgeToEdge>
         <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
           markdown={text(unit.start, unit.end)} canWrite={canWrite}
+          onFormula={canWrite ? () => setConvert(unit) : undefined}
           render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
           edit={({ row, column }, value) => {
             if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });

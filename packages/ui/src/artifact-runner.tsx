@@ -1,3 +1,4 @@
+import { newId } from "./id.ts";
 import type { ArtifactDomNode } from "./artifact-vm-types";
 import { useEffect, useRef, useState } from "react";
 import { artifactDomElements, parseArtifactHtml, type ArtifactDomEvent } from "./artifact-dom";
@@ -128,7 +129,7 @@ export function ArtifactRunner({
 
   const send = (event: ArtifactDomEvent) => {
     if (!vm.current) return;
-    const id = crypto.randomUUID();
+    const id = newId();
     authorizedEvent.current = { id, expires: performance.now() + 1500 };
     vm.current.dispatch({ ...event, eventId: id, gesture: true });
   };

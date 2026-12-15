@@ -69,7 +69,7 @@
   padding: var(--space-2);
   border-radius: var(--radius-control);
 }
-.vault-trigger { width: 100%; border: 0; background: transparent; text-align: start; }
+.vault-trigger { width: 100%; border: 0; background: transparent; text-align: start; color: var(--color-text); }
 .vault-trigger:hover { background: var(--color-surface-2); }
 .vault-mark {
   width: 30px;
@@ -389,8 +389,30 @@
 .ai-composer input { flex: 1; min-width: 0; }
 .beside-head { justify-content: space-between; }
 .beside-editor :is(.preview, .unit) { min-width: 0; overflow-wrap: anywhere; }
-.glacier-shell .doc-scroll:has(.quick-access) .doc-inner { display: grid; min-height: 100%; }
-.quick-access { min-height: min(535px, 70dvh); display: grid; align-items: center; }
+.glacier-shell .doc-scroll:has(.quick-access) { padding: 0; }
+.glacier-shell .doc-scroll:has(.quick-access) .doc-inner { display: grid; min-height: 100%; width: 100%; max-width: none; }
+/* Ambient snowfall: decorative, behind the quick access content. */
+.graph-snow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; opacity: .65; }
+.snow-particle {
+  position: absolute;
+  top: -30px;
+  border-radius: 50%;
+  background: currentColor;
+  color: var(--color-snow);
+  opacity: var(--opacity, .12);
+  animation: snow-fall var(--duration, 24s) linear infinite;
+  animation-delay: var(--delay, 0s);
+}
+@keyframes snow-fall {
+  from { transform: translate(0, -20px) rotate(0deg); }
+  to { transform: translate(55px, var(--travel, 720px)) rotate(65deg); }
+}
+.quick-access { position: relative; isolation: isolate; overflow: hidden; min-height: min(535px, 70dvh); display: grid; align-items: center; }
+.quick-access .switcher-box { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .snow-particle { animation: none; top: var(--static-y, 40%); }
+}
+:root[data-motion="reduce"] .snow-particle { animation: none; top: var(--static-y, 40%); }
 .quick-access .switcher-box { align-items: stretch; width: min(100%, 380px); max-height: none; margin: auto; gap: var(--space-3); }
 .quick-access :is(h1, h2) { margin: 0; }
 .quick-access h1 { text-align: center; font-size: var(--type-heading); }
@@ -726,6 +748,34 @@ summary.tag-row { list-style: none; cursor: pointer; }
   border: 0;
   border-radius: 0;
   background-color: var(--color-canvas);
+}
+/* Full-tab grid: the toolbar owns the whole middle pane, the sheet fills the rest. */
+.grid-view { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
+.grid-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--space-2); width: 100%; padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-2); border-block-end: 1px solid var(--color-border); }
+.grid-pill { display: flex; align-items: center; gap: var(--space-1); max-width: 100%;
+  overflow-x: auto; padding: var(--space-1) var(--space-2); background: var(--color-surface);
+  border-radius: var(--radius-pill); }
+.grid-pill .icobtn { flex: none; }
+.toolgroup { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1);
+  border-radius: var(--radius-pill); background: var(--color-surface); }
+.tool-divider { width: 1px; align-self: stretch; background: var(--color-border); }
+.grid-filter input { min-height: calc(var(--control-height) - 8px); max-width: 180px; }
+.markdown-grid.sheet-freeze .sheet-grid td:nth-child(2),
+.markdown-grid.sheet-freeze .sheet-grid th:nth-child(2) { position: sticky; left: 3em; z-index: 2; background: var(--color-surface); }
+.grid-view .formula { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-3);
+  background: var(--color-surface); border-block-end: 1px solid var(--color-border); font-family: var(--mono); }
+.sheet-wrap { flex: 1; min-height: 0; overflow: auto; }
+.grid-view .sheet-grid :is(th, td) { height: var(--row-height); max-width: none; white-space: nowrap;
+  border: 1px solid var(--color-border) !important; }
+.grid-view.sheet-freeze .sheet-grid td:nth-child(2),
+.grid-view.sheet-freeze .sheet-grid th:nth-child(2) { position: sticky; left: 3em; z-index: 2; background: var(--color-surface); }
+.grid-view select.grid-column-type { min-height: calc(var(--control-height) - 8px); max-width: 130px; }
+@media (max-width: 600px) {
+  .grid-tools { flex-wrap: nowrap; overflow-x: auto; }
+  .grid-tools > * { flex: 0 0 auto; }
+  .grid-pill { max-width: 100%; }
 }
 .block-tools {
   position: absolute;
