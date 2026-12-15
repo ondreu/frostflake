@@ -1,0 +1,274 @@
+//! The import contract, proven on synthetic fixtures only: no real vault,
+//! no user data, no network. Every test creates and removes its own tree.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use pkm_import::{ImportError, SourceKind, plan_import, probe, run_import};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("ff-import-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn write(&self, relative: &str, bytes: &[u8]) {
+        let full = self.0.join(relative);
+        fs::create_dir_all(full.parent().unwrap()).unwrap();
+        fs::write(full, bytes).unwrap();
+    }
+
+    fn read(&self, relative: &str) -> Vec<u8> {
+        fs::read(self.0.join(relative)).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tree_hash(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn walk(root: &Path, at: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let mut entries: Vec<_> = fs::read_dir(at).unwrap().map(|e| e.unwrap().path()).collect();
+        entries.sort();
+        for entry in entries {
+            let name = entry.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            if entry.is_dir() {
+                walk(root, &entry, out);
+            } else {
+                out.push((name, fs::read(&entry).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out
+}
+
+/// A stored (uncompressed) ZIP writer: enough to feed the detector a real
+/// Notion export archive without pulling a zip crate into the test.
+fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, bytes) in files {
+        let offset = out.len() as u32;
+        let name = name.as_bytes();
+        out.extend_from_slice(&0x04034b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name);
+        out.extend_from_slice(bytes);
+
+        central.extend_from_slice(&0x02014b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name);
+    }
+    let central_offset = out.len() as u32;
+    let central_size = central.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x06054b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&central_size.to_le_bytes());
+    out.extend_from_slice(&central_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn detects_an_obsidian_vault_by_its_configuration_folder() {
+    let fixture = Fixture::new();
+    fixture.write(".obsidian/app.json", b"{}");
+    fixture.write("Note.md", b"# Note\n");
+    let result = probe(fixture.path()).unwrap();
+    assert_eq!(result.kind, SourceKind::ObsidianVault);
+    assert_eq!(result.counts.notes, 1);
+}
+
+#[test]
+fn detects_a_plain_markdown_folder_without_configuration() {
+    let fixture = Fixture::new();
+    fixture.write("Journal/2026.md", b"# Today\n");
+    fixture.write("photo.png", b"imagebytes");
+    let result = probe(fixture.path()).unwrap();
+    assert_eq!(result.kind, SourceKind::PlainMarkdown);
+    assert_eq!(result.counts.notes, 1);
+    assert_eq!(result.counts.attachments, 1);
+}
+
+#[test]
+fn detects_a_notion_folder_by_its_id_suffixes() {
+    let fixture = Fixture::new();
+    fixture.write("Project 0123456789abcdef0123456789abcdef.md", b"# Project\n");
+    fixture.write("Tasks 0123456789abcdef0123456789abcdef.csv", b"Name,Status\n");
+    let result = probe(fixture.path()).unwrap();
+    assert_eq!(result.kind, SourceKind::NotionFolder);
+    assert_eq!(result.counts.notes, 2);
+}
+
+#[test]
+fn detects_a_notion_zip_archive() {
+    let fixture = Fixture::new();
+    let zip = stored_zip(&[("Export/Page 0123456789abcdef0123456789abcdef.md", b"# Page\n")]);
+    fixture.write("export.zip", &zip);
+    let result = probe(&fixture.path().join("export.zip")).unwrap();
+    assert_eq!(result.kind, SourceKind::NotionZip);
+    assert_eq!(result.counts.notes, 1);
+}
+
+#[test]
+fn detects_a_bear_style_export_by_its_resources_folder() {
+    let fixture = Fixture::new();
+    fixture.write("_resources/image.png", b"imagebytes");
+    fixture.write("2026-03-07 Note.md", b"# Note\n#tag\n");
+    let result = probe(fixture.path()).unwrap();
+    assert_eq!(result.kind, SourceKind::BearMarkdown);
+    assert_eq!(result.counts.notes, 1);
+}
+
+#[test]
+fn repeated_probes_are_byte_identical() {
+    let fixture = Fixture::new();
+    fixture.write("A.md", b"# A\n");
+    fixture.write("B.md", b"# B\n");
+    let first = serde_json::to_string(&probe(fixture.path()).unwrap()).unwrap();
+    let second = serde_json::to_string(&probe(fixture.path()).unwrap()).unwrap();
+    assert_eq!(first, second);
+}
+
+#[test]
+fn refuses_an_existing_destination_without_touching_it() {
+    let source = Fixture::new();
+    source.write("A.md", b"# A\n");
+    let target = Fixture::new();
+    target.write("keep.md", b"do not touch\n");
+    let error = plan_import(source.path(), target.path()).err().unwrap();
+    assert!(error.to_string().contains("destination"), "{error}");
+    assert_eq!(target.read("keep.md"), b"do not touch\n");
+}
+
+#[test]
+fn refuses_a_destination_inside_the_source() {
+    let source = Fixture::new();
+    source.write("A.md", b"# A\n");
+    let target = source.path().join("Imported");
+    let error = plan_import(source.path(), &target).err().unwrap();
+    assert!(error.to_string().contains("source"), "{error}");
+    assert!(!target.exists());
+}
+
+#[test]
+fn round_trip_preserves_bytes_and_names_every_change() {
+    let source = Fixture::new();
+    source.write("Poznámka.md", b"---\ntitle: A\n---\r\n# A\r\n");
+    source.write("Docs/Same.md", b"First body\n");
+    source.write("Notes/Same.md", b"Second body\n");
+    source.write("Notes/Missing target.md", b"See [[No such note]]\n");
+    let target = Fixture::new();
+    fs::remove_dir_all(target.path()).unwrap();
+    let destination = target.path().join("Imported vault");
+
+    let plan = plan_import(source.path(), &destination).unwrap();
+    assert_eq!(plan.counts.notes, 4);
+    assert_eq!(plan.counts.frontmatter, 1);
+    assert!(plan.counts.links_broken >= 1);
+    let run = run_import(&plan).unwrap();
+
+    assert_eq!(run.notes_written, 5); // four notes plus the report
+    assert_eq!(fs::read(destination.join("Poznámka.md")).unwrap(), b"---\ntitle: A\n---\r\n# A\r\n");
+    let names: Vec<_> = fs::read_dir(destination.join("Docs")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert!(names.contains(&"Same.md".to_owned()));
+    let nested: Vec<_> = fs::read_dir(destination.join("Notes")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert!(nested.iter().any(|name| name == "Same 1.md"), "{nested:?}");
+
+    let report = fs::read_to_string(destination.join(&plan.report_path)).unwrap();
+    assert!(report.contains("Same 1.md"), "{report}");
+    assert!(report.contains("No such note"), "{report}");
+    assert_eq!(tree_hash(source.path()).len(), 4); // the source never changed
+}
+
+#[test]
+fn notion_id_suffixes_are_stripped_and_links_rewritten() {
+    let source = Fixture::new();
+    let id = "0123456789abcdef0123456789abcdef";
+    source.write(format!("Page {id}.md").as_str(), b"# Page\n");
+    source.write("Index.md", format!("See [[Page {id}]]\n").as_bytes());
+    let target = Fixture::new();
+    fs::remove_dir_all(target.path()).unwrap();
+    let destination = target.path().join("Imported");
+
+    let plan = plan_import(source.path(), &destination).unwrap();
+    assert!(plan.files.iter().any(|file| file.destination == "Page.md" && file.changed));
+    assert!(plan.counts.links_resolved >= 1);
+    let run = run_import(&plan).unwrap();
+    assert_eq!(run.notes_written, 3);
+    assert!(destination.join("Page.md").exists());
+    let report = fs::read_to_string(destination.join(&plan.report_path)).unwrap();
+    assert!(report.contains("Page.md"), "{report}");
+}
+
+#[test]
+fn a_partial_run_names_every_skipped_item() {
+    let source = Fixture::new();
+    source.write("Good.md", b"# Good\n");
+    source.write("Bad.md", b"\xff\xfe not utf-8\n");
+    source.write(".DS_Store", b"junk");
+    let target = Fixture::new();
+    fs::remove_dir_all(target.path()).unwrap();
+    let destination = target.path().join("Imported");
+
+    let plan = plan_import(source.path(), &destination).unwrap();
+    assert!(plan.skipped.iter().any(|skip| skip.path == "Bad.md"), "{:?}", plan.skipped);
+    assert!(plan.skipped.iter().any(|skip| skip.path == ".DS_Store"), "{:?}", plan.skipped);
+    let run = run_import(&plan).unwrap();
+    assert_eq!(run.notes_written, 2);
+    let report = fs::read_to_string(destination.join(&plan.report_path)).unwrap();
+    assert!(report.contains("Bad.md") && report.contains(".DS_Store"), "{report}");
+}
+
+#[test]
+fn a_malformed_zip_is_refused() {
+    let fixture = Fixture::new();
+    fixture.write("broken.zip", b"not a zip at all");
+    let error: ImportError = probe(&fixture.path().join("broken.zip")).err().unwrap();
+    assert!(error.to_string().contains("zip"), "{error}");
+}

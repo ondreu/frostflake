@@ -3865,6 +3865,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkm-import"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "pkm-vault-fs",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pkm-inbox"
 version = "0.1.0"
 dependencies = [
