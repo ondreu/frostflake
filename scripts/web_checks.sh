@@ -32,6 +32,7 @@ node scripts/web_safety_net.mjs "$@"
 node scripts/web_drafts.mjs "$@"
 node scripts/web_drafts.mjs --store indexeddb "$@"
 node scripts/web_drafts.mjs --store indexeddb --throttle --burst-only "$@"
+node scripts/web_drafts.mjs --store indexeddb --enter-lines-only "$@"
 node scripts/web_fresh_note.mjs "$@"
 node scripts/web_sync.mjs target/debug "$@"
 node scripts/web_sync.mjs target/debug --store indexeddb "$@"
@@ -51,3 +52,4 @@ NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_mode.mjs target/d
 NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_rotation.mjs target/debug
 NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_large.mjs target/debug --notes 2000
 node scripts/web_offline.mjs "$@"
+node scripts/web_conflict_resolver.mjs target/debug --store opfs

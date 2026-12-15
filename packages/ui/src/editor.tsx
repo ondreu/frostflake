@@ -31,6 +31,13 @@ import { NoteHistory } from "./note-history";
 import { Shell } from "./shell";
 import { decideDraftAsync, DraftQueue, makeSourceDraft, sourceDraftForOpen, sourceDraftKey } from "./draft-store";
 import { wholeNotePatches } from "./units";
+import { ConflictBanner } from "./conflict-banner";
+
+/** Keeps the exact bytes typed while a conflict pends, outside the vault. */
+function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Snapshot) {
+  if (!host.recordConflictWorking) return;
+  void host.recordConflictWorking(vaultKey ?? "", note.path, note.source, note.revision).catch(() => undefined);
+}
 import { AgentWorkspace } from "./agent-dock";
 import { DeepSearch } from "./deep-search";
 import { VaultSwitcher } from "./vault-switcher";
@@ -487,6 +494,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           const saved = await host.editNote({ path: current.path, revision: current.revision, patches });
           await host.clearDraft?.(current.path).catch(() => undefined);
           if (id === request.current) setNote(saved);
+          rememberWorking(host, vaultKey, saved);
           if (outcome.action === "merged") setStatus("Merged with changes made elsewhere.");
         })().catch(() => undefined);
         // The live-preview editor may have restored the same draft first:
@@ -696,6 +704,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         patches: [{ ...byteRange(note.source, selection), replacement }],
       });
       setNote(current);
+      rememberWorking(host, vaultKey, current);
       setReplacement("");
       sourceDraftTouched.current = false;
       dropSourceDraft(note.path);
@@ -1279,6 +1288,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       {note && noteShown && (
         <section>
           <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} />
+          <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
+            revision={note.revision} onChanged={() => setFilesVersion((value: number) => value + 1)} />
           {blockDrafts[note.path]?.length > 0 && <div className="banner" role="alert">
             <p>{t("block.recoverDrafts", "Your block source was not saved.")}</p>
             {blockDrafts[note.path].map((draft) => <pre key={draft}>{draft}</pre>)}

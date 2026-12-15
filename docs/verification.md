@@ -2540,6 +2540,10 @@ Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop 
 
 - Size gate: `pkm_web.wasm` unchanged at 466,275 Brotli bytes (cap 570,000). The lazy `pkm_sheets_web.wasm` measured 115,658 Brotli bytes after the CSV block ABI, up from 98,920 on `origin/main`; its module cap moved 104,000 -> 120,000 with the measurement recorded in `crates/pkm-syntax/harness/wasm-size.mjs` (the same precedent as Mermaid). No WASM imports.
 
+## Editor fixes (iris/fix-editor-1214, 14 December 2026)
+
+Local `node --experimental-strip-types --test packages/ui/tests/*.test.ts` on the branch: 426 pass, 0 fail. RED was watched on `c0fdb39e7958dd88c17174e4567238e02ee48fa6` before the fixes: `awd``awdawdaw``**da**XX` instead of `awd``awdawdaw``**da**``XX```, 13 slash items instead of 15, and the soft-break assertion (CI run 49388134376). The exact text/Enter/text/Enter sequence is checked in the browser by `scripts/web_drafts.mjs --enter-lines-only`, wired into `scripts/web_checks.sh`: editor content and file bytes after settling, then after a reload. No change rebuilds or enlarges `pkm_web.wasm`; the cap is untouched.
+
 ## Misc, F15-F18, F22 and jargon pass (branch `iris/fix-misc-1214`)
 
 - Local contract tests: `node --experimental-strip-types --test packages/ui/tests/display-copy.test.ts` RED exit 1 (assertions on empty helper returns) before the implementation, GREEN exit 0 (7/7) after; full shared UI suite 443 passed / 0 failed after each pushed fix.
@@ -2555,6 +2559,12 @@ Contents: `iris/safety-net-2` (timeline, Recently deleted, write hooks), `iris/o
 ## Bug hunt 1214b (`claude/gate-bh2`, `a3cf6ebc`, December 15, 2026)
 Run 49420295947: all six jobs green after one rerun. First desktop attempt failed `scripts/desktop_window.mjs:867` (draft lost across an app restart: file held only the base text); the rerun on the same SHA passed. Intermittent data-safety check failure under investigation (`frostflake-draft-restart-flake`).
 
+### Draft-restart flake: diagnosis (`iris/draft-restart-flake`)
+
+The typed text was durable before the kill: the harness already polls `get_draft` (or the saved file) for the complete draft, and the draft store lives outside the vault in the app data folder. On restart, `openDraft()` reads that draft and applies it with an async `editNote` **after** the editor renders its units (`packages/ui/src/rich-editor.tsx`, `restoreDraftText`). The desktop check waited only for two rendered units and then read the vault file once, so on a slow runner it sampled the base bytes while the restore-save was still in flight; the next assertion (preview text contains the marker) was after the save and always passed. The web counterpart already uses the durable signal (`scripts/web_drafts.mjs`, `waitForBytes` after reload, "reload keeps the draft"). No product path in this scenario drops typed text: `DraftQueue` stamps puts at execution so a post-clear put outlives the tombstone, and a successful save writes the file before it clears the draft. This is a harness race, not data loss.
+
+Fix: `scripts/draft_restart_wait.mjs` polls the vault file for the complete restored bytes with a bounded 15 s timeout and names the last observed value on failure; `scripts/desktop_window.mjs` uses it in place of the single read and keeps the original assertion. `scripts/desktop_draft_restart_loop.mjs` runs the same scenario repeatedly with `old` (single read) and `fixed` (bounded wait) modes plus an optional `--gap` latency injection. `scripts/tests/draft_restart_wait.test.mjs` pins the wait with an injected clock and is wired into `scripts/check.sh`.
+
 ## Fix task F, misc (`claude/gate-mi`, `8ffa2bc9`, December 15, 2026)
 Run 49431312439: check, web, desktop, docker, windows, supply-chain all green. Harness coverage: web/desktop tags search (rename absent in Tags view, present in Settings), web_spike (Cards title, Trash label, recovery-kit entry), web_shell (New folder), web_server_setup (phone join link); unit tests for cardTitle, plainSnippet, cellParts, planNewFolder, formatTimestamp, phoneSetupHint, lostPhoneGuidance, movedToTrashUndo.
 
@@ -2563,3 +2573,29 @@ Run 49436195960: all six jobs green after one web rerun (first attempt: `web_dra
 
 ## Fix task B, tables and grid (`claude/gate-gr`, `496b111a`, December 15, 2026)
 Run 49445139989: check, web, desktop, docker, windows, supply-chain all green. Grid contract tests RED at `0bdef9a6` then green; unit suite 486/486 on the branch; Chromium measurements of row heights, column widths and toolbar width in both themes and densities, desktop and phone.
+## Conflict resolver, kept simple (December 14)
+
+- Design: `docs/design/flows/conflict-resolver.md`; scope in `plan.md`; Plainva
+  background in `docs/design/plainva-comparison.md` sections 2 and 5.
+- RED: `node --experimental-strip-types --test packages/ui/tests/conflict-exits.test.ts`
+  on the stub commit `32f6f49b6c` exited 1 (exact bytes, undo, working copy all
+  failed on assertions). GREEN: the same command exited 0 with 9/9 passing on
+  the following commit.
+- web journey: `scripts/web_conflict_resolver.mjs` runs two devices against a
+  real sync server, checks the rendered banner, types in the banner state and
+  applies every applicable exit (including Later then Adopt). CI runs it on
+  OPFS; `--store indexeddb` is supported. IndexedDB sync is covered in the same
+  gate by `scripts/web_sync.mjs --store indexeddb` and
+  `scripts/web_drafts.mjs --store indexeddb`; a second standalone resolver
+  process repeatedly stalled before its sync server reported a port, so it was
+  not left in the gate. The merged exit is asserted disabled for a same-word
+  conflict rather than applied: the shared merge correctly refuses it.
+- desktop: `scripts/desktop_window.mjs` asserts the shared compare-view styles
+  are present in the running desktop window.
+- MCP: `propose_conflict_exit` is read-only; applying an exit needs `--allow-write`
+  and the user's confirmation through the existing write tools.
+- Final gate: all six jobs passed on the final pushed SHA; the run id is in the
+  task report. Earlier gates exposed a borrowed-string compile error, a WebKit
+  assertion with no return value, a hidden phone-only tab selector and a
+  journey HTTP server that kept Node alive past the end of the suite; each was
+  fixed with a failing-first check and re-gated.

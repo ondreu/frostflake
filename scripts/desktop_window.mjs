@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { waitForSavedDraft } from "./draft_restart_wait.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [desktopBinary, mcpBinary] = process.argv.slice(2).map((path) => resolve(path));
@@ -863,8 +864,15 @@ try {
     await restarted.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
     await previewView(restarted);
     await restarted.until("return document.querySelectorAll('.preview [data-unit]').length >= 2");
-    const stored = await readFile(join(vault, draftPath), "utf8");
-    assert.equal(stored, "Restart draft base. RESTART_DRAFT\n\nSecond paragraph stays.\n",
+    // openDraft() applies the stored draft with an async editNote AFTER
+    // these units render. Waiting for the saved bytes is the observable
+    // signal; a single read here saw the old file on CI run 49420295947.
+    const stored = await waitForSavedDraft({
+      read: () => readFile(join(vault, draftPath), "utf8"),
+      expected: wantedDraft,
+      what: "the draft survived the app restart and was saved",
+    });
+    assert.equal(stored, wantedDraft,
       "the draft survived the app restart and was saved");
     await restarted.until(`return document.querySelector('.preview')?.textContent.includes('RESTART_DRAFT')`);
     console.log("wex02 desktop restart: draft restored and saved");
@@ -1964,6 +1972,25 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const desktopPrompts = await habits.run("return window.__vaultPrompts || []");
   for (const text of desktopPrompts) assert.match(String(text), /run:read/);
   console.log("vault API habits: daily notes and CSV grants, bytes and streaks verified");
+
+  // Conflict resolver ships in the same shared UI bundle on desktop: its
+  // responsive compare-view rules must be present in the running window.
+  const resolverStyles = await habits.run(`return (() => {
+    const all = [];
+    const walk = (sheet) => {
+      try {
+        for (const rule of sheet.cssRules) {
+          all.push(rule.cssText);
+          if (rule.cssRules) [...rule.cssRules].forEach((child) => all.push(child.cssText));
+        }
+      } catch { /* a blocked sheet cannot be inspected */ }
+    };
+    for (const sheet of document.styleSheets) walk(sheet);
+    return { found: all.some((text) => text.includes("conflict-threeway")),
+      sheets: document.styleSheets.length, rules: all.length };
+  })()`);
+  assert.equal(resolverStyles.found, true, `the conflict resolver styles are in the desktop window: ${JSON.stringify(resolverStyles)}`);
+  console.log("conflict resolver: shared compare view is present in the desktop window");
 
   console.log(JSON.stringify({
     sheets_followup: {

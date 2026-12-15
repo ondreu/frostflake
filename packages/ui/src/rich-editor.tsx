@@ -12,8 +12,9 @@ import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKi
 import type { MermaidParts } from "./mermaid-editor";
 import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
 import { PropertiesCard, conflictLines } from "./properties";
-import { decideDraftAsync, DraftQueue, draftForOpen } from "./draft-store";
-import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
+import { createDrawing } from "./drawing-model";
+import { decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText } from "./draft-store";
+import { displayMarkers, findUnit, footnoteDefinition, lineEnding, mathBlockOf, safeHref, sessionPatch, stripDuplicateTaskMarker, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { foldCompletion, localDate } from "./tasks-model";
 import { Comments, type CommentChange, type CommentSelection } from "./comments";
 import { calloutSource } from "./callouts";
@@ -28,7 +29,7 @@ import { BlockBody, CalloutBlock, InlineAtomView, TableGrid, type PartsContext }
 import { CsvFenceView } from "./sheet";
 import {
   ATOM, ATOM_KEY, EditMapError, appendEdit, buildPlain, buildUnit, cellStep, crossUnitSteps, enterBreak, fenceBody,
-  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
+  isEmptyDocumentUnits, joinNextSteps, joinSteps, markKey, matchSavedPending, pendingSeparator, planUnit, rebaseMap, shiftMap, tableStep, utf16At,
   type CharMap, type MarkSpec, type Piece, type Planned, type Step, type TableOp,
 } from "./edit-map";
 import { UndoStack } from "./history";
@@ -98,6 +99,8 @@ type Env = {
   clearConflict: () => void;
   /** Files were imported into the vault: refresh the explorer. */
   onFilesImported?: () => void;
+  /** Creates a file for an Insert block item and returns its vault path. */
+  createEmbedAsset?: (kind: "drawing" | "canvas") => Promise<string | null>;
   /** The document or the entries changed: redraw. */
   changed: () => void;
 };
@@ -1449,7 +1452,7 @@ class NoteController {
           && (prev.entry.after?.hash ?? "") === (entry.after?.hash ?? "")
           && (prev.entry.after?.start ?? -1) === (entry.after?.start ?? -1);
         if (sameAnchor) {
-          prev.text += "\n" + text;
+          prev.text += pendingSeparator(entry.after?.kind ?? null, prev.text) + text;
           prev.marks = [...prev.marks, ...(prev.marks.length ? [prev.marks[prev.marks.length - 1]] : []), ...marks];
           (prev.extraEntries ??= []).push(entry);
         } else {
@@ -1458,7 +1461,18 @@ class NoteController {
         return;
       }
       if (entry.kind !== "text" && entry.kind !== "code") return;
-      const { text, marks } = textAndMarks(node);
+      let { text, marks } = textAndMarks(node);
+      // Enter in a task already made the next checkbox. If the user typed the
+      // marker again, it is not prose: strip it from the captured edit so the
+      // saved bytes never read "- [ ] - [ ] Bread".
+      if (entry.unit?.task && this.base) {
+        const prefix = visibleRaw(this.base.bytes, entry.unit.start, entry.unit.content_start);
+        const stripped = stripDuplicateTaskMarker(prefix, text);
+        if (stripped !== text) {
+          marks = marks.slice(text.length - stripped.length);
+          text = stripped;
+        }
+      }
       if (text !== entry.baseText || !sameList(marks, entry.baseMarks)) {
         out.push({ entry, text, marks, planned: [] });
       }
@@ -2266,8 +2280,15 @@ class NoteController {
       this.env.clearConflict();
     }
     if (lost.length > 0) {
-      this.env.lost(lost.join("\n\n"));
-      this.env.onStatus(CONFLICT_SAVE);
+      // A refused rebase is not lost text when the bytes just written already
+      // carry it (a typed list item plus its continuation). Only report what
+      // is genuinely absent from the file.
+      const saved = visible(snapshot.source);
+      const genuinelyLost = lost.filter((text) => !saved.includes(visible(text)));
+      if (genuinelyLost.length > 0) {
+        this.env.lost(genuinelyLost.join("\n\n"));
+        this.env.onStatus(CONFLICT_SAVE);
+      }
     }
   }
 
@@ -3270,6 +3291,17 @@ class NoteController {
       );
       return true;
     }
+    if (item.id === "drawing" || item.id === "canvas") {
+      // The file is created first; the "/query" positions are captured now,
+      // before the await, so a focus change cannot move the insertion.
+      const at = { from: menu.from, to: menu.to };
+      this.menu = null;
+      void this.createBlockAsset(item.id).then((path) => {
+        if (path && this.editor.isEditable) this.insertMarkdownAt(`![[${path}]]`, at.from, at.to);
+        else this.env.changed();
+      });
+      return true;
+    }
     if (item.id === "template") {
       // Second-level picker, like code languages: load the vault list, then
       // show it at the same card position.
@@ -3295,14 +3327,39 @@ class NoteController {
       this.env.changed();
       return;
     }
-    const from = sel.from - before.length + found.from;
-    let tr = state.tr.insertText(markdown, from, sel.from);
-    const at = tr.mapping.map(sel.from);
-    tr = tr.setSelection(Selection.near(tr.doc.resolve(at)));
-    this.editor.view.dispatch(tr);
+    this.insertMarkdownAt(markdown, sel.from - before.length + found.from, sel.from);
+  }
+
+  /** Inserts Markdown at captured document positions (used after an async asset creation). */
+  private insertMarkdownAt(markdown: string, from: number, to: number): void {
+    const { doc, tr } = this.editor.state;
+    if (from < 0 || to < from || to > doc.content.size) {
+      this.env.changed();
+      return;
+    }
+    this.menu = null;
+    let next = tr.insertText(markdown, from, to);
+    const at = next.mapping.map(to);
+    next = next.setSelection(Selection.near(next.doc.resolve(at)));
+    this.editor.view.dispatch(next);
     this.editor.view.focus();
     this.env.changed();
     void this.flush();
+  }
+
+  /** Creates the file behind an Insert block item; the caller embeds the returned path. */
+  private async createBlockAsset(kind: "drawing" | "canvas"): Promise<string | null> {
+    const create = this.env.createEmbedAsset;
+    if (!create) {
+      this.env.onStatus(t("insert.assetUnavailable", "This app cannot create that file here."));
+      return null;
+    }
+    try {
+      return await create(kind);
+    } catch (error) {
+      this.env.onStatus(errorMessage(error));
+      return null;
+    }
   }
 
   /** Saves what is open and drops the editor (after the queue is empty). */
@@ -3373,9 +3430,14 @@ export default function RichEditor(props: PreviewProps) {
   const { host, note, canWrite, onNote, onStatus, onRecovery, openPath, anchor, activation, onFilesImported, onAbandonedBlockDraft, taskRefresh } = props;
   const [version, setVersion] = useState(0);
   const blockMounted = useCallback(() => setVersion((value) => value + 1), []);
-  const [lost, setLost] = useState<string | null>(null);
+  /** Lost text belongs to one note; a different note must not inherit the banner. */
+  const [lost, setLost] = useState<{ path: string; text: string } | null>(null);
   /** Both versions of a persistent conflict (WEX-01): mine held here, theirs on disk. */
   const [conflict, setConflict] = useState<{ mine: string; theirs: string } | null>(null);
+  useEffect(() => {
+    setLost(null);
+    setConflict(null);
+  }, [note.path]);
   const [properties, setProperties] = useState<Properties | null>(null);
   const [objectTypes, setObjectTypes] = useState<import("./host").ObjectType[]>([]);
   const [propertyTypes, setPropertyTypes] = useState<Record<string, string>>({});
@@ -3416,16 +3478,38 @@ export default function RichEditor(props: PreviewProps) {
 
   const env: Env = {
     host, canWrite, onNote, onStatus, onRecovery, onFilesImported,
-    lost: (text) => setLost((previous) => {
-      // Never re-report text the banner already holds, and never report a
-      // repeat of a save that already reported it (the pending rebase used
-      // to re-report the same text on every save cycle).
-      if (!previous) return text;
-      if (previous.split("\n\n").includes(text)) return previous;
-      const kept = previous.split("\n\n").filter((part) => !text.split("\n\n").includes(part));
-      const joined = [...kept, text].join("\n\n");
-      return joined === previous ? previous : joined;
-    }),
+    createEmbedAsset: async (kind) => {
+      if (!canWrite) return null;
+      if (kind === "drawing") {
+        if (!host.createDrawing) throw { kind: "failed", code: "read_only", message: t("insert.drawingUnavailable", "This app cannot create drawings.") };
+        const made = await createDrawing(host, settings.excalidrawFolder);
+        onFilesImported?.();
+        return made.path;
+      }
+      if (!host.importAttachment) throw { kind: "failed", code: "read_only", message: t("insert.canvasUnavailable", "This app cannot create a Canvas file.") };
+      const made = await host.importAttachment({
+        bytes: encoder.encode('{\n  "nodes": [],\n  "edges": []\n}\n'),
+        name: "Blank canvas.canvas",
+        notePath: note.path,
+      });
+      onFilesImported?.();
+      return made.path;
+    },
+    lost: (text) => {
+      // A bare Markdown marker is not the user's words: the old banner showed
+      // "Your text was not saved: -" for a split multi-block edit.
+      if (isMarkerOnlyLostText(text)) return;
+      setLost((previous) => {
+        // Never re-report text the banner already holds, and never let a
+        // different note's banner survive a switch.
+        const held = previous?.path === note.path ? previous.text : null;
+        if (held === null) return { path: note.path, text };
+        if (held.split("\n\n").includes(text)) return { path: note.path, text: held };
+        const kept = held.split("\n\n").filter((part) => !text.split("\n\n").includes(part));
+        const joined = [...kept, text].join("\n\n");
+        return { path: note.path, text: joined === held ? held : joined };
+      });
+    },
     conflict: (mine, theirs) => setConflict({ mine, theirs }),
     clearConflict: () => setConflict(null),
     changed: () => setVersion((value) => value + 1),
@@ -3726,6 +3810,7 @@ export default function RichEditor(props: PreviewProps) {
       }}>{t("common.cancel", "Cancel")}</button>
     </div>
   </form>;
+  const visibleLost = lost?.path === note.path ? lost.text : null;
   const formatting = canWrite && base && <FormatBar mark={(name) => controller.formatMark(name)} transform={(kind) => controller.formatBlock(kind)}
     insertBlock={(source) => controller.insertFormatted(source, true)} applyLink={(url, embed) => controller.insertLink(url, embed)}
     attach={host.importAttachment ? (files) => controller.attach(files) : undefined}
@@ -3778,16 +3863,16 @@ export default function RichEditor(props: PreviewProps) {
           </div>
         </div>
       )}
-      {lost !== null && (
+      {visibleLost !== null && (
         <div className="banner" role="alert">
-          <p>Your text was not saved:</p>
-          <pre>{lost}</pre>
+          <p>{t("editor.lostText", "Your text was not saved:")}</p>
+          <pre>{visibleLost}</pre>
           <div className="actions">
             <button type="button" className="secondary"
-              onClick={() => void navigator.clipboard?.writeText(lost).then(() => onStatus("Copied."))}>
-              Copy my text
+              onClick={() => void navigator.clipboard?.writeText(visibleLost).then(() => onStatus("Copied."))}>
+              {t("common.copyMyText", "Copy my text")}
             </button>
-            <button type="button" className="secondary" onClick={() => setLost(null)}>Dismiss</button>
+            <button type="button" className="secondary" onClick={() => setLost(null)}>{t("common.dismiss", "Dismiss")}</button>
           </div>
         </div>
       )}

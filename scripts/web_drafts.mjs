@@ -19,6 +19,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { handleDialog } from "./web_drafts_dialogs.mjs";
 
 const { values: options } = parseArgs({
   options: {
@@ -26,6 +27,8 @@ const { values: options } = parseArgs({
     store: { type: "string", default: "opfs" },
     throttle: { type: "boolean", default: false },
     "burst-only": { type: "boolean", default: false },
+    "two-tabs-only": { type: "boolean", default: false },
+    "enter-lines-only": { type: "boolean", default: false },
   },
 });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
@@ -56,10 +59,7 @@ async function openPage(context, url) {
   const page = await context.newPage();
   page.errors = [];
   page.on("pageerror", (error) => page.errors.push(error));
-  page.on("dialog", (dialog) => {
-    page.errors.push(new Error(`Unexpected dialog: ${dialog.message()}`));
-    void dialog.dismiss();
-  });
+  page.on("dialog", (dialog) => { void handleDialog(dialog, page.errors); });
   await page.goto(`${url}?store=${options.store}`);
   await page.waitForFunction(() => window.pkmSpike);
   return page;
@@ -217,6 +217,30 @@ async function reloadWithoutEscape(page) {
 // (2) WEX-01 clean: two tabs edit different lines of one note. The stale
 // tab's refused save merges through the core three-way merge; both edits
 // survive byte for byte.
+/**
+ * Investigation-only wrapper: a reload that times out reports the page and
+ * worker state instead of only "waiting for navigation until load".
+ */
+async function reloadWithDiag(page, label) {
+  try {
+    await page.reload();
+  } catch (error) {
+    const state = await Promise.race([
+      page.evaluate(() => ({
+        url: location.href,
+        ready: document.readyState,
+        title: document.title,
+        controlled: !!navigator.serviceWorker?.controller,
+        notices: document.querySelectorAll("[data-update-notice]").length,
+        scripts: [...document.scripts].map((s) => s.src.split("/").pop()),
+      })).catch((problem) => String(problem)),
+      new Promise((done) => setTimeout(() => done("evaluate timed out"), 2000)),
+    ]).catch((problem) => String(problem));
+    console.log(`RELOAD_DIAG ${label}: ${JSON.stringify(state)}; ${String(error).split("\n")[0]}`);
+    throw error;
+  }
+}
+
 async function twoTabsMerge(page, other) {
   const path = "Data/Drafts two tabs.md";
   const base = "First paragraph.\n\nSecond paragraph.\n";
@@ -224,8 +248,8 @@ async function twoTabsMerge(page, other) {
   await settleDrafts(page, path);
   await settleDrafts(other, path);
   await putExternal(page, path, encode(base));
-  await page.reload();
-  await other.reload();
+  await reloadWithDiag(page, "two-tabs page");
+  await reloadWithDiag(other, "two-tabs other");
   await page.waitForFunction(() => window.pkmSpike);
   await other.waitForFunction(() => window.pkmSpike);
   await openNote(page, path);
@@ -394,6 +418,37 @@ async function typingBurst(page) {
   report.checks.push({ case: "typing-burst", lines: lines.length, throttle: options.throttle });
 }
 
+// (6) The exact user sequence: a few letters, Enter, a few letters, Enter.
+// Every line must stay a separate block in the editor AND in the file after a
+// reload. A one-newline join used to parse as one paragraph with soft breaks.
+async function shortEnterLines(page) {
+  const path = "Data/Enter lines.md";
+  const lines = ["first", "second", "third"];
+  await putExternal(page, path, encode(""));
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  for (const line of lines) {
+    await page.keyboard.type(line, { delay: 12 });
+    await page.keyboard.press("Enter");
+  }
+  await page.waitForTimeout(1500);
+  const shown = await page.locator(".preview").textContent();
+  for (const line of lines) assert.ok(shown?.includes(line), `editor lost ${line} after settling`);
+  const expected = `${lines.join("\n\n")}\n`;
+  const storedAtSettle = (await bytesOf(page, path)).toString("utf8").replace(/\r\n/g, "\n");
+  assert.equal(storedAtSettle, expected, "the file joined the typed lines into one block");
+  await settleDrafts(page, path);
+  await page.reload();
+  await page.waitForFunction(() => window.pkmSpike);
+  await openNote(page, path);
+  const after = await page.locator(".preview").textContent();
+  for (const line of lines) assert.ok(after?.includes(line), `editor lost ${line} after reload`);
+  const stored = (await bytesOf(page, path)).toString("utf8").replace(/\r\n/g, "\n");
+  assert.equal(stored, expected, "the saved bytes changed after reload");
+  report.checks.push({ case: "short-enter-lines", stored: expected });
+}
+
 const { server, url } = await serve();
 let browser;
 try {
@@ -401,7 +456,12 @@ try {
   const context = await browser.newContext();
   const page = await openPage(context, url);
   const other = await openPage(context, url);
-  if (options["burst-only"]) {
+  if (options["two-tabs-only"]) {
+    await reloadWithoutEscape(page);
+    await twoTabsMerge(page, other);
+  } else if (options["enter-lines-only"]) {
+    await shortEnterLines(page);
+  } else if (options["burst-only"]) {
     await typingBurst(page);
   } else {
     await reloadWithoutEscape(page);
@@ -409,6 +469,7 @@ try {
     await twoTabsConflict(page, other);
     await bytePreservation(page);
     await typingBurst(page);
+    await shortEnterLines(page);
   }
   const describe = (errors) => errors.map(String).join("; ");
   assert.deepEqual(page.errors, [], `page one errors: ${describe(page.errors)}`);

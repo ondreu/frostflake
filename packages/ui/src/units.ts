@@ -45,6 +45,23 @@ export function visible(raw: string): string {
   return raw.replace(/\r\n?/g, "\n");
 }
 
+/** The task marker a line already carries, or null when it is not a task. */
+export function taskMarkerOf(rawPrefix: string): string | null {
+  return /^([ \t]*[-*+][ \t]+\[[ xX]\][ \t]*)/.exec(rawPrefix)?.[1] ?? null;
+}
+
+/**
+ * Text typed into a task line that already shows its checkbox may start with
+ * another "- [ ] " (Enter made the next task, so the user retyped the marker).
+ * The second marker is not prose: drop it so the bytes never become
+ * "- [ ] - [ ] Bread".
+ */
+export function stripDuplicateTaskMarker(rawPrefix: string, text: string): string {
+  if (!taskMarkerOf(rawPrefix)) return text;
+  const typed = /^([ \t]*[-*+][ \t]+\[[ xX]\][ \t]+)/.exec(text)?.[1];
+  return typed ? text.slice(typed.length) : text;
+}
+
 /** The line ending new lines in this text get: its first one, else `fallback`. */
 export function lineEnding(raw: string, fallback = "\n"): "\n" | "\r\n" {
   const match = /\r\n|\n/.exec(raw);

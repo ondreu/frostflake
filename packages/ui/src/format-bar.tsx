@@ -1,7 +1,8 @@
-import { useId, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import type { BlockKindTarget } from "./host";
 import { Icon, type IconName } from "./icons";
 import { t } from "./i18n";
+import { anchorFloating } from "./menu-anchor";
 import { SLASH_ITEMS } from "./slash-menu";
 import { safeHref } from "./units";
 
@@ -43,6 +44,7 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
   const [invalid, setInvalid] = useState(false);
   const labelId = useId();
   const file = useRef<HTMLInputElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
   const linkTrigger = useRef<HTMLButtonElement | null>(null);
   const showLink = (mode: "link" | "embed", trigger: HTMLButtonElement) => {
     linkTrigger.current = trigger;
@@ -55,8 +57,32 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
     requestAnimationFrame(() => linkTrigger.current?.focus());
   }
   const table = SLASH_ITEMS.find(({ id }) => id === "table");
+  // A floating menu belongs under the button that opened it on both desktop
+  // and phone. The menu itself is rendered by the host's format bar; this
+  // effect only supplies viewport-clamped coordinates, so it is inert when no
+  // menu is open.
+  useEffect(() => {
+    const node = bar.current;
+    const menu = node?.querySelector<HTMLElement>(".format-menu");
+    if (!node || !menu) return;
+    const position = () => {
+      const trigger = node.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]');
+      const rect = (trigger ?? menu).getBoundingClientRect();
+      const at = anchorFloating(
+        { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+        { width: menu.offsetWidth, height: menu.offsetHeight },
+        { width: window.innerWidth, height: window.innerHeight },
+        8,
+      );
+      menu.style.setProperty("--menu-left", `${at.left}px`);
+      menu.style.setProperty("--menu-top", `${at.top}px`);
+    };
+    position();
+    window.addEventListener("resize", position);
+    return () => window.removeEventListener("resize", position);
+  });
   return <div className="format-stack" contentEditable={false}>
-    <div className="format-bar" role="group" aria-label={t("format.toolbar", "Formatting")}>
+    <div className="format-bar" role="group" aria-label={t("format.toolbar", "Formatting")} ref={bar}>
       <select aria-label={t("format.blockStyle", "Block style")} value="" onChange={(event) => {
         const block = paragraphs[Number(event.currentTarget.value)];
         if (block) transform(block.kind);
