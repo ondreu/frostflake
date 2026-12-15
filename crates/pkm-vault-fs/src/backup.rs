@@ -478,7 +478,7 @@ fn dos_datetime(now_ms: i64) -> (u16, u16) {
     let year = year.max(1980);
     (
         ((hour as u16) << 11) | ((minute as u16) << 5) | ((second as u16) / 2),
-        (((year - 1980) as u16) << 9) | ((month as u16) << 5) | day as u16,
+        ((year - 1980) << 9) | ((month as u16) << 5) | day as u16,
     )
 }
 
@@ -661,7 +661,7 @@ fn read_entries(bytes: &[u8]) -> io::Result<Vec<ZipEntry<'_>>> {
         let head = bytes
             .get(at..at + 46)
             .ok_or_else(|| invalid("damaged ZIP directory"))?;
-        if &head[0..4] != &0x0201_4b50u32.to_le_bytes() {
+        if head[0..4] != 0x0201_4b50u32.to_le_bytes() {
             return Err(invalid("damaged ZIP directory"));
         }
         let size = u32::from_le_bytes(head[24..28].try_into().unwrap()) as usize;
@@ -677,7 +677,7 @@ fn read_entries(bytes: &[u8]) -> io::Result<Vec<ZipEntry<'_>>> {
         let local_head = bytes
             .get(local..local + 30)
             .ok_or_else(|| invalid("damaged ZIP entry"))?;
-        if &local_head[0..4] != &0x0403_4b50u32.to_le_bytes() {
+        if local_head[0..4] != 0x0403_4b50u32.to_le_bytes() {
             return Err(invalid("damaged ZIP entry"));
         }
         let local_name = u16::from_le_bytes(local_head[26..28].try_into().unwrap()) as usize;

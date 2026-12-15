@@ -104,6 +104,7 @@ Then:
 
 ## Known flakes and risks
 
+- Safety net slice 3 (`iris/safety-net-3`) is finished: verified daily ZIP backups outside the vault, Settings → Safety controls, snapshot-retention text and trim, preview and restore into a new folder, and weekly web reminder. RED 5/5 backup tests then GREEN 5/5, model RED 5 failed then GREEN 7/7; web and desktop harness steps wired into the checks. Gate result is in the task report.
 - The `web_drafts.mjs` twoTabsMerge reload timeout and the `desktop_window.mjs` draft-restart failure were harness races, fixed in gate c7 (December 15); watch for recurrence.
 - CI infrastructure flakes: `apt` 403, Maven Central 429, Docker Hub failures and cancelled `windows` jobs in a cache post-step have all needed reruns; they are not product failures but delay gates.
 - Disk and load limits: the Bazzite Data disk has repeatedly approached its floor because of Frostflake build output; heavy jobs use the two lock slots and the disk guard, and the NAS must keep free space for Hermes state.
