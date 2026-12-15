@@ -692,7 +692,7 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
               event.preventDefault();
               next(event.currentTarget.textContent ?? "", event.shiftKey ? -1 : 1);
             }
-          }}>{handle}{cell?.draft ?? ""}</Tag>
+          }}>{cell?.draft ?? ""}</Tag>
       );
     }
     return (
