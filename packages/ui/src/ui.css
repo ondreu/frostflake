@@ -549,6 +549,8 @@ button.pill-status:hover:not(:disabled) { background: var(--panel-3); filter: no
 .base-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .base-card { display: grid; gap: 8px; align-content: start; padding: 12px; border: 1px solid var(--line-2); border-radius: var(--r-card); background: var(--panel); }
 .base-card dl { display: grid; gap: 4px; margin: 0; font-size: .92em; }
+.base-card-snippet { margin: 0; color: var(--muted); font-size: .92em; overflow-wrap: anywhere; }
+.base-wikilink { padding: 0; text-align: left; }
 .base-card dl > div { display: flex; gap: 8px; }
 .base-card dt { color: var(--muted); min-width: 6em; }
 .base-card dd { margin: 0; overflow: hidden; text-overflow: ellipsis; }

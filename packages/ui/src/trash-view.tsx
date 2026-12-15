@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { errorMessage, type DeletedEntry, type NoteHost } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
+import { formatTimestamp } from "./display-copy";
 import { mergeDeleted } from "./deleted-model";
 
 // Vault-level Recently deleted: `.trash/` entries plus private snapshot
@@ -10,8 +11,8 @@ import { mergeDeleted } from "./deleted-model";
 
 function when(ms: number): string {
   if (!ms) return "";
-  const date = new Date(ms);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+  // The app's language is English; the machine's locale must not leak in.
+  return formatTimestamp(ms);
 }
 const nameOf = (path: string) => path.split("/").pop()?.replace(/\.(md|csv|tsv|base|canvas|excalidraw)$/i, "") ?? path;
 const folderOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
@@ -107,7 +108,7 @@ export function TrashView({ host, canWrite, refresh, onRestored, onStatus }: {
             <span className="trash-main">
               <span className="trash-name">{nameOf(row.path)}</span>
               <span className="trash-meta">
-                {folderOf(row.path) || t("trash.rootFolder", "Vault root")}
+                <span title={t("trash.rootFolderPrecise", "Vault root")}>{folderOf(row.path) || t("trash.rootFolder", "Main notebook")}</span>
                 {row.time ? ` · ${when(Date.parse(row.time)) || row.time}` : ""}
                 {" · "}{row.source === "trash"
                   ? t("trash.sourceTrash", "Vault trash")
