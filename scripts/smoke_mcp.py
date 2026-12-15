@@ -353,7 +353,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "edit_mermaid", "add_comment", "edit_comment", "remove_comment", "similar_pairs", "graph",
                     "list_pinned", "pin_note", "unpin_note", "query_tasks", "changes_since",
                     "list_trash", "restore_from_trash",
-                    "suggest_links", "weekly_review", "complete_task", "restore_kit",
+                    "suggest_links", "weekly_review", "complete_task", "restore_kit", "preview_import",
                     "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template",
                     "create_object_type", "update_object_type", "remove_object_type", "adopt_object_candidate",
                     "set_property_type",

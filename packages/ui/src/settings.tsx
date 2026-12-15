@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { getImportHost } from "./import-host";
+import { ImportWizard } from "./import-wizard";
 import { DEFAULT_DAILY_APP_SETTINGS } from "./daily-model";
 import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
 import { ACCENTS, CANVASES, HEX, THEMES, themeVariables } from "./theme";
@@ -288,6 +290,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
   const { settings, update, lineMode, setLineMode } = useSettings();
   const dark = useDarkMode();
   const [section, setSection] = useState(initial);
+  const [importing, setImporting] = useState(false);
   const categoryButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const lastCategory = useRef("");
@@ -309,6 +312,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
   const added = extra.find((item) => item.id === section);
   return (
     <div className="settings-box" data-phone={phone}>
+      {importing && <ImportWizard host={getImportHost()} onClose={() => setImporting(false)} />}
         <nav className="set-nav" aria-label={t("settings.sections", "Settings sections")} hidden={phone && !categories}>
           <div className="set-title">{settingsTitle}</div>
           {sections.map((item) => (
@@ -332,6 +336,11 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
               <Row title={t("hearth.settings.desktop", "Desktop home page")} hint={t("hearth.settings.desktopHint", "Choose the home shown when there is no workspace to restore.")}>
                 <Choice label={t("hearth.settings.desktop", "Desktop home page")} value={settings.desktopHome}
                   onChange={(desktopHome) => update({ desktopHome })} options={HOME_CHOICES} />
+              </Row>
+              <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Preview a folder or Notion export before writing into one new folder. The source is never changed.")}>
+                <button type="button" className="secondary" data-settings-import onClick={() => setImporting(true)}>
+                  {t("import.open", "Open import wizard")}
+                </button>
               </Row>
               <Row title={t("hearth.settings.phone", "Phone home page")} hint={t("hearth.settings.phoneHint", "Choose what opens on the phone after restarting the app.")}>
                 <Choice label={t("hearth.settings.phone", "Phone home page")} value={settings.phoneHome}

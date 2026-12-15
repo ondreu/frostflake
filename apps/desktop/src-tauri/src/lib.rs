@@ -14,6 +14,7 @@ macro_rules! log_line {
 mod attachments;
 mod drafts;
 mod durable_file;
+mod imports;
 pub mod panic_log;
 mod secret_store;
 mod sync_setup;
@@ -4464,6 +4465,8 @@ mod open_url_tests {
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.invoke_handler(tauri::generate_handler![
         open_url,
+        imports::preview_import,
+        imports::run_import,
         current_vault,
         vault_at_rest,
         tag_tree,

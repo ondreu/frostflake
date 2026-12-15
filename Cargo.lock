@@ -3901,6 +3901,7 @@ dependencies = [
  "jiff",
  "pkm-core",
  "pkm-daily",
+ "pkm-import",
  "pkm-embed",
  "pkm-excalidraw",
  "pkm-inbox",

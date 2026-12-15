@@ -211,7 +211,7 @@ fn rewrite_links(
                 if target.to_ascii_lowercase().ends_with(".md") {
                     let stem = strip_ext(target);
                     if let Some(new) = rename.get(&key(&stem)) {
-                        if new != stem {
+                        if new.as_str() != stem {
                             changes.push(format!("link target rewritten from {stem} to {new}"));
                             out.push_str("](");
                             out.push_str(new);
