@@ -188,7 +188,7 @@ try {
       });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike);
-      await openNote(page, "Dana2/Slash.md");
+      await openNote(page, "Slash.md");
       const para = page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Slash probe paragraph." }).first();
       await para.click();
       await page.keyboard.press("End");
@@ -224,7 +224,7 @@ try {
       await page.evaluate(async () => { await window.pkmSpike.store.put("Deleted probe.md", new TextEncoder().encode("# Deleted probe\n")); });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike);
-      await openNote(page, "Dana2/Deleted probe.md");
+      await openNote(page, "Deleted probe.md");
       const files = page.locator('nav[aria-label="Files"]');
       await files.getByRole("button", { name: "Delete Deleted probe.md" }).click();
       const notice = page.locator(".explorer-trash-notice");
