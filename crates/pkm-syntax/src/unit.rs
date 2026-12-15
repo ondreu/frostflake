@@ -514,18 +514,13 @@ fn push_text(out: &mut Vec<Inline>, source: &str, text: &str, start: usize, end:
     let mut indentation_only = false;
     let mut line_start = start;
     for (index, segment) in text.split_inclusive('\n').enumerate() {
-        let ends_with_lf = segment.ends_with('\n');
-        let line_end = if ends_with_lf {
-            let before_lf = line_start + segment.len() - 1;
-            if before_lf > line_start && source.as_bytes()[before_lf - 1] == b'\r' {
-                before_lf - 1
-            } else {
-                before_lf
-            }
-        } else {
-            line_start + segment.len()
-        };
-        let line = &source[line_start..line_end];
+        // The text may be transformed (an escape has lost its backslash, a
+        // soft break is a space), so clean the segment itself, not a re-slice
+        // of the source. `line_start` is only for the whitespace lookahead.
+        let line = segment
+            .strip_suffix('\n')
+            .unwrap_or(segment)
+            .trim_end_matches('\r');
         // A break is a word separator only when neither side already ends in
         // whitespace: trailing spaces before a newline are the author's own
         // spacing (and a hard break), not another space to add.
