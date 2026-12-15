@@ -2116,7 +2116,7 @@ async function scenario(kind, url, workspace) {
   // The preview has drawn the saved table first (the bytes can land before the redraw).
   await page.locator('.preview [data-cell="1:1"]', { hasText: "3" }).waitFor();
   await page.getByRole("button", { name: "Full screen" }).click();
-  const tableView = page.locator(".inline-grid-view");
+  const tableView = page.getByRole("dialog", { name: "Table" });
   const fullGrid = tableView.getByRole("grid", { name: "Table" });
   await fullGrid.waitFor();
   assert.equal(await fullGrid.getAttribute("aria-readonly"), "false");
@@ -4314,7 +4314,7 @@ async function markdownGrid(kind, url) {
     await openNote(page, path, "preview");
     const opener = page.getByRole("button", { name: "Full screen", exact: true });
     await opener.click();
-    const dialog = page.locator(".inline-grid-view");
+    const dialog = page.getByRole("dialog", { name: "Table", exact: true });
     const table = dialog.getByRole("grid", { name: "Table" });
     await table.locator('[data-grid-cell="A2"]').focus();
     await page.keyboard.press("ArrowRight");
