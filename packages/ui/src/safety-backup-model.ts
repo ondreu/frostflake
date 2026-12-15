@@ -45,6 +45,16 @@ export const DEFAULT_SAFETY: SafetySettings = {
 
 export const WEEK_MS = 7 * 86_400_000;
 
+export type SnapshotRetention = { recentDays: number; dailyDays: number; maxBytes: number; deletedDays: number };
+
+export const DEFAULT_SNAPSHOT_RETENTION: SnapshotRetention = {
+  recentDays: 7, dailyDays: 90, maxBytes: 2_000_000_000, deletedDays: 30,
+};
+
+export function snapshotRetentionText(retention: SnapshotRetention): string {
+  return "";
+}
+
 /** Counts shown in Settings; 14 keeps two weeks of daily ZIPs. */
 export function retentionChoices(): number[] {
   return [7, 14, 30];

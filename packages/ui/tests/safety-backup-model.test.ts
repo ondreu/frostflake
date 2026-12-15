@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  DEFAULT_SAFETY, backupSummary, downloadName, previewNote, retentionChoices, shouldRemind,
+  DEFAULT_SAFETY, DEFAULT_SNAPSHOT_RETENTION, backupSummary, downloadName, previewNote,
+  retentionChoices, shouldRemind, snapshotRetentionText,
   type BackupStatus,
 } from "../src/safety-backup-model.ts";
 
@@ -39,6 +40,15 @@ test("download names carry only a UTC date, never a vault name or token", () => 
   assert.equal(downloadName(new Date("2026-12-15T21:04:00Z")), "frostflake-backup-2026-12-15.zip");
   const name = downloadName(new Date("2026-12-15T23:59:00Z"));
   assert.doesNotMatch(name, /secret|token|vault|2026-12-16/);
+});
+
+test("snapshot retention is stated plainly without exposing paths", () => {
+  const text = snapshotRetentionText(DEFAULT_SNAPSHOT_RETENTION);
+  assert.match(text, /7 days/);
+  assert.match(text, /90 days/);
+  assert.match(text, /30 days/);
+  assert.match(text, /2 GB/);
+  assert.doesNotMatch(text, /\//);
 });
 
 test("a restore preview states exactly what would be written", () => {
