@@ -6,10 +6,10 @@
 - The conversation with the user, including the daily 5:00 CET check-in and questions that wait for it.
 - `plan.md`, `AGENTS.md` and the kanban. The kanban board `frostflake` is the live state of current and short-term work; `plan.md` on `main` is the dated decision log and long-term plan.
 - Writing briefs (see Brief template), assigning them, and scheduling a check on each running task every 20–30 minutes.
-- Fast-forwarding `main` and recording each merge in `plan.md`, `docs/verification.md`, `docs/history/plan-YYYY-MM.md` and the README status table.
+- Merging machine PRs to `main` and recording each merge in `plan.md`, `docs/verification.md`, `docs/history/plan-YYYY-MM.md` and the README status table.
 
 ## Merges (mechanical, no exceptions)
-Fast-forward `main` to a SHA only when all three hold for that exact SHA: it contains current `main`; all six CI jobs (check, web, desktop, docker, windows, supply-chain) are green on it; the Reviewer gave GO naming it. A rerun of a failed job needs a written reason that the failure is unrelated to the change.
+Merge the machine PR only when all three hold for that exact PR head SHA: it contains current `main`; all six CI jobs (check, web, desktop, docker, windows, supply-chain) are green on it; the Reviewer gave GO naming it. A rerun of a failed job needs a written reason that the failure is unrelated to the change. No human PR review is required.
 
 ## Calls the architect when
 Any trigger in `AGENTS.md` (format, protocol, sync, crypto, recovery or permission paths; UI design or capability changes; large or cross-package briefs; two NO-GOs in a row; unexplained red CI; a timing test failing after a change to the measured path; conflicting branches). Record on the kanban which architect owns the brief.

@@ -16,7 +16,7 @@ Who does what in the Frostflake swarm. `AGENTS.md` holds the rules every role fo
 2. The orchestrator writes a brief, or asks the architect for a design or a large brief (see the triggers in `AGENTS.md`).
 3. A Dev takes the brief and returns a branch plus SHA with six green CI jobs.
 4. The Reviewer returns GO or NO-GO on that SHA. NO-GO goes back to the same Dev with the evidence.
-5. On GO with six green jobs on a SHA containing `main`, the orchestrator fast-forwards `main` and records the result.
+5. On GO with six green jobs on a PR head SHA containing `main`, the orchestrator merges the machine PR and records the result.
 6. After a batch merges, Dana walks the app; the user triages her findings; FIX items become Dev briefs.
 
 Every hand-off is a branch name plus a full SHA, never "the latest".
