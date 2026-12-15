@@ -1,0 +1,103 @@
+   Compiling pkm-mesh-native v0.1.0 (/var/home/ondreu/frostflake-mesh-wouldblock/crates/pkm-mesh-native)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.20s
+     Running unittests src/lib.rs (target/debug/build/pkm-mesh-native/822cdeca0ce7725d/out/pkm_mesh_native-822cdeca0ce7725d)
+
+running 6 tests
+test setup::tests::a_concrete_host_is_shown_as_written ... ok
+test setup::tests::kit_bytes_have_one_header_line_and_one_word_line ... ok
+test setup::tests::kit_file_name_is_stable ... ok
+test config::tests::the_state_folder_is_found_from_the_settings_file ... ok
+test setup::tests::save_writes_the_same_bytes_and_refuses_to_overwrite ... ok
+test noise::tests::handshake_and_session_work_when_an_accepted_stream_is_nonblocking ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/pkm-mesh.rs (target/debug/build/pkm-mesh-native/ead99808751e7bee/out/pkm_mesh-ead99808751e7bee)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/agent_races.rs (target/debug/build/pkm-mesh-native/738b1a7bbf025e2f/out/agent_races-738b1a7bbf025e2f)
+
+running 3 tests
+test an_agent_write_first_goes_out_in_the_next_session ... ok
+test a_mesh_write_first_makes_the_agents_stale_edit_a_conflict ... ok
+test a_batch_planned_before_a_mesh_write_applies_only_what_is_still_current ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/discovery.rs (target/debug/build/pkm-mesh-native/0a1cad7c226336ef/out/discovery-0a1cad7c226336ef)
+
+running 3 tests
+test another_process_of_the_same_vault_is_heard_with_its_port ... ok
+test the_tag_changes_every_hour_and_differs_between_vaults ... ok
+test own_datagrams_other_vaults_old_tags_and_noise_are_ignored ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 5 tests
+test syncing_without_allow_write_is_refused ... ok
+test a_wrong_code_or_a_refusal_leaves_the_new_device_outside ... ok
+test two_processes_pair_sync_and_a_removed_device_gets_nothing_new ... ok
+test running_devices_find_each_other_on_the_local_network ... ok
+test two_running_devices_pass_an_edit_made_while_they_run ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.32s
+
+     Running tests/service.rs (target/debug/build/pkm-mesh-native/924fe81453c9028e/out/service-924fe81453c9028e)
+
+running 4 tests
+test a_service_syncs_logs_through_its_callback_and_reports_status ... ok
+test a_stopped_service_closes_its_port_and_releases_the_device ... ok
+test round_soon_ends_the_pause_between_rounds ... ok
+test simultaneous_rounds_after_discovery_sync_both_ways ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.07s
+
+     Running tests/setup.rs (target/debug/build/pkm-mesh-native/24442f861a2c1f09/out/setup-24442f861a2c1f09)
+
+running 11 tests
+test a_device_name_is_short_and_safe_to_show ... ok
+test a_wrong_code_uses_the_window_up_and_creates_nothing ... ok
+test a_native_join_receives_the_server_content_key ... ok
+test a_new_device_pairs_and_receives_the_vault ... ok
+test an_existing_device_is_refused_before_connecting ... ok
+test the_app_settings_round_trip_with_a_private_file_and_relative_state ... ok
+test the_pairing_window_expires ... ok
+test the_recovery_kit_is_shown_challenged_and_saved_privately ... ok
+test cancelling_closes_the_listener_and_releases_the_host ... ok
+test declining_leaves_the_new_device_out ... ok
+test pairing_does_not_put_secrets_in_status_errors_logs_or_settings ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.13s
+
+     Running tests/state.rs (target/debug/build/pkm-mesh-native/99a91ace87bbe09e/out/state-99a91ace87bbe09e)
+
+running 6 tests
+test the_map_names_who_added_each_device_and_which_are_active ... ok
+test a_record_torn_by_a_crash_is_cut_off_when_opening ... ok
+test the_device_map_lists_this_device_members_and_removed_ones_with_their_contacts ... ok
+test the_state_folder_and_key_are_private_and_the_secret_stays_out_of_the_log ... ok
+test two_devices_sync_restart_and_keep_syncing ... ok
+test a_device_restarts_from_its_state_folder ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/vaults.rs (target/debug/build/pkm-mesh-native/504805678137a32c/out/vaults-504805678137a32c)
+
+running 3 tests
+test hidden_folders_are_left_alone ... ok
+test notes_and_attachments_reach_the_other_vault_byte_for_byte ... ok
+test deletions_and_concurrent_edits_on_disk_reach_both_vaults ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests pkm_mesh_native
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,240 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.20s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.45s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.17s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.44s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.27s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.44s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.50s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.41s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.13s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.40s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.36s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.12s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.21s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.49s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.25s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.43s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.52s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.38s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.10s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.25s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.24s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.34s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.10s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.10s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.35s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.07s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.35s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.43s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.13s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running tests/processes.rs (target/debug/build/pkm-mesh-native/25c4201b781bf4f4/out/processes-25c4201b781bf4f4)
+
+running 1 test
+test running_devices_find_each_other_on_the_local_network ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.14s
+
