@@ -30,6 +30,14 @@ if you are an agent, a script or a tool working on vault files.
 - [Sync](sync.md), [auto-merge](sync-auto-merge.md), [pairing](sync-pairing.md).
 - [Windows status](windows.md), [nightly builds](nightly.md).
 
+## Handover and process
+
+- [Branch inventory and handover notes](handover/) — final non-main branch audit and merge evidence.
+- [Dana reports and test walkthroughs](testing/) — novice walkthroughs and dated UI test reports.
+- [Bug reports index — status on `origin/main`](bugs/README.md) — one table per report with severity and status.
+- [Latest verification results](verification.md) — the dated log for every check.
+- Roles: docs/roles/ (added at the handover)
+
 ## Apps
 
 - [MCP connection and consent model](design/mcp-connect.md), [MCP tool gaps](design/mcp-tool-gaps.md).

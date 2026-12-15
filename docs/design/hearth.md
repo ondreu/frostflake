@@ -56,7 +56,7 @@ Import accepts local supported HTML or self-contained exports, validates them an
 | Artifacts and library | Reuse `artifact-view.tsx`, the worker and scoped permissions. Preserve visible-path validation and generic MCP isolation. Extend the named bridge where required for Inbox capture and bounded Daily/Note interactions. The current bridge exposes recent note tokens rather than a 30-day history. Add local usage tracking only for the Frequent behavior. Define vault-local catalog and recovery behavior before persisting reusable definitions. |
 | Release evidence | Pair the reference states with actual app captures on synthetic vaults. Require green check, web, desktop, docker, windows and supply-chain CI on the exact candidate commit. Record results in `COVERAGE.md`, `docs/verification.md`, `plan.md` and the README. |
 
-Use a session-only Hearth for an external vault before editing consent. Guest state, layout edits and card previews must leave vault files untouched. Run cards near the viewport and stop workers when leaving Hearth. Keep state, trust and failure isolated per card. Preserve content when layout merges, writes fail or card sources disappear. See the [Hearth brief](../briefs/codex-hearth.md) for tooling and delivery requirements.
+Use a session-only Hearth for an external vault before editing consent. Guest state, layout edits and card previews must leave vault files untouched. Run cards near the viewport and stop workers when leaving Hearth. Keep state, trust and failure isolated per card. Preserve content when layout merges, writes fail or card sources disappear. See the archived [Hearth brief](../history/codex-hearth.md) for the original tooling and delivery requirements.
 
 ## Acceptance coverage
 
