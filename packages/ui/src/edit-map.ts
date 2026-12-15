@@ -998,8 +998,15 @@ export function shiftMap(map: CharMap, delta: number): CharMap {
  * as one paragraph with soft breaks and render the lines as one run of words);
  * list items and quote lines continue their own block.
  */
-export function pendingSeparator(afterKind: string | null | undefined): string {
-  return afterKind === "list_item" || afterKind === "list_paragraph" || afterKind === "quote" ? "\n" : "\n\n";
+export function pendingSeparator(
+  afterKind: string | null | undefined,
+  firstLine = "",
+): string {
+  if (afterKind === "list_item" || afterKind === "list_paragraph" || afterKind === "quote") return "\n";
+  // A line typed into a pending paragraph may itself start a list or quote;
+  // its continuation must stay in that block, not become a new paragraph.
+  if (/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.test(firstLine) || /^[ \t]*>/.test(firstLine)) return "\n";
+  return "\n\n";
 }
 
 /**

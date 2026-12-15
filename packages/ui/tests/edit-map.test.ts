@@ -814,6 +814,8 @@ test("Enter between plain paragraphs keeps each typed line as its own block", ()
   assert.equal(editMap.pendingSeparator(null), "\n\n", "plain paragraphs are separate blocks");
   assert.equal(editMap.pendingSeparator("list_item"), "\n", "task continuations stay in the list");
   assert.equal(editMap.pendingSeparator("quote"), "\n", "quote lines stay in the quote");
+  assert.equal(editMap.pendingSeparator(null, "- typed item one"), "\n", "a typed list stays in one block");
+  assert.equal(editMap.pendingSeparator(null, "plain text"), "\n\n");
 
   const source = "alpha\n\nbeta\n\ngamma\n";
   const paras = ["alpha", "beta", "gamma"].map((text, i) => {

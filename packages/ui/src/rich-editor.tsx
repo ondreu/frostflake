@@ -1450,7 +1450,7 @@ class NoteController {
           && (prev.entry.after?.hash ?? "") === (entry.after?.hash ?? "")
           && (prev.entry.after?.start ?? -1) === (entry.after?.start ?? -1);
         if (sameAnchor) {
-          prev.text += pendingSeparator(entry.after?.kind ?? null) + text;
+          prev.text += pendingSeparator(entry.after?.kind ?? null, prev.text) + text;
           prev.marks = [...prev.marks, ...(prev.marks.length ? [prev.marks[prev.marks.length - 1]] : []), ...marks];
           (prev.extraEntries ??= []).push(entry);
         } else {
