@@ -170,7 +170,7 @@ try {
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
   await page.locator(".sync-setup-note").waitFor();
   assert.equal(await page.locator(".sync-setup-note").textContent(),
-    "Local network sync works in the desktop app. Use the desktop app on both devices.");
+    "To use your notes on your phone, set up a sync server here, then open the join link on your phone.");
   assert.equal(await page.getByRole("button", { name: "Set up local network sync" }).count(), 0);
   await page.locator('.settings-workspace button[aria-label="Close settings"]').click();
 

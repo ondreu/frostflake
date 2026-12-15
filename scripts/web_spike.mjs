@@ -238,7 +238,9 @@ async function openPage(context, url, kind) {
   assert.match(vaultText, /Encryption at rest/);
   const atRest = settings.locator(".at-rest-state");
   assert.equal(await atRest.getAttribute("data-at-rest-state"), "unknown");
-  assert.match(await atRest.textContent(), /browser profile/i);
+  assert.match(await atRest.textContent(), /browser profile|recovery kit/i);
+  assert.match(vaultText, /If your phone is lost/);
+  await settings.getByRole("button", { name: "Create a recovery kit" }).waitFor();
   await settings.getByRole("button", { name: "Close settings" }).click();
   await settings.waitFor({ state: "detached" });
   return Object.assign(page, { store: state });
@@ -1421,7 +1423,8 @@ async function scenario(kind, url, workspace) {
   await baseCard.waitFor();
   assert.deepEqual(await baseCard.locator("dt").allTextContents(), ["status"]);
   assert.deepEqual(await baseCard.locator("dd").allTextContents(), ["done"]);
-  await baseCard.getByRole("button", { name: "Old survey.md" }).click();
+  assert.equal(await baseCard.locator(".base-item-title").innerText(), "Old survey", "the card title drops the .md suffix");
+  await baseCard.getByRole("button", { name: "Old survey", exact: true }).click();
   await page.locator(`.note-header[data-path="${OLD}"]`).waitFor({ state: "attached" });
   await page.evaluate(() => window.pkmSpike.store.remove("Views/Surveys.base"));
   await page.reload();
@@ -2869,6 +2872,8 @@ async function noteActions(kind, url) {
     assert.ok((await exportStore(page))["Archive/Moved note.md"], "the preview deleted nothing");
     await confirm.getByRole("button", { name: "Move to trash" }).click();
     await confirm.waitFor({ state: "detached" });
+    assert.equal(await page.locator(".trash-undo").innerText(), "Moved to Trash · Undo",
+      "the undo says the note went to Trash, not that it vanished");
     const afterDelete = await exportStore(page);
     assert.ok(!("Archive/Moved note.md" in afterDelete), "the note left its folder");
     assert.equal(Buffer.from(afterDelete[".trash/Archive/Moved note.md"] || "").toString("utf8"), "# Target note\n",

@@ -46,6 +46,7 @@ import { GraphView } from "./graph";
 import { TaskDetails, TaskSettingsSection, TasksView, useTasks } from "./tasks-view";
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
 import { TrashView } from "./trash-view";
+import { movedToTrashUndo } from "./display-copy";
 import { openCount } from "./tasks-model";
 import type { SettingsSection } from "./settings";
 
@@ -997,7 +998,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {!base && <p className="status" role="status">{status}</p>}
           {!base && trashUndo && host.restoreFromTrash && (
             <button type="button" className="secondary trash-undo" disabled={busy}
-              onClick={() => void undoTrashDelete()}>{t("common.undo", "Undo")}</button>
+              onClick={() => void undoTrashDelete()}>{movedToTrashUndo(t)}</button>
           )}
           {note && noteShown && (
             <>

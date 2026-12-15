@@ -4,7 +4,7 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { drawingName } from "./drawing-model";
 import { useSettings } from "./settings";
-import { renameSummary, type TagRenamePreview, type TagRenameReceipt } from "./tag-actions";
+import { planNewFolder } from "./display-copy";
 
 // The file explorer: the vault's folders and notes as a tree, loaded one
 // folder at a time. Which folders are open is kept on this device.
@@ -42,6 +42,36 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   const [listings, setListings] = useState<Map<string, Listing>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(loadOpen);
   const folderInput = useRef<HTMLInputElement | null>(null);
+  const [newFolderParent, setNewFolderParent] = useState<string | null>(null);
+  const [folderName, setFolderName] = useState("");
+  const [folderProblem, setFolderProblem] = useState("");
+  const [makingFolder, setMakingFolder] = useState(false);
+
+  /** A folder exists once it holds a file: create it with its first note. */
+  async function createFolder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const parent = newFolderParent ?? "";
+    if (makingFolder || !host.createNote) return;
+    setMakingFolder(true);
+    setFolderProblem("");
+    try {
+      const taken = await host.listPaths();
+      const plan = planNewFolder(parent, folderName, taken);
+      if ("error" in plan) { setFolderProblem(plan.error); return; }
+      const note = await host.createNote({ title: "New note", folder: plan.folder });
+      setExpanded((now) => new Set(now).add(plan.folder));
+      void load(parent);
+      void load(plan.folder);
+      onImported?.(t("files.folderCreated", "Created the folder {folder} with a new note.", { folder: plan.folder }));
+      setNewFolderParent(null);
+      setFolderName("");
+      open(note.path);
+    } catch (error) {
+      setFolderProblem(errorMessage(error));
+    } finally {
+      setMakingFolder(false);
+    }
+  }
 
   /** Imports a chosen folder's files, keeping its shape; the core plans the
    * paths and nothing is overwritten. Called with the folder's files as
@@ -191,6 +221,12 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
                 New drawing here
               </button>
             )}
+            {host.createNote && !disabled && (
+              <button type="button" className="ghost folder-new-here" style={{ marginLeft: depth * 14 + 22 }}
+                onClick={() => { setNewFolderParent(entry.path); setFolderName(""); setFolderProblem(""); }}>
+                {t("files.newFolderHere", "New folder here")}
+              </button>
+            )}
             {expanded.has(entry.path) && render(entry.path, depth + 1)}
           </li>
         ) : (
@@ -239,6 +275,25 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
           </button>
         </div>
       )}
+      {host.createNote && !disabled && (
+        <div className="explorer-actions">
+          <button type="button" className="ghost" disabled={disabled}
+            aria-label={t("files.newFolder", "New folder")}
+            onClick={() => { setNewFolderParent(""); setFolderName(""); setFolderProblem(""); }}>
+            <Icon name="folder" /><span>{t("files.newFolder", "New folder")}</span>
+          </button>
+        </div>
+      )}
+      {newFolderParent !== null && <form className="explorer-new-folder" onSubmit={(event) => void createFolder(event)}>
+        <label>{t("files.folderName", "Folder name")}
+          <input aria-label={t("files.folderName", "Folder name")} value={folderName} required autoFocus
+            onChange={(event) => setFolderName(event.currentTarget.value)} /></label>
+        <button type="submit" disabled={makingFolder || !folderName.trim()}>
+          {t("files.createFolder", "Create folder")}</button>
+        <button type="button" className="ghost" onClick={() => setNewFolderParent(null)}>
+          {t("common.cancel", "Cancel")}</button>
+        {folderProblem && <p className="notice" role="alert">{folderProblem}</p>}
+      </form>}
       {host.importFolder && !disabled && (
         <div className="explorer-actions">
           <input ref={folderInput} type="file" multiple hidden
@@ -342,12 +397,10 @@ function ObjectsList({ host, types, current, open, refresh }: {
   );
 }
 
-function TagRows({ tags, selected, canRename, onSelect, onRename }: {
+function TagRows({ tags, selected, onSelect }: {
   tags: VaultTag[];
   selected: string | null;
-  canRename: boolean;
   onSelect: (name: string) => void;
-  onRename: (name: string) => void;
 }) {
   return <ul className="tag-tree">{tags.map((tag) => {
     const label = <>
@@ -356,32 +409,21 @@ function TagRows({ tags, selected, canRename, onSelect, onRename }: {
         title={tag.name} onClick={() => onSelect(tag.name)}>#{tag.segment}</button>
       <small aria-label={t("explorer.tagCount", "{count} notes", { count: tag.total_notes })}>{tag.total_notes}</small>
     </>;
-    const rename = canRename && <button type="button" className="ghost tag-rename"
-      data-rename-tag={tag.name} aria-label={t("explorer.renameTag", "Rename {tag}", { tag: `#${tag.name}` })}
-      onClick={() => onRename(tag.name)}>{t("explorer.renameShort", "Rename")}</button>;
     return <li key={tag.name} data-tag={tag.name}>
-      {tag.children.length ? <details><summary className="row tag-row"><Icon name="chevron" />{label}{rename}</summary>
-        <TagRows tags={tag.children} selected={selected} canRename={canRename} onSelect={onSelect} onRename={onRename} /></details>
-        : <div className="row tag-row">{label}{rename}</div>}
+      {tag.children.length ? <details><summary className="row tag-row"><Icon name="chevron" />{label}</summary>
+        <TagRows tags={tag.children} selected={selected} onSelect={onSelect} /></details>
+        : <div className="row tag-row">{label}</div>}
     </li>;
   })}</ul>;
 }
 
-/** Tags, their notes, and a previewed subtree rename. Every write goes
- * through the host's shared-core batch path; read-only vaults only browse. */
+/** Tags and their notes. Renaming lives in Settings → Vault → Vault maintenance. */
 function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number; open: (path: string) => void }) {
   const [tree, setTree] = useState<VaultTags | null>(null);
   const [error, setError] = useState("");
-  const [canWrite, setCanWrite] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [notes, setNotes] = useState<{ path: string; title: string }[] | null>(null);
   const [notesError, setNotesError] = useState("");
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [target, setTarget] = useState("");
-  const [preview, setPreview] = useState<TagRenamePreview | null>(null);
-  const [receipt, setReceipt] = useState<TagRenameReceipt | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
 
   const loadTree = useCallback(() => {
     let active = true;
@@ -395,16 +437,13 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
 
   useEffect(() => {
     const stop = loadTree();
-    let active = true;
-    void host.capabilities().then((caps) => { if (active) setCanWrite(caps.write && !!host.planTagRename && !!host.applyTagRename); }, () => {});
-    return () => { active = false; stop(); };
+    return () => { stop(); };
   }, [host, refresh, loadTree]);
 
   function select(name: string) {
     setSelected(name);
     setNotes(null);
     setNotesError("");
-    setReceipt(null);
     if (!host.tagNotes) {
       setNotesError(t("explorer.tagListUnavailable", "This host cannot list tagged notes."));
       return;
@@ -416,59 +455,11 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
     );
   }
 
-  function startRename(name: string) {
-    setRenaming(name);
-    setTarget("");
-    setPreview(null);
-    setReceipt(null);
-    setStatus("");
-  }
-
-  async function showPreview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!renaming || !host.planTagRename) return;
-    setBusy(true);
-    setStatus("");
-    setReceipt(null);
-    try {
-      const plan = await host.planTagRename(renaming, target.trim());
-      setPreview(plan);
-      if (!plan.updates.length) setStatus(t("explorer.renameNoChanges", "No notes carry this tag."));
-    } catch (failure) {
-      setPreview(null);
-      setStatus(errorMessage(failure));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function confirmRename() {
-    if (!preview || !host.applyTagRename) return;
-    setBusy(true);
-    setStatus("");
-    try {
-      const result = await host.applyTagRename(preview);
-      setReceipt(result);
-      setStatus(t("explorer.renameDone", "#{from} renamed to #{to} in {count} notes. Saved under {id} for recovery.", {
-        from: preview.from, to: preview.to, count: result.updated.length, id: result.batch_id,
-      }));
-      setSelected(null);
-      setNotes(null);
-      setPreview(null);
-      setRenaming(null);
-      loadTree();
-    } catch (failure) {
-      setStatus(errorMessage(failure));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return <nav aria-label={t("explorer.tags", "Tags")} aria-busy={!tree && !error}>
     {error && <p className="notice" role="alert">{error}</p>}
     {!tree && !error && <p role="status">{t("explorer.loadingTags", "Loading tags…")}</p>}
-    {tree && (tree.tags.length ? <TagRows tags={tree.tags} selected={selected} canRename={canWrite}
-      onSelect={select} onRename={startRename} /> : <p>{t("explorer.noTags", "No tags yet.")}</p>)}
+    {tree && (tree.tags.length ? <TagRows tags={tree.tags} selected={selected} onSelect={select} />
+      : <p>{t("explorer.noTags", "No tags yet.")}</p>)}
     {selected && <section className="tag-notes" aria-label={t("explorer.taggedNotes", "Notes tagged #{tag}", { tag: selected })}>
       <h3>#{selected}</h3>
       {notesError && <p className="notice" role="alert">{notesError}</p>}
@@ -482,26 +473,7 @@ function TagExplorer({ host, refresh, open }: { host: NoteHost; refresh: number;
         </li>)}
       </ul>}
     </section>}
-    {renaming && canWrite && <form className="tag-rename" onSubmit={(event) => void showPreview(event)}>
-      <h3>{t("explorer.renameTitle", "Rename tag")}</h3>
-      <label>{t("explorer.renameFrom", "From")}<input value={renaming} readOnly aria-label={t("explorer.renameFrom", "From")} /></label>
-      <label>{t("explorer.renameTo", "To")}<input value={target} required aria-label={t("explorer.renameTo", "To")}
-        onChange={(event) => { setTarget(event.currentTarget.value); setPreview(null); }} /></label>
-      <button type="submit" className="secondary" disabled={busy || !target.trim()}>
-        {t("explorer.previewRename", "Preview rename")}</button>
-      {preview && <div className="tag-rename-preview" role="status">
-        <p>{renameSummary(preview).text}</p>
-        <ul className="batch-items" aria-label={t("explorer.affectedNotes", "Notes to change")}>
-          {renameSummary(preview).paths.map((path) => <li key={path}>{path}</li>)}
-        </ul>
-        {preview.skipped.map((item) => <p key={item.path}>{item.path}: {item.reason}</p>)}
-        {renameSummary(preview).updated > 0 && <button type="button" disabled={busy} onClick={() => void confirmRename()}>
-          {t("explorer.confirmRename", "Rename {count} notes", { count: renameSummary(preview).updated })}</button>}
-      </div>}
-    </form>}
-    {status && <p className="notice" role="status" data-rename-status>{status}</p>}
-    {receipt?.conflicts.length ? <p role="alert">{receipt.conflicts.join(", ")}</p> : null}
-    {!canWrite && <p className="tag-readonly">{t("explorer.tagsReadOnly", "Read-only: tags can be browsed but not renamed.")}</p>}
+    <p className="tag-readonly">{t("explorer.renameInSettings", "To rename a tag, use Rename tag in Settings → Vault.")}</p>
   </nav>;
 }
 

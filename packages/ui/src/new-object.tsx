@@ -144,7 +144,7 @@ export function NewNoteDialog({ host, onClose, onCreated, onCreatedReceipt }: {
           <summary>{t("note.creationOptions", "Folder")}</summary>
           <label>{t("note.folder", "Folder")}
             <select aria-label={t("note.folder", "Folder")} value={folder} disabled={saving} onChange={(event) => setFolder(event.currentTarget.value)}>
-              <option value="">{t("note.vaultRoot", "Vault root")}</option>
+              <option value="" title={t("note.vaultRootPrecise", "Vault root")}>{t("note.vaultRoot", "Main notebook")}</option>
               {folders.map((path) => <option key={path}>{path}</option>)}
             </select>
           </label>
@@ -261,6 +261,7 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
       <form className="new-object-box" onSubmit={(event) => { event.preventDefault(); void create(); }}>
         <header>
           <h2>New object</h2>
+          <p className="instruction">{t("objects.plainHint", "A note of a chosen kind, with named details; the precise term is object.")}</p>
           <button type="button" className="icobtn" aria-label="Close" onClick={onClose}><Icon name="x" /></button>
         </header>
         <div className="new-object-fields">
