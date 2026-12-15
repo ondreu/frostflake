@@ -2692,28 +2692,28 @@ async function daily(kind, url) {
     await page.waitForFunction(() => document.querySelector("p.status").textContent === "Saved.");
     await page.waitForFunction(() => /5 words/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
 
-    // Browsing must not mint notes: Previous to a day with no note shows an
+    // Browsing must not mint notes: picking a day with no note shows an
     // offer, not a new file; creating is the person's explicit choice.
-    const nav = page.getByRole("group", { name: "Day" });
-    await nav.getByRole("button", { name: "Previous day" }).click();
+    const nav = page.getByRole("group", { name: "Dates" });
+    await page.locator(`.date-strip button[data-date="${yesterday.iso}"]`).click();
     await page.getByText(/no note for/, { exact: false }).waitFor();
     assert.equal(await page.locator(".daily-top .dsub").textContent(), yesterday.label);
-    assert.equal(await nav.getByRole("button", { name: "Today" }).getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByRole("button", { name: "Today", exact: true }).getAttribute("aria-pressed"), "false");
     assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${today.iso}.md`].sort(),
       "browsing yesterday created nothing");
-    await nav.getByRole("button", { name: "Next day" }).click();
+    await page.locator(`.date-strip button[data-date="${today.iso}"]`).click();
     await editor.waitFor();
     await editor.locator(".preview .unit", { hasText: "Plan the day with Zoë" }).waitFor();
     await page.waitForFunction(() => /Existing note/.test(document.querySelector('.ctx-card[aria-label="Daily note"]')?.textContent ?? ""));
     // The explicit choice creates exactly yesterday's note, once.
-    await nav.getByRole("button", { name: "Previous day" }).click();
+    await page.locator(`.date-strip button[data-date="${yesterday.iso}"]`).click();
     await page.getByRole("button", { name: /Create .*'s note/ }).click();
     await page.locator(`.daily-editor[data-date="${yesterday.iso}"]`).waitFor();
     assert.equal(await page.locator(".daily-editor .daily-kicker").textContent(), "Yesterday");
     assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${yesterday.iso}.md`, `Daily/${today.iso}.md`].sort());
-    await nav.getByRole("button", { name: "Today" }).click();
+    await page.getByRole("button", { name: "Today", exact: true }).click();
     await editor.waitFor();
-    assert.equal(await nav.getByRole("button", { name: "Today" }).getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByRole("button", { name: "Today", exact: true }).getAttribute("aria-pressed"), "true");
     stored = await exportStore(page);
     assert.equal(dailyFiles(stored).length, 3, "visiting a day again does not create another file");
     assert.equal(Buffer.from(stored[`Daily/${today.iso}.md`]).toString("utf8"), "Plan the day with Zoë\n");
@@ -2743,7 +2743,7 @@ async function daily(kind, url) {
     const dates = () => sections.evaluateAll((nodes) => nodes.map((node) => node.dataset.date));
     assert.deepEqual(await dates(), expected.slice(0, 10), "newest first, today on top");
     assert.equal(await page.locator(".daily-top .dsub").textContent(), "Newest first");
-    assert.equal(await page.getByRole("group", { name: "Day" }).count(), 0, "the outliner has no previous / next");
+    assert.equal(await page.getByRole("group", { name: "Dates" }).count(), 0, "the outliner has no date strip");
     // Each day shows its own note, read when its section is drawn.
     await sections.nth(3).locator(".preview .unit", { hasText: `Notes of ${expected[3]}` }).waitFor();
 
@@ -2786,7 +2786,7 @@ async function daily(kind, url) {
     await settings.getByRole("button", { name: "Close settings" }).click();
     await settings.waitFor({ state: "detached" });
     assert.equal(await page.getByRole("group", { name: "Daily view" }).getByRole("button", { name: "Editor" }).getAttribute("aria-pressed"), "true");
-    await page.getByRole("group", { name: "Day" }).getByRole("button", { name: "Next day" }).click();
+    await page.locator(".date-strip button").nth(8).click();
     // Browsing to a missing day offers creation; the missing template is
     // reported when the person chooses to create it, with a way to the setting.
     await page.getByRole("button", { name: /Create .*'s note/ }).click();
@@ -4771,7 +4771,7 @@ async function tasksWorkspace(kind, url) {
     const expected = source.replace("Included task #todo", "Included task #todo [due:: 2026-12-24]");
     await waitForBytes(page, path, encode(expected));
     await tasks.getByRole("button", { name: "Add task", exact: true }).click();
-    const add = tasks.getByRole("form", { name: "Add task", exact: true });
+    const add = page.getByRole("dialog", { name: "New task" });
     await add.getByRole("textbox", { name: "Task text", exact: true }).fill("Wire the review");
     await add.getByLabel("Due date", { exact: true }).fill("2026-12-24");
     await add.getByLabel("Priority", { exact: true }).selectOption("high");

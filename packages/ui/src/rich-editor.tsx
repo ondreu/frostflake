@@ -35,6 +35,7 @@ import { UndoStack } from "./history";
 import type { Anchor, PreviewProps } from "./preview";
 import { fenceKind } from "./fence-info";
 import SlashMenuView, { type SlashMenuState } from "./slash-menu-view";
+import { openTaskDialog } from "./task-dialog.tsx";
 import {
   SLASH_ITEMS, filterItems, filterLanguages, insertFor, moveIndex, slashQuery,
 } from "./slash-menu";
@@ -3247,6 +3248,12 @@ class NoteController {
     const item = filterItems(menu.query)[menu.selected];
     if (!item) {
       this.closeMenu();
+      return true;
+    }
+    if (item.id === "new-task") {
+      this.menu = null;
+      openTaskDialog();
+      this.env.changed();
       return true;
     }
     if (item.id === "code") {
