@@ -3,7 +3,10 @@
 // on fresh vaults: type in the live preview, wait for the draft store, kill
 // the app, relaunch, and require the typed text in the vault and the preview.
 //
-//   node scripts/desktop_draft_restart_loop.mjs PKM_DESKTOP [--runs 30]
+//   node scripts/desktop_draft_restart_loop.mjs PKM_DESKTOP [--runs 30] [--mode old|fixed] [--gap-ms 0]
+// `old` samples the file once right after the units render (the pre-fix
+// harness); `fixed` waits for the saved bytes. --gap-ms injects latency
+// before that sample to widen the race for the control arm.
 // Needs tauri-driver on TAURI_DRIVER_URL (default 127.0.0.1:4444) and DISPLAY.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -11,12 +14,19 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { waitForSavedDraft } from "./draft_restart_wait.mjs";
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { runs: { type: "string", default: "30" }, mode: { type: "string", default: "fixed" } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+  runs: { type: "string", default: "30" },
+  mode: { type: "string", default: "fixed" },
+  gap: { type: "string", default: "0" },
+} });
 const runs = Number(values.runs);
+const gapMs = Number(values.gap);
 const desktopBinary = resolve(positionals[0]);
 assert.ok(runs > 0 && desktopBinary, "usage: desktop_draft_restart_loop.mjs PKM_DESKTOP [--runs N]");
 assert.ok(values.mode === "fixed" || values.mode === "old", "mode must be fixed or old");
+assert.ok(Number.isInteger(gapMs) && gapMs >= 0, "gap must be a non-negative integer of ms");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 const draftPath = "Data/Draft restart.md";
@@ -125,7 +135,7 @@ try {
         const result = await window.invoke("get_draft", { path: draftPath });
         observations.push(result?.ok?.text ?? result?.error ?? null);
         if (result.ok?.text === wanted) { landed = result.ok; break; }
-        if (values.mode === "fixed" && await readFile(join(vault, draftPath), "utf8").catch(() => null) === wanted) {
+        if (await readFile(join(vault, draftPath), "utf8").catch(() => null) === wanted) {
           landed = { text: wanted };
           break;
         }
@@ -143,8 +153,15 @@ try {
       await restarted.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
       await previewView(restarted);
       await restarted.until("return document.querySelectorAll('.preview [data-unit]').length >= 2");
-      assert.equal(await readFile(join(vault, draftPath), "utf8"), wanted,
-        "the draft survived the app restart and was saved");
+      if (gapMs) await sleep(gapMs);
+      const saved = values.mode === "fixed"
+        ? await waitForSavedDraft({
+          read: () => readFile(join(vault, draftPath), "utf8"),
+          expected: wanted,
+          what: "the draft survived the app restart and was saved",
+        })
+        : await readFile(join(vault, draftPath), "utf8");
+      assert.equal(saved, wanted, "the draft survived the app restart and was saved");
       await restarted.until("return document.querySelector('.preview')?.textContent.includes('RESTART_DRAFT')");
     } catch (caught) {
       error = caught;
@@ -153,14 +170,14 @@ try {
     }
     if (error) {
       failed++;
-      console.log(`FAIL run=${run} mode=${values.mode} ms=${Date.now() - started} err=${error.message}`);
+      console.log(`FAIL run=${run} mode=${values.mode} gap=${gapMs} ms=${Date.now() - started} err=${error.message}`);
       console.log(`  draft_observations=${JSON.stringify(observations.slice(-12))} disk=${JSON.stringify(await readFile(join(vault, draftPath), "utf8").catch((e) => String(e)))}`);
       break;
     }
     passed++;
-    console.log(`PASS run=${run} mode=${values.mode} ms=${Date.now() - started}`);
+    console.log(`PASS run=${run} mode=${values.mode} gap=${gapMs} ms=${Date.now() - started}`);
   }
-  console.log(JSON.stringify({ runs, mode: values.mode, passed, failed }));
+  console.log(JSON.stringify({ runs, mode: values.mode, gapMs, passed, failed }));
   if (failed) process.exitCode = 1;
 } finally {
   await rm(workspace, { recursive: true, force: true });
