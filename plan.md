@@ -97,7 +97,7 @@ Only actionable, not-yet-done items are listed; completed work is in the history
 - Continue the artifact vault API and Knap slices, and the one-click MCP connection design in `docs/design/mcp-connect.md` (December 12 and December 14).
 - Before any public relay or multi-user service, close crypto issue 1 and rerun the crypto and mesh review (user, December 12; roadmap ideas, not commitments).
 - Add a visible Source link in the web and desktop About in Settings for AGPL section 13 (December 8).
-- List the fix-task C desktop checkout and build output for approval before any cleanup (December 15; no cleanup command is run in this task).
+- Fix task C ended at its tool limit; cleanup of its desktop checkout and build output awaits listing for approval (December 15).
 
 ## Known flakes and risks
 
