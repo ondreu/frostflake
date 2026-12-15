@@ -2553,7 +2553,7 @@ class NoteController {
       await this.save();
       const base = this.base;
       if (!base || !this.env.canWrite) return;
-      const current = base.units.find(({ start, end, hash }) => start === unit.start && end === unit.end && hash === unit.hash);
+      const current = this.tableAt(base.units, unit);
       if (!current) {
         this.env.onStatus(t("grid.changed", "The table changed. Review the current cells and try again."));
         return;

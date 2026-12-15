@@ -140,3 +140,9 @@ test("cell focus does not reset the shift-selection anchor", () => {
   assert.ok(focus.includes("setAt(position)"), `focus must update the active cell: ${focus}`);
   assert.ok(!focus.includes("setAnchor"), `focus must not reset the range anchor: ${focus}`);
 });
+
+test("sequential grid writes find the table at its position after its hash changes", () => {
+  const editor = readFileSync(new URL("../src/rich-editor.tsx", import.meta.url), "utf8");
+  const plan = editor.slice(editor.indexOf("planTable(unit: Unit"), editor.indexOf("mermaidEdit(", editor.indexOf("planTable(unit: Unit")));
+  assert.match(plan, /this\.tableAt\(base\.units, unit\)/, "a range paste must not refuse its second cell");
+});

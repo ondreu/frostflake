@@ -58,6 +58,8 @@ async function seed(page, path, text) {
   await page.waitForFunction(() => window.pkmSpike?.host?.readNote);
 }
 async function openNote(page, path, wanted = "Preview") {
+  const explorer = page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" });
+  if (await explorer.count()) await explorer.click();
   const files = page.locator('nav[aria-label="Files"]');
   const parts = path.split("/");
   for (let depth = 1; depth < parts.length; depth += 1) {
