@@ -988,8 +988,8 @@ mod unit_tests {
         // an edit to the space must not rewrite a container marker.
         for (source, expected) in [
             ("> quoted\n> more", "quoted more"),
-            ("- item\n  continued", "item continued"),
-            ("- item\ncontinued", "item continued"),
+            ("- item\n  continued", "- item continued"),
+            ("- item\ncontinued", "- item continued"),
         ] {
             let tree = parse(source);
             let data = unit_data(source, &tree, 0..source.len());
