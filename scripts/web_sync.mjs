@@ -377,7 +377,9 @@ try {
   });
   await until("the pending conflict in the browser", async () => {
     const records = await pending();
-    return records.length === 1 && records[0].path === "Projects/Atlas.md";
+    const current = await status();
+    return records.length === 1 && records[0].path === "Projects/Atlas.md"
+      && current?.recent_conflicts?.length >= 1;
   }, 90_000);
   const [record] = await pending();
   assert.equal(record.kind, "same_words", JSON.stringify(record));
