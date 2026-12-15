@@ -10,6 +10,8 @@ import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { t } from "./i18n";
 import { errorMessage, type NoteDraft, type NoteHost, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 import type { MermaidParts } from "./mermaid-editor";
+import { MermaidEditor } from "./mermaid-editor";
+import { FullScreen } from "./fullscreen";
 import { mermaidFenceIndex, mermaidSourcePatch } from "./mermaid-editor-model";
 import { PropertiesCard, conflictLines } from "./properties";
 import { createDrawing } from "./drawing-model";
@@ -3471,7 +3473,7 @@ export default function RichEditor(props: PreviewProps) {
   pendingBlockSource.current = blockDraft;
   const [blockSaving, setBlockSaving] = useState(false);
   const [blockProblem, setBlockProblem] = useState(false);
-  const [mermaidVisualRequest, setMermaidVisualRequest] = useState(0);
+  const [mermaidVisual, setMermaidVisual] = useState<{ index: number; pending: boolean } | null>(null);
   const blockWrite = useRef<Promise<boolean> | null>(null);
   const sourceTrigger = useRef<HTMLElement | null>(null);
   const draggedBlock = useRef<Unit | null>(null);
@@ -3482,7 +3484,12 @@ export default function RichEditor(props: PreviewProps) {
 
   const env: Env = {
     host, canWrite, onNote, onStatus, onRecovery, onFilesImported,
-    onMermaidInserted: () => { setMermaidVisualRequest((request: number) => request + 1); },
+    onMermaidInserted: () => {
+      // The save is async; wait for the fence to land before opening the
+      // editor, so it reads the diagram the user just inserted.
+      const count = (base?.source.match(/^\s*```mermaid/gm) ?? []).length;
+      setMermaidVisual({ index: count, pending: true });
+    },
     createEmbedAsset: async (kind) => {
       if (!canWrite) return null;
       if (kind === "drawing") {
@@ -3716,8 +3723,6 @@ export default function RichEditor(props: PreviewProps) {
         reload: () => controller.mermaidReload(),
         undo: () => { controller.undo(); },
         status: onStatus,
-        visualRequest: mermaidVisualRequest,
-        clearVisualRequest: () => { setMermaidVisualRequest(0); },
         openSource: (start) => {
           const current = controller.base;
           const unit = current?.units.find((candidate) => candidate.kind === "fence" && candidate.start === start);
@@ -3739,7 +3744,13 @@ export default function RichEditor(props: PreviewProps) {
     redo: () => { controller.redo(); },
     blockMounted,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh, mermaidVisualRequest]);
+  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh]);
+
+  useEffect(() => {
+    if (!mermaidVisual?.pending) return;
+    const count = (base?.source.match(/^\s*```mermaid/gm) ?? []).length;
+    if (count > mermaidVisual.index) setMermaidVisual({ index: mermaidVisual.index, pending: false });
+  }, [base?.source, mermaidVisual]);
 
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
   // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.
@@ -3922,6 +3933,18 @@ export default function RichEditor(props: PreviewProps) {
           onPick={(index) => controller.pickMenu(index)} />
       )}
       {empty && !canWrite && <p className="instruction">This note is empty.</p>}
+      {mermaidVisual && !mermaidVisual.pending && <FullScreen title={t("mermaid.visualEditor", "Visual diagram editor")}
+        onClose={() => setMermaidVisual(null)}>
+        <MermaidEditor onClose={() => setMermaidVisual(null)} api={{
+          host, source: base?.source ?? "", index: mermaidVisual.index, canWrite,
+          apply: (operations) => controller.mermaidEdit(mermaidVisual.index, operations),
+          applySource: (body) => controller.mermaidApplySource(mermaidVisual.index, body),
+          openSource: () => { setMermaidVisual(null); onStatus(t("mermaid.editSource", "Edit source")); },
+          reload: () => controller.mermaidReload(),
+          undo: () => { controller.undo(); },
+          status: onStatus,
+        }} />
+      </FullScreen>}
     </div>
   );
 }
