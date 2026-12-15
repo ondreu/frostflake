@@ -157,7 +157,7 @@ export type ObjectProperty = {
 
 /** The base view a type's `.base` file starts with. */
 export type ObjectBaseView = {
-  kind: "table" | "list" | "cards";
+  kind: "table" | "list" | "cards" | "board" | "calendar" | "timeline" | "pinboard" | "gallery";
   name?: string;
   columns: string[];
   sort: { property: string; descending: boolean }[];
@@ -396,6 +396,16 @@ export type DetectedSkippedFile = { path: string; reason: string };
 /** A base's evaluated view, from the shared core (the same as MCP's `query_base`). */
 export type BaseResult = {
   views: { name: string; type: string }[];
+  /** The current view's `groupBy` property (column id), or null when ungrouped. */
+  groupBy?: string | null;
+  /** Effective render: board/calendar/timeline/pinboard hint, or null. */
+  render?: string | null;
+  coverImage?: string | null;
+  dateField?: string | null;
+  endField?: string | null;
+  boardColumnOrder?: string[];
+  pinboardOrder?: string[];
+  pinboardPinned?: string[];
   view: number;
   columns: { id: string; name: string }[];
   groups: { key: Json; rows: { path: string; cells: Json[] }[] }[];
@@ -442,8 +452,18 @@ export type BaseViewEdit = {
   order?: string[] | null;
   /** YAML `groupOrder`; an empty list removes the key. */
   groupOrder?: string[] | null;
+  /** The view's `groupBy` property (column id); `null` removes the key. */
+  groupBy?: string | null;
   /** `[property, ascending]`; `null` removes the sort key. */
   sort?: [string, boolean][] | null;
+  /** `frostflake.render` hint; `null` removes it (the disk type decides). */
+  render?: string | null;
+  dateField?: string | null;
+  endField?: string | null;
+  coverImage?: string | null;
+  boardColumnOrder?: string[] | null;
+  pinboardOrder?: string[] | null;
+  pinboardPinned?: string[] | null;
   /** `null` removes the limit key. */
   limit?: number | null;
 };
@@ -957,6 +977,13 @@ export interface NoteHost {
   exportXlsx?(name: string, rows: { text: string; formula: string | null }[][]): Promise<Uint8Array>;
   /** Minimal byte patches for one view-definition edit of a saved `.base`. */
   planBaseViewEdit?(source: string, edit: BaseViewEdit): Promise<Patch[]>;
+  /**
+   * Materialises one automatic-base view as a saved `.base` file at `path`
+   * (it must not exist) and returns that path. Optional: hosts without it
+   * leave the automatic base's definition read-only, exactly as before.
+   * Throws `{kind: "failed", code}`: exists, invalid_base_path, read_only.
+   */
+  createBaseFile?(request: { path: string; view: number }): Promise<{ path: string; revision: string }>;
   /** Renders a template note from a type name and `[key, kind]` fields. */
   templateFromFields?(typeName: string, properties: [string, string][]): Promise<string>;
   /**

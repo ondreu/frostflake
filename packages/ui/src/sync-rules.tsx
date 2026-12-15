@@ -24,6 +24,18 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
   const [include, setInclude] = useState("");
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
+  /** Obsidian's folders are only worth mentioning when this vault has them. */
+  const [obsidian, setObsidian] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void host.listPaths().then((paths) => {
+      if (live) setObsidian(paths.some((path) => path.startsWith(".obsidian/") || path.startsWith(".trash/")));
+    }, () => {});
+    // Hidden folders may not be in the note list; their settings file is the tell.
+    void host.readText(".obsidian/app.json").then(() => { if (live) setObsidian(true); }, () => {});
+    return () => { live = false; };
+  }, [host]);
 
   useEffect(() => {
     let live = true;
@@ -78,14 +90,16 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
   return (
     <div className="sync-rules">
       <h3>Files to sync</h3>
-      <Row title="Sync Obsidian settings" hint="Obsidian's app.json and other settings files.">
-        <Toggle label="Sync Obsidian settings" on={config?.form.sync_obsidian ?? true}
-          onChange={() => toggle("sync_obsidian")} />
-      </Row>
-      <Row title="Sync Obsidian plugins" hint="Plugins under .obsidian/plugins.">
-        <Toggle label="Sync Obsidian plugins" on={config?.form.sync_obsidian_plugins ?? true}
-          onChange={() => toggle("sync_obsidian_plugins")} />
-      </Row>
+      {obsidian && <>
+        <Row title="Sync Obsidian settings" hint="Obsidian's app.json and other settings files.">
+          <Toggle label="Sync Obsidian settings" on={config?.form.sync_obsidian ?? true}
+            onChange={() => toggle("sync_obsidian")} />
+        </Row>
+        <Row title="Sync Obsidian plugins" hint="Plugins under .obsidian/plugins.">
+          <Toggle label="Sync Obsidian plugins" on={config?.form.sync_obsidian_plugins ?? true}
+            onChange={() => toggle("sync_obsidian_plugins")} />
+        </Row>
+      </>}
       <Row title="Sync trash" hint="Deleted notes in .trash.">
         <Toggle label="Sync trash" on={config?.form.sync_trash ?? true}
           onChange={() => toggle("sync_trash")} />

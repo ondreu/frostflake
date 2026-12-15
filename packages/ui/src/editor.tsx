@@ -13,6 +13,7 @@ import { DeleteNoteDialog, RenameMoveDialog } from "./note-actions";
 import { retargetTabs } from "./note-actions-model";
 import { InsertTemplateDialog } from "./templates";
 import { ObjectsSettingsSection, useObjectTypes } from "./objects-view";
+import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { ExternalFile, ImageView, TextView, baseName } from "./attachments";
 import { ArtifactRuntimeContext, ArtifactView, clearArtifactSession } from "./artifact-view";
@@ -69,6 +70,8 @@ export type PanelContext = {
   setQueue: (queue: DraftItem[]) => void;
   recoveryId: string | null;
   setRecoveryId: (id: string | null) => void;
+  /** Preview or Source: batch changes belong to Source. */
+  view: "preview" | "source";
   /** Reloads the file explorer after files were added, moved, or removed. */
   refreshFiles: () => void;
   /** Opens the vault-level Recently deleted view. */
@@ -136,7 +139,32 @@ function noteName(path: string): string {
 }
 
 /** The folder crumbs and the name above a note or an attachment. */
-function DocHeader({ path, name, hideName = false }: { path: string; name: string; hideName?: boolean }) {
+/** Tags from a leading YAML block: inline, flow, or block lists. */
+function tagsOf(source: string): string[] {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(source);
+  if (!front) return [];
+  const body = front[1];
+  const raw: string[] = [];
+  const inline = /^tags?\s*:\s*(.+)$/m.exec(body);
+  if (inline) {
+    const value = inline[1].trim();
+    const flow = /^\[(.*)]$/.exec(value);
+    if (flow) raw.push(...flow[1].split(","));
+    else raw.push(...value.split(","));
+  } else {
+    const block = /^tags?\s*:\s*\r?\n((?:[ \t]+-[ \t]+.*(?:\r?\n|$))+)/m.exec(body);
+    if (block) for (const line of block[1].split(/\r?\n/)) {
+      const item = /^[ \t]+-[ \t]+(.*)$/.exec(line);
+      if (item) raw.push(item[1]);
+    }
+  }
+  const tags = raw.map((tag) => tag.trim().replace(/^["']|["']$/g, "").replace(/^#/, ""))
+    .filter((tag) => tag.length > 0 && !tag.includes(":"));
+  return [...new Set(tags)].slice(0, 6);
+}
+
+function DocHeader({ path, name, hideName = false, source }: { path: string; name: string; hideName?: boolean; source?: string }) {
+  const tags = source ? tagsOf(source) : [];
   return (
     <header className="note-header" data-path={path}>
       {path.includes("/") && (
@@ -147,6 +175,9 @@ function DocHeader({ path, name, hideName = false }: { path: string; name: strin
         </p>
       )}
       {!hideName && <h1>{name}</h1>}
+      {tags.length > 0 && <div className="note-tags" aria-label="Tags">
+        {tags.map((tag) => <span className="tag" key={tag}>#{tag}</span>)}
+      </div>}
     </header>
   );
 }
@@ -160,7 +191,7 @@ function NoteCard({ note }: { note: Snapshot }) {
       <p className="ctx-kicker">{folder} · {isCanvas(note.path) ? "Canvas" : isSheet(note.path) ? "Table" : isDrawingPath(note.path) ? "Drawing" : "Note"}</p>
       <h3>{noteName(note.path)}</h3>
       <p className="ctx-path">{note.path}</p>
-      <p className="ctx-meta"><span>{words} words</span></p>
+      <p className="ctx-meta"><span>{words} words</span><span>rev {note.revision.slice(0, 7)}</span></p>
     </section>
   );
 }
@@ -291,6 +322,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshFiles, host]);
   /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
+  const { close: closeSettingsPanel, settings: settingsState } = useSettings();
   const objects = useObjectTypes(host, filesVersion);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
   const [creatingNote, setCreatingNote] = useState(false);
@@ -370,9 +402,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const canCreateObject = typeof host.createObject === "function" && !objects.error && objects.types.length > 0;
   const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite ? [
     { id: "new-object", label: "New object…", icon: "plus", run: () => setCreating({ type: null }) },
-    ...objects.types.map((type): SwitcherCommand => ({
-      id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => setCreating({ type: type.name }),
-    })),
+    ...objects.types.flatMap((type): SwitcherCommand[] => [
+      { id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => setCreating({ type: type.name }) },
+      { id: `untitled:${type.name}`, label: `Untitled ${type.name}`, icon: "plus", run: () => void createUntitled(type.name) },
+    ]),
   ] : [];
   if (canCreateNote && canWrite) switcherCommands.push(
     { id: "new-note", label: t("note.newCommand", "New note…"), icon: "plus", run: () => setCreatingNote(true) },
@@ -392,6 +425,45 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "deep-search", label: SEARCH.label, icon: "search", run: () => selectView(SEARCH) },
     { id: "ai", label: AI.label, icon: "chat", run: () => selectView(AI) },
   );
+  if (canWrite && host.createDrawing) switcherCommands.push(
+    { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn(settingsState.excalidrawFolder || "Excalidraw") },
+  );
+  if (canWrite) switcherCommands.push(
+    { id: "new-canvas", label: t("canvas.newPrepared", "New canvas · Prepared"), icon: "canvas",
+      run: () => setStatus(t("canvas.notConnected", "Canvas creation is prepared; the host method is not connected yet.")) },
+    { id: "new-base", label: t("bases.newPrepared", "New base · Prepared"), icon: "table",
+      run: () => setStatus(t("bases.notConnected", "Base creation is prepared; define an object type in Settings → Objects for now.")) },
+  );
+
+  /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
+  async function newDrawingIn(folder: string) {
+    try {
+      const created = await createDrawing(host, folder);
+      setFilesVersion((version) => version + 1);
+      await objectCreated(created.path, "Drawing created.");
+    } catch (error) {
+      setStatus(errorMessage(error));
+    }
+  }
+
+  /** Creates an object with a placeholder title; the person fills it in later. */
+  async function createUntitled(typeName: string) {
+    if (busy || !host.createObject) return;
+    const type = objects.types.find((candidate) => candidate.name === typeName);
+    if (!type) return;
+    setBusy(true);
+    try {
+      const receipt = await host.createObject({
+        type: type.name, title: "Untitled",
+        properties: propertyValues(type, startingInputs(type)),
+      });
+      await objectCreated(receipt.path, t("objects.createdUntitled", "Created {type} “Untitled”.", { type: type.name }));
+    } catch (error) {
+      setStatus(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   /** Opens the created object and says what happened to its base. */
   async function objectCreated(path: string, message: string) {
@@ -411,6 +483,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function selectView(tab: Tab) {
     if (busy) return;
     selectTab(tab);
+  }
+
+  /** Navigation replaces the current tab; a new tab comes from + or a middle click. */
+  function openFileTab(tab: Tab) {
+    setWorkspace((current) => {
+      if (current.tabs.some((entry) => entry.id === tab.id)) return activateTab(current, tab);
+      const index = current.tabs.findIndex((entry) => entry.id === current.active);
+      if (index < 0) return activateTab(current, tab);
+      const tabs = [...current.tabs];
+      tabs[index] = tab;
+      return { tabs, active: tab.id };
+    });
   }
 
   function setBase(target: BaseTarget) {
@@ -524,7 +608,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       }
       if (options) {
         setNoteActivation(id);
-        selectTab(fileTab(current.path, isSheet(current.path) ? "table" : isCanvas(current.path) ? "canvas" :
+        openFileTab(fileTab(current.path, isSheet(current.path) ? "table" : isCanvas(current.path) ? "canvas" :
           isDrawingPath(current.path) ? "drawing" : "file"));
         setAnchor(options.anchor ? { ...options.anchor, nonce: Date.now() } : undefined);
       }
@@ -549,12 +633,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const id = ++request.current;
     const basePath = /\.base$/i.test(nextPath);
     if (basePath) {
-      selectTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "table", 0));
+      openFileTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "table", 0));
       setBusy(false);
       return;
     }
     if (nextPath === note?.path && at && !attachment) {
-      selectTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "file"));
+      openFileTab(workspace.tabs.find((tab) => tab.path === nextPath) ?? fileTab(nextPath, "file"));
       setAnchor({ ...at, nonce: Date.now() });
       setView("preview");
       setBusy(false);
@@ -572,7 +656,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setAttachment({ path: nextPath, kind });
       setRecent((paths) => [nextPath, ...paths.filter((path) => path !== nextPath)].slice(0, RECENT));
       setStatus("");
-      selectTab(fileTab(nextPath, "file"));
+      openFileTab(fileTab(nextPath, "file"));
     } catch (error) {
       if (id === request.current) setStatus(errorMessage(error));
     } finally {
@@ -647,21 +731,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     startingTab.current = undefined;
     if (previous?.path && previous.baseView === undefined) void restoreTab(previous);
   }, []);
-
-  /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
-  async function newDrawingIn(folder: string) {
-    setBusy(true);
-    try {
-      const created = await createDrawing(host, folder);
-      setFilesVersion((version) => version + 1);
-      await openPath(created.path);
-      setStatus("Drawing created.");
-    } catch (error) {
-      setStatus(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   function acceptNote(saved: Snapshot) {
     setNote((current) => current?.path === saved.path ? saved : current);
@@ -756,7 +825,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** The attachment shown now, or null while a base, the graph, or the tasks are shown. */
   const shownAttachment = attachment && attachment.path === activeTab.path && !base && !overlay ? attachment : null;
   const context: PanelContext = {
-    capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId,
+    capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles, openTrash: () => selectView(TRASH),
   };
   function renderHearth(showNote?: () => void) {
@@ -801,7 +870,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
     { id: "view-preview", label: previewLabel, icon: "file", checked: view === "preview", onSelect: () => setView("preview") },
     { id: "view-source", label: "Source", icon: "type", checked: view === "source", onSelect: () => setView("source") },
-    { id: "reload", label: "Reload latest version", icon: "refresh", disabled: busy, onSelect: () => void loadNote(note.path) },
     ...(canPin && pins && /\.md$/i.test(note.path) ? [{
       id: "pin", label: pinLabel, icon: "pin" as const, disabled: pinBusy, onSelect: () => togglePin(note.path),
     }] : []),
@@ -910,7 +978,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             onClick={() => selectView(HEARTH)}><span className="hearth-nav-mark" aria-hidden="true"
               style={{ "--hearth-nav-mark": `url(${hearthSymbol})` } as React.CSSProperties} /></button>
           : <button type="button" className="icobtn" aria-label={QUICK.label} title={QUICK.label}
-            onClick={() => selectView(QUICK)}><Icon name="spark" /></button>}
+            onClick={() => { closeSettingsPanel(); selectView(QUICK); }}><Icon name="spark" /></button>}
         <button type="button" className="icobtn" aria-label={SEARCH.label} title={SEARCH.label} onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         <button type="button" className="icobtn" aria-label={GRAPH.label} title={GRAPH.label} onClick={() => selectView(GRAPH)}><Icon name="graph" /></button>
       </>}
@@ -919,7 +987,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {newButton()}
           {creationAvailable && <span className="grow" />}
           <button type="button" className="icobtn quick-open" title={QUICK.label} aria-label={QUICK.label}
-            aria-keyshortcuts="Control+K Meta+K" onClick={() => selectView(QUICK)}><Icon name="spark" /></button>
+            aria-keyshortcuts="Control+K Meta+K" onClick={() => { closeSettingsPanel(); selectView(QUICK); }}><Icon name="spark" /></button>
           <button type="button" className="icobtn deep-open" title={SEARCH.label} aria-label={SEARCH.label}
             onClick={() => selectView(SEARCH)}><Icon name="search" /></button>
         </div>
@@ -951,7 +1019,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           )}
         </div>
       </>}
-      sidebar={(
+      sidebarTop2={(
         <>
           {host.listPinned && (!mobile || !!pins?.length || pinError) && <section aria-label={t("workspace.pinned", "Pinned")}>
             <h2 className="cap">{t("workspace.pinned", "Pinned")}</h2>
@@ -979,8 +1047,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             </div>)}
             {pinError && <p className="notice" role="alert">{pinError}</p>}
           </section>}
-          <BasesNav host={host} current={base} refresh={filesVersion}
-            onTarget={setBase} />
+          <BasesNav host={host} current={base} refresh={filesVersion} onTarget={setBase} />
+        </>
+      )}
+      sidebar={(
+        <>
           <ExplorerPanel host={host} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
             objects={objects.available && !objects.error ? objects.types : null}
             onImported={(message) => { refreshFiles(); setStatus(message); }}
@@ -993,8 +1064,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             tools={mobile && <button type="button" className="secondary phone-graph" onClick={() => selectView(GRAPH)}>
               <Icon name="graph" />{GRAPH.label}
             </button>}
-            open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined}
-            newDrawing={host.createDrawing && canWrite ? (folder) => void newDrawingIn(folder) : undefined} />
+            open={chooseFile} openBeside={nativeDesktop && !mobile ? openBeside : undefined} />
           {recent.length > 0 && (
             <section aria-labelledby="recent-heading">
               <h2 id="recent-heading" className="cap">Recent</h2>
@@ -1027,10 +1097,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <>
               {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
                 aria-label={pinLabel} title={pinLabel} disabled={pinBusy} onClick={() => togglePin(note.path)}><Icon name="pin" /></button>}
-              <button type="button" className="icobtn" title="Reload latest version" disabled={busy}
-                onClick={() => void loadNote(note.path)}>
-                <Icon name="refresh" /><span className="visually-hidden">Reload latest version</span>
-              </button>
+              <button type="button" className="icobtn reload-action" title="Reload latest version" aria-label="Reload latest version" disabled={busy}
+                onClick={() => void loadNote(note.path)}><Icon name="refresh" /><span className="visually-hidden">Reload latest version</span></button>
               <details className="editor-options" key={note.path} onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
               }} onKeyDown={(event) => {
@@ -1289,7 +1357,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       {note && noteShown && (
         <section>
-          <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} />
+          <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} source={note.source} />
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
             revision={note.revision} onChanged={() => setFilesVersion((value: number) => value + 1)} />
           {blockDrafts[note.path]?.length > 0 && <div className="banner" role="alert">

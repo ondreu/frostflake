@@ -139,6 +139,109 @@ impl Vault {
         Ok(base.query_with_rows(view, &rows, now_ms + offset_ms))
     }
 
+    /// Materialises automatic view `view` as a new `.base` file at `path`
+    /// (which must not exist) and writes it, returning its receipt. The
+    /// source is the automatic base's own view definition, so the
+    /// definition editor's byte patches apply to it unchanged. A path that
+    /// is not a `.base` path, or a view that does not exist, errors in words.
+    pub fn create_automatic_base(
+        &self,
+        path: &str,
+        view: usize,
+    ) -> Result<crate::NoteReceipt, VaultError> {
+        if !path.to_ascii_lowercase().ends_with(".base")
+            || path
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
+        {
+            return Err(VaultError::InvalidBase(
+                "a base file is a vault path ending in .base".into(),
+            ));
+        }
+        // Materialise over the same rows the automatic query evaluates:
+        // cached notes plus file facts for the rest.
+        let empty_properties: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+        let mut note_facts: Vec<NoteFact> = Vec::new();
+        let mut file_facts: Vec<(String, u64, Option<i64>, Option<i64>)> = Vec::new();
+        let mut visited: Vec<String> = Vec::new();
+        visit_files(
+            &self.root,
+            "",
+            &self.access,
+            false,
+            &mut |directory, name, path| {
+                if !is_note(name) {
+                    let metadata = match directory.symlink_metadata(name) {
+                        Ok(metadata) if metadata.is_file() => metadata,
+                        Ok(_) => return Ok(()),
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                        Err(error) => return Err(error.into()),
+                    };
+                    file_facts.push((
+                        path.to_owned(),
+                        metadata.len(),
+                        millis(metadata.modified().map(|t| t.into_std()), 0),
+                        millis(metadata.created().map(|t| t.into_std()), 0),
+                    ));
+                    return Ok(());
+                }
+                let Some(parsed) = self.cached_note(directory, OsStr::new(name), path)? else {
+                    return Ok(());
+                };
+                visited.push(path.to_owned());
+                let metadata = directory.symlink_metadata(name)?;
+                note_facts.push(NoteFact {
+                    path: path.to_owned(),
+                    parsed,
+                    size: metadata.len(),
+                    mtime_ms: millis(metadata.modified().map(|t| t.into_std()), 0),
+                    ctime_ms: millis(metadata.created().map(|t| t.into_std()), 0),
+                });
+                Ok(())
+            },
+        )?;
+        self.evict_note_cache(&visited)?;
+        let cached: Vec<CachedNote<'_>> = note_facts
+            .iter()
+            .map(|fact| {
+                fact.parsed
+                    .cached_bases_note(&fact.path, fact.size, fact.mtime_ms, fact.ctime_ms)
+            })
+            .collect();
+        let mut rows: Vec<RowRef<'_>> = cached.iter().map(RowRef::from_cached).collect();
+        for (path, size, mtime_ms, ctime_ms) in &file_facts {
+            rows.push(RowRef::from_cached(&CachedNote {
+                path,
+                size: *size,
+                mtime_ms: *mtime_ms,
+                ctime_ms: *ctime_ms,
+                properties: &empty_properties,
+                tags: &[],
+                links: &[],
+            }));
+        }
+        let base = Base::automatic_from_rows(&rows);
+        let source = base.automatic_view_source(view).ok_or_else(|| {
+            VaultError::InvalidBase("this automatic base has no such view".into())
+        })?;
+        let bytes = source.as_bytes();
+        let outcome = self.create_base(path, bytes);
+        match outcome {
+            crate::BaseOutcome::Created { path, revision } => {
+                Ok(crate::NoteReceipt { path, revision })
+            }
+            crate::BaseOutcome::Unchanged { .. } => Err(VaultError::InvalidBase(format!(
+                "{path} is already in this vault."
+            ))),
+            crate::BaseOutcome::Modified { .. } => Err(VaultError::InvalidBase(format!(
+                "{path} already exists; the automatic view was not written over it."
+            ))),
+            crate::BaseOutcome::Failed { message, .. } => Err(VaultError::InvalidBase(format!(
+                "The base file could not be saved. {message}"
+            ))),
+        }
+    }
+
     /// The note graph from explicit links over every note this client may
     /// read (see [`pkm_retrieval::graph`]).
     pub fn graph(&self, options: &GraphOptions) -> Result<Graph, VaultError> {

@@ -266,7 +266,7 @@ export function NewObjectDialog({ host, types, initialType, canWrite, onClose, o
         </header>
         <div className="new-object-fields">
           <label>Type
-            <select value={typeName} onChange={(event) => setTypeName(event.currentTarget.value)}>
+            <select aria-label="Type" value={typeName} onChange={(event) => setTypeName(event.currentTarget.value)}>
               {types.map((candidate) => <option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
             </select>
           </label>
