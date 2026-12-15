@@ -111,7 +111,7 @@ export function MarkdownGrid({ rows, markdown, canWrite, render, edit, plan, und
     }
     if (ctrl && (event.key === "Home" || event.key === "End")) {
       event.preventDefault();
-      select(jumpFocus(event.key, bounds), event.shiftKey);
+      select(jumpFocus(event.key as "Home" | "End", bounds), event.shiftKey);
       return;
     }
     const next = moveFocus(position, event.key, { shift: event.shiftKey, jump: ctrl }, bounds);
