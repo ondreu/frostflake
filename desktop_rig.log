@@ -1,0 +1,1081 @@
+frostflake-heavy: property-editor-kinds -> /var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/target/property-editor-kinds
+
+== build
+
+> pkm-desktop@0.1.0 build
+> tsc && vite build
+
+vite v7.3.8 building client environment for production...
+transforming...
+node_modules/@tiptap/react/dist/index.js (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@tiptap/react/dist/index.js" was ignored.
+node_modules/@radix-ui/react-popover/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-popover/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-focus-guards/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-focus-guards/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-portal/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-portal/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-focus-scope/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-focus-scope/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-presence/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-presence/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-popper/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-popper/dist/index.mjs" was ignored.
+✓ 2015 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                           0.40 kB │ gzip:   0.27 kB
+dist/assets/Assistant-SemiBold-SCI4bEL9.woff2            20.21 kB
+dist/assets/Assistant-Regular-DVxZuzxb.woff2             20.23 kB
+dist/assets/Assistant-Medium-DrcxCXg3.woff2              20.32 kB
+dist/assets/Assistant-Bold-gm-uSS1B.woff2                20.38 kB
+dist/assets/JetBrainsMono-Regular-CA-Os4ii.woff2         92.38 kB
+dist/assets/InterVariable-DiVDrmQJ.woff2                352.24 kB
+dist/assets/index-D7YVQEPw.css                           67.54 kB │ gzip:  13.92 kB
+dist/assets/percentages-BXMCSKIN-OdNREpkL.css           145.06 kB │ gzip:  22.95 kB
+dist/assets/channel-CR6LxvBK.js                           0.11 kB │ gzip:   0.12 kB
+dist/assets/RVARI57O-CXmrUIiS.js                          0.16 kB │ gzip:   0.15 kB
+dist/assets/chunk-2Q5K7J3B-OtZa-m28.js                    0.19 kB │ gzip:   0.16 kB
+dist/assets/chunk-JWPE2WC7-vad9FkfZ.js                    0.22 kB │ gzip:   0.17 kB
+dist/assets/chunk-XXDRQBXY-CujLAhLO.js                    0.22 kB │ gzip:   0.21 kB
+dist/assets/chunk-5VM5RSS4-BtVYnSRP.js                    0.36 kB │ gzip:   0.27 kB
+dist/assets/V44WA6U7-BCc1eFB1.js                          0.38 kB │ gzip:   0.29 kB
+dist/assets/stateDiagram-v2-MP3YSRHH-4nvJAwkC.js          0.42 kB │ gzip:   0.30 kB
+dist/assets/subset-worker.chunk-Bx9RHlL5.js               0.45 kB │ gzip:   0.33 kB
+dist/assets/file-open-7c801643-684qeFg4.js                0.45 kB │ gzip:   0.32 kB
+dist/assets/classDiagram-ZZMXUADV-BBI03AY_.js             0.46 kB │ gzip:   0.31 kB
+dist/assets/classDiagram-v2-VYDZK3BY-ExfzZ4-t.js          0.46 kB │ gzip:   0.31 kB
+dist/assets/5THPTBWS-D57irc_4.js                          0.48 kB │ gzip:   0.30 kB
+dist/assets/chunk-POPQ4Y6H-BQg3bjNe.js                    0.50 kB │ gzip:   0.36 kB
+dist/assets/NT5JY5WP-BSVek8CL.js                          0.50 kB │ gzip:   0.35 kB
+dist/assets/file-open-002ab408-DIuFHtCF.js                0.54 kB │ gzip:   0.33 kB
+dist/assets/swimlanesDiagram-VR7AAH4N-D-1jB_1F.js         0.54 kB │ gzip:   0.36 kB
+dist/assets/G3MDBVQH-EkdejvdW.js                          0.56 kB │ gzip:   0.34 kB
+dist/assets/infoDiagram-27XIBGKW-DgC80ikI.js              0.58 kB │ gzip:   0.40 kB
+dist/assets/directory-open-01563666-DWU9wJ6I.js           0.59 kB │ gzip:   0.36 kB
+dist/assets/G6GPDDNC-BiZxXCWt.js                          0.60 kB │ gzip:   0.43 kB
+dist/assets/file-save-3189631c-C1wFhQhH.js                0.71 kB │ gzip:   0.46 kB
+dist/assets/DKTLEL5E-B7ILCVTH.js                          0.83 kB │ gzip:   0.40 kB
+dist/assets/file-save-745eba88-Bb9F9Kg7.js                0.87 kB │ gzip:   0.50 kB
+dist/assets/sizeCapture-INFHLROL-B9bEcn5R.js              0.93 kB │ gzip:   0.52 kB
+dist/assets/7XWI72E6-CR31xIMe.js                          0.95 kB │ gzip:   0.50 kB
+dist/assets/4LWW3ZNH-CvFrKLgO.js                          0.98 kB │ gzip:   0.59 kB
+dist/assets/YIK6JTN6-gbXD-P5S.js                          1.48 kB │ gzip:   0.82 kB
+dist/assets/directory-open-4ed118d0-CunoC1EB.js           1.55 kB │ gzip:   0.79 kB
+dist/assets/railroadDiagram-O6MQD6OU-D7eR4-Jr.js          1.60 kB │ gzip:   0.75 kB
+dist/assets/abnfDiagram-VCTEODGH-BbI0noLp.js              1.80 kB │ gzip:   0.88 kB
+dist/assets/chunk-F27PBJKO-BGP3cj2u.js                    1.87 kB │ gzip:   0.82 kB
+dist/assets/with-selector-J0VF6Cx4.js                     1.87 kB │ gzip:   0.87 kB
+dist/assets/pegDiagram-XKGWAZYB--DPLcVdp.js               1.95 kB │ gzip:   0.92 kB
+dist/assets/7WLXJQOR-DQODvV5U.js                          1.95 kB │ gzip:   0.94 kB
+dist/assets/QQW2P742-CVodvCrZ.js                          1.97 kB │ gzip:   1.08 kB
+dist/assets/ebnfDiagram-PWID7BFC-BFsGQBoZ.js              2.00 kB │ gzip:   0.87 kB
+dist/assets/75JW6PN6-CSQgc2GM.js                          2.17 kB │ gzip:   1.08 kB
+dist/assets/FTXIJQGB-nrHdCfp7.js                          2.58 kB │ gzip:   1.09 kB
+dist/assets/roundRect-mAH3dD0p.js                         2.90 kB │ gzip:   1.04 kB
+dist/assets/EXE5EH6O-DU4j6cNp.js                          3.71 kB │ gzip:   1.75 kB
+dist/assets/S63OEDPG-hA0VxSSR.js                          4.08 kB │ gzip:   1.91 kB
+dist/assets/diagram-Z3DM3KII-Briw2BHT.js                  4.20 kB │ gzip:   1.83 kB
+dist/assets/drawing-editor-Bf5TCc6b.js                    4.40 kB │ gzip:   1.76 kB
+dist/assets/pieDiagram-E7YTZNPT-DmfwKb3_.js               5.08 kB │ gzip:   2.15 kB
+dist/assets/Y5LQLG3M-8rsvlAfq.js                          5.26 kB │ gzip:   2.57 kB
+dist/assets/CGIZI67J-CZKOUh_E.js                          5.50 kB │ gzip:   2.77 kB
+dist/assets/HPNUA7RO-DiF9Tsz_.js                          5.91 kB │ gzip:   2.95 kB
+dist/assets/diagram-UQ7AKVKN-C6TCb71W.js                  6.07 kB │ gzip:   2.61 kB
+dist/assets/UGRSUGA2-DkOiqt4j.js                          6.58 kB │ gzip:   3.14 kB
+dist/assets/SG5TVYLW-zinl-6lG.js                          7.23 kB │ gzip:   3.32 kB
+dist/assets/6BEWHPQE-CvIafXJv.js                          7.66 kB │ gzip:   3.47 kB
+dist/assets/GH6G3TJC-CzfcoPrz.js                          7.78 kB │ gzip:   3.57 kB
+dist/assets/diagram-S7CK7UJ4-BZZUeE8G.js                  8.21 kB │ gzip:   3.66 kB
+dist/assets/24BXRY42-CpvOwoeO.js                          8.59 kB │ gzip:   3.89 kB
+dist/assets/si-LK-N5RQ5JYF-z2bbHiDc.js                    8.66 kB │ gzip:   3.38 kB
+dist/assets/az-AZ-76LH7QW2-TTcoHn-w.js                    8.68 kB │ gzip:   3.61 kB
+dist/assets/zh-HK-E62DVLB3-rO1mm53y.js                    9.16 kB │ gzip:   4.11 kB
+dist/assets/4FHPYW2L-ehurgPXb.js                          9.20 kB │ gzip:   4.28 kB
+dist/assets/LF3NJQAX-DtjyZ7tR.js                          9.52 kB │ gzip:   4.33 kB
+dist/assets/BGW36YJW-KOml69po.js                         10.07 kB │ gzip:   4.96 kB
+dist/assets/cynefinDiagram-5FMLGOSQ-C8zUQ1rv.js          10.09 kB │ gzip:   3.62 kB
+dist/assets/kk-KZ-P5N5QNE5-CDglrgZ_.js                   10.20 kB │ gzip:   4.22 kB
+dist/assets/kaa-6HZHGXH3-BTlXQ21f.js                     10.24 kB │ gzip:   4.20 kB
+dist/assets/stateDiagram-D77RDMKH-ho2M8o7u.js            10.35 kB │ gzip:   3.62 kB
+dist/assets/dagre-GXQ25YYZ-55Gvaq-K.js                   10.67 kB │ gzip:   4.02 kB
+dist/assets/diagram-VSXAHHWV-DG4ASaYh.js                 10.71 kB │ gzip:   4.12 kB
+dist/assets/VINGRCPA-a14Xrhh_.js                         11.33 kB │ gzip:   4.95 kB
+dist/assets/P67P66DB-R75viAHg.js                         11.95 kB │ gzip:   5.30 kB
+dist/assets/6PIGVMFT-B90YQxw0.js                         12.30 kB │ gzip:   3.19 kB
+dist/assets/WQ63CJYP-Diowk53w.js                         12.31 kB │ gzip:   5.69 kB
+dist/assets/lt-LT-XHIRWOB4-d1-aTafJ.js                   12.58 kB │ gzip:   5.38 kB
+dist/assets/G76NGGFM-UlIsRqEI.js                         12.90 kB │ gzip:   5.65 kB
+dist/assets/VBUCM3YD-uQbcLeHB.js                         13.72 kB │ gzip:   5.99 kB
+dist/assets/PFLLLM7K-C3ciCmsK.js                         13.72 kB │ gzip:   5.71 kB
+dist/assets/vi-VN-M7AON7JQ-Be1-ZENN.js                   13.93 kB │ gzip:   5.81 kB
+dist/assets/da-DK-5WZEPLOC-BaPzux6q.js                   14.49 kB │ gzip:   6.08 kB
+dist/assets/JAD36DTZ-CpYmYaN_.js                         14.84 kB │ gzip:   6.46 kB
+dist/assets/N7OWWQHY-Z6eFLHIe.js                         14.94 kB │ gzip:   6.36 kB
+dist/assets/LRZCOFJZ-CQW32q6Q.js                         15.44 kB │ gzip:   6.21 kB
+dist/assets/th-TH-HPSO5L25-B_R2ttJn.js                   15.60 kB │ gzip:   5.22 kB
+dist/assets/chunk-SVP7TREG-kLqz9yEH.js                   15.72 kB │ gzip:   4.41 kB
+dist/assets/nn-NO-6E72VCQL-BPfGSl7P.js                   16.03 kB │ gzip:   6.73 kB
+dist/assets/diagram-VX7I27RA-BA4RL71K.js                 16.30 kB │ gzip:   5.80 kB
+dist/assets/nl-NL-IS3SIHDZ-BYe43o0K.js                   16.80 kB │ gzip:   6.94 kB
+dist/assets/5XYWFMKW-jF55Yuox.js                         16.93 kB │ gzip:   7.28 kB
+dist/assets/ishikawaDiagram-5VMMS53U-DXJ9Eiw6.js         17.46 kB │ gzip:   6.63 kB
+dist/assets/my-MM-5M5IBNSE-CMbUOLFl.js                   17.65 kB │ gzip:   5.35 kB
+dist/assets/hu-HU-A5ZG7DT2-Fp2a1_KR.js                   18.16 kB │ gzip:   7.61 kB
+dist/assets/fi-FI-Z5N7JZ37-CxYrlZuM.js                   18.48 kB │ gzip:   7.54 kB
+dist/assets/kab-KAB-ZGHBKWFO-ddmy8Gj7.js                 18.86 kB │ gzip:   7.54 kB
+dist/assets/zh-TW-RAJ6MFWO-D1JnF7PL.js                   19.07 kB │ gzip:   8.89 kB
+dist/assets/zh-CN-LNUGB5OW-IKWxjTmp.js                   19.13 kB │ gzip:   8.92 kB
+dist/assets/lv-LV-5QDEKY6T-BeuaqQyJ.js                   19.21 kB │ gzip:   7.80 kB
+dist/assets/N5NF2FGY-BuSnGpZy.js                         19.35 kB │ gzip:   7.60 kB
+dist/assets/gl-ES-HMX3MZ6V-Dmn46ajL.js                   19.46 kB │ gzip:   7.76 kB
+dist/assets/tr-TR-DEFEU3FU-fdkoD2ra.js                   19.58 kB │ gzip:   7.98 kB
+dist/assets/cs-CZ-2BRQDIVT-BrjgusVE.js                   19.60 kB │ gzip:   8.41 kB
+dist/assets/pt-PT-UZXXM6DQ-i0tVfiVR.js                   19.73 kB │ gzip:   7.81 kB
+dist/assets/id-ID-SAP4L64H-Cf3-p4d6.js                   19.75 kB │ gzip:   7.71 kB
+dist/assets/ca-ES-6MX7JW3Y-89LJDSiV.js                   19.86 kB │ gzip:   7.92 kB
+dist/assets/oc-FR-POXYY2M6-BvEa4vur.js                   19.91 kB │ gzip:   7.84 kB
+dist/assets/nb-NO-T6EIAALU-CMzk0wm7.js                   20.18 kB │ gzip:   8.23 kB
+dist/assets/kanban-definition-UXKFOSKX-DlFdT8qE.js       20.29 kB │ gzip:   7.20 kB
+dist/assets/he-IL-6SHJWFNN-Bvk4c4Nt.js                   20.40 kB │ gzip:   7.59 kB
+dist/assets/DNNCRC2E-Bcg4dfe1.js                         20.80 kB │ gzip:   7.89 kB
+dist/assets/bg-BG-XCXSNQG7-AtM7hY8W.js                   20.84 kB │ gzip:   7.41 kB
+dist/assets/pt-BR-5N22H2LF-DHGv0S19.js                   21.11 kB │ gzip:   8.22 kB
+dist/assets/eu-ES-A7QVB2H4-KKODeDdq.js                   21.28 kB │ gzip:   8.24 kB
+dist/assets/WL6DNKX4-BTznCTsH.js                         21.34 kB │ gzip:   9.05 kB
+dist/assets/es-ES-U4NZUMDT-9unjmF1s.js                   21.43 kB │ gzip:   8.49 kB
+dist/assets/sl-SI-NN7IZMDC-BZChqcBj.js                   21.44 kB │ gzip:   8.58 kB
+dist/assets/sv-SE-XGPEYMSR-l3gPWgfv.js                   21.59 kB │ gzip:   8.57 kB
+dist/assets/it-IT-JPQ66NNP-3qL9ncuf.js                   22.14 kB │ gzip:   8.60 kB
+dist/assets/sk-SK-C5VTKIMK-CVXCF89z.js                   22.39 kB │ gzip:   9.11 kB
+dist/assets/pl-PL-T2D74RX3-B8rvVqiP.js                   22.55 kB │ gzip:   9.24 kB
+dist/assets/mindmap-definition-YA3MSWOX-BgawpPAC.js      23.17 kB │ gzip:   7.82 kB
+dist/assets/ro-RO-JPDTUUEW-DOXn__ev.js                   23.22 kB │ gzip:   8.95 kB
+dist/assets/de-DE-XR44H4JA-BLSgztA6.js                   23.42 kB │ gzip:   8.99 kB
+dist/assets/ja-JP-DBVTYXUO-t-R5RRHz.js                   23.48 kB │ gzip:   8.85 kB
+dist/assets/fr-FR-RHASNOE6-CgGan2Xx.js                   23.52 kB │ gzip:   8.90 kB
+dist/assets/journeyDiagram-3NMN7TZE-GbgcBZyt.js          23.53 kB │ gzip:   8.33 kB
+dist/assets/bn-BD-2XOGV67Q-CxNtc4Ce.js                   23.68 kB │ gzip:   6.73 kB
+dist/assets/ko-KR-MTYHY66A-UiEmdUYv.js                   23.96 kB │ gzip:   9.20 kB
+dist/assets/J77NQRCJ-BumMLDtn.js                         24.26 kB │ gzip:  10.03 kB
+dist/assets/fa-IR-HGAKTJCU-CB2tRB0w.js                   24.32 kB │ gzip:   8.49 kB
+dist/assets/wardleyDiagram-VM6X3IG4-Ci1t5-Pw.js          25.50 kB │ gzip:   6.78 kB
+dist/assets/ar-SA-G6X2FPQ2-B8IPDaAK.js                   25.74 kB │ gzip:   9.16 kB
+dist/assets/OT7W3RNY-DP5szUCv.js                         27.98 kB │ gzip:  11.64 kB
+dist/assets/pa-IN-N4M65BXN-B8vfdhXJ.js                   28.05 kB │ gzip:   8.01 kB
+dist/assets/PVFCHRLY-CE_buE7X.js                         28.10 kB │ gzip:  11.85 kB
+dist/assets/IX6Z2TVR-CRkU8zNE.js                         29.00 kB │ gzip:  11.49 kB
+dist/assets/ku-TR-6OUDTVRD-DftO1Abn.js                   29.40 kB │ gzip:   9.30 kB
+dist/assets/gitGraphDiagram-WWUBYQGX-DueC2LHA.js         29.41 kB │ gzip:   8.69 kB
+dist/assets/el-GR-BZB4AONW-Cy6jdVrk.js                   29.75 kB │ gzip:   9.64 kB
+dist/assets/E67EBMDD-DW0xhU9c.js                         30.48 kB │ gzip:  11.73 kB
+dist/assets/erDiagram-RLTQ6QDP-BRpes7hO.js               30.78 kB │ gzip:  10.58 kB
+dist/assets/timeline-definition-24CTP7MA-BVWXLgjv.js     30.80 kB │ gzip:  10.13 kB
+dist/assets/ru-RU-B4JR7IUQ-DBEEdzye.js                   30.82 kB │ gzip:   9.93 kB
+dist/assets/requirementDiagram-BXWQKSXE-C8CBHkEF.js      30.99 kB │ gzip:   9.72 kB
+dist/assets/uk-UA-QMV73CPH-B1XRNhYo.js                   31.72 kB │ gzip:  10.16 kB
+dist/assets/HQRGC5D7-B-PnvTAz.js                         32.22 kB │ gzip:  12.71 kB
+dist/assets/hi-IN-IWLTKZ5I-Ct2R4u4K.js                   32.43 kB │ gzip:   9.19 kB
+dist/assets/pica-fgiQTeq-.js                             32.59 kB │ gzip:  12.96 kB
+dist/assets/quadrantDiagram-AXDQQJYC-CVeJ9CrW.js         33.94 kB │ gzip:   9.94 kB
+dist/assets/V67O4WWV-6azBxN3u.js                         35.09 kB │ gzip:  13.22 kB
+dist/assets/ta-IN-2NMHFXQM-HTIG76tf.js                   35.34 kB │ gzip:   8.60 kB
+dist/assets/layout-C2QCipDJ.js                           35.43 kB │ gzip:  12.74 kB
+dist/assets/km-KH-HSX4SM5Z-BwwhScYM.js                   36.72 kB │ gzip:   9.33 kB
+dist/assets/chunk-IMKFNOWR-COjiNP-x.js                   38.07 kB │ gzip:  12.51 kB
+dist/assets/EFYWJBJK-DKu1xELk.js                         38.43 kB │ gzip:  16.77 kB
+dist/assets/sankeyDiagram-P5KCCOFB-BIK5sLwg.js           39.91 kB │ gzip:  15.11 kB
+dist/assets/d3-scale-4DPf7zan.js                         41.33 kB │ gzip:  15.15 kB
+dist/assets/blockDiagram-I7D4REHJ-DTo7l3hB.js            41.73 kB │ gzip:  13.57 kB
+dist/assets/vennDiagram-4TSXK5OY-BV4GYbBL.js             41.96 kB │ gzip:  15.69 kB
+dist/assets/PUAMC4MJ-DMgFTUO8.js                         41.99 kB │ gzip:  16.05 kB
+dist/assets/mr-IN-CRQNXWMA-CZke1phu.js                   42.32 kB │ gzip:  10.73 kB
+dist/assets/XOYAOB3S-CvyvNC16.js                         42.59 kB │ gzip:  16.30 kB
+dist/assets/xychartDiagram-S5SC5T6Z-CnRKWq2v.js          43.15 kB │ gzip:  12.07 kB
+dist/assets/64PMEAB3-BiJ4Id4W.js                         44.96 kB │ gzip:  16.75 kB
+dist/assets/image-blob-reduce.esm-BZtWH-rr.js            45.80 kB │ gzip:  16.70 kB
+dist/assets/chunk-TICWLB2K-BFblISZi.js                   49.17 kB │ gzip:  15.74 kB
+dist/assets/ganttDiagram-EL5Y4UJY-CevkFTIT.js            52.45 kB │ gzip:  17.98 kB
+dist/assets/flowDiagram-HODETNUW-CkhO2hdT.js             61.84 kB │ gzip:  19.87 kB
+dist/assets/c4Diagram-7LVT6UL2-C91BvG41.js               65.47 kB │ gzip:  18.78 kB
+dist/assets/cose-bilkent-JH36ORCC-gtEklPDt.js            81.69 kB │ gzip:  22.46 kB
+dist/assets/swimlanes-42K2YHIH-DyNzq5OU.js              115.78 kB │ gzip:  42.50 kB
+dist/assets/sequenceDiagram-WJ2MYXX4-Cz4U6xFH.js        116.95 kB │ gzip:  31.12 kB
+dist/assets/architectureDiagram-5GKGNRK7-DTlGTZCI.js    151.82 kB │ gzip:  43.13 kB
+dist/assets/katex-HP8lGamR.js                           261.31 kB │ gzip:  77.57 kB
+dist/assets/rich-editor-BtgWcVOd.js                     420.89 kB │ gzip: 136.39 kB
+dist/assets/index-oij0n5zy.js                           444.85 kB │ gzip: 137.34 kB
+dist/assets/cytoscape.esm-J3f8DYfy.js                   451.14 kB │ gzip: 144.37 kB
+dist/assets/cynefin-OW5HDTMX-BaUKRiU4.js                687.91 kB │ gzip: 154.14 kB
+dist/assets/index-4WfvkI1h.js                           718.57 kB │ gzip: 180.87 kB
+dist/assets/percentages-BXMCSKIN-Dyo0wOhT.js          1,125.30 kB │ gzip: 367.87 kB
+dist/assets/subset-shared.chunk-C_YCj-n1.js           1,820.58 kB │ gzip: 735.75 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 9.83s
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling proc-macro2 v1.0.107
+   Compiling serde_core v1.0.230
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling winnow v1.0.5
+   Compiling smallvec v1.16.6
+   Compiling memchr v2.8.4
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling pkg-config v0.3.34
+   Compiling autocfg v1.5.1
+   Compiling heck v0.5.0
+   Compiling target-lexicon v0.13.5
+   Compiling typenum v1.20.1
+   Compiling version-compare v0.2.1
+   Compiling system-deps v9.0.1
+   Compiling itoa v1.0.19
+   Compiling serde v1.0.230
+   Compiling zmij v1.0.23
+   Compiling siphasher v1.0.4
+   Compiling phf_shared v0.14.0
+   Compiling fastrand v2.5.0
+   Compiling libm v0.2.16
+   Compiling cfg-expr v0.20.11
+   Compiling phf_generator v0.14.0
+   Compiling version_check v0.9.5
+   Compiling log v0.4.35
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling equivalent v1.0.3
+   Compiling pin-project-lite v0.2.19
+   Compiling phf_codegen v0.14.0
+   Compiling scopeguard v1.2.0
+   Compiling hashbrown v0.17.2
+   Compiling litemap v0.8.3
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling writeable v0.6.4
+   Compiling hybrid-array v0.4.15
+   Compiling utf_types v1.0.0
+   Compiling futures-core v0.3.34
+   Compiling stable_deref_trait v1.2.1
+   Compiling foldhash v0.2.0
+   Compiling serde_json v1.0.157
+   Compiling ident_case v1.0.1
+   Compiling utf8_iter v1.1.0
+   Compiling anyhow v1.0.105
+   Compiling icu_normalizer_data v2.4.0
+   Compiling icu_properties_data v2.4.0
+   Compiling indexmap v2.14.2
+   Compiling typeid v1.0.3
+   Compiling strsim v0.11.1
+   Compiling crypto-common v0.2.2
+   Compiling rustc-hash v2.1.4
+   Compiling same-file v1.0.6
+   Compiling fnv v1.0.7
+   Compiling dyn-clone v1.0.20
+   Compiling walkdir v2.5.1
+   Compiling dunce v1.0.5
+   Compiling once_cell v1.21.4
+   Compiling generic-array v0.14.7
+   Compiling slab v0.4.12
+   Compiling base64 v0.23.1
+   Compiling num-traits v0.2.19
+   Compiling regex-syntax v0.8.12
+   Compiling parking_lot_core v0.9.12
+   Compiling thiserror v2.0.21
+   Compiling bytes v1.12.2
+   Compiling block-buffer v0.12.2
+   Compiling crossbeam-utils v0.8.23
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling semver v1.0.28
+   Compiling bitflags v2.13.2
+   Compiling getrandom v0.2.17
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling rustc_version v0.4.1
+   Compiling rand_core v0.10.1
+   Compiling time-core v0.1.9
+   Compiling num-conv v0.2.2
+   Compiling rand_core v0.6.4
+   Compiling jobserver v0.1.35
+   Compiling lock_api v0.4.14
+   Compiling subtle v2.6.1
+   Compiling futures-io v0.3.34
+   Compiling deranged v0.5.9
+   Compiling powerfmt v0.2.1
+   Compiling shlex v2.0.1
+   Compiling getrandom v0.4.4
+   Compiling find-msvc-tools v0.1.17
+   Compiling rustix v1.1.6
+   Compiling crypto-common v0.1.7
+   Compiling futures-task v0.3.34
+   Compiling linux-raw-sys v0.12.1
+   Compiling cc v1.13.0
+   Compiling http v1.6.0
+   Compiling new_debug_unreachable v1.0.6
+   Compiling web-time v1.1.0
+   Compiling cpufeatures v0.3.1
+   Compiling string_cache_codegen v0.11.2
+   Compiling precomputed-hash v0.1.1
+   Compiling alloc-no-stdlib v3.0.0
+   Compiling alloc-stdlib v0.3.0
+   Compiling web_atoms v0.3.0
+   Compiling parking_lot v0.12.5
+   Compiling quick-xml v0.42.0
+   Compiling simd-adler32 v0.3.10
+   Compiling zerocopy v0.8.66
+   Compiling string_cache v0.11.0
+   Compiling brotli-decompressor v6.4.2
+   Compiling toml_edit v0.25.21+spec-1.1.0
+   Compiling dtoa v1.0.11
+   Compiling glib-sys v0.22.11
+   Compiling synstructure v0.14.0
+   Compiling gobject-sys v0.22.9
+   Compiling gio-sys v0.22.11
+   Compiling darling_core v0.24.1
+   Compiling gdk-sys v0.19.0
+   Compiling percent-encoding v2.3.2
+   Compiling proc-macro-crate v3.5.0
+   Compiling dtoa-short v0.3.5
+   Compiling form_urlencoded v1.2.3
+   Compiling cairo-sys-rs v0.22.9
+   Compiling gdk-pixbuf-sys v0.22.9
+   Compiling atk-sys v0.19.0
+   Compiling pango-sys v0.22.11
+   Compiling uuid v1.29.3
+   Compiling brotli v9.1.5
+   Compiling tendril v0.5.1
+   Compiling aho-corasick v1.1.5
+   Compiling indexmap v1.9.3
+   Compiling glob v0.3.4
+   Compiling erased-serde v0.4.11
+   Compiling camino v1.2.6
+   Compiling ctor v1.0.14
+   Compiling phf_macros v0.14.0
+   Compiling zeroize_derive v1.5.0
+   Compiling zerocopy-derive v0.8.66
+   Compiling derive_more-impl v2.1.1
+   Compiling serde_derive v1.0.230
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerovec-derive v0.11.7
+   Compiling displaydoc v0.2.7
+   Compiling thiserror-impl v2.0.21
+   Compiling futures-macro v0.3.34
+   Compiling phf v0.14.0
+   Compiling zeroize v1.9.2
+   Compiling zerofrom v0.1.8
+   Compiling cssparser-macros v0.7.1
+   Compiling derive_more v2.1.1
+   Compiling yoke v0.8.4
+   Compiling regex-automata v0.4.19
+   Compiling futures-util v0.3.34
+   Compiling zerovec v0.11.9
+   Compiling zerotrie v0.2.5
+   Compiling cssparser v0.38.0
+   Compiling glib-macros v0.22.11
+   Compiling markup5ever v0.40.0
+   Compiling darling_macro v0.24.1
+   Compiling serde_derive_internals v0.29.1
+   Compiling tinystr v0.8.5
+   Compiling potential_utf v0.1.6
+   Compiling icu_collections v2.4.0
+   Compiling icu_locale_core v2.4.0
+   Compiling darling v0.24.1
+   Compiling serde_with_macros v3.25.0
+   Compiling num-integer v0.1.47
+   Compiling block-buffer v0.10.4
+   Compiling servo_arc v0.5.0
+   Compiling futures-channel v0.3.34
+   Compiling schemars v0.8.22
+   Compiling hashbrown v0.12.3
+   Compiling bit-vec v0.10.2
+   Compiling cpufeatures v0.2.17
+   Compiling parking v2.2.1
+   Compiling schemars_derive v0.8.22
+   Compiling selectors v0.41.0
+   Compiling icu_provider v2.4.0
+   Compiling futures-executor v0.3.34
+   Compiling bit-set v0.11.1
+   Compiling icu_properties v2.4.0
+   Compiling icu_normalizer v2.4.0
+   Compiling digest v0.10.7
+   Compiling regex v1.13.2
+   Compiling html5ever v0.40.1
+   Compiling jsonptr v0.8.2
+   Compiling cfb v0.14.0
+   Compiling time v0.3.55
+   Compiling cargo-platform v0.3.3
+   Compiling tauri-utils v2.11.0
+   Compiling json-patch v5.0.0
+   Compiling cargo_metadata v0.23.1
+   Compiling serde_with v3.25.0
+   Compiling dom_query v0.30.0
+   Compiling serde-untagged v0.1.9
+   Compiling idna_adapter v1.2.2
+   Compiling gtk-sys v0.19.0
+   Compiling idna v1.1.0
+   Compiling infer v0.22.0
+   Compiling block-padding v0.4.2
+   Compiling getrandom v0.3.4
+   Compiling inout v0.2.6
+   Compiling url v2.5.9
+   Compiling const-oid v0.10.3
+   Compiling cmov v0.5.4
+   Compiling crc32fast v1.5.6
+   Compiling tinyvec v1.13.3
+   Compiling glib v0.22.11
+   Compiling adler2 v2.0.1
+   Compiling ctutils v0.4.9
+   Compiling urlpattern v0.6.0
+   Compiling unicode-normalization v0.1.26
+   Compiling cipher v0.5.2
+   Compiling event-listener v5.4.2
+   Compiling num-complex v0.4.6
+   Compiling concurrent-queue v2.5.0
+   Compiling byteorder v1.5.1
+   Compiling entities v1.0.1
+   Compiling event-listener-strategy v0.5.4
+   Compiling miniz_oxide v0.9.1
+   Compiling comrak v1.3.0 (/repo/third_party/comrak)
+   Compiling sha2 v0.10.9
+   Compiling plist v1.10.5
+   Compiling fearless_simd_macros v0.1.0
+   Compiling hashlink v0.12.2
+   Compiling fearless_simd v1.3.0
+   Compiling rustversion v1.0.23
+   Compiling either v1.19.0
+   Compiling arraydeque v0.5.1
+   Compiling flate2 v1.1.11
+   Compiling yaml-rust2 v0.13.2
+   Compiling caseless v0.2.2
+   Compiling memoffset v0.9.1
+   Compiling typed-arena v2.0.2
+   Compiling finl_unicode v1.5.1
+   Compiling half v2.7.1
+   Compiling system-deps v7.0.8
+   Compiling field-offset v0.3.6
+   Compiling matrixmultiply v0.3.11
+   Compiling unicode-properties v0.1.5
+   Compiling async-channel v2.5.0
+   Compiling enumflags2_derive v0.7.12
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling javascriptcore-rs-sys v2.1.0
+   Compiling pkm-formula v0.1.0 (/repo/crates/pkm-formula)
+   Compiling gtk v0.19.0
+   Compiling rawpointer v0.2.1
+   Compiling similar v2.7.0
+   Compiling soup3-sys v0.9.0
+   Compiling miniz_oxide v0.8.9
+   Compiling minijinja v3.1.0
+   Compiling zvariant_utils v4.2.0
+   Compiling gtk3-macros v0.19.0
+   Compiling webkit2gtk-sys v3.1.0
+   Compiling fdeflate v0.3.7
+   Compiling time-macros v0.2.32
+   Compiling curve25519-dalek v4.1.3
+   Compiling inout v0.1.4
+   Compiling hashbrown v0.16.1
+   Compiling parking_lot_core v0.10.0
+   Compiling lock_api v0.5.0
+   Compiling nom v8.0.0
+   Compiling x11 v2.21.0
+   Compiling option-ext v0.2.0
+   Compiling pastey v0.2.3
+   Compiling dirs-sys v0.5.0
+   Compiling parking_lot v0.13.0
+   Compiling string-interner v0.20.0
+   Compiling zvariant_derive v5.15.1
+   Compiling cipher v0.4.4
+   Compiling ndarray v0.17.2
+   Compiling futures-lite v2.7.0
+   Compiling itertools v0.15.0
+   Compiling gdkx11-sys v0.19.0
+   Compiling cmake v0.1.58
+   Compiling universal-hash v0.5.1
+   Compiling opaque-debug v0.3.1
+   Compiling endi v1.1.1
+   Compiling fs_extra v1.3.0
+   Compiling inventory v0.3.25
+   Compiling strength_reduce v0.2.4
+   Compiling io-lifetimes v2.0.4
+   Compiling lazy_static v1.5.1
+   Compiling downcast-rs v2.0.2
+   Compiling maplit v1.0.2
+   Compiling crossbeam-epoch v0.9.21
+   Compiling dyn-hash v1.0.0
+   Compiling io-lifetimes v3.0.2
+   Compiling aws-lc-sys v0.47.0
+   Compiling transpose v0.2.3
+   Compiling poly1305 v0.8.0
+   Compiling chacha20 v0.9.1
+   Compiling dirs v7.0.0
+   Compiling nom-language v0.1.0
+   Compiling rapidhash v4.5.1
+   Compiling digest v0.11.3
+   Compiling gio v0.22.11
+   Compiling cairo-rs v0.22.11
+   Compiling atk v0.19.0
+   Compiling dpi v0.1.2
+   Compiling primal-check v0.3.4
+   Compiling derive-new v0.7.0
+   Compiling aead v0.5.2
+   Compiling cookie v0.18.3
+   Compiling x11-dl v2.21.0
+   Compiling async-io v2.6.0
+   Compiling filetime v0.2.30
+   Compiling crossbeam-deque v0.8.8
+   Compiling raw-window-handle v0.6.2
+   Compiling io-extras v0.19.1
+   Compiling cpubits v0.1.1
+   Compiling tract-data v0.23.11
+   Compiling chacha20poly1305 v0.10.1
+   Compiling rustfft v6.4.1
+   Compiling metrics v0.24.6
+   Compiling javascriptcore-rs v2.1.0
+   Compiling enumflags2 v0.7.12
+   Compiling chacha20 v0.10.2
+   Compiling tract-linalg v0.23.11
+   Compiling hmac v0.12.1
+   Compiling zcheapstr v1.4.0
+   Compiling pkm-template v0.1.0 (/repo/crates/pkm-template)
+   Compiling polling v3.12.0
+   Compiling serde_repr v0.1.21
+   Compiling errno v0.3.15
+   Compiling memchr-n v0.1.10
+   Compiling anymap3 v1.1.0
+   Compiling tauri-plugin v2.8.0
+   Compiling rayon-core v1.13.0
+   Compiling async-task v4.8.0
+   Compiling cap-primitives v4.0.3
+   Compiling signal-hook-registry v1.4.9
+   Compiling zvariant v5.15.1
+   Compiling hkdf v0.12.4
+   Compiling fs-set-times v0.20.4
+   Compiling pkm-syntax v0.1.0 (/repo/crates/pkm-syntax)
+   Compiling png v0.18.1
+   Compiling pkm-core v0.1.0 (/repo/crates/pkm-core)
+   Compiling universal-hash v0.6.1
+   Compiling xattr v1.7.0
+   Compiling rustix-linux-procfs v0.1.1
+   Compiling num-bigint v0.4.8
+   Compiling dlopen2_derive v0.4.3
+   Compiling darling_core v0.20.11
+   Compiling crossbeam-channel v0.5.17
+   Compiling arrayvec v0.7.9
+   Compiling ipnet v2.12.3
+   Compiling aws-lc-rs v1.19.0
+   Compiling atomic-waker v1.1.2
+   Compiling tauri-runtime v2.13.0
+   Compiling maybe-owned v0.3.4
+   Compiling cap-std v4.0.3
+   Compiling tract-core v0.23.11
+   Compiling ambient-authority v0.0.2
+   Compiling wry v0.58.2
+   Compiling num-rational v0.4.2
+   Compiling piper v0.2.5
+   Compiling hex-conservative v0.2.3
+   Compiling dlopen2 v0.8.2
+   Compiling tar v0.4.46
+   Compiling sha2 v0.11.3
+   Compiling ico v0.6.0
+   Compiling darling_macro v0.20.11
+   Compiling tauri v2.13.0
+   Compiling zbus_names v4.3.5
+   Compiling spake2 v0.4.0
+   Compiling async-signal v0.2.15
+   Compiling pkm-objects v0.1.0 (/repo/crates/pkm-objects)
+   Compiling aes v0.9.4
+   Compiling async-lock v3.5.0
+   Compiling gdkwayland-sys v0.19.0
+   Compiling rustls-pki-types v1.16.0
+   Compiling tracing-attributes v0.1.31
+   Compiling tracing-core v0.1.36
+   Compiling tauri-runtime-wry v2.13.0
+   Compiling signature v2.2.0
+   Compiling ref-cast v1.0.27
+   Compiling muda v0.22.2
+   Compiling ed25519 v2.2.3
+   Compiling async-process v2.6.0
+   Compiling pkm-retrieval v0.1.0 (/repo/crates/pkm-retrieval)
+   Compiling zbus_macros v5.19.0
+   Compiling rayon v1.12.0
+   Compiling pkm-pairing v0.1.0 (/repo/crates/pkm-pairing)
+   Compiling tracing v0.1.44
+   Compiling darling v0.20.11
+   Compiling tauri-plugin-fs v2.8.0
+   Compiling tauri-codegen v2.8.0
+   Compiling bitcoin_hashes v0.14.101
+   Compiling blocking v1.7.0
+   Compiling pkm-sync v0.1.0 (/repo/crates/pkm-sync)
+   Compiling async-executor v1.14.1
+   Compiling async-broadcast v0.7.2
+   Compiling keyboard-types v0.8.3
+   Compiling ref-cast-impl v1.0.27
+   Compiling async-recursion v1.2.0
+   Compiling async-trait v0.1.92
+   Compiling serialize-to-javascript-impl v0.1.2
+   Compiling serde_derive_internals v0.30.0
+   Compiling ordered-stream v0.2.0
+   Compiling hex v0.4.3
+   Compiling cap-fs-ext v4.0.3
+   Compiling gdk-pixbuf v0.22.11
+   Compiling pango v0.22.9
+   Compiling soup3 v0.9.0
+   Compiling httparse v1.10.1
+   Compiling zbus v5.19.0
+   Compiling schemars_derive v1.2.3
+   Compiling serialize-to-javascript v0.1.2
+   Compiling tauri-macros v2.8.0
+   Compiling bip39 v2.2.2
+   Compiling derive_builder_core v0.20.2
+   Compiling ed25519-dalek v2.2.0
+   Compiling polyval v0.7.3
+   Compiling rand v0.10.4
+   Compiling x25519-dalek v2.0.1
+   Compiling hmac v0.13.0
+   Compiling gdk v0.19.0
+   Compiling ppv-lite86 v0.2.21
+   Compiling rand_core v0.9.5
+   Compiling aead v0.6.1
+   Compiling num-iter v0.1.46
+   Compiling embed-resource v3.0.12
+   Compiling curve25519-dalek v5.1.0
+   Compiling tokio v1.54.1
+   Compiling ahash v0.8.16
+   Compiling esaxx-rs v0.1.10
+   Compiling mime v0.3.18
+   Compiling rustls v0.23.48
+   Compiling untrusted v0.9.0
+   Compiling minimal-lexical v0.2.1
+   Compiling weezl v0.1.12
+   Compiling paste v1.0.15
+   Compiling jiff-core v1.1.0
+   Compiling quick-error v2.0.1
+   Compiling zune-core v0.5.4
+   Compiling bit-vec v0.8.0
+   Compiling nom v7.1.3
+   Compiling bit-set v0.8.0
+   Compiling zune-jpeg v0.5.15
+   Compiling tauri-winres v0.3.7
+   Compiling rand_chacha v0.9.0
+   Compiling num v0.4.3
+   Compiling rand_distr v0.6.0
+   Compiling schemars v1.2.3
+   Compiling prost-derive v0.14.6
+   Compiling jiff v1.1.0
+   Compiling hkdf v0.13.0
+   Compiling pkm-mesh v0.1.0 (/repo/crates/pkm-mesh)
+   Compiling derive_builder_macro v0.20.2
+   Compiling ghash v0.6.0
+   Compiling pkm-daily v0.1.0 (/repo/crates/pkm-daily)
+   Compiling cap-tempfile v4.0.3
+   Compiling tauri-plugin-opener v2.7.3
+   Compiling tauri-plugin-dialog v2.9.0
+   Compiling poly1305 v0.9.1
+   Compiling pkm-profile v0.1.0 (/repo/crates/pkm-profile)
+   Compiling castaway v0.2.4
+   Compiling itertools v0.14.0
+   Compiling cbc v0.2.1
+   Compiling ctr v0.10.1
+   Compiling cargo_toml v1.0.1
+   Compiling monostate-impl v0.1.18
+   Compiling snow v0.10.3
+   Compiling is-docker v0.2.0
+   Compiling byteorder-lite v0.1.0
+   Compiling color_quant v1.1.0
+   Compiling fax v0.2.7
+   Compiling gdkx11 v0.19.0
+   Compiling static_assertions v1.1.0
+   Compiling unicode-segmentation v1.14.0
+   Compiling static_vcruntime v3.0.0
+   Compiling rfd v0.18.0
+   Compiling float-ord v0.3.2
+   Compiling pxfm v0.1.30
+   Compiling ryu v1.0.23
+   Compiling base64 v0.13.1
+   Compiling macro_rules_attribute-proc_macro v0.2.3
+   Compiling spm_precompiled v0.1.4
+   Compiling rayon-cond v0.4.0
+   Compiling compact_str v0.9.1
+   Compiling macro_rules_attribute v0.2.3
+   Compiling tiff v0.11.3
+   Compiling tauri-build v2.8.0
+   Compiling image-webp v0.2.5
+   Compiling pkm-vault-fs v0.1.0 (/repo/crates/pkm-vault-fs)
+   Compiling gif v0.14.2
+   Compiling monostate v0.1.18
+   Compiling secret-service v5.2.0
+   Compiling is-wsl v0.4.0
+   Compiling aes-gcm v0.11.1
+   Compiling prost v0.14.6
+   Compiling chacha20poly1305 v0.11.0
+   Compiling ureq-proto v0.7.2
+   Compiling derive_builder v0.20.2
+   Compiling rand v0.9.5
+   Compiling fancy-regex v0.14.0
+   Compiling moxcms v0.8.1
+   Compiling webpki-roots v1.0.12
+   Compiling blake2 v0.11.0
+   Compiling dary_heap v0.3.9
+   Compiling memmap2 v0.9.12
+   Compiling keyring-core v1.1.0
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling unicode_categories v0.1.1
+   Compiling bytemuck v1.25.2
+   Compiling utf8-zero v0.8.1
+   Compiling zbus-secret-service-keyring-store v1.0.1
+   Compiling pkm-desktop v0.1.0 (/repo/apps/desktop/src-tauri)
+   Compiling tokenizers v0.22.2
+   Compiling open v5.4.5
+   Compiling pkm-sync-keys v0.1.0 (/repo/crates/pkm-sync-keys)
+   Compiling pkm-sync-setup v0.1.0 (/repo/crates/pkm-sync-setup)
+   Compiling webpki-root-certs v1.0.12
+   Compiling socket2 v0.6.5
+   Compiling keyring v4.2.0
+   Compiling pkm-excalidraw v0.1.0 (/repo/crates/pkm-excalidraw)
+   Compiling pkm-mesh-native v0.1.0 (/repo/crates/pkm-mesh-native)
+   Compiling image v0.25.10
+   Compiling pkm-image v0.1.0 (/repo/crates/pkm-image)
+   Compiling rustls-webpki v0.103.17
+   Compiling tract-nnef v0.23.11
+   Compiling tract-hir v0.23.11
+   Compiling tract-extra v0.23.11
+   Compiling tract-transformers v0.23.11
+   Compiling tract-onnx-opl v0.23.11
+   Compiling ureq v3.6.0
+   Compiling pkm-sync-native v0.1.0 (/repo/crates/pkm-sync-native)
+   Compiling tract-onnx v0.23.11
+   Compiling webkit2gtk v3.1.0
+   Compiling tao v0.38.0
+   Compiling pkm-embed v0.1.0 (/repo/crates/pkm-embed)
+    Finished `dev` profile [unoptimized] target(s) in 1m 09s
+   Compiling serde_core v1.0.229
+   Compiling memchr v2.8.3
+   Compiling serde v1.0.229
+   Compiling smallvec v1.16.6
+   Compiling serde_json v1.0.154
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling bitflags v2.13.2
+   Compiling rustix v1.1.6
+   Compiling rustc_version v0.4.1
+   Compiling linux-raw-sys v0.12.1
+   Compiling comrak v1.3.0 (/repo/third_party/comrak)
+   Compiling sha2 v0.10.9
+   Compiling phf v0.14.0
+   Compiling block-buffer v0.12.1
+   Compiling getrandom v0.4.3
+   Compiling inout v0.2.6
+   Compiling pkm-formula v0.1.0 (/repo/crates/pkm-formula)
+   Compiling poly1305 v0.8.0
+   Compiling cipher v0.5.2
+   Compiling curve25519-dalek v4.1.3
+   Compiling futures-sink v0.3.34
+   Compiling futures-channel v0.3.34
+   Compiling nom v8.0.0
+   Compiling parking_lot_core v0.10.0
+   Compiling slab v0.4.12
+   Compiling futures-io v0.3.34
+   Compiling httparse v1.10.1
+   Compiling parking_lot v0.13.0
+   Compiling chacha20 v0.10.2
+   Compiling mio v1.2.5
+   Compiling http-body v1.1.0
+   Compiling uuid v1.29.3
+   Compiling tower-service v0.3.3
+   Compiling digest v0.11.3
+   Compiling http-body-util v0.1.5
+   Compiling crc32fast v1.5.6
+   Compiling rand v0.10.4
+   Compiling aho-corasick v1.1.5
+   Compiling aead v0.6.1
+   Compiling curve25519-dalek v5.1.0
+   Compiling sync_wrapper v1.0.3
+   Compiling tower-layer v0.3.3
+   Compiling vcpkg v0.2.15
+   Compiling httpdate v1.0.3
+   Compiling sha2 v0.11.3
+   Compiling aes v0.9.4
+   Compiling poly1305 v0.9.1
+   Compiling form_urlencoded v1.2.3
+   Compiling ctr v0.10.1
+   Compiling libsqlite3-sys v0.40.0
+   Compiling snow v0.10.3
+   Compiling regex-automata v0.4.19
+   Compiling erased-serde v0.4.11
+   Compiling nom v7.1.3
+   Compiling serde_path_to_error v0.1.20
+   Compiling aes-gcm v0.11.1
+   Compiling axum-core v0.5.6
+   Compiling chacha20poly1305 v0.11.0
+   Compiling flate2 v1.1.11
+   Compiling minijinja v3.1.0
+   Compiling nom-language v0.1.0
+   Compiling serde_derive_internals v0.30.0
+   Compiling fs-set-times v0.20.4
+   Compiling rustix-linux-procfs v0.1.1
+   Compiling darling_core v0.20.11
+   Compiling xattr v1.7.0
+   Compiling darling_core v0.24.1
+   Compiling cap-primitives v4.0.3
+   Compiling tar v0.4.46
+   Compiling rand_distr v0.6.0
+   Compiling cap-std v4.0.3
+   Compiling blake2 v0.11.0
+   Compiling ureq-proto v0.7.2
+   Compiling cap-fs-ext v4.0.3
+   Compiling cap-tempfile v4.0.3
+   Compiling unicode-general-category v1.1.0
+   Compiling matchit v0.8.4
+   Compiling unicode-segmentation v1.13.3
+   Compiling zeroize_derive v1.5.0
+   Compiling zerocopy-derive v0.8.66
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling serde_derive v1.0.229
+   Compiling ref-cast-impl v1.0.27
+   Compiling fearless_simd_macros v0.1.0
+   Compiling schemars_derive v1.2.3
+   Compiling futures-macro v0.3.34
+   Compiling zeroize v1.9.2
+   Compiling ref-cast v1.0.27
+   Compiling tokio-macros v2.7.2
+   Compiling cipher v0.4.4
+   Compiling chacha20 v0.9.1
+   Compiling memchr-n v0.1.10
+   Compiling chacha20poly1305 v0.10.1
+   Compiling futures-util v0.3.34
+   Compiling tokio v1.54.1
+   Compiling derive-new v0.7.0
+   Compiling rustls-pki-types v1.16.0
+   Compiling zerocopy v0.8.66
+   Compiling darling_macro v0.20.11
+   Compiling aws-lc-rs v1.19.0
+   Compiling darling v0.20.11
+   Compiling spake2 v0.4.0
+   Compiling ed25519-dalek v2.2.0
+   Compiling x25519-dalek v2.0.1
+   Compiling derive_builder_core v0.20.2
+   Compiling thiserror-impl v2.0.21
+   Compiling rustls-webpki v0.103.17
+   Compiling derive_builder_macro v0.20.2
+   Compiling schemars v1.2.3
+   Compiling pkm-template v0.1.0 (/repo/crates/pkm-template)
+   Compiling string-interner v0.20.0
+   Compiling pkm-syntax v0.1.0 (/repo/crates/pkm-syntax)
+   Compiling pkm-pairing v0.1.0 (/repo/crates/pkm-pairing)
+   Compiling pkm-objects v0.1.0 (/repo/crates/pkm-objects)
+   Compiling bip39 v2.2.2
+   Compiling pkm-profile v0.1.0 (/repo/crates/pkm-profile)
+   Compiling futures-executor v0.3.34
+   Compiling rustls v0.23.48
+   Compiling pkm-core v0.1.0 (/repo/crates/pkm-core)
+   Compiling thiserror v2.0.21
+   Compiling serde_urlencoded v0.7.1
+   Compiling webpki-roots v1.0.12
+   Compiling darling_macro v0.24.1
+   Compiling prost-derive v0.14.6
+   Compiling monostate-impl v0.1.18
+   Compiling derive_builder v0.20.2
+   Compiling darling v0.24.1
+   Compiling compact_str v0.9.1
+   Compiling spm_precompiled v0.1.4
+   Compiling dary_heap v0.3.9
+   Compiling monostate v0.1.18
+   Compiling webpki-root-certs v1.0.12
+   Compiling regex v1.13.2
+   Compiling fancy-regex v0.14.0
+   Compiling hyper v1.13.0
+   Compiling tower v0.5.3
+   Compiling half v2.7.1
+   Compiling pkm-sync v0.1.0 (/repo/crates/pkm-sync)
+   Compiling pkm-retrieval v0.1.0 (/repo/crates/pkm-retrieval)
+   Compiling pkm-mesh v0.1.0 (/repo/crates/pkm-mesh)
+   Compiling ppv-lite86 v0.2.21
+   Compiling tract-data v0.23.11
+   Compiling tract-linalg v0.23.11
+   Compiling rand_chacha v0.9.0
+   Compiling hyper-util v0.1.21
+   Compiling rand v0.9.5
+   Compiling prost v0.14.6
+   Compiling axum v0.8.9
+   Compiling ahash v0.8.16
+   Compiling tracing-attributes v0.1.31
+   Compiling num-rational v0.4.2
+   Compiling pkm-sync-keys v0.1.0 (/repo/crates/pkm-sync-keys)
+   Compiling pkm-sync-setup v0.1.0 (/repo/crates/pkm-sync-setup)
+   Compiling pkm-daily v0.1.0 (/repo/crates/pkm-daily)
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling fallible-iterator v0.3.0
+   Compiling pkm-vault-fs v0.1.0 (/repo/crates/pkm-vault-fs)
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling ureq v3.6.0
+   Compiling rmcp v3.12.1
+   Compiling indexmap v2.14.2
+   Compiling tokenizers v0.22.2
+   Compiling tracing v0.1.44
+   Compiling rusqlite v0.43.0
+   Compiling rmcp-macros v3.12.1
+   Compiling tokio-stream v0.1.19
+   Compiling tokio-util v0.7.20
+   Compiling futures v0.3.34
+   Compiling sse-stream v0.2.6
+   Compiling async-trait v0.1.92
+   Compiling pkm-excalidraw v0.1.0 (/repo/crates/pkm-excalidraw)
+   Compiling pkm-sync-server v0.1.0 (/repo/crates/pkm-sync-server)
+   Compiling pkm-sync-native v0.1.0 (/repo/crates/pkm-sync-native)
+   Compiling pkm-mesh-native v0.1.0 (/repo/crates/pkm-mesh-native)
+   Compiling tract-core v0.23.11
+   Compiling tract-nnef v0.23.11
+   Compiling tract-hir v0.23.11
+   Compiling tract-extra v0.23.11
+   Compiling tract-onnx-opl v0.23.11
+   Compiling tract-transformers v0.23.11
+   Compiling tract-onnx v0.23.11
+   Compiling pkm-embed v0.1.0 (/repo/crates/pkm-embed)
+   Compiling pkm-mcp v0.1.0 (/repo/crates/pkm-mcp)
+    Finished `dev` profile [unoptimized] target(s) in 1m 30s
+
+== desktop window
+pkm-mcp: no embedding model, search uses BM25: model file is missing: /repo/.cache/rust-pkm-models/Snowflake--snowflake-arctic-embed-xs/d8c86521100d3556476a063fc2342036d45c106f/onnx/model_quantized.onnx
+pkm-mcp: search ranking bm25-title-bm25-k1.2-b0.75-t1
+{
+  "objects": {
+    "type": "Person",
+    "note": "People/Ada Example.md",
+    "base": "Person.base"
+  },
+  "moved_link_updates": [
+    "Daily/2026-12-05.md → Research/Survey sources"
+  ],
+  "sync_config": "{\n  \"sync_trash\": false\n}\n",
+  "typed_note": "Meetings/2026/2026-03-07 Standup.md",
+  "daily_revision": "42bfda25c1bcd81235330fe45fa46a42082d605ecddf39d2ac7208901454a7cb",
+  "unchanged_files": 8,
+  "recovery_records": 5,
+  "search": {
+    "hits": [
+      {
+        "path": "Archive/Old survey.md",
+        "context": "Old survey › Method · Note updated 2025-03-14 · Archived"
+      },
+      {
+        "path": "Research/Café sources.md",
+        "context": "Café sources"
+      },
+      {
+        "path": "Research/Café sources.md",
+        "context": "Café sources"
+      }
+    ],
+    "ranking": "Ranking: Keyword only"
+  },
+  "webview": {
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15",
+    "secure_context": true,
+    "indexeddb": true,
+    "web_locks": true,
+    "writable_streams": false,
+    "opfs": false
+  }
+}
+Desktop window checks passed.
+
+== desktop attachments
+{
+  "embeds": [
+    {
+      "width": null,
+      "src": "blob:tauri://localhost/7b5d72fc-e5ec-4cfa-8428-8546f2d63482",
+      "naturalWidth": 3,
+      "naturalHeight": 2
+    },
+    {
+      "width": "40",
+      "src": "blob:tauri://localhost/be1a96fa-6cae-47de-95a6-7206296da6a4",
+      "naturalWidth": 4,
+      "naturalHeight": 3
+    }
+  ],
+  "markdown": [
+    {
+      "src": "blob:tauri://localhost/e4ae282b-8b95-4a67-bc3f-7ce6f68e449e",
+      "naturalWidth": 3,
+      "remote": false,
+      "naturalHeight": 2
+    },
+    {
+      "src": "http://127.0.0.1:33645/x.png",
+      "naturalWidth": 3,
+      "remote": true,
+      "naturalHeight": 2
+    }
+  ],
+  "remote_requests": 1,
+  "native_image_failures": 1,
+  "explorer": {
+    "image": "b.tif 4x3",
+    "text": "data.json",
+    "external": "report.docx (button not pressed)"
+  }
+}
+Desktop attachments checks passed.
+
+== desktop embeds
+IPC probes: [{"url":"ipc://localhost/current_vault","pending":"no response or rejection within 10 s"},{"rejected":"TypeError: Load failed","url":"http://ipc.localhost/current_vault"}]
+{
+  "note_frame": {
+    "sandbox": "allow-scripts allow-same-origin allow-popups allow-forms",
+    "src": "http://127.0.0.1:38397/frame.html",
+    "title": "Synthetic frame"
+  },
+  "frame_probe": {
+    "tauriInternals": "undefined",
+    "tauri": "undefined",
+    "origin": "http://127.0.0.1:38397",
+    "parentDocument": {
+      "threw": "SecurityError"
+    },
+    "parentInternals": {
+      "threw": "SecurityError"
+    },
+    "ipc": "undefined"
+  },
+  "ipc_probes": [
+    {
+      "url": "ipc://localhost/current_vault",
+      "pending": "no response or rejection within 10 s"
+    },
+    {
+      "rejected": "TypeError: Load failed",
+      "url": "http://ipc.localhost/current_vault"
+    }
+  ],
+  "canvas_card": {
+    "src": "http://127.0.0.1:38397/page.html",
+    "className": "web-embed-frame inert"
+  },
+  "requests_by_path": {
+    "/frame.html": 1,
+    "/page.html": 1
+  }
+}
+desktop embeds: note frame sandboxed and loaded, frame cut off from the app, IPC refused, canvas card inert, no request with remote content off, passed.
+
+== desktop sync
+Desktop sync checks passed: first pull, edits both ways, auto-reload in 0.70 s, offline pill, conflict copy compared, opened, and resolved with its version (the note's old version in Conflicts/Resolved on both devices, the copy gone), file over the size limit listed.
+
+== desktop welcome
+Desktop welcome checks passed: a vault created with a preset and a slider (folder, profile in app config, writable entry), reopened from Recent vaults after a restart; a non-empty folder refused with nothing written; a folder from another app opened read-only and left byte for byte.
+
+== desktop mesh
+Desktop mesh checks passed: the laptop's vault synced byte for byte and a later edit arrived, the pill said Synced, and the device map showed the laptop seen recently over the local network with its fingerprint, the phone added by the laptop and never seen from here, with no full key or address on the page; a second app on the same mesh device stopped with the owner-lock message; Switch vault stopped the mesh and released the device.
+
+== desktop mesh setup
+Desktop mesh setup checks passed: a new vault set up sync with its recovery kit (wrong words refused, the words gone from the page and the app configuration afterwards), added a laptop by code with approval and fingerprint (its vault byte for byte), restarted into syncing without setup, a second app configuration joined the group by address and code (the notes byte for byte), and a third saved the kit to a new private file.
+
+== desktop server setup
+server setup: laptop approved and listed
+server setup: notes crossed both ways
+server setup: closing the second window
+server setup: clicking Remove for the laptop in the first window
+server setup: laptop removed from the first window's Settings
+Desktop server setup checks passed: the first window claimed the server through the recovery-kit screen, the second joined by link and code, notes crossed both ways byte for byte, and the second showed the plain removed state.
+
+Desktop checks passed.
+DESKTOP_RIG_EXIT=0
+DESKTOP_RIG_DONE

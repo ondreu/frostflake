@@ -1,0 +1,277 @@
+frostflake-heavy: property-editor-kinds -> /var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/target/property-editor-kinds
+
+== build
+
+> pkm-desktop@0.1.0 build
+> tsc && vite build
+
+vite v7.3.8 building client environment for production...
+transforming...
+node_modules/@tiptap/react/dist/index.js (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@tiptap/react/dist/index.js" was ignored.
+node_modules/@radix-ui/react-popover/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-popover/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-focus-guards/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-focus-guards/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-dismissable-layer/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-portal/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-portal/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-focus-scope/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-focus-scope/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-popper/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-popper/dist/index.mjs" was ignored.
+node_modules/@radix-ui/react-presence/dist/index.mjs (1:0): Module level directives cause errors when bundled, "use client" in "node_modules/@radix-ui/react-presence/dist/index.mjs" was ignored.
+✓ 2015 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                           0.40 kB │ gzip:   0.27 kB
+dist/assets/Assistant-SemiBold-SCI4bEL9.woff2            20.21 kB
+dist/assets/Assistant-Regular-DVxZuzxb.woff2             20.23 kB
+dist/assets/Assistant-Medium-DrcxCXg3.woff2              20.32 kB
+dist/assets/Assistant-Bold-gm-uSS1B.woff2                20.38 kB
+dist/assets/JetBrainsMono-Regular-CA-Os4ii.woff2         92.38 kB
+dist/assets/InterVariable-DiVDrmQJ.woff2                352.24 kB
+dist/assets/index-D7YVQEPw.css                           67.54 kB │ gzip:  13.92 kB
+dist/assets/percentages-BXMCSKIN-OdNREpkL.css           145.06 kB │ gzip:  22.95 kB
+dist/assets/channel-CR6LxvBK.js                           0.11 kB │ gzip:   0.12 kB
+dist/assets/RVARI57O-CXmrUIiS.js                          0.16 kB │ gzip:   0.15 kB
+dist/assets/chunk-2Q5K7J3B-OtZa-m28.js                    0.19 kB │ gzip:   0.16 kB
+dist/assets/chunk-JWPE2WC7-vad9FkfZ.js                    0.22 kB │ gzip:   0.17 kB
+dist/assets/chunk-XXDRQBXY-CujLAhLO.js                    0.22 kB │ gzip:   0.21 kB
+dist/assets/chunk-5VM5RSS4-BtVYnSRP.js                    0.36 kB │ gzip:   0.27 kB
+dist/assets/V44WA6U7-BCc1eFB1.js                          0.38 kB │ gzip:   0.29 kB
+dist/assets/stateDiagram-v2-MP3YSRHH-4nvJAwkC.js          0.42 kB │ gzip:   0.30 kB
+dist/assets/subset-worker.chunk-Bx9RHlL5.js               0.45 kB │ gzip:   0.33 kB
+dist/assets/file-open-7c801643-684qeFg4.js                0.45 kB │ gzip:   0.32 kB
+dist/assets/classDiagram-ZZMXUADV-BBI03AY_.js             0.46 kB │ gzip:   0.31 kB
+dist/assets/classDiagram-v2-VYDZK3BY-ExfzZ4-t.js          0.46 kB │ gzip:   0.31 kB
+dist/assets/5THPTBWS-D57irc_4.js                          0.48 kB │ gzip:   0.30 kB
+dist/assets/chunk-POPQ4Y6H-BQg3bjNe.js                    0.50 kB │ gzip:   0.36 kB
+dist/assets/NT5JY5WP-BSVek8CL.js                          0.50 kB │ gzip:   0.35 kB
+dist/assets/file-open-002ab408-DIuFHtCF.js                0.54 kB │ gzip:   0.33 kB
+dist/assets/swimlanesDiagram-VR7AAH4N-D-1jB_1F.js         0.54 kB │ gzip:   0.36 kB
+dist/assets/G3MDBVQH-EkdejvdW.js                          0.56 kB │ gzip:   0.34 kB
+dist/assets/infoDiagram-27XIBGKW-DgC80ikI.js              0.58 kB │ gzip:   0.40 kB
+dist/assets/directory-open-01563666-DWU9wJ6I.js           0.59 kB │ gzip:   0.36 kB
+dist/assets/G6GPDDNC-BiZxXCWt.js                          0.60 kB │ gzip:   0.43 kB
+dist/assets/file-save-3189631c-C1wFhQhH.js                0.71 kB │ gzip:   0.46 kB
+dist/assets/DKTLEL5E-B7ILCVTH.js                          0.83 kB │ gzip:   0.40 kB
+dist/assets/file-save-745eba88-Bb9F9Kg7.js                0.87 kB │ gzip:   0.50 kB
+dist/assets/sizeCapture-INFHLROL-B9bEcn5R.js              0.93 kB │ gzip:   0.52 kB
+dist/assets/7XWI72E6-CR31xIMe.js                          0.95 kB │ gzip:   0.50 kB
+dist/assets/4LWW3ZNH-CvFrKLgO.js                          0.98 kB │ gzip:   0.59 kB
+dist/assets/YIK6JTN6-gbXD-P5S.js                          1.48 kB │ gzip:   0.82 kB
+dist/assets/directory-open-4ed118d0-CunoC1EB.js           1.55 kB │ gzip:   0.79 kB
+dist/assets/railroadDiagram-O6MQD6OU-D7eR4-Jr.js          1.60 kB │ gzip:   0.75 kB
+dist/assets/abnfDiagram-VCTEODGH-BbI0noLp.js              1.80 kB │ gzip:   0.88 kB
+dist/assets/chunk-F27PBJKO-BGP3cj2u.js                    1.87 kB │ gzip:   0.82 kB
+dist/assets/with-selector-J0VF6Cx4.js                     1.87 kB │ gzip:   0.87 kB
+dist/assets/pegDiagram-XKGWAZYB--DPLcVdp.js               1.95 kB │ gzip:   0.92 kB
+dist/assets/7WLXJQOR-DQODvV5U.js                          1.95 kB │ gzip:   0.94 kB
+dist/assets/QQW2P742-CVodvCrZ.js                          1.97 kB │ gzip:   1.08 kB
+dist/assets/ebnfDiagram-PWID7BFC-BFsGQBoZ.js              2.00 kB │ gzip:   0.87 kB
+dist/assets/75JW6PN6-CSQgc2GM.js                          2.17 kB │ gzip:   1.08 kB
+dist/assets/FTXIJQGB-nrHdCfp7.js                          2.58 kB │ gzip:   1.09 kB
+dist/assets/roundRect-mAH3dD0p.js                         2.90 kB │ gzip:   1.04 kB
+dist/assets/EXE5EH6O-DU4j6cNp.js                          3.71 kB │ gzip:   1.75 kB
+dist/assets/S63OEDPG-hA0VxSSR.js                          4.08 kB │ gzip:   1.91 kB
+dist/assets/diagram-Z3DM3KII-Briw2BHT.js                  4.20 kB │ gzip:   1.83 kB
+dist/assets/drawing-editor-Bf5TCc6b.js                    4.40 kB │ gzip:   1.76 kB
+dist/assets/pieDiagram-E7YTZNPT-DmfwKb3_.js               5.08 kB │ gzip:   2.15 kB
+dist/assets/Y5LQLG3M-8rsvlAfq.js                          5.26 kB │ gzip:   2.57 kB
+dist/assets/CGIZI67J-CZKOUh_E.js                          5.50 kB │ gzip:   2.77 kB
+dist/assets/HPNUA7RO-DiF9Tsz_.js                          5.91 kB │ gzip:   2.95 kB
+dist/assets/diagram-UQ7AKVKN-C6TCb71W.js                  6.07 kB │ gzip:   2.61 kB
+dist/assets/UGRSUGA2-DkOiqt4j.js                          6.58 kB │ gzip:   3.14 kB
+dist/assets/SG5TVYLW-zinl-6lG.js                          7.23 kB │ gzip:   3.32 kB
+dist/assets/6BEWHPQE-CvIafXJv.js                          7.66 kB │ gzip:   3.47 kB
+dist/assets/GH6G3TJC-CzfcoPrz.js                          7.78 kB │ gzip:   3.57 kB
+dist/assets/diagram-S7CK7UJ4-BZZUeE8G.js                  8.21 kB │ gzip:   3.66 kB
+dist/assets/24BXRY42-CpvOwoeO.js                          8.59 kB │ gzip:   3.89 kB
+dist/assets/si-LK-N5RQ5JYF-z2bbHiDc.js                    8.66 kB │ gzip:   3.38 kB
+dist/assets/az-AZ-76LH7QW2-TTcoHn-w.js                    8.68 kB │ gzip:   3.61 kB
+dist/assets/zh-HK-E62DVLB3-rO1mm53y.js                    9.16 kB │ gzip:   4.11 kB
+dist/assets/4FHPYW2L-ehurgPXb.js                          9.20 kB │ gzip:   4.28 kB
+dist/assets/LF3NJQAX-DtjyZ7tR.js                          9.52 kB │ gzip:   4.33 kB
+dist/assets/BGW36YJW-KOml69po.js                         10.07 kB │ gzip:   4.96 kB
+dist/assets/cynefinDiagram-5FMLGOSQ-C8zUQ1rv.js          10.09 kB │ gzip:   3.62 kB
+dist/assets/kk-KZ-P5N5QNE5-CDglrgZ_.js                   10.20 kB │ gzip:   4.22 kB
+dist/assets/kaa-6HZHGXH3-BTlXQ21f.js                     10.24 kB │ gzip:   4.20 kB
+dist/assets/stateDiagram-D77RDMKH-ho2M8o7u.js            10.35 kB │ gzip:   3.62 kB
+dist/assets/dagre-GXQ25YYZ-55Gvaq-K.js                   10.67 kB │ gzip:   4.02 kB
+dist/assets/diagram-VSXAHHWV-DG4ASaYh.js                 10.71 kB │ gzip:   4.12 kB
+dist/assets/VINGRCPA-a14Xrhh_.js                         11.33 kB │ gzip:   4.95 kB
+dist/assets/P67P66DB-R75viAHg.js                         11.95 kB │ gzip:   5.30 kB
+dist/assets/6PIGVMFT-B90YQxw0.js                         12.30 kB │ gzip:   3.19 kB
+dist/assets/WQ63CJYP-Diowk53w.js                         12.31 kB │ gzip:   5.69 kB
+dist/assets/lt-LT-XHIRWOB4-d1-aTafJ.js                   12.58 kB │ gzip:   5.38 kB
+dist/assets/G76NGGFM-UlIsRqEI.js                         12.90 kB │ gzip:   5.65 kB
+dist/assets/VBUCM3YD-uQbcLeHB.js                         13.72 kB │ gzip:   5.99 kB
+dist/assets/PFLLLM7K-C3ciCmsK.js                         13.72 kB │ gzip:   5.71 kB
+dist/assets/vi-VN-M7AON7JQ-Be1-ZENN.js                   13.93 kB │ gzip:   5.81 kB
+dist/assets/da-DK-5WZEPLOC-BaPzux6q.js                   14.49 kB │ gzip:   6.08 kB
+dist/assets/JAD36DTZ-CpYmYaN_.js                         14.84 kB │ gzip:   6.46 kB
+dist/assets/N7OWWQHY-Z6eFLHIe.js                         14.94 kB │ gzip:   6.36 kB
+dist/assets/LRZCOFJZ-CQW32q6Q.js                         15.44 kB │ gzip:   6.21 kB
+dist/assets/th-TH-HPSO5L25-B_R2ttJn.js                   15.60 kB │ gzip:   5.22 kB
+dist/assets/chunk-SVP7TREG-kLqz9yEH.js                   15.72 kB │ gzip:   4.41 kB
+dist/assets/nn-NO-6E72VCQL-BPfGSl7P.js                   16.03 kB │ gzip:   6.73 kB
+dist/assets/diagram-VX7I27RA-BA4RL71K.js                 16.30 kB │ gzip:   5.80 kB
+dist/assets/nl-NL-IS3SIHDZ-BYe43o0K.js                   16.80 kB │ gzip:   6.94 kB
+dist/assets/5XYWFMKW-jF55Yuox.js                         16.93 kB │ gzip:   7.28 kB
+dist/assets/ishikawaDiagram-5VMMS53U-DXJ9Eiw6.js         17.46 kB │ gzip:   6.63 kB
+dist/assets/my-MM-5M5IBNSE-CMbUOLFl.js                   17.65 kB │ gzip:   5.35 kB
+dist/assets/hu-HU-A5ZG7DT2-Fp2a1_KR.js                   18.16 kB │ gzip:   7.61 kB
+dist/assets/fi-FI-Z5N7JZ37-CxYrlZuM.js                   18.48 kB │ gzip:   7.54 kB
+dist/assets/kab-KAB-ZGHBKWFO-ddmy8Gj7.js                 18.86 kB │ gzip:   7.54 kB
+dist/assets/zh-TW-RAJ6MFWO-D1JnF7PL.js                   19.07 kB │ gzip:   8.89 kB
+dist/assets/zh-CN-LNUGB5OW-IKWxjTmp.js                   19.13 kB │ gzip:   8.92 kB
+dist/assets/lv-LV-5QDEKY6T-BeuaqQyJ.js                   19.21 kB │ gzip:   7.80 kB
+dist/assets/N5NF2FGY-BuSnGpZy.js                         19.35 kB │ gzip:   7.60 kB
+dist/assets/gl-ES-HMX3MZ6V-Dmn46ajL.js                   19.46 kB │ gzip:   7.76 kB
+dist/assets/tr-TR-DEFEU3FU-fdkoD2ra.js                   19.58 kB │ gzip:   7.98 kB
+dist/assets/cs-CZ-2BRQDIVT-BrjgusVE.js                   19.60 kB │ gzip:   8.41 kB
+dist/assets/pt-PT-UZXXM6DQ-i0tVfiVR.js                   19.73 kB │ gzip:   7.81 kB
+dist/assets/id-ID-SAP4L64H-Cf3-p4d6.js                   19.75 kB │ gzip:   7.71 kB
+dist/assets/ca-ES-6MX7JW3Y-89LJDSiV.js                   19.86 kB │ gzip:   7.92 kB
+dist/assets/oc-FR-POXYY2M6-BvEa4vur.js                   19.91 kB │ gzip:   7.84 kB
+dist/assets/nb-NO-T6EIAALU-CMzk0wm7.js                   20.18 kB │ gzip:   8.23 kB
+dist/assets/kanban-definition-UXKFOSKX-DlFdT8qE.js       20.29 kB │ gzip:   7.20 kB
+dist/assets/he-IL-6SHJWFNN-Bvk4c4Nt.js                   20.40 kB │ gzip:   7.59 kB
+dist/assets/DNNCRC2E-Bcg4dfe1.js                         20.80 kB │ gzip:   7.89 kB
+dist/assets/bg-BG-XCXSNQG7-AtM7hY8W.js                   20.84 kB │ gzip:   7.41 kB
+dist/assets/pt-BR-5N22H2LF-DHGv0S19.js                   21.11 kB │ gzip:   8.22 kB
+dist/assets/eu-ES-A7QVB2H4-KKODeDdq.js                   21.28 kB │ gzip:   8.24 kB
+dist/assets/WL6DNKX4-BTznCTsH.js                         21.34 kB │ gzip:   9.05 kB
+dist/assets/es-ES-U4NZUMDT-9unjmF1s.js                   21.43 kB │ gzip:   8.49 kB
+dist/assets/sl-SI-NN7IZMDC-BZChqcBj.js                   21.44 kB │ gzip:   8.58 kB
+dist/assets/sv-SE-XGPEYMSR-l3gPWgfv.js                   21.59 kB │ gzip:   8.57 kB
+dist/assets/it-IT-JPQ66NNP-3qL9ncuf.js                   22.14 kB │ gzip:   8.60 kB
+dist/assets/sk-SK-C5VTKIMK-CVXCF89z.js                   22.39 kB │ gzip:   9.11 kB
+dist/assets/pl-PL-T2D74RX3-B8rvVqiP.js                   22.55 kB │ gzip:   9.24 kB
+dist/assets/mindmap-definition-YA3MSWOX-BgawpPAC.js      23.17 kB │ gzip:   7.82 kB
+dist/assets/ro-RO-JPDTUUEW-DOXn__ev.js                   23.22 kB │ gzip:   8.95 kB
+dist/assets/de-DE-XR44H4JA-BLSgztA6.js                   23.42 kB │ gzip:   8.99 kB
+dist/assets/ja-JP-DBVTYXUO-t-R5RRHz.js                   23.48 kB │ gzip:   8.85 kB
+dist/assets/fr-FR-RHASNOE6-CgGan2Xx.js                   23.52 kB │ gzip:   8.90 kB
+dist/assets/journeyDiagram-3NMN7TZE-GbgcBZyt.js          23.53 kB │ gzip:   8.33 kB
+dist/assets/bn-BD-2XOGV67Q-CxNtc4Ce.js                   23.68 kB │ gzip:   6.73 kB
+dist/assets/ko-KR-MTYHY66A-UiEmdUYv.js                   23.96 kB │ gzip:   9.20 kB
+dist/assets/J77NQRCJ-BumMLDtn.js                         24.26 kB │ gzip:  10.03 kB
+dist/assets/fa-IR-HGAKTJCU-CB2tRB0w.js                   24.32 kB │ gzip:   8.49 kB
+dist/assets/wardleyDiagram-VM6X3IG4-Ci1t5-Pw.js          25.50 kB │ gzip:   6.78 kB
+dist/assets/ar-SA-G6X2FPQ2-B8IPDaAK.js                   25.74 kB │ gzip:   9.16 kB
+dist/assets/OT7W3RNY-DP5szUCv.js                         27.98 kB │ gzip:  11.64 kB
+dist/assets/pa-IN-N4M65BXN-B8vfdhXJ.js                   28.05 kB │ gzip:   8.01 kB
+dist/assets/PVFCHRLY-CE_buE7X.js                         28.10 kB │ gzip:  11.85 kB
+dist/assets/IX6Z2TVR-CRkU8zNE.js                         29.00 kB │ gzip:  11.49 kB
+dist/assets/ku-TR-6OUDTVRD-DftO1Abn.js                   29.40 kB │ gzip:   9.30 kB
+dist/assets/gitGraphDiagram-WWUBYQGX-DueC2LHA.js         29.41 kB │ gzip:   8.69 kB
+dist/assets/el-GR-BZB4AONW-Cy6jdVrk.js                   29.75 kB │ gzip:   9.64 kB
+dist/assets/E67EBMDD-DW0xhU9c.js                         30.48 kB │ gzip:  11.73 kB
+dist/assets/erDiagram-RLTQ6QDP-BRpes7hO.js               30.78 kB │ gzip:  10.58 kB
+dist/assets/timeline-definition-24CTP7MA-BVWXLgjv.js     30.80 kB │ gzip:  10.13 kB
+dist/assets/ru-RU-B4JR7IUQ-DBEEdzye.js                   30.82 kB │ gzip:   9.93 kB
+dist/assets/requirementDiagram-BXWQKSXE-C8CBHkEF.js      30.99 kB │ gzip:   9.72 kB
+dist/assets/uk-UA-QMV73CPH-B1XRNhYo.js                   31.72 kB │ gzip:  10.16 kB
+dist/assets/HQRGC5D7-B-PnvTAz.js                         32.22 kB │ gzip:  12.71 kB
+dist/assets/hi-IN-IWLTKZ5I-Ct2R4u4K.js                   32.43 kB │ gzip:   9.19 kB
+dist/assets/pica-fgiQTeq-.js                             32.59 kB │ gzip:  12.96 kB
+dist/assets/quadrantDiagram-AXDQQJYC-CVeJ9CrW.js         33.94 kB │ gzip:   9.94 kB
+dist/assets/V67O4WWV-6azBxN3u.js                         35.09 kB │ gzip:  13.22 kB
+dist/assets/ta-IN-2NMHFXQM-HTIG76tf.js                   35.34 kB │ gzip:   8.60 kB
+dist/assets/layout-C2QCipDJ.js                           35.43 kB │ gzip:  12.74 kB
+dist/assets/km-KH-HSX4SM5Z-BwwhScYM.js                   36.72 kB │ gzip:   9.33 kB
+dist/assets/chunk-IMKFNOWR-COjiNP-x.js                   38.07 kB │ gzip:  12.51 kB
+dist/assets/EFYWJBJK-DKu1xELk.js                         38.43 kB │ gzip:  16.77 kB
+dist/assets/sankeyDiagram-P5KCCOFB-BIK5sLwg.js           39.91 kB │ gzip:  15.11 kB
+dist/assets/d3-scale-4DPf7zan.js                         41.33 kB │ gzip:  15.15 kB
+dist/assets/blockDiagram-I7D4REHJ-DTo7l3hB.js            41.73 kB │ gzip:  13.57 kB
+dist/assets/vennDiagram-4TSXK5OY-BV4GYbBL.js             41.96 kB │ gzip:  15.69 kB
+dist/assets/PUAMC4MJ-DMgFTUO8.js                         41.99 kB │ gzip:  16.05 kB
+dist/assets/mr-IN-CRQNXWMA-CZke1phu.js                   42.32 kB │ gzip:  10.73 kB
+dist/assets/XOYAOB3S-CvyvNC16.js                         42.59 kB │ gzip:  16.30 kB
+dist/assets/xychartDiagram-S5SC5T6Z-CnRKWq2v.js          43.15 kB │ gzip:  12.07 kB
+dist/assets/64PMEAB3-BiJ4Id4W.js                         44.96 kB │ gzip:  16.75 kB
+dist/assets/image-blob-reduce.esm-BZtWH-rr.js            45.80 kB │ gzip:  16.70 kB
+dist/assets/chunk-TICWLB2K-BFblISZi.js                   49.17 kB │ gzip:  15.74 kB
+dist/assets/ganttDiagram-EL5Y4UJY-CevkFTIT.js            52.45 kB │ gzip:  17.98 kB
+dist/assets/flowDiagram-HODETNUW-CkhO2hdT.js             61.84 kB │ gzip:  19.87 kB
+dist/assets/c4Diagram-7LVT6UL2-C91BvG41.js               65.47 kB │ gzip:  18.78 kB
+dist/assets/cose-bilkent-JH36ORCC-gtEklPDt.js            81.69 kB │ gzip:  22.46 kB
+dist/assets/swimlanes-42K2YHIH-DyNzq5OU.js              115.78 kB │ gzip:  42.50 kB
+dist/assets/sequenceDiagram-WJ2MYXX4-Cz4U6xFH.js        116.95 kB │ gzip:  31.12 kB
+dist/assets/architectureDiagram-5GKGNRK7-DTlGTZCI.js    151.82 kB │ gzip:  43.13 kB
+dist/assets/katex-HP8lGamR.js                           261.31 kB │ gzip:  77.57 kB
+dist/assets/rich-editor-BtgWcVOd.js                     420.89 kB │ gzip: 136.39 kB
+dist/assets/index-oij0n5zy.js                           444.85 kB │ gzip: 137.34 kB
+dist/assets/cytoscape.esm-J3f8DYfy.js                   451.14 kB │ gzip: 144.37 kB
+dist/assets/cynefin-OW5HDTMX-BaUKRiU4.js                687.91 kB │ gzip: 154.14 kB
+dist/assets/index-4WfvkI1h.js                           718.57 kB │ gzip: 180.87 kB
+dist/assets/percentages-BXMCSKIN-Dyo0wOhT.js          1,125.30 kB │ gzip: 367.87 kB
+dist/assets/subset-shared.chunk-C_YCj-n1.js           1,820.58 kB │ gzip: 735.75 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 8.83s
+   Compiling proc-macro2 v1.0.107
+   Compiling serde_core v1.0.230
+   Compiling smallvec v1.16.6
+   Compiling target-lexicon v0.13.5
+   Compiling quote v1.0.47
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling cfg-expr v0.20.11
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling version-compare v0.2.1
+   Compiling system-deps v9.0.1
+   Compiling serde v1.0.230
+   Compiling semver v1.0.28
+   Compiling bitflags v2.13.2
+   Compiling synstructure v0.14.0
+   Compiling rustc_version v0.4.1
+   Compiling glib-sys v0.22.11
+   Compiling stable_deref_trait v1.2.1
+   Compiling serde_json v1.0.157
+warning: glib-sys@0.22.11: 
+error: failed to run custom build command for `glib-sys v0.22.11`
+
+Caused by:
+  process didn't exit successfully: `/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/target/debug/build/glib-sys/d679c9cda72d9d8c/out/build_script_build` (exit status: 1)
+  --- stdout
+  cargo:rerun-if-changed=/var/home/ondreu/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/glib-sys-0.22.11/Cargo.toml
+  cargo:rerun-if-env-changed=GLIB_2.0_NO_PKG_CONFIG
+  cargo:rerun-if-env-changed=PKG_CONFIG_x86_64-unknown-linux-gnu
+  cargo:rerun-if-env-changed=PKG_CONFIG_x86_64_unknown_linux_gnu
+  cargo:rerun-if-env-changed=HOST_PKG_CONFIG
+  cargo:rerun-if-env-changed=PKG_CONFIG
+  cargo:rerun-if-env-changed=PKG_CONFIG_PATH_x86_64-unknown-linux-gnu
+  cargo:rerun-if-env-changed=PKG_CONFIG_PATH_x86_64_unknown_linux_gnu
+  cargo:rerun-if-env-changed=HOST_PKG_CONFIG_PATH
+  cargo:rerun-if-env-changed=PKG_CONFIG_PATH
+  cargo:rerun-if-env-changed=PKG_CONFIG_LIBDIR_x86_64-unknown-linux-gnu
+  cargo:rerun-if-env-changed=PKG_CONFIG_LIBDIR_x86_64_unknown_linux_gnu
+  cargo:rerun-if-env-changed=HOST_PKG_CONFIG_LIBDIR
+  cargo:rerun-if-env-changed=PKG_CONFIG_LIBDIR
+  cargo:rerun-if-env-changed=PKG_CONFIG_SYSROOT_DIR_x86_64-unknown-linux-gnu
+  cargo:rerun-if-env-changed=PKG_CONFIG_SYSROOT_DIR_x86_64_unknown_linux_gnu
+  cargo:rerun-if-env-changed=HOST_PKG_CONFIG_SYSROOT_DIR
+  cargo:rerun-if-env-changed=PKG_CONFIG_SYSROOT_DIR
+  cargo:warning=
+  pkg-config exited with status code 1
+  > PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags glib-2.0 'glib-2.0 >= 2.70'
+
+  pkg-config output:
+    Package glib-2.0 was not found in the pkg-config search path.
+    Perhaps you should add the directory containing `glib-2.0.pc'
+    to the PKG_CONFIG_PATH environment variable
+    Package 'glib-2.0' not found
+    Package 'glib-2.0' not found
+
+  The system library `glib-2.0` required by crate `glib-sys` was not found.
+  The file `glib-2.0.pc` needs to be installed and the PKG_CONFIG_PATH environment variable must contain its parent directory.
+  The PKG_CONFIG_PATH environment variable is not set.
+
+  HINT: if you have installed the library, try setting PKG_CONFIG_PATH to the directory containing `glib-2.0.pc`.
+
+warning: build failed, waiting for other jobs to finish...
+DESKTOP_CHECK_EXIT=101
+DESKTOP_DONE

@@ -1,0 +1,194 @@
+frostflake-heavy: property-editor-kinds -> /var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/target/property-editor-kinds
+=== cargo test --locked -p pkm-retrieval --test property_editor_kinds
+   Compiling proc-macro2 v1.0.107
+   Compiling siphasher v1.0.4
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling version_check v0.9.5
+   Compiling phf_shared v0.14.0
+   Compiling fastrand v2.5.0
+   Compiling typenum v1.20.1
+   Compiling generic-array v0.14.7
+   Compiling phf_generator v0.14.0
+   Compiling serde_core v1.0.229
+   Compiling phf_codegen v0.14.0
+   Compiling tinyvec v1.13.3
+   Compiling zmij v1.0.23
+   Compiling entities v1.0.1
+   Compiling syn v3.0.10
+   Compiling foldhash v0.2.0
+   Compiling comrak v1.3.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/third_party/comrak)
+   Compiling hashbrown v0.17.2
+   Compiling unicode-normalization v0.1.26
+   Compiling libm v0.2.16
+   Compiling serde_json v1.0.154
+   Compiling fearless_simd v1.3.0
+   Compiling serde v1.0.229
+   Compiling phf v0.14.0
+   Compiling caseless v0.2.2
+   Compiling hashlink v0.12.2
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling rustc-hash v2.1.4
+   Compiling finl_unicode v1.5.1
+   Compiling arraydeque v0.5.1
+   Compiling typed-arena v2.0.2
+   Compiling smallvec v1.16.6
+   Compiling memchr v2.8.3
+   Compiling itoa v1.0.19
+   Compiling yaml-rust2 v0.13.2
+   Compiling fearless_simd_macros v0.1.0
+   Compiling serde_derive v1.0.229
+   Compiling digest v0.10.7
+   Compiling cfg-if v1.0.5
+   Compiling unicode-properties v0.1.5
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling pkm-formula v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-formula)
+   Compiling similar v2.7.0
+   Compiling memchr-n v0.1.10
+   Compiling pkm-syntax v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-syntax)
+   Compiling pkm-core v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-core)
+   Compiling pkm-retrieval v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-retrieval)
+    Finished `test` profile [unoptimized] target(s) in 10.30s
+     Running tests/property_editor_kinds.rs (target/debug/build/pkm-retrieval/2468eb5e7fd3377f/out/property_editor_kinds-2468eb5e7fd3377f)
+
+running 2 tests
+test a_right_kind_property_edit_is_normalized_and_keeps_every_other_byte ... FAILED
+test a_wrong_kind_property_edit_is_refused_before_any_byte_is_planned ... FAILED
+
+failures:
+
+---- a_right_kind_property_edit_is_normalized_and_keeps_every_other_byte stdout ----
+
+thread 'a_right_kind_property_edit_is_normalized_and_keeps_every_other_byte' (3380662) panicked at crates/pkm-retrieval/tests/property_editor_kinds.rs:56:5:
+assertion `left == right` failed
+  left: "\u{feff}---\r\n# owner\r\ntype: Person\r\nage: \"42\"\r\n---\r\nBody\r\n"
+ right: "\u{feff}---\r\n# owner\r\ntype: Person\r\nage: 42\r\n---\r\nBody\r\n"
+
+---- a_wrong_kind_property_edit_is_refused_before_any_byte_is_planned stdout ----
+
+thread 'a_wrong_kind_property_edit_is_refused_before_any_byte_is_planned' (3380663) panicked at crates/pkm-retrieval/tests/property_editor_kinds.rs:43:5:
+assertion `left == right` failed
+  left: Ok("{\"end_byte\":40,\"replacement\":\"# owner\\r\\ntype: Person\\r\\nage: soon\\r\\n\",\"start_byte\":8}")
+ right: Err("property_kind_mismatch")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_right_kind_property_edit_is_normalized_and_keeps_every_other_byte
+    a_wrong_kind_property_edit_is_refused_before_any_byte_is_planned
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p pkm-retrieval --test property_editor_kinds`
+EXIT=101
+=== cargo test --locked -p pkm-vault-fs --test objects a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file
+   Compiling serde_core v1.0.229
+   Compiling syn v3.0.10
+   Compiling serde_json v1.0.154
+   Compiling serde v1.0.229
+   Compiling rustix v1.1.6
+   Compiling libc v0.2.191
+   Compiling bitflags v2.13.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling io-lifetimes v2.0.4
+   Compiling io-lifetimes v3.0.2
+   Compiling io-extras v0.19.1
+   Compiling once_cell v1.21.4
+   Compiling cap-primitives v4.0.3
+   Compiling getrandom v0.4.3
+   Compiling inout v0.1.4
+   Compiling ambient-authority v0.0.2
+   Compiling zeroize v1.9.2
+   Compiling subtle v2.6.1
+   Compiling ipnet v2.12.3
+   Compiling cap-std v4.0.3
+   Compiling maybe-owned v0.3.4
+   Compiling fs-set-times v0.20.4
+   Compiling rustix-linux-procfs v0.1.1
+   Compiling serde_derive v1.0.229
+   Compiling fearless_simd_macros v0.1.0
+   Compiling universal-hash v0.5.1
+   Compiling cipher v0.4.4
+   Compiling getrandom v0.3.4
+   Compiling memchr-n v0.1.10
+   Compiling ref-cast v1.0.27
+   Compiling opaque-debug v0.3.1
+   Compiling poly1305 v0.8.0
+   Compiling chacha20 v0.9.1
+   Compiling comrak v1.3.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/third_party/comrak)
+   Compiling ref-cast-impl v1.0.27
+   Compiling serde_derive_internals v0.30.0
+   Compiling aead v0.5.2
+   Compiling cap-fs-ext v4.0.3
+   Compiling chacha20poly1305 v0.10.1
+   Compiling schemars_derive v1.2.3
+   Compiling pkm-template v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-template)
+   Compiling pkm-syntax v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-syntax)
+   Compiling pkm-core v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-core)
+   Compiling uuid v1.29.3
+   Compiling dyn-clone v1.0.20
+   Compiling base64 v0.23.1
+   Compiling jiff-core v1.1.0
+   Compiling cap-tempfile v4.0.3
+   Compiling schemars v1.2.3
+   Compiling pkm-retrieval v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-retrieval)
+   Compiling jiff v1.1.0
+   Compiling pkm-sync v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-sync)
+   Compiling pkm-daily v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-daily)
+   Compiling pkm-profile v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-profile)
+   Compiling pkm-objects v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-objects)
+   Compiling fastrand v2.5.0
+   Compiling tempfile v3.27.0
+   Compiling pkm-vault-fs v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-vault-fs)
+    Finished `test` profile [unoptimized] target(s) in 10.10s
+     Running tests/objects.rs (target/debug/build/pkm-vault-fs/fc691e9a3708fca1/out/objects-fc691e9a3708fca1)
+
+running 1 test
+test a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file ... FAILED
+
+failures:
+
+---- a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file stdout ----
+
+thread 'a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file' (3381792) panicked at crates/pkm-vault-fs/tests/objects.rs:520:80:
+called `Result::unwrap_err()` on an `Ok` value: "{\"end_byte\":31,\"replacement\":\"type: Person\\r\\nage: soon\\r\\n\",\"start_byte\":8}"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p pkm-vault-fs --test objects`
+EXIT=101
+=== cargo test --locked -p pkm-web property_edit_tests
+   Compiling pkm-excalidraw v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-excalidraw)
+   Compiling pkm-web v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-web)
+    Finished `test` profile [unoptimized] target(s) in 1.64s
+     Running unittests src/lib.rs (target/debug/build/pkm-web/e63b62ce47fdd4bb/out/pkm_web-e63b62ce47fdd4bb)
+
+running 1 test
+test property_edit_tests::a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message ... FAILED
+
+failures:
+
+---- property_edit_tests::a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message stdout ----
+
+thread 'property_edit_tests::a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message' (3382089) panicked at crates/pkm-web/src/lib.rs:2356:9:
+assertion `left == right` failed: {"end_byte":40,"replacement":"# owner\r\ntype: Person\r\nage: soon\r\n","start_byte":8}
+  left: 0
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    property_edit_tests::a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p pkm-web --lib`
+EXIT=101
+ALL_DONE

@@ -1,0 +1,921 @@
+frostflake-heavy: property-editor-kinds -> /var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/target/property-editor-kinds
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-tabs@1.0.2
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-tabs@1.0.2
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   @radix-ui/react-tabs@"1.0.2" from @excalidraw/excalidraw@0.18.1
+npm warn   node_modules/@excalidraw/excalidraw
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     @radix-ui/react-tabs@"1.0.2" from @excalidraw/excalidraw@0.18.1
+npm warn     node_modules/@excalidraw/excalidraw
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-tabs@1.0.2
+npm warn Found: react-dom@19.3.1
+npm warn node_modules/react-dom
+npm warn   react-dom@"^19.0.0" from the root project
+npm warn   11 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-tabs@1.0.2
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   @radix-ui/react-tabs@"1.0.2" from @excalidraw/excalidraw@0.18.1
+npm warn   node_modules/@excalidraw/excalidraw
+npm warn
+npm warn Conflicting peer dependency: react-dom@18.3.1
+npm warn node_modules/react-dom
+npm warn   peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     @radix-ui/react-tabs@"1.0.2" from @excalidraw/excalidraw@0.18.1
+npm warn     node_modules/@excalidraw/excalidraw
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-context@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-context@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-context
+npm warn   @radix-ui/react-context@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-context@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-context
+npm warn     @radix-ui/react-context@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-direction@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-direction@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-direction
+npm warn   @radix-ui/react-direction@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   1 more (@radix-ui/react-roving-focus)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-direction@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-direction
+npm warn     @radix-ui/react-direction@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     1 more (@radix-ui/react-roving-focus)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-id@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-id@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id
+npm warn   @radix-ui/react-id@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   1 more (@radix-ui/react-roving-focus)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-id@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id
+npm warn     @radix-ui/react-id@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     1 more (@radix-ui/react-roving-focus)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-presence@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-presence@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn   @radix-ui/react-presence@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-presence@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn     @radix-ui/react-presence@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-presence@1.0.0
+npm warn Found: react-dom@19.3.1
+npm warn node_modules/react-dom
+npm warn   react-dom@"^19.0.0" from the root project
+npm warn   11 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-presence@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn   @radix-ui/react-presence@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn
+npm warn Conflicting peer dependency: react-dom@18.3.1
+npm warn node_modules/react-dom
+npm warn   peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-presence@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn     @radix-ui/react-presence@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-primitive@1.0.1
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-primitive@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn   @radix-ui/react-primitive@"1.0.1" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-primitive@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn     @radix-ui/react-primitive@"1.0.1" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-primitive@1.0.1
+npm warn Found: react-dom@19.3.1
+npm warn node_modules/react-dom
+npm warn   react-dom@"^19.0.0" from the root project
+npm warn   11 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-primitive@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn   @radix-ui/react-primitive@"1.0.1" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn
+npm warn Conflicting peer dependency: react-dom@18.3.1
+npm warn node_modules/react-dom
+npm warn   peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-primitive@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn     @radix-ui/react-primitive@"1.0.1" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-roving-focus@1.0.2
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn   @radix-ui/react-roving-focus@"1.0.2" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn     @radix-ui/react-roving-focus@"1.0.2" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-roving-focus@1.0.2
+npm warn Found: react-dom@19.3.1
+npm warn node_modules/react-dom
+npm warn   react-dom@"^19.0.0" from the root project
+npm warn   11 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn   @radix-ui/react-roving-focus@"1.0.2" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn
+npm warn Conflicting peer dependency: react-dom@18.3.1
+npm warn node_modules/react-dom
+npm warn   peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn     @radix-ui/react-roving-focus@"1.0.2" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-use-controllable-state@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-controllable-state@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state
+npm warn   @radix-ui/react-use-controllable-state@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   1 more (@radix-ui/react-roving-focus)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-controllable-state@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state
+npm warn     @radix-ui/react-use-controllable-state@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     1 more (@radix-ui/react-roving-focus)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-use-layout-effect@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-layout-effect@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id/node_modules/@radix-ui/react-use-layout-effect
+npm warn   @radix-ui/react-use-layout-effect@"1.0.0" from @radix-ui/react-id@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-layout-effect@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id/node_modules/@radix-ui/react-use-layout-effect
+npm warn     @radix-ui/react-use-layout-effect@"1.0.0" from @radix-ui/react-id@1.0.0
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-compose-refs@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence/node_modules/@radix-ui/react-compose-refs
+npm warn   @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-presence@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence/node_modules/@radix-ui/react-compose-refs
+npm warn     @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-presence@1.0.0
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-use-layout-effect@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-layout-effect@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence/node_modules/@radix-ui/react-use-layout-effect
+npm warn   @radix-ui/react-use-layout-effect@"1.0.0" from @radix-ui/react-presence@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-layout-effect@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence/node_modules/@radix-ui/react-use-layout-effect
+npm warn     @radix-ui/react-use-layout-effect@"1.0.0" from @radix-ui/react-presence@1.0.0
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-slot@1.0.1
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-slot@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot
+npm warn   @radix-ui/react-slot@"1.0.1" from @radix-ui/react-primitive@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-slot@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot
+npm warn     @radix-ui/react-slot@"1.0.1" from @radix-ui/react-primitive@1.0.1
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-collection@1.0.1
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-collection@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn   @radix-ui/react-collection@"1.0.1" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-collection@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn     @radix-ui/react-collection@"1.0.1" from @radix-ui/react-roving-focus@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-collection@1.0.1
+npm warn Found: react-dom@19.3.1
+npm warn node_modules/react-dom
+npm warn   react-dom@"^19.0.0" from the root project
+npm warn   11 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-collection@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn   @radix-ui/react-collection@"1.0.1" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn
+npm warn Conflicting peer dependency: react-dom@18.3.1
+npm warn node_modules/react-dom
+npm warn   peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-collection@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn     @radix-ui/react-collection@"1.0.1" from @radix-ui/react-roving-focus@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-compose-refs@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-compose-refs
+npm warn   @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn   2 more (@radix-ui/react-collection, @radix-ui/react-slot)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-compose-refs
+npm warn     @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn     2 more (@radix-ui/react-collection, @radix-ui/react-slot)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-use-callback-ref@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-callback-ref@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-use-callback-ref
+npm warn   @radix-ui/react-use-callback-ref@"1.0.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-callback-ref@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-use-callback-ref
+npm warn     @radix-ui/react-use-callback-ref@"1.0.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-use-callback-ref@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-callback-ref@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state/node_modules/@radix-ui/react-use-callback-ref
+npm warn   @radix-ui/react-use-callback-ref@"1.0.0" from @radix-ui/react-use-controllable-state@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-callback-ref@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state/node_modules/@radix-ui/react-use-callback-ref
+npm warn     @radix-ui/react-use-callback-ref@"1.0.0" from @radix-ui/react-use-controllable-state@1.0.0
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-compose-refs@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot/node_modules/@radix-ui/react-compose-refs
+npm warn   @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-slot@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot/node_modules/@radix-ui/react-compose-refs
+npm warn     @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-slot@1.0.1
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-slot@1.0.1
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-slot@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection/node_modules/@radix-ui/react-slot
+npm warn   @radix-ui/react-slot@"1.0.1" from @radix-ui/react-collection@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-slot@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection/node_modules/@radix-ui/react-slot
+npm warn     @radix-ui/react-slot@"1.0.1" from @radix-ui/react-collection@1.0.1
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn deprecated sliced@1.0.1: Unsupported
+
+added 292 packages in 6s
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   esbuild@0.28.2 (postinstall: node install.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+WEB_NPM=0
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-tabs@1.0.2
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-tabs@1.0.2
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   @radix-ui/react-tabs@"1.0.2" from @excalidraw/excalidraw@0.18.1
+npm warn   node_modules/@excalidraw/excalidraw
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     @radix-ui/react-tabs@"1.0.2" from @excalidraw/excalidraw@0.18.1
+npm warn     node_modules/@excalidraw/excalidraw
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-tabs@1.0.2
+npm warn Found: react-dom@19.3.1
+npm warn node_modules/react-dom
+npm warn   react-dom@"^19.0.0" from the root project
+npm warn   11 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-tabs@1.0.2
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   @radix-ui/react-tabs@"1.0.2" from @excalidraw/excalidraw@0.18.1
+npm warn   node_modules/@excalidraw/excalidraw
+npm warn
+npm warn Conflicting peer dependency: react-dom@18.3.1
+npm warn node_modules/react-dom
+npm warn   peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     @radix-ui/react-tabs@"1.0.2" from @excalidraw/excalidraw@0.18.1
+npm warn     node_modules/@excalidraw/excalidraw
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-context@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-context@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-context
+npm warn   @radix-ui/react-context@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-context@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-context
+npm warn     @radix-ui/react-context@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-direction@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-direction@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-direction
+npm warn   @radix-ui/react-direction@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   1 more (@radix-ui/react-roving-focus)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-direction@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-direction
+npm warn     @radix-ui/react-direction@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     1 more (@radix-ui/react-roving-focus)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-id@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-id@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id
+npm warn   @radix-ui/react-id@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   1 more (@radix-ui/react-roving-focus)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-id@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id
+npm warn     @radix-ui/react-id@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     1 more (@radix-ui/react-roving-focus)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-presence@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-presence@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn   @radix-ui/react-presence@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-presence@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn     @radix-ui/react-presence@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-presence@1.0.0
+npm warn Found: react-dom@19.3.1
+npm warn node_modules/react-dom
+npm warn   react-dom@"^19.0.0" from the root project
+npm warn   11 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-presence@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn   @radix-ui/react-presence@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn
+npm warn Conflicting peer dependency: react-dom@18.3.1
+npm warn node_modules/react-dom
+npm warn   peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-presence@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn     @radix-ui/react-presence@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-primitive@1.0.1
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-primitive@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn   @radix-ui/react-primitive@"1.0.1" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-primitive@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn     @radix-ui/react-primitive@"1.0.1" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-primitive@1.0.1
+npm warn Found: react-dom@19.3.1
+npm warn node_modules/react-dom
+npm warn   react-dom@"^19.0.0" from the root project
+npm warn   11 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-primitive@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn   @radix-ui/react-primitive@"1.0.1" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn
+npm warn Conflicting peer dependency: react-dom@18.3.1
+npm warn node_modules/react-dom
+npm warn   peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-primitive@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn     @radix-ui/react-primitive@"1.0.1" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     2 more (@radix-ui/react-roving-focus, @radix-ui/react-collection)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-roving-focus@1.0.2
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn   @radix-ui/react-roving-focus@"1.0.2" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn     @radix-ui/react-roving-focus@"1.0.2" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-roving-focus@1.0.2
+npm warn Found: react-dom@19.3.1
+npm warn node_modules/react-dom
+npm warn   react-dom@"^19.0.0" from the root project
+npm warn   11 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn   @radix-ui/react-roving-focus@"1.0.2" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn
+npm warn Conflicting peer dependency: react-dom@18.3.1
+npm warn node_modules/react-dom
+npm warn   peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn     @radix-ui/react-roving-focus@"1.0.2" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-use-controllable-state@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-controllable-state@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state
+npm warn   @radix-ui/react-use-controllable-state@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn   1 more (@radix-ui/react-roving-focus)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-controllable-state@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state
+npm warn     @radix-ui/react-use-controllable-state@"1.0.0" from @radix-ui/react-tabs@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs
+npm warn     1 more (@radix-ui/react-roving-focus)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-use-layout-effect@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-layout-effect@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id/node_modules/@radix-ui/react-use-layout-effect
+npm warn   @radix-ui/react-use-layout-effect@"1.0.0" from @radix-ui/react-id@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-layout-effect@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id/node_modules/@radix-ui/react-use-layout-effect
+npm warn     @radix-ui/react-use-layout-effect@"1.0.0" from @radix-ui/react-id@1.0.0
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-id
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-compose-refs@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence/node_modules/@radix-ui/react-compose-refs
+npm warn   @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-presence@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence/node_modules/@radix-ui/react-compose-refs
+npm warn     @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-presence@1.0.0
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-use-layout-effect@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-layout-effect@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence/node_modules/@radix-ui/react-use-layout-effect
+npm warn   @radix-ui/react-use-layout-effect@"1.0.0" from @radix-ui/react-presence@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-layout-effect@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence/node_modules/@radix-ui/react-use-layout-effect
+npm warn     @radix-ui/react-use-layout-effect@"1.0.0" from @radix-ui/react-presence@1.0.0
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-presence
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-slot@1.0.1
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-slot@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot
+npm warn   @radix-ui/react-slot@"1.0.1" from @radix-ui/react-primitive@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-slot@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot
+npm warn     @radix-ui/react-slot@"1.0.1" from @radix-ui/react-primitive@1.0.1
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-collection@1.0.1
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-collection@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn   @radix-ui/react-collection@"1.0.1" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-collection@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn     @radix-ui/react-collection@"1.0.1" from @radix-ui/react-roving-focus@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-collection@1.0.1
+npm warn Found: react-dom@19.3.1
+npm warn node_modules/react-dom
+npm warn   react-dom@"^19.0.0" from the root project
+npm warn   11 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-collection@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn   @radix-ui/react-collection@"1.0.1" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn
+npm warn Conflicting peer dependency: react-dom@18.3.1
+npm warn node_modules/react-dom
+npm warn   peer react-dom@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-collection@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn     @radix-ui/react-collection@"1.0.1" from @radix-ui/react-roving-focus@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-compose-refs@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-compose-refs
+npm warn   @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn   2 more (@radix-ui/react-collection, @radix-ui/react-slot)
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-compose-refs
+npm warn     @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn     2 more (@radix-ui/react-collection, @radix-ui/react-slot)
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-use-callback-ref@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-callback-ref@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-use-callback-ref
+npm warn   @radix-ui/react-use-callback-ref@"1.0.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-callback-ref@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-use-callback-ref
+npm warn     @radix-ui/react-use-callback-ref@"1.0.0" from @radix-ui/react-roving-focus@1.0.2
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-use-callback-ref@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-callback-ref@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state/node_modules/@radix-ui/react-use-callback-ref
+npm warn   @radix-ui/react-use-callback-ref@"1.0.0" from @radix-ui/react-use-controllable-state@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-use-callback-ref@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state/node_modules/@radix-ui/react-use-callback-ref
+npm warn     @radix-ui/react-use-callback-ref@"1.0.0" from @radix-ui/react-use-controllable-state@1.0.0
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-use-controllable-state
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-compose-refs@1.0.0
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot/node_modules/@radix-ui/react-compose-refs
+npm warn   @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-slot@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-compose-refs@1.0.0
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot/node_modules/@radix-ui/react-compose-refs
+npm warn     @radix-ui/react-compose-refs@"1.0.0" from @radix-ui/react-slot@1.0.1
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-primitive/node_modules/@radix-ui/react-slot
+npm warn ERESOLVE overriding peer dependency
+npm warn While resolving: @radix-ui/react-slot@1.0.1
+npm warn Found: react@19.3.1
+npm warn node_modules/react
+npm warn   react@"^19.0.0" from the root project
+npm warn   32 more (@excalidraw/excalidraw, @floating-ui/react-dom, ...)
+npm warn
+npm warn Could not resolve dependency:
+npm warn peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-slot@1.0.1
+npm warn node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection/node_modules/@radix-ui/react-slot
+npm warn   @radix-ui/react-slot@"1.0.1" from @radix-ui/react-collection@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn
+npm warn Conflicting peer dependency: react@18.3.1
+npm warn node_modules/react
+npm warn   peer react@"^16.8 || ^17.0 || ^18.0" from @radix-ui/react-slot@1.0.1
+npm warn   node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection/node_modules/@radix-ui/react-slot
+npm warn     @radix-ui/react-slot@"1.0.1" from @radix-ui/react-collection@1.0.1
+npm warn     node_modules/@excalidraw/excalidraw/node_modules/@radix-ui/react-tabs/node_modules/@radix-ui/react-roving-focus/node_modules/@radix-ui/react-collection
+npm warn deprecated sliced@1.0.1: Unsupported
+
+added 296 packages in 3s
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   esbuild@0.28.2 (postinstall: node install.js)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+DESKTOP_NPM=0
+DESKTOP_TSC=0
+ALL_DONE

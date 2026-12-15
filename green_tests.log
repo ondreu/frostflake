@@ -1,0 +1,84 @@
+frostflake-heavy: property-editor-kinds -> /var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/target/property-editor-kinds
+=== cargo test --locked -p pkm-retrieval --test property_editor_kinds
+    Finished `test` profile [unoptimized] target(s) in 0.10s
+     Running tests/property_editor_kinds.rs (target/debug/build/pkm-retrieval/a6753f7cc71ab63c/out/property_editor_kinds-a6753f7cc71ab63c)
+
+running 2 tests
+test a_right_kind_property_edit_is_normalized_and_keeps_every_other_byte ... FAILED
+test a_wrong_kind_property_edit_is_refused_before_any_byte_is_planned ... FAILED
+
+failures:
+
+---- a_right_kind_property_edit_is_normalized_and_keeps_every_other_byte stdout ----
+
+thread 'a_right_kind_property_edit_is_normalized_and_keeps_every_other_byte' (3386095) panicked at crates/pkm-retrieval/tests/property_editor_kinds.rs:51:5:
+assertion `left == right` failed
+  left: "\u{feff}---\r\n# owner\r\ntype: Person\r\nage: \"42\"\r\n---\r\nBody\r\n"
+ right: "\u{feff}---\r\n# owner\r\ntype: Person\r\nage: 42\r\n---\r\nBody\r\n"
+
+---- a_wrong_kind_property_edit_is_refused_before_any_byte_is_planned stdout ----
+
+thread 'a_wrong_kind_property_edit_is_refused_before_any_byte_is_planned' (3386096) panicked at crates/pkm-retrieval/tests/property_editor_kinds.rs:41:5:
+assertion `left == right` failed
+  left: Ok("{\"end_byte\":40,\"replacement\":\"# owner\\r\\ntype: Person\\r\\nage: soon\\r\\n\",\"start_byte\":8}")
+ right: Err("property_kind_mismatch")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_right_kind_property_edit_is_normalized_and_keeps_every_other_byte
+    a_wrong_kind_property_edit_is_refused_before_any_byte_is_planned
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p pkm-retrieval --test property_editor_kinds`
+EXIT=101
+=== cargo test --locked -p pkm-vault-fs --test objects a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running tests/objects.rs (target/debug/build/pkm-vault-fs/6af1a566616d2b23/out/objects-6af1a566616d2b23)
+
+running 1 test
+test a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file ... FAILED
+
+failures:
+
+---- a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file stdout ----
+
+thread 'a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file' (3386110) panicked at crates/pkm-vault-fs/tests/objects.rs:520:80:
+called `Result::unwrap_err()` on an `Ok` value: "{\"end_byte\":31,\"replacement\":\"type: Person\\r\\nage: soon\\r\\n\",\"start_byte\":8}"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p pkm-vault-fs --test objects`
+EXIT=101
+=== cargo test --locked -p pkm-web property_edit_tests
+    Finished `test` profile [unoptimized] target(s) in 0.11s
+     Running unittests src/lib.rs (target/debug/build/pkm-web/7b5f66337d78c5a3/out/pkm_web-7b5f66337d78c5a3)
+
+running 1 test
+test property_edit_tests::a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message ... FAILED
+
+failures:
+
+---- property_edit_tests::a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message stdout ----
+
+thread 'property_edit_tests::a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message' (3386124) panicked at crates/pkm-web/src/lib.rs:2355:9:
+assertion `left == right` failed: {"end_byte":40,"replacement":"# owner\r\ntype: Person\r\nage: soon\r\n","start_byte":8}
+  left: 0
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    property_edit_tests::a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p pkm-web --lib`
+EXIT=101
+ALL_DONE

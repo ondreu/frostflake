@@ -1,0 +1,92 @@
+frostflake-heavy: property-editor-kinds -> /var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/target/property-editor-kinds
+=== cargo test --locked -p pkm-retrieval --test property_editor_kinds
+   Compiling pkm-retrieval v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-retrieval)
+    Finished `test` profile [unoptimized] target(s) in 1.24s
+     Running tests/property_editor_kinds.rs (target/debug/build/pkm-retrieval/a6753f7cc71ab63c/out/property_editor_kinds-a6753f7cc71ab63c)
+
+running 2 tests
+test a_wrong_kind_property_edit_is_refused_before_any_byte_is_planned ... ok
+test a_right_kind_property_edit_is_normalized_and_keeps_every_other_byte ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT=0
+=== cargo test --locked -p pkm-vault-fs --test objects a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file
+   Compiling pkm-retrieval v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-retrieval)
+   Compiling pkm-daily v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-daily)
+   Compiling pkm-vault-fs v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-vault-fs)
+    Finished `test` profile [unoptimized] target(s) in 3.02s
+     Running tests/objects.rs (target/debug/build/pkm-vault-fs/6af1a566616d2b23/out/objects-6af1a566616d2b23)
+
+running 1 test
+test a_property_edit_with_a_wrong_declared_kind_writes_no_vault_file ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 0.00s
+
+EXIT=0
+=== cargo test --locked -p pkm-web property_edit_tests
+   Compiling pkm-web v0.1.0 (/var/mnt/4cacb96b-3b90-4cff-97de-2d5ce70dbafa/iris-frostflake/checkouts/property-editor-kinds/crates/pkm-web)
+    Finished `test` profile [unoptimized] target(s) in 1.27s
+     Running unittests src/lib.rs (target/debug/build/pkm-web/7b5f66337d78c5a3/out/pkm_web-7b5f66337d78c5a3)
+
+running 1 test
+test property_edit_tests::a_property_edit_refuses_a_wrong_declared_kind_with_a_readable_message ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/bases.rs (target/debug/build/pkm-web/96c4bb24251f7a66/out/bases-96c4bb24251f7a66)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/boundary.rs (target/debug/build/pkm-web/df39aa0351df57f9/out/boundary-df39aa0351df57f9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/canvas.rs (target/debug/build/pkm-web/af43d09e51d38544/out/canvas-af43d09e51d38544)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests/drawing.rs (target/debug/build/pkm-web/8b6e34081101f949/out/drawing-8b6e34081101f949)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/file_kind.rs (target/debug/build/pkm-web/c0eeeb25b37c2994/out/file_kind-c0eeeb25b37c2994)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/search.rs (target/debug/build/pkm-web/ec55f3056cb4ef55/out/search-ec55f3056cb4ef55)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/syntax.rs (target/debug/build/pkm-web/d7c2bd78272755ee/out/syntax-d7c2bd78272755ee)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests/table_recalc.rs (target/debug/build/pkm-web/84b6f94a0baa24bb/out/table_recalc-84b6f94a0baa24bb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/typed.rs (target/debug/build/pkm-web/b9b29f439dfb518f/out/typed-b9b29f439dfb518f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+EXIT=0
+ALL_DONE
