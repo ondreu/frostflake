@@ -217,7 +217,9 @@ try {
       const diagrams = await page.locator("figure.mermaid").count();
       if (!diagrams) {
         const preview = await page.locator(".preview").innerText();
-        throw new Error(`the inserted Mermaid block did not render: ${preview.slice(-500)}`);
+        const fences = await page.locator(".unit.k-fence").evaluateAll((nodes) => nodes.map((node) => node.innerHTML.slice(0, 300)));
+        const dialogs = await page.locator("dialog").count();
+        throw new Error(`the inserted Mermaid block did not render: fences=${JSON.stringify(fences)} dialogs=${dialogs} preview=${preview.slice(-260)}`);
       }
       await page.locator("figure.mermaid").first().waitFor({ state: "attached" });
       await page.locator('summary[aria-label="Diagram options"]').first().click();
