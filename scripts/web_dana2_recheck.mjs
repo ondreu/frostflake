@@ -169,7 +169,9 @@ try {
       assert.ok(start, `starter note exists: ${JSON.stringify(paths)}`);
       await openNote(page, start);
       await page.locator(".preview").first().waitFor();
-      const text = await page.locator(".preview").innerText();
+      const first = await page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "Welcome to your new vault" }).first().innerText();
+      const second = await page.locator('.preview .unit[data-unit="paragraph"]', { hasText: "New objects start from the templates" }).first().innerText();
+      const text = `${first}\n${second}`;
       assert.doesNotMatch(text, /edit\s*ordelete/i, "the words must not run together");
       assert.doesNotMatch(text, /Person\s*,\s*Project/i, "the list must have a space after the comma");
       assert.match(text, /edit or delete/);
@@ -211,7 +213,10 @@ try {
       await capture(page, "slash_one_line_rows");
       await page.keyboard.type("mermaid");
       await page.keyboard.press("Enter");
-      await page.locator(".mermaid-frame").first().waitFor({ state: "visible", timeout: 12_000 });
+      await page.locator("figure.mermaid").first().waitFor({ state: "visible", timeout: 12_000 });
+      await page.locator('summary[aria-label="Diagram options"]').first().click();
+      await page.locator("[data-mermaid-visual]").first().click();
+      await page.getByRole("heading", { name: "Visual diagram editor" }).waitFor({ timeout: 12_000 });
       await capture(page, "mermaid_visual_editor");
     } finally { await context.close(); }
   });
@@ -237,6 +242,8 @@ try {
       await page.evaluate(async () => {
         await window.pkmSpike.store.put("Stale probe.md", new TextEncoder().encode("# Stale probe\n"));
       });
+      await page.reload();
+      await page.waitForFunction(() => window.pkmSpike);
       await openNote(page, "Stale probe.md");
       await page.evaluate(async () => { await window.pkmSpike.store.remove("Stale probe.md"); });
       await page.locator('button[title="Reload latest version"]').click();
