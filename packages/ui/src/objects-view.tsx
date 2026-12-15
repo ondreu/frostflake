@@ -400,7 +400,7 @@ export function ObjectsSettingsSection({ host, state, canWrite, onOpenTemplate }
               <Icon name={iconFor(type.icon)} />
               <div className="obj-type-text">
                 <b>{type.name}</b>
-                <span>{type.folder ? `${type.folder}/` : "Vault root"} · {type.properties.length} {type.properties.length === 1 ? "property" : "properties"}
+                <span>{type.folder ? `${type.folder}/` : t("objects.vaultRoot", "Main notebook")} · {type.properties.length} {type.properties.length === 1 ? "property" : "properties"}
                   {paths && !paths.includes(type.template) && <> · <span role="status">{t("objects.templateMissing", "Template missing: {template}", { template: type.template })}</span></>}
                 </span>
               </div>
@@ -438,7 +438,7 @@ export function ObjectsSettingsSection({ host, state, canWrite, onOpenTemplate }
               <li key={`${candidate.name}:${candidate.folder}`} data-candidate={candidate.name}>
                 <div className="obj-type-text">
                   <b>{candidate.name}</b>
-                  <span>{candidate.folder ? `${candidate.folder}/` : t("objects.vaultRoot", "Vault root")} · {t("objects.candidateNotes", "{count} notes · {properties}", { count: candidate.note_count, properties: candidate.common_properties.filter((hint) => hint.name !== "type" && hint.name !== "category").map((hint) => hint.name).join(", ") || t("objects.noProperties", "no shared properties") })}</span>
+                  <span>{candidate.folder ? `${candidate.folder}/` : t("objects.vaultRoot", "Main notebook")} · {t("objects.candidateNotes", "{count} notes · {properties}", { count: candidate.note_count, properties: candidate.common_properties.filter((hint) => hint.name !== "type" && hint.name !== "category").map((hint) => hint.name).join(", ") || t("objects.noProperties", "no shared properties") })}</span>
                 </div>
                 <button type="button" className="secondary" disabled={adopting}
                   aria-label={t("objects.adopt", "Turn {name} into a type", { name: candidate.name })}

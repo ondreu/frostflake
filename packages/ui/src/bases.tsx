@@ -6,6 +6,7 @@ import { useSettings } from "./settings";
 import { t } from "./i18n";
 import { dateLink, relativeDate } from "./units";
 import { bulkEditPlan, kindLabel, type BulkValue } from "./objects-model";
+import { cardTitle, cellParts, plainSnippet } from "./display-copy";
 
 // Bases: tables of notes by their properties, evaluated by the shared core
 // (the same evaluator as MCP's query_base). A single cell edit applies at
@@ -40,8 +41,14 @@ export async function writeProperty(host: NoteHost, path: string, edit: Property
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/;
 
-function Cell({ value, relative }: { value: Json; relative: boolean }): ReactNode {
+function Cell({ value, relative, onOpen }: { value: Json; relative: boolean; onOpen?: (path: string) => void }): ReactNode {
   if (value === null || value === "") return <span className="u-empty" aria-label="empty">–</span>;
+  if (typeof value === "string" && value.includes("[[")) {
+    return <>{cellParts(value).map((part, index) => part.kind === "link"
+      ? <button key={index} type="button" className="link base-wikilink" data-wikilink={part.path}
+          onClick={() => onOpen?.(part.path)}>{part.text}</button>
+      : <span key={index}>{part.text}</span>)}</>;
+  }
   if (Array.isArray(value)) {
     return (
       <span className="chips">
@@ -115,7 +122,25 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const [definitionOpen, setDefinitionOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [sortRows, setSortRows] = useState(false);
+  const [snippets, setSnippets] = useState<Record<string, string>>({});
   const filterTrigger = useRef<HTMLButtonElement>(null);
+  // Cards show a short plain-text preview; read only the notes on screen.
+  // This hook must stay above BaseView's early returns: React needs the same
+  // hook order on the loading, error and loaded renders.
+  useEffect(() => {
+    if (loaded?.views[target.view]?.type !== "cards") return;
+    let live = true;
+    const paths = [...new Set(loaded.groups.flatMap((group) => group.rows.map((row) => row.path)))];
+    void Promise.all(paths.filter((path) => /\.md$/i.test(path)).map(async (path) => {
+      try {
+        const note = await host.readNote(path);
+        return [path, plainSnippet(note.source)] as const;
+      } catch {
+        return [path, ""] as const;
+      }
+    })).then((entries) => { if (live) setSnippets(Object.fromEntries(entries)); });
+    return () => { live = false; };
+  }, [host, loaded, target.view]);
   const result = useMemo(() => {
     if (!loaded || (!filter.trim() && !sortRows)) return loaded;
     const query = filter.trim().toLocaleLowerCase();
@@ -221,7 +246,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           onChange={(event) => void commit(row.path, column.id, event.currentTarget.checked)} />
       );
     }
-    return <Cell value={cell} relative={settings.relativeDates} />;
+    return <Cell value={cell} relative={settings.relativeDates} onOpen={onOpen} />;
   }
 
   /** The properties a list item or card shows: every column but the name, when it has a value. */
@@ -233,7 +258,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   function groupHeading(group: { key: Json; rows: unknown[] }) {
     return (
       <h3 className="base-group-head">
-        {group.key === null ? "None" : <Cell value={group.key} relative={settings.relativeDates} />}
+        {group.key === null ? "None" : <Cell value={group.key} relative={settings.relativeDates} onOpen={onOpen} />}
         <span className="base-group-count">{group.rows.length}</span>
       </h3>
     );
@@ -335,7 +360,9 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
               <div className="base-cards">
                 {group.rows.map((row) => (
                   <article key={row.path} className="base-card" data-path={row.path}>
-                    {title(row)}
+                    <button type="button" className="link base-open base-item-title" title={row.path}
+                      onClick={() => onOpen(row.path)}>{cardTitle(row.path, nameIndex >= 0 ? row.cells[nameIndex] : undefined)}</button>
+                    {snippets[row.path] && <p className="base-card-snippet">{snippets[row.path]}</p>}
                     <dl>
                       {shown(row).map(({ column, index }) => (
                         <div key={column.id}>
@@ -362,7 +389,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
               {grouped && (
                 <tr className="base-group">
                   <th colSpan={result.columns.length} scope="rowgroup">
-                    {group.key === null ? "None" : <Cell value={group.key} relative={settings.relativeDates} />}
+                    {group.key === null ? "None" : <Cell value={group.key} relative={settings.relativeDates} onOpen={onOpen} />}
                     <span className="base-group-count">{group.rows.length}</span>
                   </th>
                 </tr>
@@ -420,7 +447,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
                             setEditing({ path: row.path, column: index });
                           }
                         } : undefined}>
-                          {status ? <span className="base-status-tag">{value}</span> : <Cell value={value} relative={settings.relativeDates} />}
+                          {status ? <span className="base-status-tag">{value}</span> : <Cell value={value} relative={settings.relativeDates} onOpen={onOpen} />}
                       </td>
                     );
                   })}

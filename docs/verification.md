@@ -2542,8 +2542,22 @@ Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop 
 
 ## Editor fixes (iris/fix-editor-1214, 14 December 2026)
 
-Local `node --experimental-strip-types --test packages/ui/tests/*.test.ts` on the branch: 399 pass, 0 fail. RED was watched on `c0fdb39e7958dd88c17174e4567238e02ee48fa6` before the fixes: `awd``awdawdaw``**da**XX` instead of `awd``awdawdaw``**da**``XX```, 13 slash items instead of 15, and the soft-break assertion (CI run 49388134376). The exact text/Enter/text/Enter sequence is checked in the browser by `scripts/web_drafts.mjs --enter-lines-only`, wired into `scripts/web_checks.sh`: editor content and file bytes after settling, then after a reload. No change rebuilds or enlarges `pkm_web.wasm`; the cap is untouched.
+Local `node --experimental-strip-types --test packages/ui/tests/*.test.ts` on the branch: 426 pass, 0 fail. RED was watched on `c0fdb39e7958dd88c17174e4567238e02ee48fa6` before the fixes: `awd``awdawdaw``**da**XX` instead of `awd``awdawdaw``**da**``XX```, 13 slash items instead of 15, and the soft-break assertion (CI run 49388134376). The exact text/Enter/text/Enter sequence is checked in the browser by `scripts/web_drafts.mjs --enter-lines-only`, wired into `scripts/web_checks.sh`: editor content and file bytes after settling, then after a reload. No change rebuilds or enlarges `pkm_web.wasm`; the cap is untouched.
 
+## Misc, F15-F18, F22 and jargon pass (branch `iris/fix-misc-1214`)
 
+- Local contract tests: `node --experimental-strip-types --test packages/ui/tests/display-copy.test.ts` RED exit 1 (assertions on empty helper returns) before the implementation, GREEN exit 0 (7/7) after; full shared UI suite 443 passed / 0 failed after each pushed fix.
+- RED evidence by item: wikilink/card/date/folder/undo/setup helpers failed on the stub; `web_tags_search.mjs` and `desktop_tags_search.mjs` pinned the Rename button inside the Tags view before it moved; `web_spike.mjs` pinned the `.md` card title and the bare `Undo` label before they changed; `web_shell.mjs` pinned the missing New folder action; `web_server_setup.mjs` pinned the non-clickable join link.
+- Tags: Rename removed from the Tags view; Settings → Vault → Vault maintenance has the preview/apply Rename tag tool; both tag harnesses now drive the Settings tool.
+- Cards: Base cards show the note name without `.md` and a frontmatter-stripped plain snippet; Bases cells render `[[links]]` as note-opening links and keep raw text while editing.
+- New folder: the Files view creates a folder with its first note from a plain name; dates use the app language (`en`) through `formatTimestamp`; the web setup copy points to a sync server and the join URL is a real link; Vault settings explain a lost phone, offer Create a recovery kit and state at-rest limits plainly; delete keeps instant delete, Undo and Trash with the label `Moved to Trash · Undo`.
+- No Rust or WASM source changed, so `pkm_web.wasm` is unchanged.
+- GitHub CI `check.yml` on the final branch SHA: pending in this document; the task report records the run id and all six job results once available.
 ## Combined gate December 14, 2026 (`claude/gate-c4`, `225735c9`)
 Contents: `iris/safety-net-2` (timeline, Recently deleted, write hooks), `iris/offline-flake` (service-worker update checks serialized; table-to-CSV round trip verified on web and desktop), `iris/websync-flake`, `iris/fix-graph-1214` (interactive force graph). Each branch was 6/6 on its own. Run 49409598896: first attempt web failed in `scripts/web_drafts.mjs` `twoTabsMerge` (`page.reload` 30 s timeout); rerun of the failed job on the same SHA green, so all six jobs passed (check, web, desktop, docker, windows, supply-chain). The `twoTabsMerge` reload timeout is a flake candidate to watch.
+
+## Bug hunt 1214b (`claude/gate-bh2`, `a3cf6ebc`, December 15, 2026)
+Run 49420295947: all six jobs green after one rerun. First desktop attempt failed `scripts/desktop_window.mjs:867` (draft lost across an app restart: file held only the base text); the rerun on the same SHA passed. Intermittent data-safety check failure under investigation (`frostflake-draft-restart-flake`).
+
+## Fix task F, misc (`claude/gate-mi`, `8ffa2bc9`, December 15, 2026)
+Run 49431312439: check, web, desktop, docker, windows, supply-chain all green. Harness coverage: web/desktop tags search (rename absent in Tags view, present in Settings), web_spike (Cards title, Trash label, recovery-kit entry), web_shell (New folder), web_server_setup (phone join link); unit tests for cardTitle, plainSnippet, cellParts, planNewFolder, formatTimestamp, phoneSetupHint, lostPhoneGuidance, movedToTrashUndo.
