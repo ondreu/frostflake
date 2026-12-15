@@ -75,11 +75,13 @@ class SyncServer {
 const work = await mkdtemp(join(tmpdir(), "pkm-conflict-resolver-"));
 let context;
 let server;
+let web;
+let pair;
 try {
   const laptop = join(work, "laptop");
   await mkdir(join(laptop, "Projects"), { recursive: true });
   await writeFile(join(laptop, path), base);
-  const web = await serveDist();
+  web = await serveDist();
   const origin = `http://localhost:${web.address().port}`;
   const state = join(work, "server");
   await mkdir(state, { mode: 0o700 });
@@ -100,7 +102,7 @@ try {
     "--token-file", join(laptopState, "token"), "--key-file", join(laptopState, "key"),
     "--device", "laptop", "--device-id", claimed.device_id], { encoding: "utf8", timeout: 30_000 }).trim().split("\n").pop());
   laptopSync();
-  const pair = spawn(join(bin, "pkm-sync-client"),
+  pair = spawn(join(bin, "pkm-sync-client"),
     ["add-session", "--state", laptopState, "--server", serverUrl, "--vault-id", claimed.vault_id,
       "--token-file", join(laptopState, "token"), "--key-file", join(laptopState, "key"),
       "--device-id", claimed.device_id], { stdio: ["ignore", "pipe", "pipe"] });
@@ -257,5 +259,7 @@ try {
 } finally {
   if (context) await Promise.race([context.close().catch(() => {}), sleep(4000)]);
   if (server) await Promise.race([server.stop().catch(() => {}), sleep(2000)]);
+  if (pair && pair.exitCode === null) pair.kill("SIGTERM");
+  if (web) await new Promise((done) => web.close(done));
   await rm(work, { recursive: true, force: true });
 }
