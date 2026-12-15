@@ -24,8 +24,8 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{Stream, stream};
 use pkm_sync::{
-    BlobId, DeviceId, EpochPublish, GcReport, KeyEpoch, Push, PushResult, VaultId, VersionId,
-    WrappingKeys, envelope::MAX_BLOB,
+    BlobId, DeviceId, EpochPublish, FileId, FileVersions, GcReport, KeyEpoch, Push, PushResult,
+    VaultId, VersionId, WrappingKeys, envelope::MAX_BLOB,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -249,6 +249,7 @@ pub fn router(server: Arc<Server>) -> Router {
     let vault = Router::new()
         .route("/heads", get(heads))
         .route("/changes", get(changes))
+        .route("/files/{file}/versions", get(file_versions))
         .route("/events", get(events))
         .route("/pairing", post(create_pairing))
         .route("/devices", get(devices))
@@ -1093,6 +1094,24 @@ async fn heads(
     };
     match result.await {
         Ok(heads) => Json(heads).into_response(),
+        Err(response) => response,
+    }
+}
+
+/// One file's whole retained history (T17), oldest first. The versions
+/// are sealed; the server learns nothing from this read.
+async fn file_versions(
+    State(server): State<Arc<Server>>,
+    Path((vault, file)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let (vault, _) = authorize(&server, &vault, &headers).await?;
+        let file: FileId = file.parse().map_err(|_| error_not_found())?;
+        blocking(&server, move |store| store.file_versions(vault, file)).await
+    };
+    match result.await {
+        Ok(versions) => Json(FileVersions { versions }).into_response(),
         Err(response) => response,
     }
 }

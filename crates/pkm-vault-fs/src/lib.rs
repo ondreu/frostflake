@@ -59,6 +59,7 @@ mod typed;
 pub use sync_replica::SyncListing;
 mod tasks;
 mod vector_store;
+mod versions;
 #[cfg(windows)]
 mod windows;
 pub use access::FolderScope;
@@ -112,6 +113,7 @@ pub use typed::{
     default_profile_path, find_profile, profile_hash, read_profile, resolve_now, time_zone_of,
 };
 pub use vector_store::default_index_dir;
+pub use versions::{HistoryError, HistorySource};
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -243,6 +245,12 @@ pub enum VaultError {
     /// The note at a conflict copy's path shares almost no text with the
     /// copy, so it may be a different note: its bytes are not replaced.
     ConflictNoteReplaced,
+    /// Version history was asked of a vault with no history source: an
+    /// unsynced local vault keeps no earlier versions (T17).
+    NoHistory,
+    /// The note has history, but no retained version carries this
+    /// revision (T17).
+    VersionNotFound,
     Io(io::Error),
     Edit(EditError),
 }
@@ -327,6 +335,11 @@ impl fmt::Display for VaultError {
                 "the note at this path shares almost no text with the copy, so it may be a \
                  different note; nothing was written",
             ),
+            Self::NoHistory => formatter.write_str(
+                "this vault keeps no version history: it is not synced, \
+                 so earlier versions are not available",
+            ),
+            Self::VersionNotFound => formatter.write_str("no retained version has this revision"),
             Self::InvalidTaskSettings(message) | Self::InvalidTaskText(message) => {
                 formatter.write_str(message)
             }
@@ -389,6 +402,8 @@ impl VaultError {
             Self::NotAConflictCopy => "not_a_conflict_copy",
             Self::ConflictNoteMoved(_) => "conflict_note_moved",
             Self::ConflictNoteReplaced => "conflict_note_replaced",
+            Self::NoHistory => "no_history",
+            Self::VersionNotFound => "version_not_found",
             Self::NoteType { code, .. } => code,
             Self::ReadOnly => "read_only",
             Self::Daily(error) => error.code(),

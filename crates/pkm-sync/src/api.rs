@@ -4,8 +4,8 @@
 //! mapping here; each supplies only an [`Http`] that sends one request.
 
 use crate::{
-    BlobId, Changes, EpochPublish, EpochPublishResult, Epochs, GcReport, Heads, KeyEpoch, Push,
-    PushResult, VaultId, VersionId, WrappingKeys,
+    BlobId, Changes, EpochPublish, EpochPublishResult, Epochs, FileId, FileVersions, GcReport,
+    Heads, KeyEpoch, Push, PushResult, Sequenced, VaultId, VersionId, WrappingKeys,
     engine::{SyncError, Transport},
 };
 
@@ -251,6 +251,11 @@ impl<H: Http> Transport for ApiTransport<H> {
 
     async fn push(&self, push: &Push) -> Result<PushResult, SyncError> {
         json(&self.post("/versions", push).await?)
+    }
+
+    async fn file_versions(&self, file: FileId) -> Result<Vec<Sequenced>, SyncError> {
+        let page: FileVersions = json(&self.get(&format!("/files/{file}/versions")).await?)?;
+        Ok(page.versions)
     }
 }
 

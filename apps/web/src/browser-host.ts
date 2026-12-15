@@ -1,4 +1,4 @@
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteHost, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type DailySettings, type DeleteNoteRequest, type FileKind, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict } from "../../../packages/ui/src/host.ts";
 import { localNow, type Core, type DetectionRequest } from "./core.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import type { NoteStore } from "./storage.ts";
@@ -241,7 +241,12 @@ const RELEASE_AFTER_MS = 60_000;
 /** A note host backed by browser storage and the shared core compiled to WebAssembly. */
 export function browserHost(
   core: Core, store: NoteStore, onWrite: () => void = () => {}, attachments: AttachmentSource = {},
-  pendingSync?: () => { pendingConflicts(): Promise<PendingConflict[]>; resolvePending(path: string, choice: string): Promise<boolean> } | null,
+  pendingSync?: () => {
+    pendingConflicts(): Promise<PendingConflict[]>;
+    resolvePending(path: string, choice: string): Promise<boolean>;
+    noteVersions(path: string): Promise<NoteVersion[]>;
+    readNoteVersion(path: string, revision: string): Promise<{ path: string; revision: string; source: string }>;
+  } | null,
 ): NoteHost {
   /** Download URLs not yet released; all are revoked when the page goes away. */
   const downloads = new Set<string>();
@@ -673,6 +678,21 @@ export function browserHost(
       const sync = pendingSync?.();
       if (!sync) return [];
       return sync.pendingConflicts();
+    },
+    async listNoteVersions(path) {
+      const sync = pendingSync?.();
+      if (!sync) {
+        throw failed("no_history", "This vault keeps no version history.");
+      }
+      return sync.noteVersions(path);
+    },
+    async readNoteVersion(path, revision) {
+      const sync = pendingSync?.();
+      if (!sync) {
+        throw failed("no_history", "This vault keeps no version history.");
+      }
+      const version = await sync.readNoteVersion(path, revision);
+      return { path: version.path, source: version.source, revision: version.revision };
     },
     async resolvePendingConflict(path, choice) {
       const sync = pendingSync?.();

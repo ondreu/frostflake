@@ -376,6 +376,39 @@ impl SyncService {
         Ok(done)
     }
 
+    /// A note's retained versions on the server (T17), newest first.
+    /// Holds the rounds gate like the pending-conflict reads, so the
+    /// listing cannot interleave with a round's state save.
+    pub fn note_versions(
+        &self,
+        path: &str,
+    ) -> Result<Vec<pkm_core::versions::NoteVersion>, pkm_vault_fs::HistoryError> {
+        let _hold = self
+            .shared
+            .rounds_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (transport, keys, replica) = self.pending_parts();
+        let engine = self.pending_engine(&transport, &keys, &replica);
+        block_on(engine.list_note_versions(path)).map_err(history_error)
+    }
+
+    /// One retained version's bytes by its listing revision (T17).
+    pub fn read_note_version(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, pkm_vault_fs::HistoryError> {
+        let _hold = self
+            .shared
+            .rounds_gate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (transport, keys, replica) = self.pending_parts();
+        let engine = self.pending_engine(&transport, &keys, &replica);
+        block_on(engine.read_note_version(path, revision)).map_err(history_error)
+    }
+
     fn pending_engine<'a>(
         &'a self,
         transport: &'a HttpTransport,
@@ -464,6 +497,21 @@ impl Drop for SyncService {
     fn drop(&mut self) {
         self.shared.lock().stop = true;
         self.shared.changed.notify_all();
+    }
+}
+
+/// Maps an engine history error to the vault's typed shape, keeping the
+/// message free of keys and note bytes (the engine's messages already
+/// are; only their kind is mapped here).
+fn history_error(error: SyncError) -> pkm_vault_fs::HistoryError {
+    match error {
+        SyncError::State(message) if message.contains("is not synced") => {
+            pkm_vault_fs::HistoryError::NoHistory
+        }
+        SyncError::State(message) if message.contains("has no version") => {
+            pkm_vault_fs::HistoryError::NotFound
+        }
+        other => pkm_vault_fs::HistoryError::Failed(other.to_string()),
     }
 }
 

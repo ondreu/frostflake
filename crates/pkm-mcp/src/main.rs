@@ -1055,6 +1055,52 @@ struct ResolvePending {
     choice: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct NoteVersionRef {
+    /// Path to a Markdown file relative to the vault root.
+    path: String,
+}
+
+/// One retained version of a note (`read_note_version` reads it).
+#[derive(Deserialize, JsonSchema)]
+struct NoteVersionRead {
+    /// Path to a Markdown file relative to the vault root.
+    path: String,
+    /// The revision from `list_note_versions`, or the revision a since-
+    /// replaced `read_note` returned.
+    revision: String,
+}
+
+/// The sync source behind this process as the vault's history source
+/// (T17): absent when the vault does not sync, which is the typed
+/// `no_history` answer the façade turns into an error.
+struct McpHistory(Option<Replica>);
+
+impl pkm_vault_fs::HistorySource for McpHistory {
+    fn versions(
+        &self,
+        path: &str,
+    ) -> Result<Vec<pkm_core::versions::NoteVersion>, pkm_vault_fs::HistoryError> {
+        match &self.0 {
+            Some(Replica::Server(service)) => service.note_versions(path),
+            Some(Replica::Mesh(service)) => service.note_versions(path),
+            None => Err(pkm_vault_fs::HistoryError::NoHistory),
+        }
+    }
+
+    fn version_bytes(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, pkm_vault_fs::HistoryError> {
+        match &self.0 {
+            Some(Replica::Server(service)) => service.read_note_version(path, revision),
+            Some(Replica::Mesh(service)) => service.read_note_version(path, revision),
+            None => Err(pkm_vault_fs::HistoryError::NoHistory),
+        }
+    }
+}
+
 fn vault_error_value(error: &VaultError) -> serde_json::Value {
     json!({"error": error.code(), "message": error.to_string()})
 }
@@ -1112,6 +1158,8 @@ impl Server {
             tool_router.remove_route("list_sync_conflicts");
             tool_router.remove_route("list_pending_conflicts");
             tool_router.remove_route("resolve_pending_conflict");
+            tool_router.remove_route("list_note_versions");
+            tool_router.remove_route("read_note_version");
         }
         if !allow_write {
             tool_router.remove_route("resolve_pending_conflict");
@@ -1269,6 +1317,56 @@ impl Server {
     )]
     async fn list_pending_conflicts(&self) -> Result<CallToolResult, ErrorData> {
         self.list_sync_conflicts().await
+    }
+
+    #[tool(
+        description = "List a note's retained versions in sync history, newest first: revision (the plaintext hash read_note_version takes, and the revision an earlier read_note returned), time (the writing device's display clock; empty for mesh history, which keeps no clock), device (the writing device's name), and size in bytes. Every retained version is listed, including both sides of a pending conflict. A vault that does not sync answers no_history. Read-only; restoring is an ordinary edit_note of the version's source at the note's current revision.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_note_versions(
+        &self,
+        input: Parameters<NoteVersionRef>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let vault = Arc::clone(&self.vault);
+        let source = McpHistory(self.sync.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            let versions = vault.note_versions(&source, &input.path)?;
+            Ok::<_, VaultError>(json!({ "path": input.path, "versions": versions }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Version list task failed", None))?;
+        vault_result(result)
+    }
+
+    #[tool(
+        description = "Read one retained version of a note by its revision (from list_note_versions, or a revision an earlier read_note returned): returns its source text and revision. A deleted version reads back as empty text. An unknown revision answers version_not_found; a vault that does not sync answers no_history. Read-only; restoring is an ordinary edit_note of this source at the note's current revision, after the user confirms.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_note_version(
+        &self,
+        input: Parameters<NoteVersionRead>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let vault = Arc::clone(&self.vault);
+        let source = McpHistory(self.sync.clone());
+        let result = tokio::task::spawn_blocking(move || {
+            let bytes = vault.read_note_version(&source, &input.path, &input.revision)?;
+            let source_text = String::from_utf8(bytes).map_err(|_| {
+                VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "this version is not UTF-8 text",
+                ))
+            })?;
+            Ok::<_, VaultError>(json!({
+                "path": input.path,
+                "revision": input.revision,
+                "source": source_text,
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Version read task failed", None))?;
+        vault_result(result)
     }
 
     #[tool(

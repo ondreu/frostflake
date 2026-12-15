@@ -122,9 +122,40 @@ struct StoreState {
 /// passages.
 const COMPACT_FACTOR: usize = 2;
 
-/// BM25 terms of chunks seen so far, keyed like vectors by chunk text hash.
+/// BM25 terms of chunks seen so far, keyed like vectors by chunk text hash,
+/// and the per-note search candidates behind them. Both are derived data,
+/// shared between views of a vault so each client ranks and parses once.
 #[derive(Default)]
-pub(crate) struct TermCache(Mutex<HashMap<String, Arc<TermCounts>>>);
+pub(crate) struct TermCache {
+    terms: Mutex<HashMap<String, Arc<TermCounts>>>,
+    candidates: CandidateCache,
+}
+
+/// One note's criteria-independent search data: its parsed passages with
+/// chunk text and keys, its tags, and its source (for criteria checks that
+/// read frontmatter again). Kept in [`CandidateCache`] under the file's
+/// [`Stamp`](crate::sync_replica::Stamp), so a search over an unchanged
+/// vault does not re-read and re-parse every note (December 12 perf work:
+/// a repeat search on a 10,000-note vault fell from ~520 ms to the cost of
+/// walking the tree and re-scoring).
+struct CachedNote {
+    /// The file as read; a note that changed while it was read is stored
+    /// under `Stamp::NEVER` and re-read next time.
+    stamp: crate::sync_replica::Stamp,
+    /// (key, passage, chunk) per passage, in source order.
+    passages: Vec<(String, Passage, String)>,
+    revision: Arc<str>,
+    meta: Arc<NoteMeta>,
+    /// Normalized tags, for the per-query tag filter.
+    tags: Arc<[String]>,
+    /// The note source, for frontmatter criteria checks.
+    source: Arc<str>,
+}
+
+/// Per-note search candidates seen so far, by vault path. Derived data,
+/// never in the vault; shared between views of a vault like the term cache.
+#[derive(Default)]
+pub(crate) struct CandidateCache(Mutex<HashMap<String, Arc<CachedNote>>>);
 
 struct Candidate {
     /// SHA-256 of `chunk`, the key for cached terms and vectors.
@@ -225,52 +256,99 @@ impl Vault {
         let (folder, required, properties) = normalized_parts(criteria);
         let tag_match = criteria.tag_match;
         let mut candidates = Vec::new();
+        let mut cache = self
+            .terms
+            .candidates
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("candidate cache poisoned"))?;
+        let mut visited: Vec<String> = Vec::new();
         visit_notes(
             &self.root,
             "",
             &self.access,
             &mut |directory, name, path| {
-                let note = match load_note(directory, name.as_ref()) {
-                    Ok((note, _)) => note,
-                    Err(VaultError::NotRegularFile) => return Ok(()),
-                    Err(VaultError::Io(error))
-                        if matches!(
-                            error.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                        ) =>
-                    {
-                        return Ok(());
+                let stamp = crate::sync_replica::Stamp::read(directory, name)?;
+                let cached = cache
+                    .get(path)
+                    .filter(|entry| entry.stamp == stamp)
+                    .map(Arc::clone);
+                let entry = match cached {
+                    Some(entry) => entry,
+                    None => {
+                        let (note, file) = match load_note(directory, name.as_ref()) {
+                            Ok(loaded) => loaded,
+                            Err(VaultError::NotRegularFile) => return Ok(()),
+                            Err(VaultError::Io(error))
+                                if matches!(
+                                    error.kind(),
+                                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                                ) =>
+                            {
+                                return Ok(());
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        let parsed = parse_note(path, note.source());
+                        let passages: Vec<(String, Passage, String)> = parsed
+                            .passages
+                            .iter()
+                            .map(|passage| {
+                                let chunk = parsed.chunk_text(passage);
+                                let key = pkm_core::Note::from_source(chunk.clone())
+                                    .revision()
+                                    .to_string();
+                                (key, passage.clone(), chunk)
+                            })
+                            .collect();
+                        // A note that changed while it was read is re-read
+                        // next time, never served stale.
+                        let after = crate::sync_replica::Stamp::of_file(&file)?;
+                        let kept = if after == stamp {
+                            stamp
+                        } else {
+                            crate::sync_replica::Stamp::NEVER
+                        };
+                        let entry = Arc::new(CachedNote {
+                            stamp: kept,
+                            passages,
+                            revision: note.revision().to_string().into(),
+                            meta: Arc::new(parsed.meta.clone()),
+                            tags: pkm_retrieval::metadata::tags(note.source()).into(),
+                            source: Arc::<str>::from(note.source()),
+                        });
+                        cache.insert(path.to_owned(), Arc::clone(&entry));
+                        entry
                     }
-                    Err(error) => return Err(error),
                 };
-                let parsed = parse_note(path, note.source());
-                let tagged = required.is_empty() || {
-                    let tags = pkm_retrieval::metadata::tags(note.source());
-                    tags_pass(&tags, &required, tag_match)
-                };
+                visited.push(path.to_owned());
+                let tagged = required.is_empty() || tags_pass(&entry.tags, &required, tag_match);
                 let criteria_ok =
-                    note_passes_criteria(path, note.source(), &folder, &properties, criteria);
+                    note_passes_criteria(path, &entry.source, &folder, &properties, criteria);
                 let path: Arc<str> = path.into();
-                let revision: Arc<str> = note.revision().to_string().into();
-                let meta = Arc::new(parsed.meta.clone());
-                for passage in &parsed.passages {
-                    let chunk = parsed.chunk_text(passage);
+                for (key, passage, chunk) in &entry.passages {
                     candidates.push(Candidate {
-                        key: pkm_core::Note::from_source(chunk.clone())
-                            .revision()
-                            .to_string(),
+                        key: key.clone(),
                         tagged,
                         criteria_ok,
                         path: Arc::clone(&path),
-                        revision: Arc::clone(&revision),
-                        meta: Arc::clone(&meta),
-                        chunk,
+                        revision: Arc::clone(&entry.revision),
+                        meta: Arc::clone(&entry.meta),
                         passage: passage.clone(),
+                        chunk: chunk.clone(),
                     });
                 }
                 Ok(())
             },
         )?;
+        if cache.len() > 2 * visited.len() + 1024 {
+            // Forget notes that are gone, like the tag cache does. A narrower
+            // client also evicts entries a wider one reads again later.
+            let live: std::collections::HashSet<&str> =
+                visited.iter().map(String::as_str).collect();
+            cache.retain(|path, _| live.contains(path.as_str()));
+        }
+        drop(cache);
         Ok(candidates)
     }
 
@@ -453,7 +531,7 @@ impl Vault {
     fn bm25(&self, candidates: &[Candidate]) -> Result<Bm25, VaultError> {
         let mut cache = self
             .terms
-            .0
+            .terms
             .lock()
             .map_err(|_| io::Error::other("term cache poisoned"))?;
         let documents: Vec<Arc<TermCounts>> = candidates

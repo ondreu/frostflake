@@ -288,6 +288,50 @@ impl MeshService {
         Ok(done)
     }
 
+    /// A note's retained mesh versions (T17), newest first. The writing
+    /// device's roster name replaces the author label the replica
+    /// reports; a removed or unknown author's label is kept as is.
+    pub fn note_versions(
+        &self,
+        path: &str,
+    ) -> Result<Vec<pkm_core::versions::NoteVersion>, pkm_vault_fs::HistoryError> {
+        let state = lock(&self.state);
+        let mut versions = state.device.replica.note_versions(path);
+        if versions.is_empty() {
+            return Err(pkm_vault_fs::HistoryError::NoHistory);
+        }
+        let named = state.device.roster.named();
+        for version in &mut versions {
+            // The replica reports the author label (device hex, plus an
+            // incarnation suffix); the roster names the device key.
+            let key_hex = version
+                .device
+                .split(" (incarnation ")
+                .next()
+                .unwrap_or(&version.device);
+            if let Some(member) = pkm_mesh::MemberKey::from_hex(key_hex)
+                && let Some(name) = named.get(&member)
+            {
+                version.device = name.clone();
+            }
+        }
+        Ok(versions)
+    }
+
+    /// One retained mesh version's bytes by its listing revision (T17).
+    pub fn read_note_version(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, pkm_vault_fs::HistoryError> {
+        let state = lock(&self.state);
+        state
+            .device
+            .replica
+            .read_note_version(path, revision)
+            .ok_or(pkm_vault_fs::HistoryError::NotFound)
+    }
+
     fn stopped(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
     }

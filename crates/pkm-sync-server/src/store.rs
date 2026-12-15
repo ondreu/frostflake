@@ -1470,6 +1470,36 @@ impl Store {
         })
     }
 
+    /// A file's whole retained history (T17), oldest first by sequence;
+    /// the client reverses it for display. Every version the server kept
+    /// is listed, heads and superseded alike: the absent side of a
+    /// pending conflict lives here. An unknown file is `NotFound`.
+    pub fn file_versions(&self, vault: VaultId, file: FileId) -> Result<Vec<Sequenced>> {
+        let mut database = self.database();
+        let transaction = database.transaction()?;
+        let exists: Option<i64> = transaction
+            .query_row(
+                "SELECT 1 FROM heads WHERE vault_id = ?1 AND file_id = ?2",
+                params![vault.to_string(), file.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if exists.is_none() {
+            transaction.commit()?;
+            return Err(StoreError::NotFound);
+        }
+        let mut versions = query_versions(
+            &transaction,
+            "SELECT v.seq, h.created_seq, v.body FROM versions v
+             JOIN heads h ON h.vault_id = v.vault_id AND h.file_id = v.file_id
+             WHERE v.vault_id = ?1 AND v.file_id = ?2 ORDER BY v.seq",
+            params![vault.to_string(), file.to_string()],
+        )?;
+        with_sources(&transaction, vault, &mut versions)?;
+        transaction.commit()?;
+        Ok(versions)
+    }
+
     fn blob_path(&self, vault: VaultId, blob: BlobId) -> PathBuf {
         let name = blob.to_string();
         self.root

@@ -88,6 +88,16 @@ impl Transport for Direct<'_> {
         }
         Ok(result)
     }
+    async fn file_versions(
+        &self,
+        file: pkm_sync::FileId,
+    ) -> Result<Vec<pkm_sync::Sequenced>, SyncError> {
+        let versions = self
+            .store()
+            .file_versions(self.vault, file)
+            .map_err(server)?;
+        Ok(versions)
+    }
 }
 
 #[derive(Default)]

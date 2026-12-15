@@ -463,7 +463,7 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
 - Files: docs only, unless (b) is chosen (then `apps/web/src/storage.ts` +
   `browser-host.ts` new methods).
 
-### T17. Version history read/restore over sync versions (unblocks spec item 10)
+### T17. Version history read/restore over sync versions (unblocks spec item 10) — READY
 
 - Goal: `list_note_versions(path) -> [{revision, time, device, size}]`,
   `read_note_version(path, revision)`, restore = write that source as a
@@ -476,6 +476,21 @@ unblocking the Codex UI chunks (A first, then B/C, E, F/G, H, I).
 - Tests: two synced edits → two versions listed; restore creates a third
   version equal to the first; unsynced local vault → typed `no_history`.
 - Note: largest task here; schedule after T1–T5.
+- Status (December 12): done, branch `iris/t17-version-history`. Core:
+  `pkm_core::versions::NoteVersion`; sync engine
+  `list_note_versions`/`read_note_version` over the new server
+  `GET /files/{file_id}/versions` endpoint (every retained version,
+  sealed; an older server falls back to the changes feed); mesh
+  `Replica::note_versions`/`read_note_version` over the append-only logs
+  (the one retention reader compaction can change). Façade:
+  `Vault::note_versions`/`read_note_version`/`restore_note_version` with
+  scope checks and typed `no_history`/`version_not_found`; restore is an
+  ordinary revision-checked whole-file edit. Hosts: desktop commands
+  `note_versions`/`read_note_version`/`restore_note_version`, web
+  `listNoteVersions`/`readNoteVersion` WASM bindings through
+  `SyncRunner`/worker (restore via `editNote`), optional `NoteHost`
+  methods; MCP read-only `list_note_versions`/`read_note_version`
+  (restore via `edit_note`). No UI (Codex owns the history screen).
 
 ### Explicitly not core tasks (Codex/UI owns, no core gap)
 

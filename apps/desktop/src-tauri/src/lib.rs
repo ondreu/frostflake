@@ -1512,6 +1512,122 @@ async fn pending_conflicts(
     .await
 }
 
+/// A note's retained versions in sync history (T17), newest first.
+/// An unsynced vault answers `no_history`.
+#[tauri::command]
+async fn note_versions(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Vec<pkm_core::versions::NoteVersion>, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    let sync = open.sync();
+    let mesh = open.mesh();
+    vault_task(move || {
+        let history = DesktopHistory { sync, mesh };
+        vault.note_versions(&history, &path)
+    })
+    .await
+}
+
+/// One retained version's bytes by its listing revision (T17), as the
+/// note's source text. A deleted version reads back as empty text.
+#[tauri::command]
+async fn read_note_version(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+) -> Result<String, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    let sync = open.sync();
+    let mesh = open.mesh();
+    vault_task(move || {
+        let history = DesktopHistory { sync, mesh };
+        let bytes = vault.read_note_version(&history, &path, &revision)?;
+        String::from_utf8(bytes).map_err(|_| {
+            VaultError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "this version is not UTF-8 text",
+            ))
+        })
+    })
+    .await
+}
+
+/// Restores a retained version as the note's next version (T17):
+/// history only grows, and the write is the ordinary revision-checked
+/// edit. Refused while the vault is read-only or out of write scope.
+#[tauri::command]
+async fn restore_note_version(
+    session: tauri::State<'_, Session>,
+    path: String,
+    revision: String,
+) -> Result<Snapshot, CommandError> {
+    let open = session.current()?;
+    require_writable(&open)?;
+    if !open.vault.can_write_path(&path) {
+        return Err(failed(
+            "out_of_scope",
+            "This client may not write that note.",
+        ));
+    }
+    let vault = Arc::clone(&open.vault);
+    let sync = open.sync();
+    let mesh = open.mesh();
+    let snapshot_path = path.clone();
+    let result = vault_task(move || {
+        let history = DesktopHistory { sync, mesh };
+        vault.restore_note_version(&history, &path, &revision)
+    })
+    .await;
+    if result.is_ok() {
+        open.wrote();
+    }
+    result.map(|receipt| {
+        let mut snapshot = Snapshot::new(snapshot_path, receipt.note);
+        snapshot.recovery_id = receipt.recovery_id;
+        snapshot
+    })
+}
+
+/// The desktop's history sources (T17): the running sync service, the
+/// running mesh service, or none — an unsynced vault answers
+/// `no_history` through the vault façade.
+struct DesktopHistory {
+    sync: Option<Arc<SyncService>>,
+    mesh: Option<Arc<sync_setup::MeshRun>>,
+}
+
+impl pkm_vault_fs::HistorySource for DesktopHistory {
+    fn versions(
+        &self,
+        path: &str,
+    ) -> Result<Vec<pkm_core::versions::NoteVersion>, pkm_vault_fs::HistoryError> {
+        if let Some(service) = &self.sync {
+            return service.note_versions(path);
+        }
+        if let Some(run) = &self.mesh {
+            return run.service.note_versions(path);
+        }
+        Err(pkm_vault_fs::HistoryError::NoHistory)
+    }
+
+    fn version_bytes(
+        &self,
+        path: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, pkm_vault_fs::HistoryError> {
+        if let Some(service) = &self.sync {
+            return service.read_note_version(path, revision);
+        }
+        if let Some(run) = &self.mesh {
+            return run.service.read_note_version(path, revision);
+        }
+        Err(pkm_vault_fs::HistoryError::NoHistory)
+    }
+}
+
 /// Answers a pending conflict: keep_shown / keep_other / keep_both, one
 /// revision-checked write (the shown side stays in history).
 #[tauri::command]
@@ -2909,6 +3025,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         resolve_conflict,
         pending_conflicts,
         resolve_pending,
+        note_versions,
+        read_note_version,
+        restore_note_version,
         attachments::file_kind,
         attachments::read_attachment,
         attachments::read_text,

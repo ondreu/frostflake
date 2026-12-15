@@ -118,6 +118,14 @@ pub struct Changes {
     pub rewound: bool,
 }
 
+/// `GET /files/{file_id}/versions`: one file's whole retained history,
+/// oldest first by sequence (T17). Sealed like every other version; the
+/// server sees neither paths nor metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileVersions {
+    pub versions: Vec<Sequenced>,
+}
+
 /// `POST /versions`: one group, or one version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Push {

@@ -353,11 +353,12 @@ fn a_bare_name_that_becomes_ambiguous_gets_a_path() {
         serde_json::to_value(vault.apply_batch(move_request("a", updates)).unwrap()).unwrap();
     assert_eq!(applied["items"][0]["status"], "applied", "{applied}");
     // After the move the bare name would mean Research/Spills.md (the
-    // shorter path), so the link names the moved note by path; the other
-    // link is untouched.
+    // shorter path), so the link names the moved note by the shortest
+    // unambiguous path (A2, December 12: `2026/Spills`, not the full
+    // path); the other link is untouched.
     assert_eq!(
         fs::read_to_string(root.path().join("Procedures/Kit.md")).unwrap(),
-        "Use [[Archive/2026/Spills]] and [[Research/Spills|the study]].\n"
+        "Use [[2026/Spills]] and [[Research/Spills|the study]].\n"
     );
     assert_eq!(
         fs::read_to_string(root.path().join("Archive/2026/Spills.md")).unwrap(),
