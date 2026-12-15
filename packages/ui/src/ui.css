@@ -1057,7 +1057,7 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
   letter-spacing: .09em; text-transform: uppercase; font-weight: 650;
 }
 .slash-item {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; width: 100%; min-height: 44px;
   padding: 6px 8px; border: 0; border-radius: var(--r-ctrl);
   background: transparent; color: inherit; text-align: left; cursor: pointer;
 }
@@ -1068,9 +1068,17 @@ dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }
   border-radius: 7px; background: var(--panel-3); color: var(--accent-ink);
 }
 .slash-icon svg.icon { width: 16px; height: 16px; }
-.slash-text { display: grid; gap: 1px; min-width: 0; }
-.slash-text strong { font-weight: 550; color: var(--ink); }
-.slash-text small { color: var(--muted); font-size: 11px; }
+/* One row per item: icon plus label, with a long name truncated, never wrapped. */
+.slash-text { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; }
+.slash-text strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--ink); }
+/* Floating menus use the coordinates supplied by anchorFloating, so they open
+   under their trigger on desktop and phone instead of at the toolbar's start. */
+.format-bar .format-menu {
+  position: fixed;
+  left: var(--menu-left, 8px);
+  top: var(--menu-top, 8px);
+  max-width: min(280px, calc(100vw - 16px));
+}
 .slash-empty { margin: 4px 8px 8px; color: var(--muted); font-size: 12px; }
 @media (max-width: 820px) {
   .phone-shell .slash-item { min-height: 48px; }

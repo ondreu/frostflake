@@ -259,6 +259,18 @@ export function draftForOpen(draft: NoteDraft | null | undefined, path: string):
 }
 
 /**
+/**
+ * A fragment the save path could not map that is only Markdown punctuation
+ * (a bare "-", "> ", "- [ ] ") is syntax, not the user's unsaved words.
+ * Reporting it as "Your text was not saved: -" is a false alarm.
+ */
+export function isMarkerOnlyLostText(text: string): boolean {
+  const value = text.trim();
+  if (value.length === 0 || value.length > 16) return false;
+  return /^[>+\-*#\[\]!.\s\d]+$/.test(value) && /[>+\-*#\[\]!.]/.test(value);
+}
+
+/**
  * The text the conflict banner holds for a draft: the whole note the
  * editor held, in preference to any fragment list a refused save produced.
  */

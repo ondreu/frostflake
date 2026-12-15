@@ -2540,6 +2540,10 @@ Gate 49085865667 on `5ccfe29`: the two-app scenario itself passed ("Two desktop 
 
 - Size gate: `pkm_web.wasm` unchanged at 466,275 Brotli bytes (cap 570,000). The lazy `pkm_sheets_web.wasm` measured 115,658 Brotli bytes after the CSV block ABI, up from 98,920 on `origin/main`; its module cap moved 104,000 -> 120,000 with the measurement recorded in `crates/pkm-syntax/harness/wasm-size.mjs` (the same precedent as Mermaid). No WASM imports.
 
+## Editor fixes (iris/fix-editor-1214, 14 December 2026)
+
+Local `node --experimental-strip-types --test packages/ui/tests/*.test.ts` on the branch: 426 pass, 0 fail. RED was watched on `c0fdb39e7958dd88c17174e4567238e02ee48fa6` before the fixes: `awd``awdawdaw``**da**XX` instead of `awd``awdawdaw``**da**``XX```, 13 slash items instead of 15, and the soft-break assertion (CI run 49388134376). The exact text/Enter/text/Enter sequence is checked in the browser by `scripts/web_drafts.mjs --enter-lines-only`, wired into `scripts/web_checks.sh`: editor content and file bytes after settling, then after a reload. No change rebuilds or enlarges `pkm_web.wasm`; the cap is untouched.
+
 ## Misc, F15-F18, F22 and jargon pass (branch `iris/fix-misc-1214`)
 
 - Local contract tests: `node --experimental-strip-types --test packages/ui/tests/display-copy.test.ts` RED exit 1 (assertions on empty helper returns) before the implementation, GREEN exit 0 (7/7) after; full shared UI suite 443 passed / 0 failed after each pushed fix.

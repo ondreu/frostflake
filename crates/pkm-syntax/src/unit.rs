@@ -168,13 +168,13 @@ fn render(source: &str, tree: &Tree, range: Range<usize>) -> Vec<Inline> {
     let mut at = range.start;
     for (start, end, id) in top {
         if start > at {
-            push_text(&mut out, &source[at..start], at, start);
+            push_text(&mut out, source, &source[at..start], at, start);
         }
         render_node(source, tree, id, &mut out);
         at = end;
     }
     if at < range.end {
-        push_text(&mut out, &source[at..range.end], at, range.end);
+        push_text(&mut out, source, &source[at..range.end], at, range.end);
     }
     out
 }
@@ -210,10 +210,16 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
     let raw = &source[range.clone()];
     let (start, end) = (range.start, range.end);
     match tree.kind(id) {
-        Kind::Text => push_text(out, raw, start, end),
-        Kind::Escape => push_text(out, raw.strip_prefix('\\').unwrap_or(raw), start, end),
-        Kind::Entity => push_text(out, raw, start, end),
-        Kind::SoftBreak => push_text(out, " ", start, end),
+        Kind::Text => push_text(out, source, raw, start, end),
+        Kind::Escape => push_text(
+            out,
+            source,
+            raw.strip_prefix('\\').unwrap_or(raw),
+            start,
+            end,
+        ),
+        Kind::Entity => push_text(out, source, raw, start, end),
+        Kind::SoftBreak => push_text(out, source, " ", start, end),
         Kind::HardBreak => out.push(Inline::Br { start, end }),
         Kind::CodeSpan => {
             let ticks = raw.chars().take_while(|c| *c == '`').count();
@@ -322,7 +328,7 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
                 start,
                 end,
             }),
-            _ => push_text(out, raw, start, end),
+            _ => push_text(out, source, raw, start, end),
         },
         Kind::InlineMath => match split_math(raw) {
             Some((tex, display)) => out.push(Inline::Math {
@@ -331,10 +337,10 @@ fn render_node(source: &str, tree: &Tree, id: NodeId, out: &mut Vec<Inline>) {
                 start,
                 end,
             }),
-            None => push_text(out, raw, start, end),
+            None => push_text(out, source, raw, start, end),
         },
-        Kind::HtmlInline => push_text(out, raw, start, end),
-        _ => push_text(out, raw, start, end),
+        Kind::HtmlInline => push_text(out, source, raw, start, end),
+        _ => push_text(out, source, raw, start, end),
     }
 }
 
@@ -450,13 +456,13 @@ fn render_children(source: &str, tree: &Tree, id: NodeId, range: Range<usize>) -
             continue;
         }
         if start > at {
-            push_text(&mut out, &source[at..start], at, start);
+            push_text(&mut out, source, &source[at..start], at, start);
         }
         render_node(source, tree, child, &mut out);
         at = end;
     }
     if at < range.end {
-        push_text(&mut out, &source[at..range.end], at, range.end);
+        push_text(&mut out, source, &source[at..range.end], at, range.end);
     }
     out
 }
@@ -489,11 +495,54 @@ fn split_math(raw: &str) -> Option<(String, bool)> {
     }
 }
 
-fn push_text(out: &mut Vec<Inline>, text: &str, start: usize, end: usize) {
+/** True when the next content byte after a gap already starts with whitespace
+ * (allowing a quote marker in between), so no extra separator is needed. */
+fn next_is_space(source: &str, at: usize) -> bool {
+    let bytes = source.as_bytes();
+    let mut cursor = at;
+    while cursor < bytes.len() && bytes[cursor] == b'>' {
+        cursor += 1;
+    }
+    cursor < bytes.len() && bytes[cursor].is_ascii_whitespace()
+}
+
+fn push_text(out: &mut Vec<Inline>, source: &str, text: &str, start: usize, end: usize) {
     let mut cleaned = String::new();
-    for (index, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
-        let line = line.trim_end_matches('\r');
-        if index > 0 && !cleaned.is_empty() {
+    // The bytes of the first line break in this gap: a separator space may
+    // cover the break itself, but never the container prefix after it.
+    let break_end = text.find('\n').map(|at| start + at + 1);
+    let mut indentation_only = false;
+    let mut line_start = start;
+    for (index, segment) in text.split_inclusive('\n').enumerate() {
+        // The text may be transformed (an escape has lost its backslash, a
+        // soft break is a space), so clean the segment itself, not a re-slice
+        // of the source. `line_start` is only for the whitespace lookahead.
+        let line = segment
+            .strip_suffix('\n')
+            .unwrap_or(segment)
+            .trim_end_matches('\r');
+        // A break is a word separator only when neither side already ends in
+        // whitespace: trailing spaces before a newline are the author's own
+        // spacing (and a hard break), not another space to add.
+        let after_space = cleaned.ends_with(char::is_whitespace);
+        let before_space = cleaned.is_empty()
+            && out.last().is_some_and(|node| match node {
+                Inline::Text { text, .. } => text.ends_with(char::is_whitespace),
+                _ => false,
+            });
+        let next_indented = line.starts_with([' ', '\t']);
+        let marked_space = line
+            .trim_start_matches([' ', '\t'])
+            .strip_prefix('>')
+            .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace));
+        let next_space = next_is_space(source, line_start);
+        if index > 0
+            && !after_space
+            && !before_space
+            && !next_indented
+            && !marked_space
+            && !next_space
+        {
             cleaned.push(' ');
         }
         let spaces = line.len() - line.trim_start_matches(' ').len();
@@ -506,24 +555,47 @@ fn push_text(out: &mut Vec<Inline>, text: &str, start: usize, end: usize) {
         } else {
             cleaned.push_str(line);
         }
+        // Indentation on a continuation line is layout, not several visible
+        // spaces; one separating space is enough.
+        if index > 0 && next_indented && cleaned.chars().all(|c| c == ' ') {
+            indentation_only = true;
+        }
+        line_start += segment.len();
+    }
+    // `split_inclusive` has no trailing empty item, but a final line break is
+    // still a word separator when nothing follows it in this gap.
+    if text.ends_with('\n') {
+        let after_space = cleaned.ends_with(char::is_whitespace);
+        let before_space = cleaned.is_empty()
+            && out.last().is_some_and(|node| match node {
+                Inline::Text { text, .. } => text.ends_with(char::is_whitespace),
+                _ => false,
+            });
+        if !after_space && !before_space && !next_is_space(source, end) {
+            cleaned.push(' ');
+        }
     }
     if cleaned.is_empty() {
         return;
     }
+    // One separator is enough, and it ends at the line break, not at the
+    // container prefix that follows it.
+    let only_space = cleaned == " " || (indentation_only && cleaned.chars().all(|c| c == ' '));
+    let (text, end) = if only_space {
+        (" ".to_owned(), break_end.unwrap_or(end))
+    } else {
+        (cleaned, end)
+    };
     match out.last_mut() {
         Some(Inline::Text {
             text: last,
             end: last_end,
             ..
         }) if *last_end == start => {
-            last.push_str(&cleaned);
+            last.push_str(&text);
             *last_end = end;
         }
-        _ => out.push(Inline::Text {
-            text: cleaned,
-            start,
-            end,
-        }),
+        _ => out.push(Inline::Text { text, start, end }),
     }
 }
 
@@ -888,6 +960,78 @@ mod unit_tests {
                 }
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_soft_break_between_words_becomes_a_space() {
+        // A line break inside one paragraph is a word separator in the
+        // preview, not a glue for the words on either side.
+        let source = "You can edit or\ndelete.";
+        let tree = parse(source);
+        let data = unit_data(source, &tree, 0..source.len());
+        let text: String = data
+            .inline
+            .iter()
+            .map(|node| match node {
+                Inline::Text { text, .. } | Inline::Code { text, .. } => text.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(text, "You can edit or delete.", "{:?}", data.inline);
+    }
+
+    #[test]
+    fn soft_break_spans_never_cover_container_prefixes() {
+        // A break between words adds a space. That space may cover the line
+        // ending, but never the '>' or indentation that starts the next line;
+        // an edit to the space must not rewrite a container marker.
+        for (source, expected) in [
+            ("> quoted\n> more", "quoted more"),
+            ("- item\n  continued", "- item continued"),
+            ("- item\ncontinued", "- item continued"),
+        ] {
+            let tree = parse(source);
+            let data = unit_data(source, &tree, 0..source.len());
+            let mut shown = String::new();
+            let mut spans = Vec::new();
+            for node in &data.inline {
+                match node {
+                    Inline::Text { text, start, end } | Inline::Code { text, start, end } => {
+                        shown.push_str(text);
+                        spans.push((*start, *end));
+                    }
+                    other => panic!("unexpected inline node: {other:?}"),
+                }
+            }
+            assert_eq!(shown, expected, "{source:?}");
+
+            let bytes = source.as_bytes();
+            let quote_markers: Vec<usize> = bytes
+                .iter()
+                .enumerate()
+                .filter_map(|(at, byte)| (*byte == b'>').then_some(at))
+                .collect();
+            let mut indent = Vec::new();
+            for (at, byte) in bytes.iter().enumerate() {
+                if *byte == b'\n' {
+                    indent.extend(
+                        bytes[at + 1..]
+                            .iter()
+                            .take_while(|next| **next == b' ')
+                            .enumerate()
+                            .map(|(offset, _)| at + 1 + offset),
+                    );
+                }
+            }
+            for (start, end) in spans {
+                for marker in quote_markers.iter().chain(indent.iter()) {
+                    assert!(
+                        start >= *marker || end <= *marker,
+                        "{source:?}: span {start}..{end} covers container byte {marker}",
+                    );
+                }
+            }
         }
     }
 

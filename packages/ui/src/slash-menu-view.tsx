@@ -1,4 +1,5 @@
 import { Icon, iconFor } from "./icons";
+import { anchorFloating } from "./menu-anchor";
 import { SLASH_GROUPS, filterItems, filterLanguages, type SlashItem } from "./slash-menu";
 
 /** What the editor tells the card to draw. Positions are viewport pixels. */
@@ -23,9 +24,11 @@ const HEIGHT = 340;
 
 /** Keeps the card on screen, above the caret when there is no room below. */
 function place(x: number, y: number) {
-  const left = Math.max(8, Math.min(x, window.innerWidth - WIDTH - 8));
-  const top = y + HEIGHT + 8 > window.innerHeight ? Math.max(8, y - HEIGHT - 16) : y + 4;
-  return { left, top };
+  return anchorFloating(
+    { left: x, top: y, right: x, bottom: y, width: 0, height: 0 },
+    { width: WIDTH, height: HEIGHT },
+    { width: window.innerWidth, height: window.innerHeight },
+  );
 }
 
 /** The floating card: grouped items or the code language picker. */
@@ -36,6 +39,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
   const row = (index: number, icon: string, label: string, description: string, id: string) => (
     <button key={id} type="button" role="option" aria-selected={index === state.selected}
       className={`slash-item${index === state.selected ? " selected" : ""}`} data-slash-id={id}
+      title={description} aria-label={`${label} — ${description}`}
       onPointerEnter={() => onHover(index)}
       onPointerDown={(event) => {
         // Pick on pointerdown for every pointer type: a touch tap must not
@@ -49,7 +53,7 @@ export default function SlashMenuView({ state, onHover, onPick }: Props) {
         if ((event.nativeEvent as PointerEvent).pointerType !== "mouse") onPick(index);
       }}>
       <span className="slash-icon"><Icon name={iconFor(icon)} /></span>
-      <span className="slash-text"><strong>{label}</strong><small>{description}</small></span>
+      <span className="slash-text"><strong>{label}</strong></span>
     </button>
   );
   const picker = state.kind === "languages";
