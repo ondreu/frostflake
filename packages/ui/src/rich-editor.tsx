@@ -101,6 +101,8 @@ type Env = {
   onFilesImported?: () => void;
   /** Creates a file for an Insert block item and returns its vault path. */
   createEmbedAsset?: (kind: "drawing" | "canvas") => Promise<string | null>;
+  /** The Insert block's Mermaid item opens the visual editor, not only a fence. */
+  onMermaidInserted?: () => void;
   /** The document or the entries changed: redraw. */
   changed: () => void;
 };
@@ -3313,6 +3315,7 @@ class NoteController {
       return true;
     }
     this.insertMarkdown(insertFor(item));
+    if (item.id === "mermaid") this.env.onMermaidInserted?.();
     return true;
   }
 
@@ -3468,6 +3471,7 @@ export default function RichEditor(props: PreviewProps) {
   pendingBlockSource.current = blockDraft;
   const [blockSaving, setBlockSaving] = useState(false);
   const [blockProblem, setBlockProblem] = useState(false);
+  const [mermaidVisualRequest, setMermaidVisualRequest] = useState(0);
   const blockWrite = useRef<Promise<boolean> | null>(null);
   const sourceTrigger = useRef<HTMLElement | null>(null);
   const draggedBlock = useRef<Unit | null>(null);
@@ -3478,6 +3482,7 @@ export default function RichEditor(props: PreviewProps) {
 
   const env: Env = {
     host, canWrite, onNote, onStatus, onRecovery, onFilesImported,
+    onMermaidInserted: () => { setMermaidVisualRequest((request: number) => request + 1); },
     createEmbedAsset: async (kind) => {
       if (!canWrite) return null;
       if (kind === "drawing") {
@@ -3711,6 +3716,8 @@ export default function RichEditor(props: PreviewProps) {
         reload: () => controller.mermaidReload(),
         undo: () => { controller.undo(); },
         status: onStatus,
+        visualRequest: mermaidVisualRequest,
+        clearVisualRequest: () => { setMermaidVisualRequest(0); },
         openSource: (start) => {
           const current = controller.base;
           const unit = current?.units.find((candidate) => candidate.kind === "fence" && candidate.start === start);
@@ -3732,7 +3739,7 @@ export default function RichEditor(props: PreviewProps) {
     redo: () => { controller.redo(); },
     blockMounted,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh]);
+  }), [base, version, canWrite, host, note.path, settings.relativeDates, settings.loadRemote, openPath, taskRefresh, mermaidVisualRequest]);
 
   const hasFrontmatter = base?.units.some((unit) => unit.kind === "frontmatter") ?? false;
   // The properties card stays outside the document, keyed the same whether or not the note has frontmatter.

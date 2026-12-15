@@ -837,7 +837,8 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
         if (!ctx.mermaid) return <MermaidDiagram code={code} id={String(unit.start)} />;
         const parts = ctx.mermaid;
         const index = parts.indexAt(unit.start);
-        return <MermaidDiagram code={code} id={String(unit.start)} editor={{ ...parts, index,
+        return <MermaidDiagram code={code} id={String(unit.start)} autoOpen={Boolean(parts.visualRequest)}
+          onAutoOpened={parts.clearVisualRequest} editor={{ ...parts, index,
           apply: (operations) => parts.apply(index, operations),
           applySource: (body) => parts.applySource(index, body),
           openSource: () => parts.openSource(unit.start),

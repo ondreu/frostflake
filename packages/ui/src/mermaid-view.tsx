@@ -52,12 +52,31 @@ export function svgNode(markup: string): SVGSVGElement | null {
 
 type Drawn = { svg: SVGSVGElement } | { error: string } | null;
 
-export function MermaidDiagram({ code, id, editor }: {
+export function MermaidDiagram({ code, id, editor, autoOpen, onAutoOpened }: {
   code: string; id: string; editor?: MermaidEditorApi;
+  autoOpen?: boolean; onAutoOpened?: () => void;
 }) {
   const frame = useRef<HTMLDivElement>(null);
   const [drawn, setDrawn] = useState<Drawn>(null);
   const [open, setOpen] = useState(false);
+  async function openVisual() {
+    if (!editor) return;
+    const result = await editor.host.mermaidModel?.(editor.source, editor.index);
+    const fence = result?.fences.find((item) => item.index === editor.index);
+    if (fence?.kind === "flowchart") setOpen(true);
+    else {
+      editor.status(t("mermaid.visualUnsupported",
+        "The visual editor supports flowcharts. The source of this diagram is open and unchanged."));
+      requestAnimationFrame(() => editor.openSource());
+    }
+  }
+  useEffect(() => {
+    if (!autoOpen) return;
+    void openVisual();
+    onAutoOpened?.();
+    // The request is one-shot; clearing it must not reopen the dialog.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpen]);
 
   useEffect(() => {
     let current = true;
@@ -94,18 +113,7 @@ export function MermaidDiagram({ code, id, editor }: {
           onClick={() => {
             const summary = document.activeElement?.closest("details");
             if (summary && "open" in summary) (summary as HTMLDetailsElement).open = false;
-            void (async () => {
-              const result = await editor.host.mermaidModel?.(editor.source, editor.index);
-              const fence = result?.fences.find((item) => item.index === editor.index);
-              if (fence?.kind === "flowchart") setOpen(true);
-              else {
-                editor.status(t("mermaid.visualUnsupported",
-                  "The visual editor supports flowcharts. The source of this diagram is open and unchanged."));
-                // Let the menu click finish: the source form closes on blur if
-                // it is mounted while the clicked button still holds focus.
-                requestAnimationFrame(() => editor.openSource());
-              }
-            })();
+            void openVisual();
           }}><Icon name="drawing" /> {t("mermaid.visualEditor", "Visual editor")}</button>}
         <button type="button" className="menu-action" data-mermaid-source-edit onClick={() => editor?.openSource()}>
           <Icon name="file" /> {t("mermaid.editSource", "Edit source")}</button>
