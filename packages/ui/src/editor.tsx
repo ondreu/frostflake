@@ -856,7 +856,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const shownAttachment = attachment && attachment.path === activeTab.path && !base && !overlay ? attachment : null;
   const context: PanelContext = {
     capabilities, openPath, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
-    refreshFiles, openTrash: () => selectView(TRASH),
+    refreshFiles, openTrash: () => { closeSettingsPanel(); selectView(TRASH); },
   };
   function renderHearth(showNote?: () => void) {
     if (capabilityHost !== host) return <p role="status">{t("hearth.loading", "Loading Hearth…")}</p>;
