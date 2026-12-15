@@ -560,7 +560,7 @@ fn push_text(out: &mut Vec<Inline>, source: &str, text: &str, start: usize, end:
         } else {
             cleaned.push_str(line);
         }
-        // Indentation on a continuation line is layout, not two visible
+        // Indentation on a continuation line is layout, not several visible
         // spaces; one separating space is enough.
         if index > 0 && next_indented && cleaned.chars().all(|c| c == ' ') {
             indentation_only = true;
@@ -583,9 +583,10 @@ fn push_text(out: &mut Vec<Inline>, source: &str, text: &str, start: usize, end:
     if cleaned.is_empty() {
         return;
     }
-    let (text, end) = if indentation_only && cleaned.chars().all(|c| c == ' ') {
-        (" ".to_owned(), break_end.unwrap_or(end))
-    } else if cleaned == " " {
+    // One separator is enough, and it ends at the line break, not at the
+    // container prefix that follows it.
+    let only_space = cleaned == " " || (indentation_only && cleaned.chars().all(|c| c == ' '));
+    let (text, end) = if only_space {
         (" ".to_owned(), break_end.unwrap_or(end))
     } else {
         (cleaned, end)
