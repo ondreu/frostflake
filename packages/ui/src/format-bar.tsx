@@ -74,7 +74,6 @@ export function FormatBar({ mark, transform, insertBlock, applyLink, attach, com
   const file = useRef<HTMLInputElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const linkTrigger = useRef<HTMLButtonElement | null>(null);
-  const bar = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!menu) return;

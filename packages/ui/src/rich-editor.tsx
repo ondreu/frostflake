@@ -3490,11 +3490,8 @@ class NoteController {
     const sel = state.selection;
     const before = sel.$from.parent.textBetween(0, sel.$from.parentOffset, "", ATOM);
     const found = slashQuery(before);
-    const menu = this.menu;
-    const from = found ? sel.from - before.length + found.from : menu?.from ?? sel.from;
-    const to = found ? sel.from : menu?.to ?? sel.from;
     this.menu = null;
-    if (!found && from !== to) {
+    if (!found) {
       this.env.changed();
       return;
     }
