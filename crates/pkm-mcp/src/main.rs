@@ -2067,6 +2067,14 @@ struct ResolvePending {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ProposeConflictExit {
+    /// The note whose pending conflict is being proposed.
+    path: String,
+    /// adopt_mine, adopt_theirs, adopt_merged, keep_both, discard, or later.
+    exit: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct NoteVersionRef {
     /// Path to a Markdown file relative to the vault root.
     path: String,
@@ -2868,6 +2876,7 @@ impl Server {
             tool_router.remove_route("confirm_sync_restore");
             tool_router.remove_route("list_sync_conflicts");
             tool_router.remove_route("list_pending_conflicts");
+            tool_router.remove_route("propose_conflict_exit");
             tool_router.remove_route("resolve_pending_conflict");
             tool_router.remove_route("list_note_versions");
             tool_router.remove_route("read_note_version");
@@ -3157,6 +3166,101 @@ impl Server {
     )]
     async fn list_pending_conflicts(&self) -> Result<CallToolResult, ErrorData> {
         self.list_sync_conflicts().await
+    }
+
+    #[tool(
+        description = "Propose one exit for a pending conflict without applying it: adopt_mine (the bytes at the path, including edits made while the banner was up), adopt_theirs, adopt_merged (only when the shared core merge is clean), keep_both (theirs under a clearly named sibling), discard (theirs stays in history only), or later. Read-only: it returns the exact target path, bytes and current revision for the user to see. An agent may only propose; after the user confirms, apply with edit_note / resolve_pending_conflict under --allow-write.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn propose_conflict_exit(
+        &self,
+        input: Parameters<ProposeConflictExit>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let input = input.0;
+        let exit = input.exit.clone();
+        if !matches!(
+            exit.as_str(),
+            "adopt_mine" | "adopt_theirs" | "adopt_merged" | "keep_both" | "discard" | "later"
+        ) {
+            return vault_result(Err::<Value, _>(VaultError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "unknown exit; use adopt_mine, adopt_theirs, adopt_merged, keep_both, discard, or later",
+            ))));
+        }
+        let vault = Arc::clone(&self.vault);
+        let sync = self.sync.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            if !vault.can_read_path(&input.path) {
+                return Err(VaultError::OutOfScope);
+            }
+            let history = McpHistory(sync.clone());
+            // The record's two sides: mesh carries the text, server carries
+            // revisions whose bytes are in retained history.
+            let mut theirs = String::new();
+            let mut base_text: Option<String> = None;
+            let mut found = false;
+            if let Some(Replica::Mesh(service)) = &sync {
+                for record in service.pending_conflicts() {
+                    if record.path == input.path {
+                        theirs = record.other.clone();
+                        base_text = record.base.clone();
+                        found = true;
+                        break;
+                    }
+                }
+            } else if let Some(Replica::Server(service)) = &sync {
+                for record in service.pending_conflicts() {
+                    if record.path == input.path {
+                        theirs = String::from_utf8_lossy(&vault.read_note_version(
+                            &history,
+                            &input.path,
+                            &record.other_revision,
+                        )?)
+                        .into_owned();
+                        base_text = record
+                            .base_revision
+                            .as_ref()
+                            .and_then(|revision| {
+                                vault
+                                    .read_note_version(&history, &input.path, revision)
+                                    .ok()
+                            })
+                            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if !found {
+                return Ok::<_, VaultError>(json!({
+                    "path": input.path.clone(), "pending": false, "exit": exit.clone(),
+                }));
+            }
+            let note = vault.read_note(&input.path)?;
+            let mine = note.source().to_owned();
+            let merged = base_text.as_deref().and_then(|base| {
+                match pkm_core::merge::merge3(base, &mine, &theirs) {
+                    pkm_core::merge::Merge::Clean(text) => Some(text),
+                    pkm_core::merge::Merge::Conflict => None,
+                }
+            });
+            let stem = input.path.strip_suffix(".md").unwrap_or(&input.path);
+            Ok(json!({
+                "path": input.path,
+                "exit": exit,
+                "pending": true,
+                "needs_user_confirmation": true,
+                "mine": mine,
+                "theirs": theirs,
+                "base": base_text,
+                "merged": merged,
+                "sibling_path": format!("{stem} (incoming).md"),
+                "expected_revision": note.revision().to_string(),
+            }))
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("Conflict proposal task failed", None))?;
+        vault_result(result)
     }
 
     #[tool(
@@ -11331,6 +11435,23 @@ mod tests {
         let mut vault = Vault::open_with_batch_state(root, state).unwrap();
         vault.set_snapshot_root(state.join("snapshots")).unwrap();
         Server::new(vault, true, None, None)
+    }
+
+    #[tokio::test]
+    async fn conflict_exit_proposal_refuses_unknown_exits_without_writing() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("Plan.md"), "first\n").unwrap();
+        let server = safety_server(root.path(), state.path());
+        let refused = server
+            .propose_conflict_exit(call_params(json!({"path": "Plan.md", "exit": "erase"})))
+            .await
+            .unwrap();
+        assert!(refused.is_error == Some(true), "{refused:?}");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("Plan.md")).unwrap(),
+            "first\n"
+        );
     }
 
     #[tokio::test]

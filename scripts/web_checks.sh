@@ -52,3 +52,4 @@ NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_mode.mjs target/d
 NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_rotation.mjs target/debug
 NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_large.mjs target/debug --notes 2000
 node scripts/web_offline.mjs "$@"
+node scripts/web_conflict_resolver.mjs target/debug --store opfs

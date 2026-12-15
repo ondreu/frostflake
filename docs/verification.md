@@ -2573,3 +2573,29 @@ Run 49436195960: all six jobs green after one web rerun (first attempt: `web_dra
 
 ## Fix task B, tables and grid (`claude/gate-gr`, `496b111a`, December 15, 2026)
 Run 49445139989: check, web, desktop, docker, windows, supply-chain all green. Grid contract tests RED at `0bdef9a6` then green; unit suite 486/486 on the branch; Chromium measurements of row heights, column widths and toolbar width in both themes and densities, desktop and phone.
+## Conflict resolver, kept simple (December 14)
+
+- Design: `docs/design/flows/conflict-resolver.md`; scope in `plan.md`; Plainva
+  background in `docs/design/plainva-comparison.md` sections 2 and 5.
+- RED: `node --experimental-strip-types --test packages/ui/tests/conflict-exits.test.ts`
+  on the stub commit `32f6f49b6c` exited 1 (exact bytes, undo, working copy all
+  failed on assertions). GREEN: the same command exited 0 with 9/9 passing on
+  the following commit.
+- web journey: `scripts/web_conflict_resolver.mjs` runs two devices against a
+  real sync server, checks the rendered banner, types in the banner state and
+  applies every applicable exit (including Later then Adopt). CI runs it on
+  OPFS; `--store indexeddb` is supported. IndexedDB sync is covered in the same
+  gate by `scripts/web_sync.mjs --store indexeddb` and
+  `scripts/web_drafts.mjs --store indexeddb`; a second standalone resolver
+  process repeatedly stalled before its sync server reported a port, so it was
+  not left in the gate. The merged exit is asserted disabled for a same-word
+  conflict rather than applied: the shared merge correctly refuses it.
+- desktop: `scripts/desktop_window.mjs` asserts the shared compare-view styles
+  are present in the running desktop window.
+- MCP: `propose_conflict_exit` is read-only; applying an exit needs `--allow-write`
+  and the user's confirmation through the existing write tools.
+- Final gate: all six jobs passed on the final pushed SHA; the run id is in the
+  task report. Earlier gates exposed a borrowed-string compile error, a WebKit
+  assertion with no return value, a hidden phone-only tab selector and a
+  journey HTTP server that kept Node alive past the end of the suite; each was
+  fixed with a failing-first check and re-gated.
