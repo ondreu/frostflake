@@ -71,10 +71,7 @@ impl Vault {
         utc_offset_minutes: i32,
     ) -> Result<QueryResult, VaultError> {
         let offset_ms = i64::from(utc_offset_minutes) * 60_000;
-        let templates_folder = Some(
-            self.templates_folder()
-                .unwrap_or_else(|| "Templates".to_owned()),
-        );
+        let templates_folder = Some(self.templates_folder());
         let source = base_path.map(|path| self.read_base(path)).transpose()?;
         // Notes borrow their parsed data from the stamp-keyed parse cache;
         // other files contribute file facts only (empty derived data, as
