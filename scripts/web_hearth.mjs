@@ -360,6 +360,11 @@ try {
       await library.locator("article").filter({ hasText: title }).first()
         .getByRole("button", { name: "Add", exact: true }).click();
       await vhearth.getByRole("article", { name: title, exact: true }).waitFor();
+      // Artifacts now ask in the app instead of with a native confirm.
+      const prompt = vpage.locator("dialog.artifact-permission-dialog");
+      await prompt.waitFor();
+      prompts.push(await prompt.innerText());
+      await prompt.getByRole("button", { name: "Allow", exact: true }).click();
     }
     await addTemplate("Habit tracker · Daily notes");
     await addTemplate("Habit tracker · CSV file");
