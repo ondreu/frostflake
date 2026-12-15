@@ -115,10 +115,75 @@ jobs:
       - name: Check the image and the Compose file with Caddy
         run: python3 scripts/docker_sync_server.py target/debug
 
+  # The six contexts required by branch protection stay as top-level jobs.
+  # `desktop` and `web` are fan-in aggregators: `if: always()` makes them run
+  # even when a subjob fails, and the jq assertion rejects any result other
+  # than success (including "skipped"), so a missing subjob cannot look green.
   desktop:
-    # The native desktop window under Xvfb (scripts/desktop_checks.sh).
+    needs: [desktop-build, desktop-window, desktop-rest]
+    if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 5
+    steps:
+      - name: Every desktop subjob must succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          results = json.loads(os.environ["NEEDS"])
+          for name, info in sorted(results.items()):
+              print("%s: %s" % (name, info["result"]))
+          bad = sorted(n for n, i in results.items() if i["result"] != "success")
+          if bad or not results:
+              print("not successful: %s" % (", ".join(bad) or "no subjobs"), file=sys.stderr)
+              sys.exit(1)
+          PY
+
+  web:
+    needs: [web-build, web-spike, web-rest1, web-rest2]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every web subjob must succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          results = json.loads(os.environ["NEEDS"])
+          for name, info in sorted(results.items()):
+              print("%s: %s" % (name, info["result"]))
+          bad = sorted(n for n, i in results.items() if i["result"] != "success")
+          if bad or not results:
+              print("not successful: %s" % (", ".join(bad) or "no subjobs"), file=sys.stderr)
+              sys.exit(1)
+          PY
+
+  supply-chain:
+    # cargo-deny over both lockfiles (advisories cover RustSec, so no
+    # separate cargo-audit). Kept out of `check` so the main gate
+    # stays fast; this job needs only the lockfiles and the advisory DB.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Workspace supply chain
+        run: cargo deny check advisories bans licenses sources
+      - name: Desktop supply chain
+        run: cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml check advisories bans licenses sources
+
+  # Build once and hand the exact same binaries and frontend to every window
+  # test job. The tauri-driver binary is built here too, so those jobs only
+  # need the WebKitGTK/Xvfb apt packages, not a second Rust toolchain.
+  desktop-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -132,13 +197,12 @@ jobs:
           workspaces: |
             .
             apps/desktop/src-tauri
-      - name: Install WebKitGTK, its WebDriver, Xvfb, and tauri-driver
+      - name: Install tauri-driver
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
           cargo install tauri-driver --locked
-      - name: Run the desktop window checks
-        run: scripts/desktop_checks.sh
+          cp "$(command -v tauri-driver)" tauri-driver-bin
+      - name: Build the desktop app and its helper binaries
+        run: scripts/desktop_checks.sh --ci-part=build
       - name: Check the desktop crate builds for Android
         # The nightly APK build used to be the only place that compiled the
         # mobile cfg, so a desktop-only method could break Android unnoticed.
@@ -157,11 +221,80 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$ndk_bin/llvm-ar"
           export RANLIB_aarch64_linux_android="$ndk_bin/llvm-ranlib"
           cargo check --locked --lib --target aarch64-linux-android
+      - name: Pack the shared build
+        run: |
+          tar -cf desktop-build.tar \
+            apps/desktop/src-tauri/target/debug/pkm-desktop \
+            apps/desktop/dist \
+            target/debug/pkm-mcp \
+            target/debug/pkm-sync-server \
+            target/debug/pkm-sync-native \
+            target/debug/pkm-mesh-native \
+            tauri-driver-bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-build-output
+          path: desktop-build.tar
+          retention-days: 1
+          compression-level: 0
 
-  web:
-    # The web app in Chromium: storage and sync (scripts/web_checks.sh).
+  desktop-window:
+    needs: desktop-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install WebKitGTK, its WebDriver, and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build-output
+      - name: Restore the shared build
+        run: |
+          set -euo pipefail
+          tar -xf desktop-build.tar
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp tauri-driver-bin "$RUNNER_TEMP/bin/tauri-driver"
+          chmod +x "$RUNNER_TEMP/bin/tauri-driver"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Run the desktop window and tags/search checks
+        run: scripts/desktop_checks.sh --ci-part=window
+
+  desktop-rest:
+    needs: desktop-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install WebKitGTK, its WebDriver, and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-build-output
+      - name: Restore the shared build
+        run: |
+          set -euo pipefail
+          tar -xf desktop-build.tar
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp tauri-driver-bin "$RUNNER_TEMP/bin/tauri-driver"
+          chmod +x "$RUNNER_TEMP/bin/tauri-driver"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Run the remaining desktop window checks
+        run: scripts/desktop_checks.sh --ci-part=rest
+
+  web-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -174,26 +307,83 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@0.2.130
+      - name: Build the web app and check the wasm ABIs
+        run: scripts/web_checks.sh --ci-part=build
+      - name: Pack the shared build
+        run: |
+          tar -cf web-build.tar \
+            apps/web/public \
+            apps/web/src/generated \
+            apps/web/node_modules \
+            target/debug/pkm-mcp \
+            target/debug/pkm-sync-server \
+            target/debug/pkm-sync-native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-build-output
+          path: web-build.tar
+          retention-days: 1
+          compression-level: 0
+
+  web-spike:
+    needs: web-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Install Playwright with Chromium
         run: |
           npm install --global playwright@1
           playwright install --with-deps chromium
-      - name: Run the browser checks
-        run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-build-output
+      - name: Restore the shared build
+        run: tar -xf web-build.tar
+      - name: Run the browser storage spike
+        run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh --ci-part=spike
 
-  supply-chain:
-    # cargo-deny over both lockfiles (advisories cover RustSec, so no
-    # separate cargo-audit). Kept out of `check` so the main gate
-    # stays fast; this job needs only the lockfiles and the advisory DB.
+  web-rest1:
+    needs: web-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@v2
+      - uses: actions/setup-node@v4
         with:
-          tool: cargo-deny@0.22.3
-      - name: Workspace supply chain
-        run: cargo deny check advisories bans licenses sources
-      - name: Desktop supply chain
-        run: cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml check advisories bans licenses sources
+          node-version: 22
+      - name: Install Playwright with Chromium
+        run: |
+          npm install --global playwright@1
+          playwright install --with-deps chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-build-output
+      - name: Restore the shared build
+        run: tar -xf web-build.tar
+      - name: Run the storage, draft, and sync checks
+        run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh --ci-part=rest1
+
+  web-rest2:
+    needs: web-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright with Chromium
+        run: |
+          npm install --global playwright@1
+          playwright install --with-deps chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-build-output
+      - name: Restore the shared build
+        run: tar -xf web-build.tar
+      - name: Run the shell, search, attachment, and server checks
+        run: NODE_PATH="$(npm root --global)" scripts/web_checks.sh --ci-part=rest2
