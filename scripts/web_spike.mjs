@@ -3179,6 +3179,7 @@ async function tasksQuery(kind, url) {
 }
 
 async function createImport(kind, url) {
+  const createImportStart = Date.now();
   const browser = await browserType.launch();
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -3288,21 +3289,35 @@ async function createImport(kind, url) {
     // combinations, stored under test-results, never committed).
     const shots = resolve("test-results", "templates");
     await mkdir(shots, { recursive: true });
+    const evidenceStart = Date.now();
     for (const theme of ["light", "dark"]) {
       for (const density of ["comfortable", "compact"]) {
         await page.evaluate(([t, d]) => {
           document.documentElement.dataset.theme = t;
           document.documentElement.dataset.density = d;
         }, [theme, density]);
+        // Open the dialog through the quick switcher, the same way the
+        // drawing scenario does. The old "Search files and commands"
+        // placeholder no longer exists, so its fill() burned the 30 s
+        // default action timeout on every pass and the .catch() hid it;
+        // the "New note" button click did the same. Use live selectors,
+        // short explicit timeouts, and let a missing control fail the run.
         await page.keyboard.press("Control+K");
-        await page.getByPlaceholder("Search files and commands").fill("New note from template").catch(() => {});
-        await page.keyboard.press("Escape");
-        await page.getByRole("button", { name: "New note", exact: true }).first().click().catch(() => {});
-        await page.locator("dialog.new-object").waitFor({ timeout: 5000 }).catch(() => {});
+        const switcher = page.getByRole("dialog", { name: "Go to file" });
+        await switcher.getByRole("combobox", { name: "File name" })
+          .fill("New note from template", { timeout: 3000 });
+        await switcher.getByRole("option", { name: /New note from template/ })
+          .click({ timeout: 3000 });
+        await page.locator("dialog.new-object").waitFor({ state: "visible", timeout: 3000 });
         await page.screenshot({ path: join(shots, `new-note-${theme}-${density}.png`), animations: "disabled" });
         await page.keyboard.press("Escape");
+        await page.locator("dialog.new-object").waitFor({ state: "hidden", timeout: 3000 });
       }
     }
+    const evidenceMs = Date.now() - evidenceStart;
+    console.log(`createImport visual evidence (${kind}): ${evidenceMs} ms`);
+    assert.ok(evidenceMs < 45_000,
+      `createImport visual evidence took ${evidenceMs} ms (${kind}); expected under 45000 ms`);
     const phoneContext = await browser.newContext({ viewport: { width: 412, height: 915 } });
     const phone = await phoneContext.newPage();
     await phone.goto(`${url}?store=${kind}`);
@@ -3376,6 +3391,7 @@ async function createImport(kind, url) {
     // between the link landing and the next read (CI run 48900185510 lost
     // it exactly here, once). Each pass uses a fresh name and checks the
     // bytes through the store directly as well as through exportBytes.
+    const dropLoopStart = Date.now();
     for (let attempt = 1; attempt <= 10; attempt += 1) {
       const name = `loop${attempt}.pdf`;
       const path = `Attachments/${name}`;
@@ -3411,6 +3427,7 @@ async function createImport(kind, url) {
       }, path, { timeout: 20000 }).then(() => true).catch(() => false);
       assert.equal(linked, true, `drop loop ${attempt}: note links ${path}`);
     }
+    console.log(`createImport drop loop (${kind}): ${Date.now() - dropLoopStart} ms`);
 
 
     // Drop a file onto an explorer folder: imported into that folder.
@@ -3521,6 +3538,7 @@ async function createImport(kind, url) {
     assert.equal(await page.evaluate(() => document.querySelectorAll("a[href*='show.pdf']").length), 0,
       "the PDF embed is a preview, not a bare link");
     await context.close();
+    console.log(`createImport total (${kind}): ${Date.now() - createImportStart} ms`);
     report.createImport = report.createImport ?? [];
     report.createImport.push({ requested: kind, store: page.store.kind });
   } finally {
