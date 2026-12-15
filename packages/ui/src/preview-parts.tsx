@@ -6,6 +6,7 @@ import { ArtefactFrame } from "./artefact-view";
 import { ArtifactView } from "./artifact-view";
 import { BaseView, type BaseTarget } from "./bases";
 import { MarkdownGrid } from "./markdown-grid";
+import { FullScreen } from "./fullscreen";
 import { CsvFenceView, CsvFileEmbed } from "./sheet";
 import { Icon } from "./icons";
 import { GRID_TOOLS, filteredRowIndices, inPlaceCellEditable, inferColumnType, sortedRowIndices } from "./grid-tools";
@@ -745,6 +746,23 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
   const align = unit.aligns.map((value) =>
     value === "center" ? "center" as const : value === "right" ? "right" as const : undefined);
   const bodyRows = rows.length - 1;
+  const tools = canWrite && onStructure ? (
+    <>
+      <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "addRow" })}>Add row</button>
+      <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "addColumn" })}>Add column</button>
+      {bodyRows > 0 && (
+        <button type="button" className="secondary" onClick={() => onStructure(unit, { kind: "removeRow", row: rows.length - 1 })}>
+          Remove row
+        </button>
+      )}
+      {head.length > 1 && (
+        <button type="button" className="secondary"
+          onClick={() => onStructure(unit, { kind: "removeColumn", column: head.length - 1 })}>
+          Remove column
+        </button>
+      )}
+    </>
+  ) : undefined;
   /** Opens the structure menu beside its handle, in a fixed layer above the table. */
   function openHandle(kind: "row" | "column", index: number, event: React.MouseEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -811,27 +829,6 @@ export function TableGrid({ unit, text, canWrite, ctx, onCellEdit, onStructure, 
     </span>;
   }
   const withHandles = canWrite && !!onPlanEdit;
-  const grid = <MarkdownGrid rows={rows.map((row) => row.map((cell) => text(cell.start, cell.end)))}
-    markdown={text(unit.start, unit.end)} canWrite={canWrite}
-    render={({ row, column }) => <InlineView nodes={rows[row]?.[column]?.inline ?? []} ctx={ctx} />}
-    edit={({ row, column }, value) => {
-      if (onPlanEdit) onPlanEdit(unit, { op: "set_cell", row, column, value });
-      else void onCellEdit(unit, row, column, value);
-    }}
-    plan={onPlanEdit && ((edit) => onPlanEdit(unit, edit))}
-    recalculate={onRecalculate && (() => onRecalculate(unit))} undo={onUndo} redo={onRedo}
-    exportXlsx={ctx.host.exportXlsx && ((name, rowsXlsx) => ctx.host.exportXlsx!(name, rowsXlsx))} />;
-  if (fullscreen) {
-    return <section className="inline-grid-view" aria-label={t("grid.table", "Table")}>
-      <header className="inline-grid-head">
-        <h2>{t("grid.table", "Table")}</h2>
-        <button type="button" className="secondary" onClick={() => setFullscreen(false)}>
-          <Icon name="x" />{t("grid.exit", "Exit grid")}
-        </button>
-      </header>
-      {grid}
-    </section>;
-  }
   return (
     <div className="note-table">
       <div className="table-tools">

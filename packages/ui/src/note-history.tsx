@@ -82,7 +82,6 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
   }
 
   const title = t("history.title", "Version history");
-  const shownVersion = versions?.find((version) => version.revision === selected);
   return <FullScreen title={title} onClose={() => { if (!saving) onClose(); }}>
     <div className="note-history">
       <p className="instruction">{t("history.timelineIntro", "Local snapshots and versions kept by sync, newest first. Pick one to see what changed, then restore it as a new version — nothing is overwritten.")}</p>
