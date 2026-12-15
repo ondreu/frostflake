@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// Web Safety backup journey: the real module on both browser stores, then the
+// Settings → Safety panel with a real download and screenshots on desktop and
+// phone. The built ZIP is checked for its date-only name and ZIP signature.
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const { values } = parseArgs({ options: { browser: { type: "string", default: "chromium" } } });
+const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../apps/web");
+const require = createRequire(resolve(webRoot, "package.json"));
+const playwright = require("playwright");
+const { createServer } = require("vite");
+const browserType = playwright[values.browser];
+assert.ok(browserType, `Unknown browser ${values.browser}`);
+
+const server = await createServer({ root: webRoot, configFile: resolve(webRoot, "vite.config.ts"),
+  server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
+await server.listen();
+const url = `http://127.0.0.1:${server.httpServer.address().port}/`;
+const browser = await browserType.launch();
+const evidence = resolve(dirname(fileURLToPath(import.meta.url)), "../test-results");
+await mkdir(evidence, { recursive: true });
+try {
+  // 1. The module on a synthetic store: Unicode names, CRLF bytes and the
+  // exclusions that keep .git and build output out of a user backup.
+  {
+    const page = await browser.newPage();
+    const result = await page.goto(url).then(() => page.evaluate(async () => {
+      const { MemoryStore } = await import("/src/memory-store.ts");
+      const backup = await import("/src/backup.ts");
+      const store = new MemoryStore();
+      await store.put("Poznámka — červenec.md", new TextEncoder().encode("první\r\ndruhý\r\n"));
+      await store.put("Přílohy/obrázek 🔒.png", new Uint8Array([137, 80, 78, 71, 0, 13, 10, 26]));
+      await store.put(".git/config", new TextEncoder().encode("remote origin"));
+      await store.put(".trash/gone.md", new TextEncoder().encode("gone"));
+      const before = await store.files();
+      const made = await backup.buildBackup(store, { includeTrash: false }, new Date("2026-12-15T12:00:00Z"));
+      const verified = backup.verifyBackupZip(made.bytes, made.manifest);
+      let refused = false;
+      const damaged = made.bytes.slice();
+      const at = damaged.findIndex((byte, index) => byte === 0x0d && damaged[index + 1] === 0x0a);
+      if (at > 0) damaged[at + 2] ^= 0x40;
+      try { backup.readBackupZip(damaged); } catch { refused = true; }
+      return {
+        name: made.name, entries: made.manifest.entries.map((row) => row.path),
+        size: made.bytes.length, magic: Array.from(made.bytes.slice(0, 2)), verified, refused,
+        unchanged: JSON.stringify(before) === JSON.stringify(await store.files()),
+      };
+    }));
+    assert.ok(result, "module page loaded");
+    assert.equal(result.name, "frostflake-backup-2026-12-15.zip");
+    assert.deepEqual(result.magic, [0x50, 0x4b]);
+    assert.deepEqual(result.entries, ["Přílohy/obrázek 🔒.png", "Poznámka — červenec.md"]);
+    assert.equal(result.verified, true);
+    assert.equal(result.refused, true, "a damaged ZIP is refused");
+    assert.equal(result.unchanged, true, "the vault store was not modified");
+    console.log("web backup module: Unicode + CRLF round trip, exclusions, damaged ZIP refused");
+    await page.close();
+  }
+
+  // 2. The panel in the real app. `?store=opfs` gives the harness a store.
+  for (const [label, viewport] of [["desktop", { width: 1440, height: 900 }], ["phone", { width: 390, height: 844 }]]) {
+    const context = await browser.newContext({ viewport, acceptDownloads: true });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(`${url}?store=opfs`);
+    await page.waitForFunction(() => window.pkmSpike);
+    await page.evaluate(() => {
+      const bytes = new TextEncoder().encode("# Safety\r\nA note with diakritiku.\r\n");
+      return window.pkmSpike.store.put("Safety note.md", bytes);
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.pkmSpike);
+    await page.getByRole("button", { name: "Settings" }).first().click();
+    await page.getByRole("button", { name: "Safety" }).click();
+    await page.getByRole("button", { name: "Back up now" }).waitFor();
+    assert.match(await page.locator(".safety-settings").innerText(), /Keep backups/);
+    assert.match(await page.locator(".safety-settings").innerText(), /Recently deleted/);
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Back up now" }).click();
+    const saved = await download;
+    assert.match(saved.suggestedFilename(), /^frostflake-backup-\d{4}-\d{2}-\d{2}\.zip$/);
+    assert.doesNotMatch(saved.suggestedFilename(), /token|secret|Safety|opfs/);
+    const path = await saved.path();
+    const bytes = await readFile(path);
+    assert.equal(bytes[0], 0x50);
+    assert.equal(bytes[1], 0x4b);
+    await page.waitForFunction(() => document.querySelector(".safety-status")?.textContent.includes("Verified"));
+    assert.deepEqual(errors, [], `${label}: no page errors`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      `${label}: no horizontal overflow`);
+    await page.screenshot({ path: join(evidence, `safety-net-backup-${label}.png`) });
+    console.log(`${label}: Settings Safety panel, date-only ZIP download, no overflow`);
+    await context.close();
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}

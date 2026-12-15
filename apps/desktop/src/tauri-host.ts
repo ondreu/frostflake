@@ -1,5 +1,6 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import type { DeletedEntry, LocalVersion, RestoreResult } from "../../../packages/ui/src/host";
+import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { invoke } from "@tauri-apps/api/core";
 import type { AttachmentUrl, BaseResult, BaseViewEdit, CaptureNoteRequest, Comment, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, FileKind, FolderPage, GraphData, InboxGroup, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchCriteria, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
@@ -457,6 +458,12 @@ export const tauriHost: NoteHost = {
     const source = await invoke<string>("read_local_version", { path, revision });
     return { path, source, revision };
   },
+  backupStatus: () => invoke<BackupStatus>("backup_status"),
+  backupConfigure: (settings: SafetySettings) => invoke<BackupStatus>("backup_configure", { settings }),
+  backupNow: () => invoke<BackupReportRow>("backup_now"),
+  backupPreview: (name: string) => invoke<BackupPreview>("backup_preview", { name }),
+  backupRestore: (name: string) => invoke<{ path: string }>("backup_restore", { name }),
+  pickBackupFolder: () => invoke<string | null>("pick_folder", { title: "Choose a backup folder" }),
   listRecentlyDeleted: () => invoke<DeletedEntry[]>("recently_deleted"),
   restoreDeleted: (path, id) => invoke<RestoreResult>("restore_deleted", { path, id }),
   async compareConflict(copy) {

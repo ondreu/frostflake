@@ -2,6 +2,8 @@ import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Com
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
+import { buildBackup, downloadBackup } from "./backup.ts";
+import type { BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
@@ -15,6 +17,28 @@ import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/sr
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types.ts";
 
 const RENAME_KEY = (plan: string) => `pkm-tag-rename-${plan}`;
+
+/** Web Safety choices live beside the vault in browser storage, never in it. */
+type WebBackupPrefs = { keep: number; includeTrash: boolean; lastAt: string; lastResult: string };
+const webBackupKey = (name: string) => `pkm-backup-${name}`;
+function webBackupPrefs(name: string): WebBackupPrefs {
+  try {
+    const raw = localStorage.getItem(webBackupKey(name));
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<WebBackupPrefs>;
+      return {
+        keep: typeof saved.keep === "number" ? Math.max(1, saved.keep) : 14,
+        includeTrash: saved.includeTrash === true,
+        lastAt: typeof saved.lastAt === "string" ? saved.lastAt : "",
+        lastResult: typeof saved.lastResult === "string" ? saved.lastResult : "",
+      };
+    }
+  } catch { /* private mode: no persisted preferences */ }
+  return { keep: 14, includeTrash: false, lastAt: "", lastResult: "" };
+}
+function saveWebBackupPrefs(name: string, prefs: WebBackupPrefs): void {
+  try { localStorage.setItem(webBackupKey(name), JSON.stringify(prefs)); } catch { /* private mode */ }
+}
 
 /** Calls one lazily loaded sheet function with JSON in and out. */
 async function callSheets(name: "pkm_csv_block" | "pkm_csv_block_edit" | "pkm_table_to_csv_block" | "pkm_csv_block_to_table" | "pkm_csv_to_markdown_table", source: string | null, request: unknown) {
@@ -1293,6 +1317,34 @@ export function browserHost(
       await store.put(target, new TextEncoder().encode(text));
       onWrite();
       return { path: target, originalPath: path, taken: target !== path };
+    },
+    async backupStatus(): Promise<BackupStatus> {
+      const prefs = webBackupPrefs(store.name);
+      return {
+        enabled: true, folder: "Browser downloads", keep: prefs.keep,
+        includeTrash: prefs.includeTrash, lastAt: prefs.lastAt, lastResult: prefs.lastResult,
+        sizeBytes: 0, files: [],
+      };
+    },
+    async backupConfigure(settings: SafetySettings): Promise<BackupStatus> {
+      const prefs = webBackupPrefs(store.name);
+      prefs.keep = Math.max(1, settings.keep);
+      prefs.includeTrash = settings.includeTrash;
+      saveWebBackupPrefs(store.name, prefs);
+      return {
+        enabled: true, folder: "Browser downloads", keep: prefs.keep,
+        includeTrash: prefs.includeTrash, lastAt: prefs.lastAt, lastResult: prefs.lastResult,
+        sizeBytes: 0, files: [],
+      };
+    },
+    async backupNow() {
+      const prefs = webBackupPrefs(store.name);
+      const backup = await buildBackup(store, { includeTrash: prefs.includeTrash });
+      downloadBackup(backup.bytes, backup.name);
+      prefs.lastAt = backup.manifest.created_at;
+      prefs.lastResult = "Verified";
+      saveWebBackupPrefs(store.name, prefs);
+      return backup.report;
     },
     async resolvePendingConflict(path, choice) {
       const sync = pendingSync?.();
