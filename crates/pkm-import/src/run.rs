@@ -25,7 +25,7 @@ pub fn run_import(plan_to_run: &ImportPlan) -> Result<RunResult, ImportError> {
             "the plan is stale: probe the source again".to_owned(),
         ));
     }
-    fs::create_dir(target)
+    fs::create_dir_all(target)
         .map_err(|error| ImportError(format!("could not create the destination: {error}")))?;
     let vault = plan::open_destination(target)?;
     let mut notes_written = 0;
