@@ -76,8 +76,19 @@ try {
     });
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
-    await page.getByRole("button", { name: "Settings" }).first().click();
-    await page.getByRole("button", { name: "Safety", exact: true }).click();
+    // The phone shell mounts after the spike; Settings is on its list view,
+    // as in scripts/web_mobile.mjs. The desktop workspace has a direct button.
+    if (label === "phone") {
+      await page.locator(".phone-shell").waitFor();
+      await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+      await page.locator(".phone-list").waitFor();
+    }
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const settings = label === "phone"
+      ? page.getByRole("dialog", { name: "Settings" })
+      : page.getByRole("region", { name: "Settings" });
+    await settings.waitFor();
+    await settings.getByRole("button", { name: "Safety", exact: true }).click();
     await page.getByRole("button", { name: "Back up now" }).waitFor();
     assert.match(await page.locator(".safety-settings").innerText(), /Keep backups/);
     assert.match(await page.locator(".safety-settings").innerText(), /Recently deleted/);
