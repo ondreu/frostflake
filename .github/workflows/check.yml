@@ -232,8 +232,8 @@ jobs:
             apps/desktop/dist \
             target/debug/pkm-mcp \
             target/debug/pkm-sync-server \
-            target/debug/pkm-sync-native \
-            target/debug/pkm-mesh-native \
+            target/debug/pkm-sync-client \
+            target/debug/pkm-mesh \
             tauri-driver-bin
       - uses: actions/upload-artifact@v4
         with:
@@ -321,7 +321,7 @@ jobs:
             apps/web/node_modules \
             target/debug/pkm-mcp \
             target/debug/pkm-sync-server \
-            target/debug/pkm-sync-native
+            target/debug/pkm-sync-client
       - uses: actions/upload-artifact@v4
         with:
           name: web-build-output
