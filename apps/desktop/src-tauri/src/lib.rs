@@ -12,6 +12,7 @@ macro_rules! log_line {
 }
 
 mod attachments;
+mod backup_settings;
 mod drafts;
 mod durable_file;
 mod imports;
@@ -22,7 +23,7 @@ mod vaults;
 
 use std::{
     env, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -35,10 +36,10 @@ use pkm_mesh_native::{
 };
 use pkm_sync_native::{FileStateStore, SyncConfig, SyncService, SyncStatus};
 use pkm_vault_fs::{
-    AddTaskReceipt, BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest,
-    BatchResult, Citation, CitationResult, ConflictCopy, Conventions, ListKind, ListPage,
-    NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt, SearchPage, TagTree,
-    TaskHit, TaskQuery, TaskQueryResult, TaskStateFilter, Vault, VaultError,
+    AddTaskReceipt, BACKUP_PREFIX, BackupOptions, BatchItem, BatchOperation, BatchOutcome,
+    BatchPreview, BatchRequest, BatchResult, Citation, CitationResult, ConflictCopy, Conventions,
+    ListKind, ListPage, NoteTypes, RecoveryReport, RecoverySummary, Resolution, ResolveReceipt,
+    SearchPage, TagTree, TaskHit, TaskQuery, TaskQueryResult, TaskStateFilter, Vault, VaultError,
 };
 use serde::Serialize;
 use tauri::Manager;
@@ -2521,6 +2522,262 @@ async fn restore_note_version(
     })
 }
 
+/// One of our own backup ZIPs, as Settings → Safety lists it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupFileRow {
+    name: String,
+    size: u64,
+}
+
+/// The status line and controls in Settings → Safety.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupStatusRow {
+    enabled: bool,
+    folder: String,
+    keep: usize,
+    include_trash: bool,
+    last_at: String,
+    last_result: String,
+    size_bytes: u64,
+    files: Vec<BackupFileRow>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupReportRow {
+    name: String,
+    size: u64,
+    entries: usize,
+    verified: bool,
+    pruned: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupPreviewEntryRow {
+    path: String,
+    size: u64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupPreviewRow {
+    name: String,
+    entries: Vec<BackupPreviewEntryRow>,
+    total_bytes: u64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupRestoreRow {
+    path: String,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+fn backup_status_row(dir: &Path, data: &Path) -> BackupStatusRow {
+    let settings = backup_settings::load(dir);
+    let folder = backup_settings::effective_folder(&settings.folder, data);
+    let files = pkm_vault_fs::list_backups(&folder).unwrap_or_default();
+    let size_bytes = files.iter().map(|file| file.size).sum();
+    BackupStatusRow {
+        enabled: settings.enabled,
+        folder: folder.display().to_string(),
+        keep: settings.keep,
+        include_trash: settings.include_trash,
+        last_at: settings.last_at,
+        last_result: settings.last_result,
+        size_bytes,
+        files: files
+            .into_iter()
+            .map(|file| BackupFileRow {
+                name: file.name,
+                size: file.size,
+            })
+            .collect(),
+    }
+}
+
+fn backup_file_name(name: &str) -> Result<&str, CommandError> {
+    if name.starts_with(BACKUP_PREFIX)
+        && name.ends_with(".zip")
+        && !name.contains('/')
+        && !name.contains('\\')
+        && Path::new(name)
+            .file_name()
+            .is_some_and(|file| file.to_string_lossy() == name)
+    {
+        Ok(name)
+    } else {
+        Err(failed(
+            "invalid_backup_name",
+            "Choose one of your own backup files.",
+        ))
+    }
+}
+
+/// Prunes only this app's private snapshot cache, never vault files.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotTrimRow {
+    removed: usize,
+}
+
+#[tauri::command]
+async fn trim_snapshots(
+    session: tauri::State<'_, Session>,
+) -> Result<SnapshotTrimRow, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    command_task(move || {
+        let report = vault
+            .prune_snapshots(&pkm_vault_fs::Retention::default())
+            .map_err(|_| failed("trim_failed", "Local versions could not be trimmed."))?;
+        Ok(SnapshotTrimRow {
+            removed: report.records_removed,
+        })
+    })
+    .await
+}
+
+/// Settings → Safety: backup on/off, folder, retention and last outcome.
+#[tauri::command]
+fn backup_status(config: tauri::State<'_, AppConfig>) -> BackupStatusRow {
+    backup_status_row(&config.dir, &config.data)
+}
+
+/// Saves the user's Safety choices. A folder inside the open vault is
+/// refused: a backup must never be copied into the data it backs up.
+#[tauri::command]
+fn backup_configure(
+    config: tauri::State<'_, AppConfig>,
+    session: tauri::State<'_, Session>,
+    settings: backup_settings::BackupSettings,
+) -> Result<BackupStatusRow, CommandError> {
+    let vault = session.get().map(|open| open.path.clone());
+    if settings.enabled
+        && !backup_settings::safe_folder(Path::new(&settings.folder), vault.as_deref())
+    {
+        return Err(failed(
+            "invalid_backup_folder",
+            "Choose a backup folder outside the vault.",
+        ));
+    }
+    let mut saved = backup_settings::load(&config.dir);
+    saved.enabled = settings.enabled;
+    saved.folder = settings.folder;
+    saved.keep = settings.keep.max(1);
+    saved.include_trash = settings.include_trash;
+    backup_settings::save(&config.dir, &saved)
+        .map_err(|_| failed("settings_failed", "The Safety settings could not be saved."))?;
+    Ok(backup_status_row(&config.dir, &config.data))
+}
+
+/// Writes one verified ZIP outside the vault, then prunes our oldest ZIPs.
+#[tauri::command]
+async fn backup_now(
+    config: tauri::State<'_, AppConfig>,
+    session: tauri::State<'_, Session>,
+) -> Result<BackupReportRow, CommandError> {
+    let open = session.current()?;
+    let root = open.vault.root_path().to_path_buf();
+    let mut settings = backup_settings::load(&config.dir);
+    if !settings.enabled
+        || !backup_settings::safe_folder(Path::new(&settings.folder), Some(&open.path))
+    {
+        return Err(failed(
+            "backup_not_configured",
+            "Choose a backup folder first.",
+        ));
+    }
+    let folder = backup_settings::effective_folder(&settings.folder, &config.data);
+    let at = now_ms();
+    let options = BackupOptions {
+        include_trash: settings.include_trash,
+        keep: settings.keep,
+    };
+    let report = command_task(move || {
+        pkm_vault_fs::create_backup(&root, &folder, &options, at)
+            .map_err(|_| failed("backup_failed", "The backup could not be completed."))
+    })
+    .await?;
+    settings.last_at = backup_settings::now_text(at);
+    settings.last_result = if report.verified {
+        "Verified".into()
+    } else {
+        "Failed".into()
+    };
+    let _ = backup_settings::save(&config.dir, &settings);
+    Ok(BackupReportRow {
+        name: report.name,
+        size: report.size,
+        entries: report.entries,
+        verified: report.verified,
+        pruned: report.pruned,
+    })
+}
+
+/// What a restore would write, before any folder is created.
+#[tauri::command]
+fn backup_preview(
+    config: tauri::State<'_, AppConfig>,
+    name: String,
+) -> Result<BackupPreviewRow, CommandError> {
+    let settings = backup_settings::load(&config.dir);
+    let folder = backup_settings::effective_folder(&settings.folder, &config.data);
+    let zip = folder.join(backup_file_name(&name)?);
+    let preview = pkm_vault_fs::preview_backup(&zip).map_err(|_| {
+        failed(
+            "invalid_backup",
+            "That backup is damaged and cannot be restored.",
+        )
+    })?;
+    Ok(BackupPreviewRow {
+        name: preview.name,
+        entries: preview
+            .manifest
+            .entries
+            .into_iter()
+            .map(|entry| BackupPreviewEntryRow {
+                path: entry.path,
+                size: entry.size,
+            })
+            .collect(),
+        total_bytes: preview.manifest.total_bytes,
+    })
+}
+
+/// Restores into a NEW folder beside the backups; never into the vault.
+#[tauri::command]
+fn backup_restore(
+    config: tauri::State<'_, AppConfig>,
+    session: tauri::State<'_, Session>,
+    name: String,
+) -> Result<BackupRestoreRow, CommandError> {
+    let settings = backup_settings::load(&config.dir);
+    let parent = backup_settings::effective_folder(&settings.folder, &config.data);
+    let vault = session.get().map(|open| open.path.clone());
+    if !backup_settings::safe_folder(&parent, vault.as_deref()) {
+        return Err(failed(
+            "invalid_backup_folder",
+            "Choose a restore folder outside the vault.",
+        ));
+    }
+    let zip = parent.join(backup_file_name(&name)?);
+    let path = pkm_vault_fs::restore_backup(&zip, &parent)
+        .map_err(|_| failed("restore_failed", "The copy could not be restored."))?;
+    Ok(BackupRestoreRow {
+        path: path.display().to_string(),
+    })
+}
+
 /// A private local snapshot as the shared timeline sees it.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -4476,6 +4733,12 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         default_vault_folder,
         set_default_vault_folder,
         pick_folder,
+        backup_status,
+        backup_configure,
+        backup_now,
+        backup_preview,
+        backup_restore,
+        trim_snapshots,
         profile_presets,
         create_vault,
         panic_worker,

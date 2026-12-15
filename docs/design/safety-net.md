@@ -151,4 +151,11 @@ land, never the previous bytes of a write that did.
 - Slice 1 (this branch): core store and hook on desktop/MCP and the web host; per-note
   timeline with diff and restore; Recently deleted with restore; tests in core, web,
   desktop window and MCP; README, PARITY and verification updated.
-- Slice 2: daily ZIP backup, Settings → Safety controls, weekly web reminder.
+- Slice 2 (built December 15 on `iris/safety-net-3`): daily ZIP backup, Settings → Safety
+  controls and the weekly web reminder. The ZIP is stored-method with a
+  manifest of exact paths, sizes and SHA-256 hashes; it is fsynced, atomically
+  renamed and read back in full before success is reported. Restore verifies
+  every hash and writes only into a new folder. Retention deletes only our own
+  date-named ZIPs beyond the chosen count, never the newest and never a user
+  file. Web downloads on demand with a weekly reminder; desktop and Android
+  share the Tauri host and back up on open plus daily while running.

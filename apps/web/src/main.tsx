@@ -11,6 +11,7 @@ import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { Welcome } from "../../../packages/ui/src/welcome.tsx";
+import { SafetySettings } from "../../../packages/ui/src/safety-settings.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import "../../../packages/ui/src/workspace.css";
@@ -406,6 +407,10 @@ async function start() {
           render: () => <SyncSettingsView host={host} conflicts={conflicts}
             open={(path) => void context.openPath(path)} busy={context.busy} canWrite={context.capabilities.write} refreshFiles={context.refreshFiles}
             statePrefix={statePrefix} syncStart={syncStart} joining={joining} />,
+        },
+        {
+          id: "safety", name: t("safety.title", "Safety"), icon: "shield" as const,
+          render: () => <SafetySettings host={host} onRecentlyDeleted={context.openTrash} />,
         },
       ]} />,
   );

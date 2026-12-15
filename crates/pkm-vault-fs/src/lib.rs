@@ -43,6 +43,7 @@ mod note_cache;
 #[cfg(feature = "fill-counters")]
 #[doc(hidden)]
 pub use note_cache::fill_counts as fill_counts_for_tests;
+mod backup;
 mod note_info;
 mod objects;
 mod pinned;
@@ -80,6 +81,11 @@ pub use app_vaults::{
 pub use attachments::{AttachmentInfo, AttachmentReceipt, FolderImportReport};
 pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
+};
+pub use backup::{
+    BACKUP_PREFIX, BACKUP_SCHEMA, BackupFile, BackupManifest, BackupOptions, BackupReport,
+    MANIFEST_NAME, ManifestEntry, RestorePreview, create_backup, list_backups, preview_backup,
+    prune_backups, restore_backup,
 };
 pub use batch::{
     BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult,
