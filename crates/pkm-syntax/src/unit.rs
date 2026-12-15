@@ -994,7 +994,12 @@ mod unit_tests {
                 _ => "",
             })
             .collect();
-        assert_eq!(text, "New objects start from the templates in Templates/: Note, Person, Project, Meeting, Book, Idea, and Task.", "{:?}", data.inline);
+        assert_eq!(
+            text,
+            "New objects start from the templates in Templates/: Note, Person, Project, Meeting, Book, Idea, and Task.",
+            "{:?}",
+            data.inline
+        );
     }
 
     #[test]
