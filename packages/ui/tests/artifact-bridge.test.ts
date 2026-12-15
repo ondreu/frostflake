@@ -291,3 +291,21 @@ test("daily preview on a day without a note reports the day and exists:false, st
   assert.equal(value.day, "2026-12-14");
   assert.equal(created, 0);
 });
+test("a quick capture is filed in Inbox on disk, not just tagged as an inbox note", async () => {
+  let requestedFolder: string | undefined;
+  const host: Partial<NoteHost> = {
+    capabilities: async () => ({ write: true, batch: true, recover: true, search: true }),
+    createNote: async (request) => {
+      requestedFolder = request.folder;
+      return { path: "Inbox/Capture.md", revision: "r1" };
+    },
+    readNote: async (path) => ({ path, source: "# Capture\n\nText\n", revision: "r1" }),
+    planPropertyEdit: async () => ({ startByte: 0, endByte: 0, replacement: "---\ninbox: hearth\n---\n" }),
+    editNote: async ({ path, revision }) => ({ path, revision: `${revision}b`, source: "---\ninbox: hearth\n---\n" }),
+  };
+  const bridge = createArtifactBridge(options(host));
+  const result = await bridge.dispatch({ type: "action", name: "capture-inbox", args: { text: "Text" } }, { trustedGesture: true });
+  assert.equal(result.ok, true);
+  assert.equal(requestedFolder, "Inbox", "the capture file belongs in the Inbox folder");
+  if (result.ok) assert.equal((result.data as { inboxFiled: boolean }).inboxFiled, true);
+});

@@ -55,6 +55,13 @@ async function defaults(page) {
   await page.locator(".hearth-card").first().waitFor();
 }
 function card(page, title) { return page.locator(".hearth").getByRole("article", { name: title, exact: true }); }
+async function createNotebook(page) {
+  await page.goto(base);
+  await page.getByRole("button", { name: "Create a notebook" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Dana's Classroom");
+  await page.getByRole("button", { name: "Create vault", exact: true }).click();
+  await page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
+}
 async function openNote(page, path) {
   const files = page.locator('nav[aria-label="Files"]');
   await files.locator(`button[title="${path}"]`).first().click();
@@ -96,7 +103,7 @@ try {
       await captureCard.getByRole("button", { name: "Capture", exact: true }).click();
       await captureCard.getByText("Saved to Inbox.", { exact: true }).waitFor({ timeout: 15_000 });
       const paths = await page.evaluate(async () => await window.pkmSpike.host.listPaths());
-      assert.ok(paths.some((path) => /art project ideas/.test(path)), `Inbox must hold the note: ${JSON.stringify(paths)}`);
+      assert.ok(paths.some((path) => /^Inbox\/.*art project ideas/.test(path)), `Inbox must hold the note: ${JSON.stringify(paths)}`);
       await capture(page, "F6_saved_to_inbox");
     } finally { await context.close(); }
   });
@@ -126,14 +133,15 @@ try {
         const now = new Date();
         return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       });
-      const tick = habit.getByRole("button", { name: `Tick ${today}` });
-      await tick.waitFor();
-      await tick.click();
+      // Adding the card asks plainly before it touches daily notes.
       const prompt = page.locator("dialog.artifact-permission-dialog");
-      await prompt.waitFor({ timeout: 10_000 });
+      await prompt.waitFor({ timeout: 12_000 });
       assert.match(await prompt.innerText(), /Allow/i, "the question must be plain and offer Allow");
       await capture(page, "F10_permission_allow");
       await prompt.getByRole("button", { name: "Allow", exact: true }).click();
+      const tick = habit.getByRole("button", { name: `Tick ${today}` });
+      await tick.waitFor({ timeout: 12_000 });
+      await tick.click();
       await page.waitForFunction(async (day) => {
         try { const note = await window.pkmSpike.host.readNote(`Daily/${day}.md`); return note.source.includes("run:read"); }
         catch { return false; }
@@ -146,6 +154,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
       const page = await openApp(context);
+      await createNotebook(page);
       const paths = await page.evaluate(async () => await window.pkmSpike.host.listPaths());
       const start = paths.find((path) => /Start here\.md$/i.test(path));
       assert.ok(start, `starter note exists: ${JSON.stringify(paths)}`);
@@ -163,6 +172,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
       const page = await openApp(context);
+      await createNotebook(page);
       await page.evaluate(async () => {
         await window.pkmSpike.store.put("Dana2/Slash.md", new TextEncoder().encode("Slash probe paragraph.\n"));
       });
@@ -200,6 +210,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
       const page = await openApp(context);
+      await createNotebook(page);
       await page.evaluate(async () => { await window.pkmSpike.store.put("Dana2/Deleted probe.md", new TextEncoder().encode("# Deleted probe\n")); });
       await page.reload();
       await page.waitForFunction(() => window.pkmSpike);
@@ -229,6 +240,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
       const page = await openApp(context);
+      await createNotebook(page);
       await page.evaluate(async () => {
         const put = window.pkmSpike.store.put.bind(window.pkmSpike.store);
         await put("People/Ada Example.md", new TextEncoder().encode("---\ntype: person\n---\n# Ada Example\nAda teaches art.\n"));
@@ -250,6 +262,7 @@ try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
       const page = await openApp(context);
+      await createNotebook(page);
       await page.getByRole("button", { name: "Tasks", exact: true }).click();
       await page.getByRole("button", { name: "Add task", exact: true }).click();
       const first = page.locator("dialog.new-object.task-dialog");
