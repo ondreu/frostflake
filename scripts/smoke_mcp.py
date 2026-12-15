@@ -121,7 +121,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
             "list_tags", "rename_tag", "delete_note", "daily_note", "list_daily_notes", "task_filter",
             "list_object_types", "list_property_types", "read_drawing", "read_mermaid", "detect_conventions", "list_comments",
             "similar_pairs", "edit_table", "list_pinned", "query_tasks", "changes_since", "graph",
-            "suggest_links", "weekly_review", "complete_task", "restore_kit",
+                    "suggest_links", "weekly_review", "complete_task", "restore_kit", "preview_import",
             "list_inbox", "process_inbox", "list_templates", "create_from_template", "insert_template", "read_attachment", "list_trash", "restore_from_trash",
             "list_versions", "read_version", "recently_deleted"}, tools
         # rename_tag and delete_note write when not a dry run, and daily_note
