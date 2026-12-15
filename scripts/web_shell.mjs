@@ -23,6 +23,8 @@ const { values } = parseArgs({ options: {
   "rendering-screenshots": { type: "boolean" },
   "sheets-screenshots": { type: "boolean" },
   "sheets-gaps-screenshots": { type: "boolean" },
+  "knowledge-race-probe": { type: "boolean" },
+  "knowledge-runs": { type: "string", default: "5" },
 } });
 const playwright = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -60,6 +62,31 @@ const server = createServer(async (request, response) => {
 });
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const url = `http://127.0.0.1:${server.address().port}/`;
+
+// A new tab remounts QuickSwitcher with no paths until host.listPaths
+// resolves; this probe delays that lookup so the Enter race is deterministic.
+async function delayPathListing(page) {
+  await page.evaluate(() => {
+    const host = window.pkmSpike.host;
+    const list = host.listPaths.bind(host);
+    host.listPaths = () => new Promise((done) => { setTimeout(() => void list().then(done), 1200); });
+  });
+}
+
+async function openFromQuickAccess(page, name) {
+  const quick = page.getByRole("combobox", { name: "Find a note or command" });
+  const results = page.locator(".quick-access .switcher-results");
+  await quick.fill(name);
+  await quick.press("Enter");
+  const tab = page.getByRole("tab", { name, selected: true });
+  try {
+    await tab.waitFor({ state: "visible", timeout: 8000 });
+  } catch (error) {
+    const tabs = await page.getByRole("tab").allTextContents().catch(() => []);
+    const offered = await results.locator(".switcher-name").allTextContents().catch(() => []);
+    throw new Error(`Quick access Enter did not select the ${name} tab; tabs=${JSON.stringify(tabs)} offered=${JSON.stringify(offered)}`, { cause: error });
+  }
+}
 
 async function open(page) {
   await page.goto(`${url}?store=opfs`);
@@ -99,10 +126,8 @@ async function checkDesktop() {
   await page.getByRole("tab", { name: "Start here", selected: true }).waitFor();
   // Navigation replaces the active tab; a second tab comes from +.
   await page.getByRole("button", { name: "New tab", exact: true }).click();
-  await quick.fill("Knowledge");
-  await quick.press("Enter");
+  await openFromQuickAccess(page, "Knowledge");
   const knowledge = page.getByRole("tab", { name: "Knowledge", selected: true });
-  await knowledge.waitFor();
   await knowledge.focus();
   await knowledge.press("ArrowLeft");
   const start = page.getByRole("tab", { name: "Start here" });
@@ -237,6 +262,22 @@ async function checkDesktop() {
     Array.from(new Uint8Array(await (await window.pkmSpike.store.read("Class 6.A/New note.md")).bytes)).length > 0), true);
   assert.deepEqual(errors, []);
   await page.close();
+}
+
+async function checkKnowledgeRace() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  const runs = Number(values["knowledge-runs"]);
+  try {
+    await open(page);
+    await delayPathListing(page);
+    for (let index = 0; index < runs; index += 1) {
+      await page.getByRole("button", { name: "New tab", exact: true }).click();
+      await openFromQuickAccess(page, "Knowledge");
+      console.log(`Knowledge race probe ${index + 1}/${runs}: tab selected`);
+    }
+  } finally {
+    await page.close();
+  }
 }
 
 async function captureMatrix() {
@@ -454,8 +495,11 @@ try {
   await collect(temp);
   // The sheet pass only needs the app and its seeded files; the full shell
   // focus walk is a separate check and its timing is unrelated to the grid.
-  if (!values["sheets-screenshots"] && !values["sheets-gaps-screenshots"]) await checkDesktop();
-  if (screenshots) await captureMatrix();
+  if (values["knowledge-race-probe"]) await checkKnowledgeRace();
+  else {
+    if (!values["sheets-screenshots"] && !values["sheets-gaps-screenshots"]) await checkDesktop();
+    if (screenshots) await captureMatrix();
+  }
   console.log("Snowbox workspace checks passed.");
 } finally {
   await browser.close();
