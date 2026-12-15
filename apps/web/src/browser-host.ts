@@ -1,5 +1,6 @@
 import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type PropertyEdit } from "../../../packages/ui/src/host.ts";
 import { loadSheets, localNow, type Core, type DetectionRequest } from "./core.ts";
+import { DEFAULT_RETENTION } from "./snapshots.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { buildBackup, downloadBackup } from "./backup.ts";
@@ -1317,6 +1318,11 @@ export function browserHost(
       await store.put(target, new TextEncoder().encode(text));
       onWrite();
       return { path: target, originalPath: path, taken: target !== path };
+    },
+    async trimSnapshots() {
+      if (!snapshots) return { removed: 0 };
+      const report = await snapshots.prune(DEFAULT_RETENTION, Date.now());
+      return { removed: report.recordsRemoved };
     },
     async backupStatus(): Promise<BackupStatus> {
       const prefs = webBackupPrefs(store.name);

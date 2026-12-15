@@ -115,6 +115,10 @@ try {
   await window.click(await window.button("Safety"));
   await window.until("Boolean(document.querySelector('.safety-settings'))");
   await window.until("document.querySelector('.safety-status')?.textContent.length > 0");
+  assert.match(await window.run("return document.body.innerText"), /Local version retention/);
+  const trimmed = await window.invoke("trim_snapshots");
+  assert.equal(trimmed.error, undefined, JSON.stringify(trimmed.error));
+  assert.equal(typeof trimmed.ok.removed, "number");
   await window.click(await window.button("Back up now"));
   await window.until("document.querySelector('.safety-status')?.textContent.includes('Verified')");
 

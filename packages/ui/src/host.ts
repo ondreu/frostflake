@@ -1093,6 +1093,8 @@ export interface NoteHost {
   backupRestore?(name: string): Promise<{ path: string }>;
   /** Native folder picker for backups; absent on web and Android. */
   pickBackupFolder?(): Promise<string | null>;
+  /** Prunes this private snapshot cache only, never vault files. */
+  trimSnapshots?(): Promise<{ removed: number }>;
   /** How the file opens, classified by the shared core (extension and magic bytes). */
   fileKind(path: string): Promise<FileKind>;
   /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */

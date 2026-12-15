@@ -52,7 +52,8 @@ export const DEFAULT_SNAPSHOT_RETENTION: SnapshotRetention = {
 };
 
 export function snapshotRetentionText(retention: SnapshotRetention): string {
-  return "";
+  const cap = Math.round(retention.maxBytes / 1_000_000_000);
+  return `Local versions: every write from the last ${retention.recentDays} days, then one per day for ${retention.dailyDays} days, up to ${cap} GB. Recently deleted files stay recoverable for ${retention.deletedDays} days.`;
 }
 
 /** Counts shown in Settings; 14 keeps two weeks of daily ZIPs. */

@@ -81,6 +81,7 @@ try {
     await page.getByRole("button", { name: "Back up now" }).waitFor();
     assert.match(await page.locator(".safety-settings").innerText(), /Keep backups/);
     assert.match(await page.locator(".safety-settings").innerText(), /Recently deleted/);
+    assert.match(await page.locator(".safety-settings").innerText(), /Local version retention/);
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Back up now" }).click();
     const saved = await download;

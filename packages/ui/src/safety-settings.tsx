@@ -8,6 +8,7 @@ import { t } from "./i18n";
 import { Row, Toggle } from "./settings";
 import {
   backupSummary, downloadName, previewNote, retentionChoices, shouldRemind,
+  DEFAULT_SNAPSHOT_RETENTION, snapshotRetentionText,
   type BackupPreview, type BackupReportRow, type BackupStatus,
   type SafetySettings as SafetySettingsValues,
 } from "./safety-backup-model";
@@ -148,6 +149,18 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
           onChange={(event) => void configure({ keep: Number(event.target.value) })}>
           {retentionChoices().map((count) => <option key={count} value={count}>{count}</option>)}
         </select>
+      </Row>
+      <Row title={t("safety.snapshotRetention", "Local version retention")}
+        hint={snapshotRetentionText(DEFAULT_SNAPSHOT_RETENTION)}>
+        {host.trimSnapshots
+          ? <button type="button" className="secondary" disabled={busy}
+            onClick={() => void (async () => {
+              setBusy(true); setError("");
+              try { const row = await host.trimSnapshots(); setMessage(t("safety.trimmed", "Removed {count} old local versions.", { count: String(row.removed) })); }
+              catch { setError(t("safety.trimFailed", "Local versions could not be trimmed.")); }
+              finally { setBusy(false); }
+            })()}>{t("safety.trim", "Trim old versions")}</button>
+          : <span>{t("safety.automaticTrim", "Automatic")}</span>}
       </Row>
       <Row title={t("safety.includeTrash", "Include Recently deleted")}
         hint={t("safety.includeTrashHint", "Add the vault's .trash entries to each backup.")}>

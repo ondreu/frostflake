@@ -464,6 +464,7 @@ export const tauriHost: NoteHost = {
   backupPreview: (name: string) => invoke<BackupPreview>("backup_preview", { name }),
   backupRestore: (name: string) => invoke<{ path: string }>("backup_restore", { name }),
   pickBackupFolder: () => invoke<string | null>("pick_folder", { title: "Choose a backup folder" }),
+  trimSnapshots: () => invoke<{ removed: number }>("trim_snapshots"),
   listRecentlyDeleted: () => invoke<DeletedEntry[]>("recently_deleted"),
   restoreDeleted: (path, id) => invoke<RestoreResult>("restore_deleted", { path, id }),
   async compareConflict(copy) {

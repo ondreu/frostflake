@@ -2581,17 +2581,14 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-fn backup_status_row(dir: &Path) -> BackupStatusRow {
+fn backup_status_row(dir: &Path, data: &Path) -> BackupStatusRow {
     let settings = backup_settings::load(dir);
-    let files = if settings.folder.is_empty() {
-        Vec::new()
-    } else {
-        pkm_vault_fs::list_backups(Path::new(&settings.folder)).unwrap_or_default()
-    };
+    let folder = backup_settings::effective_folder(&settings.folder, data);
+    let files = pkm_vault_fs::list_backups(&folder).unwrap_or_default();
     let size_bytes = files.iter().map(|file| file.size).sum();
     BackupStatusRow {
         enabled: settings.enabled,
-        folder: settings.folder,
+        folder: folder.display().to_string(),
         keep: settings.keep,
         include_trash: settings.include_trash,
         last_at: settings.last_at,
@@ -2625,10 +2622,34 @@ fn backup_file_name(name: &str) -> Result<&str, CommandError> {
     }
 }
 
+/// Prunes only this app's private snapshot cache, never vault files.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotTrimRow {
+    removed: usize,
+}
+
+#[tauri::command]
+async fn trim_snapshots(
+    session: tauri::State<'_, Session>,
+) -> Result<SnapshotTrimRow, CommandError> {
+    let open = session.current()?;
+    let vault = Arc::clone(&open.vault);
+    command_task(move || {
+        let report = vault
+            .prune_snapshots(&pkm_vault_fs::Retention::default())
+            .map_err(|_| failed("trim_failed", "Local versions could not be trimmed."))?;
+        Ok(SnapshotTrimRow {
+            removed: report.records_removed,
+        })
+    })
+    .await
+}
+
 /// Settings → Safety: backup on/off, folder, retention and last outcome.
 #[tauri::command]
 fn backup_status(config: tauri::State<'_, AppConfig>) -> BackupStatusRow {
-    backup_status_row(&config.dir)
+    backup_status_row(&config.dir, &config.data)
 }
 
 /// Saves the user's Safety choices. A folder inside the open vault is
@@ -2655,7 +2676,7 @@ fn backup_configure(
     saved.include_trash = settings.include_trash;
     backup_settings::save(&config.dir, &saved)
         .map_err(|_| failed("settings_failed", "The Safety settings could not be saved."))?;
-    Ok(backup_status_row(&config.dir))
+    Ok(backup_status_row(&config.dir, &config.data))
 }
 
 /// Writes one verified ZIP outside the vault, then prunes our oldest ZIPs.
@@ -2675,7 +2696,7 @@ async fn backup_now(
             "Choose a backup folder first.",
         ));
     }
-    let folder = PathBuf::from(&settings.folder);
+    let folder = backup_settings::effective_folder(&settings.folder, &config.data);
     let at = now_ms();
     let options = BackupOptions {
         include_trash: settings.include_trash,
@@ -2709,7 +2730,7 @@ fn backup_preview(
     name: String,
 ) -> Result<BackupPreviewRow, CommandError> {
     let settings = backup_settings::load(&config.dir);
-    let folder = PathBuf::from(&settings.folder);
+    let folder = backup_settings::effective_folder(&settings.folder, &config.data);
     let zip = folder.join(backup_file_name(&name)?);
     let preview = pkm_vault_fs::preview_backup(&zip).map_err(|_| {
         failed(
@@ -2740,11 +2761,7 @@ fn backup_restore(
     name: String,
 ) -> Result<BackupRestoreRow, CommandError> {
     let settings = backup_settings::load(&config.dir);
-    let parent = if settings.folder.is_empty() {
-        config.dir.join("restores")
-    } else {
-        PathBuf::from(&settings.folder)
-    };
+    let parent = backup_settings::effective_folder(&settings.folder, &config.data);
     let vault = session.get().map(|open| open.path.clone());
     if !backup_settings::safe_folder(&parent, vault.as_deref()) {
         return Err(failed(
@@ -4718,6 +4735,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         backup_now,
         backup_preview,
         backup_restore,
+        trim_snapshots,
         profile_presets,
         create_vault,
         panic_worker,

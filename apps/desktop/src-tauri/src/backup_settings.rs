@@ -68,8 +68,11 @@ pub fn save(dir: &Path, settings: &BackupSettings) -> io::Result<()> {
 
 /// The folder used when the user has not chosen one: private app data.
 pub fn effective_folder(configured: &str, data: &Path) -> PathBuf {
-    let _ = (configured, data);
-    PathBuf::new()
+    if configured.is_empty() {
+        data.join("backups")
+    } else {
+        PathBuf::from(configured)
+    }
 }
 
 /// A backup folder must be a real destination outside the open vault.
@@ -110,7 +113,10 @@ mod tests {
     fn default_backup_folder_is_app_data() {
         let data = Path::new("/tmp/synthetic-app-data");
         assert_eq!(effective_folder("", data), data.join("backups"));
-        assert_eq!(effective_folder("/tmp/chosen", data), PathBuf::from("/tmp/chosen"));
+        assert_eq!(
+            effective_folder("/tmp/chosen", data),
+            PathBuf::from("/tmp/chosen")
+        );
     }
 
     #[test]
