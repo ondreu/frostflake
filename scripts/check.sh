@@ -55,6 +55,7 @@ cargo metadata --locked --format-version 1 --manifest-path "$docker_context/Carg
 rm -rf "$docker_context"
 step "check-script asserts"
 node scripts/assert_lint.mjs
+node --test scripts/tests/draft_restart_wait.test.mjs
 scripts/android_open_intent_test.sh
 scripts/android_secret_store_test.sh
 scripts/tests/run_heavy_floor.sh

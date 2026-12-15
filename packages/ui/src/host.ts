@@ -8,9 +8,11 @@ import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import type { HearthLayout, HearthSnapshot } from "./hearth-types";
 import type { Patch, Step, Unit } from "./units";
+import type { ConflictExit } from "./conflict-exits";
 import type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
 
 export type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
+export type { ConflictExit } from "./conflict-exits";
 
 export type { FileKind, FolderEntry, FolderPage } from "./tree";
 export { folderPage, kindFromName } from "./tree";
@@ -1061,6 +1063,15 @@ export interface NoteHost {
    * shown side as its parent in history). Optional like the list.
    */
   resolvePendingConflict?(path: string, choice: "keep_shown" | "keep_other" | "keep_both"): Promise<boolean>;
+  /** The shared core three-way merge, for the Adopt/Merged exit. */
+  mergeConflict?(base: string, ours: string, theirs: string): Promise<{ clean: boolean; text?: string }>;
+  /** Records bytes typed while a conflict pends, outside the vault. */
+  recordConflictWorking?(vaultKey: string, path: string, source: string, revision: string): Promise<void>;
+  /** The recorded working revision, when one exists. */
+  conflictWorking?(vaultKey: string, path: string): Promise<{ source: string; revision: string } | null>;
+  /** Applies one exit as one revision-checked, snapshotted write. */
+  resolveConflictExit?(path: string, exit: ConflictExit, merged: string | null, taken: string[]):
+    Promise<{ ok: boolean; cleared: boolean; snapshotToken: string; siblingPath: string | null }>;
   /**
    * A note's retained versions in sync history, newest first: every
    * version the sync source keeps, including both sides of a pending

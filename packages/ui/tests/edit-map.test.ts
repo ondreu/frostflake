@@ -5,6 +5,7 @@ import {
   crossUnitSteps, deleteBytes, enterStep, fenceBody, insertByte, joinNextSteps, joinSteps, markKey, matchPending, matchSavedPending, planUnit, rebaseMap,
   shiftMap, tableStep, utf16At, type CharMap, type Step,
 } from "../src/edit-map.ts";
+import * as editMap from "../src/edit-map.ts";
 
 type UnitLike = Parameters<typeof buildUnit>[1];
 type TableUnit = Parameters<typeof tableStep>[1];
@@ -203,7 +204,11 @@ test("buildUnit maps a code span with its backticks as gaps and records a code c
   const { pieces, map } = buildUnit(bytesOf(source), unit({ kind: "paragraph", start: 0, end: 9, inline }));
   assert.equal(map.text, "x and y");
   assert.equal(map.marks[0], "code");
-  assert.deepEqual(map.containers, [{ from: 0, to: 1, start: 0, end: 3 }]);
+  // The container covers only the editable content; the backticks are kept as
+  // syntax and put back by markSplit when a break lands inside the span.
+  assert.deepEqual(map.containers, [{
+    from: 0, to: 1, start: 1, end: 2, syntaxStart: 0, syntaxEnd: 3,
+  }]);
   assert.deepEqual(pieces[0], { kind: "text", text: "x", marks: [{ type: "code" }] });
   assert.deepEqual(map.right.slice(0, 2), [1, 3]);
 });
@@ -777,6 +782,56 @@ test("tableStep applies each operation to the whole table text", () => {
   assert.equal(run({ kind: "removeColumn", column: 0 }), "| Qty |\r\n|--:|\r\n| 2 |\r\n|   |\r\n");
   assert.equal(run({ kind: "removeColumn", column: 1 }), "| Part |\r\n|:--|\r\n| Valve |\r\n| Pump  |\r\n");
   assert.equal(run({ kind: "removeColumn", column: 2 }), null);
+});
+
+test("editing inside a code span next to bold keeps its backtick delimiters", () => {
+  // A code span's node range includes its backticks. The editor's editable
+  // text does not, so a plan must never replace the delimiters with typed text.
+  const source = "awd``awdawdaw``**da**``wd``";
+  const bytes = bytesOf(source);
+  const at = (text: string, from = 0) => {
+    const start = source.indexOf(text, from);
+    return { start, end: start + text.length };
+  };
+  const unit = {
+    kind: "paragraph", start: 0, end: source.length, content_start: 0, content_end: source.length,
+    hash: "h", inline: [
+      { t: "text", text: "awd", start: 0, end: 3 },
+      { t: "code", text: "awdawdaw", ...at("``awdawdaw``") },
+      { t: "strong", ...at("**da**"), children: [{ t: "text", text: "da", ...at("da", 14) }] },
+      { t: "code", text: "wd", ...at("``wd``") },
+    ],
+  } as UnitLike;
+  const { map } = buildUnit(bytes, unit);
+  assert.equal(map.text, "awdawdawdawdawd");
+  const after = `${map.text.slice(0, -2)}XX`;
+  const { steps } = planUnit(bytes, "h", map, after, map.marks);
+  const saved = applySteps(source, steps, "\n");
+  assert.equal(saved, "awd``awdawdaw``**da**``XX``");
+});
+
+test("Enter between plain paragraphs keeps each typed line as its own block", () => {
+  assert.equal(editMap.pendingSeparator(null), "\n\n", "plain paragraphs are separate blocks");
+  assert.equal(editMap.pendingSeparator("list_item"), "\n", "task continuations stay in the list");
+  assert.equal(editMap.pendingSeparator("quote"), "\n", "quote lines stay in the quote");
+  assert.equal(editMap.pendingSeparator(null, "- typed item one"), "\n", "a typed list stays in one block");
+  assert.equal(editMap.pendingSeparator(null, "plain text"), "\n\n");
+  assert.equal(editMap.pendingSeparator(null, "```js"), "\n", "a fence body stays in the fence");
+  assert.equal(editMap.pendingSeparator(null, "$$"), "\n", "math body stays in the block");
+
+  const source = "alpha\n\nbeta\n\ngamma\n";
+  const paras = ["alpha", "beta", "gamma"].map((text, i) => {
+    const start = source.indexOf(text);
+    return unit({
+      kind: "paragraph", start, end: start + text.length,
+      content_start: start, content_end: start + text.length,
+      inline: [{ t: "text", text, start, end: start + text.length }],
+    });
+  });
+  const match = matchPending(bytesOf(source), paras, "alpha\n\nbeta\n\ngamma", 0);
+  assert.ok(match, "the saved paragraphs must be found, not reported as lost");
+  assert.ok("units" in match, "three pending lines became three units");
+  assert.deepEqual(match.units.map((item) => item.hash), paras.map((item) => item.hash));
 });
 
 test("matchSavedPending prefers the text typed during a save, but keeps the part that was written", () => {

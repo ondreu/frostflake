@@ -55,7 +55,15 @@ export type Piece =
   | { kind: "atom"; node: Inline };
 
 /** The char span `[from, to)` and byte span `[start, end)` of one mark node. */
-export type Container = { from: number; to: number; start: number; end: number };
+export type Container = {
+  from: number;
+  to: number;
+  start: number;
+  end: number;
+  /** Syntax delimiters outside `start..end` (code spans): put back on a break. */
+  syntaxStart?: number;
+  syntaxEnd?: number;
+};
 
 /**
  * The positions of one unit's text. `text` has one UTF-16 unit per character
@@ -259,9 +267,23 @@ function addAtom(b: Builder, node: Inline): void {
   b.leftAfter.push(node.end);
 }
 
+/**
+ * The bytes of a code span's content, without its backtick delimiters. A
+ * Markdown node's range includes the delimiters, but neither the editor's text
+ * nor a patch that edits that text may include them: replacing the whole node
+ * range would eat the code span (and any marks around it).
+ */
+function codeContent(bytes: Uint8Array, node: { start: number; end: number }): { start: number; end: number } {
+  let ticks = 0;
+  while (node.start + ticks < node.end && bytes[node.start + ticks] === 0x60) ticks += 1;
+  if (ticks === 0 || node.end - ticks < node.start + ticks) return { start: node.start, end: node.end };
+  return { start: node.start + ticks, end: node.end - ticks };
+}
+
 /** Adds a text or code node: its aligned characters, or one atom when it cannot be aligned. */
 function addText(b: Builder, node: Extract<Inline, { t: "text" | "code" }>, marks: MarkSpec[]): void {
-  const segs = align(b.bytes, node.start, node.end, node.text);
+  const range = node.t === "code" ? codeContent(b.bytes, node) : node;
+  const segs = align(b.bytes, range.start, range.end, node.text);
   if (!segs) {
     addAtom(b, node);
     return;
@@ -302,7 +324,13 @@ function walk(b: Builder, nodes: Inline[], marks: MarkSpec[]): void {
       case "comment":
         break;
       case "code": {
-        const index = open(b, node);
+        // Track the content, not the delimiters: an edit inside the span
+        // must leave the backticks (and any surrounding marks) in the bytes.
+        const content = codeContent(b.bytes, node);
+        const index = b.containers.push({
+          from: b.text.length, to: b.text.length, start: content.start, end: content.end,
+          syntaxStart: node.start, syntaxEnd: node.end,
+        }) - 1;
         addText(b, node, [...marks, { type: "code" }]);
         close(b, index);
         break;
@@ -363,7 +391,7 @@ export function matchPending<T extends UnitLike>(
   text: string,
   minByte: number,
 ): ({ unit: T; map: CharMap } | { units: T[]; map: CharMap }) | null {
-  const typedLines = text.split("\n");
+  const typedLines = text.split(/\n+/).filter((line) => line.length > 0);
   // A pending paragraph that grew a second line by Enter ("- one" then
   // "two") was saved as two units; the first one starts the text and is not
   // the whole of it. Match it by its first line as raw bytes, so the node
@@ -423,13 +451,23 @@ export function matchPending<T extends UnitLike>(
       // that merely shares the first line cannot claim the match.
       if (typedLines.length > 1 && firstLineOf(unit) === typedLines[0]) {
         const at = units.indexOf(unit);
-        let nextText: string | null = null;
-        for (let i = at + 1; i < units.length; i += 1) {
+        const following: T[] = [];
+        for (let i = at + 1; i < units.length && following.length < typedLines.length - 1; i += 1) {
           if (HIDDEN_KINDS.has(units[i].kind)) continue;
-          if (SHOWN_TEXT_KINDS.has(units[i].kind)) nextText = buildUnit(bytes, units[i]).map.text;
-          break;
+          if (!SHOWN_TEXT_KINDS.has(units[i].kind)) break;
+          following.push(units[i]);
         }
-        if (nextText === null || nextText === typedLines.slice(1).join("\n")) return { unit, map: built.map };
+        const rest = typedLines.slice(1);
+        const nextText = following.length > 0 ? buildUnit(bytes, following[0]).map.text : null;
+        // One list item plus its continuation keeps the extra lines in a
+        // single unit's text; plain paragraphs after Enter became their own
+        // units, so every remaining line must match one, in order.
+        const matched = following.length > 0 && (
+          nextText === rest.join("\n")
+          || rest.every((line, index) => following[index]
+            && buildUnit(bytes, following[index]).map.text === line)
+        );
+        if (matched) return { units: [unit, ...following], map: built.map };
       }
       continue;
     }
@@ -643,8 +681,8 @@ function splitDelimiters(bytes: Uint8Array, map: CharMap, containers: Container[
     return out.map((s) => decode(bytes, s.start, s.end)).join("");
   };
   return {
-    open: merge(containers.map((c) => ({ start: c.start, end: map.right[c.from] }))),
-    close: merge(containers.map((c) => ({ start: map.left[c.to], end: c.end }))),
+    open: merge(containers.map((c) => ({ start: c.syntaxStart ?? c.start, end: map.right[c.from] }))),
+    close: merge(containers.map((c) => ({ start: map.left[c.to], end: c.syntaxEnd ?? c.end }))),
   };
 }
 
@@ -1090,6 +1128,25 @@ export function shiftMap(map: CharMap, delta: number): CharMap {
     right: map.right.map((v) => v + delta),
     containers: map.containers.map((c) => ({ from: c.from, to: c.to, start: c.start + delta, end: c.end + delta })),
   };
+}
+
+/**
+ * The separator written between consecutive Enter-separated pending lines.
+ * Plain paragraphs must become separate blocks (a single newline would parse
+ * as one paragraph with soft breaks and render the lines as one run of words);
+ * list items and quote lines continue their own block.
+ */
+export function pendingSeparator(
+  afterKind: string | null | undefined,
+  firstLine = "",
+): string {
+  if (afterKind === "list_item" || afterKind === "list_paragraph" || afterKind === "quote") return "\n";
+  // A line typed into a pending paragraph may itself start a list or quote;
+  // its continuation must stay in that block, not become a new paragraph.
+  if (/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.test(firstLine)
+    || /^[ \t]*>/.test(firstLine)
+    || /^[ \t]*(?:`{3,}|~{3,}|\$\$)/.test(firstLine)) return "\n";
+  return "\n\n";
 }
 
 /**
