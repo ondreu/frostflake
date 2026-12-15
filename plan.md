@@ -85,19 +85,19 @@ Only actionable, not-yet-done items are listed; completed work is in the history
 
 - Dana run 2 fixes and the import preview merged (`81fe2c6e`, six green jobs; windows timing flake rerun): Dana run 2 FIX items, "Create a notebook" welcome copy, and an "Import notes…" wizard with a read-only preview and an honest report (local sources need the desktop app).
 
-Running Iris tasks (December 15, late morning): `iris/novice-run3` (Dana run 3, report by 16:00 UTC).
+Running Iris task (December 15, midday): `iris/dev-dana3` (small Dana run 3 fixes, hard stop 14:30 UTC).
 - Branch inventory for the handover: `docs/handover/branches-2026-12-15-final.md` (12 unmerged work branches with recommendations, 24 of 87 `archive/*` with unmerged content, 43 `claude/gate-*` leftovers to delete after the handover).
 
 - Knap slice 2 merged December 15 (185/188 fixtures). Open: Knap slice 3 (remove the old template façade).
 
-Dana run 2 (`docs/testing/novice-2026-12-15.md`, tested `aa7fa917`, before the editor fixes landed in `fa074ab3`): 28 of 38 re-checks fixed. Proposed triage, shown to the user before Dev starts:
-- FIX: F24 every Hearth card shows "stopped responding" about 5 s after load (watchdog fires because a 2 s heartbeat effect churns under unstable callbacks; blocks F6 Quick capture and F10 habit tracker); F25 raw `NotFoundError` in a tab whose note was deleted (plain Trash wording); F26 the Person template note appears as a card with raw `{{title}} Notes` (template files must not be objects); F22 "Moved to Trash · Undo" missing in the Explorer delete flow; welcome/setup wording ("notebook" first, "vault" in the hint; plain one-line descriptions for Kepano, PARA and Johnny Decimal presets).
-- RE-CHECK on current main (editor fixes landed after the tested build): F12 soft break in starter notes, slash/insert rows on one line, Excalidraw and Canvas in Insert block, Mermaid visual editor from Insert block.
-- KNOWN: no control is literally labelled "Create task"; the user's request was that every create-task entry opens the shared modal; verify "Add task" and the "New task" slash item both open it.
+Dana run 3 (`docs/testing/novice-2026-12-15-run3.md`, tested `81fe2c6e`): 35 of 41 run-2 findings fixed, 5 partly, 1 still broken. Dana run 2 fixes merged in `81fe2c6e` and `672c1d4b`.
+- In `iris/dev-dana3`: N11 CSV conversion removed a newline outside the table (data integrity), grid N5 "Keep this order" shows a different order, N4 one undo per pasted cell, N3 Escape closes the grid, N6 filter column default, N12 stale sort status; N7 Safety → Recently deleted, N9 Quick capture keeps text, N13 raw "run:read" in the permission prompt.
+- Open for the swarm: N1 web Import notes… has no folder picker or working preview and vague wording; N2 the Create a notebook form still says vault and Markdown; N10 Bases "Add a column…" offers no properties; User 22 Bases cards view; User 23 wikilinks in Bases are not clickable; User 9 column widths change while typing; F26 card shows template text (partly); a plain "Create task" control (User 16b); remaining jargon (partly); N8 Back up now gives no confirmation (minor).
+- Not run in Dana run 3: Linux desktop, Firefox, Android, OS clipboard between native apps, plain-HTTP LAN origin.
 
 Then:
 - Write the handover note and switch to the swarm architecture by December 15 18:00–19:00 CET, when the user asks (user, December 14 evening; orchestrator, architect, reviewers, Dev workers and Dana, every result a branch plus SHA behind the six CI jobs). The coding session rewrites AGENTS.md for it.
-- Decide the remaining 25 unmerged branches in `docs/handover/branches-2026-12-15.md`.
+- Decide the unmerged branches in `docs/handover/branches-2026-12-15-final.md`.
 - Conflict resolver: verify touch on Android.
 - Plainva top 10 (`docs/design/plainva-comparison.md` section 9): done 1 (format contract), 5 (conflict resolver); safety net slices 1–3 merged; objects model merged; Bases views merged with the UI branch integration (`0fcfc1c9`); 4 (import) running. Open: 2 (searchable grouped Settings, after the UI integration lands), 3 (relations and rollups in Bases, after the UI integration), 6 (one capture field and Today), 7 (agent access scopes and propose-only writes), 8 (tour vault and release highlights), 9 (provenance fields), 10 (Glacier UI kit), and the agreed cleanup tools.
 - After the known gaps and bugs, design the opt-in encrypted-vault mode with idle lock and hardware-enforced PIN limits (user, December 14).
