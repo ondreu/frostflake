@@ -983,7 +983,7 @@ mod unit_tests {
 
     #[test]
     fn a_comma_before_a_soft_break_keeps_its_space() {
-        let source = "Note, Person,\nProject, Meeting";
+        let source = "New objects start from the templates in `Templates/`: Note, Person,\nProject, Meeting, Book, Idea, and Task.";
         let tree = parse(source);
         let data = unit_data(source, &tree, 0..source.len());
         let text: String = data
@@ -994,7 +994,7 @@ mod unit_tests {
                 _ => "",
             })
             .collect();
-        assert_eq!(text, "Note, Person, Project, Meeting", "{:?}", data.inline);
+        assert_eq!(text, "New objects start from the templates in Templates/: Note, Person, Project, Meeting, Book, Idea, and Task.", "{:?}", data.inline);
     }
 
     #[test]
