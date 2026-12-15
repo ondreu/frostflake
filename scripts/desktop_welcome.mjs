@@ -379,6 +379,9 @@ try {
   assert.equal(previewAnswer.ok.probe.counts.notes, 2);
   assert.equal(await stat(importDestination).then(() => true, () => false), false, "a preview never writes");
   window = await launch(places);
+  // A restored workspace may reopen the last vault; close it so the import
+  // wizard is reached from the welcome screen either way.
+  await window.invoke("close_vault");
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   await window.click(await window.css('button.welcome-choice[aria-label="Import notes…"]'));
   await window.until("return document.querySelector('[data-import-wizard]') !== null");
