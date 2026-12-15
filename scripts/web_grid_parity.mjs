@@ -150,9 +150,9 @@ try {
       await openNote(page, notePath);
       const { dialog, grid } = await fullGrid(page);
       const before = await source(page, notePath);
-
+      await grid.locator('[data-grid-cell="B2"]').click();
       await dialog.getByRole("button", { name: "Sort column descending (view only)" }).click();
-      assert.equal((await grid.locator("tbody tr").first().innerText()).includes("Desk"), true, "view sort puts Desk first");
+      assert.equal((await grid.locator("tbody tr").nth(1).innerText()).includes("Desk"), true, "view sort puts Desk first");
       assert.equal(await source(page, notePath), before, "view sort writes nothing");
 
       // The filter is column-scoped: column B holds 10 for Desk.
@@ -189,6 +189,7 @@ try {
       await dialog.getByRole("button", { name: "Insert total into this cell" }).click();
       const after = await waitSource(page, notePath, (text) => text.includes("15"));
       assert.ok(!after.includes("="), "a one-time calculation is a plain value in the note");
+      await grid.locator('[data-grid-cell="A2"]').click();
       await page.keyboard.press("Control+z");
       await waitSource(page, notePath, (text) => text === note);
     } finally { await context.close(); }

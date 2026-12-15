@@ -95,8 +95,9 @@ try {
       document.querySelector('[role="dialog"][aria-label="Table"] ' + selector) !== null)`);
   assert.equal(tools, true, "the desktop full grid exposes undo, paste, calculate and view sort");
 
+  await window.click(await window.css('[role="dialog"][aria-label="Table"] [data-grid-cell="B2"]'));
   await window.click(await window.css('[aria-label="Sort column descending (view only)"]'));
-  const first = await window.run(`return document.querySelector('[role="dialog"][aria-label="Table"] tbody tr')?.innerText ?? ''`);
+  const first = await window.run(`return document.querySelector('[role="dialog"][aria-label="Table"] tbody tr:nth-child(2)')?.innerText ?? ''`);
   assert.match(first, /Desk/, "view sort puts Desk first");
   assert.equal((await readFile(join(vault, "Grid.md"))).toString("utf8"), note, "view sort wrote nothing");
 
