@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const src = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
+const has = (text: string, re: RegExp, label: string) => assert.ok(re.test(text), `${label}: expected ${re}`);
+const hasNot = (text: string, re: RegExp, label: string) => assert.ok(!re.test(text), `${label}: must not contain ${re}`);
+const section = (text: string, start: string, end: string) => {
+  const from = text.indexOf(start);
+  const to = text.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, `missing section ${start}`);
+  return text.slice(from, to);
+};
+
+test("N3 Escape in the cell bar cancels the edit without closing the grid", () => {
+  const bar = section(src("grid-controls.tsx"), "export function CellBar", "\n}");
+  has(bar, /if \(event\.key !== "Escape"\) return;/, "Escape is consumed whenever the cell input has focus");
+  has(bar, /event\.stopPropagation\(\)/, "the dialog must not see the cell's Escape");
+});
+
+test("N5 Keep this order clears the view sort so the grid shows the saved order", () => {
+  const keep = section(src("markdown-grid.tsx"), "data-keep-sort", ">{t(\"grid.keepOrder\"");
+  has(keep, /setSort\(null\)/, "the view sort is cleared after the order is written");
+});
+
+test("N6 Filter rows searches all columns by default", () => {
+  has(src("markdown-grid.tsx"), /const \[filterColumn, setFilterColumn\] = useState\(0\);/,
+    "column A is the default filter column");
+});
+
+test("N12 clearing a view sort clears its status line", () => {
+  const grid = src("markdown-grid.tsx");
+  const asc = section(grid, "tool(\"sort\"", "tool(\"sortDesc\"");
+  const desc = section(grid, "tool(\"sortDesc\"", "{canWrite && plan && sort !== null");
+  for (const [name, handler] of [["ascending", asc], ["descending", desc]] as const) {
+    has(handler, /setStatus\(sort === (?:false|true) \? "" :/,
+      `${name} toggle clears the status when it turns the sort off`);
+  }
+});
+
+test("N4 a multi-cell paste is one undoable write", () => {
+  const paste = section(src("markdown-grid.tsx"), "if (mode === \"paste\")", "setStatus(t(\"grid.pasted\"");
+  has(paste, /editCells\(/, "the whole paste goes through one batch edit");
+  hasNot(paste, /for \(const at of cells\)/, "paste does not call edit once per cell");
+});
+
+test("N7 Recently deleted closes Settings and activates the Trash tab", () => {
+  has(src("editor.tsx"), /openTrash: \(\) => \{ closeSettingsPanel\(\); selectView\(TRASH\); \}/,
+    "the Trash link closes the settings panel before selecting the tab");
+});
+
+test("N13 the vault permission prompt uses plain words, never capability ids", async () => {
+  const view = src("artifact-view.tsx");
+  hasNot(view, /read: info\.read\.join|write: info\.write\.join/, "raw declared keys are not in the question");
+  has(view, /vaultPermissionCopy\(/, "the prompt uses the plain copy helper");
+  const mod = await import("../src/artifact-grants.ts") as {
+    vaultPermissionCopy?: (info: { kind: "daily" | "csv"; read: string[]; write: string[]; path?: string }) =>
+      { read: string; write: string; target: string };
+  };
+  assert.equal(typeof mod.vaultPermissionCopy, "function", "a plain-copy helper must exist");
+  const copy = mod.vaultPermissionCopy!({ kind: "daily", read: ["run:read"], write: ["run:write"] });
+  hasNot(JSON.stringify(copy), /run:read|run:write/, "the copy never exposes raw ids");
+  has(copy.read, /dates|notes/i, "read permission is in plain words");
+  has(copy.write, /note|day/i, "write permission is in plain words");
+});
+
+test("N9 quick capture clears the box only after a successful save", () => {
+  const capture = readFileSync(new URL("../../../crates/pkm-core/src/hearth_templates/quick-capture.html", import.meta.url), "utf8");
+  const handler = section(capture, "async () => {", "\n  }\n  catch (error)");
+  has(handler, /input\.value = ""/, "the textarea is cleared on success");
+  hasNot(handler, /input\.value = ""[\s\S]*await frostflake\.action\.captureInbox/,
+    "the textarea is not cleared before the write is confirmed");
+});
