@@ -348,3 +348,21 @@ fn template_notes_are_not_objects_in_bases() {
         "a saved base must not list the template note either"
     );
 }
+#[test]
+fn a_configured_template_folder_is_excluded_from_bases() {
+    let root = fixture();
+    fs::create_dir_all(root.path().join(".obsidian")).unwrap();
+    fs::create_dir_all(root.path().join("Tpl")).unwrap();
+    fs::write(
+        root.path().join(".obsidian/templates.json"),
+        "{\"folder\": \"Tpl\"}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("Tpl/Person.md"),
+        "---\ntype: project\nstatus: active\n---\n# Person\n",
+    )
+    .unwrap();
+    let vault = Vault::open(root.path()).unwrap();
+    assert_eq!(vault.query_base(None, 0, NOW, 0).unwrap().total, 3);
+}

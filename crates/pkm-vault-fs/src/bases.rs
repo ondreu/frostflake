@@ -72,8 +72,7 @@ impl Vault {
     ) -> Result<QueryResult, VaultError> {
         let offset_ms = i64::from(utc_offset_minutes) * 60_000;
         let templates_folder = Some(
-            self.detect_conventions()
-                .templates_folder
+            self.templates_folder()
                 .unwrap_or_else(|| "Templates".to_owned()),
         );
         let source = base_path.map(|path| self.read_base(path)).transpose()?;

@@ -16,12 +16,22 @@ use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::OpenOptions;
 use pkm_core::conventions::{
     DAILY_NOTES, DetectionFiles, MAX_BYTES_PER_NOTE, MAX_CONFIG_BYTES, MAX_NOTES, PERIODIC_NOTES,
-    SkippedFile, TEMPLATER, TEMPLATES, detect_from_files,
+    SkippedFile, TEMPLATER, TEMPLATES, detect_from_files, templates_from_configs,
 };
 
 use crate::{Vault, search::visit_files};
 
 impl Vault {
+    /// Only the configured templates folder, without a full vault walk.
+    /// Bases evaluates every note on each call, so using detect_conventions
+    /// here would re-walk and re-sample the whole vault on every query.
+    pub fn templates_folder(&self) -> Option<String> {
+        let mut input = DetectionFiles::default();
+        let templates = self.read_detection_config(TEMPLATES, &mut input);
+        let templater = self.read_detection_config(TEMPLATER, &mut input);
+        templates_from_configs(templates.as_deref(), templater.as_deref())
+    }
+
     /// Detects the conventions already present in this vault.
     ///
     /// Read-only and bounded: see the limits in [`pkm_core::conventions`].
